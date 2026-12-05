@@ -4,6 +4,7 @@
 //! `telegram_begin_login`, and `telegram_load_account`: it opens a copy of the
 //! saved desktop database, restores each logged-in account, reads that chat
 //! list, then starts a QR login and approves it from one saved account.
+//! `approve` confirms a QR link from `CRM_CHAT_QR_LINK` for the web test.
 //! Prints pass lines and TDLib error codes only. Never print secrets,
 //! database contents, phone numbers, login links, or user ids.
 
@@ -312,6 +313,31 @@ async fn accounts() -> Result<(), String> {
     Ok(())
 }
 
+/// Approves a QR login started elsewhere (the web integration test) from the
+/// first saved desktop account. The link comes from `CRM_CHAT_QR_LINK` so it
+/// never appears in argv. Prints `approve: pass` once Telegram accepts it.
+async fn approve() -> Result<(), String> {
+    let link = std::env::var("CRM_CHAT_QR_LINK")
+        .map_err(|_| "CRM_CHAT_QR_LINK is unset".to_owned())?;
+    let (api_id, api_hash) = credentials_from_env()?;
+    let source = database_root();
+    if !source.is_dir() || child_dirs(&source)?.is_empty() {
+        return needs_accounts(format!(
+            "{} has no logged-in account. Log in once in the desktop shell.",
+            source.display()
+        ));
+    }
+    let (root, _copy) = isolated_database(&source)?;
+    let client = Client::open(root)?;
+    let saved = client.restore(api_id, &api_hash).await?;
+    let Some(approver) = saved.first() else {
+        return Err("no saved account can approve QR login".into());
+    };
+    client.confirm_qr(&approver.id, &link).await?;
+    println!("approve: pass");
+    Ok(())
+}
+
 async fn login(slot: &str) -> Result<(), String> {
     if slot != "1" && slot != "2" {
         return Err("usage: login <1|2>".into());
@@ -348,8 +374,9 @@ async fn main() {
         "shape" => shape(),
         "credentials" => credentials().await,
         "account" => accounts().await,
+        "approve" => approve().await,
         "login" => login(&args.next().unwrap_or_default()).await,
-        _ => Err("usage: shape | credentials | account | login <1|2>".into()),
+        _ => Err("usage: shape | credentials | account | approve | login <1|2>".into()),
     };
     if let Err(error) = result {
         if error.starts_with("NEEDS TEST ACCOUNTS:") {
