@@ -554,13 +554,8 @@ const previous = process.env.CRM_CHAT_WEBSITE_PREVIOUS
 const serveScript = process.env.CRM_CHAT_WEBSITE_SERVE ?? ''
 const playwrightCore = process.env.PLAYWRIGHT_CORE
 const chromium = process.env.CHROMIUM
-const shots =
-  process.env.CRM_CHAT_WEB_SHOTS ??
-  join(process.env.HOME ?? tmpdir(), '.local/state/kam-t3/shots/fix-web-connect')
-const tdqr =
-  process.env.CRM_CHAT_TDQR ??
-  join(process.env.HOME ?? '', '.local/state/kam-t3/tools/tdqr.py')
-const slot = process.env.CRM_CHAT_TDQR_SLOT ?? '1'
+const shots = process.env.CRM_CHAT_WEB_SHOTS ?? join(tmpdir(), 'crm-chat-web-shots')
+const approver = process.env.CRM_CHAT_QR_APPROVER ?? ''
 // QR approval can take longer than 5s before TDLib reports Ready. The
 // measured approve_to_chats_ms is still recorded.
 const listBudgetMs = 15_000
@@ -613,8 +608,8 @@ if (!playwrightCore || !chromium || !existsSync(chromium)) {
   console.error('integration-test-web: PLAYWRIGHT_CORE or CHROMIUM is missing')
   process.exit(1)
 }
-if (!existsSync(tdqr)) {
-  console.error('integration-test-web: saved-session helper is missing')
+if (approver === '' || !existsSync(approver)) {
+  console.error('integration-test-web: CRM_CHAT_QR_APPROVER is missing')
   process.exit(1)
 }
 
@@ -959,8 +954,8 @@ try {
     })
     await shot(page, shotName)
     return await new Promise((resolve, reject) => {
-      const child = spawn('python3', [tdqr, slot, 'confirm'], {
-        env: { ...process.env, TDQR_LINK: link },
+      const child = spawn(approver, ['approve'], {
+        env: { ...process.env, CRM_CHAT_QR_LINK: link },
         stdio: ['ignore', 'pipe', 'pipe'],
       })
       let sawConfirm = false
@@ -971,15 +966,10 @@ try {
             continue
           }
           note(trimmed)
-          if (!trimmed.includes('confirm ->')) {
-            continue
+          if (trimmed === 'approve: pass') {
+            sawConfirm = true
+            resolve(Date.now())
           }
-          sawConfirm = true
-          if (trimmed.includes('confirm -> error')) {
-            reject(fail(trimmed))
-            return
-          }
-          resolve(Date.now())
         }
       }
       child.stdout.on('data', take)

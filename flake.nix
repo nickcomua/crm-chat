@@ -272,8 +272,20 @@
             pkgs.lib.makeBinPath [
               pkgs.nodejs
               pkgs.zbar
+              rustToolchain
+              pkgs.pkg-config
+              pkgs.gcc
             ]
           }:$PATH
+          export PKG_CONFIG_PATH=${tdlib}/lib/pkgconfig:${pkgs.openssl.dev}/lib/pkgconfig:${pkgs.zlib.dev}/lib/pkgconfig
+          export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.openssl pkgs.zlib]}
+          cache=''${XDG_CACHE_HOME:-$HOME/.cache}/crm-chat
+          # Approves the web QR login from a saved desktop account (see
+          # integration/desktop). Built the same way integration/run.sh does.
+          cargo build --release --manifest-path "$PWD/integration/desktop/Cargo.toml" \
+            --target-dir "$cache/integration-target"
+          export CRM_CHAT_QR_APPROVER=$cache/integration-target/release/crm-chat-integration-desktop
+          export CRM_CHAT_WEB_SHOTS_ROOT=$cache/web-shots
           export CRM_CHAT_WEBSITE=${website}
           export CRM_CHAT_WEBSITE_PREVIOUS=${
             if system == "x86_64-linux"
@@ -321,7 +333,7 @@
               echo "integration-test-web: $1"
               CRM_CHAT_CHROMIUM_NAME=$1 \
               CHROMIUM=$2 \
-              CRM_CHAT_WEB_SHOTS="$HOME/.local/state/kam-t3/shots/fix-web-connect/$1" \
+              CRM_CHAT_WEB_SHOTS="$CRM_CHAT_WEB_SHOTS_ROOT/$1" \
                 ${pkgs.nodejs}/bin/node ${./integration/web-login.mjs}
             }
             run playwright "$CRM_CHAT_PLAYWRIGHT_CHROMIUM"
