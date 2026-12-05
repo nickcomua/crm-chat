@@ -1,13 +1,6 @@
-import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
-import { type Update } from 'foldkit'
-import {
-  type Html,
-  type HtmlBuilder,
-  type KeyboardModifiers,
-} from 'foldkit/html'
-import { defineMessageUnion } from 'foldkit/message'
-import { modifyFields } from 'foldkit/struct'
+import { UiSchema, type View } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
 import { view as labelView } from '../label/label'
 import './switch.css'
@@ -30,81 +23,67 @@ const labelElementId = (id: string): string => `${id}-label`
 
 export const view = <Message>(
   config: ViewConfig<Message>,
-  h: HtmlBuilder<Message>,
-): Html => {
+  h: Html.H<Message>,
+): View.Content<Message> => {
   const isDisabled = config.isDisabled === true
   const isReadOnly = config.isReadOnly === true
   const isInteractive = isDisabled === false && isReadOnly === false
   const toggled = config.isChecked === false
-  const onKeyDown = (
-    key: string,
-    _modifiers: KeyboardModifiers,
-  ): Option.Option<Message> => {
+  const onKeyDown = ({ key }: Html.KeyPayload): Message | undefined => {
     if (isInteractive === false) {
-      return Option.none()
+      return undefined
     }
     if (key === ' ' || key === 'Enter') {
-      return Option.some(config.onToggle(toggled))
+      return config.onToggle(toggled)
     }
-    return Option.none()
+    return undefined
   }
-  return h.div(
-    [h.Class('ui-switch')],
-    [
-      h.button(
-        [
-          h.Id(config.id),
-          h.Class('ui-switch-control'),
-          h.Type('button'),
-          h.Role('switch'),
-          h.AriaChecked(config.isChecked),
-          h.AriaRequired(config.isRequired === true),
-          h.DataAttribute('state', config.isChecked ? 'checked' : 'unchecked'),
-          h.Disabled(isDisabled),
-          ...(isReadOnly
-            ? [h.AriaReadonly(true), h.DataAttribute('readonly', '')]
-            : []),
-          ...(config.label === undefined
-            ? []
-            : [h.AriaLabelledBy(labelElementId(config.id))]),
-          ...(config.ariaLabel === undefined || config.label !== undefined
-            ? []
-            : [h.AriaLabel(config.ariaLabel)]),
-          ...(config.describedBy === undefined
-            ? []
-            : [h.AriaDescribedBy(config.describedBy)]),
-          ...(isInteractive
-            ? [
-                h.OnClick(config.onToggle(toggled)),
-                h.OnKeyDownPreventDefault(onKeyDown),
-              ]
-            : [h.OnKeyDownPreventDefault(onKeyDown)]),
-        ],
-        [h.span([h.Class('ui-switch-thumb'), h.AriaHidden(true)])],
-      ),
-      ...(config.label === undefined
-        ? []
-        : [
-            labelView(
-              {
-                htmlFor: config.id,
-                id: labelElementId(config.id),
-                text: config.label,
-                isDisabled,
-              },
-              h,
-            ),
-          ]),
-      ...(config.name === undefined || config.isChecked === false
-        ? []
-        : [
-            h.input([
-              h.Type('hidden'),
-              h.Name(config.name),
-              h.Value(config.value === undefined ? 'on' : config.value),
-            ]),
-          ]),
-    ],
+  const baseControl = h.button
+    .class('ui-switch-control')
+    .attrs({
+      id: config.id,
+      type: 'button',
+      role: 'switch',
+      'aria-checked': `${config.isChecked}`,
+      'aria-required': `${config.isRequired === true}`,
+      'data-state': config.isChecked ? 'checked' : 'unchecked',
+      'aria-readonly': isReadOnly ? 'true' : undefined,
+      'data-readonly': isReadOnly ? '' : undefined,
+      'aria-labelledby':
+        config.label === undefined ? undefined : labelElementId(config.id),
+      'aria-label':
+        config.ariaLabel !== undefined && config.label === undefined
+          ? config.ariaLabel
+          : undefined,
+      'aria-describedby': config.describedBy,
+    })
+    .disabled(isDisabled)
+    .on('keydown', onKeyDown, { preventDefault: true })
+    .children(h.span.class('ui-switch-thumb').attr('aria-hidden', 'true'))
+  const control = isInteractive
+    ? baseControl.on('click', config.onToggle(toggled))
+    : baseControl
+  return h.div.class('ui-switch').children(
+    control,
+    config.label === undefined
+      ? undefined
+      : labelView(
+          {
+            htmlFor: config.id,
+            id: labelElementId(config.id),
+            text: config.label,
+            isDisabled,
+          },
+          h,
+        ),
+    config.name === undefined || config.isChecked === false
+      ? undefined
+      : h.input
+          .attrs({
+            type: 'hidden',
+            name: config.name,
+          })
+          .value(config.value === undefined ? 'on' : config.value),
   )
 }
 
@@ -112,28 +91,23 @@ const Model = Schema.Struct({
   notifications: Schema.Boolean,
   locked: Schema.Boolean,
 })
-type Model = typeof Model.Type
 
-const Message = defineMessageUnion({
+const Message = UiSchema.TaggedEnum({
   ToggledNotifications: { isChecked: Schema.Boolean },
 })
-type Message = typeof Message.Type
 
-const init = (): Update.Return<Model, Message> => ({
-  model: { notifications: false, locked: true },
-})
-
-const update = (model: Model, message: Message) =>
-  Message.match<Update.Return<Model, Message>>(message, {
-    ToggledNotifications: ({ isChecked }) => ({
-      model: modifyFields(model, { notifications: () => isChecked }),
-    }),
-  })
-
-const demoView = (model: Model, h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [h.Class('ui-switch-demo')],
-    [
+export const demo = Html.component({
+  name: 'SwitchDemo',
+  model: Model,
+  message: Message,
+}).make({
+  init: () => ({ notifications: false, locked: true }),
+  update: {
+    ToggledNotifications: ($, { isChecked }) =>
+      $.evolve({ notifications: isChecked }),
+  },
+  view: (h, model) =>
+    h.div.class('ui-switch-demo').children(
       view(
         {
           id: 'notifications',
@@ -164,11 +138,5 @@ const demoView = (model: Model, h: HtmlBuilder<Message>): Html =>
         },
         h,
       ),
-    ],
-  )
-
-export const demo = () => ({
-  init,
-  update,
-  view: demoView,
+    ),
 })

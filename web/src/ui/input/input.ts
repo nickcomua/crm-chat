@@ -1,8 +1,6 @@
 import * as Schema from 'effect/Schema'
-import { type Update } from 'foldkit'
-import { type Html, type HtmlBuilder } from 'foldkit/html'
-import { defineMessageUnion } from 'foldkit/message'
-import { modifyFields } from 'foldkit/struct'
+import { UiSchema, type View } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
 import './input.css'
 
@@ -35,61 +33,49 @@ export type ViewConfig<Message> = Readonly<{
 
 export const view = <Message>(
   config: ViewConfig<Message>,
-  h: HtmlBuilder<Message>,
-): Html =>
-  h.input([
-    h.Id(config.id),
-    h.Class('ui-input'),
-    h.Type(config.type === undefined ? 'text' : config.type),
-    h.Value(config.value),
-    h.OnInput(config.onInput),
-    h.Disabled(config.isDisabled === true),
-    h.Readonly(config.isReadOnly === true),
-    h.Required(config.isRequired === true),
-    h.AriaInvalid(config.isInvalid === true),
-    h.AriaRequired(config.isRequired === true),
-    ...(config.placeholder === undefined
-      ? []
-      : [h.Placeholder(config.placeholder)]),
-    ...(config.name === undefined ? [] : [h.Name(config.name)]),
-    ...(config.autoComplete === undefined
-      ? []
-      : [h.Autocomplete(config.autoComplete)]),
-    ...(config.describedBy === undefined
-      ? []
-      : [h.AriaDescribedBy(config.describedBy)]),
-    ...(config.isInvalid === true && config.errorId !== undefined
-      ? [h.AriaErrorMessage(config.errorId)]
-      : []),
-    ...(config.ariaLabel === undefined ? [] : [h.AriaLabel(config.ariaLabel)]),
-    ...(config.isAutofocus === true ? [h.Autofocus(true)] : []),
-  ])
+  h: Html.H<Message>,
+): View.Content<Message> =>
+  h.input
+    .class('ui-input')
+    .attrs({
+      id: config.id,
+      type: config.type === undefined ? 'text' : config.type,
+      readonly: config.isReadOnly === true ? '' : undefined,
+      required: config.isRequired === true ? '' : undefined,
+      'aria-invalid': `${config.isInvalid === true}`,
+      'aria-required': `${config.isRequired === true}`,
+      placeholder: config.placeholder,
+      name: config.name,
+      autocomplete: config.autoComplete,
+      'aria-describedby': config.describedBy,
+      'aria-errormessage':
+        config.isInvalid === true ? config.errorId : undefined,
+      'aria-label': config.ariaLabel,
+      autofocus: config.isAutofocus === true ? '' : undefined,
+    })
+    .disabled(config.isDisabled === true)
+    .value(config.value)
+    .on('input', ({ value }) => config.onInput(value))
 
 const Model = Schema.Struct({
   name: Schema.String,
 })
-type Model = typeof Model.Type
 
-const Message = defineMessageUnion({
+const Message = UiSchema.TaggedEnum({
   UpdatedName: { value: Schema.String },
 })
-type Message = typeof Message.Type
 
-const init = (): Update.Return<Model, Message> => ({
-  model: { name: '' },
-})
-
-const update = (model: Model, message: Message) =>
-  Message.match<Update.Return<Model, Message>>(message, {
-    UpdatedName: ({ value }) => ({
-      model: modifyFields(model, { name: () => value }),
-    }),
-  })
-
-const demoView = (model: Model, h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [h.Class('ui-input-demo')],
-    [
+export const demo = Html.component({
+  name: 'InputDemo',
+  model: Model,
+  message: Message,
+}).make({
+  init: () => ({ name: '' }),
+  update: {
+    UpdatedName: ($, { value }) => $.evolve({ name: value }),
+  },
+  view: (h, model) =>
+    h.div.class('ui-input-demo').children(
       view(
         {
           id: 'ui-input-name',
@@ -124,12 +110,6 @@ const demoView = (model: Model, h: HtmlBuilder<Message>): Html =>
         },
         h,
       ),
-      h.p([h.Id('ui-input-email-error')], ['Enter a valid email']),
-    ],
-  )
-
-export const demo = () => ({
-  init,
-  update,
-  view: demoView,
+      h.p.attr('id', 'ui-input-email-error').children('Enter a valid email'),
+    ),
 })

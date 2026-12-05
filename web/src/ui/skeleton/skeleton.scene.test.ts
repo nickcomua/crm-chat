@@ -1,20 +1,9 @@
-import * as Option from 'effect/Option'
+import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
-
-import type { Update } from 'foldkit'
-import type { HtmlBuilder } from 'foldkit/html'
-import { defineMessageUnion } from 'foldkit/message'
-import {
-  expect,
-  expectIgnored,
-  given,
-  keydown,
-  role,
-  scene,
-  selector,
-  testId,
-} from 'foldkit/scene'
-import { modifyFields } from 'foldkit/struct'
+import { UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
 import { test } from 'vitest'
 
 import { demo } from './skeleton'
@@ -22,77 +11,72 @@ import { demo } from './skeleton'
 const Model = Schema.Struct({
   last: Schema.String,
 })
-type Model = typeof Model.Type
 
-const Message = defineMessageUnion({
+const Message = UiSchema.TaggedEnum({
   PressedAfter: {},
 })
-type Message = typeof Message.Type
 
-const initialModel: Model = { last: 'idle' }
-
-const update = (model: Model, message: Message) =>
-  Message.match<Update.Return<Model, Message>>(message, {
-    PressedAfter: () => ({
-      model: modifyFields(model, { last: () => 'after' }),
-    }),
-  })
-
-const view = (model: Model, h: HtmlBuilder<Message>) =>
-  h.div(
-    [],
-    [
+const Harness = Html.component({
+  name: 'SkeletonHarness',
+  model: Model,
+  message: Message,
+}).make({
+  init: () => ({ last: 'idle' }),
+  update: {
+    PressedAfter: $ => $.evolve({ last: 'after' }),
+  },
+  view: (h, model) =>
+    h.div.children(
       demo(h),
-      h.button(
-        [
-          h.Type('button'),
-          h.OnClick(Message.PressedAfter()),
-          h.OnKeyDownPreventDefault((key, modifiers) => {
-            if (modifiers.ctrlKey || modifiers.altKey || modifiers.metaKey) {
-              return Option.none()
+      h.button
+        .attr('type', 'button')
+        .on('click', Message.PressedAfter())
+        .on(
+          'keydown',
+          ({ key, ctrl, alt, meta }) => {
+            if (ctrl || alt || meta) {
+              return undefined
             }
             if (key === 'Enter' || key === ' ') {
-              return Option.some(Message.PressedAfter())
+              return Message.PressedAfter()
             }
-            return Option.none()
-          }),
-        ],
-        ['After'],
-      ),
-      h.span([h.DataAttribute('testid', 'last')], [model.last]),
-    ],
-  )
+            return undefined
+          },
+          { preventDefault: true },
+        )
+        .children('After'),
+      h.span.attr('data-testid', 'last').children(model.last),
+    ),
+})
+
+const circleSkeleton = Locator.and(
+  Locator.className('ui-skeleton'),
+  Locator.attr('data-shape', 'circle'),
+)
 
 test('skeletons are busy placeholders and stay out of the tab order', () => {
-  scene(
-    { update, view },
-    given(initialModel),
-    expect(role('region', { name: 'Loading chats' })).toHaveAttr(
-      'aria-busy',
-      'true',
-    ),
-    expect(selector('.ui-skeleton[data-shape="circle"]')).toHaveAttr(
-      'aria-hidden',
-      'true',
-    ),
-    expect(selector('.ui-skeleton[data-shape="circle"]')).toHaveStyle(
-      'width',
-      '2.5rem',
-    ),
-    expect(selector('.ui-skeleton[data-shape="circle"]')).not.toHaveAttr(
-      'tabindex',
-    ),
-    expect(role('status', { name: 'Loading messages' })).toHaveAttr(
-      'aria-busy',
-      'true',
-    ),
-    expect(role('status', { name: 'Loading messages' })).not.toHaveAttr(
-      'tabindex',
-    ),
-    keydown(role('button', { name: 'After' }), 'Enter'),
-    expect(testId('last')).toHaveText('after'),
-    keydown(role('button', { name: 'After' }), 'Escape'),
-    expectIgnored(),
-    expect(testId('last')).toHaveText('after'),
-  )
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(Harness, {})
+    s.expect(HtmlLocator.role('region', { name: 'Loading chats' }))
+      .toHaveAttribute('aria-busy', 'true')
+      .expect(circleSkeleton)
+      .toHaveAttributes({
+        'aria-hidden': 'true',
+        tabindex: false,
+      })
+      .expect(circleSkeleton)
+      .toHaveStyle({ width: '2.5rem' })
+      .expect(HtmlLocator.role('status', { name: 'Loading messages' }))
+      .toHaveAttributes({
+        'aria-busy': 'true',
+        tabindex: false,
+      })
+      .keydown(HtmlLocator.role('button', { name: 'After' }), 'Enter')
+      .expect(Locator.testId('last'))
+      .toHaveText('after')
+      .keydown(HtmlLocator.role('button', { name: 'After' }), 'Escape')
+      .expectIgnored()
+      .expect(Locator.testId('last'))
+      .toHaveText('after')
+  }).pipe(Effect.scoped, Effect.runSync)
 })

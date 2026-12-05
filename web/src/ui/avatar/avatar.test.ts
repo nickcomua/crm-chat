@@ -1,22 +1,34 @@
+import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
-
-import { Scene, Story } from 'foldkit'
-import type { HtmlBuilder } from 'foldkit/html'
+import { Html } from 'effect/ui/html'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator, Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import {
   type AvatarConfig,
+  DemoComponent,
+  Image,
   Message,
-  type Model,
+  Model,
   avatarColor,
-  demo,
-  demoInit,
-  demoUpdate,
-  init,
   initials,
-  update,
   view,
 } from './avatar'
+
+const makeAvatarComponent = (config: AvatarConfig, initialSource: string) =>
+  Html.component({
+    name: 'AvatarTest',
+    model: Model,
+    message: Message,
+  }).make({
+    init: () => ({ image: Image.Pending({ source: initialSource }) }),
+    update: {
+      FailedLoadImage: ($, { source }) =>
+        $.evolve({ image: Image.Failed({ source }) }),
+    },
+    view: (h, model) => view(model, config, h),
+  })
 
 test('initials use the first letters of the first two words', () => {
   expect(initials('Nick Korniichuk')).toBe('NK')
@@ -37,123 +49,101 @@ test('numeric peer ids use Telegram abs(id) % 7 colors', () => {
 
 test('a failed image records the source that failed', () => {
   const source = 'https://cdn.example/ada.png'
-  Story.story(
-    update,
-    Story.given(init(source).model),
-    Story.message(Message.FailedLoadImage({ source })),
-    Story.model(current => {
-      expect(current.image._tag).toBe('Failed')
-      if (current.image._tag === 'Failed') {
-        expect(current.image.source).toBe(source)
-      }
-    }),
-    Story.message(Message.FailedLoadImage({ source: 'https://cdn.example/next.png' })),
-    Story.model(current => {
-      expect(current.image._tag).toBe('Failed')
-      if (current.image._tag === 'Failed') {
-        expect(current.image.source).toBe('https://cdn.example/next.png')
-      }
-    }),
+  const Avatar = makeAvatarComponent(
+    { name: 'Ada Lovelace', peerId: '0', source: Option.some(source) },
+    source,
   )
+  Effect.gen(function* () {
+    const s = yield* Story.make(Avatar, {})
+    s.send(Message.FailedLoadImage({ source }))
+    expect(s.model.image._tag).toBe('Failed')
+    if (s.model.image._tag === 'Failed') {
+      expect(s.model.image.source).toBe(source)
+    }
+    s.send(Message.FailedLoadImage({ source: 'https://cdn.example/next.png' }))
+    expect(s.model.image._tag).toBe('Failed')
+    if (s.model.image._tag === 'Failed') {
+      expect(s.model.image.source).toBe('https://cdn.example/next.png')
+    }
+  }).pipe(Effect.scoped, Effect.runSync)
 })
-
-const render =
-  (config: AvatarConfig) => (model: Model, h: HtmlBuilder<Message>) =>
-    view(model, config, h)
 
 test('a pending photo keeps its accessible name and is not a tab stop', () => {
   const source = 'https://cdn.example/ada.png'
-  Scene.scene(
-    {
-      update,
-      view: render({
-        name: 'Ada Lovelace',
-        peerId: '0',
-        source: Option.some(source),
-      }),
-    },
-    Scene.given(init(source).model),
-    Scene.expect(Scene.altText('Ada Lovelace')).toHaveAttr('src', source),
-    Scene.expect(Scene.altText('Ada Lovelace')).not.toHaveAttr('tabindex'),
-    Scene.expect(Scene.selector('.ui-avatar-fallback')).not.toExist(),
+  const Avatar = makeAvatarComponent(
+    { name: 'Ada Lovelace', peerId: '0', source: Option.some(source) },
+    source,
   )
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(Avatar, {})
+    s.expect(Locator.attr('alt', 'Ada Lovelace'))
+      .toHaveAttribute('src', source)
+      .expect(Locator.attr('alt', 'Ada Lovelace'))
+      .toHaveAttribute('tabindex', false)
+      .expect(Locator.className('ui-avatar-fallback'))
+      .toBeAbsent()
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('a failed photo falls back to colored initials', () => {
   const source = 'https://cdn.example/ada.png'
-  const failed = update(
-    init(source).model,
-    Message.FailedLoadImage({ source }),
-  ).model
-  Scene.scene(
-    {
-      update,
-      view: render({
-        name: 'Ada Lovelace',
-        peerId: '0',
-        source: Option.some(source),
-      }),
-    },
-    Scene.given(failed),
-    Scene.expect(Scene.altText('Ada Lovelace')).not.toExist(),
-    Scene.expect(Scene.role('img', { name: 'Ada Lovelace' })).toHaveText('AL'),
-    Scene.expect(Scene.role('img', { name: 'Ada Lovelace' })).toHaveStyle(
-      'backgroundColor',
-      '#e17076',
-    ),
-    Scene.expect(Scene.role('img', { name: 'Ada Lovelace' })).not.toHaveAttr(
-      'tabindex',
-    ),
+  const Avatar = makeAvatarComponent(
+    { name: 'Ada Lovelace', peerId: '0', source: Option.some(source) },
+    source,
   )
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(Avatar, {})
+    s.given({ image: Image.Failed({ source }) })
+      .expect(Locator.attr('alt', 'Ada Lovelace'))
+      .toBeAbsent()
+      .expect(HtmlLocator.role('img', { name: 'Ada Lovelace' }))
+      .toHaveText('AL')
+      .expect(HtmlLocator.role('img', { name: 'Ada Lovelace' }))
+      .toHaveStyle({ backgroundColor: '#e17076' })
+      .expect(HtmlLocator.role('img', { name: 'Ada Lovelace' }))
+      .toHaveAttribute('tabindex', false)
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('an image-less peer renders initials immediately', () => {
-  Scene.scene(
-    {
-      update,
-      view: render({
-        name: 'Book club',
-        peerId: '3',
-        source: Option.none(),
-      }),
-    },
-    Scene.given(init('').model),
-    Scene.expect(Scene.role('img', { name: 'Book club' })).toHaveText('BC'),
-    Scene.expect(Scene.role('img', { name: 'Book club' })).toHaveStyle(
-      'backgroundColor',
-      '#7bc862',
-    ),
+  const Avatar = makeAvatarComponent(
+    { name: 'Book club', peerId: '3', source: Option.none() },
+    '',
   )
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(Avatar, {})
+    s.expect(HtmlLocator.role('img', { name: 'Book club' }))
+      .toHaveText('BC')
+      .expect(HtmlLocator.role('img', { name: 'Book club' }))
+      .toHaveStyle({ backgroundColor: '#7bc862' })
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('a stale failure does not hide a newer photo', () => {
-  const stale = update(
-    init('https://cdn.example/old.png').model,
-    Message.FailedLoadImage({ source: 'https://cdn.example/old.png' }),
-  ).model
-  Scene.scene(
+  const Avatar = makeAvatarComponent(
     {
-      update,
-      view: render({
-        name: 'Ada Lovelace',
-        peerId: '1',
-        source: Option.some('https://cdn.example/new.png'),
-      }),
+      name: 'Ada Lovelace',
+      peerId: '1',
+      source: Option.some('https://cdn.example/new.png'),
     },
-    Scene.given(stale),
-    Scene.expect(Scene.altText('Ada Lovelace')).toHaveAttr(
-      'src',
-      'https://cdn.example/new.png',
-    ),
+    'https://cdn.example/old.png',
   )
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(Avatar, {})
+    s.given({ image: Image.Failed({ source: 'https://cdn.example/old.png' }) })
+      .expect(Locator.attr('alt', 'Ada Lovelace'))
+      .toHaveAttribute('src', 'https://cdn.example/new.png')
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('the demo shows a photo and two initial avatars', () => {
-  Scene.scene(
-    { update: demoUpdate, view: demo },
-    Scene.given(demoInit().model),
-    Scene.expect(Scene.altText('Nick Korniichuk')).toExist(),
-    Scene.expect(Scene.role('img', { name: 'Ada Lovelace' })).toHaveText('AL'),
-    Scene.expect(Scene.role('img', { name: 'Book club' })).toHaveText('BC'),
-  )
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(DemoComponent, {})
+    s.expect(Locator.attr('alt', 'Nick Korniichuk'))
+      .toExist()
+      .expect(HtmlLocator.role('img', { name: 'Ada Lovelace' }))
+      .toHaveText('AL')
+      .expect(HtmlLocator.role('img', { name: 'Book club' }))
+      .toHaveText('BC')
+  }).pipe(Effect.scoped, Effect.runSync)
 })

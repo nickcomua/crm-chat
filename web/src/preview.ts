@@ -1,11 +1,16 @@
 import * as Option from 'effect/Option'
-import { Runtime } from 'foldkit'
-import { modifyFields } from 'foldkit/struct'
+import { UiStruct } from 'effect/ui'
 
 import { fixtureChats, fixtureFaces } from './fixture'
 import { Login } from './login'
-import { type Model, initialModel } from './main'
-import type { Message } from './message'
+import {
+  AppDef,
+  type Model,
+  initialModel,
+  subscriptions,
+  update,
+  view,
+} from './main'
 
 const previewQrImage =
   'data:image/svg+xml,' +
@@ -20,12 +25,12 @@ const previewAccount = {
 }
 
 const shell = (model: Model): Model =>
-  modifyFields(model, {
-    login: () => Login.Closed(),
-    accounts: () => [previewAccount],
-    selectedAccountId: () => previewAccount.id,
-    faces: () => fixtureFaces(),
-    fixturePreview: () => true,
+  UiStruct.evolve(model, {
+    login: Login.Closed(),
+    accounts: [previewAccount],
+    selectedAccountId: previewAccount.id,
+    faces: fixtureFaces(),
+    fixturePreview: true,
   })
 
 const readScreen = (): string => {
@@ -37,61 +42,64 @@ const readScreen = (): string => {
 
 const previewModel = (screen: string): Model => {
   const manual = screen === 'login-manual'
-  const base = modifyFields(initialModel, {
-    fixturePreview: () => true,
-    appCredentials: () => (manual ? 'Manual' : 'Supplied'),
-    apiId: () => (manual ? '' : '1'),
+  const base = UiStruct.evolve(initialModel, {
+    fixturePreview: true,
+    appCredentials: manual ? 'Manual' : 'Supplied',
+    apiId: manual ? '' : '1',
   })
   if (screen === 'code') {
-    return modifyFields(base, {
-      login: () => Login.Code({ id: 'preview' }),
+    return UiStruct.evolve(base, {
+      login: Login.Code({ id: 'preview' }),
     })
   }
   if (screen === 'password') {
-    return modifyFields(base, {
-      login: () => Login.Password({ id: 'preview' }),
+    return UiStruct.evolve(base, {
+      login: Login.Password({ id: 'preview' }),
     })
   }
   if (screen === 'qr') {
-    return modifyFields(base, {
-      authEntry: () => 'Qr',
-      login: () => Login.Qr({ id: 'preview', image: previewQrImage }),
+    return UiStruct.evolve(base, {
+      authEntry: 'Qr',
+      login: Login.Qr({ id: 'preview', image: previewQrImage }),
     })
   }
   if (screen === 'phone') {
-    return modifyFields(base, {
-      authEntry: () => 'Phone',
+    return UiStruct.evolve(base, {
+      authEntry: 'Phone',
     })
   }
   if (screen === 'thread') {
-    return modifyFields(shell(base), {
-      maybeOpenChatId: () => Option.some('ada'),
+    return UiStruct.evolve(shell(base), {
+      maybeOpenChatId: Option.some('ada'),
     })
   }
   if (screen === 'menu') {
-    return modifyFields(shell(base), {
-      menuOpen: () => true,
-      moreOpen: () => true,
+    return UiStruct.evolve(shell(base), {
+      menuOpen: true,
+      moreOpen: true,
     })
   }
   if (screen === 'chat-menu') {
-    return modifyFields(shell(base), {
-      maybeOpenChatId: () => Option.some('ada'),
-      headerMenuOpen: () => true,
-      autoDeleteOpen: () => true,
+    return UiStruct.evolve(shell(base), {
+      maybeOpenChatId: Option.some('ada'),
+      headerMenuOpen: true,
+      autoDeleteOpen: true,
     })
   }
   if (screen === 'chats') {
     return shell(base)
   }
   if (screen === 'empty') {
-    return modifyFields(shell(base), {
-      accounts: () => [{ id: 'preview', title: 'You', chats: [] }],
+    return UiStruct.evolve(shell(base), {
+      accounts: [{ id: 'preview', title: 'You', chats: [] }],
     })
   }
   return base
 }
 
-export const initPreview: Runtime.ApplicationInit<Model, Message> = () => ({
-  model: previewModel(readScreen()),
+export const PreviewApp = AppDef.make({
+  init: () => previewModel(readScreen()),
+  update,
+  view,
+  subscriptions,
 })

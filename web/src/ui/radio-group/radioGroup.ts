@@ -1,14 +1,8 @@
 import * as Array from 'effect/Array'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
-import { type Update } from 'foldkit'
-import {
-  type Html,
-  type HtmlBuilder,
-  type KeyboardModifiers,
-} from 'foldkit/html'
-import { defineMessageUnion } from 'foldkit/message'
-import { modifyFields } from 'foldkit/struct'
+import { Component, UiSchema, type View } from 'effect/ui'
+import { Html, HtmlCommand } from 'effect/ui/html'
 
 import { view as labelView } from '../label/label'
 import './radioGroup.css'
@@ -16,12 +10,13 @@ import './radioGroup.css'
 export const Orientation = Schema.Literals(['Horizontal', 'Vertical'])
 export type Orientation = typeof Orientation.Type
 
-export type RadioOption = Readonly<{
-  value: string
-  label: string
-  description: Option.Option<string>
-  isDisabled: boolean
-}>
+export const RadioOption = Schema.Struct({
+  value: Schema.String,
+  label: Schema.String,
+  description: Schema.Option(Schema.String),
+  isDisabled: Schema.Boolean,
+})
+export type RadioOption = typeof RadioOption.Type
 
 export const Model = Schema.Struct({
   id: Schema.String,
@@ -30,25 +25,33 @@ export const Model = Schema.Struct({
 })
 export type Model = typeof Model.Type
 
-export const Message = defineMessageUnion({
-  SelectedOption: { index: Schema.Number, value: Schema.String },
+export const Message = UiSchema.TaggedEnum({
+  SelectedOption: {
+    index: Schema.Number,
+    value: Schema.String,
+    focus: Schema.Boolean,
+  },
   FocusedOption: { index: Schema.Number },
 })
 export type Message = typeof Message.Type
 
-export const OutMessage = defineMessageUnion({
+export const OutMessage = UiSchema.TaggedEnum({
   Selected: { value: Schema.String, index: Schema.Number },
 })
 export type OutMessage = typeof OutMessage.Type
 
-export type ViewInputs = Readonly<{
-  options: ReadonlyArray<RadioOption>
-  ariaLabel: string
-  orientation: Orientation
-  isDisabled: boolean
-  isReadOnly: boolean
-  name: Option.Option<string>
-}>
+export const ViewInputs = Schema.Struct({
+  options: Schema.Array(RadioOption),
+  ariaLabel: Schema.String,
+  orientation: Orientation,
+  isDisabled: Schema.Boolean,
+  isReadOnly: Schema.Boolean,
+  name: Schema.Option(Schema.String),
+})
+export type ViewInputs = typeof ViewInputs.Type
+
+const OptionButton = Html.ref('RadioGroupOption', 'button')
+const silent = () => Component.noop
 
 export const init = (config: Readonly<{ id: string }>): Model => ({
   id: config.id,
@@ -68,37 +71,14 @@ const optionDescriptionId = (id: string, index: number): string =>
 const wrapIndex = (index: number, length: number): number =>
   ((index % length) + length) % length
 
-export const update = (model: Model, message: Message) =>
-  Message.match<Update.ReturnWithOutMessage<Model, Message, OutMessage>>(
-    message,
-    {
-      SelectedOption: ({ index, value }) => ({
-        model: modifyFields(model, {
-          selectedValue: () => Option.some(value),
-          maybeFocusedIndex: () => Option.none(),
-        }),
-        outMessage: OutMessage.Selected({ value, index }),
-      }),
-      FocusedOption: ({ index }) => ({
-        model: modifyFields(model, {
-          maybeFocusedIndex: () => Option.some(index),
-        }),
-      }),
-    },
-  )
-
-const orientationName = (orientation: Orientation): string => {
-  if (orientation === 'Horizontal') {
-    return 'horizontal'
-  }
-  return 'vertical'
-}
+const orientationName = (orientation: Orientation): 'horizontal' | 'vertical' =>
+  orientation === 'Horizontal' ? 'horizontal' : 'vertical'
 
 export const view = (
   model: Model,
   inputs: ViewInputs,
-  h: HtmlBuilder<Message>,
-): Html => {
+  h: Html.H<Message>,
+): View.Content<Message> => {
   const isEnabledIndex = (index: number): boolean =>
     inputs.isDisabled === false &&
     Option.match(Array.get(inputs.options, index), {
@@ -153,36 +133,34 @@ export const view = (
     }
     return Option.none()
   }
-  const activation = (index: number) =>
-    Array.get(inputs.options, index).pipe(
-      Option.filter(
-        option => option.isDisabled === false && inputs.isDisabled === false,
+  const activation = (index: number, focus: boolean): Message | undefined =>
+    Option.getOrUndefined(
+      Array.get(inputs.options, index).pipe(
+        Option.filter(
+          option => option.isDisabled === false && inputs.isDisabled === false,
+        ),
+        Option.map(option =>
+          Message.SelectedOption({ index, value: option.value, focus }),
+        ),
       ),
-      Option.map(option => ({
-        focusSelector: `#${optionElementId(model.id, index)}`,
-        message: Message.SelectedOption({ index, value: option.value }),
-      })),
     )
   const handleKeyDown =
     (index: number) =>
-    (key: string, _modifiers: KeyboardModifiers) => {
+    ({ key }: Html.KeyPayload): Message | undefined => {
       if (key === ' ') {
         if (inputs.isReadOnly) {
-          return Option.none()
+          return undefined
         }
-        return activation(index)
+        return activation(index, true)
       }
       const maybeNext = navigationTarget(index, key)
       if (Option.isNone(maybeNext)) {
-        return Option.none()
+        return undefined
       }
       if (inputs.isReadOnly) {
-        return Option.some({
-          focusSelector: `#${optionElementId(model.id, maybeNext.value)}`,
-          message: Message.FocusedOption({ index: maybeNext.value }),
-        })
+        return Message.FocusedOption({ index: maybeNext.value })
       }
-      return activation(maybeNext.value)
+      return activation(maybeNext.value, true)
     }
   const direction = orientationName(inputs.orientation)
   const options = Array.map(inputs.options, (option, index) => {
@@ -191,94 +169,87 @@ export const view = (
       onNone: () => false,
       onSome: value => value === option.value,
     })
-    return h.keyed('div')(
-      option.value,
-      [h.Class('ui-radio')],
-      [
-        h.button(
-          [
-            h.Id(optionElementId(model.id, index)),
-            h.Class('ui-radio-control'),
-            h.Type('button'),
-            h.Role('radio'),
-            h.AriaChecked(isSelected),
-            h.AriaLabelledBy(optionLabelId(model.id, index)),
-            h.Tabindex(isEnabled && index === focusedIndex ? 0 : -1),
-            h.DataAttribute('state', isSelected ? 'checked' : 'unchecked'),
-            h.Disabled(isEnabled === false),
-            ...(index === focusedIndex
-              ? [h.DataAttribute('active', '')]
-              : []),
-            ...(inputs.isReadOnly
-              ? [h.DataAttribute('readonly', '')]
-              : []),
-            ...(Option.isSome(option.description)
-              ? [h.AriaDescribedBy(optionDescriptionId(model.id, index))]
-              : []),
-            ...(isEnabled && inputs.isReadOnly === false
-              ? [h.OnClick(Message.SelectedOption({ index, value: option.value }))]
-              : []),
-            ...(isEnabled
-              ? [h.OnKeyDownFocus(handleKeyDown(index))]
-              : []),
-          ],
-          [h.span([h.Class('ui-radio-indicator'), h.AriaHidden(true)])],
+    let control = h.button
+      .ref(OptionButton.at(String(index)))
+      .id(optionElementId(model.id, index))
+      .class('ui-radio-control')
+      .attrs({
+        type: 'button',
+        role: 'radio',
+        'aria-checked': isSelected ? 'true' : 'false',
+        'aria-labelledby': optionLabelId(model.id, index),
+        tabindex: isEnabled && index === focusedIndex ? '0' : '-1',
+        'data-state': isSelected ? 'checked' : 'unchecked',
+        disabled: isEnabled === false ? '' : undefined,
+        'data-active': index === focusedIndex ? '' : undefined,
+        'data-readonly': inputs.isReadOnly ? '' : undefined,
+        'aria-describedby': Option.isSome(option.description)
+          ? optionDescriptionId(model.id, index)
+          : undefined,
+      })
+    if (isEnabled && inputs.isReadOnly === false) {
+      control = control.on(
+        'click',
+        Message.SelectedOption({ index, value: option.value, focus: false }),
+      )
+    }
+    if (isEnabled) {
+      control = control.on('keydown', handleKeyDown(index), {
+        preventDefault: true,
+      })
+    }
+    return h.div
+      .key(option.value)
+      .class('ui-radio')
+      .children(
+        control.children(
+          h.span.class('ui-radio-indicator').attr('aria-hidden', 'true'),
         ),
-        h.div(
-          [h.Class('ui-radio-copy')],
-          [
-            labelView(
-              {
-                htmlFor: optionElementId(model.id, index),
-                id: optionLabelId(model.id, index),
-                text: option.label,
-                isDisabled: isEnabled === false,
-              },
-              h,
-            ),
-            Option.match(option.description, {
-              onNone: () => h.empty,
-              onSome: text =>
-                h.p(
-                  [
-                    h.Id(optionDescriptionId(model.id, index)),
-                    h.Class('ui-radio-description'),
-                  ],
-                  [text],
-                ),
-            }),
-          ],
+        h.div.class('ui-radio-copy').children(
+          labelView(
+            {
+              htmlFor: optionElementId(model.id, index),
+              id: optionLabelId(model.id, index),
+              text: option.label,
+              isDisabled: isEnabled === false,
+            },
+            h,
+          ),
+          Option.match(option.description, {
+            onNone: () => null,
+            onSome: text =>
+              h.p
+                .id(optionDescriptionId(model.id, index))
+                .class('ui-radio-description')
+                .children(text),
+          }),
         ),
-      ],
-    )
+      )
   })
   const hidden = model.selectedValue.pipe(
     Option.flatMap(value =>
       inputs.name.pipe(
         Option.map(name =>
-          h.input([h.Type('hidden'), h.Name(name), h.Value(value)]),
+          h.input.attrs({ type: 'hidden', name, value }),
         ),
       ),
     ),
-    Option.getOrElse(() => h.empty),
+    Option.getOrNull,
   )
-  return h.div(
-    [
-      h.Id(model.id),
-      h.Class('ui-radio-group'),
-      h.Role('radiogroup'),
-      h.AriaLabel(inputs.ariaLabel),
-      h.AriaOrientation(direction),
-      h.DataAttribute('orientation', direction),
-      ...(inputs.isDisabled
-        ? [h.AriaDisabled(true), h.DataAttribute('disabled', '')]
-        : []),
-      ...(inputs.isReadOnly
-        ? [h.AriaReadonly(true), h.DataAttribute('readonly', '')]
-        : []),
-    ],
-    Array.append(options, hidden),
-  )
+  return h.div
+    .id(model.id)
+    .class('ui-radio-group')
+    .attrs({
+      role: 'radiogroup',
+      'aria-label': inputs.ariaLabel,
+      'aria-orientation': direction,
+      'data-orientation': direction,
+      'aria-disabled': inputs.isDisabled ? 'true' : undefined,
+      'data-disabled': inputs.isDisabled ? '' : undefined,
+      'aria-readonly': inputs.isReadOnly ? 'true' : undefined,
+      'data-readonly': inputs.isReadOnly ? '' : undefined,
+    })
+    .children(...options, hidden)
 }
 
 const demoOptions: ReadonlyArray<RadioOption> = [
@@ -302,11 +273,12 @@ const demoOptions: ReadonlyArray<RadioOption> = [
   },
 ]
 
-export type DemoConfig = Readonly<{
-  orientation: Orientation
-  isDisabled: boolean
-  isReadOnly: boolean
-}>
+export const DemoConfig = Schema.Struct({
+  orientation: Orientation,
+  isDisabled: Schema.Boolean,
+  isReadOnly: Schema.Boolean,
+})
+export type DemoConfig = typeof DemoConfig.Type
 
 const defaultDemoConfig: DemoConfig = {
   orientation: 'Vertical',
@@ -323,9 +295,40 @@ const inputsFor = (config: DemoConfig): ViewInputs => ({
   name: Option.some('theme'),
 })
 
+export const RadioGroupDemo = Html.component({
+  name: 'RadioGroupDemo',
+  props: DemoConfig,
+  model: Model,
+  message: Message,
+  events: OutMessage,
+}).make({
+  init: () => init({ id: 'ui-radio-demo' }),
+  update: {
+    SelectedOption: ($, { index, value, focus }) => {
+      const next = $.evolve({
+        selectedValue: Option.some(value),
+        maybeFocusedIndex: Option.none(),
+      }).emit(OutMessage.Selected({ value, index }))
+      return focus
+        ? next.run(
+            HtmlCommand.focus(OptionButton.at(String(index)), silent, {
+              preventScroll: true,
+            }),
+          )
+        : next
+    },
+    FocusedOption: ($, { index }) =>
+      $.evolve({ maybeFocusedIndex: Option.some(index) }).run(
+        HtmlCommand.focus(OptionButton.at(String(index)), silent, {
+          preventScroll: true,
+        }),
+      ),
+  },
+  view: (h, model) =>
+    h.div.class('ui-radio-demo').children(view(model, inputsFor(h.props), h)),
+})
+
 export const demo = (config: DemoConfig = defaultDemoConfig) => ({
-  init: () => ({ model: init({ id: 'ui-radio-demo' }) }),
-  update,
-  view: (model: Model, h: HtmlBuilder<Message>) =>
-    h.div([h.Class('ui-radio-demo')], [view(model, inputsFor(config), h)]),
+  component: RadioGroupDemo,
+  props: config,
 })

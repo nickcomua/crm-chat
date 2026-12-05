@@ -1,8 +1,7 @@
 import * as Schema from 'effect/Schema'
-import * as Button from '@foldkit/ui/button'
-import type { Html, HtmlBuilder } from 'foldkit/html'
-import { defineMessageUnion } from 'foldkit/message'
-import { modifyFields } from 'foldkit/struct'
+import { UiSchema, type View } from 'effect/ui'
+import { Html } from 'effect/ui/html'
+import { Button } from 'effect/ui/kit'
 
 import './card.css'
 
@@ -13,7 +12,7 @@ const DemoModel = Schema.Struct({
 type DemoModel = typeof DemoModel.Type
 
 // MESSAGE
-const DemoMessage = defineMessageUnion({
+const DemoMessage = UiSchema.TaggedEnum({
   ClickedNote: {},
 })
 type DemoMessage = typeof DemoMessage.Type
@@ -23,7 +22,7 @@ export type ViewConfig = Readonly<{
   label?: string
 }>
 
-type ChildNode = Html | string
+type ChildNode<Message> = View.Input<Message>
 
 const classes = (base: string, extra: string | undefined): string => {
   if (extra === undefined || extra === '') {
@@ -32,119 +31,99 @@ const classes = (base: string, extra: string | undefined): string => {
   return `${base} ${extra}`
 }
 
-const shellAttributes = <Message>(
-  config: ViewConfig,
-  className: string,
-  h: HtmlBuilder<Message>,
-) => {
-  const named =
-    config.label === undefined ? [] : [h.AriaLabel(config.label)]
-  return [h.Class(classes(className, config.className)), ...named]
-}
-
 /** shadcn Card root. Stateless. Compose header, content, and footer inside. */
 export const view = <Message>(
   config: ViewConfig,
-  children: ReadonlyArray<ChildNode>,
-  h: HtmlBuilder<Message>,
-): Html =>
-  h.article(
-    [...shellAttributes(config, 'ui-card', h), h.DataAttribute('slot', 'card')],
-    children,
-  )
+  children: ReadonlyArray<ChildNode<Message>>,
+  h: Html.H<Message>,
+): View.Content<Message> =>
+  h.article
+    .class(classes('ui-card', config.className))
+    .attrs({
+      'aria-label': config.label,
+      'data-slot': 'card',
+    })
+    .children(...children)
 
 export const header = <Message>(
   config: ViewConfig,
-  children: ReadonlyArray<ChildNode>,
-  h: HtmlBuilder<Message>,
-): Html =>
-  h.header(
-    [
-      ...shellAttributes(config, 'ui-card-header', h),
-      h.DataAttribute('slot', 'card-header'),
-    ],
-    children,
-  )
+  children: ReadonlyArray<ChildNode<Message>>,
+  h: Html.H<Message>,
+): View.Content<Message> =>
+  h.header
+    .class(classes('ui-card-header', config.className))
+    .attrs({
+      'aria-label': config.label,
+      'data-slot': 'card-header',
+    })
+    .children(...children)
 
 export const title = <Message>(
   config: ViewConfig,
-  children: ReadonlyArray<ChildNode>,
-  h: HtmlBuilder<Message>,
-): Html =>
-  h.h3(
-    [
-      ...shellAttributes(config, 'ui-card-title', h),
-      h.DataAttribute('slot', 'card-title'),
-    ],
-    children,
-  )
+  children: ReadonlyArray<ChildNode<Message>>,
+  h: Html.H<Message>,
+): View.Content<Message> =>
+  h.h3
+    .class(classes('ui-card-title', config.className))
+    .attrs({
+      'aria-label': config.label,
+      'data-slot': 'card-title',
+    })
+    .children(...children)
 
 export const description = <Message>(
   config: ViewConfig,
-  children: ReadonlyArray<ChildNode>,
-  h: HtmlBuilder<Message>,
-): Html =>
-  h.p(
-    [
-      ...shellAttributes(config, 'ui-card-description', h),
-      h.DataAttribute('slot', 'card-description'),
-    ],
-    children,
-  )
+  children: ReadonlyArray<ChildNode<Message>>,
+  h: Html.H<Message>,
+): View.Content<Message> =>
+  h.p
+    .class(classes('ui-card-description', config.className))
+    .attrs({
+      'aria-label': config.label,
+      'data-slot': 'card-description',
+    })
+    .children(...children)
 
 export const action = <Message>(
   config: ViewConfig,
-  children: ReadonlyArray<ChildNode>,
-  h: HtmlBuilder<Message>,
-): Html =>
-  h.div(
-    [
-      ...shellAttributes(config, 'ui-card-action', h),
-      h.DataAttribute('slot', 'card-action'),
-    ],
-    children,
-  )
+  children: ReadonlyArray<ChildNode<Message>>,
+  h: Html.H<Message>,
+): View.Content<Message> =>
+  h.div
+    .class(classes('ui-card-action', config.className))
+    .attrs({
+      'aria-label': config.label,
+      'data-slot': 'card-action',
+    })
+    .children(...children)
 
 export const content = <Message>(
   config: ViewConfig,
-  children: ReadonlyArray<ChildNode>,
-  h: HtmlBuilder<Message>,
-): Html =>
-  h.div(
-    [
-      ...shellAttributes(config, 'ui-card-content', h),
-      h.DataAttribute('slot', 'card-content'),
-    ],
-    children,
-  )
+  children: ReadonlyArray<ChildNode<Message>>,
+  h: Html.H<Message>,
+): View.Content<Message> =>
+  h.div
+    .class(classes('ui-card-content', config.className))
+    .attrs({
+      'aria-label': config.label,
+      'data-slot': 'card-content',
+    })
+    .children(...children)
 
 export const footer = <Message>(
   config: ViewConfig,
-  children: ReadonlyArray<ChildNode>,
-  h: HtmlBuilder<Message>,
-): Html =>
-  h.footer(
-    [
-      ...shellAttributes(config, 'ui-card-footer', h),
-      h.DataAttribute('slot', 'card-footer'),
-    ],
-    children,
-  )
+  children: ReadonlyArray<ChildNode<Message>>,
+  h: Html.H<Message>,
+): View.Content<Message> =>
+  h.footer
+    .class(classes('ui-card-footer', config.className))
+    .attrs({
+      'aria-label': config.label,
+      'data-slot': 'card-footer',
+    })
+    .children(...children)
 
-// INIT
-export const demoInit = (): { model: DemoModel } => ({
-  model: { noted: false },
-})
-
-// UPDATE
-export const demoUpdate = (model: DemoModel, message: DemoMessage) =>
-  DemoMessage.match(message, {
-    ClickedNote: () => ({
-      model: modifyFields(model, { noted: () => true }),
-    }),
-  })
-
-const demoBody = (model: DemoModel, h: HtmlBuilder<DemoMessage>): Html =>
+const demoBody = (model: DemoModel, h: Html.H<DemoMessage>): View.Content<DemoMessage> =>
   view(
     { label: 'Billing question' },
     [
@@ -156,18 +135,12 @@ const demoBody = (model: DemoModel, h: HtmlBuilder<DemoMessage>): Html =>
           action(
             {},
             [
-              Button.view(
-                {
-                  isDisabled: model.noted,
-                  onClick: DemoMessage.ClickedNote(),
-                  toView: attributes =>
-                    h.button(
-                      [...attributes.button, h.Class('ui-card-button')],
-                      [model.noted ? 'Noted' : 'Note'],
-                    ),
-                },
-                h,
-              ),
+              Button(h, {
+                props: { disabled: model.noted },
+                onPress: DemoMessage.ClickedNote(),
+              })
+                .class('ui-card-button')
+                .children(model.noted ? 'Noted' : 'Note'),
             ],
             h,
           ),
@@ -180,8 +153,18 @@ const demoBody = (model: DemoModel, h: HtmlBuilder<DemoMessage>): Html =>
     h,
   )
 
-/** Static gallery snapshot of the card demo. Mount demoInit/demoUpdate/demoView to click it. */
-export const demo = (h: HtmlBuilder<DemoMessage>): Html =>
-  demoBody(demoInit().model, h)
+export const DemoComponent = Html.component({
+  name: 'CardDemo',
+  model: DemoModel,
+  message: DemoMessage,
+}).make({
+  init: () => ({ noted: false }),
+  update: {
+    ClickedNote: $ => $.evolve({ noted: true }),
+  },
+  view: (h, model) => demoBody(model, h),
+})
 
-export const demoView = demoBody
+/** Static gallery snapshot of the card demo. Mount DemoComponent to click it. */
+export const demo = (h: Html.H<DemoMessage>): View.Content<DemoMessage> =>
+  demoBody({ noted: false }, h)

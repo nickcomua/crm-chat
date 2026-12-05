@@ -24,12 +24,12 @@ Login was phone-code or QR, then dialog sync, history scan, live updates, and me
 
 Public `nickcomua/crm-chat`, empty history. `main` moves only by pull-request merge. A ruleset blocks direct pushes, including from admins, and requires the `check` workflow. Do not merge to `main` and do not push `main`. Do not open or update a pull request until the local CI job has passed: `nix flake check`, `nix build .#website .#desktop`, and `nix develop -c true`.
 
-- `web/` is the web shell: a Foldkit page with browser Telegram login and a Telegram Web chat shell. Read `web/FOLDKIT.md` and `web/AGENTS.md` before changing it. No React. Effect code starts at `web/node_modules/effect/AGENTS.md`.
+- `web/` is the web shell: an Effect UI (`effect/ui`) page with browser Telegram login and a Telegram Web chat shell. Read `web/AGENTS.md` and `web/node_modules/effect/AGENTS.md` before changing it. No React.
 - `desktop/` is the desktop shell: Tauri 2, packaged with crane as `cargo tauri build --no-bundle`. The Nix package is the app. AppImage and deb are withdrawn. It opens the same page; native Telegram TCP is KAM-43.
 - `crates/core` is the shared Rust core (`crm-chat-core`). It compiles for Linux and wasm32. TypeScript types are generated from it and committed at `web/src/generated/core.ts`. The core exports types only: no fixture function, no chat-list API, no sockets, no grammers. Design: `docs/plans/shared-core.md`.
 - Rust checks use crane, fenix, and `cargo clippy --all-targets -- --deny warnings`.
 - One dev shell: `nix develop`. Acceptance is `nix build` of the website and desktop package, plus `nix flake check`. A launched window is not the acceptance test.
 - No Convex, no Clerk, and no worker. Telegram application credentials are declared in `secretspec.toml` and injected at runtime by `secretspec run --provider bws`. They are not copied into the repo, not bundled, and not Vite build variables. See `docs/secrets.md`.
-- Foldkit skills are real files in `.agents/skills/`. `web/repos/foldkit` is an ignored local reference, not a submodule.
+- Effect skills are real files in `.agents/skills/`. Effect UI documentation and source ship inside `web/node_modules/effect/`.
 
 The page adapter is `web/src/telegram.ts`. In the desktop shell it calls Tauri commands backed by TDLib (`docs/plans/tdlib.md`), one database directory per account. In the browser it loads that same TDLib as WebAssembly and persists each account in IndexedDB through IDBFS. The core remains types only. Application API ID and hash come from SecretSpec at runtime. No credentials are bundled.

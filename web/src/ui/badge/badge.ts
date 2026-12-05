@@ -1,6 +1,7 @@
 import './badge.css'
 
-import type { Html, HtmlBuilder } from 'foldkit/html'
+import type { View } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
 
 export type BadgeVariant = 'default' | 'secondary' | 'destructive' | 'outline'
 
@@ -13,30 +14,25 @@ export type BadgeConfig = {
 
 export const view = <Message>(
   config: BadgeConfig,
-  h: HtmlBuilder<Message>,
-): Html => {
+  h: Html.H<Message>,
+): View.Content<Message> => {
   const variant = config.variant ?? 'default'
   const isLive = config.isLive ?? false
-  const liveAttributes = isLive
-    ? [h.Role('status'), h.AriaLive('polite')]
-    : []
-  const nameAttributes =
-    config.name === undefined ? [] : [h.AriaLabel(config.name)]
-  return h.span(
-    [
-      h.Class('ui-badge'),
-      h.DataAttribute('variant', variant),
-      ...liveAttributes,
-      ...nameAttributes,
-    ],
-    [config.label],
-  )
+  return h.span
+    .class('ui-badge')
+    .attrs({
+      'data-variant': variant,
+      role: isLive ? 'status' : undefined,
+      'aria-live': isLive ? 'polite' : undefined,
+      'aria-label': config.name,
+    })
+    .children(config.label)
 }
 
-export const demo = <Message>(h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [h.Class('ui-badge-demo')],
-    [
+export const demo = <Message>(h: Html.H<Message>): View.Content<Message> =>
+  h.div
+    .class('ui-badge-demo')
+    .children(
       view({ label: 'Online', variant: 'default' }, h),
       view({ label: 'Muted', variant: 'secondary' }, h),
       view({ label: 'Failed', variant: 'destructive' }, h),
@@ -45,5 +41,4 @@ export const demo = <Message>(h: HtmlBuilder<Message>): Html =>
         { label: '3', name: '3 unread', variant: 'default', isLive: true },
         h,
       ),
-    ],
-  )
+    )

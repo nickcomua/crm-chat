@@ -1,9 +1,11 @@
+import * as Effect from 'effect/Effect'
 import * as Redacted from 'effect/Redacted'
-import { Command, given, message, model, story } from 'foldkit/story'
-import { modifyFields } from 'foldkit/struct'
+import { UiStruct } from 'effect/ui'
+import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import {
+  App,
   BeginLogin,
   Disconnect,
   Message,
@@ -11,7 +13,6 @@ import {
   Refresh,
   Restore,
   initialModel,
-  update,
 } from './main'
 import { AuthResult } from './telegram'
 
@@ -25,186 +26,167 @@ const second = {
   title: 'Second',
   chats: [{ id: 'second:1', title: 'Broadcast', kind: 'Channel' }],
 } satisfies typeof import('./telegram').Account.Type
-const signedIn: Model = modifyFields(initialModel, {
-  login: () => ({ _tag: 'Closed' }),
-  accounts: () => [first],
-  selectedAccountId: () => first.id,
-  apiId: () => '12345',
-  apiHash: () => Redacted.make('0123456789abcdef0123456789abcdef'),
+const signedIn: Model = UiStruct.evolve(initialModel, {
+  login: { _tag: 'Closed' },
+  accounts: [first],
+  selectedAccountId: first.id,
+  apiId: '12345',
+  apiHash: Redacted.make('0123456789abcdef0123456789abcdef'),
 })
 
 test('attaching another account preserves the first account and switching selects it', () => {
-  story(
-    update,
-    given(signedIn),
-    message(Message.ClickedAddAccount()),
-    message(Message.ClickedQrLogin()),
-    Command.resolve(
-      BeginLogin,
-      Message.SucceededAuthenticate({
-        result: AuthResult.Authorized({ account: second }),
-        sourceId: '',
-      }),
-    ),
-    Command.resolve(Refresh, Message.SucceededRefresh({ account: second })),
-    model(current => {
-      expect(current.accounts).toEqual([first, second])
-      expect(current.selectedAccountId).toBe('second')
-    }),
-    message(Message.SelectedAccount({ id: 'first' })),
-    model(current => {
-      expect(current.selectedAccountId).toBe('first')
-      expect(current.accounts[0]?.chats[0]?.kind).toBe('Dialog')
-    }),
-  )
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(signedIn)
+      .send(Message.ClickedAddAccount())
+      .send(Message.ClickedQrLogin())
+      .resolve(
+        BeginLogin,
+        Message.SucceededAuthenticate({
+          result: AuthResult.Authorized({ account: second }),
+          sourceId: '',
+        }),
+      )
+      .resolve(Refresh, Message.SucceededRefresh({ account: second }))
+    expect(s.model.accounts).toEqual([first, second])
+    expect(s.model.selectedAccountId).toBe('second')
+    s.send(Message.SelectedAccount({ id: 'first' }))
+    expect(s.model.selectedAccountId).toBe('first')
+    expect(s.model.accounts[0]?.chats[0]?.kind).toBe('Dialog')
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('cancelled QR authentication cannot reattach itself or overwrite a new login', () => {
-  const scanning = modifyFields(signedIn, {
-    login: () => ({ _tag: 'Qr', id: 'cancelled', image: 'image' }),
+  const scanning = UiStruct.evolve(signedIn, {
+    login: { _tag: 'Qr', id: 'cancelled', image: 'image' },
   })
-  story(
-    update,
-    given(scanning),
-    message(Message.ClickedCancel()),
-    Command.resolve(Disconnect, Message.CompletedDisconnect()),
-    message(Message.ClickedAddAccount()),
-    message(
-      Message.SucceededAuthenticate({
-        sourceId: 'cancelled',
-        result: AuthResult.Authorized({ account: second }),
-      }),
-    ),
-    message(
-      Message.FailedAuthenticate({ sourceId: 'cancelled', error: 'old error' }),
-    ),
-    model(current => {
-      expect(current.login._tag).toBe('Editing')
-      expect(current.accounts).toEqual([first])
-      expect(current.error).toBe('')
-    }),
-  )
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(scanning)
+      .send(Message.ClickedCancel())
+      .resolve(Disconnect, Message.CompletedDisconnect())
+      .send(Message.ClickedAddAccount())
+      .send(
+        Message.SucceededAuthenticate({
+          sourceId: 'cancelled',
+          result: AuthResult.Authorized({ account: second }),
+        }),
+      )
+      .send(
+        Message.FailedAuthenticate({
+          sourceId: 'cancelled',
+          error: 'old error',
+        }),
+      )
+    expect(s.model.login._tag).toBe('Editing')
+    expect(s.model.accounts).toEqual([first])
+    expect(s.model.error).toBe('')
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('a chat-list failure keeps the authenticated account available for retry', () => {
-  story(
-    update,
-    given(signedIn),
-    message(Message.ClickedRefresh()),
-    Command.resolve(Refresh, Message.FailedRefresh()),
-    model(current => {
-      expect(current.accounts).toEqual([first])
-      expect(current.status).toBe('Ready')
-      expect(current.error).toContain('Could not load chats')
-    }),
-    message(Message.ClickedRefresh()),
-    Command.resolve(Refresh, Message.SucceededRefresh({ account: first })),
-    model(current => {
-      expect(current.error).toBe('')
-      expect(current.accounts).toEqual([first])
-    }),
-  )
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(signedIn)
+      .send(Message.ClickedRefresh())
+      .resolve(Refresh, Message.FailedRefresh())
+    expect(s.model.accounts).toEqual([first])
+    expect(s.model.status).toBe('Ready')
+    expect(s.model.error).toContain('Could not load chats')
+    s.send(Message.ClickedRefresh()).resolve(
+      Refresh,
+      Message.SucceededRefresh({ account: first }),
+    )
+    expect(s.model.error).toBe('')
+    expect(s.model.accounts).toEqual([first])
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('a failed login can be retried without losing application credentials', () => {
-  story(
-    update,
-    given(modifyFields(signedIn, { login: () => ({ _tag: 'Editing' }) })),
-    message(Message.ClickedPhoneLogin()),
-    Command.resolve(
-      BeginLogin,
-      Message.FailedAuthenticate({ sourceId: '', error: 'Try again' }),
-    ),
-    model(current => {
-      expect(current.status).toBe('Ready')
-      expect(current.error).toBe('Try again')
-      expect(current.apiId).toBe('12345')
-    }),
-    message(Message.ClickedPhoneLogin()),
-    Command.resolve(
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(UiStruct.evolve(signedIn, { login: { _tag: 'Editing' } }))
+      .send(Message.ClickedPhoneLogin())
+      .resolve(
+        BeginLogin,
+        Message.FailedAuthenticate({ sourceId: '', error: 'Try again' }),
+      )
+    expect(s.model.status).toBe('Ready')
+    expect(s.model.error).toBe('Try again')
+    expect(s.model.apiId).toBe('12345')
+    s.send(Message.ClickedPhoneLogin()).resolve(
       BeginLogin,
       Message.SucceededAuthenticate({
         sourceId: '',
         result: AuthResult.Code({ id: 'retry' }),
       }),
-    ),
-    model(current => {
-      expect(current.login).toEqual({ _tag: 'Code', id: 'retry' })
-      expect(current.error).toBe('')
-    }),
-  )
+    )
+    expect(s.model.login).toEqual({ _tag: 'Code', id: 'retry' })
+    expect(s.model.error).toBe('')
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('a QR poll that reaches Ready opens the chat list', () => {
-  story(
-    update,
-    given(
-      modifyFields(signedIn, {
-        login: () => ({ _tag: 'Qr', id: 'qr', image: 'old' }),
-        accounts: () => [],
-        selectedAccountId: () => '',
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(
+      UiStruct.evolve(signedIn, {
+        login: { _tag: 'Qr', id: 'qr', image: 'old' },
+        accounts: [],
+        selectedAccountId: '',
       }),
-    ),
-    message(
+    ).send(
       Message.SucceededAuthenticate({
         sourceId: 'qr',
         result: AuthResult.Qr({ id: 'qr', image: 'refreshed' }),
       }),
-    ),
-    model(current => {
-      expect(current.login).toEqual({
-        _tag: 'Qr',
-        id: 'qr',
-        image: 'refreshed',
-      })
-    }),
-    message(
+    )
+    expect(s.model.login).toEqual({
+      _tag: 'Qr',
+      id: 'qr',
+      image: 'refreshed',
+    })
+    s.send(
       Message.SucceededAuthenticate({
         sourceId: 'qr',
         result: AuthResult.Authorized({ account: first }),
       }),
-    ),
-    Command.resolve(Refresh, Message.SucceededRefresh({ account: first })),
-    model(current => {
-      expect(current.login._tag).toBe('Closed')
-      expect(current.accounts).toEqual([first])
-      expect(current.selectedAccountId).toBe('first')
-    }),
-  )
+    ).resolve(Refresh, Message.SucceededRefresh({ account: first }))
+    expect(s.model.login._tag).toBe('Closed')
+    expect(s.model.accounts).toEqual([first])
+    expect(s.model.selectedAccountId).toBe('first')
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('a successful QR poll clears a transient authentication error', () => {
-  story(
-    update,
-    given(
-      modifyFields(signedIn, {
-        login: () => ({ _tag: 'Qr', id: 'qr', image: 'old' }),
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(
+      UiStruct.evolve(signedIn, {
+        login: { _tag: 'Qr', id: 'qr', image: 'old' },
       }),
-    ),
-    message(
-      Message.FailedAuthenticate({
-        sourceId: 'qr',
-        error: 'Temporary failure',
-      }),
-    ),
-    message(
-      Message.SucceededAuthenticate({
-        sourceId: 'qr',
-        result: AuthResult.Qr({ id: 'qr', image: 'new' }),
-      }),
-    ),
-    model(current => {
-      expect(current.error).toBe('')
-      expect(current.login).toEqual({ _tag: 'Qr', id: 'qr', image: 'new' })
-    }),
-  )
+    )
+      .send(
+        Message.FailedAuthenticate({
+          sourceId: 'qr',
+          error: 'Temporary failure',
+        }),
+      )
+      .send(
+        Message.SucceededAuthenticate({
+          sourceId: 'qr',
+          result: AuthResult.Qr({ id: 'qr', image: 'new' }),
+        }),
+      )
+    expect(s.model.error).toBe('')
+    expect(s.model.login).toEqual({ _tag: 'Qr', id: 'qr', image: 'new' })
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('startup restores a saved account after credentials load', () => {
-  story(
-    update,
-    given(initialModel),
-    message(
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(initialModel).send(
       Message.CompletedLoadAppCredentials({
         credentials: {
           _tag: 'Present',
@@ -212,12 +194,10 @@ test('startup restores a saved account after credentials load', () => {
           apiHash: Redacted.make('0123456789abcdef0123456789abcdef'),
         },
       }),
-    ),
-    model(current => {
-      expect(current.appCredentials).toBe('Supplied')
-      expect(current.status).toBe('Busy')
-    }),
-    Command.resolve(
+    )
+    expect(s.model.appCredentials).toBe('Supplied')
+    expect(s.model.status).toBe('Busy')
+    s.resolve(
       Restore,
       Message.CompletedRestore({
         accounts: [first],
@@ -232,21 +212,17 @@ test('startup restores a saved account after credentials load', () => {
           },
         ],
       }),
-    ),
-    model(current => {
-      expect(current.login._tag).toBe('Closed')
-      expect(current.status).toBe('Ready')
-      expect(current.accounts).toEqual([first])
-      expect(current.selectedAccountId).toBe('first')
-      expect(current.faces[0]?.preview).toBe('joined Telegram')
-    }),
-    message(
+    )
+    expect(s.model.login._tag).toBe('Closed')
+    expect(s.model.status).toBe('Ready')
+    expect(s.model.accounts).toEqual([first])
+    expect(s.model.selectedAccountId).toBe('first')
+    expect(s.model.faces[0]?.preview).toBe('joined Telegram')
+    s.send(
       Message.CompletedLoadAppCredentials({
         credentials: { _tag: 'Absent' },
       }),
-    ),
-    model(current => {
-      expect(current.accounts).toEqual([first])
-    }),
-  )
+    )
+    expect(s.model.accounts).toEqual([first])
+  }).pipe(Effect.scoped, Effect.runSync)
 })

@@ -1,47 +1,42 @@
-import {
-  click,
-  expect,
-  expectHandled,
-  expectIgnored,
-  given,
-  keydown,
-  role,
-  scene,
-  selector,
-} from 'foldkit/scene'
+import * as Effect from 'effect/Effect'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
 import { test } from 'vitest'
 
 import { demo } from './switch'
 
+const notificationsHiddenInput = Locator.and(
+  Locator.tag('input'),
+  Locator.attr('name', 'notifications'),
+)
+
 test('Space and click toggle the switch; read-only and disabled do not', () => {
-  const program = demo()
-  scene(
-    { update: program.update, view: program.view },
-    given(program.init().model),
-    expect(role('switch', { name: 'Notifications' })).not.toBeChecked(),
-    expect(role('switch', { name: 'Notifications' })).toHaveAttr(
-      'data-state',
-      'unchecked',
-    ),
-    keydown(role('switch', { name: 'Notifications' }), ' '),
-    expectHandled(),
-    expect(role('switch', { name: 'Notifications' })).toBeChecked(),
-    expect(selector('input[name="notifications"]')).toHaveValue('on'),
-    click(role('switch', { name: 'Notifications' })),
-    expectHandled(),
-    expect(role('switch', { name: 'Notifications' })).not.toBeChecked(),
-    keydown(role('switch', { name: 'Notifications' }), 'Enter'),
-    expectHandled(),
-    expect(role('switch', { name: 'Notifications' })).toBeChecked(),
-    keydown(role('switch', { name: 'Notifications' }), 'a'),
-    expectIgnored(),
-    expect(role('switch', { name: 'Locked notifications' })).toHaveAttr(
-      'aria-readonly',
-      'true',
-    ),
-    keydown(role('switch', { name: 'Locked notifications' }), ' '),
-    expectIgnored(),
-    expect(role('switch', { name: 'Locked notifications' })).toBeChecked(),
-    expect(role('switch', { name: 'Disabled notifications' })).toBeDisabled(),
-  )
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(demo, {})
+    s.expect(HtmlLocator.role('switch', { name: 'Notifications' }))
+      .toBeChecked(false)
+      .expect(HtmlLocator.role('switch', { name: 'Notifications' }))
+      .toHaveAttribute('data-state', 'unchecked')
+      .keydown(HtmlLocator.role('switch', { name: 'Notifications' }), ' ')
+      .expect(HtmlLocator.role('switch', { name: 'Notifications' }))
+      .toBeChecked()
+      .expect(notificationsHiddenInput)
+      .toHaveValue('on')
+      .click(HtmlLocator.role('switch', { name: 'Notifications' }))
+      .expect(HtmlLocator.role('switch', { name: 'Notifications' }))
+      .toBeChecked(false)
+      .keydown(HtmlLocator.role('switch', { name: 'Notifications' }), 'Enter')
+      .expect(HtmlLocator.role('switch', { name: 'Notifications' }))
+      .toBeChecked()
+      .keydown(HtmlLocator.role('switch', { name: 'Notifications' }), 'a')
+      .expectIgnored()
+      .expect(HtmlLocator.role('switch', { name: 'Locked notifications' }))
+      .toHaveAttribute('aria-readonly', 'true')
+      .keydown(HtmlLocator.role('switch', { name: 'Locked notifications' }), ' ')
+      .expectIgnored()
+      .expect(HtmlLocator.role('switch', { name: 'Locked notifications' }))
+      .toBeChecked()
+      .expect(HtmlLocator.role('switch', { name: 'Disabled notifications' }))
+      .toBeDisabled()
+  }).pipe(Effect.scoped, Effect.runSync)
 })

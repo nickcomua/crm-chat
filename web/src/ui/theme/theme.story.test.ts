@@ -1,109 +1,95 @@
+import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
-import { Command, given, message, model, story } from 'foldkit/story'
-import { modifyFields } from 'foldkit/struct'
+import { UiStruct } from 'effect/ui'
+import { HtmlCommand } from 'effect/ui/html'
+import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import {
   ApplyTheme,
-  FocusThemeOption,
   Message,
+  ThemeDemo,
   initialModel,
   resolvedScheme,
   themeDomPlan,
-  update,
 } from './theme'
 
 test('system preference follows the operating system once it is known', () => {
-  story(
-    update,
-    given(initialModel),
-    message(Message.UpdatedSystemScheme({ scheme: 'Dark' })),
-    model(current => {
-      expect(current.preference).toBe('System')
-      expect(current.maybeSystemScheme).toEqual(Option.some('Dark'))
-      expect(resolvedScheme(current)).toBe('Dark')
-    }),
-    Command.expectExact(
-      ApplyTheme({
+  Effect.gen(function* () {
+    const s = yield* Story.make(ThemeDemo, {})
+    s.given(initialModel).send(Message.UpdatedSystemScheme({ scheme: 'Dark' }))
+    expect(s.model.preference).toBe('System')
+    expect(s.model.maybeSystemScheme).toEqual(Option.some('Dark'))
+    expect(resolvedScheme(s.model)).toBe('Dark')
+    s.expectExact(
+      ApplyTheme.make({
         preference: 'System',
         maybeSystemScheme: Option.some('Dark'),
       }),
-    ),
-    Command.resolve(ApplyTheme, Message.CompletedApplyTheme()),
-  )
+    ).resolve(ApplyTheme, Message.CompletedApplyTheme())
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('an explicit scheme ignores a later operating-system change', () => {
-  story(
-    update,
-    given(initialModel),
-    message(Message.SelectedPreference({ preference: 'Light' })),
-    Command.resolve(ApplyTheme, Message.CompletedApplyTheme()),
-    message(Message.UpdatedSystemScheme({ scheme: 'Dark' })),
-    model(current => {
-      expect(current.preference).toBe('Light')
-      expect(resolvedScheme(current)).toBe('Light')
-      expect(current.maybeSystemScheme).toEqual(Option.some('Dark'))
-    }),
-    Command.expectNone(),
-  )
+  Effect.gen(function* () {
+    const s = yield* Story.make(ThemeDemo, {})
+    s.given(initialModel)
+      .send(Message.SelectedPreference({ preference: 'Light' }))
+      .resolve(ApplyTheme, Message.CompletedApplyTheme())
+      .send(Message.UpdatedSystemScheme({ scheme: 'Dark' }))
+      .expectNone()
+    expect(s.model.preference).toBe('Light')
+    expect(resolvedScheme(s.model)).toBe('Light')
+    expect(s.model.maybeSystemScheme).toEqual(Option.some('Dark'))
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('arrow keys wrap and home returns to system', () => {
-  const dark = modifyFields(initialModel, { preference: () => 'Dark' })
-  story(
-    update,
-    given(dark),
-    message(Message.PressedThemeKey({ key: 'ArrowRight' })),
-    model(current => {
-      expect(current.preference).toBe('System')
-    }),
-    Command.resolve(ApplyTheme, Message.CompletedApplyTheme()),
-    Command.resolve(FocusThemeOption, Message.CompletedFocusThemeOption()),
-    message(Message.PressedThemeKey({ key: 'End' })),
-    model(current => {
-      expect(current.preference).toBe('Dark')
-    }),
-    Command.resolve(ApplyTheme, Message.CompletedApplyTheme()),
-    Command.resolve(FocusThemeOption, Message.CompletedFocusThemeOption()),
-    message(Message.PressedThemeKey({ key: 'Home' })),
-    model(current => {
-      expect(current.preference).toBe('System')
-    }),
-    Command.resolve(ApplyTheme, Message.CompletedApplyTheme()),
-    Command.resolve(FocusThemeOption, Message.CompletedFocusThemeOption()),
-  )
+  const dark = UiStruct.evolve(initialModel, { preference: 'Dark' })
+  Effect.gen(function* () {
+    const s = yield* Story.make(ThemeDemo, {})
+    s.given(dark).send(Message.PressedThemeKey({ key: 'ArrowRight' }))
+    expect(s.model.preference).toBe('System')
+    s.resolve(ApplyTheme, Message.CompletedApplyTheme())
+      .resolve(HtmlCommand.Focus, { found: true })
+      .send(Message.PressedThemeKey({ key: 'End' }))
+    expect(s.model.preference).toBe('Dark')
+    s.resolve(ApplyTheme, Message.CompletedApplyTheme())
+      .resolve(HtmlCommand.Focus, { found: true })
+      .send(Message.PressedThemeKey({ key: 'Home' }))
+    expect(s.model.preference).toBe('System')
+    s.resolve(ApplyTheme, Message.CompletedApplyTheme()).resolve(
+      HtmlCommand.Focus,
+      { found: true },
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('reading a stored dark preference applies dark without waiting for the OS', () => {
-  story(
-    update,
-    given(initialModel),
-    message(Message.CompletedReadPreference({ preference: 'Dark' })),
-    model(current => {
-      expect(current.preference).toBe('Dark')
-      expect(resolvedScheme(current)).toBe('Dark')
-    }),
-    Command.expectExact(
-      ApplyTheme({
+  Effect.gen(function* () {
+    const s = yield* Story.make(ThemeDemo, {})
+    s.given(initialModel).send(
+      Message.CompletedReadPreference({ preference: 'Dark' }),
+    )
+    expect(s.model.preference).toBe('Dark')
+    expect(resolvedScheme(s.model)).toBe('Dark')
+    s.expectExact(
+      ApplyTheme.make({
         preference: 'Dark',
         maybeSystemScheme: Option.none(),
       }),
-    ),
-    Command.resolve(ApplyTheme, Message.CompletedApplyTheme()),
-  )
+    ).resolve(ApplyTheme, Message.CompletedApplyTheme())
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('clicking the current preference does not apply again', () => {
-  story(
-    update,
-    given(initialModel),
-    message(Message.SelectedPreference({ preference: 'System' })),
-    model(current => {
-      expect(current.preference).toBe('System')
-    }),
-    Command.expectNone(),
-  )
+  Effect.gen(function* () {
+    const s = yield* Story.make(ThemeDemo, {})
+    s.given(initialModel)
+      .send(Message.SelectedPreference({ preference: 'System' }))
+      .expectNone()
+    expect(s.model.preference).toBe('System')
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('system theme leaves the OS media query in charge until the scheme is known', () => {

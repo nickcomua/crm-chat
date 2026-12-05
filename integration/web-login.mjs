@@ -1,15 +1,15 @@
 #!/usr/bin/env node
-// Production-website QR login. Serves the website with integration/website_serve.py,
-// approves the QR with a copy of a saved test-account session, and checks the
+// Production-website QR login. Serves the website with `vite preview`
+// (CRM_CHAT_WEBSITE_SERVE ROOT PORT), approves the QR with a copy of a saved test-account session, and checks the
 // chat list, a real last-message preview, opened history, a reload, and a
 // redeploy from CRM_CHAT_WEBSITE_PREVIOUS onto CRM_CHAT_WEBSITE. Never prints
 // secrets.
 import { spawn } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 
 // The wasm glue is `var createTdwebModule = factory`. Its parameter has the
@@ -551,10 +551,7 @@ const plantLiveSnapshot = async () => {
 
 const root = process.env.CRM_CHAT_WEBSITE
 const previous = process.env.CRM_CHAT_WEBSITE_PREVIOUS
-const python = process.env.CRM_CHAT_PYTHON ?? 'python3'
-const serveScript =
-  process.env.CRM_CHAT_WEBSITE_SERVE ??
-  fileURLToPath(new URL('./website_serve.py', import.meta.url))
+const serveScript = process.env.CRM_CHAT_WEBSITE_SERVE ?? ''
 const playwrightCore = process.env.PLAYWRIGHT_CORE
 const chromium = process.env.CHROMIUM
 const shots =
@@ -608,7 +605,7 @@ if (!previous || !existsSync(join(previous, 'index.html'))) {
   )
   process.exit(1)
 }
-if (!existsSync(serveScript)) {
+if (serveScript === '' || !existsSync(serveScript)) {
   console.error('integration-test-web: website server is missing')
   process.exit(1)
 }
@@ -645,25 +642,37 @@ const profile = join(work, 'profile')
 const redeployProfile = join(work, 'redeploy-profile')
 const serveLink = join(work, 'site')
 await symlink(previous, serveLink)
-const server = spawn(python, [serveScript, serveLink, '0'], {
-  env: process.env,
-  stdio: ['ignore', 'pipe', 'inherit'],
-})
-const pageUrl = await new Promise((resolve, reject) => {
-  let buffer = ''
-  const onExit = code => reject(new Error(`website server exited ${code}`))
-  server.once('exit', onExit)
-  server.once('error', reject)
-  server.stdout.on('data', chunk => {
-    buffer += String(chunk)
-    const line = buffer.split('\n')[0]
-    if (!buffer.includes('\n') || !line.startsWith('serving website on ')) {
-      return
-    }
-    server.off('exit', onExit)
-    resolve(line.slice('serving website on '.length).trim())
+const port = await new Promise((resolve, reject) => {
+  const probe = createServer()
+  probe.once('error', reject)
+  probe.listen(0, '127.0.0.1', () => {
+    const { port: free } = probe.address()
+    probe.close(() => resolve(free))
   })
 })
+const server = spawn(serveScript, [serveLink, String(port)], {
+  env: process.env,
+  stdio: ['ignore', 'inherit', 'inherit'],
+})
+const pageUrl = `http://127.0.0.1:${port}/`
+const serverExit = new Promise((_, reject) => {
+  server.once('exit', code => reject(new Error(`website server exited ${code}`)))
+  server.once('error', reject)
+})
+serverExit.catch(() => undefined)
+const serverUp = (async () => {
+  for (;;) {
+    const ok = await fetch(pageUrl).then(
+      response => response.ok,
+      () => false,
+    )
+    if (ok) {
+      return
+    }
+    await delay(100)
+  }
+})()
+await Promise.race([serverUp, serverExit])
 note(`serving website on ${pageUrl}`)
 const timingPath = join(shots, 'timing.log')
 let started = Date.now()

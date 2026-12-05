@@ -17,7 +17,7 @@ export default [
         "error",
         { packageNames: ["effect"] },
       ],
-      // Foldkit formats with oxfmt. The plugin's dprint rule fights that.
+      // This project formats with oxfmt. The plugin's dprint rule fights that.
       "@effect/dprint": "off",
     },
   },

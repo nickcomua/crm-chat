@@ -1,13 +1,6 @@
-import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
-import { type Update } from 'foldkit'
-import {
-  type Html,
-  type HtmlBuilder,
-  type KeyboardModifiers,
-} from 'foldkit/html'
-import { defineMessageUnion } from 'foldkit/message'
-import { modifyFields } from 'foldkit/struct'
+import { UiSchema, type View } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
 import { view as labelView } from '../label/label'
 import './checkbox.css'
@@ -51,81 +44,71 @@ const labelElementId = (id: string): string => `${id}-label`
 
 export const view = <Message>(
   config: ViewConfig<Message>,
-  h: HtmlBuilder<Message>,
-): Html => {
+  h: Html.H<Message>,
+): View.Content<Message> => {
   const isDisabled = config.isDisabled === true
   const isReadOnly = config.isReadOnly === true
   const isIndeterminate = config.isIndeterminate === true
   const isInteractive = isDisabled === false && isReadOnly === false
   const state = checkedState(config.isChecked, isIndeterminate)
   const toggled = nextChecked(config.isChecked, isIndeterminate)
-  const onKeyDown = (
-    key: string,
-    _modifiers: KeyboardModifiers,
-  ): Option.Option<Message> => {
+  const onKeyDown = ({ key }: Html.KeyPayload): Message | undefined => {
     if (isInteractive === false) {
-      return Option.none()
+      return undefined
     }
     if (key === ' ' || key === 'Enter') {
-      return Option.some(config.onToggle(toggled))
+      return config.onToggle(toggled)
     }
-    return Option.none()
+    return undefined
   }
-  const control = h.button(
-    [
-      h.Id(config.id),
-      h.Class('ui-checkbox-control'),
-      h.Type('button'),
-      h.Role('checkbox'),
-      h.AriaChecked(isIndeterminate ? 'mixed' : config.isChecked),
-      h.AriaRequired(config.isRequired === true),
-      h.DataAttribute('state', state),
-      h.Disabled(isDisabled),
-      ...(isReadOnly
-        ? [h.AriaReadonly(true), h.DataAttribute('readonly', '')]
-        : []),
-      ...(config.label === undefined
-        ? []
-        : [h.AriaLabelledBy(labelElementId(config.id))]),
-      ...(config.ariaLabel === undefined || config.label !== undefined
-        ? []
-        : [h.AriaLabel(config.ariaLabel)]),
-      ...(config.describedBy === undefined
-        ? []
-        : [h.AriaDescribedBy(config.describedBy)]),
-      ...(isInteractive
-        ? [h.OnClick(config.onToggle(toggled)), h.OnKeyDownPreventDefault(onKeyDown)]
-        : [h.OnKeyDownPreventDefault(onKeyDown)]),
-    ],
-    [h.span([h.Class('ui-checkbox-indicator'), h.AriaHidden(true)])],
-  )
-  return h.div(
-    [h.Class('ui-checkbox')],
-    [
-      control,
-      ...(config.label === undefined
-        ? []
-        : [
-            labelView(
-              {
-                htmlFor: config.id,
-                id: labelElementId(config.id),
-                text: config.label,
-                isDisabled,
-              },
-              h,
-            ),
-          ]),
-      ...(config.name === undefined || config.isChecked === false
-        ? []
-        : [
-            h.input([
-              h.Type('hidden'),
-              h.Name(config.name),
-              h.Value(config.value === undefined ? 'on' : config.value),
-            ]),
-          ]),
-    ],
+  const baseControl = h.button
+    .class('ui-checkbox-control')
+    .attrs({
+      id: config.id,
+      type: 'button',
+      role: 'checkbox',
+      'aria-checked': isIndeterminate ? 'mixed' : `${config.isChecked}`,
+      'aria-required': `${config.isRequired === true}`,
+      'data-state': state,
+      'aria-readonly': isReadOnly ? 'true' : undefined,
+      'data-readonly': isReadOnly ? '' : undefined,
+      'aria-labelledby':
+        config.label === undefined ? undefined : labelElementId(config.id),
+      'aria-label':
+        config.ariaLabel !== undefined && config.label === undefined
+          ? config.ariaLabel
+          : undefined,
+      'aria-describedby': config.describedBy,
+    })
+    .disabled(isDisabled)
+    .on('keydown', onKeyDown, { preventDefault: true })
+    .children(
+      h.span.class('ui-checkbox-indicator').attr('aria-hidden', 'true'),
+    )
+  const control = isInteractive
+    ? baseControl.on('click', config.onToggle(toggled))
+    : baseControl
+  return h.div.class('ui-checkbox').children(
+    control,
+    config.label === undefined
+      ? undefined
+      : labelView(
+          {
+            htmlFor: config.id,
+            id: labelElementId(config.id),
+            text: config.label,
+            isDisabled,
+          },
+          h,
+        ),
+    config.name === undefined || config.isChecked === false
+      ? undefined
+      : h.input
+          .attrs({
+            type: 'hidden',
+            name: config.name,
+          })
+          .value(config.value === undefined ? 'on' : config.value),
   )
 }
 
@@ -135,40 +118,33 @@ const Model = Schema.Struct({
   partialIndeterminate: Schema.Boolean,
   locked: Schema.Boolean,
 })
-type Model = typeof Model.Type
 
-const Message = defineMessageUnion({
+const Message = UiSchema.TaggedEnum({
   ToggledAccepted: { isChecked: Schema.Boolean },
   ToggledPartial: { isChecked: Schema.Boolean },
 })
-type Message = typeof Message.Type
 
-const init = (): Update.Return<Model, Message> => ({
-  model: {
+export const demo = Html.component({
+  name: 'CheckboxDemo',
+  model: Model,
+  message: Message,
+}).make({
+  init: () => ({
     accepted: false,
     partial: false,
     partialIndeterminate: true,
     locked: true,
-  },
-})
-
-const update = (model: Model, message: Message) =>
-  Message.match<Update.Return<Model, Message>>(message, {
-    ToggledAccepted: ({ isChecked }) => ({
-      model: modifyFields(model, { accepted: () => isChecked }),
-    }),
-    ToggledPartial: ({ isChecked }) => ({
-      model: modifyFields(model, {
-        partial: () => isChecked,
-        partialIndeterminate: () => false,
+  }),
+  update: {
+    ToggledAccepted: ($, { isChecked }) => $.evolve({ accepted: isChecked }),
+    ToggledPartial: ($, { isChecked }) =>
+      $.evolve({
+        partial: isChecked,
+        partialIndeterminate: false,
       }),
-    }),
-  })
-
-const demoView = (model: Model, h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [h.Class('ui-checkbox-demo')],
-    [
+  },
+  view: (h, model) =>
+    h.div.class('ui-checkbox-demo').children(
       view(
         {
           id: 'accept-terms',
@@ -209,11 +185,5 @@ const demoView = (model: Model, h: HtmlBuilder<Message>): Html =>
         },
         h,
       ),
-    ],
-  )
-
-export const demo = () => ({
-  init,
-  update,
-  view: demoView,
+    ),
 })
