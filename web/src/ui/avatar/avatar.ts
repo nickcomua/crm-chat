@@ -2,12 +2,8 @@ import './avatar.css'
 
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
-
-import type { Update } from 'foldkit'
-import type { Html, HtmlBuilder } from 'foldkit/html'
-import { defineMessageUnion } from 'foldkit/message'
-import { defineTaggedUnion } from 'foldkit/schema'
-import { modifyFields } from 'foldkit/struct'
+import { UiSchema, type View } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
 // NOTE: Order is Telegram Web K's seven peer colors. Numeric ids use abs(id) % 7.
 const avatarPalette: ReadonlyArray<string> = [
@@ -67,7 +63,7 @@ export const initials = (name: string): string => {
   return `${firstChar}${secondChar}`.toUpperCase()
 }
 
-const Image = defineTaggedUnion({
+export const Image = UiSchema.TaggedEnum({
   Pending: { source: Schema.String },
   Failed: { source: Schema.String },
 })
@@ -77,23 +73,10 @@ export const Model = Schema.Struct({
 })
 export type Model = typeof Model.Type
 
-export const Message = defineMessageUnion({
+export const Message = UiSchema.TaggedEnum({
   FailedLoadImage: { source: Schema.String },
 })
 export type Message = typeof Message.Type
-
-export const init = (source: string): { readonly model: Model } => ({
-  model: { image: Image.Pending({ source }) },
-})
-
-export const update = (model: Model, message: Message) =>
-  Message.match<Update.Return<Model, Message>>(message, {
-    FailedLoadImage: ({ source }) => ({
-      model: modifyFields(model, {
-        image: () => Image.Failed({ source }),
-      }),
-    }),
-  })
 
 export type AvatarSize = 'sm' | 'default' | 'lg'
 
@@ -106,49 +89,51 @@ export type AvatarConfig = {
 
 const fallbackView = (
   config: AvatarConfig,
-  h: HtmlBuilder<Message>,
-): Html => {
+  h: Html.H<Message>,
+): View.Content<Message> => {
   const size = config.size ?? 'default'
-  return h.span(
-    [h.Class('ui-avatar'), h.DataAttribute('size', size)],
-    [
-      h.span(
-        [
-          h.Class('ui-avatar-fallback'),
-          h.Role('img'),
-          h.AriaLabel(config.name),
-          h.Style({ backgroundColor: avatarColor(config.peerId) }),
-        ],
-        [h.span([h.AriaHidden(true)], [initials(config.name)])],
-      ),
-    ],
-  )
+  return h.span
+    .class('ui-avatar')
+    .attr('data-size', size)
+    .children(
+      h.span
+        .class('ui-avatar-fallback')
+        .attrs({
+          role: 'img',
+          'aria-label': config.name,
+        })
+        .style({ backgroundColor: avatarColor(config.peerId) })
+        .children(
+          h.span.attr('aria-hidden', 'true').children(initials(config.name)),
+        ),
+    )
 }
 
 const photoView = (
   config: AvatarConfig,
   source: string,
-  h: HtmlBuilder<Message>,
-): Html => {
+  h: Html.H<Message>,
+): View.Content<Message> => {
   const size = config.size ?? 'default'
-  return h.span(
-    [h.Class('ui-avatar'), h.DataAttribute('size', size)],
-    [
-      h.img([
-        h.Class('ui-avatar-image'),
-        h.Src(source),
-        h.Alt(config.name),
-        h.OnError(Message.FailedLoadImage({ source })),
-      ]),
-    ],
-  )
+  return h.span
+    .class('ui-avatar')
+    .attr('data-size', size)
+    .children(
+      h.img
+        .class('ui-avatar-image')
+        .attrs({
+          src: source,
+          alt: config.name,
+        })
+        .on('error', Message.FailedLoadImage({ source })),
+    )
 }
 
 export const view = (
   model: Model,
   config: AvatarConfig,
-  h: HtmlBuilder<Message>,
-): Html =>
+  h: Html.H<Message>,
+): View.Content<Message> =>
   Option.match(config.source, {
     onNone: () => fallbackView(config, h),
     onSome: source =>
@@ -163,43 +148,49 @@ export const view = (
 
 const demoSource = 'https://example.invalid/nick.png'
 
-export const demoInit = (): { readonly model: Model } => init(demoSource)
-
-export const demoUpdate = update
-
-export const demo = (model: Model, h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [h.Class('ui-avatar-demo')],
-    [
-      view(
-        model,
-        {
-          name: 'Nick Korniichuk',
-          peerId: '42',
-          source: Option.some(demoSource),
-          size: 'lg',
-        },
-        h,
+export const DemoComponent = Html.component({
+  name: 'AvatarDemo',
+  model: Model,
+  message: Message,
+}).make({
+  init: () => ({ image: Image.Pending({ source: demoSource }) }),
+  update: {
+    FailedLoadImage: ($, { source }) =>
+      $.evolve({ image: Image.Failed({ source }) }),
+  },
+  view: (h, model) =>
+    h.div
+      .class('ui-avatar-demo')
+      .children(
+        view(
+          model,
+          {
+            name: 'Nick Korniichuk',
+            peerId: '42',
+            source: Option.some(demoSource),
+            size: 'lg',
+          },
+          h,
+        ),
+        view(
+          model,
+          {
+            name: 'Ada Lovelace',
+            peerId: 'Ada Lovelace',
+            source: Option.none(),
+            size: 'default',
+          },
+          h,
+        ),
+        view(
+          model,
+          {
+            name: 'Book club',
+            peerId: '3',
+            source: Option.none(),
+            size: 'sm',
+          },
+          h,
+        ),
       ),
-      view(
-        model,
-        {
-          name: 'Ada Lovelace',
-          peerId: 'Ada Lovelace',
-          source: Option.none(),
-          size: 'default',
-        },
-        h,
-      ),
-      view(
-        model,
-        {
-          name: 'Book club',
-          peerId: '3',
-          source: Option.none(),
-          size: 'sm',
-        },
-        h,
-      ),
-    ],
-  )
+})

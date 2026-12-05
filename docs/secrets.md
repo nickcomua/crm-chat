@@ -74,21 +74,26 @@ Run the command from this repository so SecretSpec finds `secretspec.toml`.
 already selects it. Pass `--profile default` on a machine whose user config
 selects `default`.
 
-## Runtime only
+## Serving the web shell
 
-Do not pass `TG_ID` or `TG_HASH` as `VITE_` variables, Vite `define` entries,
-or `import.meta.env`. Vite inlines those into the client bundle, and the
-static website package would then contain them.
+Vite is the only web server. The Vite config's middleware reads `TG_ID` and
+`TG_HASH` from the process environment and answers `GET /runtime/telegram-app`
+in both `vite dev` and `vite preview`. The page then has the credentials, as it
+would if they were in the HTML. The Nix sandbox cannot read BWS, so
+`vite build` and `nix build .#website` do not contain them. The desktop process
+reads the same variables when the page invokes `telegram_app_credentials`.
 
-The web dev and preview servers read the process environment at request time
-and answer `GET /runtime/telegram-app`. Bind that server to localhost. The
-desktop process reads the same variables when the page invokes
-`telegram_app_credentials`. Neither path runs during `vite build` or
-`nix build`.
+Serve the Nix-built website with `vite preview` under SecretSpec:
 
-Start the web shell from this repo:
+    nix run .#website-serve --accept-flake-config            # http://127.0.0.1:4173/
+    nix run .#website-serve --accept-flake-config -- ROOT PORT
+
+Or run the dev server from this repo:
 
     secretspec run --provider bws --scope app -- npm run dev --prefix web -- --host 127.0.0.1 --port 4173 --strictPort
+
+The dev server has no `public/tdlib/` wasm. That is copied in only by
+`nix build .#website`, so use `website-serve` to log in.
 
 Start the desktop shell the same way, with the Tauri or Nix command in place
 of `npm run dev`. The installed Nix binary does not contain the credentials.

@@ -1,15 +1,10 @@
-import { Runtime } from 'foldkit'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import { BrowserHost } from 'effect/ui/html'
 
-import { Model, subscriptions, update, view } from './main'
-import { initPreview } from './preview'
+import { PreviewApp } from './preview'
 
-const application = Runtime.makeApplication({
-  Model,
-  init: initPreview,
-  update,
-  subscriptions,
-  view,
-  container: document.getElementById('root'),
-})
-
-Runtime.run(application)
+const root = document.getElementById('root')
+if (root !== null) {
+  BrowserHost.mount(PreviewApp, {}, root).pipe(Layer.launch, Effect.runFork)
+}

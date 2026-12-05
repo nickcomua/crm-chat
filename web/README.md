@@ -1,8 +1,17 @@
-# My Foldkit App
+# CRM Chat Web Shell
 
-A Foldkit application built with Effect.
+An Effect UI (`effect/ui`) web application built with Effect v4.
 
 ## Getting Started
+
+Serve the Nix-built website with `vite preview` and the Telegram app
+credentials from BWS (see `../docs/secrets.md`):
+
+```bash
+nix run .#website-serve --accept-flake-config   # http://127.0.0.1:4173/
+```
+
+For UI work without TDLib:
 
 ```bash
 npm install
@@ -11,5 +20,4 @@ npm run dev
 
 ## Learn More
 
-- [Foldkit Documentation](https://foldkit.dev)
 - [Effect Documentation](https://effect.website)

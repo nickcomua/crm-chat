@@ -1,19 +1,9 @@
-import * as Option from 'effect/Option'
+import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
-
-import type { Update } from 'foldkit'
-import type { HtmlBuilder } from 'foldkit/html'
-import { defineMessageUnion } from 'foldkit/message'
-import {
-  expect,
-  given,
-  keydown,
-  role,
-  scene,
-  selector,
-  testId,
-} from 'foldkit/scene'
-import { modifyFields } from 'foldkit/struct'
+import { UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
 import { test } from 'vitest'
 
 import { demo, view as separatorView } from './separator'
@@ -21,76 +11,89 @@ import { demo, view as separatorView } from './separator'
 const Model = Schema.Struct({
   last: Schema.String,
 })
-type Model = typeof Model.Type
 
-const Message = defineMessageUnion({
+const Message = UiSchema.TaggedEnum({
   PressedAfter: {},
 })
-type Message = typeof Message.Type
 
-const initialModel: Model = { last: 'idle' }
-
-const update = (model: Model, message: Message) =>
-  Message.match<Update.Return<Model, Message>>(message, {
-    PressedAfter: () => ({
-      model: modifyFields(model, { last: () => 'after' }),
-    }),
-  })
-
-const after = (h: HtmlBuilder<Message>, model: Model) => [
-  h.button(
-    [
-      h.Type('button'),
-      h.OnClick(Message.PressedAfter()),
-      h.OnKeyDownPreventDefault((key, modifiers) => {
-        if (modifiers.ctrlKey || modifiers.altKey || modifiers.metaKey) {
-          return Option.none()
+const after = (h: Html.H<typeof Message.Type>, model: typeof Model.Type) => [
+  h.button
+    .attr('type', 'button')
+    .on('click', Message.PressedAfter())
+    .on(
+      'keydown',
+      ({ key, ctrl, alt, meta }) => {
+        if (ctrl || alt || meta) {
+          return undefined
         }
         if (key === 'Enter' || key === ' ') {
-          return Option.some(Message.PressedAfter())
+          return Message.PressedAfter()
         }
-        return Option.none()
-      }),
-    ],
-    ['After'],
-  ),
-  h.span([h.DataAttribute('testid', 'last')], [model.last]),
+        return undefined
+      },
+      { preventDefault: true },
+    )
+    .children('After'),
+  h.span.attr('data-testid', 'last').children(model.last),
 ]
 
+const DemoHarness = Html.component({
+  name: 'SeparatorDemoHarness',
+  model: Model,
+  message: Message,
+}).make({
+  init: () => ({ last: 'idle' }),
+  update: {
+    PressedAfter: $ => $.evolve({ last: 'after' }),
+  },
+  view: (h, model) => h.div.children(demo(h), ...after(h, model)),
+})
+
+const HorizontalHarness = Html.component({
+  name: 'SeparatorHorizontalHarness',
+  model: Model,
+  message: Message,
+}).make({
+  init: () => ({ last: 'idle' }),
+  update: {
+    PressedAfter: $ => $.evolve({ last: 'after' }),
+  },
+  view: (h, model) =>
+    h.div.children(separatorView({ isDecorative: false }, h), ...after(h, model)),
+})
+
 test('decorative separators are hidden and semantic ones expose orientation', () => {
-  scene(
-    {
-      update,
-      view: (model: Model, h: HtmlBuilder<Message>) =>
-        h.div([], [demo(h), ...after(h, model)]),
-    },
-    given(initialModel),
-    expect(selector('.ui-separator[aria-hidden="true"]')).toHaveAttr(
-      'data-orientation',
-      'horizontal',
-    ),
-    expect(role('separator')).toHaveAttr('aria-orientation', 'vertical'),
-    expect(role('separator')).not.toHaveAttr('tabindex'),
-    expect(role('separator')).not.toHaveAttr('aria-hidden'),
-    keydown(role('button', { name: 'After' }), ' '),
-    expect(testId('last')).toHaveText('after'),
-  )
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(DemoHarness, {})
+    s.expect(
+      Locator.and(
+        Locator.className('ui-separator'),
+        Locator.attr('aria-hidden', 'true'),
+      ),
+    )
+      .toHaveAttribute('data-orientation', 'horizontal')
+      .expect(HtmlLocator.role('separator'))
+      .toHaveAttributes({
+        'aria-orientation': 'vertical',
+        tabindex: false,
+        'aria-hidden': false,
+      })
+      .keydown(HtmlLocator.role('button', { name: 'After' }), ' ')
+      .expect(Locator.testId('last'))
+      .toHaveText('after')
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('a semantic horizontal separator is exposed to assistive tech and skipped by Tab', () => {
-  scene(
-    {
-      update,
-      view: (model: Model, h: HtmlBuilder<Message>) =>
-        h.div(
-          [],
-          [separatorView({ isDecorative: false }, h), ...after(h, model)],
-        ),
-    },
-    given(initialModel),
-    expect(role('separator')).toHaveAttr('aria-orientation', 'horizontal'),
-    expect(role('separator')).not.toHaveAttr('tabindex'),
-    keydown(role('button', { name: 'After' }), 'Enter'),
-    expect(testId('last')).toHaveText('after'),
-  )
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(HorizontalHarness, {})
+    s.expect(HtmlLocator.role('separator'))
+      .toHaveAttributes({
+        'aria-orientation': 'horizontal',
+        tabindex: false,
+      })
+      .keydown(HtmlLocator.role('button', { name: 'After' }), 'Enter')
+      .expect(Locator.testId('last'))
+      .toHaveText('after')
+  }).pipe(Effect.scoped, Effect.runSync)
 })

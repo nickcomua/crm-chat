@@ -1,6 +1,8 @@
 import './separator.css'
 
-import type { Html, HtmlBuilder } from 'foldkit/html'
+import type { View } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+import { Separator } from 'effect/ui/kit'
 
 export type SeparatorOrientation = 'horizontal' | 'vertical'
 
@@ -11,33 +13,28 @@ export type SeparatorConfig = {
 
 export const view = <Message>(
   config: SeparatorConfig,
-  h: HtmlBuilder<Message>,
-): Html => {
+  h: Html.H<Message>,
+): View.Content<Message> => {
   const orientation = config.orientation ?? 'horizontal'
   const isDecorative = config.isDecorative ?? true
-  const semantics = isDecorative
-    ? [h.Role('none'), h.AriaHidden(true)]
-    : [h.Role('separator'), h.AriaOrientation(orientation)]
-  return h.div([
-    h.Class('ui-separator'),
-    h.DataAttribute('orientation', orientation),
-    ...semantics,
-  ])
+  return Separator(h, {
+    props: { orientation },
+  })
+    .class('ui-separator')
+    .attrs(isDecorative ? { role: 'none', 'aria-hidden': 'true' } : {})
 }
 
-export const demo = <Message>(h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [h.Class('ui-separator-demo')],
-    [
-      h.span([], ['Chats']),
+export const demo = <Message>(h: Html.H<Message>): View.Content<Message> =>
+  h.div
+    .class('ui-separator-demo')
+    .children(
+      h.span.children('Chats'),
       view({ orientation: 'horizontal', isDecorative: true }, h),
-      h.div(
-        [h.Class('ui-separator-row')],
-        [
-          h.span([], ['All']),
+      h.div
+        .class('ui-separator-row')
+        .children(
+          h.span.children('All'),
           view({ orientation: 'vertical', isDecorative: false }, h),
-          h.span([], ['Unread']),
-        ],
-      ),
-    ],
-  )
+          h.span.children('Unread'),
+        ),
+    )

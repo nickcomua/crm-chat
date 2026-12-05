@@ -1,8 +1,6 @@
 import * as Schema from 'effect/Schema'
-import { type Update } from 'foldkit'
-import { type Html, type HtmlBuilder } from 'foldkit/html'
-import { defineMessageUnion } from 'foldkit/message'
-import { modifyFields } from 'foldkit/struct'
+import { UiSchema, type View } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
 import { view as labelView } from '../label/label'
 import './textarea.css'
@@ -27,64 +25,52 @@ const mirrorValue = (value: string): string => `${value}\n`
 
 export const view = <Message>(
   config: ViewConfig<Message>,
-  h: HtmlBuilder<Message>,
-): Html =>
-  h.div(
-    [h.Class('ui-textarea-grow'), h.DataAttribute('value', mirrorValue(config.value))],
-    [
-      h.textarea([
-        h.Id(config.id),
-        h.Class('ui-textarea'),
-        h.Rows(config.rows === undefined ? 1 : config.rows),
-        h.Value(config.value),
-        h.OnInput(config.onInput),
-        h.Disabled(config.isDisabled === true),
-        h.Readonly(config.isReadOnly === true),
-        h.Required(config.isRequired === true),
-        h.AriaInvalid(config.isInvalid === true),
-        h.AriaRequired(config.isRequired === true),
-        ...(config.placeholder === undefined
-          ? []
-          : [h.Placeholder(config.placeholder)]),
-        ...(config.name === undefined ? [] : [h.Name(config.name)]),
-        ...(config.describedBy === undefined
-          ? []
-          : [h.AriaDescribedBy(config.describedBy)]),
-        ...(config.isInvalid === true && config.errorId !== undefined
-          ? [h.AriaErrorMessage(config.errorId)]
-          : []),
-        ...(config.ariaLabel === undefined
-          ? []
-          : [h.AriaLabel(config.ariaLabel)]),
-      ]),
-    ],
-  )
+  h: Html.H<Message>,
+): View.Content<Message> =>
+  h.div
+    .class('ui-textarea-grow')
+    .attr('data-value', mirrorValue(config.value))
+    .children(
+      h.textarea
+        .class('ui-textarea')
+        .attrs({
+          id: config.id,
+          rows: String(config.rows === undefined ? 1 : config.rows),
+          readonly: config.isReadOnly === true ? '' : undefined,
+          required: config.isRequired === true ? '' : undefined,
+          'aria-invalid': `${config.isInvalid === true}`,
+          'aria-required': `${config.isRequired === true}`,
+          placeholder: config.placeholder,
+          name: config.name,
+          'aria-describedby': config.describedBy,
+          'aria-errormessage':
+            config.isInvalid === true ? config.errorId : undefined,
+          'aria-label': config.ariaLabel,
+        })
+        .disabled(config.isDisabled === true)
+        .value(config.value)
+        .on('input', ({ value }) => config.onInput(value)),
+    )
 
 const Model = Schema.Struct({
   message: Schema.String,
 })
-type Model = typeof Model.Type
 
-const Message = defineMessageUnion({
+const Message = UiSchema.TaggedEnum({
   UpdatedMessage: { value: Schema.String },
 })
-type Message = typeof Message.Type
 
-const init = (): Update.Return<Model, Message> => ({
-  model: { message: '' },
-})
-
-const update = (model: Model, message: Message) =>
-  Message.match<Update.Return<Model, Message>>(message, {
-    UpdatedMessage: ({ value }) => ({
-      model: modifyFields(model, { message: () => value }),
-    }),
-  })
-
-const demoView = (model: Model, h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [h.Class('ui-textarea-demo')],
-    [
+export const demo = Html.component({
+  name: 'TextareaDemo',
+  model: Model,
+  message: Message,
+}).make({
+  init: () => ({ message: '' }),
+  update: {
+    UpdatedMessage: ($, { value }) => $.evolve({ message: value }),
+  },
+  view: (h, model) =>
+    h.div.class('ui-textarea-demo').children(
       labelView({ htmlFor: 'ui-textarea-demo', text: 'Message' }, h),
       view(
         {
@@ -95,11 +81,5 @@ const demoView = (model: Model, h: HtmlBuilder<Message>): Html =>
         },
         h,
       ),
-    ],
-  )
-
-export const demo = () => ({
-  init,
-  update,
-  view: demoView,
+    ),
 })

@@ -13,19 +13,15 @@
     "lint": "oxlint src && effect-tsgo patch --no-typescript --oxlint && oxlint --config .oxlintrc.effect.json --deny-warnings src"
   },
   "dependencies": {
-    "@effect/platform-browser": "4.0.0",
-    "@foldkit/ui": "0.169.0",
-    "effect": "4.0.0",
-    "foldkit": "0.169.0",
+    "@effect/platform-browser": "4.2.0",
+    "effect": "4.2.0",
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
     "@effect/eslint-plugin": "^0.3.2",
+    "@effect/platform-node": "4.2.0",
     "@effect/tsgo": "0.50.0",
-    "@foldkit/devtools": "0.169.0",
-    "@foldkit/devtools-mcp": "0.25.0",
-    "@foldkit/oxlint-plugin": "0.15.3",
-    "@foldkit/vite-plugin": "0.28.0",
+    "@effect/ui-devtools": "4.2.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/qrcode": "^1.5.6",
     "@typescript-eslint/parser": "^8.72.1",

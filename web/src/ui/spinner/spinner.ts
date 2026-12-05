@@ -1,61 +1,62 @@
 import './spinner.css'
 
-import type { Html, HtmlBuilder } from 'foldkit/html'
+import type { View } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
 
 export type SpinnerConfig = {
   readonly label?: string
   readonly isDecorative?: boolean
 }
 
-const graphic = <Message>(h: HtmlBuilder<Message>): Html =>
-  h.svg(
-    [
-      h.Class('ui-spinner-graphic'),
-      h.ViewBox('0 0 24 24'),
-      h.Width('1em'),
-      h.Height('1em'),
-      h.Fill('none'),
-      h.AriaHidden(true),
-    ],
-    [
-      h.circle([
-        h.Cx('12'),
-        h.Cy('12'),
-        h.R('9'),
-        h.Stroke('currentColor'),
-        h.StrokeWidth('3'),
-        h.StrokeLinecap('round'),
-        h.StrokeDasharray('40 16'),
-      ]),
-    ],
-  )
+const graphic = <Message>(h: Html.H<Message>): View.Content<Message> =>
+  h.svg
+    .class('ui-spinner-graphic')
+    .attrs({
+      viewBox: '0 0 24 24',
+      width: '1em',
+      height: '1em',
+      fill: 'none',
+      'aria-hidden': 'true',
+    })
+    .children(
+      h.circle.attrs({
+        cx: '12',
+        cy: '12',
+        r: '9',
+        stroke: 'currentColor',
+        'stroke-width': '3',
+        'stroke-linecap': 'round',
+        'stroke-dasharray': '40 16',
+      }),
+    )
 
 export const view = <Message>(
   config: SpinnerConfig,
-  h: HtmlBuilder<Message>,
-): Html => {
+  h: Html.H<Message>,
+): View.Content<Message> => {
   const isDecorative = config.isDecorative ?? false
   if (isDecorative) {
-    return h.span([h.Class('ui-spinner'), h.AriaHidden(true)], [graphic(h)])
+    return h.span
+      .class('ui-spinner')
+      .attr('aria-hidden', 'true')
+      .children(graphic(h))
   }
   const label = config.label ?? 'Loading'
-  return h.span(
-    [
-      h.Class('ui-spinner'),
-      h.Role('status'),
-      h.AriaLive('polite'),
-      h.AriaLabel(label),
-    ],
-    [graphic(h)],
-  )
+  return h.span
+    .class('ui-spinner')
+    .attrs({
+      role: 'status',
+      'aria-live': 'polite',
+      'aria-label': label,
+    })
+    .children(graphic(h))
 }
 
-export const demo = <Message>(h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [h.Class('ui-spinner-demo')],
-    [
+export const demo = <Message>(h: Html.H<Message>): View.Content<Message> =>
+  h.div
+    .class('ui-spinner-demo')
+    .children(
       view({}, h),
       view({ label: 'Sending' }, h),
       view({ isDecorative: true }, h),
-    ],
-  )
+    )

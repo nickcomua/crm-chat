@@ -1,30 +1,26 @@
+import * as Effect from 'effect/Effect'
 import * as Redacted from 'effect/Redacted'
-import {
-  Command,
-  all,
-  click,
-  expect,
-  expectAll,
-  given,
-  nth,
-  role,
-  scene,
-  type,
-} from 'foldkit/scene'
-import { modifyFields } from 'foldkit/struct'
-import { test } from 'vitest'
+import { UiStruct } from 'effect/ui'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
+import { expect, test } from 'vitest'
 
 import {
+  App,
   BeginLogin,
   LoadHistory,
   Message,
   Refresh,
   SubmitAnswer,
   initialModel,
-  update,
-  view,
 } from './main'
 import { AuthResult } from './telegram'
+
+const nth = (locator: Locator.Locator, index: number): Locator.Locator =>
+  Locator.make(`${locator.description}[${index}]`, root => {
+    const found = Locator.all(root, locator)[index]
+    return found === undefined ? [] : [found]
+  })
 
 const account = {
   id: 'one',
@@ -37,65 +33,67 @@ const account = {
 } satisfies typeof import('./telegram').Account.Type
 
 test('phone login requests 2FA then loads distinct chat types', () => {
-  scene(
-    { update, view },
-    given(initialModel),
-    click(role('button', { name: 'Log in by phone number' })),
-    type(role('textbox', { name: 'API ID' }), '12345'),
-    type(
-      role('textbox', { name: 'API hash' }),
-      '0123456789abcdef0123456789abcdef',
-    ),
-    type(role('textbox', { name: 'Phone number' }), '+31000000000'),
-    click(role('button', { name: 'Next' })),
-    Command.resolve(
-      BeginLogin,
-      Message.SucceededAuthenticate({
-        result: AuthResult.Code({ id: 'one' }),
-        sourceId: '',
-      }),
-    ),
-    type(role('textbox', { name: 'Login code' }), '12345'),
-    click(role('button', { name: 'Continue' })),
-    Command.resolve(
-      SubmitAnswer,
-      Message.SucceededAuthenticate({
-        result: AuthResult.Password({ id: 'one' }),
-        sourceId: 'one',
-      }),
-    ),
-    type(role('textbox', { name: '2FA password' }), 'test password'),
-    click(role('button', { name: 'Continue' })),
-    Command.resolve(
-      SubmitAnswer,
-      Message.SucceededAuthenticate({
-        result: AuthResult.Authorized({ account }),
-        sourceId: 'one',
-      }),
-    ),
-    Command.resolve(Refresh, Message.SucceededRefresh({ account })),
-    expect(role('region', { name: 'Telegram login' })).not.toExist(),
-    expectAll(all.role('listitem')).toHaveCount(3),
-    expect(role('region', { name: 'Telegram chats' })).toContainText(
-      'personal chat',
-    ),
-    expect(role('region', { name: 'Telegram chats' })).toContainText('group'),
-    expect(role('region', { name: 'Telegram chats' })).toContainText('channel'),
-    expect(role('region', { name: 'Open chat' })).toContainText(
-      'Select a chat to start messaging',
-    ),
-  )
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(initialModel)
+      .click(HtmlLocator.role('button', { name: 'Log in by phone number' }))
+      .type(HtmlLocator.role('textbox', { name: 'API ID' }), '12345')
+      .type(
+        HtmlLocator.label('API hash'),
+        '0123456789abcdef0123456789abcdef',
+      )
+      .type(HtmlLocator.role('textbox', { name: 'Phone number' }), '+31000000000')
+      .click(HtmlLocator.role('button', { name: 'Next' }))
+      .resolve(
+        BeginLogin,
+        Message.SucceededAuthenticate({
+          result: AuthResult.Code({ id: 'one' }),
+          sourceId: '',
+        }),
+      )
+      .type(HtmlLocator.label('Login code'), '12345')
+      .click(HtmlLocator.role('button', { name: 'Continue' }))
+      .resolve(
+        SubmitAnswer,
+        Message.SucceededAuthenticate({
+          result: AuthResult.Password({ id: 'one' }),
+          sourceId: 'one',
+        }),
+      )
+      .type(HtmlLocator.label('2FA password'), 'test password')
+      .click(HtmlLocator.role('button', { name: 'Continue' }))
+      .resolve(
+        SubmitAnswer,
+        Message.SucceededAuthenticate({
+          result: AuthResult.Authorized({ account }),
+          sourceId: 'one',
+        }),
+      )
+      .resolve(Refresh, Message.SucceededRefresh({ account }))
+      .expect(HtmlLocator.role('region', { name: 'Telegram login' }))
+      .toBeAbsent()
+      .expect(HtmlLocator.role('listitem'))
+      .toHaveCount(3)
+      .expect(HtmlLocator.role('region', { name: 'Telegram chats' }))
+      .toHaveText(/personal chat/)
+      .expect(HtmlLocator.role('region', { name: 'Telegram chats' }))
+      .toHaveText(/group/)
+      .expect(HtmlLocator.role('region', { name: 'Telegram chats' }))
+      .toHaveText(/channel/)
+      .expect(HtmlLocator.role('region', { name: 'Open chat' }))
+      .toHaveText(/Select a chat to start messaging/)
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('opening a chat loads its message history', () => {
-  scene(
-    { update, view },
-    given(
-      modifyFields(initialModel, {
-        login: () => ({ _tag: 'Closed' }),
-        accounts: () => [account],
-        selectedAccountId: () => 'one',
-        faces: () => [
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(initialModel, {
+        login: { _tag: 'Closed' },
+        accounts: [account],
+        selectedAccountId: 'one',
+        faces: [
           {
             id: 'one:1',
             time: '12:00',
@@ -106,107 +104,120 @@ test('opening a chat loads its message history', () => {
           },
         ],
       }),
-    ),
-    expect(role('region', { name: 'Telegram chats' })).toContainText(
-      'Bring the notes.',
-    ),
-    click(nth(all.role('listitem'), 0)),
-    Command.resolve(
-      LoadHistory,
-      Message.LoadedHistory({
-        id: 'one:1',
-        lines: [
-          { text: 'See you at the station.', mine: false, time: '12:04' },
-        ],
-      }),
-    ),
-    expect(role('region', { name: 'Open chat' })).toContainText(
-      'See you at the station.',
-    ),
-    expect(role('region', { name: 'Open chat' })).not.toContainText(
-      'No messages yet',
-    ),
-  )
+    )
+      .expect(HtmlLocator.role('region', { name: 'Telegram chats' }))
+      .toHaveText(/Bring the notes\./)
+      .click(nth(HtmlLocator.role('listitem'), 0))
+      .resolve(
+        LoadHistory,
+        Message.LoadedHistory({
+          id: 'one:1',
+          lines: [
+            { text: 'See you at the station.', mine: false, time: '12:04' },
+          ],
+        }),
+      )
+      .expect(HtmlLocator.role('region', { name: 'Open chat' }))
+      .toHaveText(/See you at the station\./)
+    expect(
+      Locator.textOf(s.get(HtmlLocator.role('region', { name: 'Open chat' }))),
+    ).not.toContain('No messages yet')
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('QR login displays a scannable image', () => {
-  scene(
-    { update, view },
-    given(
-      modifyFields(initialModel, {
-        apiId: () => '12345',
-        apiHash: () => Redacted.make('0123456789abcdef0123456789abcdef'),
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(initialModel, {
+        apiId: '12345',
+        apiHash: Redacted.make('0123456789abcdef0123456789abcdef'),
       }),
-    ),
-    click(role('button', { name: 'Log in by QR code' })),
-    Command.resolve(
-      BeginLogin,
-      Message.SucceededAuthenticate({
-        result: AuthResult.Qr({
-          id: 'one',
-          image: 'data:image/png;base64,AAAA',
+    )
+      .click(HtmlLocator.role('button', { name: 'Log in by QR code' }))
+      .resolve(
+        BeginLogin,
+        Message.SucceededAuthenticate({
+          result: AuthResult.Qr({
+            id: 'one',
+            image: 'data:image/png;base64,AAAA',
+          }),
+          sourceId: '',
         }),
-        sourceId: '',
-      }),
-    ),
-    expect(role('img', { name: 'Telegram login QR code' })).toExist(),
-    expect(role('button', { name: 'Cancel' })).toExist(),
-  )
+      )
+      .expect(HtmlLocator.role('img', { name: 'Telegram login QR code' }))
+      .toExist()
+      .expect(HtmlLocator.role('button', { name: 'Cancel' }))
+      .toExist()
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('invalid 2FA answers announce the error and allow another attempt', () => {
-  scene(
-    { update, view },
-    given(
-      modifyFields(initialModel, {
-        login: () => ({ _tag: 'Password', id: 'one' }),
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(initialModel, {
+        login: { _tag: 'Password', id: 'one' },
       }),
-    ),
-    type(role('textbox', { name: '2FA password' }), 'incorrect'),
-    click(role('button', { name: 'Continue' })),
-    Command.resolve(
-      SubmitAnswer,
-      Message.FailedAuthenticate({
-        sourceId: 'one',
-        error: 'The password is incorrect. Try again.',
-      }),
-    ),
-    expect(role('alert')).toContainText('The password is incorrect'),
-    type(role('textbox', { name: '2FA password' }), 'correct'),
-    click(role('button', { name: 'Continue' })),
-    Command.resolve(
-      SubmitAnswer,
-      Message.SucceededAuthenticate({
-        sourceId: 'one',
-        result: AuthResult.Authorized({ account }),
-      }),
-    ),
-    Command.resolve(Refresh, Message.SucceededRefresh({ account })),
-    expect(role('alert')).not.toExist(),
-    expect(role('region', { name: 'Telegram chats' })).toExist(),
-  )
+    )
+      .type(HtmlLocator.label('2FA password'), 'incorrect')
+      .click(HtmlLocator.role('button', { name: 'Continue' }))
+      .resolve(
+        SubmitAnswer,
+        Message.FailedAuthenticate({
+          sourceId: 'one',
+          error: 'The password is incorrect. Try again.',
+        }),
+      )
+      .expect(HtmlLocator.role('alert'))
+      .toHaveText(/The password is incorrect/)
+      .type(HtmlLocator.label('2FA password'), 'correct')
+      .click(HtmlLocator.role('button', { name: 'Continue' }))
+      .resolve(
+        SubmitAnswer,
+        Message.SucceededAuthenticate({
+          sourceId: 'one',
+          result: AuthResult.Authorized({ account }),
+        }),
+      )
+      .resolve(Refresh, Message.SucceededRefresh({ account }))
+      .expect(HtmlLocator.role('alert'))
+      .toBeAbsent()
+      .expect(HtmlLocator.role('region', { name: 'Telegram chats' }))
+      .toExist()
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('supplied application credentials are not rendered as inputs', () => {
-  scene(
-    { update, view },
-    given(
-      modifyFields(initialModel, {
-        appCredentials: () => 'Supplied',
-        apiId: () => '12345',
-        apiHash: () => Redacted.make('0123456789abcdef0123456789abcdef'),
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(initialModel, {
+        appCredentials: 'Supplied',
+        apiId: '12345',
+        apiHash: Redacted.make('0123456789abcdef0123456789abcdef'),
       }),
-    ),
-    expect(role('textbox', { name: 'API ID' })).not.toExist(),
-    expect(role('textbox', { name: 'API hash' })).not.toExist(),
-    expect(role('textbox', { name: 'Phone number' })).not.toExist(),
-    expect(role('checkbox', { name: 'Keep me signed in' })).not.toExist(),
-    expect(role('button', { name: 'Log in by QR code' })).toExist(),
-    expect(role('button', { name: 'Log in by phone number' })).toExist(),
-    click(role('button', { name: 'Log in by phone number' })),
-    expect(role('button', { name: 'Country' })).toExist(),
-    expect(role('textbox', { name: 'Phone number' })).toExist(),
-    expect(role('region', { name: 'Telegram login' })).toContainText('+31'),
-    expect(role('checkbox', { name: 'Keep me signed in' })).not.toExist(),
-  )
+    )
+      .expect(HtmlLocator.role('textbox', { name: 'API ID' }))
+      .toBeAbsent()
+      .expect(HtmlLocator.role('textbox', { name: 'API hash' }))
+      .toBeAbsent()
+      .expect(HtmlLocator.role('textbox', { name: 'Phone number' }))
+      .toBeAbsent()
+      .expect(HtmlLocator.role('checkbox', { name: 'Keep me signed in' }))
+      .toBeAbsent()
+      .expect(HtmlLocator.role('button', { name: 'Log in by QR code' }))
+      .toExist()
+      .expect(HtmlLocator.role('button', { name: 'Log in by phone number' }))
+      .toExist()
+      .click(HtmlLocator.role('button', { name: 'Log in by phone number' }))
+      .expect(HtmlLocator.role('button', { name: 'Country' }))
+      .toExist()
+      .expect(HtmlLocator.role('textbox', { name: 'Phone number' }))
+      .toExist()
+      .expect(HtmlLocator.role('region', { name: 'Telegram login' }))
+      .toHaveText(/\+31/)
+      .expect(HtmlLocator.role('checkbox', { name: 'Keep me signed in' }))
+      .toBeAbsent()
+  }).pipe(Effect.scoped, Effect.runSync)
 })

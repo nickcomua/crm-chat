@@ -1,10 +1,8 @@
 import * as Array from 'effect/Array'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
-import { type Update } from 'foldkit'
-import { type Html, type HtmlBuilder } from 'foldkit/html'
-import { defineMessageUnion } from 'foldkit/message'
-import { modifyFields } from 'foldkit/struct'
+import { UiSchema, type View } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
 import { view as inputView } from '../input/input'
 import { view as labelView } from '../label/label'
@@ -20,11 +18,11 @@ export type FieldControl = Readonly<{
   describedBy: Option.Option<string>
 }>
 
-export type ViewConfig<_Message> = Readonly<{
+export type ViewConfig<Message> = Readonly<{
   id: string
   label: string
   error: Option.Option<string>
-  control: (field: FieldControl) => Html
+  control: (field: FieldControl) => View.Content<Message>
   description?: string
   isDisabled?: boolean
 }>
@@ -52,8 +50,8 @@ const describedByFor = (
 
 export const view = <Message>(
   config: ViewConfig<Message>,
-  h: HtmlBuilder<Message>,
-): Html => {
+  h: Html.H<Message>,
+): View.Content<Message> => {
   const isInvalid = Option.isSome(config.error)
   const field: FieldControl = {
     id: config.id,
@@ -64,12 +62,10 @@ export const view = <Message>(
     isDisabled: config.isDisabled === true,
     describedBy: describedByFor(config.id, config.description, config.error),
   }
-  return h.div(
-    [
-      h.Class('ui-field'),
-      ...(isInvalid ? [h.DataAttribute('invalid', '')] : []),
-    ],
-    [
+  return h.div
+    .class('ui-field')
+    .attr('data-invalid', isInvalid ? '' : undefined)
+    .children(
       labelView(
         {
           htmlFor: config.id,
@@ -80,38 +76,32 @@ export const view = <Message>(
         h,
       ),
       config.control(field),
-      ...(config.description === undefined
-        ? []
-        : [
-            h.p(
-              [h.Id(field.descriptionId), h.Class('ui-field-description')],
-              [config.description],
-            ),
-          ]),
-      ...Option.match(config.error, {
-        onNone: () => [],
-        onSome: text => [
-          h.p(
-            [h.Id(field.errorId), h.Class('ui-field-error'), h.Role('alert')],
-            [text],
-          ),
-        ],
+      config.description === undefined
+        ? undefined
+        : h.p
+            .class('ui-field-description')
+            .attr('id', field.descriptionId)
+            .children(config.description),
+      Option.match(config.error, {
+        onNone: () => undefined,
+        onSome: text =>
+          h.p
+            .class('ui-field-error')
+            .attrs({ id: field.errorId, role: 'alert' })
+            .children(text),
       }),
-    ],
-  )
+    )
 }
 
 const Model = Schema.Struct({
   value: Schema.String,
   error: Schema.Option(Schema.String),
 })
-type Model = typeof Model.Type
 
-const Message = defineMessageUnion({
+const Message = UiSchema.TaggedEnum({
   UpdatedName: { value: Schema.String },
   ClickedClear: {},
 })
-type Message = typeof Message.Type
 
 const errorFor = (value: string): Option.Option<string> => {
   if (value === '') {
@@ -120,33 +110,29 @@ const errorFor = (value: string): Option.Option<string> => {
   return Option.none()
 }
 
-const init = (): Update.Return<Model, Message> => ({
-  model: {
+export const demo = Html.component({
+  name: 'FormFieldDemo',
+  model: Model,
+  message: Message,
+}).make({
+  init: () => ({
     value: '',
     error: Option.some('Name is required'),
+  }),
+  update: {
+    UpdatedName: ($, { value }) =>
+      $.evolve({
+        value,
+        error: errorFor(value),
+      }),
+    ClickedClear: $ =>
+      $.evolve({
+        value: '',
+        error: Option.some('Name is required'),
+      }),
   },
-})
-
-const update = (model: Model, message: Message) =>
-  Message.match<Update.Return<Model, Message>>(message, {
-    UpdatedName: ({ value }) => ({
-      model: modifyFields(model, {
-        value: () => value,
-        error: () => errorFor(value),
-      }),
-    }),
-    ClickedClear: () => ({
-      model: modifyFields(model, {
-        value: () => '',
-        error: () => Option.some('Name is required'),
-      }),
-    }),
-  })
-
-const demoView = (model: Model, h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [h.Class('ui-field-demo')],
-    [
+  view: (h, model) =>
+    h.div.class('ui-field-demo').children(
       view(
         {
           id: 'display-name',
@@ -172,15 +158,9 @@ const demoView = (model: Model, h: HtmlBuilder<Message>): Html =>
         },
         h,
       ),
-      h.button(
-        [h.Type('button'), h.OnClick(Message.ClickedClear())],
-        ['Clear name'],
-      ),
-    ],
-  )
-
-export const demo = () => ({
-  init,
-  update,
-  view: demoView,
+      h.button
+        .attr('type', 'button')
+        .on('click', Message.ClickedClear())
+        .children('Clear name'),
+    ),
 })

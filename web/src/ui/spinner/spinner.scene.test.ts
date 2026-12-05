@@ -1,22 +1,9 @@
-import * as Option from 'effect/Option'
+import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
-
-import type { Update } from 'foldkit'
-import type { HtmlBuilder } from 'foldkit/html'
-import { defineMessageUnion } from 'foldkit/message'
-import {
-  all,
-  expect,
-  expectAll,
-  expectIgnored,
-  given,
-  keydown,
-  role,
-  scene,
-  selector,
-  testId,
-} from 'foldkit/scene'
-import { modifyFields } from 'foldkit/struct'
+import { UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
 import { test } from 'vitest'
 
 import { demo } from './spinner'
@@ -24,60 +11,69 @@ import { demo } from './spinner'
 const Model = Schema.Struct({
   last: Schema.String,
 })
-type Model = typeof Model.Type
 
-const Message = defineMessageUnion({
+const Message = UiSchema.TaggedEnum({
   PressedAfter: {},
 })
-type Message = typeof Message.Type
 
-const initialModel: Model = { last: 'idle' }
-
-const update = (model: Model, message: Message) =>
-  Message.match<Update.Return<Model, Message>>(message, {
-    PressedAfter: () => ({
-      model: modifyFields(model, { last: () => 'after' }),
-    }),
-  })
-
-const view = (model: Model, h: HtmlBuilder<Message>) =>
-  h.div(
-    [],
-    [
+const Harness = Html.component({
+  name: 'SpinnerHarness',
+  model: Model,
+  message: Message,
+}).make({
+  init: () => ({ last: 'idle' }),
+  update: {
+    PressedAfter: $ => $.evolve({ last: 'after' }),
+  },
+  view: (h, model) =>
+    h.div.children(
       demo(h),
-      h.button(
-        [
-          h.Type('button'),
-          h.OnClick(Message.PressedAfter()),
-          h.OnKeyDownPreventDefault((key, modifiers) => {
-            if (modifiers.ctrlKey || modifiers.altKey || modifiers.metaKey) {
-              return Option.none()
+      h.button
+        .attr('type', 'button')
+        .on('click', Message.PressedAfter())
+        .on(
+          'keydown',
+          ({ key, ctrl, alt, meta }) => {
+            if (ctrl || alt || meta) {
+              return undefined
             }
             if (key === 'Enter' || key === ' ') {
-              return Option.some(Message.PressedAfter())
+              return Message.PressedAfter()
             }
-            return Option.none()
-          }),
-        ],
-        ['After'],
-      ),
-      h.span([h.DataAttribute('testid', 'last')], [model.last]),
-    ],
-  )
+            return undefined
+          },
+          { preventDefault: true },
+        )
+        .children('After'),
+      h.span.attr('data-testid', 'last').children(model.last),
+    ),
+})
 
 test('spinners announce loading and ignore keys', () => {
-  scene(
-    { update, view },
-    given(initialModel),
-    expectAll(all.selector('.ui-spinner')).toHaveCount(3),
-    expect(role('status', { name: 'Loading' })).toHaveAttr('aria-live', 'polite'),
-    expect(role('status', { name: 'Sending' })).toExist(),
-    expect(selector('.ui-spinner-graphic')).toHaveAttr('aria-hidden', 'true'),
-    expect(role('status', { name: 'Loading' })).not.toHaveAttr('tabindex'),
-    keydown(role('button', { name: 'After' }), 'Enter'),
-    expect(testId('last')).toHaveText('after'),
-    keydown(role('button', { name: 'After' }), 'Escape'),
-    expectIgnored(),
-    expect(testId('last')).toHaveText('after'),
-  )
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(Harness, {})
+    s.expect(Locator.className('ui-spinner'))
+      .toHaveCount(3)
+      .expect(HtmlLocator.role('status', { name: 'Loading' }))
+      .toHaveAttributes({
+        'aria-live': 'polite',
+        tabindex: false,
+      })
+      .expect(HtmlLocator.role('status', { name: 'Sending' }))
+      .toExist()
+      .expect(
+        Locator.inside(
+          HtmlLocator.role('status', { name: 'Loading' }),
+          Locator.className('ui-spinner-graphic'),
+        ),
+      )
+      .toHaveAttribute('aria-hidden', 'true')
+      .keydown(HtmlLocator.role('button', { name: 'After' }), 'Enter')
+      .expect(Locator.testId('last'))
+      .toHaveText('after')
+      .keydown(HtmlLocator.role('button', { name: 'After' }), 'Escape')
+      .expectIgnored()
+      .expect(Locator.testId('last'))
+      .toHaveText('after')
+  }).pipe(Effect.scoped, Effect.runSync)
 })

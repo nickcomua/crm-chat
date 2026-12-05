@@ -6,7 +6,7 @@ Status is the kit under `web/src/ui/`, not the ad hoc login and chat list in `we
 
 | Status  | Meaning                                                      |
 | ------- | ------------------------------------------------------------ |
-| ready   | Folder exists with a Foldkit view, styles, tests, and a demo |
+| ready   | Folder exists with an Effect UI view, styles, tests, and a demo |
 | missing | Not in the kit yet                                           |
 
 shadcn names match [ui.shadcn.com](https://ui.shadcn.com). "Composed" means the kit piece is product UI built from those primitives, not a single shadcn component.

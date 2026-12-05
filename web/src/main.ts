@@ -1,14 +1,18 @@
 import * as Array from 'effect/Array'
-import * as Crypto from 'effect/Crypto'
+import { SecureRandom } from 'effect/crypto'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Redacted from 'effect/Redacted'
 import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import { Command, Runtime, Subscription, type Update } from 'foldkit'
-import { Document, HtmlBuilder } from 'foldkit/html'
-import { modifyFields } from 'foldkit/struct'
+import {
+  Command,
+  type Component,
+  Subscription,
+  UiStruct,
+} from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
 import * as BrowserCrypto from '@effect/platform-browser/BrowserCrypto'
 
@@ -71,9 +75,8 @@ export const Model = Schema.Struct({
 export type Model = typeof Model.Type
 
 const loginError = desktopFailure
-export const LoadAppCredentials = Command.define('LoadAppCredentials', {
-  messages: [Message.CompletedLoadAppCredentials],
-  execute: Effect.tryPromise(() => readAppCredentials()).pipe(
+export const LoadAppCredentials = Command.make('LoadAppCredentials', {}, () =>
+  Effect.tryPromise(() => readAppCredentials()).pipe(
     Effect.map(credentials =>
       Message.CompletedLoadAppCredentials({
         credentials:
@@ -93,19 +96,21 @@ export const LoadAppCredentials = Command.define('LoadAppCredentials', {
       ),
     ),
   ),
-})
-export const BeginLogin = Command.define('BeginLogin', {
-  args: {
-    apiId: Schema.String,
-    apiHash: Secret,
-    phone: Secret,
-    qr: Schema.Boolean,
+)
+export const BeginLogin = Command.make(
+  'BeginLogin',
+  {
+    args: {
+      apiId: Schema.String,
+      apiHash: Secret,
+      phone: Secret,
+      qr: Schema.Boolean,
+    },
   },
-  messages: [Message.SucceededAuthenticate, Message.FailedAuthenticate],
-  execute: ({ apiId, apiHash, phone, qr }) =>
+  ({ apiId, apiHash, phone, qr }) =>
     Effect.gen(function* () {
-      const crypto = yield* Crypto.Crypto
-      const id = yield* crypto.randomUUIDv4
+      const random = yield* SecureRandom.SecureRandom
+      const id = yield* random.uuidV4()
       return yield* Effect.tryPromise(() =>
         beginLogin(
           id,
@@ -116,7 +121,7 @@ export const BeginLogin = Command.define('BeginLogin', {
         ),
       )
     }).pipe(
-      Effect.provide(BrowserCrypto.layer),
+      Effect.provide(BrowserCrypto.layerSecureRandom),
       Effect.map(result =>
         Message.SucceededAuthenticate({ result, sourceId: '' }),
       ),
@@ -129,11 +134,13 @@ export const BeginLogin = Command.define('BeginLogin', {
         ),
       ),
     ),
-})
-export const SubmitAnswer = Command.define('SubmitAnswer', {
-  args: { id: Schema.String, answer: Secret, password: Schema.Boolean },
-  messages: [Message.SucceededAuthenticate, Message.FailedAuthenticate],
-  execute: ({ id, answer, password }) =>
+)
+export const SubmitAnswer = Command.make(
+  'SubmitAnswer',
+  {
+    args: { id: Schema.String, answer: Secret, password: Schema.Boolean },
+  },
+  ({ id, answer, password }) =>
     Effect.tryPromise(() =>
       password
         ? submitPassword(id, Redacted.value(answer))
@@ -151,11 +158,13 @@ export const SubmitAnswer = Command.define('SubmitAnswer', {
         ),
       ),
     ),
-})
-export const Restore = Command.define('Restore', {
-  args: { apiId: Schema.String, apiHash: Secret },
-  messages: [Message.CompletedRestore],
-  execute: ({ apiId, apiHash }) =>
+)
+export const Restore = Command.make(
+  'Restore',
+  {
+    args: { apiId: Schema.String, apiHash: Secret },
+  },
+  ({ apiId, apiHash }) =>
     Effect.tryPromise(() =>
       restoreAccounts(Number(apiId), Redacted.value(apiHash)),
     ).pipe(
@@ -169,11 +178,13 @@ export const Restore = Command.define('Restore', {
         Effect.succeed(Message.CompletedRestore({ accounts: [] })),
       ),
     ),
-})
-export const Refresh = Command.define('Refresh', {
-  args: { id: Schema.String },
-  messages: [Message.SucceededRefresh, Message.FailedRefresh],
-  execute: ({ id }) =>
+)
+export const Refresh = Command.make(
+  'Refresh',
+  {
+    args: { id: Schema.String },
+  },
+  ({ id }) =>
     Effect.tryPromise(() =>
       loadAccount(id).then(account => ({
         account,
@@ -185,11 +196,13 @@ export const Refresh = Command.define('Refresh', {
       ),
       Effect.catch(() => Effect.succeed(Message.FailedRefresh())),
     ),
-})
-export const LoadHistory = Command.define('LoadHistory', {
-  args: { accountId: Schema.String, chatId: Schema.String },
-  messages: [Message.LoadedHistory],
-  execute: ({ accountId, chatId }) =>
+)
+export const LoadHistory = Command.make(
+  'LoadHistory',
+  {
+    args: { accountId: Schema.String, chatId: Schema.String },
+  },
+  ({ accountId, chatId }) =>
     Effect.tryPromise(() => loadMessages(accountId, chatId)).pipe(
       Effect.map(messages =>
         Message.LoadedHistory({
@@ -211,18 +224,20 @@ export const LoadHistory = Command.define('LoadHistory', {
         Effect.succeed(Message.LoadedHistory({ id: chatId, lines: [] })),
       ),
     ),
-})
-export const Disconnect = Command.define('Disconnect', {
-  args: { id: Schema.String },
-  messages: [Message.CompletedDisconnect],
-  execute: ({ id }) =>
+)
+export const Disconnect = Command.make(
+  'Disconnect',
+  {
+    args: { id: Schema.String },
+  },
+  ({ id }) =>
     Effect.tryPromise(() => removeConnection(id)).pipe(
       Effect.match({
         onSuccess: () => Message.CompletedDisconnect(),
         onFailure: () => Message.CompletedDisconnect(),
       }),
     ),
-})
+)
 const mergeFaces = (
   current: ReadonlyArray<StoredFace>,
   incoming: ReadonlyArray<StoredFace>,
@@ -243,11 +258,11 @@ const mergeFaces = (
   return next
 }
 const closedMenus = {
-  menuOpen: () => false,
-  moreOpen: () => false,
-  headerMenuOpen: () => false,
-  autoDeleteOpen: () => false,
-}
+  menuOpen: false,
+  moreOpen: false,
+  headerMenuOpen: false,
+  autoDeleteOpen: false,
+} as const
 const phoneForLogin = (model: Model) => {
   const typed = Redacted.value(model.phone).trim()
   if (typed === '' || typed.startsWith('+')) {
@@ -256,486 +271,421 @@ const phoneForLogin = (model: Model) => {
   return Redacted.make(`${dialFor(model.countryIso)}${typed}`)
 }
 const startLogin = (
-  model: Model,
+  $: Component.Step<Model, Message, never>,
   qr: boolean,
-): Update.Return<Model, Message> => {
+): Component.Step<Model, Message, never> => {
+  const { model } = $
   if (
     model.fixturePreview ||
     model.status === 'Busy' ||
     model.login._tag !== 'Editing'
   ) {
-    return { model }
+    return $
   }
   if (
     !/^[1-9]\d*$/.test(model.apiId) ||
     !/^[a-f\d]{32}$/i.test(Redacted.value(model.apiHash))
   ) {
-    return {
-      model: modifyFields(model, {
-        error: () => 'Enter a valid Telegram API ID and 32 character API hash.',
-      }),
-    }
+    return $.evolve({
+      error: 'Enter a valid Telegram API ID and 32 character API hash.',
+    })
   }
-  return {
-    model: modifyFields(model, { status: () => 'Busy', error: () => '' }),
-    commands: [
-      BeginLogin({
-        apiId: model.apiId,
-        apiHash: model.apiHash,
-        phone: phoneForLogin(model),
-        qr,
-      }),
-    ],
-  }
+  return $.evolve({ status: 'Busy', error: '' }).run(
+    BeginLogin.make({
+      apiId: model.apiId,
+      apiHash: model.apiHash,
+      phone: phoneForLogin(model),
+      qr,
+    }),
+  )
 }
-export const update = (model: Model, message: Message) =>
-  Message.match<Update.Return<Model, Message>>(message, {
-    UpdatedApiId: ({ value }) => ({
-      model: modifyFields(model, { apiId: () => value }),
-    }),
-    UpdatedApiHash: ({ value }) => ({
-      model: modifyFields(model, { apiHash: () => value }),
-    }),
-    UpdatedPhone: ({ value }) => ({
-      model: modifyFields(model, { phone: () => value }),
-    }),
-    ClickedCountry: () => ({
-      model: modifyFields(model, { countryOpen: () => !model.countryOpen }),
-    }),
-    SelectedCountry: ({ iso }) =>
-      Option.isNone(countryByIso(iso))
-        ? { model }
-        : {
-            model: modifyFields(model, {
-              countryIso: () => iso,
-              countryOpen: () => false,
-            }),
-          },
-    ClickedPhoneForm: () => {
-      if (model.status === 'Busy') {
-        return { model }
-      }
-      const next = modifyFields(model, {
-        authEntry: () => 'Phone',
-        passkeyNote: () => false,
-        error: () => '',
-        login: () =>
-          model.login._tag === 'Qr' ? Login.Editing() : model.login,
-      })
-      if (!model.fixturePreview && model.login._tag === 'Qr') {
-        return { model: next, commands: [Disconnect({ id: model.login.id })] }
-      }
-      return { model: next }
-    },
-    ClickedPasskey: () => ({
-      model: modifyFields(model, { passkeyNote: () => true }),
-    }),
-    ClickedTheme: () => {
-      const theme = model.theme === 'Day' ? 'Night' : 'Day'
-      try {
-        localStorage.setItem(
-          'crm-chat.theme',
-          theme === 'Night' ? 'Dark' : 'Light',
-        )
-      } catch {
-        // The toggle still applies to this view when storage is blocked.
-      }
-      return { model: modifyFields(model, { theme: () => theme }) }
-    },
-    ClickedFolder: ({ folder }) => ({
-      model: modifyFields(model, {
-        folder: () => folder,
-        maybeOpenChatId: () => Option.none(),
-      }),
-    }),
-    UpdatedAnswer: ({ value }) => ({
-      model: modifyFields(model, { answer: () => value }),
-    }),
-    UpdatedQuery: ({ value }) => ({
-      model: modifyFields(model, { query: () => value }),
-    }),
-    UpdatedDraft: ({ value }) => ({
-      model: modifyFields(model, { draft: () => value }),
-    }),
-    ClickedPhoneLogin: () => startLogin(model, false),
-    ClickedQrLogin: () =>
-      startLogin(
-        modifyFields(model, {
-          authEntry: () => 'Qr',
-          passkeyNote: () => false,
+export const AppDef = Html.component({
+  name: 'App',
+  model: Model,
+  message: Message,
+})
+export const update = AppDef.update({
+  UpdatedApiId: ($, { value }) => $.evolve({ apiId: value }),
+  UpdatedApiHash: ($, { value }) => $.evolve({ apiHash: value }),
+  UpdatedPhone: ($, { value }) => $.evolve({ phone: value }),
+  ClickedCountry: $ => $.evolve({ countryOpen: open => !open }),
+  SelectedCountry: ($, { iso }) =>
+    Option.isNone(countryByIso(iso))
+      ? $
+      : $.evolve({
+          countryIso: iso,
+          countryOpen: false,
         }),
-        true,
-      ),
-    SubmittedAnswer: () => {
-      if (
-        model.fixturePreview ||
-        model.status === 'Busy' ||
-        (model.login._tag !== 'Code' && model.login._tag !== 'Password')
-      ) {
-        return { model }
-      }
-      return {
-        model: modifyFields(model, {
-          status: () => 'Busy',
-          error: () => '',
-          answer: () => Redacted.make(''),
-        }),
-        commands: [
-          SubmitAnswer({
-            id: model.login.id,
-            answer: model.answer,
-            password: model.login._tag === 'Password',
-          }),
-        ],
-      }
-    },
-    ClickedAddAccount: () => {
-      if (model.status === 'Busy') {
-        return { model }
-      }
-      const next = modifyFields(model, {
-        login: () => Login.Editing(),
-        authEntry: () => 'Qr',
-        passkeyNote: () => false,
-        error: () => '',
-        ...closedMenus,
-      })
-      if (model.fixturePreview || model.appCredentials !== 'Supplied') {
-        return { model: next }
-      }
-      return startLogin(next, true)
-    },
-    ClickedCancel: () => {
-      if (model.status === 'Busy') {
-        return { model }
-      }
-      const next = modifyFields(model, {
-        login: () =>
-          Array.isReadonlyArrayEmpty(model.accounts)
-            ? Login.Editing()
-            : Login.Closed(),
-        answer: () => Redacted.make(''),
-        error: () => '',
-        ...closedMenus,
-      })
-      if (
-        !model.fixturePreview &&
-        (model.login._tag === 'Code' ||
-          model.login._tag === 'Password' ||
-          model.login._tag === 'Qr')
-      ) {
-        return { model: next, commands: [Disconnect({ id: model.login.id })] }
-      }
-      return { model: next }
-    },
-    SelectedAccount: ({ id }) => ({
-      model: modifyFields(model, {
-        selectedAccountId: () => id,
-        query: () => '',
-        draft: () => '',
-        maybeOpenChatId: () => Option.none(),
-        ...closedMenus,
-      }),
+  ClickedPhoneForm: $ => {
+    const { model } = $
+    if (model.status === 'Busy') {
+      return $
+    }
+    const next = $.evolve({
+      authEntry: 'Phone',
+      passkeyNote: false,
+      error: '',
+      login: model.login._tag === 'Qr' ? Login.Editing() : model.login,
+    })
+    if (!model.fixturePreview && model.login._tag === 'Qr') {
+      return next.run(Disconnect.make({ id: model.login.id }))
+    }
+    return next
+  },
+  ClickedPasskey: $ => $.evolve({ passkeyNote: true }),
+  ClickedTheme: $ => {
+    const theme = $.model.theme === 'Day' ? 'Night' : 'Day'
+    try {
+      localStorage.setItem(
+        'crm-chat.theme',
+        theme === 'Night' ? 'Dark' : 'Light',
+      )
+    } catch {
+      // The toggle still applies to this view when storage is blocked.
+    }
+    return $.evolve({ theme })
+  },
+  ClickedFolder: ($, { folder }) =>
+    $.evolve({
+      folder,
+      maybeOpenChatId: Option.none(),
     }),
-    ClickedRefresh: () =>
+  UpdatedAnswer: ($, { value }) => $.evolve({ answer: value }),
+  UpdatedQuery: ($, { value }) => $.evolve({ query: value }),
+  UpdatedDraft: ($, { value }) => $.evolve({ draft: value }),
+  ClickedPhoneLogin: $ => startLogin($, false),
+  ClickedQrLogin: $ =>
+    startLogin(
+      $.evolve({
+        authEntry: 'Qr',
+        passkeyNote: false,
+      }),
+      true,
+    ),
+  SubmittedAnswer: $ => {
+    const { model } = $
+    if (
       model.fixturePreview ||
       model.status === 'Busy' ||
+      (model.login._tag !== 'Code' && model.login._tag !== 'Password')
+    ) {
+      return $
+    }
+    return $.evolve({
+      status: 'Busy',
+      error: '',
+      answer: Redacted.make(''),
+    }).run(
+      SubmitAnswer.make({
+        id: model.login.id,
+        answer: model.answer,
+        password: model.login._tag === 'Password',
+      }),
+    )
+  },
+  ClickedAddAccount: $ => {
+    const { model } = $
+    if (model.status === 'Busy') {
+      return $
+    }
+    const next = $.evolve({
+      login: Login.Editing(),
+      authEntry: 'Qr',
+      passkeyNote: false,
+      error: '',
+      ...closedMenus,
+    })
+    if (model.fixturePreview || model.appCredentials !== 'Supplied') {
+      return next
+    }
+    return startLogin(next, true)
+  },
+  ClickedCancel: $ => {
+    const { model } = $
+    if (model.status === 'Busy') {
+      return $
+    }
+    const next = $.evolve({
+      login: Array.isReadonlyArrayEmpty(model.accounts)
+        ? Login.Editing()
+        : Login.Closed(),
+      answer: Redacted.make(''),
+      error: '',
+      ...closedMenus,
+    })
+    if (
+      !model.fixturePreview &&
+      (model.login._tag === 'Code' ||
+        model.login._tag === 'Password' ||
+        model.login._tag === 'Qr')
+    ) {
+      return next.run(Disconnect.make({ id: model.login.id }))
+    }
+    return next
+  },
+  SelectedAccount: ($, { id }) =>
+    $.evolve({
+      selectedAccountId: id,
+      query: '',
+      draft: '',
+      maybeOpenChatId: Option.none(),
+      ...closedMenus,
+    }),
+  ClickedRefresh: $ => {
+    const { model } = $
+    return model.fixturePreview ||
+      model.status === 'Busy' ||
       model.selectedAccountId === ''
-        ? { model }
-        : {
-            model: modifyFields(model, {
-              status: () => 'Busy',
-              error: () => '',
-            }),
-            commands: [Refresh({ id: model.selectedAccountId })],
-          },
-    ClickedChat: ({ id }) => {
-      const face = model.faces.find(item => item.id === id)
-      const known = face !== undefined && face.lines.length > 0
-      return {
-        model: modifyFields(model, {
-          maybeOpenChatId: () => Option.some(id),
-          draft: () => '',
-          ...closedMenus,
-        }),
-        ...(model.fixturePreview || model.selectedAccountId === '' || known
-          ? {}
-          : {
-              commands: [
-                LoadHistory({
-                  accountId: model.selectedAccountId,
-                  chatId: id,
-                }),
-              ],
-            }),
-      }
-    },
-    ClickedBack: () => ({
-      model: modifyFields(model, {
-        maybeOpenChatId: () => Option.none(),
-        ...closedMenus,
-      }),
-    }),
-    ClickedMenu: () => ({
-      model: modifyFields(model, {
-        menuOpen: () => !model.menuOpen,
-        moreOpen: () => false,
-        headerMenuOpen: () => false,
-        autoDeleteOpen: () => false,
-      }),
-    }),
-    ClickedMore: () => ({
-      model: modifyFields(model, { moreOpen: () => !model.moreOpen }),
-    }),
-    ClickedHeaderMenu: () => ({
-      model: modifyFields(model, {
-        headerMenuOpen: () => !model.headerMenuOpen,
-        autoDeleteOpen: () => false,
-        menuOpen: () => false,
-        moreOpen: () => false,
-      }),
-    }),
-    ClickedHeaderSearch: () => ({
-      model: modifyFields(model, {
-        headerTool: () => (model.headerTool === 'Search' ? 'Closed' : 'Search'),
-        headerMenuOpen: () => false,
-        autoDeleteOpen: () => false,
-      }),
-    }),
-    ClickedCall: () => ({
-      model: modifyFields(model, {
-        headerTool: () => (model.headerTool === 'Call' ? 'Closed' : 'Call'),
-        headerMenuOpen: () => false,
-        autoDeleteOpen: () => false,
-      }),
-    }),
-    ClickedEmoji: () => ({
-      model: modifyFields(model, {
-        composerTool: () =>
-          model.composerTool === 'Emoji' ? 'Closed' : 'Emoji',
-      }),
-    }),
-    ClickedAttach: () => ({
-      model: modifyFields(model, {
-        composerTool: () =>
-          model.composerTool === 'Attach' ? 'Closed' : 'Attach',
-      }),
-    }),
-    ClickedVoice: () => ({
-      model: modifyFields(model, {
-        composerTool: () =>
-          model.composerTool === 'Voice' ? 'Closed' : 'Voice',
-      }),
-    }),
-    ClickedSend: () => ({
-      model: modifyFields(model, {
-        composerTool: () => (model.composerTool === 'Send' ? 'Closed' : 'Send'),
-      }),
-    }),
-    ClickedAutoDelete: () => ({
-      model: modifyFields(model, {
-        autoDeleteOpen: () => !model.autoDeleteOpen,
-      }),
-    }),
-    ClickedAutoDeleteChoice: ({ value }) => ({
-      model: modifyFields(model, {
-        autoDelete: () => value,
-        autoDeleteOpen: () => false,
-        headerMenuOpen: () => false,
-      }),
-    }),
-    // NOTE: Mute, delete, and auto-delete stay in this tab. They do not call Telegram.
-    ClickedMute: () => ({
-      model: modifyFields(model, {
-        mutedChatIds: () =>
-          Option.match(model.maybeOpenChatId, {
-            onNone: () => model.mutedChatIds,
-            onSome: id =>
-              model.mutedChatIds.includes(id)
-                ? Array.filter(model.mutedChatIds, mutedId => mutedId !== id)
-                : Array.append(model.mutedChatIds, id),
+      ? $
+      : $.evolve({
+          status: 'Busy',
+          error: '',
+        }).run(Refresh.make({ id: model.selectedAccountId }))
+  },
+  ClickedChat: ($, { id }) => {
+    const { model } = $
+    const face = model.faces.find(item => item.id === id)
+    const known = face !== undefined && face.lines.length > 0
+    const next = $.evolve({
+      maybeOpenChatId: Option.some(id),
+      draft: '',
+      ...closedMenus,
+    })
+    return model.fixturePreview || model.selectedAccountId === '' || known
+      ? next
+      : next.run(
+          LoadHistory.make({
+            accountId: model.selectedAccountId,
+            chatId: id,
           }),
-        headerMenuOpen: () => false,
+        )
+  },
+  ClickedBack: $ =>
+    $.evolve({
+      maybeOpenChatId: Option.none(),
+      ...closedMenus,
+    }),
+  ClickedMenu: $ =>
+    $.evolve({
+      menuOpen: open => !open,
+      moreOpen: false,
+      headerMenuOpen: false,
+      autoDeleteOpen: false,
+    }),
+  ClickedMore: $ => $.evolve({ moreOpen: open => !open }),
+  ClickedHeaderMenu: $ =>
+    $.evolve({
+      headerMenuOpen: open => !open,
+      autoDeleteOpen: false,
+      menuOpen: false,
+      moreOpen: false,
+    }),
+  ClickedHeaderSearch: $ =>
+    $.evolve({
+      headerTool: tool => (tool === 'Search' ? 'Closed' : 'Search'),
+      headerMenuOpen: false,
+      autoDeleteOpen: false,
+    }),
+  ClickedCall: $ =>
+    $.evolve({
+      headerTool: tool => (tool === 'Call' ? 'Closed' : 'Call'),
+      headerMenuOpen: false,
+      autoDeleteOpen: false,
+    }),
+  ClickedEmoji: $ =>
+    $.evolve({
+      composerTool: tool => (tool === 'Emoji' ? 'Closed' : 'Emoji'),
+    }),
+  ClickedAttach: $ =>
+    $.evolve({
+      composerTool: tool => (tool === 'Attach' ? 'Closed' : 'Attach'),
+    }),
+  ClickedVoice: $ =>
+    $.evolve({
+      composerTool: tool => (tool === 'Voice' ? 'Closed' : 'Voice'),
+    }),
+  ClickedSend: $ =>
+    $.evolve({
+      composerTool: tool => (tool === 'Send' ? 'Closed' : 'Send'),
+    }),
+  ClickedAutoDelete: $ => $.evolve({ autoDeleteOpen: open => !open }),
+  ClickedAutoDeleteChoice: ($, { value }) =>
+    $.evolve({
+      autoDelete: value,
+      autoDeleteOpen: false,
+      headerMenuOpen: false,
+    }),
+  // NOTE: Mute, delete, and auto-delete stay in this tab. They do not call Telegram.
+  ClickedMute: $ => {
+    const { model } = $
+    return $.evolve({
+      mutedChatIds: Option.match(model.maybeOpenChatId, {
+        onNone: () => model.mutedChatIds,
+        onSome: id =>
+          model.mutedChatIds.includes(id)
+            ? Array.filter(model.mutedChatIds, mutedId => mutedId !== id)
+            : Array.append(model.mutedChatIds, id),
       }),
-    }),
-    ClickedDeleteChat: () => ({
-      model: modifyFields(model, {
-        hiddenChatIds: () =>
-          Option.match(model.maybeOpenChatId, {
-            onNone: () => model.hiddenChatIds,
-            onSome: id =>
-              model.hiddenChatIds.includes(id)
-                ? model.hiddenChatIds
-                : Array.append(model.hiddenChatIds, id),
-          }),
-        maybeOpenChatId: () => Option.none(),
-        headerMenuOpen: () => false,
-        autoDeleteOpen: () => false,
+      headerMenuOpen: false,
+    })
+  },
+  ClickedDeleteChat: $ => {
+    const { model } = $
+    return $.evolve({
+      hiddenChatIds: Option.match(model.maybeOpenChatId, {
+        onNone: () => model.hiddenChatIds,
+        onSome: id =>
+          model.hiddenChatIds.includes(id)
+            ? model.hiddenChatIds
+            : Array.append(model.hiddenChatIds, id),
       }),
-    }),
-    ClickedDismissMenu: () => ({
-      model: modifyFields(model, closedMenus),
-    }),
-    CompletedLoadAppCredentials: ({ credentials }) =>
-      model.status === 'Busy' || credentials._tag === 'Absent'
-        ? { model }
-        : {
-            model: modifyFields(model, {
-              appCredentials: () => 'Supplied',
-              apiId: () => credentials.apiId,
-              apiHash: () => credentials.apiHash,
-              status: () => 'Busy',
-            }),
-            commands: [
-              Restore({
-                apiId: credentials.apiId,
-                apiHash: credentials.apiHash,
-              }),
-            ],
-          },
-    CompletedRestore: ({ accounts, faces }) => {
-      const first = accounts[0]
-      if (first !== undefined && model.login._tag === 'Editing') {
-        return {
-          model: modifyFields(model, {
-            login: () => Login.Closed(),
-            // readAccount already filled these previews. Leaving status Busy
-            // until a second Refresh kept the list on "Loading chats…" and
-            // kind labels whenever that refresh never finished.
-            status: () => 'Ready',
-            error: () => '',
-            accounts: () => accounts,
-            selectedAccountId: () => first.id,
-            faces: current =>
-              faces === undefined ? current : mergeFaces(current, faces),
+      maybeOpenChatId: Option.none(),
+      headerMenuOpen: false,
+      autoDeleteOpen: false,
+    })
+  },
+  ClickedDismissMenu: $ => $.evolve(closedMenus),
+  CompletedLoadAppCredentials: ($, { credentials }) =>
+    $.model.status === 'Busy' || credentials._tag === 'Absent'
+      ? $
+      : $.evolve({
+          appCredentials: 'Supplied',
+          apiId: credentials.apiId,
+          apiHash: credentials.apiHash,
+          status: 'Busy',
+        }).run(
+          Restore.make({
+            apiId: credentials.apiId,
+            apiHash: credentials.apiHash,
           }),
-        }
-      }
-      if (
-        first === undefined &&
-        model.login._tag === 'Editing' &&
-        model.authEntry === 'Qr' &&
-        !model.fixturePreview &&
-        model.appCredentials === 'Supplied' &&
-        /^[1-9]\d*$/.test(model.apiId) &&
-        /^[a-f\d]{32}$/i.test(Redacted.value(model.apiHash))
-      ) {
-        return {
-          model: modifyFields(model, { status: () => 'Busy', error: () => '' }),
-          commands: [
-            BeginLogin({
-              apiId: model.apiId,
-              apiHash: model.apiHash,
-              phone: phoneForLogin(model),
-              qr: true,
-            }),
-          ],
-        }
-      }
-      return { model: modifyFields(model, { status: () => 'Ready' }) }
-    },
-    SucceededAuthenticate: ({ result, sourceId }) => {
-      if (
-        sourceId !== '' &&
-        (!('id' in model.login) || model.login.id !== sourceId)
-      ) {
-        return { model }
-      }
-      if (result._tag === 'Authorized') {
-        return {
-          model: modifyFields(model, {
-            login: () => Login.Closed(),
-            status: () => 'Busy',
-            error: () => '',
-            answer: () => Redacted.make(''),
-            phone: () => Redacted.make(''),
-            accounts: accounts => Array.append(accounts, result.account),
-            selectedAccountId: () => result.account.id,
-            faces: current =>
-              result.faces === undefined
-                ? current
-                : mergeFaces(current, result.faces),
-            query: () => '',
-            draft: () => '',
-            maybeOpenChatId: () => Option.none(),
-            ...closedMenus,
-          }),
-          commands: [Refresh({ id: result.account.id })],
-        }
-      }
-      if (result._tag === 'Qr') {
-        if (model.login._tag === 'Closed') {
-          return { model }
-        }
-        return {
-          model: modifyFields(model, {
-            login: () => Login.Qr(result),
-            status: () => 'Ready',
-            error: () => '',
-          }),
-        }
-      }
-      return {
-        model: modifyFields(model, {
-          login: () =>
-            result._tag === 'Code'
-              ? Login.Code(result)
-              : Login.Password(result),
-          status: () => 'Ready',
-          error: () => '',
-        }),
-      }
-    },
-    FailedAuthenticate: ({ error, sourceId }) =>
-      sourceId !== '' && (!('id' in model.login) || model.login.id !== sourceId)
-        ? { model }
-        : {
-            model: modifyFields(model, {
-              status: () => 'Ready',
-              error: () => error,
-            }),
-          },
-    SucceededRefresh: ({ account, faces }) => ({
-      model: modifyFields(model, {
-        accounts: Array.map(current =>
-          current.id === account.id ? account : current,
         ),
-        status: () => 'Ready',
+  CompletedRestore: ($, { accounts, faces }) => {
+    const { model } = $
+    const first = accounts[0]
+    if (first !== undefined && model.login._tag === 'Editing') {
+      return $.evolve({
+        login: Login.Closed(),
+        // readAccount already filled these previews. Leaving status Busy
+        // until a second Refresh kept the list on "Loading chats…" and
+        // kind labels whenever that refresh never finished.
+        status: 'Ready',
+        error: '',
+        accounts,
+        selectedAccountId: first.id,
         faces: current =>
           faces === undefined ? current : mergeFaces(current, faces),
-      }),
+      })
+    }
+    if (
+      first === undefined &&
+      model.login._tag === 'Editing' &&
+      model.authEntry === 'Qr' &&
+      !model.fixturePreview &&
+      model.appCredentials === 'Supplied' &&
+      /^[1-9]\d*$/.test(model.apiId) &&
+      /^[a-f\d]{32}$/i.test(Redacted.value(model.apiHash))
+    ) {
+      return $.evolve({ status: 'Busy', error: '' }).run(
+        BeginLogin.make({
+          apiId: model.apiId,
+          apiHash: model.apiHash,
+          phone: phoneForLogin(model),
+          qr: true,
+        }),
+      )
+    }
+    return $.evolve({ status: 'Ready' })
+  },
+  SucceededAuthenticate: ($, { result, sourceId }) => {
+    const { model } = $
+    if (
+      sourceId !== '' &&
+      (!('id' in model.login) || model.login.id !== sourceId)
+    ) {
+      return $
+    }
+    if (result._tag === 'Authorized') {
+      return $.evolve({
+        login: Login.Closed(),
+        status: 'Busy',
+        error: '',
+        answer: Redacted.make(''),
+        phone: Redacted.make(''),
+        accounts: accounts => Array.append(accounts, result.account),
+        selectedAccountId: result.account.id,
+        faces: current =>
+          result.faces === undefined
+            ? current
+            : mergeFaces(current, result.faces),
+        query: '',
+        draft: '',
+        maybeOpenChatId: Option.none(),
+        ...closedMenus,
+      }).run(Refresh.make({ id: result.account.id }))
+    }
+    if (result._tag === 'Qr') {
+      if (model.login._tag === 'Closed') {
+        return $
+      }
+      return $.evolve({
+        login: Login.Qr(result),
+        status: 'Ready',
+        error: '',
+      })
+    }
+    return $.evolve({
+      login:
+        result._tag === 'Code' ? Login.Code(result) : Login.Password(result),
+      status: 'Ready',
+      error: '',
+    })
+  },
+  FailedAuthenticate: ($, { error, sourceId }) => {
+    const { model } = $
+    return sourceId !== '' &&
+      (!('id' in model.login) || model.login.id !== sourceId)
+      ? $
+      : $.evolve({
+          status: 'Ready',
+          error,
+        })
+  },
+  SucceededRefresh: ($, { account, faces }) =>
+    $.evolve({
+      accounts: Array.map(current =>
+        current.id === account.id ? account : current,
+      ),
+      status: 'Ready',
+      faces: current =>
+        faces === undefined ? current : mergeFaces(current, faces),
     }),
-    LoadedHistory: ({ id, lines }) => ({
-      model: modifyFields(model, {
-        faces: current => {
-          const index = current.findIndex(face => face.id === id)
-          if (index < 0) {
-            return [
-              ...current,
-              {
-                id,
-                time: '',
-                preview: '',
-                unread: 0,
-                receipt: 'none' as const,
-                lines,
-              },
-            ]
-          }
-          return current.map(face =>
-            face.id === id ? { ...face, lines } : face,
-          )
-        },
-      }),
+  LoadedHistory: ($, { id, lines }) =>
+    $.evolve({
+      faces: current => {
+        const index = current.findIndex(face => face.id === id)
+        if (index < 0) {
+          return [
+            ...current,
+            {
+              id,
+              time: '',
+              preview: '',
+              unread: 0,
+              receipt: 'none' as const,
+              lines,
+            },
+          ]
+        }
+        return current.map(face => (face.id === id ? { ...face, lines } : face))
+      },
     }),
-    FailedRefresh: () => ({
-      model: modifyFields(model, {
-        status: () => 'Ready',
-        error: () => 'Could not load chats. Try refreshing again.',
-      }),
+  FailedRefresh: $ =>
+    $.evolve({
+      status: 'Ready',
+      error: 'Could not load chats. Try refreshing again.',
     }),
-    CompletedDisconnect: () => ({ model }),
-  })
+  CompletedDisconnect: $ => $,
+})
 export const initialModel: Model = {
   login: Login.Editing(),
   appCredentials: 'Manual',
@@ -776,84 +726,76 @@ const storedTheme = (): Model['theme'] => {
   }
 }
 
-export const init: Runtime.ApplicationInit<Model, Message> = () => ({
-  model: modifyFields(initialModel, { theme: () => storedTheme() }),
-  commands: [LoadAppCredentials()],
-})
-
 const showLogin = (model: Model): boolean =>
   model.login._tag !== 'Closed' || Array.isReadonlyArrayEmpty(model.accounts)
 
-export const view = (model: Model, h: HtmlBuilder<Message>): Document => ({
-  title: '',
-  body: h.div(
-    [
-      h.Class(
-        `app-wallpaper relative min-h-screen ${model.theme === 'Night' ? 'theme-night' : 'theme-day'}`,
-      ),
-    ],
-    [
-      h.button(
-        [
-          h.Class('tg-theme-toggle'),
-          h.AriaLabel(
-            model.theme === 'Night'
-              ? 'Switch to day theme'
-              : 'Switch to night theme',
-          ),
-          h.OnClick(Message.ClickedTheme()),
-        ],
-        [model.theme === 'Night' ? '☀' : '☾'],
-      ),
+export const view = (h: Html.H<Message>, model: Model) =>
+  h.div
+    .class(
+      `app-wallpaper relative min-h-screen ${model.theme === 'Night' ? 'theme-night' : 'theme-day'}`,
+    )
+    .children(
+      h.button
+        .class('tg-theme-toggle')
+        .attr(
+          'aria-label',
+          model.theme === 'Night'
+            ? 'Switch to day theme'
+            : 'Switch to night theme',
+        )
+        .on('click', Message.ClickedTheme())
+        .children(model.theme === 'Night' ? '☀' : '☾'),
       model.error === ''
-        ? h.empty
-        : h.p(
-            [
-              h.Role('alert'),
-              h.Class(
-                'absolute left-1/2 top-3 z-50 -translate-x-1/2 rounded-xl bg-[#3a2428] px-4 py-2 text-sm text-[#ffb4b4]',
-              ),
-            ],
-            [model.error],
-          ),
+        ? null
+        : h.p
+            .attr('role', 'alert')
+            .class(
+              'absolute left-1/2 top-3 z-50 -translate-x-1/2 rounded-xl bg-[#3a2428] px-4 py-2 text-sm text-[#ffb4b4]',
+            )
+            .children(model.error),
       showLogin(model) ? loginScreen(model, h) : chatShell(model, h),
-    ],
-  ),
-})
+    )
 
-export const subscriptions = Subscription.make<Model, Message>()(entry => ({
-  qr: entry(
-    { id: Schema.String },
-    {
-      modelToDependencies: model => ({
-        id:
-          model.fixturePreview ||
-          (model.login._tag !== 'Qr' &&
-            model.login._tag !== 'Code' &&
-            model.login._tag !== 'Password')
-            ? ''
-            : model.login.id,
-      }),
-      dependenciesToStream: ({ id }) =>
-        id === ''
-          ? Stream.empty
-          : Stream.fromEffectSchedule(
-              Effect.sleep('200 millis').pipe(
-                Effect.andThen(Effect.tryPromise(() => pollAccount(id))),
-                Effect.map(result =>
-                  Message.SucceededAuthenticate({ result, sourceId: id }),
-                ),
-                Effect.catch(error =>
-                  Effect.succeed(
-                    Message.FailedAuthenticate({
-                      error: loginError(error.cause),
-                      sourceId: id,
-                    }),
-                  ),
-                ),
-              ),
-              Schedule.spaced('200 millis'),
+export const subscriptions = ({ model }: { readonly model: Model }) => {
+  const id =
+    model.fixturePreview ||
+    (model.login._tag !== 'Qr' &&
+      model.login._tag !== 'Code' &&
+      model.login._tag !== 'Password')
+      ? ''
+      : model.login.id
+  if (id === '') {
+    return []
+  }
+  return [
+    Subscription.make('qr', id, loginId =>
+      Stream.fromEffectSchedule(
+        Effect.sleep('200 millis').pipe(
+          Effect.andThen(Effect.tryPromise(() => pollAccount(loginId))),
+          Effect.map(result =>
+            Message.SucceededAuthenticate({ result, sourceId: loginId }),
+          ),
+          Effect.catch(error =>
+            Effect.succeed(
+              Message.FailedAuthenticate({
+                error: loginError(error.cause),
+                sourceId: loginId,
+              }),
             ),
-    },
-  ),
-}))
+          ),
+        ),
+        Schedule.spaced('200 millis'),
+      ),
+    ),
+  ]
+}
+
+export const App = AppDef.make({
+  init: $ =>
+    $.set(UiStruct.evolve(initialModel, { theme: () => storedTheme() })).run(
+      LoadAppCredentials.make(),
+    ),
+  update,
+  view,
+  subscriptions,
+})

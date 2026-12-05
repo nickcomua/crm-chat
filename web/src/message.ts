@@ -1,16 +1,15 @@
 import * as Schema from 'effect/Schema'
-import { defineMessageUnion } from 'foldkit/message'
-import { defineTaggedUnion } from 'foldkit/schema'
+import { UiSchema } from 'effect/ui'
 
 import { ChatLine, StoredFace } from './chatFace'
 import { Account, AuthResult } from './telegram'
 
 export const Secret = Schema.Redacted(Schema.String)
-export const RuntimeCredentials = defineTaggedUnion({
+export const RuntimeCredentials = UiSchema.TaggedEnum({
   Absent: {},
   Present: { apiId: Schema.String, apiHash: Secret },
 })
-export const Message = defineMessageUnion({
+export const Message = UiSchema.TaggedEnum({
   UpdatedApiId: { value: Schema.String },
   UpdatedApiHash: { value: Secret },
   UpdatedPhone: { value: Secret },

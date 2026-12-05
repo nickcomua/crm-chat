@@ -8,23 +8,17 @@ Load the stylesheet once, from the page or from the gallery that mounts `demo`:
 <link href="/src/ui/theme/theme.css" rel="stylesheet" />
 ```
 
-`demo` is the Foldkit program a gallery can mount. `switcherView` is the control on its own.
+`demo` returns `ThemeDemo`, the Effect UI component a gallery can mount. `switcherView` is the control on its own.
 
 ```ts
+import { BrowserHost } from 'effect/ui/html'
 import { demo, switcherView } from './ui/theme/theme'
 
-const theme = demo()
-// Runtime.makeApplication({
-//   Model: theme.Model,
-//   init: theme.init,
-//   update: theme.update,
-//   view: theme.view,
-//   subscriptions: theme.subscriptions,
-//   container,
-// })
+const ThemeDemo = demo()
+// BrowserHost.mount(ThemeDemo, { target: container })
 ```
 
-Embed the control by folding `Model`, `update`, and `subscriptions` in the parent, then render `switcherView`. `init` reads `localStorage` key `crm-chat.theme` (`System`, `Light`, or `Dark`). The subscription listens to `(prefers-color-scheme: dark)`.
+Embed the control by mounting `ThemeDemo` or calling `switcherView`. `init` reads `localStorage` key `crm-chat.theme` (`System`, `Light`, or `Dark`). The subscription listens to `(prefers-color-scheme: dark)` via `HtmlSubscription.onMediaQuery`.
 
 The document root receives:
 

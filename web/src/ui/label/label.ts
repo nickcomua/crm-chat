@@ -1,8 +1,6 @@
 import * as Schema from 'effect/Schema'
-import { type Update } from 'foldkit'
-import { type Html, type HtmlBuilder } from 'foldkit/html'
-import { defineMessageUnion } from 'foldkit/message'
-import { modifyFields } from 'foldkit/struct'
+import { UiSchema, type View } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
 import './label.css'
 
@@ -15,59 +13,47 @@ export type ViewConfig = Readonly<{
 
 export const view = <Message>(
   config: ViewConfig,
-  h: HtmlBuilder<Message>,
-): Html =>
-  h.label(
-    [
-      h.Class('ui-label'),
-      h.For(config.htmlFor),
-      ...(config.id === undefined ? [] : [h.Id(config.id)]),
-      ...(config.isDisabled === true
-        ? [h.DataAttribute('disabled', '')]
-        : []),
-    ],
-    [config.text],
-  )
+  h: Html.H<Message>,
+): View.Content<Message> =>
+  h.label
+    .class('ui-label')
+    .attrs({
+      for: config.htmlFor,
+      id: config.id,
+      'data-disabled': config.isDisabled === true ? '' : undefined,
+    })
+    .children(config.text)
 
 const Model = Schema.Struct({
   value: Schema.String,
 })
-type Model = typeof Model.Type
 
-const Message = defineMessageUnion({
+const Message = UiSchema.TaggedEnum({
   UpdatedValue: { value: Schema.String },
 })
-type Message = typeof Message.Type
 
-const init = (): Update.Return<Model, Message> => ({
-  model: { value: '' },
-})
-
-const update = (model: Model, message: Message) =>
-  Message.match<Update.Return<Model, Message>>(message, {
-    UpdatedValue: ({ value }) => ({
-      model: modifyFields(model, { value: () => value }),
-    }),
-  })
-
-const demoView = (model: Model, h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [h.Class('ui-label-demo')],
-    [
-      view({ htmlFor: 'ui-label-demo', text: 'Display name' }, h),
-      h.input([
-        h.Id('ui-label-demo'),
-        h.Class('ui-label-demo-input'),
-        h.Type('text'),
-        h.Value(model.value),
-        h.Placeholder('Your name'),
-        h.OnInput(value => Message.UpdatedValue({ value })),
-      ]),
-    ],
-  )
-
-export const demo = () => ({
-  init,
-  update,
-  view: demoView,
+export const DemoComponent = Html.component({
+  name: 'LabelDemo',
+  model: Model,
+  message: Message,
+}).make({
+  init: () => ({ value: '' }),
+  update: {
+    UpdatedValue: ($, { value }) => $.evolve({ value }),
+  },
+  view: (h, model) =>
+    h.div
+      .class('ui-label-demo')
+      .children(
+        view({ htmlFor: 'ui-label-demo', text: 'Display name' }, h),
+        h.input
+          .class('ui-label-demo-input')
+          .attrs({
+            id: 'ui-label-demo',
+            type: 'text',
+            placeholder: 'Your name',
+          })
+          .prop('value', model.value)
+          .on('input', ({ value }) => Message.UpdatedValue({ value })),
+      ),
 })

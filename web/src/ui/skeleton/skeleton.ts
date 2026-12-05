@@ -1,6 +1,7 @@
 import './skeleton.css'
 
-import type { Html, HtmlBuilder } from 'foldkit/html'
+import type { View } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
 
 export type SkeletonShape = 'text' | 'circle'
 
@@ -13,35 +14,40 @@ export type SkeletonConfig = {
 
 export const view = <Message>(
   config: SkeletonConfig,
-  h: HtmlBuilder<Message>,
-): Html => {
+  h: Html.H<Message>,
+): View.Content<Message> => {
   const width = config.width ?? '100%'
   const height = config.height ?? '1rem'
   const shape = config.shape ?? 'text'
   const label = config.label
-  const semantics =
-    label === undefined
-      ? [h.AriaHidden(true)]
-      : [h.Role('status'), h.AriaBusy(true), h.AriaLabel(label)]
-  return h.div([
-    h.Class('ui-skeleton'),
-    h.DataAttribute('shape', shape),
-    h.Style({ width, height }),
-    ...semantics,
-  ])
+  return h.div
+    .class('ui-skeleton')
+    .style({ width, height })
+    .attrs(
+      label === undefined
+        ? {
+            'data-shape': shape,
+            'aria-hidden': 'true',
+          }
+        : {
+            'data-shape': shape,
+            role: 'status',
+            'aria-busy': 'true',
+            'aria-label': label,
+          },
+    )
 }
 
-export const demo = <Message>(h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [
-      h.Class('ui-skeleton-demo'),
-      h.Role('region'),
-      h.AriaLabel('Loading chats'),
-      h.AriaBusy(true),
-    ],
-    [
+export const demo = <Message>(h: Html.H<Message>): View.Content<Message> =>
+  h.div
+    .class('ui-skeleton-demo')
+    .attrs({
+      role: 'region',
+      'aria-label': 'Loading chats',
+      'aria-busy': 'true',
+    })
+    .children(
       view({ shape: 'circle', width: '2.5rem', height: '2.5rem' }, h),
       view({ width: '60%', height: '0.875rem' }, h),
       view({ label: 'Loading messages', width: '100%', height: '3rem' }, h),
-    ],
-  )
+    )

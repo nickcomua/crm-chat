@@ -1,11 +1,8 @@
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
-import { Command, Runtime, Subscription, type Update } from 'foldkit'
-import * as Dom from 'foldkit/dom'
-import { Document, type Html, type HtmlBuilder } from 'foldkit/html'
-import { defineMessageUnion } from 'foldkit/message'
-import { modifyFields } from 'foldkit/struct'
+import { Command, type Component, Head, UiSchema, type View } from 'effect/ui'
+import { Html, HtmlCommand, HtmlSubscription } from 'effect/ui/html'
 
 // MODEL
 
@@ -132,6 +129,8 @@ const optionDomId = (preference: Preference): string => {
   return 'crm-theme-option-system'
 }
 
+const ThemeOptionRef = Html.ref('ThemeOption', 'button')
+
 const storedPreference = (value: string | null): Preference => {
   if (value === 'Light' || value === 'Dark' || value === 'System') {
     return value
@@ -176,7 +175,7 @@ const applyThemeBestEffort = (
 
 // MESSAGE
 
-export const Message = defineMessageUnion({
+export const Message = UiSchema.TaggedEnum({
   SelectedPreference: { preference: Preference },
   PressedThemeKey: { key: ThemeKey },
   CompletedReadPreference: { preference: Preference },
@@ -188,131 +187,106 @@ export type Message = typeof Message.Type
 
 // COMMAND
 
-export const ReadStoredPreference = Command.define('ReadStoredPreference', {
-  messages: [Message.CompletedReadPreference],
-  execute: Effect.sync(() =>
-    Message.CompletedReadPreference({ preference: readStoredPreference() }),
-  ),
-})
+export const ReadStoredPreference = Command.make(
+  'ReadStoredPreference',
+  {},
+  () =>
+    Effect.sync(() =>
+      Message.CompletedReadPreference({ preference: readStoredPreference() }),
+    ),
+)
 
-export const ApplyTheme = Command.define('ApplyTheme', {
-  args: {
-    preference: Preference,
-    maybeSystemScheme: Schema.Option(Scheme),
+export const ApplyTheme = Command.make(
+  'ApplyTheme',
+  {
+    args: {
+      preference: Preference,
+      maybeSystemScheme: Schema.Option(Scheme),
+    },
   },
-  messages: [Message.CompletedApplyTheme],
-  execute: ({ preference, maybeSystemScheme }) =>
+  ({ preference, maybeSystemScheme }) =>
     Effect.sync(() => {
       applyThemeBestEffort(preference, maybeSystemScheme)
       return Message.CompletedApplyTheme()
     }),
-})
+)
 
-export const FocusThemeOption = Command.define('FocusThemeOption', {
-  args: { preference: Preference },
-  messages: [Message.CompletedFocusThemeOption],
-  execute: ({ preference }) =>
-    Dom.focus(`#${optionDomId(preference)}`, { preventScroll: true }).pipe(
-      Effect.match({
-        onSuccess: () => Message.CompletedFocusThemeOption(),
-        onFailure: () => Message.CompletedFocusThemeOption(),
-      }),
-    ),
-})
+const focusThemeOption = (preference: Preference) =>
+  HtmlCommand.focus(
+    ThemeOptionRef.at(preference),
+    () => Message.CompletedFocusThemeOption(),
+    { preventScroll: true },
+  )
 
-const applyCurrent = (model: Model): Update.Return<Model, Message> => ({
-  model,
-  commands: [
-    ApplyTheme({
-      preference: model.preference,
-      maybeSystemScheme: model.maybeSystemScheme,
+type Step = Component.Step<Model, Message, never>
+
+const applyCurrent = ($: Step) =>
+  $.run(
+    ApplyTheme.make({
+      preference: $.model.preference,
+      maybeSystemScheme: $.model.maybeSystemScheme,
     }),
-  ],
-})
+  )
 
 const selectPreference = (
-  model: Model,
+  $: Step,
   preference: Preference,
   focus: boolean,
-): Update.Return<Model, Message> => {
-  if (preference === model.preference) {
-    if (!focus) {
-      return { model }
-    }
-    return {
-      model,
-      commands: [FocusThemeOption({ preference })],
-    }
+) => {
+  if (preference === $.model.preference) {
+    return focus ? $.run(focusThemeOption(preference)) : $
   }
-  const next = modifyFields(model, { preference: () => preference })
-  return {
-    model: next,
-    commands: focus
-      ? [
-          ApplyTheme({
-            preference,
-            maybeSystemScheme: next.maybeSystemScheme,
-          }),
-          FocusThemeOption({ preference }),
-        ]
-      : [
-          ApplyTheme({
-            preference,
-            maybeSystemScheme: next.maybeSystemScheme,
-          }),
-        ],
-  }
+  const next = $.evolve({ preference })
+  const apply = ApplyTheme.make({
+    preference,
+    maybeSystemScheme: next.model.maybeSystemScheme,
+  })
+  return focus ? next.run(apply, focusThemeOption(preference)) : next.run(apply)
 }
-
-// INIT
-
-export const init: Runtime.ApplicationInit<Model, Message> = () => ({
-  model: initialModel,
-  commands: [ReadStoredPreference()],
-})
 
 // UPDATE
 
-export const update = (model: Model, message: Message) =>
-  Message.match<Update.Return<Model, Message>>(message, {
-    SelectedPreference: ({ preference }) =>
-      selectPreference(model, preference, false),
-    PressedThemeKey: ({ key }) =>
-      selectPreference(model, movePreference(model.preference, key), true),
-    CompletedReadPreference: ({ preference }) =>
-      applyCurrent(modifyFields(model, { preference: () => preference })),
-    UpdatedSystemScheme: ({ scheme }) => {
-      const next = modifyFields(model, {
-        maybeSystemScheme: () => Option.some(scheme),
-      })
-      if (model.preference !== 'System') {
-        return { model: next }
-      }
-      return applyCurrent(next)
-    },
-    CompletedApplyTheme: () => ({ model }),
-    CompletedFocusThemeOption: () => ({ model }),
-  })
+const updateHandlers = {
+  SelectedPreference: ($: Step, { preference }: { readonly preference: Preference }) =>
+    selectPreference($, preference, false),
+  PressedThemeKey: ($: Step, { key }: { readonly key: ThemeKey }) =>
+    selectPreference($, movePreference($.model.preference, key), true),
+  CompletedReadPreference: ($: Step, { preference }: { readonly preference: Preference }) =>
+    applyCurrent($.evolve({ preference })),
+  UpdatedSystemScheme: ($: Step, { scheme }: { readonly scheme: Scheme }) => {
+    const next = $.evolve({ maybeSystemScheme: Option.some(scheme) })
+    if ($.model.preference !== 'System') {
+      return next
+    }
+    return applyCurrent(next)
+  },
+  CompletedApplyTheme: ($: Step) => $,
+  CompletedFocusThemeOption: ($: Step) => $,
+}
 
 // VIEW
 
 const optionView = (
   model: Model,
   preference: Preference,
-  h: HtmlBuilder<Message>,
-): Html => {
+  h: Html.H<Message>,
+): View.Content<Message> => {
   const selected = model.preference === preference
-  return h.keyed('button')(
-    preference,
-    [
-      h.Id(optionDomId(preference)),
-      h.Type('button'),
-      h.Role('radio'),
-      h.AriaChecked(selected),
-      h.Tabindex(selected ? 0 : -1),
-      h.Class('ui-theme-option'),
-      h.OnClick(Message.SelectedPreference({ preference })),
-      h.OnKeyDownPreventDefault(key => {
+  return h.button
+    .key(preference)
+    .ref(ThemeOptionRef.at(preference))
+    .id(optionDomId(preference))
+    .class('ui-theme-option')
+    .attrs({
+      type: 'button',
+      role: 'radio',
+      'aria-checked': selected ? 'true' : 'false',
+      tabindex: selected ? '0' : '-1',
+    })
+    .on('click', Message.SelectedPreference({ preference }))
+    .on(
+      'keydown',
+      ({ key }) => {
         if (
           key === 'ArrowLeft' ||
           key === 'ArrowRight' ||
@@ -321,30 +295,31 @@ const optionView = (
           key === 'Home' ||
           key === 'End'
         ) {
-          return Option.some(Message.PressedThemeKey({ key }))
+          return Message.PressedThemeKey({ key })
         }
-        return Option.none()
-      }),
-    ],
-    [preference],
-  )
+        return undefined
+      },
+      { preventDefault: true },
+    )
+    .children(preference)
 }
 
-export const switcherView = (model: Model, h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [h.Class('ui-theme')],
-    [
-      h.span([h.Id(themeLabelId), h.Class('ui-theme-label')], ['Theme']),
-      h.div(
-        [
-          h.Role('radiogroup'),
-          h.AriaLabelledBy(themeLabelId),
-          h.AriaOrientation('horizontal'),
-          h.Class('ui-theme-switcher'),
-        ],
-        preferences.map(preference => optionView(model, preference, h)),
+export const switcherView = (
+  model: Model,
+  h: Html.H<Message>,
+): View.Content<Message> =>
+  h.div.class('ui-theme').children(
+    h.span.id(themeLabelId).class('ui-theme-label').children('Theme'),
+    h.div
+      .class('ui-theme-switcher')
+      .attrs({
+        role: 'radiogroup',
+        'aria-labelledby': themeLabelId,
+        'aria-orientation': 'horizontal',
+      })
+      .children(
+        ...preferences.map(preference => optionView(model, preference, h)),
       ),
-    ],
   )
 
 type Swatch = {
@@ -387,24 +362,20 @@ const swatches: ReadonlyArray<Swatch> = [
   },
 ]
 
-const swatchView = (swatch: Swatch, h: HtmlBuilder<Message>): Html =>
-  h.keyed('div')(
-    swatch.id,
-    [h.Class('ui-theme-swatch')],
-    [
-      h.span(
-        [
-          h.Class('ui-theme-swatch-chip'),
-          h.Style({
-            backgroundColor: swatch.background,
-            color: swatch.foreground,
-          }),
-          h.AriaHidden(true),
-        ],
-        ['Aa'],
-      ),
-      h.span([], [swatch.label]),
-    ],
+const swatchView = (
+  swatch: Swatch,
+  h: Html.H<Message>,
+): View.Content<Message> =>
+  h.div.key(swatch.id).class('ui-theme-swatch').children(
+    h.span
+      .class('ui-theme-swatch-chip')
+      .style({
+        backgroundColor: swatch.background,
+        color: swatch.foreground,
+      })
+      .attr('aria-hidden', 'true')
+      .children('Aa'),
+    h.span.children(swatch.label),
   )
 
 const resolvedLabel = (model: Model): string => {
@@ -418,37 +389,39 @@ const resolvedLabel = (model: Model): string => {
   return `Preference ${preference}, resolved ${scheme}.`
 }
 
-export const view = (model: Model, h: HtmlBuilder<Message>): Document => ({
-  title: 'Theme',
-  body: h.section(
-    [h.Class('ui-theme-demo'), h.AriaLabel('Theme demo')],
-    [
+export const view = (
+  h: Html.H<Message>,
+  model: Model,
+): View.Content<Message> =>
+  h.section
+    .class('ui-theme-demo')
+    .attr('aria-label', 'Theme demo')
+    .children(
       switcherView(model, h),
-      h.p([h.Class('ui-theme-resolved')], [resolvedLabel(model)]),
-      h.div(
-        [h.Class('ui-theme-swatches')],
-        swatches.map(swatch => swatchView(swatch, h)),
-      ),
-    ],
-  ),
-})
+      h.p.class('ui-theme-resolved').children(resolvedLabel(model)),
+      h.div
+        .class('ui-theme-swatches')
+        .children(...swatches.map(swatch => swatchView(swatch, h))),
+    )
 
 // SUBSCRIPTIONS
 
-export const subscriptions = Subscription.make<Model, Message>()(_entry => ({
-  systemScheme: Subscription.persistentEntry(
-    Dom.streamFromMediaQuery({
-      query: '(prefers-color-scheme: dark)',
-      mapMatches: isDark =>
-        Message.UpdatedSystemScheme({ scheme: isDark ? 'Dark' : 'Light' }),
-    }),
+export const subscriptions = () => [
+  HtmlSubscription.onMediaQuery('(prefers-color-scheme: dark)', isDark =>
+    Message.UpdatedSystemScheme({ scheme: isDark ? 'Dark' : 'Light' }),
   ),
-}))
+]
 
-export const demo = () => ({
-  Model,
-  init,
-  update,
+export const ThemeDemo = Html.component({
+  name: 'ThemeDemo',
+  model: Model,
+  message: Message,
+}).make({
+  init: $ => $.set(initialModel).run(ReadStoredPreference.make()),
+  update: updateHandlers,
   view,
+  head: () => [Head.title('Theme')],
   subscriptions,
 })
+
+export const demo = () => ThemeDemo

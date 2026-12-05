@@ -280,8 +280,7 @@
             then prBase.packages.${system}.website
             else website
           }
-          export CRM_CHAT_WEBSITE_SERVE=${./integration/website_serve.py}
-          export CRM_CHAT_PYTHON=${pkgs.python3}/bin/python3
+          export CRM_CHAT_WEBSITE_SERVE=${vitePreview}
           export CRM_CHAT_SECRETS=${./secretspec.toml}
           export PLAYWRIGHT_CORE=${pkgs.playwright-driver}/index.mjs
           browsers=${pkgs.playwright-driver.browsers}
@@ -347,12 +346,32 @@
           export CRM_CHAT_SECRETS=${./secretspec.toml}
           exec ${pkgs.bash}/bin/bash ${./integration/login.sh} "$@"
         '';
-        websiteServe = pkgs.writeShellScript "crm-chat-website-serve" ''
+        webNodeModules = pkgs.importNpmLock.buildNodeModules {
+          npmRoot = ./web;
+          inherit (pkgs) nodejs;
+        };
+        # `vite preview` with web/vite.config.ts serves a website build. The
+        # config's middleware answers /runtime/telegram-app from TG_ID and
+        # TG_HASH. The native loader imports the config in place, so this
+        # directory can stay read-only.
+        vitePreviewRoot = pkgs.runCommand "crm-chat-vite-preview" {} ''
+          mkdir -p $out
+          ln -s ${webNodeModules}/node_modules $out/node_modules
+          cp ${./web/package.json} $out/package.json
+          cp ${./web/vite.config.ts} $out/vite.config.ts
+        '';
+        vitePreview = pkgs.writeShellScript "crm-chat-vite-preview" ''
           set -euo pipefail
           if [ "$#" -ne 2 ]; then
-            echo "usage: website-serve ROOT PORT" >&2
+            echo "usage: vite-preview ROOT PORT" >&2
             exit 1
           fi
+          exec ${pkgs.nodejs}/bin/node ${vitePreviewRoot}/node_modules/vite/bin/vite.js \
+            preview ${vitePreviewRoot} --configLoader native --outDir "$1" \
+            --host 127.0.0.1 --port "$2" --strictPort
+        '';
+        websiteServe = pkgs.writeShellScript "crm-chat-website-serve" ''
+          set -euo pipefail
           if ! command -v secretspec >/dev/null 2>&1; then
             echo "website-serve: secretspec is not on PATH" >&2
             exit 1
@@ -363,7 +382,7 @@
           fi
           export CRM_CHAT_SECRETS=${./secretspec.toml}
           exec secretspec run -f "$CRM_CHAT_SECRETS" --provider bws --scope app -- \
-            ${pkgs.python3}/bin/python3 ${./integration/website_serve.py} "$1" "$2"
+            ${vitePreview} "''${1:-${website}}" "''${2:-4173}"
         '';
         regenerateTdlibBindings = pkgs.writeShellScript "regenerate-tdlib-bindings" ''
           set -euo pipefail
@@ -397,11 +416,27 @@
               alejandra --check $src
               touch $out
             '';
+          # The preview server swaps builds behind a symlink and answers the
+          # credentials route. Stub sites keep this off the wasm build.
           website-serve =
             pkgs.runCommand "crm-chat-website-serve-test" {
-              nativeBuildInputs = [pkgs.python3];
+              nativeBuildInputs = [pkgs.curl];
             } ''
-              python3 ${./integration/website_serve_test.py} ${./integration/website_serve.py}
+              mkdir old new
+              echo '<!doctype html>OLD' > old/index.html
+              echo '<!doctype html>NEW' > new/index.html
+              ln -s "$PWD/old" site
+              TG_ID=12345 TG_HASH=0123456789abcdef0123456789abcdef \
+                ${vitePreview} "$PWD/site" 4173 > preview.log 2>&1 &
+              for _ in $(seq 100); do
+                curl -sf http://127.0.0.1:4173/ > /dev/null && break
+                sleep 0.1
+              done
+              curl -sf http://127.0.0.1:4173/ | grep -q OLD
+              ln -sfn "$PWD/new" site
+              curl -sf http://127.0.0.1:4173/ | grep -q NEW
+              curl -sf http://127.0.0.1:4173/runtime/telegram-app | grep -q '"apiId":"12345"'
+              kill %1
               touch $out
             '';
           nix-lint =
@@ -519,6 +554,7 @@
           };
         };
         devShells.default = pkgs.mkShell {
+          npmDeps = webNodeModules;
           packages = [
             rustToolchain
             pkgs.nodejs
@@ -530,10 +566,6 @@
             tdlib
             pkgs.importNpmLock.hooks.linkNodeModulesHook
           ];
-          npmDeps = pkgs.importNpmLock.buildNodeModules {
-            npmRoot = ./web;
-            inherit (pkgs) nodejs;
-          };
         };
         apps = {
           integration-test = {

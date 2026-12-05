@@ -1,6 +1,6 @@
 # Agent notes
 
-The web shell is `web/`. Read `web/FOLDKIT.md` and `web/AGENTS.md` before changing it.
+The web shell is `web/`. Read `web/AGENTS.md` and `web/node_modules/effect/AGENTS.md` (including its `90_ui` Effect UI docs) before changing it.
 
 Before changing shells, the Rust core, or Telegram behavior, read `docs/project-context.md`.
 
@@ -14,7 +14,7 @@ nix build .#website .#desktop --accept-flake-config --print-build-logs
 nix develop --accept-flake-config -c true
 ```
 
-Effect and Foldkit skills are installed as real directories in `.agents/skills/`. Foldkit's optional source reference is ignored at `web/repos/foldkit`; the skill files themselves are available in a fresh clone.
+Effect skills are installed as real directories in `.agents/skills/`. Effect UI docs and source live in `web/node_modules/effect/ai-docs/src/90_ui/` and `web/node_modules/effect/src/ui/`.
 
 # Learning more about Effect
 

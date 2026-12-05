@@ -1,6 +1,6 @@
 # Card
 
-Stateless shadcn-style card for Foldkit. Sections are `view`, `header`, `title`, `description`, `action`, `content`, and `footer`. Pass the Foldkit `HtmlBuilder` last.
+Stateless shadcn-style card for Effect UI. Sections are `view`, `header`, `title`, `description`, `action`, `content`, and `footer`. Pass the Effect UI `Html.H` builder last.
 
 Styles live in `card.css` (imported by `card.ts`). Tokens use shadcn names (`--card`, `--primary`, `--muted`, `--border`, `--ring`, `--radius`) and Telegram Web K colors. `--primary` is `#3390ec`. Add `dark`, `night`, or `data-theme="dark"` on an ancestor for the dark palette.
 
@@ -18,4 +18,4 @@ view(
 )
 ```
 
-`demo(h)` renders the sample. `demoInit`, `demoUpdate`, and `demoView` are the interactive Foldkit program (the Note button sets the footer to Noted).
+`demo(h)` renders the sample. `DemoComponent` is the interactive Effect UI component (the Note button sets the footer to Noted).

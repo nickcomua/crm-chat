@@ -1,7 +1,7 @@
 import * as Schema from 'effect/Schema'
-import { defineTaggedUnion } from 'foldkit/schema'
+import { UiSchema } from 'effect/ui'
 
-export const Login = defineTaggedUnion({
+export const Login = UiSchema.TaggedEnum({
   Editing: {},
   Closed: {},
   Code: { id: Schema.String },

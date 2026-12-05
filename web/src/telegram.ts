@@ -1,5 +1,5 @@
 import * as Schema from 'effect/Schema'
-import { defineTaggedUnion } from 'foldkit/schema'
+import { UiSchema } from 'effect/ui'
 import QRCode from 'qrcode'
 
 import { StoredFace } from './chatFace'
@@ -181,7 +181,7 @@ export type Account = typeof Account.Type
 const storedFaces = (previews: ReadonlyArray<ChatPreview>): Array<StoredFace> =>
   previews.map(preview => ({ ...preview, lines: [] }))
 
-export const AuthResult = defineTaggedUnion({
+export const AuthResult = UiSchema.TaggedEnum({
   Code: { id: Schema.String },
   Password: { id: Schema.String },
   Qr: { id: Schema.String, image: Schema.String },

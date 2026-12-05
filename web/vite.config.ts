@@ -1,6 +1,5 @@
 import { defineConfig, type Connect, type Plugin } from 'vite'
 
-import { foldkit } from '@foldkit/vite-plugin'
 import tailwindcss from '@tailwindcss/vite'
 
 const runtimeCredentials = (): string | undefined => {
@@ -50,7 +49,6 @@ export default defineConfig({
   plugins: [
     runtimeTelegramAppPlugin(),
     tailwindcss(),
-    foldkit({ devToolsMcpPort: false }),
   ],
   optimizeDeps: {
     entries: ['src/entry.ts'],
