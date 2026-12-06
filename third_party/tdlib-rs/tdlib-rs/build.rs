@@ -285,8 +285,21 @@ fn main() -> std::io::Result<()> {
     println!("cargo:rerun-if-env-changed=LOCAL_TDLIB_PATH");
 
     // Prevent linking libraries to avoid documentation failure
+    // crm-chat: on wasm32-unknown-emscripten TDLib is one static archive,
+    // libtdwasm.a (TDLib, OpenSSL and the scheduler-timeout shim, built by
+    // nix/tdlib-wasm-static.nix), found through TDLIB_WASM_DIR. A dependency's
+    // build script cannot pass --start-group to the final link, so the
+    // archives are merged there instead. pkg-config is native-only.
+    println!("cargo:rerun-if-env-changed=TDLIB_WASM_DIR");
+    let emscripten = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("emscripten");
+    if emscripten {
+        let dir = env::var("TDLIB_WASM_DIR")
+            .expect("TDLIB_WASM_DIR must point at the tdlib-wasm-static output");
+        println!("cargo:rustc-link-search=native={dir}/lib");
+        println!("cargo:rustc-link-lib=static:-bundle=tdwasm");
+    }
     #[cfg(not(feature = "docs"))]
-    {
+    if !emscripten {
         // It requires the following variables to be set:
         // - export PKG_CONFIG_PATH=$HOME/lib/tdlib/lib/pkgconfig/:$PKG_CONFIG_PATH
         // - export LD_LIBRARY_PATH=$HOME/lib/tdlib/lib/:$LD_LIBRARY_PATH

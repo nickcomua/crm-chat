@@ -2,17 +2,19 @@ import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 import QRCode from 'qrcode'
 
-import { StoredFace } from './chatFace'
+import { StoredFace, clockTime } from './chatFace'
 import type { Chat } from './generated/core'
-import { type AuthStep, type ChatPreview, TdAccount } from './tdlibProtocol'
-import { browserRuntime } from './tdlibWasm'
+import { wasmInvoke } from './telegramWasm'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
 
-const tauriInvoke = ():
-  | ((command: string, args?: Record<string, unknown>) => Promise<unknown>)
-  | undefined => {
+type Invoke = (
+  command: string,
+  args?: Record<string, unknown>,
+) => Promise<unknown>
+
+const tauriInvoke = (): Invoke | undefined => {
   const internals: unknown = Reflect.get(globalThis, '__TAURI_INTERNALS__')
   if (!isRecord(internals)) {
     return undefined
@@ -24,10 +26,18 @@ const tauriInvoke = ():
   return (command, args) => Promise.resolve(invoke(command, args))
 }
 
+// Both shells run the same Rust client (crates/telegram) behind the same
+// commands: the desktop through Tauri, the browser in a wasm module.
+const invoke: Invoke = (command, args) =>
+  (tauriInvoke() ?? wasmInvoke)(command, args)
+
+const failed = (): Error =>
+  new Error('Telegram could not complete the request.')
+
 const stringField = (value: Record<string, unknown>, key: string): string => {
   const field = value[key]
   if (typeof field !== 'string') {
-    throw new Error('Telegram could not complete the request.')
+    throw failed()
   }
   return field
 }
@@ -39,7 +49,7 @@ const decodeAccount = (value: unknown): Account => {
     typeof value['title'] !== 'string' ||
     !Array.isArray(value['chats'])
   ) {
-    throw new Error('Telegram could not complete the request.')
+    throw failed()
   }
   const chats = value['chats'].flatMap((chat): Array<Chat> => {
     if (
@@ -58,9 +68,9 @@ const decodeAccount = (value: unknown): Account => {
   return { id: value['id'], title: value['title'], chats }
 }
 
-const nativeAuth = async (value: unknown): Promise<AuthResult> => {
+const decodeAuth = async (value: unknown): Promise<AuthResult> => {
   if (!isRecord(value) || typeof value['_tag'] !== 'string') {
-    throw new Error('Telegram could not complete the request.')
+    throw failed()
   }
   if (value['_tag'] === 'Code') {
     return { _tag: 'Code', id: stringField(value, 'id') }
@@ -76,9 +86,14 @@ const nativeAuth = async (value: unknown): Promise<AuthResult> => {
     }
   }
   if (value['_tag'] === 'Authorized') {
-    return { _tag: 'Authorized', account: decodeAccount(value['account']) }
+    const account = decodeAccount(value['account'])
+    return {
+      _tag: 'Authorized',
+      account,
+      faces: await accountFaces(account.id),
+    }
   }
-  throw new Error('Telegram could not complete the request.')
+  throw failed()
 }
 
 export const desktopFailure = (error: unknown): string => {
@@ -114,56 +129,33 @@ export const desktopFailure = (error: unknown): string => {
   return 'Telegram could not complete the request. Retry or cancel and start again.'
 }
 
-export const toAuthResult = async (step: AuthStep): Promise<AuthResult> => {
-  if (step._tag === 'Code') {
-    return { _tag: 'Code', id: step.id }
-  }
-  if (step._tag === 'Password') {
-    return { _tag: 'Password', id: step.id }
-  }
-  if (step._tag === 'Qr') {
-    return {
-      _tag: 'Qr',
-      id: step.id,
-      image: await QRCode.toDataURL(step.link),
-    }
-  }
-  return { _tag: 'Authorized', account: step.account }
-}
-
+/**
+ * A page of a chat's history, oldest first: the newest messages, or with
+ * `before` (a message id) the page older than it. Empty at the chat's start.
+ */
 export const loadMessages = async (
   id: string,
   chatId: string,
+  before?: string,
 ): Promise<
   Array<{ id: string; text: string; outgoing: boolean; date: number }>
 > => {
-  const invoke = tauriInvoke()
-  if (invoke !== undefined) {
-    const value = await invoke('telegram_messages', { id, chatId })
-    return Array.isArray(value) ? value : []
-  }
-  return sessionFor(id).messages(chatId)
+  const value = await invoke(
+    'telegram_messages',
+    before === undefined ? { id, chatId } : { id, chatId, before },
+  )
+  return Array.isArray(value) ? value : []
 }
 
 export const restoreAccounts = async (
   apiId: number,
   apiHash: string,
 ): Promise<Array<Account>> => {
-  const invoke = tauriInvoke()
-  if (invoke !== undefined) {
-    const value = await invoke('telegram_restore', {
-      apiId: String(apiId),
-      apiHash,
-    })
-    return Array.isArray(value) ? value.map(decodeAccount) : []
-  }
-  const accounts = await browserRuntime.restore(apiId, apiHash)
-  const loaded = []
-  for (const account of accounts) {
-    sessions.set(account.id, account)
-    loaded.push(await account.readAccount())
-  }
-  return loaded
+  const value = await invoke('telegram_restore', {
+    apiId: String(apiId),
+    apiHash,
+  })
+  return Array.isArray(value) ? value.map(decodeAccount) : []
 }
 
 export const ChatSchema = Schema.Struct({
@@ -178,9 +170,6 @@ export const Account = Schema.Struct({
 })
 export type Account = typeof Account.Type
 
-const storedFaces = (previews: ReadonlyArray<ChatPreview>): Array<StoredFace> =>
-  previews.map(preview => ({ ...preview, lines: [] }))
-
 export const AuthResult = UiSchema.TaggedEnum({
   Code: { id: Schema.String },
   Password: { id: Schema.String },
@@ -192,45 +181,36 @@ export const AuthResult = UiSchema.TaggedEnum({
 })
 export type AuthResult = typeof AuthResult.Type
 
-const withFaces = (session: TdAccount, result: AuthResult): AuthResult => {
-  if (result._tag !== 'Authorized' || session.previews.length === 0) {
-    return result
-  }
-  return { ...result, faces: storedFaces(session.previews) }
-}
+export const loadAccount = async (id: string): Promise<Account> =>
+  decodeAccount(await invoke('telegram_load_account', { id }))
 
-const sessions = new Map<string, TdAccount>()
-
-const sessionFor = (id: string): TdAccount => {
-  const session = sessions.get(id)
-  if (!session) {
-    throw new Error('Login expired. Add the account again.')
-  }
-  return session
-}
-
-export const loadAccount = async (id: string): Promise<Account> => {
-  const invoke = tauriInvoke()
-  if (invoke !== undefined) {
-    return decodeAccount(await invoke('telegram_load_account', { id }))
-  }
-  const session = sessionFor(id)
-  const account = await session.readAccount()
-  if (session.chatListError !== undefined) {
-    throw new Error(session.chatListError)
-  }
-  return account
-}
-
-export const accountFaces = (id: string): Array<StoredFace> => {
-  if (tauriInvoke() !== undefined) {
+const decodeFace = (value: unknown): Array<StoredFace> => {
+  if (
+    !isRecord(value) ||
+    typeof value['id'] !== 'string' ||
+    typeof value['text'] !== 'string' ||
+    typeof value['date'] !== 'number' ||
+    typeof value['unread'] !== 'number'
+  ) {
     return []
   }
-  const session = sessions.get(id)
-  if (session === undefined) {
-    return []
-  }
-  return storedFaces(session.previews)
+  const receipt = value['receipt']
+  return [
+    {
+      id: value['id'],
+      time: clockTime(value['date']),
+      preview: value['text'],
+      unread: value['unread'],
+      receipt: receipt === 'sent' || receipt === 'read' ? receipt : 'none',
+      lines: [],
+    },
+  ]
+}
+
+/** Chat-list rows (last message, time, unread, receipt) for a logged-in account. */
+export const accountFaces = async (id: string): Promise<Array<StoredFace>> => {
+  const value = await invoke('telegram_chat_previews', { id }).catch(() => [])
+  return Array.isArray(value) ? value.flatMap(decodeFace) : []
 }
 
 export const beginLogin = async (
@@ -239,82 +219,34 @@ export const beginLogin = async (
   apiHash: string,
   phone: string,
   qr: boolean,
-): Promise<AuthResult> => {
-  const invoke = tauriInvoke()
-  if (invoke !== undefined) {
-    return nativeAuth(
-      await invoke('telegram_begin_login', {
-        id,
-        phone,
-        qr,
-        apiId: String(apiId),
-        apiHash,
-      }),
-    )
-  }
-  const account = await browserRuntime.open(id, apiId, apiHash)
-  sessions.set(id, account)
-  try {
-    const step = qr ? await account.beginQr() : await account.beginPhone(phone)
-    return withFaces(account, await toAuthResult(step))
-  } catch (error) {
-    if (account.phase._tag !== 'Ready') {
-      sessions.delete(id)
-      await account.logout()
-    }
-    throw error
-  }
-}
+): Promise<AuthResult> =>
+  decodeAuth(
+    await invoke('telegram_begin_login', {
+      id,
+      phone,
+      qr,
+      apiId: String(apiId),
+      apiHash,
+    }),
+  )
 
 export const submitCode = async (
   id: string,
   code: string,
-): Promise<AuthResult> => {
-  const invoke = tauriInvoke()
-  if (invoke !== undefined) {
-    return nativeAuth(await invoke('telegram_submit_code', { id, code }))
-  }
-  const session = sessionFor(id)
-  return withFaces(session, await toAuthResult(await session.submitCode(code)))
-}
+): Promise<AuthResult> =>
+  decodeAuth(await invoke('telegram_submit_code', { id, code }))
 
 export const submitPassword = async (
   id: string,
   password: string,
-): Promise<AuthResult> => {
-  const invoke = tauriInvoke()
-  if (invoke !== undefined) {
-    return nativeAuth(
-      await invoke('telegram_submit_password', { id, password }),
-    )
-  }
-  const session = sessionFor(id)
-  return withFaces(
-    session,
-    await toAuthResult(await session.submitPassword(password)),
-  )
-}
+): Promise<AuthResult> =>
+  decodeAuth(await invoke('telegram_submit_password', { id, password }))
 
-export const pollAccount = async (id: string): Promise<AuthResult> => {
-  const invoke = tauriInvoke()
-  if (invoke !== undefined) {
-    return nativeAuth(await invoke('telegram_poll', { id }))
-  }
-  const session = sessionFor(id)
-  return withFaces(session, await toAuthResult(await session.poll()))
-}
+export const pollAccount = async (id: string): Promise<AuthResult> =>
+  decodeAuth(await invoke('telegram_poll', { id }))
 
 export const pollQr = pollAccount
 
 export const removeConnection = async (id: string): Promise<void> => {
-  const invoke = tauriInvoke()
-  if (invoke !== undefined) {
-    await invoke('telegram_logout', { id })
-    return
-  }
-  const session = sessions.get(id)
-  sessions.delete(id)
-  if (session) {
-    await session.logout()
-  }
+  await invoke('telegram_logout', { id })
 }

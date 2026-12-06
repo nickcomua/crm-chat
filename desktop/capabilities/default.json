@@ -11,6 +11,7 @@
     "allow-telegram-submit-password",
     "allow-telegram-poll",
     "allow-telegram-load-account",
+    "allow-telegram-chat-previews",
     "allow-telegram-messages",
     "allow-telegram-logout",
     "allow-telegram-restore"

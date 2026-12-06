@@ -2,16 +2,41 @@ import * as Array from 'effect/Array'
 import * as Option from 'effect/Option'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
+import { VirtualList } from 'effect/ui/kit'
 
-import { faceFor, kindStatus, markFor, tintFor } from './chatFace'
+import {
+  dayLabel,
+  dayOf,
+  faceFor,
+  hasOlder,
+  kindStatus,
+  markFor,
+  tintFor,
+} from './chatFace'
 import type { Chat } from './generated/core'
 import {
+  archiveIcon,
   attachIcon,
+  backIcon,
+  bellIcon,
+  bellOffIcon,
+  bookmarkIcon,
+  checkIcon,
+  checksIcon,
   emojiIcon,
+  hamburgerIcon,
+  infoIcon,
+  moonIcon,
   moreIcon,
   phoneIcon,
+  refreshIcon,
   searchIcon,
   sendIcon,
+  settingsIcon,
+  sunIcon,
+  timerIcon,
+  trashIcon,
+  userPlusIcon,
   voiceIcon,
 } from './icons'
 import type { Model } from './main'
@@ -84,32 +109,66 @@ const openChat = (model: Model): Option.Option<Chat> =>
 const receipt = (
   unread: number,
   mark: 'none' | 'sent' | 'read',
+  muted: boolean,
   h: Html.H<Message>,
 ) => {
   if (unread > 0) {
-    return h.div.class('tg-unread').children(String(unread))
+    // Muted chats count in grey, as Telegram does.
+    return h.div
+      .class(muted ? 'tg-unread tg-unread-muted' : 'tg-unread')
+      .children(String(unread))
   }
   if (mark === 'read') {
-    return h.div
-      .class(
-        'shrink-0 text-base font-semibold tracking-[-0.12em] text-[#4fc3f7]',
-      )
-      .children('✓✓')
+    return h.span
+      .class('tg-receipt tg-receipt-read')
+      .attrs({ role: 'img', 'aria-label': 'Read' })
+      .children(checksIcon(h))
   }
   if (mark === 'sent') {
-    return h.div
-      .class('shrink-0 text-base font-semibold text-[#c8c8d0]')
-      .children('✓')
+    return h.span
+      .class('tg-receipt')
+      .attrs({ role: 'img', 'aria-label': 'Sent' })
+      .children(checkIcon(h))
   }
   return null
 }
 
+const photoArt = (h: Html.H<Message>) =>
+  h.svg
+    .class('absolute inset-0 size-full')
+    .attrs({
+      viewBox: '0 0 240 144',
+      preserveAspectRatio: 'xMidYMid slice',
+      'aria-hidden': 'true',
+    })
+    .children(
+      h.circle.attrs({ cx: '184', cy: '38', r: '14', fill: '#ffe7a3' }),
+      h.path.attrs({
+        d: 'M0 112 52 64l34 30 44-46 58 56 52-30v70H0z',
+        fill: 'rgba(255,255,255,0.22)',
+      }),
+      h.path.attrs({
+        d: 'M0 128 64 92l40 22 50-34 86 48v16H0z',
+        fill: 'rgba(0,0,0,0.22)',
+      }),
+    )
+
+const menuLabel = (
+  icon: View.Input<Message>,
+  label: string,
+  h: Html.H<Message>,
+) => [h.span.class('tg-menu-icon').children(icon), h.span.children(label)]
+
 const menuButton = (
+  icon: View.Input<Message>,
   label: string,
   message: Message,
   h: Html.H<Message>,
-  className = menuItemClass,
-) => h.button.class(className).on('click', message).children(label)
+) =>
+  h.button
+    .class(menuItemClass)
+    .on('click', message)
+    .children(...menuLabel(icon, label, h))
 
 const iconButton = (
   label: string,
@@ -127,6 +186,43 @@ const iconButton = (
     .on('click', message)
     .children(icon)
 
+const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
+  const face = faceFor(model.faces, chat.id)
+  const preview = face.preview === '' ? kindStatus[chat.kind] : face.preview
+  return [
+    h.div
+      .class(
+        `flex size-12 shrink-0 items-center justify-center rounded-full text-base font-medium text-white ${tintFor(chat.kind)}`,
+      )
+      .children(markFor(chat.title)),
+    h.div
+      .class('min-w-0 flex-1')
+      .children(
+        h.div
+          .class('flex items-baseline justify-between gap-3')
+          .children(
+            h.div.class('chat-title truncate').children(chat.title),
+            h.div
+              .class('chat-row-meta shrink-0 text-xs')
+              .children(
+                model.mutedChatIds.includes(chat.id) ? 'Muted' : face.time,
+              ),
+          ),
+        h.div
+          .class('flex items-center justify-between gap-3')
+          .children(
+            h.div.class('chat-row-meta truncate text-[13px]').children(preview),
+            receipt(
+              face.unread,
+              face.receipt,
+              model.mutedChatIds.includes(chat.id),
+              h,
+            ),
+          ),
+      ),
+  ] as const
+}
+
 export const chatShell = (model: Model, h: Html.H<Message>) => {
   const opened = openChat(model)
   const isOpen = Option.isSome(opened)
@@ -139,130 +235,128 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
     .children(
       h.aside
         .class(
-          `${listHidden(isOpen)} tg-panel tg-list w-full shrink-0 flex-col md:w-[22.5rem]`,
+          `${listHidden(isOpen)} tg-panel tg-list w-full shrink-0 flex-col md:w-[24.375rem]`,
         )
         .children(
-          h.div
-            .class('flex items-center gap-2 px-3 pb-1 pt-3')
-            .children(
-              h.div
-                .class('relative')
-                .children(
-                  h.button
-                    .class('tg-avatar-button')
-                    .attr('aria-label', 'Menu')
-                    .on('click', Message.ClickedMenu())
+          h.div.class('flex items-center gap-2 px-3 pb-1 pt-3').children(
+            h.div.class('relative').children(
+              h.button
+                .class('tg-menu-button')
+                .attr('aria-label', 'Menu')
+                .on('click', Message.ClickedMenu())
+                .children(hamburgerIcon(h)),
+              model.menuOpen
+                ? h.div
+                    .class('tg-menu absolute left-0 top-12 z-40 w-64 py-2')
+                    .attrs({ role: 'menu', 'aria-label': 'Menu' })
                     .children(
-                      Option.match(account, {
-                        onNone: () => 'Y',
-                        onSome: current => markFor(current.title),
-                      }),
-                    ),
-                  model.menuOpen
-                    ? h.div
-                        .class(
-                          'tg-menu absolute left-0 top-12 z-40 w-64 py-2',
+                      h.div.class('flex items-center gap-3 px-3 py-2').children(
+                        h.div.class('tg-avatar-button size-9 text-sm').children(
+                          Option.match(account, {
+                            onNone: () => 'Y',
+                            onSome: current => markFor(current.title),
+                          }),
+                        ),
+                        h.div
+                          .class('min-w-0 truncate text-[15px] font-medium')
+                          .children(
+                            Option.match(account, {
+                              onNone: () => 'You',
+                              onSome: current => current.title,
+                            }),
+                          ),
+                      ),
+                      ...model.accounts
+                        .filter(
+                          current => current.id !== model.selectedAccountId,
                         )
-                        .attrs({ role: 'menu', 'aria-label': 'Menu' })
-                        .children(
-                          h.div
-                            .class('flex items-center gap-3 px-3 py-2')
-                            .children(
-                              h.div
-                                .class('tg-avatar-button size-9 text-sm')
-                                .children(
-                                  Option.match(account, {
-                                    onNone: () => 'Y',
-                                    onSome: current => markFor(current.title),
-                                  }),
-                                ),
-                              h.div
-                                .class(
-                                  'min-w-0 truncate text-[15px] font-medium',
-                                )
-                                .children(
-                                  Option.match(account, {
-                                    onNone: () => 'You',
-                                    onSome: current => current.title,
-                                  }),
-                                ),
-                            ),
-                          ...model.accounts
-                            .filter(
-                              current => current.id !== model.selectedAccountId,
-                            )
-                            .map(current =>
-                              h.button
-                                .key(current.id)
-                                .class(menuItemClass)
-                                .on(
-                                  'click',
-                                  Message.SelectedAccount({ id: current.id }),
-                                )
-                                .children(current.title),
-                            ),
-                          menuButton(
-                            'Saved messages',
-                            Message.ClickedDismissMenu(),
-                            h,
-                          ),
-                          menuButton(
-                            'Archived chats',
-                            Message.ClickedDismissMenu(),
-                            h,
-                          ),
-                          menuButton(
-                            'Settings',
-                            Message.ClickedDismissMenu(),
-                            h,
-                          ),
+                        .map(current =>
                           h.button
-                            .class('tg-menu-item justify-between')
-                            .attr('aria-label', 'Add account')
-                            .disabled(model.status === 'Busy')
-                            .on('click', Message.ClickedAddAccount())
-                            .children('Add account'),
-                          h.button
+                            .key(current.id)
                             .class(menuItemClass)
-                            .attr('aria-label', 'Refresh chats')
-                            .disabled(
-                              model.status === 'Busy' ||
-                                model.selectedAccountId === '',
+                            .on(
+                              'click',
+                              Message.SelectedAccount({ id: current.id }),
                             )
-                            .on('click', Message.ClickedRefresh())
-                            .children('Refresh chats'),
-                          h.div
-                            .class('relative')
-                            .children(
-                              h.button
-                                .class('tg-menu-item justify-between')
-                                .attr('aria-label', 'More')
-                                .on('click', Message.ClickedMore())
-                                .children(
-                                  'More',
-                                  h.span
-                                    .class('text-[#9a9aa8]')
-                                    .children('›'),
-                                ),
-                              model.moreOpen
-                                ? h.div
-                                    .class(
-                                      'tg-menu absolute left-full top-0 z-40 ml-2 w-52 py-2',
-                                    )
-                                    .attrs({
-                                      role: 'menu',
-                                      'aria-label': 'More menu',
-                                    })
-                                    .children(
-                                      h.div
-                                        .class('px-3 py-2 text-[15px]')
-                                        .children('About this build'),
-                                    )
-                                : null,
-                            ),
+                            .children(current.title),
+                        ),
+                      h.div.class('tg-menu-divider'),
+                      menuButton(
+                        bookmarkIcon(h),
+                        'Saved messages',
+                        Message.ClickedDismissMenu(),
+                        h,
+                      ),
+                      menuButton(
+                        archiveIcon(h),
+                        'Archived chats',
+                        Message.ClickedDismissMenu(),
+                        h,
+                      ),
+                      menuButton(
+                        settingsIcon(h),
+                        'Settings',
+                        Message.ClickedDismissMenu(),
+                        h,
+                      ),
+                      menuButton(
+                        model.theme === 'Night' ? sunIcon(h) : moonIcon(h),
+                        model.theme === 'Night' ? 'Day mode' : 'Night mode',
+                        Message.ClickedTheme(),
+                        h,
+                      ),
+                      h.div.class('tg-menu-divider'),
+                      h.button
+                        .class(menuItemClass)
+                        .attr('aria-label', 'Add account')
+                        .disabled(model.status === 'Busy')
+                        .on('click', Message.ClickedAddAccount())
+                        .children(
+                          ...menuLabel(userPlusIcon(h), 'Add account', h),
+                        ),
+                      h.button
+                        .class(menuItemClass)
+                        .attr('aria-label', 'Refresh chats')
+                        .disabled(
+                          model.status === 'Busy' ||
+                            model.selectedAccountId === '',
                         )
-                    : null,
-                ),
+                        .on('click', Message.ClickedRefresh())
+                        .children(
+                          ...menuLabel(refreshIcon(h), 'Refresh chats', h),
+                        ),
+                      h.div.class('relative').children(
+                        h.button
+                          .class('tg-menu-item justify-between')
+                          .attr('aria-label', 'More')
+                          .on('click', Message.ClickedMore())
+                          .children(
+                            ...menuLabel(infoIcon(h), 'More', h),
+                            h.span
+                              .class('ml-auto text-[#9a9aa8]')
+                              .children('›'),
+                          ),
+                        model.moreOpen
+                          ? h.div
+                              .class(
+                                'tg-menu absolute left-full top-0 z-40 ml-2 w-52 py-2',
+                              )
+                              .attrs({
+                                role: 'menu',
+                                'aria-label': 'More menu',
+                              })
+                              .children(
+                                h.div
+                                  .class('px-3 py-2 text-[15px]')
+                                  .children('About this build'),
+                              )
+                          : null,
+                      ),
+                    )
+                : null,
+            ),
+            h.label.class('tg-search-field').children(
+              h.span.class('tg-search-icon').children(searchIcon(h)),
               h.input
                 .class('tg-search')
                 .attrs({
@@ -273,6 +367,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                 .value(model.query)
                 .on('input', ({ value }) => Message.UpdatedQuery({ value })),
             ),
+          ),
           h.div
             .class('tg-folders')
             .attrs({ role: 'tablist', 'aria-label': 'Chat folders' })
@@ -305,68 +400,51 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                 .class('px-4 py-6 text-sm text-[#9a9aa8]')
                 .children('No chats'),
             onNonEmpty: items =>
-              h.ul
-                .class(
-                  'm-0 min-h-0 flex-1 list-none overflow-y-auto px-2 py-2',
-                )
-                .children(
-                  items.map(chat => {
-                    const face = faceFor(model.faces, chat.id)
-                    const selected = Option.match(model.maybeOpenChatId, {
-                      onNone: () => false,
-                      onSome: id => id === chat.id,
-                    })
-                    const preview =
-                      face.preview === '' ? kindStatus[chat.kind] : face.preview
-                    return h.li
-                      .key(chat.id)
-                      .class(
-                        selected ? 'chat-row chat-row-selected' : 'chat-row',
-                      )
-                      .on('click', Message.ClickedChat({ id: chat.id }))
-                      .children(
-                        h.div
-                          .class(
-                            `flex size-12 shrink-0 items-center justify-center rounded-full text-base font-medium text-white ${tintFor(chat.kind)}`,
-                          )
-                          .children(markFor(chat.title)),
-                        h.div
-                          .class('min-w-0 flex-1')
-                          .children(
-                            h.div
+              VirtualList(h, {
+                key: 'chat-list',
+                props: {
+                  count: items.length,
+                  itemSize: 72,
+                  keys: items.map(chat => chat.id),
+                  initialCount: 16,
+                },
+                view: virtualList =>
+                  virtualList
+                    .viewport(
+                      h.div.class(
+                        'tg-scroll min-h-0 flex-1 overflow-y-auto px-2 py-2',
+                      ),
+                    )
+                    .children(
+                      virtualList
+                        .list(h.ul.class('m-0 list-none p-0'))
+                        .children(
+                          virtualList.items.map(index => {
+                            const chat = items[index]!
+                            const selected = Option.match(
+                              model.maybeOpenChatId,
+                              {
+                                onNone: () => false,
+                                onSome: id => id === chat.id,
+                              },
+                            )
+                            return virtualList
+                              .item({ element: h.li.key(chat.id), index })
                               .class(
-                                'flex items-baseline justify-between gap-3',
+                                selected
+                                  ? 'chat-row chat-row-selected'
+                                  : 'chat-row',
                               )
-                              .children(
-                                h.div
-                                  .class('truncate text-[15px] font-medium')
-                                  .children(chat.title),
-                                h.div
-                                  .class('chat-row-meta shrink-0 text-xs')
-                                  .children(
-                                    model.mutedChatIds.includes(chat.id)
-                                      ? 'Muted'
-                                      : face.time,
-                                  ),
-                              ),
-                            h.div
-                              .class(
-                                'flex items-center justify-between gap-3',
-                              )
-                              .children(
-                                h.div
-                                  .class('chat-row-meta truncate text-[13px]')
-                                  .children(preview),
-                                receipt(face.unread, face.receipt, h),
-                              ),
-                          ),
-                      )
-                  }),
-                ),
+                              .on('click', Message.ClickedChat({ id: chat.id }))
+                              .children(...chatRowContent(model, chat, h))
+                          }),
+                        ),
+                    ),
+              }),
           }),
         ),
       h.section
-        .class(`${paneHidden(isOpen)} min-w-0 flex-1 flex-col`)
+        .class(`${paneHidden(isOpen)} relative min-w-0 flex-1 flex-col`)
         .attr('aria-label', 'Open chat')
         .children(
           Option.match(opened, {
@@ -381,246 +459,316 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
             onSome: chat => {
               const face = faceFor(model.faces, chat.id)
               const muted = model.mutedChatIds.includes(chat.id)
-              return h.div
-                .class('flex h-full w-full flex-col')
-                .children(
-                  h.header
-                    .class(
-                      'tg-header relative z-30 flex h-14 shrink-0 items-center gap-2 px-2',
-                    )
-                    .children(
-                      h.button
-                        .class(
-                          'rounded-full px-3 py-2 text-sm text-[var(--tg-primary)] md:hidden',
-                        )
-                        .on('click', Message.ClickedBack())
-                        .children('Back'),
-                      h.div
-                        .class(
-                          `flex size-10 shrink-0 items-center justify-center rounded-full text-sm font-medium ${tintFor(chat.kind)}`,
-                        )
-                        .children(markFor(chat.title)),
-                      h.div
-                        .class('min-w-0 flex-1')
-                        .children(
-                          h.div
-                            .class('truncate text-[15px] font-semibold')
-                            .children(chat.title),
-                          h.div
-                            .class('truncate text-[13px] text-[#8eb8d4]')
-                            .children(
-                              muted
-                                ? 'muted'
-                                : chat.kind === 'Dialog'
-                                  ? 'last seen recently'
-                                  : kindStatus[chat.kind],
-                            ),
-                        ),
-                      h.span
-                        .class('flex shrink-0 items-center gap-0.5')
-                        .children(
-                          iconButton(
-                            'Search',
-                            model.headerTool === 'Search',
-                            Message.ClickedHeaderSearch(),
-                            searchIcon(h),
-                            h,
+              return h.div.class('flex h-full w-full flex-col').children(
+                h.header
+                  .class(
+                    'tg-header relative z-30 flex h-14 shrink-0 items-center gap-2 px-2',
+                  )
+                  .children(
+                    h.button
+                      .class('tg-icon-button tg-back')
+                      .attr('aria-label', 'Back')
+                      .on('click', Message.ClickedBack())
+                      .children(backIcon(h)),
+                    h.div
+                      .class(
+                        `flex size-10 shrink-0 items-center justify-center rounded-full text-sm font-medium ${tintFor(chat.kind)}`,
+                      )
+                      .children(markFor(chat.title)),
+                    h.div
+                      .class('min-w-0 flex-1')
+                      .children(
+                        h.div
+                          .class('truncate text-[15px] font-semibold')
+                          .children(chat.title),
+                        h.div
+                          .class('truncate text-[13px] text-[var(--tg-muted)]')
+                          .children(
+                            muted
+                              ? 'muted'
+                              : chat.kind === 'Dialog'
+                                ? 'last seen recently'
+                                : kindStatus[chat.kind],
                           ),
-                          iconButton(
-                            'Call',
-                            model.headerTool === 'Call',
-                            Message.ClickedCall(),
-                            phoneIcon(h),
-                            h,
-                          ),
+                      ),
+                    h.span
+                      .class('flex shrink-0 items-center gap-0.5')
+                      .children(
+                        iconButton(
+                          'Search',
+                          model.headerTool === 'Search',
+                          Message.ClickedHeaderSearch(),
+                          searchIcon(h),
+                          h,
                         ),
-                      h.button
-                        .class('tg-icon-button relative')
-                        .attr('aria-label', 'Chat menu')
-                        .on('click', Message.ClickedHeaderMenu())
-                        .children(moreIcon(h)),
-                      model.headerMenuOpen
-                        ? h.div
-                            .class(
-                              'tg-menu absolute right-2 top-12 z-40 w-52 py-1.5',
-                            )
-                            .attrs({ role: 'menu', 'aria-label': 'Chat menu' })
-                            .children(
-                              h.div
-                                .class('relative')
+                        iconButton(
+                          'Call',
+                          model.headerTool === 'Call',
+                          Message.ClickedCall(),
+                          phoneIcon(h),
+                          h,
+                        ),
+                      ),
+                    h.button
+                      .class('tg-icon-button relative')
+                      .attr('aria-label', 'Chat menu')
+                      .on('click', Message.ClickedHeaderMenu())
+                      .children(moreIcon(h)),
+                    model.headerMenuOpen
+                      ? h.div
+                          .class(
+                            'tg-menu absolute right-2 top-12 z-40 w-52 py-1.5',
+                          )
+                          .attrs({ role: 'menu', 'aria-label': 'Chat menu' })
+                          .children(
+                            h.div.class('relative').children(
+                              h.button
+                                .class('tg-menu-item justify-between')
+                                .attr('aria-label', 'Auto-delete')
+                                .on('click', Message.ClickedAutoDelete())
                                 .children(
-                                  h.button
-                                    .class('tg-menu-item justify-between')
-                                    .attr('aria-label', 'Auto-delete')
-                                    .on('click', Message.ClickedAutoDelete())
-                                    .children(
-                                      'Auto-delete',
-                                      h.span
-                                        .class('text-[#9a9aa8]')
-                                        .children(model.autoDelete),
-                                    ),
-                                  model.autoDeleteOpen
-                                    ? h.div
-                                        .class(
-                                          'tg-menu absolute right-full top-0 z-40 mr-2 w-40 py-1.5',
-                                        )
-                                        .attrs({
-                                          role: 'menu',
-                                          'aria-label': 'Auto-delete menu',
-                                        })
-                                        .children(
-                                          [
-                                            'Never',
-                                            '1 day',
-                                            '1 week',
-                                            '1 month',
-                                            'Other',
-                                          ].map(label =>
-                                            h.button
-                                              .key(label)
-                                              .class('tg-menu-item')
-                                              .on(
-                                                'click',
-                                                Message.ClickedAutoDeleteChoice(
-                                                  {
-                                                    value: label,
-                                                  },
-                                                ),
-                                              )
-                                              .children(label),
-                                          ),
-                                        )
-                                    : null,
+                                  ...menuLabel(timerIcon(h), 'Auto-delete', h),
+                                  h.span
+                                    .class('ml-auto text-[13px] text-[#9a9aa8]')
+                                    .children(model.autoDelete),
                                 ),
-                              h.button
-                                .class('tg-menu-item')
-                                .on('click', Message.ClickedMute())
-                                .children(muted ? 'Unmute' : 'Mute'),
-                              h.button
-                                .class('tg-menu-item text-[#e25c5c]')
-                                .on('click', Message.ClickedDeleteChat())
-                                .children('Delete chat'),
-                            )
-                        : null,
-                    ),
-                  Array.match(face.lines, {
-                    onEmpty: () =>
-                      h.div
-                        .class(
-                          'flex min-h-0 flex-1 items-center justify-center text-sm text-[#9a9aa8]',
-                        )
-                        .children('No messages yet'),
-                    onNonEmpty: lines =>
-                      h.div
-                        .class(
-                          'flex min-h-0 flex-1 flex-col justify-end overflow-y-auto px-4 py-3',
-                        )
-                        .children(
-                          lines.map((line, index) => {
-                            const tail = isLastInGroup(lines, index)
-                            const time = h.span
-                              .class('bubble-time')
-                              .children(line.time)
-                            return h.div
-                              .class(
-                                `flex ${line.mine ? 'justify-end' : 'justify-start'} ${
-                                  index === lines.length - 1
-                                    ? ''
-                                    : tail
-                                      ? 'mb-2'
-                                      : 'mb-0.5'
-                                }`,
-                              )
-                              .children(
-                                h.div
-                                  .class(bubbleClass(line.mine, tail))
-                                  .children(
-                                    ...(line.caption === undefined
-                                      ? [
-                                          line.text,
-                                          time,
-                                          tail
-                                            ? messageTail(line.mine, h)
-                                            : null,
-                                        ]
-                                      : [
-                                          h.div
-                                            .class(
-                                              'mb-1.5 overflow-hidden rounded-xl',
-                                            )
-                                            .children(
-                                              h.div
-                                                .class(
-                                                  'flex h-36 items-end bg-gradient-to-br from-[#3a2f63] to-[#1c2438] px-3 py-2 text-sm text-white/80',
-                                                )
-                                                .children(line.caption),
-                                            ),
-                                          h.div
-                                            .class('px-0.5')
-                                            .children(line.text),
-                                          time,
-                                          tail
-                                            ? messageTail(line.mine, h)
-                                            : null,
-                                        ]),
-                                  ),
-                              )
-                          }),
-                        ),
-                  }),
-                  chat.kind === 'Channel'
-                    ? h.div
-                        .class(
-                          'tg-composer flex h-12 shrink-0 items-center justify-center text-sm text-[var(--tg-muted)]',
-                        )
-                        .children('Replies are off')
-                    : h.div
-                        .class(
-                          'tg-composer flex w-full shrink-0 items-center gap-0.5 px-1.5',
-                        )
-                        .children(
-                          iconButton(
-                            'Emoji',
-                            model.composerTool === 'Emoji',
-                            Message.ClickedEmoji(),
-                            emojiIcon(h),
-                            h,
-                          ),
-                          h.input
-                            .class('tg-composer-input')
-                            .attrs({
-                              type: 'text',
-                              placeholder: 'Message',
-                              'aria-label': 'Message',
-                            })
-                            .value(model.draft)
-                            .on('input', ({ value }) =>
-                              Message.UpdatedDraft({ value }),
+                              model.autoDeleteOpen
+                                ? h.div
+                                    .class(
+                                      'tg-menu absolute right-full -top-1.5 z-40 mr-1 w-40 py-1.5',
+                                    )
+                                    .attrs({
+                                      role: 'menu',
+                                      'aria-label': 'Auto-delete menu',
+                                    })
+                                    .children(
+                                      [
+                                        'Never',
+                                        '1 day',
+                                        '1 week',
+                                        '1 month',
+                                        'Other',
+                                      ].map(label =>
+                                        h.button
+                                          .key(label)
+                                          .class('tg-menu-item')
+                                          .on(
+                                            'click',
+                                            Message.ClickedAutoDeleteChoice({
+                                              value: label,
+                                            }),
+                                          )
+                                          .children(label),
+                                      ),
+                                    )
+                                : null,
                             ),
-                          iconButton(
-                            'Attach',
-                            model.composerTool === 'Attach',
-                            Message.ClickedAttach(),
-                            attachIcon(h),
-                            h,
-                          ),
-                          model.draft.trim() === ''
-                            ? iconButton(
-                                'Voice message',
-                                model.composerTool === 'Voice',
-                                Message.ClickedVoice(),
-                                voiceIcon(h),
-                                h,
-                              )
-                            : iconButton(
-                                'Send',
-                                model.composerTool === 'Send',
-                                Message.ClickedSend(),
-                                sendIcon(h),
-                                h,
+                            h.button
+                              .class('tg-menu-item')
+                              .on('click', Message.ClickedMute())
+                              .children(
+                                ...menuLabel(
+                                  muted ? bellIcon(h) : bellOffIcon(h),
+                                  muted ? 'Unmute' : 'Mute',
+                                  h,
+                                ),
                               ),
+                            h.button
+                              .class('tg-menu-item tg-menu-danger')
+                              .on('click', Message.ClickedDeleteChat())
+                              .children(
+                                ...menuLabel(trashIcon(h), 'Delete chat', h),
+                              ),
+                          )
+                      : null,
+                  ),
+                face.older === 'Loading'
+                  ? h.div
+                      .class('tg-older-loading')
+                      .attr('role', 'status')
+                      .children('Loading older messages…')
+                  : null,
+                Array.match(face.lines, {
+                  onEmpty: () =>
+                    h.div
+                      .class(
+                        'flex min-h-0 flex-1 items-center justify-center text-sm text-[#9a9aa8]',
+                      )
+                      .children('No messages yet'),
+                  onNonEmpty: lines =>
+                    VirtualList(h, {
+                      key: `thread:${chat.id}`,
+                      props: {
+                        // Keyed by message id: an older page added before the
+                        // loaded lines leaves the rows on screen in place.
+                        keys: lines.map(
+                          (line, index) => line.id ?? `#${index}`,
                         ),
-                )
+                        itemSize: 48,
+                        dataset: chat.id,
+                        initialCount: 30,
+                        contentAlignment: 'end',
+                        followEnd: true,
+                        // Space for the next older page while one may exist.
+                        reserveStart: hasOlder(face) ? 240 : 0,
+                        scrollTo: { target: { _tag: 'End' }, id: chat.id },
+                      },
+                      onEmit: {
+                        Scrolled: ({ first }) =>
+                          Message.ScrolledThread({ id: chat.id, first }),
+                      },
+                      view: virtualList =>
+                        virtualList
+                          .viewport(
+                            h.div.class(
+                              'tg-scroll min-h-0 flex-1 overflow-y-auto px-4 py-3',
+                            ),
+                          )
+                          .children(
+                            virtualList.list(h.div.class('tg-thread')).children(
+                              virtualList.items.map(index => {
+                                const line = lines[index]!
+                                const tail = isLastInGroup(lines, index)
+                                const time = h.span
+                                  .class('bubble-time')
+                                  .children(line.time)
+                                // A day pill above the first message of each day.
+                                const previous = lines[index - 1]
+                                const newDay =
+                                  line.date !== undefined &&
+                                  (previous?.date === undefined ||
+                                    dayOf(previous.date) !== dayOf(line.date))
+                                return virtualList
+                                  .item({
+                                    element: h.div.key(
+                                      line.id ?? `${chat.id}:${index}`,
+                                    ),
+                                    index,
+                                  })
+                                  .class(
+                                    index === lines.length - 1
+                                      ? ''
+                                      : tail
+                                        ? 'pb-2'
+                                        : 'pb-1',
+                                  )
+                                  .children(
+                                    newDay && line.date !== undefined
+                                      ? h.div
+                                          .class('tg-date-pill')
+                                          .children(dayLabel(line.date))
+                                      : null,
+                                    h.div
+                                      .class(
+                                        `flex ${line.mine ? 'justify-end' : 'justify-start'}`,
+                                      )
+                                      .children(
+                                        h.div
+                                          .class(bubbleClass(line.mine, tail))
+                                          .children(
+                                            ...(line.caption === undefined
+                                              ? [
+                                                  line.text,
+                                                  time,
+                                                  tail
+                                                    ? messageTail(line.mine, h)
+                                                    : null,
+                                                ]
+                                              : [
+                                                  h.div
+                                                    .class('tg-photo')
+                                                    .children(
+                                                      h.div
+                                                        .class('tg-photo-art')
+                                                        .children(
+                                                          photoArt(h),
+                                                          h.span
+                                                            .class(
+                                                              'tg-photo-caption',
+                                                            )
+                                                            .children(
+                                                              line.caption,
+                                                            ),
+                                                        ),
+                                                    ),
+                                                  h.div
+                                                    .class('px-0.5')
+                                                    .children(line.text, time),
+                                                  tail
+                                                    ? messageTail(line.mine, h)
+                                                    : null,
+                                                ]),
+                                          ),
+                                      ),
+                                  )
+                              }),
+                            ),
+                          ),
+                    }),
+                }),
+                chat.kind === 'Channel'
+                  ? h.div
+                      .class(
+                        'tg-composer flex h-12 shrink-0 items-center justify-center text-sm text-[var(--tg-muted)]',
+                      )
+                      .children('Replies are off')
+                  : h.div
+                      .class(
+                        'tg-composer-dock flex shrink-0 items-end justify-center gap-2',
+                      )
+                      .children(
+                        h.div
+                          .class(
+                            'tg-composer flex min-w-0 flex-1 items-center gap-0.5 px-1.5',
+                          )
+                          .children(
+                            iconButton(
+                              'Attach',
+                              model.composerTool === 'Attach',
+                              Message.ClickedAttach(),
+                              attachIcon(h),
+                              h,
+                            ),
+                            h.input
+                              .class('tg-composer-input')
+                              .attrs({
+                                type: 'text',
+                                placeholder: 'Message',
+                                'aria-label': 'Message',
+                              })
+                              .value(model.draft)
+                              .on('input', ({ value }) =>
+                                Message.UpdatedDraft({ value }),
+                              ),
+                            iconButton(
+                              'Emoji',
+                              model.composerTool === 'Emoji',
+                              Message.ClickedEmoji(),
+                              emojiIcon(h),
+                              h,
+                            ),
+                          ),
+                        h.span
+                          .class('tg-send-button')
+                          .children(
+                            model.draft.trim() === ''
+                              ? iconButton(
+                                  'Voice message',
+                                  model.composerTool === 'Voice',
+                                  Message.ClickedVoice(),
+                                  voiceIcon(h),
+                                  h,
+                                )
+                              : iconButton(
+                                  'Send',
+                                  model.composerTool === 'Send',
+                                  Message.ClickedSend(),
+                                  sendIcon(h),
+                                  h,
+                                ),
+                          ),
+                      ),
+              )
             },
           }),
         ),

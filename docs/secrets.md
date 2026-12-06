@@ -90,10 +90,14 @@ Serve the Nix-built website with `vite preview` under SecretSpec:
 
 Or run the dev server from this repo:
 
-    secretspec run --provider bws --scope app -- npm run dev --prefix web -- --host 127.0.0.1 --port 4173 --strictPort
+    npm run dev --prefix web -- --host 127.0.0.1 --port 4173 --strictPort
 
-The dev server has no `public/tdlib/` wasm. That is copied in only by
-`nix build .#website`, so use `website-serve` to log in.
+The `dev` script wraps Vite in
+`secretspec run -f ../secretspec.toml --provider bws --scope app`.
+
+The dev server serves the Telegram client wasm from `CRM_CHAT_TELEGRAM_WEB`,
+which the dev shell sets to the Nix build (`telegramWeb`). Run it from
+`nix develop` (or direnv) so that variable is present.
 
 Start the desktop shell the same way, with the Tauri or Nix command in place
 of `npm run dev`. The installed Nix binary does not contain the credentials.

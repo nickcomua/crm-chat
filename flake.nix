@@ -10,10 +10,6 @@
       url = "https://flakehub.com/f/nix-community/fenix/0";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-
-    # PR #9 base, nick/kam-43-tdlib. The web test logs in on this website,
-    # then redeploys the current one on the same origin.
-    prBase.url = "github:nickcomua/crm-chat/d4770a4e547d610cc5868908c24071f275ded4cf";
   };
 
   nixConfig = {
@@ -34,7 +30,6 @@
     nixpkgs,
     crane,
     fenix,
-    prBase,
   }: let
     systems = [
       "x86_64-linux"
@@ -54,10 +49,17 @@
           fenix.packages.${system}.targets.wasm32-unknown-unknown.latest.rust-std
         ];
         tdlib = pkgs.callPackage ./nix/tdlib.nix {};
+        # The browser build: Emscripten, then OpenSSL and TDLib as static
+        # libraries, merged into one archive that crates/telegram-web links.
         emscripten = pkgs.callPackage ./nix/emscripten.nix {};
         opensslWasm = pkgs.callPackage ./nix/openssl-wasm.nix {inherit emscripten;};
         tdlibWasm = pkgs.callPackage ./nix/tdlib-wasm.nix {
           inherit emscripten opensslWasm;
+          tdlibSrc = tdlib.src;
+          tdlibVersion = tdlib.version;
+        };
+        tdlibWasmArchive = pkgs.callPackage ./nix/tdlib-wasm-archive.nix {
+          inherit emscripten tdlibWasm;
           tdlibSrc = tdlib.src;
         };
         craneLib = (crane.mkLib pkgs).overrideToolchain rustToolchain;
@@ -138,7 +140,7 @@
           ];
           preBuild = pkgs.lib.optionalString (system == "x86_64-linux") ''
             mkdir -p public/tdlib
-            cp ${tdlibWasm}/td_wasm.js ${tdlibWasm}/td_wasm.wasm public/tdlib/
+            cp ${telegramWeb}/* public/tdlib/
           '';
           installPhase = ''
             runHook preInstall
@@ -219,6 +221,72 @@
             '';
           }
         );
+        # The web shell's Telegram client: crates/telegram-web on
+        # wasm32-unknown-emscripten with TDLib linked in. Its own toolchain, so
+        # adding the emscripten target does not rebuild the desktop crates.
+        rustToolchainWeb = fenix.packages.${system}.combine [
+          (fenix.packages.${system}.latest.withComponents ["cargo" "rustc" "rust-src"])
+          fenix.packages.${system}.targets.wasm32-unknown-emscripten.latest.rust-std
+        ];
+        craneLibWeb = (crane.mkLib pkgs).overrideToolchain rustToolchainWeb;
+        telegramWebArgs = {
+          inherit src;
+          pname = "crm-chat-telegram-web";
+          version = "0.1.0";
+          strictDeps = true;
+          doCheck = false;
+          cargoExtraArgs = "--locked -p crm-chat-telegram-web";
+          CARGO_BUILD_TARGET = "wasm32-unknown-emscripten";
+          # em++, not emcc: TDLib needs libc++. emcc runs wasm-bindgen after
+          # the link (-sWASM_BINDGEN) and folds its API into the JS factory.
+          CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_LINKER = "em++";
+          CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_RUSTFLAGS = pkgs.lib.concatStringsSep " " [
+            "-Crelocation-model=static"
+            "-Clink-arg=-sWASM_BINDGEN"
+            "-Clink-arg=-Wno-experimental"
+            "-Clink-arg=-sMODULARIZE"
+            "-Clink-arg=-sEXPORT_ES6"
+            "-Clink-arg=-sALLOW_MEMORY_GROWTH=1"
+            # Emscripten's default stack is 64 KiB; decoding TDLib's large
+            # structs (serde) overflows it. STACK_OVERFLOW_CHECK turns an
+            # overflow into an abort instead of silent memory corruption.
+            "-Clink-arg=-sSTACK_SIZE=8MB"
+            "-Clink-arg=-sSTACK_OVERFLOW_CHECK=1"
+            "-Clink-arg=-sUSE_ZLIB=1"
+            "-Clink-arg=-sWEBSOCKET_URL=wss://"
+            "-Clink-arg=-lidbfs.js"
+            # Emscripten 6 has no FS.filesystems; IDBFS is exported by name.
+            "-Clink-arg=-sEXPORTED_RUNTIME_METHODS=FS,IDBFS"
+          ];
+          TDLIB_WASM_DIR = tdlibWasmArchive;
+          # The page downloads this module: optimise for size. rustc passes the
+          # level on to emcc, whose wasm-opt pass then runs at -Os too.
+          CARGO_PROFILE_RELEASE_OPT_LEVEL = "s";
+          CARGO_PROFILE_RELEASE_LTO = "true";
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "1";
+          nativeBuildInputs = [
+            emscripten
+            pkgs.wasm-bindgen-cli_0_2_129
+          ];
+          preConfigure = ''
+            export HOME=$TMPDIR
+          '';
+        };
+        telegramWeb = craneLibWeb.mkCargoDerivation (
+          telegramWebArgs
+          // {
+            cargoArtifacts = craneLibWeb.buildDepsOnly telegramWebArgs;
+            doInstallCargoArtifacts = false;
+            buildPhaseCargoCommand = ''
+              cargo build --release --locked -p crm-chat-telegram-web
+            '';
+            installPhaseCommand = ''
+              mkdir -p $out
+              cp target/wasm32-unknown-emscripten/release/crm-chat-telegram-web.js $out/
+              cp target/wasm32-unknown-emscripten/release/crm_chat_telegram_web.wasm $out/
+            '';
+          }
+        );
         # One cargo test builds both packages. coreTypes and telegramTests are
         # the same derivation so flake check does not compile the workspace twice.
         cargoTests = craneLib.mkCargoDerivation (
@@ -287,11 +355,6 @@
           export CRM_CHAT_QR_APPROVER=$cache/integration-target/release/crm-chat-integration-desktop
           export CRM_CHAT_WEB_SHOTS_ROOT=$cache/web-shots
           export CRM_CHAT_WEBSITE=${website}
-          export CRM_CHAT_WEBSITE_PREVIOUS=${
-            if system == "x86_64-linux"
-            then prBase.packages.${system}.website
-            else website
-          }
           export CRM_CHAT_WEBSITE_SERVE=${vitePreview}
           export CRM_CHAT_SECRETS=${./secretspec.toml}
           export PLAYWRIGHT_CORE=${pkgs.playwright-driver}/index.mjs
@@ -417,7 +480,7 @@
             default = desktop;
           }
           // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
-            inherit emscripten tdlibWasm;
+            inherit emscripten opensslWasm tdlibWasm tdlibWasmArchive telegramWeb;
           };
         checks = {
           nix-fmt =
@@ -491,19 +554,22 @@
               cmp "$nativeSrc/td/generate/scheme/td_api.tl" "$bindings"
               touch $out
             '';
-          tdlibWasm =
+          telegramWeb =
             if system == "x86_64-linux"
             then
-              pkgs.runCommand "tdlib-wasm-check" {} ''
-                test -s ${tdlibWasm}/td_wasm.js
-                test -s ${tdlibWasm}/td_wasm.wasm
-                od -An -tx1 -N4 ${tdlibWasm}/td_wasm.wasm | grep -q '00 61 73 6d'
-                grep -q createTdwebModule ${tdlibWasm}/td_wasm.js
-                grep -q IDBFS ${tdlibWasm}/td_wasm.js
-                grep -q ' 3.1.1 ' ${tdlibWasm}/emscripten-version.txt
+              pkgs.runCommand "telegram-web-check" {} ''
+                js=${telegramWeb}/crm-chat-telegram-web.js
+                wasm=${telegramWeb}/crm_chat_telegram_web.wasm
+                test -s $js
+                test -s $wasm
+                od -An -tx1 -N4 $wasm | grep -q '00 61 73 6d'
+                # The wasm-bindgen API and the IndexedDB filesystem the host mounts.
+                grep -q set_receive_paused $js
+                grep -q indexedDB $js
+                grep -q ' 6.0.13 ' ${tdlibWasm}/emscripten-version.txt
                 touch $out
               ''
-            else pkgs.runCommand "tdlib-wasm-skipped" {} "touch $out";
+            else pkgs.runCommand "telegram-web-skipped" {} "touch $out";
           desktop-starts =
             pkgs.runCommand "crm-chat-desktop-starts" {
               nativeBuildInputs = [
@@ -551,7 +617,7 @@
           typescript = website.overrideAttrs {
             pname = "crm-chat-typescript";
             # Typecheck, lint, and vitest do not read the wasm binary. Drop the
-            # website preBuild so this check does not wait on tdlibWasm.
+            # website preBuild so this check does not wait on the wasm build.
             preBuild = "";
             buildPhase = ''
               npm run typecheck
@@ -578,6 +644,9 @@
             tdlib
             pkgs.importNpmLock.hooks.linkNodeModulesHook
           ];
+          # The Vite dev server serves /tdlib/* from here; only the website
+          # build copies the wasm into public/tdlib.
+          CRM_CHAT_TELEGRAM_WEB = telegramWeb;
         };
         apps = {
           integration-test = {

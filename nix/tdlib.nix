@@ -13,13 +13,13 @@ stdenv.mkDerivation {
   # TDLib's latest git tag is v1.8.0 (2021-12-29). That client cannot speak to
   # current Telegram. The version string in CMakeLists.txt on master is the
   # release TDLib itself publishes. Pin that commit.
-  version = "1.8.69";
+  version = "1.8.71";
 
   src = fetchFromGitHub {
     owner = "tdlib";
     repo = "td";
-    rev = "4c6377aa7386c39217878a9a56d581922ad37ca4";
-    hash = "sha256-lyk5T+onHxF3ifGzJWvuX7lrbgoxradRQhCqfjxKevU=";
+    rev = "f10611ee1f03f91ddae8185483a1ccfd3d664668";
+    hash = "sha256-pxeRye4LBvpkaRALHEgHPxgeYwzKnUnLqWx4Iv7Ip1g=";
   };
 
   nativeBuildInputs = [

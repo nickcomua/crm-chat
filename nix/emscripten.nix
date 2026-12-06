@@ -1,33 +1,49 @@
+# Emscripten 6.0.13 from the official emsdk binary release, with its system
+# library cache prebuilt in the store.
+#
+# nixpkgs stops at 6.0.9. wasm-bindgen's emscripten target needs 6.0.10 or
+# newer, so this takes the same route as nix/emscripten.nix: fetch the
+# emscripten-releases build that emsdk would install, by hash, and patch it.
+#
+# The cache (libc, libc++, compiler-rt, the zlib port, ...) is built once
+# here and frozen (FROZEN_CACHE). Every derivation that uses this compiler
+# reads it from the store instead of rebuilding or copying it, so builds stay
+# offline, reproducible and substitutable from a binary cache. A link that
+# needs a library variant missing from `cacheTargets` fails with a clear
+# "FROZEN_CACHE is set" error; add the variant here.
 {
   stdenv,
   lib,
   fetchurl,
-  python311,
+  python3,
   nodejs,
   zlib,
   libxml2,
   ncurses,
   autoPatchelfHook,
 }: let
-  version = "3.1.1";
-  # emsdk 3.1.1's linux SDK is this emscripten-releases build. The bundle
-  # stamps emscripten-version.txt as 3.1.1-git; TDLib's example/web scripts
-  # require the spaced token " 3.1.1 " from `emcc --check`. The binaries are
-  # that release, so the installed version file says 3.1.1.
-  # The bundled Node 14.18.2 segfaults on this glibc. Emscripten only needs a
-  # working Node for its JS tools, so the pin uses nixpkgs Node.
-  releasesHash = "5ee64de9809592480da01372880ea11debd6c740";
+  version = "6.0.13";
+  # emsdk's emscripten-releases-tags.json: "6.0.13".
+  releasesHash = "eb132757325583b787fe9414b09afea9442b72ad";
+  # The zlib port, pinned to the version tools/ports/zlib.py names. The build
+  # is offline, so it is seeded into the ports cache with the
+  # `.emscripten_url` marker emscripten checks before downloading.
+  zlibUrl = "https://github.com/madler/zlib/archive/refs/tags/v1.3.2.tar.gz";
+  zlibPort = fetchurl {
+    url = zlibUrl;
+    hash = "sha256-uZoLhsC6k2DsfnjE8eQ7HL3x5pNsj6D2g1wM1pSklaE=";
+  };
 in
   stdenv.mkDerivation {
     pname = "emscripten";
     inherit version;
 
     src = fetchurl {
-      url = "https://storage.googleapis.com/webassembly/emscripten-releases-builds/linux/${releasesHash}/wasm-binaries.tbz2";
-      hash = "sha256-upTF7KusvtyJZlp0LDfEwTLHOa6kaqZv10TLcrJgyHA=";
+      url = "https://storage.googleapis.com/webassembly/emscripten-releases-builds/linux/${releasesHash}/wasm-binaries.tar.xz";
+      hash = "sha256-zaaAEBL/MxmlOREYJu0CqavX7/E1wu8mHIlByvWjdj4=";
     };
 
-    nativeBuildInputs = [autoPatchelfHook];
+    nativeBuildInputs = [autoPatchelfHook python3 nodejs];
     buildInputs = [
       stdenv.cc.cc.lib
       zlib
@@ -35,32 +51,61 @@ in
       ncurses
     ];
 
-    dontUnpack = true;
     dontConfigure = true;
-    dontBuild = true;
+    sourceRoot = "install";
 
-    installPhase = ''
-          runHook preInstall
-          mkdir -p $out
-          tar -xjf $src -C $out --strip-components=1
-          printf '3.1.1\n' > $out/emscripten/emscripten-version.txt
-          cat > $out/emscripten/.emscripten <<EOF
+    # Patch ELF interpreters before buildPhase runs clang via embuilder.
+    buildPhase = ''
+      runHook preBuild
+      mkdir -p $out
+      cp -r . $out/
+      autoPatchelf $out/bin $out/lib
+
+      printf '%s\n' '${version}' > $out/emscripten/emscripten-version.txt
+      writeConfig() {
+        cat > $out/emscripten/.emscripten <<EOF
       LLVM_ROOT = '$out/bin'
       BINARYEN_ROOT = '$out'
       NODE_JS = '${nodejs}/bin/node'
       EMSCRIPTEN_ROOT = '$out/emscripten'
+      CACHE = '$out/emscripten/cache'
+      FROZEN_CACHE = $1
       EOF
-          mkdir -p $out/nix-support
-          printf '%s\n' \
-            "export EMSDK_PYTHON=${python311}/bin/python3" \
-            "export EM_CONFIG=$out/emscripten/.emscripten" \
-            "export PATH=$out/emscripten:$out/bin:${python311}/bin:${nodejs}/bin:\$PATH" \
-            > $out/nix-support/setup-hook
-          runHook postInstall
+      }
+      writeConfig False
+      export EM_CONFIG=$out/emscripten/.emscripten
+      export HOME=$TMPDIR
+
+      mkdir -p $out/emscripten/cache/ports/zlib
+      tar -xzf ${zlibPort} -C $out/emscripten/cache/ports/zlib
+      printf '%s\n' '${zlibUrl}' > $out/emscripten/cache/ports/zlib/.emscripten_url
+
+      # embuilder's MINIMAL CI set (every libc/libc++/libunwind exception
+      # variant, compiler-rt, sockets, stubs) without `bullet`, a port that
+      # downloads. Read from embuilder.py so it follows the pinned version.
+      targets=$(sed -n '/^MINIMAL_TASKS = \[/,/^\]/p' $out/emscripten/embuilder.py \
+        | grep -o "'[^']*'" | tr -d "'" | grep -vx bullet)
+      ${python3.interpreter} $out/emscripten/embuilder.py build $targets zlib
+      rm -f $out/emscripten/cache/cache.lock
+      writeConfig True
+      runHook postBuild
     '';
 
+    installPhase = ''
+      runHook preInstall
+      mkdir -p $out/nix-support
+      printf '%s\n' \
+        "export EM_CONFIG=$out/emscripten/.emscripten" \
+        "export PATH=$out/emscripten:$out/bin:${python3}/bin:${nodejs}/bin:\$PATH" \
+        > $out/nix-support/setup-hook
+      runHook postInstall
+    '';
+
+    # The prebuilt clang/wasm-ld are already stripped release binaries.
+    dontStrip = true;
+
     meta = {
-      description = "Emscripten 3.1.1, the emsdk release TDLib's web example requires";
+      description = "Emscripten ${version} (emsdk release) with a prebuilt, frozen system library cache";
       homepage = "https://emscripten.org/";
       license = lib.licenses.mit;
       platforms = ["x86_64-linux"];
