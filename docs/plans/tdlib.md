@@ -64,9 +64,40 @@ The build is pure Nix, cached per step:
 On wasm the client has one thread. `crates/telegram/src/rt.rs` replaces the
 tokio runtime and the blocking receive thread with JS `setTimeout` timers and
 a local task that drains `td_receive(0)` at TDLib's scheduler timeout, at
-most 25 ms apart. `web/src/telegramWasm.ts` mounts IDBFS at `/tdlib` before
-the first command and saves it shortly after each command, every 30 s and on
-`pagehide`, pausing the receive loop during each copy.
+most 25 ms apart.
+
+The module is linked with WasmFS (`-sWASMFS`), not Emscripten's legacy
+filesystem. TDLib's databases live in the Origin Private File System: `open()`
+mounts the WasmFS OPFS backend at `/tdlib`, and TDLib reads and writes those
+files directly, so nothing is copied or saved later. OPFS calls are
+asynchronous, so the module uses JSPI (`-sJSPI`): only the
+`crm_run_suspendable` export may suspend. `rt::blocking` queues a closure for
+it, and the receive loop and every file access in `crates/telegram` run that
+way. Every suspended stack shares Emscripten's one shadow stack, so the
+module's pre-js (`crates/telegram-web/pre.js`) runs these tasks strictly one
+at a time. While `td_receive` is suspended, other tasks may run; tdlib-rs
+queues their `td_send` calls and the receive loop hands them to TDLib before
+the next receive.
+
+`nix/emscripten-wasmfs-sockets.patch` makes this possible. Upstream WasmFS has
+no sockets (every socket syscall returns `ENOSYS`, emscripten#22907) and its
+`poll()` ignores readiness and timeouts (emscripten#28205). The patch adds a
+socket file type over WebSockets, a port of the legacy filesystem's SOCKFS
+client side, per-file `poll()` readiness, a backport of #28205's blocking
+`poll()`, and OPFS files opened with sync access handles in a worker. It also
+fills POSIX gaps TDLib hits: `open()` flags such as `O_DIRECT`, `/dev/urandom`
+polling readable (OpenSSL's seeding), and renaming or unlinking files that are
+still open (TDLib's binlog reindex), which OPFS refuses for open files. Sync
+access handles exist only in dedicated workers, so `web/src/telegramWorker.ts`
+runs the module and `web/src/telegramWasm.ts` forwards commands to it. The
+worker holds a Web Lock so one tab at a time owns the files.
+
+Sessions saved by the earlier IndexedDB (IDBFS) build are not migrated: log
+in again. The old `/tdlib` IndexedDB database is left unused; clear the site
+data to remove it.
 
 `nix flake check` checks the module's wasm magic, its wasm-bindgen API, the
-IndexedDB filesystem, and the Emscripten version.
+JSPI entry point, OPFS and WebSocket support, and the Emscripten version.
+`checks.emscripten-wasmfs` builds `nix/tests/emscripten-wasmfs/sockets.c`
+with the patched toolchain and runs it in node against a local WebSocket echo
+server.

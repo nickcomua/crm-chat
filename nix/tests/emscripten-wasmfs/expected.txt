@@ -1,0 +1,6 @@
+open
+echo
+closed
+refused
+pipe
+done

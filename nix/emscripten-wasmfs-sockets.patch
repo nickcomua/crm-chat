@@ -1,0 +1,1980 @@
+WasmFS sockets, blocking poll and fast OPFS for Emscripten 6.0.13.
+
+Applied by nix/emscripten.nix to the emsdk release before its system library
+cache is built. Upstream status: emscripten#22907 (WasmFS sockets, open) and
+emscripten#28205 (WasmFS blocking poll/select, open).
+
+- Blocking poll(): wait_queue.h, the poll()/pipe changes and the
+  _wasmfs_poll_wait/_wasmfs_poll_notify JS functions are a backport of
+  emscripten#28205 to 6.0.13. 6.0.13 has no `sync` argument for
+  `__async: 'auto'` functions, so _wasmfs_poll_wait is chosen with
+  `#if ASYNCIFY` instead, and pipes keep 6.0.13's read semantics.
+- Per-file readiness: File::getPollMask() lets a file report its own poll()
+  mask instead of one derived from its access mode.
+- Sockets: socket_backend.h, sockets.cpp and libwasmfs_sockfs.js replace the
+  ENOSYS socket syscalls with a socket file type (S_IFSOCK) emulated over
+  WebSockets, a port of the legacy filesystem's SOCKFS client side
+  (WEBSOCKET_URL, WEBSOCKET_SUBPROTOCOL, Module['websocket'], getaddrinfo's
+  fake addresses). Listening sockets are not supported. FIONBIO is handled.
+- POSIX details WasmFS lacked and TDLib, SQLite and OpenSSL rely on: open()
+  accepts and ignores O_DIRECT, O_DSYNC, O_SYNC, O_NOATIME and O_NOCTTY (it
+  asserted on them), and regular files and devices always poll readable
+  (OpenSSL polls /dev/urandom before reading it; WasmFS reported it empty).
+- OPFS without pthreads (JSPI/ASYNCIFY):
+  - In a dedicated worker, files are opened with FileSystemSyncAccessHandle
+    instead of rewriting the whole file through a writable stream on every
+    write. An open that finds the file still locked by a worker that is
+    shutting down is retried for about five seconds.
+  - OPFS refuses to move or remove a file with an open sync access handle.
+    rename() of an open file releases its handles around the move; unlink()
+    of an open file moves it into a hidden `.wasmfs-unlinked` directory at
+    the OPFS root and removes it on the last close, so it stays usable until
+    then (TDLib's binlog reindex unlinks and renames open files). That
+    directory is hidden from listings and emptied when the root is opened.
+
+diff --git a/src/lib/libsigs.js b/src/lib/libsigs.js
+index 0e46e5c..a7b510d 100644
+--- a/src/lib/libsigs.js
++++ b/src/lib/libsigs.js
+@@ -458,6 +458,20 @@ sigs = {
+   _wasmfs_opfs_set_size_access__sig: 'vpijp',
+   _wasmfs_opfs_set_size_file__sig: 'vpijp',
+   _wasmfs_opfs_write_access__sig: 'iipij',
++  _wasmfs_poll_notify__sig: 'vp',
++  _wasmfs_poll_wait__sig: 'ipi',
++  _wasmfs_socket_bind__sig: 'iipi',
++  _wasmfs_socket_close__sig: 'ii',
++  _wasmfs_socket_connect__sig: 'iipi',
++  _wasmfs_socket_create__sig: 'iiii',
++  _wasmfs_socket_fionread__sig: 'ii',
++  _wasmfs_socket_getname__sig: 'iiipp',
++  _wasmfs_socket_listen__sig: 'iii',
++  _wasmfs_socket_poll__sig: 'ii',
++  _wasmfs_socket_recv__sig: 'pippipp',
++  _wasmfs_socket_send__sig: 'pipppi',
++  _wasmfs_socket_take_error__sig: 'ii',
++  _wasmfs_socket_type__sig: 'ii',
+   _wasmfs_stdin_get_char__sig: 'i',
+   _wasmfs_thread_utils_heartbeat__sig: 'vp',
+   alBuffer3f__sig: 'viifff',
+diff --git a/src/lib/libwasmfs.js b/src/lib/libwasmfs.js
+index 5671546..2f6804b 100644
+--- a/src/lib/libwasmfs.js
++++ b/src/lib/libwasmfs.js
+@@ -24,6 +24,7 @@ addToLibrary({
+   $wasmFSPreloadingFlushed: false,
+   $wasmFSDevices: {},
+   $wasmFSDeviceStreams: {},
++  $wasmFSPollWaiters: {},
+ 
+   $FS__deps: [
+     '$MEMFS',
+@@ -598,5 +599,43 @@ addToLibrary({
+       return c;
+     }
+     return -1;
++  },
++
++  // Waits until _wasmfs_poll_notify(key) or `ms` milliseconds (forever when
++  // negative). Returns 1 when notified and 0 on timeout. Only ASYNCIFY or JSPI
++  // can suspend the calling thread here; without them the wait is a timeout.
++  _wasmfs_poll_wait__deps: ['$wasmFSPollWaiters'],
++#if ASYNCIFY
++  _wasmfs_poll_wait__async: 'auto',
++  _wasmfs_poll_wait: (key, ms) => {
++    return new Promise((resolve) => {
++      var timer;
++      if (ms >= 0) {
++        timer = setTimeout(() => {
++          delete wasmFSPollWaiters[key];
++          resolve(0);
++        }, ms);
++      }
++      wasmFSPollWaiters[key] = {resolve, timer};
++    });
++  },
++#else
++  _wasmfs_poll_wait: (key, ms) => {
++#if ASSERTIONS
++    if (ms != 0) warnOnce('non-zero poll() timeout not supported without ASYNCIFY or JSPI: ' + ms);
++#endif
++    return 0;
++  },
++#endif
++
++  _wasmfs_poll_notify__deps: ['$wasmFSPollWaiters'],
++  _wasmfs_poll_notify: (key) => {
++    var entry = wasmFSPollWaiters[key];
++    if (!entry) {
++      return;
++    }
++    delete wasmFSPollWaiters[key];
++    clearTimeout(entry.timer);
++    entry.resolve(1);
+   }
+ });
+diff --git a/src/lib/libwasmfs_opfs.js b/src/lib/libwasmfs_opfs.js
+index b7e1d5d..f6d07fa 100644
+--- a/src/lib/libwasmfs_opfs.js
++++ b/src/lib/libwasmfs_opfs.js
+@@ -60,8 +60,123 @@ addToLibrary({
+     }
+   },
+ 
+-  $wasmfsOPFSCreateAsyncAccessHandle__deps: ['$FileSystemAsyncAccessHandle'],
+-  $wasmfsOPFSCreateAsyncAccessHandle: (fileHandle) => new FileSystemAsyncAccessHandle(fileHandle),
++  // Opens a handle for reading and writing `fileHandle`. In a dedicated worker
++  // this is a real FileSystemSyncAccessHandle: its reads and writes go
++  // straight to the file, while FileSystemAsyncAccessHandle rewrites the whole
++  // file through a writable stream on every write. Opening one is still
++  // asynchronous. A file can have only one sync access handle, so an open that
++  // races a worker that is shutting down (a page reload) is retried for a
++  // while before it fails with NoModificationAllowedError.
++  $wasmfsOPFSAcquireAccessHandle__deps: ['$FileSystemAsyncAccessHandle'],
++  $wasmfsOPFSAcquireAccessHandle: async (fileHandle) => {
++    if (!fileHandle.createSyncAccessHandle) {
++      return new FileSystemAsyncAccessHandle(fileHandle);
++    }
++    for (var delay = 10; ; delay *= 2) {
++      try {
++        return await fileHandle.createSyncAccessHandle();
++      } catch (e) {
++        if (e.name !== 'NoModificationAllowedError' || delay > 2560) throw e;
++      }
++      await new Promise((resolve) => setTimeout(resolve, delay));
++    }
++  },
++
++  // Every open access handle, as a WasmfsOPFSOpenFile.
++  $wasmfsOPFSOpenFiles: 'new Set()',
++
++  // Files unlinked while open are moved into this directory at the OPFS root
++  // and removed when closed. It is hidden from directory listings and emptied
++  // when the root is first opened.
++  $wasmfsOPFSUnlinkedDir: "'.wasmfs-unlinked'",
++
++  // An open access handle that knows its file, so that removing or moving the
++  // open file can release the handle (OPFS refuses both while a sync access
++  // handle is open) and acquire it again afterwards.
++  $WasmfsOPFSOpenFile__deps: ['$wasmfsOPFSAcquireAccessHandle', '$wasmfsOPFSOpenFiles',
++                              '$wasmfsOPFSOpenFilesOf'],
++  $WasmfsOPFSOpenFile: class {
++    constructor(fileHandle, handle) {
++      this.fileHandle = fileHandle;
++      this.handle = handle;
++      // {dir, name} in the unlinked directory once unlinked.
++      this.unlinked = null;
++    }
++    read(buffer, options) { return this.handle.read(buffer, options); }
++    write(buffer, options) { return this.handle.write(buffer, options); }
++    getSize() { return this.handle.getSize(); }
++    truncate(size) { return this.handle.truncate(size); }
++    flush() { return this.handle.flush(); }
++    async close() {
++      wasmfsOPFSOpenFiles.delete(this);
++      await this.handle.close();
++      if (this.unlinked && !(await wasmfsOPFSOpenFilesOf(this.fileHandle)).length) {
++        await this.unlinked.dir.removeEntry(this.unlinked.name).catch(() => {});
++      }
++    }
++    async release() {
++      await this.handle.close();
++    }
++    async reacquire() {
++      this.handle = await wasmfsOPFSAcquireAccessHandle(this.fileHandle);
++    }
++  },
++
++  $wasmfsOPFSOpenFilesOf__deps: ['$wasmfsOPFSOpenFiles'],
++  $wasmfsOPFSOpenFilesOf: async (fileHandle) => {
++    var open = [];
++    for (var file of wasmfsOPFSOpenFiles) {
++      if (await file.fileHandle.isSameEntry(fileHandle)) open.push(file);
++    }
++    return open;
++  },
++
++  // Moves the file `fileHandle` with its open access handles released, and
++  // acquires them again afterwards. Only the handle object move() is called on
++  // follows the file, so the open files take that one.
++  $wasmfsOPFSMoveReleased__deps: ['$wasmfsOPFSOpenFilesOf'],
++  $wasmfsOPFSMoveReleased: async (fileHandle, dirHandle, name) => {
++    var open = await wasmfsOPFSOpenFilesOf(fileHandle);
++    for (var file of open) await file.release();
++    try {
++      await fileHandle.move(dirHandle, name);
++      for (var file of open) file.fileHandle = fileHandle;
++    } finally {
++      for (var file of open) await file.reacquire();
++    }
++    return open;
++  },
++
++  // Removes `name` from `dirHandle`. An open file is moved into the unlinked
++  // directory instead, so it stays readable and writable until it is closed,
++  // as POSIX unlink() allows.
++  $wasmfsOPFSRemoveEntry__deps: ['$wasmfsOPFSOpenFilesOf', '$wasmfsOPFSMoveReleased',
++                                 '$wasmfsOPFSUnlinkedDir'],
++  $wasmfsOPFSRemoveEntry: async (dirHandle, name) => {
++    var fileHandle;
++    try {
++      fileHandle = await dirHandle.getFileHandle(name);
++    } catch (e) {
++      // A directory, or nothing: let removeEntry decide.
++      return dirHandle.removeEntry(name);
++    }
++    if (!(await wasmfsOPFSOpenFilesOf(fileHandle)).length) {
++      return dirHandle.removeEntry(name);
++    }
++    var root = await navigator.storage.getDirectory();
++    var dir = await root.getDirectoryHandle(wasmfsOPFSUnlinkedDir, {create: true});
++    var unlinkedName = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
++    var open = await wasmfsOPFSMoveReleased(fileHandle, dir, unlinkedName);
++    for (var file of open) file.unlinked = {dir, name: unlinkedName};
++  },
++
++  $wasmfsOPFSCreateAsyncAccessHandle__deps: ['$wasmfsOPFSAcquireAccessHandle',
++                                             '$WasmfsOPFSOpenFile', '$wasmfsOPFSOpenFiles'],
++  $wasmfsOPFSCreateAsyncAccessHandle: async (fileHandle) => {
++    var file = new WasmfsOPFSOpenFile(fileHandle, await wasmfsOPFSAcquireAccessHandle(fileHandle));
++    wasmfsOPFSOpenFiles.add(file);
++    return file;
++  },
+ #endif
+ 
+ #if PTHREADS
+@@ -76,7 +191,11 @@ addToLibrary({
+ #endif
+   },
+ 
+-  _wasmfs_opfs_init_root_directory__deps: ['$wasmfsOPFSDirectoryHandles', '$wasmfsOPFSProxyFinish'],
++  _wasmfs_opfs_init_root_directory__deps: ['$wasmfsOPFSDirectoryHandles', '$wasmfsOPFSProxyFinish',
++#if !PTHREADS
++                                            '$wasmfsOPFSUnlinkedDir',
++#endif
++                                           ],
+   _wasmfs_opfs_init_root_directory__async: {{{ ASYNCIFY_NEEDED }}},
+   _wasmfs_opfs_init_root_directory: async (ctx) => {
+     // allocated.length starts off as 1 since 0 is a reserved handle
+@@ -88,6 +207,10 @@ addToLibrary({
+       /** @suppress {checkTypes} */
+       let root = await navigator.storage.getDirectory();
+       wasmfsOPFSDirectoryHandles.allocated.push(root);
++#if !PTHREADS
++      // Files unlinked while open by an earlier run.
++      await root.removeEntry(wasmfsOPFSUnlinkedDir, {recursive: true}).catch(() => {});
++#endif
+     }
+     wasmfsOPFSProxyFinish(ctx);
+   },
+@@ -160,6 +283,9 @@ addToLibrary({
+ 
+   _wasmfs_opfs_get_entries__deps: [
+     '$wasmfsOPFSProxyFinish',
++#if !PTHREADS
++    '$wasmfsOPFSUnlinkedDir',
++#endif
+     '$stackSave',
+     '$stackRestore',
+     '_wasmfs_opfs_record_entry',
+@@ -173,6 +299,9 @@ addToLibrary({
+       let iter = dirHandle.entries();
+       for (let entry; entry = await iter.next(), !entry.done;) {
+         let [name, child] = entry.value;
++#if !PTHREADS
++        if (name === wasmfsOPFSUnlinkedDir) continue;
++#endif
+         let sp = stackSave();
+         let namePtr = stringToUTF8OnStack(name);
+         let type = child.kind == 'file' ?
+@@ -208,14 +337,28 @@ addToLibrary({
+ 
+   _wasmfs_opfs_move_file__deps: ['$wasmfsOPFSFileHandles',
+                                  '$wasmfsOPFSDirectoryHandles',
+-                                 '$wasmfsOPFSProxyFinish'],
++                                 '$wasmfsOPFSProxyFinish',
++#if !PTHREADS
++                                 '$wasmfsOPFSRemoveEntry',
++                                 '$wasmfsOPFSMoveReleased',
++#endif
++                                ],
+   _wasmfs_opfs_move_file__async: {{{ ASYNCIFY_NEEDED }}},
+   _wasmfs_opfs_move_file: async (ctx, fileID, newParentID, namePtr, errPtr) => {
+     let name = UTF8ToString(namePtr);
+     let fileHandle = wasmfsOPFSFileHandles.get(fileID);
+     let newDirHandle = wasmfsOPFSDirectoryHandles.get(newParentID);
+     try {
++#if PTHREADS
+       await fileHandle.move(newDirHandle, name);
++#else
++      // An open file is moved with its access handles released. A file it
++      // replaces is unlinked first, in case it is open too.
++      await wasmfsOPFSRemoveEntry(newDirHandle, name).catch((e) => {
++        if (e.name !== 'NotFoundError') throw e;
++      });
++      await wasmfsOPFSMoveReleased(fileHandle, newDirHandle, name);
++#endif
+     } catch {
+       let err = -{{{ cDefs.EIO }}};
+       {{{ makeSetValue('errPtr', 0, 'err', 'i32') }}};
+@@ -223,13 +366,21 @@ addToLibrary({
+     wasmfsOPFSProxyFinish(ctx);
+   },
+ 
+-  _wasmfs_opfs_remove_child__deps: ['$wasmfsOPFSDirectoryHandles', '$wasmfsOPFSProxyFinish'],
++  _wasmfs_opfs_remove_child__deps: ['$wasmfsOPFSDirectoryHandles', '$wasmfsOPFSProxyFinish',
++#if !PTHREADS
++                                    '$wasmfsOPFSRemoveEntry',
++#endif
++                                   ],
+   _wasmfs_opfs_remove_child__async: {{{ ASYNCIFY_NEEDED }}},
+   _wasmfs_opfs_remove_child: async (ctx, dirID, namePtr, errPtr) => {
+     let name = UTF8ToString(namePtr);
+     let dirHandle = wasmfsOPFSDirectoryHandles.get(dirID);
+     try {
++#if PTHREADS
+       await dirHandle.removeEntry(name);
++#else
++      await wasmfsOPFSRemoveEntry(dirHandle, name);
++#endif
+     } catch {
+       let err = -{{{ cDefs.EIO }}};
+       {{{ makeSetValue('errPtr', 0, 'err', 'i32') }}};
+diff --git a/src/lib/libwasmfs_sockfs.js b/src/lib/libwasmfs_sockfs.js
+new file mode 100644
+index 0000000..abd1ecc
+--- /dev/null
++++ b/src/lib/libwasmfs_sockfs.js
+@@ -0,0 +1,435 @@
++/**
++ * @license
++ * Copyright 2026 The Emscripten Authors
++ * SPDX-License-Identifier: MIT
++ */
++
++// The JS half of WasmFS sockets (system/lib/wasmfs/sockets.cpp): each socket is
++// emulated over WebSockets exactly like the legacy filesystem's SOCKFS client
++// side (libsockfs.js), including the WEBSOCKET_URL / WEBSOCKET_SUBPROTOCOL
++// settings, Module['websocket'] and the fake DNS addresses of getaddrinfo().
++// Listening sockets are not supported.
++//
++// Every function returns a negative errno on failure. Readiness changes are
++// reported to C++ with _wasmfs_socket_notify(id), which wakes blocked poll()s.
++
++addToLibrary({
++  $WASMFS_SOCKFS__deps: ['_wasmfs_socket_notify', '$readSockaddr', '$DNS'],
++  $WASMFS_SOCKFS: {
++    sockets: {},
++    nextId: 1,
++
++    get(id) {
++      return WASMFS_SOCKFS.sockets[id];
++    },
++
++    notify(sock) {
++      if (WASMFS_SOCKFS.sockets[sock.id] === sock) {
++        __wasmfs_socket_notify(sock.id);
++      }
++    },
++
++    // Reads a sockaddr into {addr, port}, mapping fake getaddrinfo() addresses
++    // back to their host names, or returns a negative errno.
++    readAddress(addrp, addrlen) {
++      var info = readSockaddr(addrp, addrlen);
++      if (info.errno) return -info.errno;
++      info.addr = DNS.lookup_addr(info.addr) || info.addr;
++      return info;
++    },
++
++    getPeer(sock, addr, port) {
++      return sock.peers[addr + ':' + port];
++    },
++
++    addPeer(sock, peer) {
++      sock.peers[peer.addr + ':' + peer.port] = peer;
++    },
++
++    removePeer(sock, peer) {
++      delete sock.peers[peer.addr + ':' + peer.port];
++    },
++
++    isClosed(peer) {
++      var state = peer.socket.readyState;
++      return state === 2 /* CLOSING */ || state === 3 /* CLOSED */;
++    },
++
++    // Opens a WebSocket to addr:port. Returns the peer, or a negative errno.
++    createPeer(sock, addr, port) {
++      var ws;
++      try {
++        // The default value is 'ws://'; the replace is needed because the
++        // compiler replaces '//' comments with '#' comments without checking
++        // context, so we'd end up with ws:#.
++        var url = '{{{ WEBSOCKET_URL }}}'.replace('#', '//');
++        // Make the WebSocket subprotocol (Sec-WebSocket-Protocol) default to
++        // binary if no configuration is set.
++        var subProtocols = '{{{ WEBSOCKET_SUBPROTOCOL }}}';
++        var opts = undefined;
++
++#if expectToReceiveOnModule('websocket')
++        var websocketArgs = {{{ makeModuleReceiveExpr('websocket', '{}') }}};
++        if (websocketArgs['url']) {
++          url = websocketArgs['url'];
++        }
++        if (websocketArgs['subprotocol']) {
++          subProtocols = websocketArgs['subprotocol'];
++        } else if (websocketArgs['subprotocol'] === null) {
++          subProtocols = 'null';
++        }
++#endif
++
++        // A bare scheme is completed with the address. Like SOCKFS, a host name
++        // may carry a path ("host/path"), which goes after the port.
++        if (url === 'ws://' || url === 'wss://') {
++          var parts = addr.split('/');
++          url = url + parts[0] + ':' + port + '/' + parts.slice(1).join('/');
++        }
++
++        if (subProtocols !== 'null') {
++          opts = subProtocols.replace(/^ +| +$/g, '').split(/ *, */);
++        }
++
++#if SOCKET_DEBUG
++        dbg(`wasmfs socket ${sock.id}: connect: ${url}, ${opts}`);
++#endif
++        var WebSocketConstructor = globalThis.WebSocket;
++#if ENVIRONMENT_MAY_BE_NODE
++        if (!WebSocketConstructor && ENVIRONMENT_IS_NODE) {
++          WebSocketConstructor = /** @type{(typeof WebSocket)} */(require('ws'));
++        }
++#endif
++        ws = new WebSocketConstructor(url, opts);
++        ws.binaryType = 'arraybuffer';
++      } catch (e) {
++#if SOCKET_DEBUG
++        dbg(`wasmfs socket ${sock.id}: error connecting: ${e}`);
++#endif
++        return -{{{ cDefs.EHOSTUNREACH }}};
++      }
++
++      var peer = {
++        addr,
++        port,
++        socket: ws,
++        msg_send_queue: [],
++      };
++      WASMFS_SOCKFS.addPeer(sock, peer);
++      WASMFS_SOCKFS.handlePeerEvents(sock, peer);
++      return peer;
++    },
++
++    handlePeerEvents(sock, peer) {
++      var ws = peer.socket;
++
++      ws.onopen = () => {
++#if SOCKET_DEBUG
++        dbg(`wasmfs socket ${sock.id}: open`);
++#endif
++        sock.connecting = false;
++        try {
++          var queued;
++          while ((queued = peer.msg_send_queue.shift())) {
++            ws.send(queued);
++          }
++        } catch (e) {
++          // The queued data was already reported as sent; all we can do is
++          // close the connection.
++          ws.close();
++        }
++        WASMFS_SOCKFS.notify(sock);
++      };
++
++      ws.onmessage = (event) => {
++        var data = event.data;
++        if (typeof data === 'string') {
++          data = new TextEncoder().encode(data);
++        } else {
++          if (data.byteLength == 0) {
++            // An empty message would read as end of stream; ignore it.
++            return;
++          }
++          data = new Uint8Array(data);
++        }
++#if SOCKET_DEBUG
++        dbg(`wasmfs socket ${sock.id}: message (${data.byteLength} bytes)`);
++#endif
++        sock.recv_queue.push({addr: peer.addr, port: peer.port, data});
++        WASMFS_SOCKFS.notify(sock);
++      };
++
++      ws.onclose = () => {
++#if SOCKET_DEBUG
++        dbg(`wasmfs socket ${sock.id}: close`);
++#endif
++        WASMFS_SOCKFS.notify(sock);
++      };
++
++      ws.onerror = () => {
++        // A WebSocket error carries no detail, so like SOCKFS report
++        // ECONNREFUSED through SO_ERROR.
++#if SOCKET_DEBUG
++        dbg(`wasmfs socket ${sock.id}: error`);
++#endif
++        sock.error = {{{ cDefs.ECONNREFUSED }}};
++        WASMFS_SOCKFS.notify(sock);
++      };
++    },
++  },
++
++  _wasmfs_socket_create__proxy: 'sync',
++  _wasmfs_socket_create__deps: ['$WASMFS_SOCKFS'],
++  _wasmfs_socket_create: (family, type, protocol) => {
++    if (family != {{{ cDefs.AF_INET }}}) {
++      return -{{{ cDefs.EAFNOSUPPORT }}};
++    }
++    // SOCK_CLOEXEC makes no sense for a single process; SOCK_NONBLOCK is a
++    // file flag, handled in C++.
++    type &= ~{{{ cDefs.SOCK_CLOEXEC | cDefs.SOCK_NONBLOCK }}};
++    if (type != {{{ cDefs.SOCK_STREAM }}} && type != {{{ cDefs.SOCK_DGRAM }}}) {
++      return -{{{ cDefs.EINVAL }}};
++    }
++    if (type == {{{ cDefs.SOCK_STREAM }}} && protocol && protocol != {{{ cDefs.IPPROTO_TCP }}}) {
++      return -{{{ cDefs.EPROTONOSUPPORT }}};
++    }
++    var id = WASMFS_SOCKFS.nextId++;
++    WASMFS_SOCKFS.sockets[id] = {
++      id,
++      family,
++      type,
++      protocol,
++      error: null,
++      peers: {},
++      recv_queue: [],
++      connecting: false,
++    };
++    return id;
++  },
++
++  _wasmfs_socket_close__proxy: 'sync',
++  _wasmfs_socket_close__deps: ['$WASMFS_SOCKFS'],
++  _wasmfs_socket_close: (id) => {
++    var sock = WASMFS_SOCKFS.get(id);
++    if (!sock) return 0;
++    // Forget the socket first so its WebSocket events no longer notify.
++    delete WASMFS_SOCKFS.sockets[id];
++    for (var peer of Object.values(sock.peers)) {
++      try {
++        peer.socket.close();
++      } catch (e) {
++      }
++    }
++    sock.peers = {};
++    return 0;
++  },
++
++  // The poll() mask of a socket; the same rules as SOCKFS.
++  _wasmfs_socket_poll__proxy: 'sync',
++  _wasmfs_socket_poll__deps: ['$WASMFS_SOCKFS'],
++  _wasmfs_socket_poll: (id) => {
++    var sock = WASMFS_SOCKFS.get(id);
++    if (!sock) return {{{ cDefs.POLLNVAL }}};
++    var mask = 0;
++    if (sock.error) {
++      mask |= {{{ cDefs.POLLERR }}};
++    }
++    // Only connection-based sockets have a connection state.
++    var dest = sock.type === {{{ cDefs.SOCK_STREAM }}} ?
++      WASMFS_SOCKFS.getPeer(sock, sock.daddr, sock.dport) : null;
++    var closed = dest && WASMFS_SOCKFS.isClosed(dest);
++
++    // Connection-less sockets are always ready to read, and a closed peer is
++    // readable so that recv() returns 0.
++    if (sock.recv_queue.length || !dest || closed) {
++      mask |= {{{ cDefs.POLLRDNORM }}} | {{{ cDefs.POLLIN }}};
++    }
++    if (!dest || dest.socket.readyState === 1 /* OPEN */) {
++      mask |= {{{ cDefs.POLLOUT }}};
++    }
++    if (closed) {
++      if (sock.connecting) {
++        // A failed non-blocking connect is reported as writable; SO_ERROR
++        // holds the error. See connect(2).
++        mask |= {{{ cDefs.POLLOUT }}};
++      } else {
++        mask |= {{{ cDefs.POLLHUP }}} | {{{ cDefs.POLLRDHUP }}};
++      }
++    }
++    return mask;
++  },
++
++  _wasmfs_socket_fionread__proxy: 'sync',
++  _wasmfs_socket_fionread__deps: ['$WASMFS_SOCKFS'],
++  _wasmfs_socket_fionread: (id) => {
++    var sock = WASMFS_SOCKFS.get(id);
++    if (!sock) return -{{{ cDefs.EBADF }}};
++    return sock.recv_queue.length ? sock.recv_queue[0].data.length : 0;
++  },
++
++  _wasmfs_socket_connect__proxy: 'sync',
++  _wasmfs_socket_connect__deps: ['$WASMFS_SOCKFS'],
++  _wasmfs_socket_connect: (id, addrp, addrlen) => {
++    var sock = WASMFS_SOCKFS.get(id);
++    if (!sock) return -{{{ cDefs.EBADF }}};
++    var info = WASMFS_SOCKFS.readAddress(addrp, addrlen);
++    if (typeof info === 'number') return info;
++
++    // Early out if we're already connected or in the middle of connecting.
++    if (sock.daddr !== undefined && sock.dport !== undefined) {
++      var dest = WASMFS_SOCKFS.getPeer(sock, sock.daddr, sock.dport);
++      if (dest) {
++        return dest.socket.readyState === 0 /* CONNECTING */ ?
++          -{{{ cDefs.EALREADY }}} : -{{{ cDefs.EISCONN }}};
++      }
++    }
++
++    var peer = WASMFS_SOCKFS.createPeer(sock, info.addr, info.port);
++    if (typeof peer === 'number') return peer;
++    sock.daddr = peer.addr;
++    sock.dport = peer.port;
++    // We cannot block until the WebSocket opens, so like SOCKFS report success
++    // now. Data sent before then is queued.
++    sock.connecting = true;
++    return 0;
++  },
++
++  _wasmfs_socket_bind__proxy: 'sync',
++  _wasmfs_socket_bind__deps: ['$WASMFS_SOCKFS'],
++  _wasmfs_socket_bind: (id, addrp, addrlen) => {
++    var sock = WASMFS_SOCKFS.get(id);
++    if (!sock) return -{{{ cDefs.EBADF }}};
++    if (sock.saddr !== undefined || sock.sport !== undefined) {
++      return -{{{ cDefs.EINVAL }}}; // already bound
++    }
++    var info = WASMFS_SOCKFS.readAddress(addrp, addrlen);
++    if (typeof info === 'number') return info;
++    sock.saddr = info.addr;
++    sock.sport = info.port;
++    return 0;
++  },
++
++  _wasmfs_socket_listen: (id, backlog) => -{{{ cDefs.EOPNOTSUPP }}},
++
++  _wasmfs_socket_getname__proxy: 'sync',
++  _wasmfs_socket_getname__deps: ['$WASMFS_SOCKFS', '$writeSockaddr'],
++  _wasmfs_socket_getname: (id, peer, addrp, addrlenp) => {
++    var sock = WASMFS_SOCKFS.get(id);
++    if (!sock) return -{{{ cDefs.EBADF }}};
++    var addr, port;
++    if (peer) {
++      if (!sock.daddr) return -{{{ cDefs.ENOTCONN }}};
++      addr = sock.daddr;
++      port = sock.dport;
++    } else {
++      addr = sock.saddr || '0.0.0.0';
++      port = sock.sport || 0;
++    }
++    return -writeSockaddr(addrp, sock.family, addr, port, addrlenp);
++  },
++
++  // SO_ERROR: returns the pending error and clears it.
++  _wasmfs_socket_take_error__proxy: 'sync',
++  _wasmfs_socket_take_error__deps: ['$WASMFS_SOCKFS'],
++  _wasmfs_socket_take_error: (id) => {
++    var sock = WASMFS_SOCKFS.get(id);
++    if (!sock) return 0;
++    var error = sock.error || 0;
++    sock.error = null;
++    return error;
++  },
++
++  _wasmfs_socket_type__proxy: 'sync',
++  _wasmfs_socket_type__deps: ['$WASMFS_SOCKFS'],
++  _wasmfs_socket_type: (id) => WASMFS_SOCKFS.get(id)?.type ?? 0,
++
++  _wasmfs_socket_send__proxy: 'sync',
++  _wasmfs_socket_send__deps: ['$WASMFS_SOCKFS'],
++  _wasmfs_socket_send: (id, buf, length, addrp, addrlen) => {
++    var sock = WASMFS_SOCKFS.get(id);
++    if (!sock) return -{{{ cDefs.EBADF }}};
++    var addr, port;
++    if (sock.type === {{{ cDefs.SOCK_DGRAM }}}) {
++      // Connection-less sockets honor the message address and otherwise fall
++      // back to the connected address.
++      if (addrp) {
++        var info = WASMFS_SOCKFS.readAddress(addrp, addrlen);
++        if (typeof info === 'number') return info;
++        addr = info.addr;
++        port = info.port;
++      } else {
++        addr = sock.daddr;
++        port = sock.dport;
++      }
++      if (addr === undefined || port === undefined) {
++        return -{{{ cDefs.EDESTADDRREQ }}};
++      }
++    } else {
++      // Connection-based sockets only use the connected address.
++      addr = sock.daddr;
++      port = sock.dport;
++    }
++
++    var dest = WASMFS_SOCKFS.getPeer(sock, addr, port);
++    if (sock.type === {{{ cDefs.SOCK_STREAM }}} && (!dest || WASMFS_SOCKFS.isClosed(dest))) {
++      return -{{{ cDefs.ENOTCONN }}};
++    }
++
++    // Copy the data: WebSocket.send() sends a whole ArrayBuffer, and it cannot
++    // send a SharedArrayBuffer.
++    var data = HEAPU8.slice(buf, buf + length).buffer;
++
++    // Until the WebSocket opens, queue the data and report it as sent.
++    if (!dest || dest.socket.readyState !== 1 /* OPEN */) {
++      if (sock.type === {{{ cDefs.SOCK_DGRAM }}} && (!dest || WASMFS_SOCKFS.isClosed(dest))) {
++        dest = WASMFS_SOCKFS.createPeer(sock, addr, port);
++        if (typeof dest === 'number') return dest;
++      }
++      dest.msg_send_queue.push(data);
++      return length;
++    }
++
++    try {
++      dest.socket.send(data);
++      return length;
++    } catch (e) {
++      return -{{{ cDefs.EINVAL }}};
++    }
++  },
++
++  // Returns the bytes read, 0 once the connection has closed, or a negative
++  // errno (EAGAIN when nothing has arrived yet).
++  _wasmfs_socket_recv__proxy: 'sync',
++  _wasmfs_socket_recv__deps: ['$WASMFS_SOCKFS', '$writeSockaddr'],
++  _wasmfs_socket_recv: (id, buf, length, flags, addrp, addrlenp) => {
++    var sock = WASMFS_SOCKFS.get(id);
++    if (!sock) return -{{{ cDefs.EBADF }}};
++    var queued = sock.recv_queue[0];
++    if (!queued) {
++      if (sock.type === {{{ cDefs.SOCK_STREAM }}}) {
++        var dest = WASMFS_SOCKFS.getPeer(sock, sock.daddr, sock.dport);
++        if (!dest) return -{{{ cDefs.ENOTCONN }}};
++        if (WASMFS_SOCKFS.isClosed(dest)) return 0;
++      }
++      return -{{{ cDefs.EAGAIN }}};
++    }
++
++    var data = queued.data;
++    var bytesRead = Math.min(length, data.length);
++    HEAPU8.set(data.subarray(0, bytesRead), buf);
++    if (addrp) {
++      writeSockaddr(addrp, sock.family, queued.addr, queued.port, addrlenp);
++    }
++
++    // MSG_PEEK leaves the data queued, so a later recv sees the same bytes.
++    if (!(flags & {{{ cDefs.MSG_PEEK }}})) {
++      if (sock.type === {{{ cDefs.SOCK_STREAM }}} && bytesRead < data.length) {
++        // Stream sockets keep the unread rest of the message.
++        queued.data = data.subarray(bytesRead);
++      } else {
++        sock.recv_queue.shift();
++      }
++    }
++    return bytesRead;
++  },
++});
+diff --git a/src/modules.mjs b/src/modules.mjs
+index 2b6d26a..0f3acf2 100644
+--- a/src/modules.mjs
++++ b/src/modules.mjs
+@@ -111,6 +111,7 @@ function calculateLibraries() {
+         'libwasmfs_fetch.js',
+         'libwasmfs_node.js',
+         'libwasmfs_opfs.js',
++        'libwasmfs_sockfs.js',
+       );
+     } else {
+       // Core filesystem libraries (always linked against, unless -sFILESYSTEM=0 is specified)
+diff --git a/system/lib/standalone/standalone.c b/system/lib/standalone/standalone.c
+index 0aab88e..ff6537b 100644
+--- a/system/lib/standalone/standalone.c
++++ b/system/lib/standalone/standalone.c
+@@ -185,6 +185,8 @@ weak double emscripten_date_now(void) {
+   return clock_gettime_ms(CLOCK_REALTIME);
+ }
+ 
++weak bool emscripten_is_main_browser_thread(void) { return true; }
++
+ // C++ ABI
+ 
+ #if EMSCRIPTEN_NOCATCH
+@@ -279,6 +281,17 @@ int _wasmfs_stdin_get_char(void) {
+   return c;
+ }
+ 
++// Standalone mode has no JS that could suspend the program, so this behaves
++// like a build without ASYNCIFY or JSPI, where poll() on the main thread times
++// out immediately instead of waiting.
++int _wasmfs_poll_wait(void* key, int ms) {
++  (void)key;
++  (void)ms;
++  return 0;
++}
++
++void _wasmfs_poll_notify(void* key) { (void)key; }
++
+ // In the non-standalone build we define this helper function in JS to avoid
+ // signature mismatch issues.
+ // See: https://github.com/emscripten-core/posixtestsuite/issues/6
+diff --git a/system/lib/wasmfs/file.h b/system/lib/wasmfs/file.h
+index 7e299cd..2c14984 100644
+--- a/system/lib/wasmfs/file.h
++++ b/system/lib/wasmfs/file.h
+@@ -21,6 +21,7 @@
+ #include <wasi/api.h>
+ 
+ namespace wasmfs {
++class WaitQueue;
+ 
+ // Note: The general locking strategy for all Files is to only hold 1 lock at a
+ // time to prevent deadlock. This methodology can be seen in getDirs().
+@@ -53,6 +54,16 @@ public:
+     SymlinkKind = 3
+   };
+ 
++  // The queue is notified whenever this file's poll() result may change, or
++  // null if it never changes (so poll() does not need to wait on it). This is
++  // called without the file lock
++  virtual WaitQueue* getWaitQueue() { return nullptr; }
++
++  // The poll() readiness of this file: a mask of POLLIN, POLLOUT, POLLERR,
++  // POLLHUP and related bits, or -1 to derive readiness from the access mode
++  // and size as for regular files. Called without the file lock.
++  virtual int getPollMask() { return -1; }
++
+   const FileKind kind;
+ 
+   template<class T> bool is() const {
+diff --git a/system/lib/wasmfs/pipe_backend.h b/system/lib/wasmfs/pipe_backend.h
+index 1d28248..42aa778 100644
+--- a/system/lib/wasmfs/pipe_backend.h
++++ b/system/lib/wasmfs/pipe_backend.h
+@@ -9,44 +9,64 @@
+ 
+ #include "file.h"
+ #include "support.h"
++#include "wait_queue.h"
+ 
+ namespace wasmfs {
+ 
+ // The data shared between the two sides of a pipe.
+ // TODO: Consider switching to a ring buffer for performance and code size if we
+ //       don't need unbounded pipes.
+-using PipeData = std::queue<uint8_t>;
++struct PipeData {
++  std::queue<uint8_t> bytes;
++  // Notified when the read end may have become readable, and when the write
++  // end may have become writable.
++  WaitQueue readerQueue;
++  WaitQueue writerQueue;
++};
+ 
+ // A PipeFile is a simple file that has a reference to a PipeData that it
+ // either reads from or writes to. A pair of PipeFiles comprise the two ends of
+ // a pipe.
+ class PipeFile : public DataFile {
+   std::shared_ptr<PipeData> data;
++  bool writeEnd;
++
++  WaitQueue* getWaitQueue() override {
++    return writeEnd ? &data->writerQueue : &data->readerQueue;
++  }
+ 
+   int open(oflags_t) override { return 0; }
+-  int close() override { return 0; }
++  int close() override {
++    (writeEnd ? data->readerQueue : data->writerQueue).notifyAll();
++    return 0;
++  }
+ 
+   ssize_t write(const uint8_t* buf, size_t len, off_t offset) override {
+     for (size_t i = 0; i < len; i++) {
+-      data->push(buf[i]);
++      data->bytes.push(buf[i]);
+     }
++    data->readerQueue.notifyAll();
+     return len;
+   }
+ 
+   ssize_t read(uint8_t* buf, size_t len, off_t offset) override {
+     for (size_t i = 0; i < len; i++) {
+-      if (data->empty()) {
++      if (data->bytes.empty()) {
++        if (i) {
++          data->writerQueue.notifyAll();
++        }
+         return i;
+       }
+-      buf[i] = data->front();
+-      data->pop();
++      buf[i] = data->bytes.front();
++      data->bytes.pop();
+     }
++    data->writerQueue.notifyAll();
+     return len;
+   }
+ 
+   int flush() override { return 0; }
+ 
+-  off_t getSize() override { return data->size(); }
++  off_t getSize() override { return data->bytes.size(); }
+ 
+   // TODO: Should this return an error?
+   int setSize(off_t size) override { return 0; }
+@@ -54,8 +74,8 @@ class PipeFile : public DataFile {
+ public:
+   // PipeFiles do not have or need a backend. Pass NullBackend to the parent for
+   // that.
+-  PipeFile(mode_t mode, std::shared_ptr<PipeData> data)
+-    : DataFile(mode, NullBackend, S_IFIFO), data(data) {
++  PipeFile(mode_t mode, std::shared_ptr<PipeData> data, bool writeEnd)
++    : DataFile(mode, NullBackend, S_IFIFO), data(data), writeEnd(writeEnd) {
+     // Reads are always from the front; writes always to the end.
+     seekable = false;
+   }
+diff --git a/system/lib/wasmfs/socket_backend.h b/system/lib/wasmfs/socket_backend.h
+new file mode 100644
+index 0000000..c596e14
+--- /dev/null
++++ b/system/lib/wasmfs/socket_backend.h
+@@ -0,0 +1,87 @@
++// Copyright 2026 The Emscripten Authors.  All rights reserved.
++// Emscripten is available under two separate licenses, the MIT license and the
++// University of Illinois/NCSA Open Source License.  Both these licenses can be
++// found in the LICENSE file.
++
++// Sockets for WasmFS. A SocketFile is a file of type S_IFSOCK whose data lives
++// in JS (libwasmfs_sockfs.js): a socket emulated over WebSockets, as the legacy
++// filesystem's SOCKFS does. The file table, read(), write(), close(), fcntl()
++// and poll() treat it like any other file; the socket syscalls in sockets.cpp
++// forward the rest to JS.
++
++#pragma once
++
++#include <sys/socket.h>
++
++#include "file.h"
++#include "wait_queue.h"
++
++extern "C" {
++// Implemented in libwasmfs_sockfs.js. They return a negative errno on failure.
++int _wasmfs_socket_create(int family, int type, int protocol);
++int _wasmfs_socket_close(int id);
++int _wasmfs_socket_poll(int id);
++int _wasmfs_socket_fionread(int id);
++int _wasmfs_socket_connect(int id, const struct sockaddr* addr, socklen_t len);
++int _wasmfs_socket_bind(int id, const struct sockaddr* addr, socklen_t len);
++int _wasmfs_socket_listen(int id, int backlog);
++int _wasmfs_socket_getname(int id,
++                           int peer,
++                           struct sockaddr* addr,
++                           socklen_t* len);
++int _wasmfs_socket_take_error(int id);
++int _wasmfs_socket_type(int id);
++// `addr` is null for a connection-based send.
++ssize_t _wasmfs_socket_send(int id,
++                            const uint8_t* buf,
++                            size_t len,
++                            const struct sockaddr* addr,
++                            socklen_t alen);
++// Returns 0 once the peer has closed the connection. `addr` may be null.
++ssize_t _wasmfs_socket_recv(
++  int id, uint8_t* buf, size_t len, int flags, struct sockaddr* addr, socklen_t* alen);
++
++// Called from JS when the readiness of socket `id` may have changed.
++void _wasmfs_socket_notify(int id);
++}
++
++namespace wasmfs {
++
++class SocketFile : public DataFile {
++  // The JS socket this file wraps.
++  const int id;
++  WaitQueue queue;
++
++  WaitQueue* getWaitQueue() override { return &queue; }
++
++  int getPollMask() override { return _wasmfs_socket_poll(id); }
++
++  int open(oflags_t) override { return 0; }
++
++  int close() override { return _wasmfs_socket_close(id); }
++
++  ssize_t read(uint8_t* buf, size_t len, off_t offset) override {
++    return _wasmfs_socket_recv(id, buf, len, 0, nullptr, nullptr);
++  }
++
++  ssize_t write(const uint8_t* buf, size_t len, off_t offset) override {
++    return _wasmfs_socket_send(id, buf, len, nullptr, 0);
++  }
++
++  int flush() override { return 0; }
++
++  // The bytes a read() would return now, which is what FIONREAD reports.
++  off_t getSize() override { return _wasmfs_socket_fionread(id); }
++
++  int setSize(off_t size) override { return -EINVAL; }
++
++public:
++  SocketFile(int id);
++  ~SocketFile() override;
++
++  int getId() const { return id; }
++
++  void notify() { queue.notifyAll(); }
++};
++
++} // namespace wasmfs
+diff --git a/system/lib/wasmfs/sockets.cpp b/system/lib/wasmfs/sockets.cpp
+new file mode 100644
+index 0000000..8824972
+--- /dev/null
++++ b/system/lib/wasmfs/sockets.cpp
+@@ -0,0 +1,354 @@
++// Copyright 2026 The Emscripten Authors.  All rights reserved.
++// Emscripten is available under two separate licenses, the MIT license and the
++// University of Illinois/NCSA Open Source License.  Both these licenses can be
++// found in the LICENSE file.
++
++// Socket syscalls for WasmFS. See socket_backend.h.
++
++#include <algorithm>
++#include <emscripten/syscalls.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <limits.h>
++#include <mutex>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <unordered_map>
++#include <vector>
++
++#include "file_table.h"
++#include "socket_backend.h"
++#include "wasmfs.h"
++
++namespace wasmfs {
++
++namespace {
++
++// Live SocketFiles by JS id, so a JS readiness event can find its file. A file
++// unregisters itself when it is destroyed.
++std::mutex registryMutex;
++std::unordered_map<int, SocketFile*>& registry() {
++  static auto* sockets = new std::unordered_map<int, SocketFile*>();
++  return *sockets;
++}
++
++// The socket open at `fd`, or null with `err` set to -EBADF or -ENOTSOCK.
++std::shared_ptr<SocketFile> getSocket(int fd, int& err) {
++  auto openFile = wasmFS.getFileTable().locked().getEntry(fd);
++  if (!openFile) {
++    err = -EBADF;
++    return nullptr;
++  }
++  auto file = openFile->locked().getFile();
++  if (!S_ISSOCK(file->locked().getMode())) {
++    err = -ENOTSOCK;
++    return nullptr;
++  }
++  return std::static_pointer_cast<SocketFile>(file);
++}
++
++int addSocket(int id, oflags_t flags) {
++  auto file = std::make_shared<SocketFile>(id);
++  std::shared_ptr<OpenFileState> openFile;
++  if (int err = OpenFileState::create(file, flags, openFile)) {
++    return err;
++  }
++  return wasmFS.getFileTable().locked().addEntry(openFile);
++}
++
++// The total length of an iovec array, or -EINVAL if it overflows.
++ssize_t iovLength(const struct iovec* iov, size_t iovlen) {
++  size_t total = 0;
++  for (size_t i = 0; i < iovlen; i++) {
++    if (iov[i].iov_len > SSIZE_MAX - total) {
++      return -EINVAL;
++    }
++    total += iov[i].iov_len;
++  }
++  return total;
++}
++
++} // anonymous namespace
++
++SocketFile::SocketFile(int id)
++  : DataFile(S_IRWXUGO, NullBackend, S_IFSOCK), id(id) {
++  // Sockets are streams: reads take from the front and writes go to the end.
++  seekable = false;
++  std::lock_guard<std::mutex> lock(registryMutex);
++  registry()[id] = this;
++}
++
++SocketFile::~SocketFile() {
++  std::lock_guard<std::mutex> lock(registryMutex);
++  registry().erase(id);
++}
++
++} // namespace wasmfs
++
++using namespace wasmfs;
++
++extern "C" {
++
++void _wasmfs_socket_notify(int id) {
++  // Hold the registry lock while notifying so the file cannot be destroyed
++  // under us. notifyAll() takes only the queue and waiter locks.
++  std::lock_guard<std::mutex> lock(registryMutex);
++  auto it = registry().find(id);
++  if (it != registry().end()) {
++    it->second->notify();
++  }
++}
++
++int __syscall_socket(
++  int domain, int type, int protocol, int unused1, int unused2, int unused3) {
++  oflags_t flags = O_RDWR;
++  if (type & SOCK_NONBLOCK) {
++    flags |= O_NONBLOCK;
++  }
++  int id = _wasmfs_socket_create(domain, type, protocol);
++  if (id < 0) {
++    return id;
++  }
++  int fd = addSocket(id, flags);
++  if (fd < 0) {
++    _wasmfs_socket_close(id);
++  }
++  return fd;
++}
++
++int __syscall_connect(int sockfd,
++                      const struct sockaddr* addr,
++                      socklen_t len,
++                      int unused1,
++                      int unused2,
++                      int unused3) {
++  int err;
++  auto socket = getSocket(sockfd, err);
++  if (!socket) {
++    return err;
++  }
++  // Like SOCKFS, connect() starts the WebSocket and returns 0 at once. poll()
++  // reports the socket writable once it opens or fails; SO_ERROR says which.
++  return _wasmfs_socket_connect(socket->getId(), addr, len);
++}
++
++int __syscall_bind(int sockfd,
++                   const struct sockaddr* addr,
++                   socklen_t len,
++                   int unused1,
++                   int unused2,
++                   int unused3) {
++  int err;
++  auto socket = getSocket(sockfd, err);
++  if (!socket) {
++    return err;
++  }
++  return _wasmfs_socket_bind(socket->getId(), addr, len);
++}
++
++int __syscall_listen(
++  int sockfd, int backlog, int unused1, int unused2, int unused3, int unused4) {
++  int err;
++  auto socket = getSocket(sockfd, err);
++  if (!socket) {
++    return err;
++  }
++  return _wasmfs_socket_listen(socket->getId(), backlog);
++}
++
++int __syscall_accept4(int sockfd,
++                      struct sockaddr* addr,
++                      socklen_t* len,
++                      int flags,
++                      int unused1,
++                      int unused2) {
++  int err;
++  auto socket = getSocket(sockfd, err);
++  if (!socket) {
++    return err;
++  }
++  // Listening is not supported, so there is never a connection to accept.
++  return -EINVAL;
++}
++
++int __syscall_getsockopt(int sockfd,
++                         int level,
++                         int optname,
++                         void* optval,
++                         socklen_t* optlen,
++                         int unused) {
++  int err;
++  auto socket = getSocket(sockfd, err);
++  if (!socket) {
++    return err;
++  }
++  if (level == SOL_SOCKET && (optname == SO_ERROR || optname == SO_TYPE)) {
++    if (!optval || !optlen || *optlen < (socklen_t)sizeof(int)) {
++      return -EINVAL;
++    }
++    int value = optname == SO_ERROR ? _wasmfs_socket_take_error(socket->getId())
++                                    : _wasmfs_socket_type(socket->getId());
++    *static_cast<int*>(optval) = value;
++    *optlen = sizeof(int);
++    return 0;
++  }
++  return -ENOPROTOOPT;
++}
++
++int __syscall_setsockopt(int sockfd,
++                         int level,
++                         int optname,
++                         const void* optval,
++                         socklen_t optlen,
++                         int unused) {
++  int err;
++  auto socket = getSocket(sockfd, err);
++  if (!socket) {
++    return err;
++  }
++  // As in SOCKFS: no option has an effect on a WebSocket.
++  return -ENOPROTOOPT;
++}
++
++int __syscall_shutdown(int sockfd,
++                       int how,
++                       int unused1,
++                       int unused2,
++                       int unused3,
++                       int unused4) {
++  int err;
++  auto socket = getSocket(sockfd, err);
++  if (!socket) {
++    return err;
++  }
++  return -ENOSYS;
++}
++
++int __syscall_getsockname(int sockfd,
++                          struct sockaddr* addr,
++                          socklen_t* len,
++                          int unused1,
++                          int unused2,
++                          int unused3) {
++  int err;
++  auto socket = getSocket(sockfd, err);
++  if (!socket) {
++    return err;
++  }
++  return _wasmfs_socket_getname(socket->getId(), 0, addr, len);
++}
++
++int __syscall_getpeername(int sockfd,
++                          struct sockaddr* addr,
++                          socklen_t* len,
++                          int unused1,
++                          int unused2,
++                          int unused3) {
++  int err;
++  auto socket = getSocket(sockfd, err);
++  if (!socket) {
++    return err;
++  }
++  return _wasmfs_socket_getname(socket->getId(), 1, addr, len);
++}
++
++int __syscall_sendto(int sockfd,
++                     const void* buf,
++                     size_t len,
++                     int flags,
++                     const struct sockaddr* addr,
++                     socklen_t alen) {
++  int err;
++  auto socket = getSocket(sockfd, err);
++  if (!socket) {
++    return err;
++  }
++  return _wasmfs_socket_send(
++    socket->getId(), static_cast<const uint8_t*>(buf), len, addr, alen);
++}
++
++int __syscall_recvfrom(int sockfd,
++                       void* buf,
++                       size_t len,
++                       int flags,
++                       struct sockaddr* addr,
++                       socklen_t* alen) {
++  int err;
++  auto socket = getSocket(sockfd, err);
++  if (!socket) {
++    return err;
++  }
++  return _wasmfs_socket_recv(
++    socket->getId(), static_cast<uint8_t*>(buf), len, flags, addr, alen);
++}
++
++int __syscall_sendmsg(int sockfd,
++                      const struct msghdr* msg,
++                      int flags,
++                      int unused1,
++                      int unused2,
++                      int unused3) {
++  int err;
++  auto socket = getSocket(sockfd, err);
++  if (!socket) {
++    return err;
++  }
++  ssize_t total = iovLength(msg->msg_iov, msg->msg_iovlen);
++  if (total < 0) {
++    return total;
++  }
++  // A WebSocket message is one buffer, so gather the iovecs first.
++  std::vector<uint8_t> data;
++  data.reserve(total);
++  for (size_t i = 0; i < (size_t)msg->msg_iovlen; i++) {
++    auto* base = static_cast<const uint8_t*>(msg->msg_iov[i].iov_base);
++    data.insert(data.end(), base, base + msg->msg_iov[i].iov_len);
++  }
++  return _wasmfs_socket_send(socket->getId(),
++                             data.data(),
++                             data.size(),
++                             static_cast<const struct sockaddr*>(msg->msg_name),
++                             msg->msg_namelen);
++}
++
++int __syscall_recvmsg(int sockfd,
++                      struct msghdr* msg,
++                      int flags,
++                      int unused1,
++                      int unused2,
++                      int unused3) {
++  int err;
++  auto socket = getSocket(sockfd, err);
++  if (!socket) {
++    return err;
++  }
++  ssize_t total = iovLength(msg->msg_iov, msg->msg_iovlen);
++  if (total < 0) {
++    return total;
++  }
++  std::vector<uint8_t> data(total);
++  ssize_t received = _wasmfs_socket_recv(socket->getId(),
++                                         data.data(),
++                                         data.size(),
++                                         flags,
++                                         static_cast<struct sockaddr*>(msg->msg_name),
++                                         msg->msg_name ? &msg->msg_namelen : nullptr);
++  if (received < 0) {
++    return received;
++  }
++  // Scatter into the iovecs.
++  size_t offset = 0;
++  for (size_t i = 0; i < (size_t)msg->msg_iovlen && offset < (size_t)received;
++       i++) {
++    size_t chunk = std::min(msg->msg_iov[i].iov_len, (size_t)received - offset);
++    memcpy(msg->msg_iov[i].iov_base, data.data() + offset, chunk);
++    offset += chunk;
++  }
++  msg->msg_controllen = 0;
++  msg->msg_flags = 0;
++  return received;
++}
++
++} // extern "C"
+diff --git a/system/lib/wasmfs/syscalls.cpp b/system/lib/wasmfs/syscalls.cpp
+index 346cda3..c9f60ab 100644
+--- a/system/lib/wasmfs/syscalls.cpp
++++ b/system/lib/wasmfs/syscalls.cpp
+@@ -12,7 +12,9 @@
+ #include <emscripten/heap.h>
+ #include <emscripten/html5.h>
+ #include <emscripten/syscalls.h>
++#include <emscripten/threading.h>
+ #include <errno.h>
++#include <math.h>
+ #include <mutex>
+ #include <poll.h>
+ #include <stdarg.h>
+@@ -32,6 +34,7 @@
+ #include "paths.h"
+ #include "pipe_backend.h"
+ #include "special_files.h"
++#include "wait_queue.h"
+ #include "wasmfs.h"
+ 
+ // File permission macros for wasmfs.
+@@ -436,10 +439,14 @@ static __wasi_fd_t doOpen(path::ParsedParent parsed,
+     return -EINVAL;
+   }
+ 
++  // Caching, synchronization and terminal hints have no effect here, as in
++  // the legacy FS: O_DIRECT (TDLib's binlog), O_DSYNC/O_SYNC, O_NOATIME and
++  // O_NOCTTY are accepted and ignored.
+   // TODO: remove assert when all functionality is complete.
+   assert((flags & ~(O_CREAT | O_EXCL | O_DIRECTORY | O_TRUNC | O_APPEND |
+                     O_RDWR | O_WRONLY | O_RDONLY | O_LARGEFILE | O_NOFOLLOW |
+-                    O_CLOEXEC | O_NONBLOCK)) == 0);
++                    O_CLOEXEC | O_NONBLOCK | O_DIRECT | O_DSYNC | O_SYNC |
++                    O_NOATIME | O_NOCTTY)) == 0);
+ 
+   if (auto err = parsed.getError()) {
+     return err;
+@@ -1349,6 +1356,17 @@ int __syscall_ioctl(int fd, int request, ...) {
+     return 0;
+   }
+ 
++  if (request == FIONBIO) {
++    auto flags = openHandle.getFlags();
++    if (*static_cast<int*>(argp)) {
++      flags |= O_NONBLOCK;
++    } else {
++      flags &= ~O_NONBLOCK;
++    }
++    openHandle.setFlags(flags);
++    return 0;
++  }
++
+   if (!isTTY(file)) {
+     return -ENOTTY;
+   }
+@@ -1394,8 +1412,8 @@ int __syscall_pipe2(int fd[2], int flags) {
+   //
+   // No backend is needed here, so pass in nullptr for that.
+   auto data = std::make_shared<PipeData>();
+-  auto reader = std::make_shared<PipeFile>(S_IRUGO, data);
+-  auto writer = std::make_shared<PipeFile>(S_IWUGO, data);
++  auto reader = std::make_shared<PipeFile>(S_IRUGO, data, false);
++  auto writer = std::make_shared<PipeFile>(S_IWUGO, data, true);
+ 
+   oflags_t nonBlock = flags & O_NONBLOCK;
+ 
+@@ -1410,7 +1428,8 @@ int __syscall_pipe2(int fd[2], int flags) {
+   return 0;
+ }
+ 
+-int __syscall_poll(struct pollfd* fds, nfds_t nfds, int timeout) {
++// Compute revents for every fd and return how many are ready.
++static int doPoll(struct pollfd* fds, nfds_t nfds) {
+   auto fileTable = wasmFS.getFileTable().locked();
+ 
+   // Process the list of FDs and compute their revents masks. Count the number
+@@ -1428,24 +1447,31 @@ int __syscall_poll(struct pollfd* fds, nfds_t nfds, int timeout) {
+     auto mask = POLLNVAL;
+     auto openFile = fileTable.getEntry(fd);
+     if (openFile) {
+-      mask = 0;
+-      auto flags = openFile->locked().getFlags();
+-      auto accessMode = flags & O_ACCMODE;
+-      auto readBit = pollfd->events & POLLOUT;
+-      if (readBit && (accessMode == O_WRONLY || accessMode == O_RDWR)) {
+-        mask |= readBit;
+-      }
+-      auto writeBit = pollfd->events & POLLIN;
+-      if (writeBit && (accessMode == O_RDONLY || accessMode == O_RDWR)) {
+-        // If there is data in the file, then there is also the ability to read.
+-        // TODO: Does this need to consider the position as well? That is, if
+-        // the position is at the end, we can't read from the current position
+-        // at least. If we update this, make sure the size isn't an error!
+-        if (openFile->locked().getFile()->locked().getSize() > 0) {
++      auto file = openFile->locked().getFile();
++      int fileMask = file->getPollMask();
++      if (fileMask >= 0) {
++        // The file knows its own readiness (e.g. a socket). Error and hangup
++        // conditions are reported even if they were not requested.
++        mask = fileMask & (pollfd->events | POLLERR | POLLHUP | POLLNVAL);
++      } else {
++        mask = 0;
++        auto flags = openFile->locked().getFlags();
++        auto accessMode = flags & O_ACCMODE;
++        auto writeBit = pollfd->events & POLLOUT;
++        if (writeBit && (accessMode == O_WRONLY || accessMode == O_RDWR)) {
+           mask |= writeBit;
+         }
++        auto readBit = pollfd->events & POLLIN;
++        if (readBit && (accessMode == O_RDONLY || accessMode == O_RDWR)) {
++          // Regular files and devices (e.g. /dev/urandom, which OpenSSL polls
++          // before reading) are always readable, as in POSIX and the legacy
++          // FS. A pipe is readable once it holds data.
++          auto locked = file->locked();
++          if (!S_ISFIFO(locked.getMode()) || locked.getSize() > 0) {
++            mask |= readBit;
++          }
++        }
+       }
+-      // TODO: get mask from File dynamically using a poll() hook?
+     }
+     // TODO: set the state based on the state of the other end of the pipe, for
+     //       pipes (POLLERR | POLLHUP)
+@@ -1454,14 +1480,74 @@ int __syscall_poll(struct pollfd* fds, nfds_t nfds, int timeout) {
+     }
+     pollfd->revents = mask;
+   }
+-  // TODO: This should block based on the timeout. The old FS did not do so due
+-  //       to web limitations, which we should perhaps revisit (especially with
+-  //       pthreads and asyncify).
+   return nonzero;
+ }
+ 
+-// libc routes zero-timeout poll() calls here (see musl's poll.c). WasmFS's
+-// __syscall_poll never blocks, so the zero-timeout probe is the same call.
++int __syscall_poll(struct pollfd* fds, nfds_t nfds, int timeout) {
++  struct PollRegistrations {
++    std::vector<std::shared_ptr<OpenFileState>> files;
++    std::vector<WaitRegistration> regs;
++
++    static void unregisterOnCancel(void* arg) {
++      auto* registrations = static_cast<PollRegistrations*>(arg);
++      registrations->regs.clear();
++      registrations->files.clear();
++    }
++  };
++
++  if (timeout == 0) {
++    return doPoll(fds, nfds);
++  }
++
++  PollWaiter::Deadline deadline;
++  if (timeout > 0) {
++    deadline =
++      std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout);
++  }
++
++  PollWaiter waiter;
++  PollRegistrations registrations;
++  registrations.files.reserve(nfds);
++  registrations.regs.reserve(nfds);
++
++  // Registration before first iteration
++  {
++    auto fileTable = wasmFS.getFileTable().locked();
++    for (nfds_t i = 0; i < nfds; i++) {
++      auto fd = fds[i].fd;
++      if (fd < 0) {
++        continue;
++      }
++      auto openFile = fileTable.getEntry(fd);
++      if (!openFile) {
++        continue;
++      }
++      auto file = openFile->locked().getFile();
++      if (auto* queue = file->getWaitQueue()) {
++        registrations.files.push_back(openFile);
++        registrations.regs.emplace_back(*queue, waiter);
++      }
++    }
++  }
++
++  int nonzero;
++  // If the thread is cancelled while it waits, this handler unregisters the
++  // waiter. There must be no return between the push and the pop, which is
++  // why the loop breaks instead of returning.
++  pthread_cleanup_push(PollRegistrations::unregisterOnCancel, &registrations);
++  bool timedOut = false;
++  for (;;) {
++    nonzero = doPoll(fds, nfds);
++    if (nonzero || timedOut) {
++      break;
++    }
++    timedOut = !waiter.wait(deadline);
++  }
++  pthread_cleanup_pop(0);
++  return nonzero;
++}
++
++// libc routes zero-timeout poll() calls here (see musl's poll.c).
+ int __syscall_poll_nonblocking(struct pollfd* fds, nfds_t nfds) {
+   return __syscall_poll(fds, nfds, 0);
+ }
+@@ -1747,125 +1833,7 @@ int _munmap_js(
+   return _msync_js(addr, length, prot, flags, fd, offset);
+ }
+ 
+-// Stubs (at least for now)
+-
+-int __syscall_accept4(int sockfd,
+-                      struct sockaddr* addr,
+-                      socklen_t* len,
+-                      int flags,
+-                      int unused1,
+-                      int unused2) {
+-  return -ENOSYS;
+-}
+-
+-int __syscall_bind(int sockfd,
+-                   const struct sockaddr* addr,
+-                   socklen_t len,
+-                   int unused1,
+-                   int unused2,
+-                   int unused3) {
+-  return -ENOSYS;
+-}
+-
+-int __syscall_connect(int sockfd,
+-                      const struct sockaddr* addr,
+-                      socklen_t len,
+-                      int unused1,
+-                      int unused2,
+-                      int unused3) {
+-  return -ENOSYS;
+-}
+-
+-int __syscall_socket(
+-  int domain, int type, int protocol, int unused1, int unused2, int unused3) {
+-  return -ENOSYS;
+-}
+-
+-int __syscall_listen(
+-  int sockfd, int backlog, int unused1, int unused2, int unused3, int unused4) {
+-  return -ENOSYS;
+-}
+-
+-int __syscall_getsockopt(int sockfd,
+-                         int level,
+-                         int optname,
+-                         void* optval,
+-                         socklen_t* optlen,
+-                         int unused) {
+-  return -ENOSYS;
+-}
+-
+-int __syscall_setsockopt(int sockfd,
+-                         int level,
+-                         int optname,
+-                         const void* optval,
+-                         socklen_t optlen,
+-                         int unused) {
+-  return -ENOSYS;
+-}
+-
+-int __syscall_shutdown(int sockfd,
+-                       int how,
+-                       int unused1,
+-                       int unused2,
+-                       int unused3,
+-                       int unused4) {
+-  return -ENOSYS;
+-}
+-
+-int __syscall_getsockname(int sockfd,
+-                          struct sockaddr* addr,
+-                          socklen_t* len,
+-                          int unused1,
+-                          int unused2,
+-                          int unused3) {
+-  return -ENOSYS;
+-}
+-
+-int __syscall_getpeername(int sockfd,
+-                          struct sockaddr* addr,
+-                          socklen_t* len,
+-                          int unused1,
+-                          int unused2,
+-                          int unused3) {
+-  return -ENOSYS;
+-}
+-
+-int __syscall_sendto(int sockfd,
+-                     const void* buf,
+-                     size_t len,
+-                     int flags,
+-                     const struct sockaddr* addr,
+-                     socklen_t alen) {
+-  return -ENOSYS;
+-}
+-
+-int __syscall_sendmsg(int sockfd,
+-                      const struct msghdr* msg,
+-                      int flags,
+-                      int unused1,
+-                      int unused2,
+-                      int unused3) {
+-  return -ENOSYS;
+-}
+-
+-int __syscall_recvfrom(int sockfd,
+-                       void* buf,
+-                       size_t len,
+-                       int flags,
+-                       struct sockaddr* addr,
+-                       socklen_t* alen) {
+-  return -ENOSYS;
+-}
+-
+-int __syscall_recvmsg(int sockfd,
+-                      struct msghdr* msg,
+-                      int flags,
+-                      int unused1,
+-                      int unused2,
+-                      int unused3) {
+-  return -ENOSYS;
+-}
++// Socket syscalls are in sockets.cpp.
+ 
+ int __syscall_fadvise64(int fd, off_t offset, off_t len, int advice) {
+   auto openFile = wasmFS.getFileTable().locked().getEntry(fd);
+diff --git a/system/lib/wasmfs/wait_queue.h b/system/lib/wasmfs/wait_queue.h
+new file mode 100644
+index 0000000..23e40dc
+--- /dev/null
++++ b/system/lib/wasmfs/wait_queue.h
+@@ -0,0 +1,221 @@
++// Copyright 2026 The Emscripten Authors.  All rights reserved.
++// Emscripten is available under two separate licenses, the MIT license and the
++// University of Illinois/NCSA Open Source License.  Both these licenses can be
++// found in the LICENSE file.
++
++// Wait queues let a thread block in poll() until the readiness of one of the
++// files it watches may have changed.
++//
++//  - A PollWaiter is owned by one blocking poll() call (on its stack).
++//  - A WaitQueue is owned by a pollable object (e.g. one side of a pipe) and
++//    holds the waiters currently interested in it.
++//  - A WaitRegistration puts a waiter in a queue for as long as it lives.
++//
++// The object that owns a queue calls notifyAll() whenever its poll() result may
++// have changed. That marks every registered waiter as triggered and wakes it.
++
++#pragma once
++
++#include "wasmfs_internal.h"
++#include <algorithm>
++#include <assert.h>
++#include <chrono>
++#include <condition_variable>
++#include <emscripten/proxying.h>
++#include <emscripten/threading.h>
++#include <mutex>
++#include <optional>
++#include <pthread.h>
++#include <utility>
++#include <vector>
++
++namespace wasmfs {
++
++class WaitQueue;
++class WaitRegistration;
++
++class PollWaiter {
++public:
++  using Deadline = std::optional<std::chrono::steady_clock::time_point>;
++
++  PollWaiter() = default;
++  PollWaiter(const PollWaiter&) = delete;
++  PollWaiter& operator=(const PollWaiter&) = delete;
++
++  // Sleep until a queue this waiter is registered in is notified, or until
++  // `deadline` passes (std::nullopt waits forever). Returns immediately if a
++  // notification arrived since the previous wait(). Clears the notification
++  // before returning. Returns true if notified, false on timeout.
++  bool wait(Deadline deadline) {
++    if (emscripten_is_main_browser_thread()) {
++      return waitAsync(deadline);
++    }
++
++    std::unique_lock<std::mutex> lock(mutex);
++    auto isTriggered = [&]() { return triggered; };
++    bool notified = true;
++    // While the thread is waiting it could be canceled, so we are just
++    // preventing the mutex to be locked forever after the thread has
++    // been stopped
++    pthread_cleanup_push([](void* m) { static_cast<std::mutex*>(m)->unlock(); },
++                         &mutex);
++    if (deadline) {
++      notified = cond.wait_until(lock, *deadline, isTriggered);
++    } else {
++      cond.wait(lock, isTriggered);
++    }
++    pthread_cleanup_pop(0);
++    triggered = false;
++    return notified;
++  }
++
++private:
++  std::mutex mutex;
++  std::condition_variable cond;
++  bool triggered = false;
++  // Only set once in `waitAsync`, never cleared afterward
++  bool async = false;
++
++  // Blocking is not allowed on the main thread, so we suspend the program
++  // through ASYNCIFY or JSPI instead. Without them, _wasmfs_poll_wait()
++  // returns 0 immediately and poll() does not wait.
++  bool waitAsync(Deadline deadline) {
++    {
++      std::lock_guard<std::mutex> lock(mutex);
++      if (triggered) {
++        triggered = false;
++        return true;
++      }
++      async = true;
++    }
++
++    int ms = -1;
++    if (deadline) {
++      auto remaining = std::chrono::ceil<std::chrono::milliseconds>(
++        *deadline - std::chrono::steady_clock::now());
++      ms = static_cast<int>(std::max<long long>(remaining.count(), 0));
++    }
++    // Between `async = true` above and the JS registration in
++    // _wasmfs_poll_wait(), a notify cannot be lost:
++    //  - The notifier sets `triggered` under the waiter's mutex before it
++    //    proxies, and waitAsync() checks `triggered` under the same mutex
++    //    before waiting.
++    //  - Between that check and the JS registration, this thread takes no lock
++    //    and does not return to the event loop, so it cannot run a proxied
++    //    notify before the registration.
++    //  - A notify from this thread cannot happen in this window, because this
++    //    thread is busy running this code.
++    //
++    // The JS key in wasmFSPollWaiters is this PollWaiter's stack address,
++    // which a later poll() may reuse. So a late notify meant for an earlier
++    // poll() can wake us. But this is harmless because the loop in
++    // __syscall_poll() re-checks readiness and waits again if nothing is ready.
++    int res = _wasmfs_poll_wait(this, ms);
++
++    std::lock_guard<std::mutex> lock(mutex);
++    bool notified = res || triggered;
++    triggered = false;
++    return notified;
++  }
++
++  friend class WaitQueue;
++};
++
++class WaitQueue {
++public:
++  WaitQueue() = default;
++  WaitQueue(const WaitQueue&) = delete;
++  WaitQueue& operator=(const WaitQueue&) = delete;
++
++  ~WaitQueue() {
++    assert(waiters.empty() && "WaitQueue destroyed while waiters registered");
++  }
++
++  // Wake every registered waiter. Call after any change that may affect the
++  // poll() result of the object owning this queue.
++  void notifyAll() {
++    // Keep the queue locked while touching waiters: a waiter cannot be
++    // unregistered (and so cannot be destroyed) until we are done with it.
++    std::lock_guard<std::mutex> lock(mutex);
++    for (auto* waiter : waiters) {
++      bool isAsync = false;
++      {
++        std::lock_guard<std::mutex> waiterLock(waiter->mutex);
++        waiter->triggered = true;
++        isAsync = waiter->async;
++      }
++
++      if (isAsync) {
++        if (emscripten_is_main_browser_thread()) {
++          _wasmfs_poll_notify(waiter);
++        } else {
++          // poll() coming from main thread
++          emscripten_proxy_async(emscripten_proxy_get_system_queue(),
++                                 emscripten_main_runtime_thread_id(),
++                                 _wasmfs_poll_notify,
++                                 waiter);
++        }
++      } else {
++        waiter->cond.notify_one();
++      }
++    }
++  }
++
++private:
++  std::mutex mutex;
++  // A waiter may appear more than once (e.g. the same fd passed twice to
++  // poll()); each registration adds and removes exactly one entry.
++  std::vector<PollWaiter*> waiters;
++
++  void add(PollWaiter* waiter) {
++    std::lock_guard<std::mutex> lock(mutex);
++    waiters.push_back(waiter);
++  }
++
++  void remove(PollWaiter* waiter) {
++    std::lock_guard<std::mutex> lock(mutex);
++    auto it = std::find(waiters.begin(), waiters.end(), waiter);
++    assert(it != waiters.end());
++    waiters.erase(it);
++  }
++
++  friend class WaitRegistration;
++};
++
++class WaitRegistration {
++public:
++  WaitRegistration(WaitQueue& queue, PollWaiter& waiter)
++    : queue(&queue), waiter(&waiter) {
++    queue.add(&waiter);
++  }
++
++  ~WaitRegistration() { reset(); }
++
++  WaitRegistration(const WaitRegistration&) = delete;
++  WaitRegistration& operator=(const WaitRegistration&) = delete;
++
++  WaitRegistration(WaitRegistration&& other) noexcept
++    : queue(std::exchange(other.queue, nullptr)), waiter(other.waiter) {}
++
++  WaitRegistration& operator=(WaitRegistration&& other) noexcept {
++    if (this != &other) {
++      reset();
++      queue = std::exchange(other.queue, nullptr);
++      waiter = other.waiter;
++    }
++    return *this;
++  }
++
++private:
++  WaitQueue* queue;
++  PollWaiter* waiter;
++
++  void reset() {
++    if (queue) {
++      queue->remove(waiter);
++      queue = nullptr;
++    }
++  }
++};
++
++} // namespace wasmfs
+diff --git a/system/lib/wasmfs/wasmfs_internal.h b/system/lib/wasmfs/wasmfs_internal.h
+index 784b1cd..32e3263 100644
+--- a/system/lib/wasmfs/wasmfs_internal.h
++++ b/system/lib/wasmfs/wasmfs_internal.h
+@@ -21,6 +21,10 @@ void _wasmfs_copy_preloaded_file_data(uint32_t index, uint8_t* data);
+ // Returns the next character from stdin, or -1 on EOF.
+ int _wasmfs_stdin_get_char(void);
+ 
++// if notified returns 1, 0 for timeout
++int _wasmfs_poll_wait(void* key, int ms);
++void _wasmfs_poll_notify(void* key);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/tools/system_libs.py b/tools/system_libs.py
+index 9c93f51..3fa2ffa 100644
+--- a/tools/system_libs.py
++++ b/tools/system_libs.py
+@@ -2082,6 +2082,7 @@ class libwasmfs(DebugLibrary, AsanInstrumentedLibrary, MTLibrary):
+                    'js_api.cpp',
+                    'emscripten.cpp',
+                    'paths.cpp',
++                   'sockets.cpp',
+                    'special_files.cpp',
+                    'support.cpp',
+                    'syscalls.cpp',

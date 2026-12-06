@@ -7,12 +7,17 @@
 //! same JSON, so `web/src/telegram.ts` has one code path for both shells.
 //! Errors reject with the same strings.
 //!
-//! The host mounts IndexedDB at [`DATABASE_ROOT`] before the first call and
-//! saves it with `set_receive_paused(true)` around the copy.
+//! The module runs in a dedicated worker (`web/src/telegramWorker.ts`).
+//! TDLib's databases live in the Origin Private File System, through
+//! Emscripten's WasmFS OPFS backend mounted at [`DATABASE_ROOT`] by [`open`].
+//! OPFS is asynchronous, so the module is built with JSPI: code that touches
+//! files runs on a stack entered through the `crm_run_suspendable` export
+//! (see `crates/telegram/src/rt.rs` and `pre.js`).
 
 #[cfg(target_os = "emscripten")]
 mod web {
     use std::cell::OnceCell;
+    use std::ffi::{c_char, c_void, CString};
     use std::panic::AssertUnwindSafe;
     use std::rc::Rc;
 
@@ -21,22 +26,59 @@ mod web {
     use serde_json::Value;
     use wasm_bindgen::prelude::*;
 
-    /// TDLib's databases, one directory per account. The host mounts IDBFS here.
+    /// TDLib's databases, one directory per account: the OPFS mount point.
     pub const DATABASE_ROOT: &str = "/tdlib";
 
     thread_local! {
         static CLIENT: OnceCell<Rc<Client>> = const { OnceCell::new() };
     }
 
-    fn client() -> Result<Rc<Client>, String> {
-        CLIENT.with(|cell| {
-            if let Some(client) = cell.get() {
-                return Ok(Rc::clone(client));
+    unsafe extern "C" {
+        // Emscripten's WasmFS API (emscripten/wasmfs.h).
+        fn wasmfs_create_opfs_backend() -> *mut c_void;
+        fn wasmfs_create_directory(path: *const c_char, mode: u32, backend: *mut c_void) -> i32;
+    }
+
+    /// The `crm_run_suspendable` export: runs a queued file-system task. JSPI
+    /// wraps it (`-sJSPI_EXPORTS`), so the task may suspend on OPFS.
+    #[no_mangle]
+    pub extern "C" fn crm_run_suspendable(task: u32) {
+        crm_chat_telegram::run_suspendable_task(task);
+    }
+
+    /// Mounts the Origin Private File System at [`DATABASE_ROOT`] and opens
+    /// the client. The host calls this once, before the first [`invoke`].
+    #[wasm_bindgen]
+    pub fn open() -> js_sys::Promise {
+        wasm_bindgen_futures::future_to_promise(AssertUnwindSafe(async move {
+            if CLIENT.with(|cell| cell.get().is_some()) {
+                return Ok(JsValue::UNDEFINED);
             }
-            let client = Rc::new(Client::open(DATABASE_ROOT.into())?);
-            let _ = cell.set(Rc::clone(&client));
-            Ok(client)
-        })
+            let mounted = crm_chat_telegram::blocking(|| {
+                let path = CString::new(DATABASE_ROOT).expect("database root");
+                // SAFETY: plain WasmFS calls; the backend lives for the module.
+                unsafe {
+                    let backend = wasmfs_create_opfs_backend();
+                    wasmfs_create_directory(path.as_ptr(), 0o777, backend)
+                }
+            })
+            .await;
+            if mounted != 0 {
+                return Err(JsValue::from_str("could not open the browser storage"));
+            }
+            let client =
+                Client::open(DATABASE_ROOT.into()).map_err(|error| JsValue::from_str(&error))?;
+            CLIENT
+                .with(|cell| cell.set(Rc::new(client)))
+                .map_err(|_| JsValue::from_str("TDLib is already open"))?;
+            Ok(JsValue::UNDEFINED)
+        }))
+    }
+
+    fn client() -> Result<Rc<Client>, String> {
+        CLIENT
+            .with(|cell| cell.get().map(Rc::clone))
+            .ok_or_else(|| "TDLib is not open".to_owned())
     }
 
     fn text(args: &Value, key: &str) -> Result<String, String> {
@@ -115,18 +157,6 @@ mod web {
                 .map_err(|error| JsValue::from_str(&error))?;
             js_sys::JSON::parse(&result)
         }))
-    }
-
-    /// Pause TDLib (true) while the host copies the database into IndexedDB.
-    #[wasm_bindgen]
-    pub fn set_receive_paused(paused: bool) {
-        crm_chat_telegram::set_receive_paused(paused);
-    }
-
-    /// The directory the host must mount IndexedDB at.
-    #[wasm_bindgen]
-    pub fn database_root() -> String {
-        DATABASE_ROOT.to_owned()
     }
 }
 

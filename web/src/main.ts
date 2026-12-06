@@ -6,12 +6,7 @@ import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { SecureRandom } from 'effect/crypto'
-import {
-  Command,
-  type Component,
-  Subscription,
-  UiStruct,
-} from 'effect/ui'
+import { Command, type Component, Subscription, UiStruct } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import * as BrowserCrypto from '@effect/platform-browser/BrowserCrypto'
@@ -22,7 +17,7 @@ import { countryByIso, defaultCountryIso, dialFor } from './countries'
 import { Login } from './login'
 import { loginScreen } from './loginView'
 import { Message, RuntimeCredentials, Secret } from './message'
-import { chatShell } from './shellView'
+import { chatShell, loadingShell } from './shellView'
 import {
   Account,
   accountFaces,
@@ -70,6 +65,9 @@ export const Model = Schema.Struct({
   mutedChatIds: Schema.Array(Schema.String),
   faces: Schema.Array(StoredFace),
   fixturePreview: Schema.Boolean,
+  // From page load until the saved session is restored (or there is none):
+  // the view shows a loading chat list instead of the login card.
+  starting: Schema.Boolean,
 })
 export type Model = typeof Model.Type
 
@@ -572,7 +570,7 @@ export const update = AppDef.update({
   ClickedDismissMenu: $ => $.evolve(closedMenus),
   CompletedLoadAppCredentials: ($, { credentials }) =>
     $.model.status === 'Busy' || credentials._tag === 'Absent'
-      ? $
+      ? $.evolve({ starting: false })
       : $.evolve({
           appCredentials: 'Supplied',
           apiId: credentials.apiId,
@@ -589,6 +587,7 @@ export const update = AppDef.update({
     const first = accounts[0]
     if (first !== undefined && model.login._tag === 'Editing') {
       return $.evolve({
+        starting: false,
         login: Login.Closed(),
         // readAccount already filled these previews. Leaving status Busy
         // until a second Refresh kept the list on "Loading chats…" and
@@ -610,7 +609,7 @@ export const update = AppDef.update({
       /^[1-9]\d*$/.test(model.apiId) &&
       /^[a-f\d]{32}$/i.test(Redacted.value(model.apiHash))
     ) {
-      return $.evolve({ status: 'Busy', error: '' }).run(
+      return $.evolve({ starting: false, status: 'Busy', error: '' }).run(
         BeginLogin.make({
           apiId: model.apiId,
           apiHash: model.apiHash,
@@ -619,7 +618,7 @@ export const update = AppDef.update({
         }),
       )
     }
-    return $.evolve({ status: 'Ready' })
+    return $.evolve({ starting: false, status: 'Ready' })
   },
   SucceededAuthenticate: ($, { result, sourceId }) => {
     const { model } = $
@@ -804,6 +803,7 @@ export const initialModel: Model = {
   mutedChatIds: [],
   faces: [],
   fixturePreview: false,
+  starting: false,
 }
 const storedTheme = (): Model['theme'] => {
   try {
@@ -832,7 +832,7 @@ export const view = (h: Html.H<Message>, model: Model) =>
       `app-wallpaper relative min-h-screen ${model.theme === 'Night' ? 'theme-night' : 'theme-day'}`,
     )
     .children(
-      showLogin(model) ? themeToggle(model, h) : null,
+      !model.starting && showLogin(model) ? themeToggle(model, h) : null,
       model.error === ''
         ? null
         : h.p
@@ -841,7 +841,11 @@ export const view = (h: Html.H<Message>, model: Model) =>
               'absolute left-1/2 top-3 z-50 -translate-x-1/2 rounded-xl bg-[#3a2428] px-4 py-2 text-sm text-[#ffb4b4]',
             )
             .children(model.error),
-      showLogin(model) ? loginScreen(model, h) : chatShell(model, h),
+      model.starting
+        ? loadingShell(h)
+        : showLogin(model)
+          ? loginScreen(model, h)
+          : chatShell(model, h),
     )
 
 export const subscriptions = ({ model }: { readonly model: Model }) => {
@@ -880,9 +884,12 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
 
 export const App = AppDef.make({
   init: $ =>
-    $.set(UiStruct.evolve(initialModel, { theme: () => storedTheme() })).run(
-      LoadAppCredentials.make(),
-    ),
+    $.set(
+      UiStruct.evolve(initialModel, {
+        theme: () => storedTheme(),
+        starting: () => true,
+      }),
+    ).run(LoadAppCredentials.make()),
   update,
   view,
   subscriptions,

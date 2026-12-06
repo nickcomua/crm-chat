@@ -774,3 +774,90 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
         ),
     )
 }
+
+// Placeholder rows while the saved session loads: varying title and preview
+// widths so the list does not read as one repeated bar.
+const skeletonRows = [
+  [46, 72],
+  [62, 54],
+  [38, 80],
+  [55, 64],
+  [70, 48],
+  [42, 76],
+  [58, 60],
+  [50, 70],
+  [66, 52],
+  [40, 68],
+] as const
+
+/** The chat shell's layout with shimmering placeholders, shown while the
+ *  Telegram client starts and restores a saved session. */
+export const loadingShell = (h: Html.H<Message>) =>
+  h.section
+    .class('tg-shell')
+    .attrs({ 'aria-label': 'Loading chats', 'aria-busy': 'true' })
+    .children(
+      h.aside
+        .class(
+          'tg-panel tg-list flex w-full shrink-0 flex-col md:w-[24.375rem]',
+        )
+        .children(
+          h.div
+            .class('flex items-center gap-2 px-3 pb-1 pt-3')
+            .children(
+              h.div.class('tg-skeleton size-10 rounded-full'),
+              h.div.class('tg-skeleton h-10 flex-1 rounded-full'),
+            ),
+          h.div
+            .class('flex gap-2 px-3 pb-2 pt-2')
+            .children(
+              ...[44, 64, 52, 68].map(width =>
+                h.div
+                  .class('tg-skeleton h-7 rounded-full')
+                  .style({ width: `${width}px` }),
+              ),
+            ),
+          h.p
+            .attr('role', 'status')
+            .class('sr-only')
+            .children('Loading chats…'),
+          h.ul
+            .class('m-0 min-h-0 flex-1 list-none overflow-hidden p-0 px-2 py-2')
+            .children(
+              ...skeletonRows.map(([title, preview], index) =>
+                h.li
+                  .class('chat-row tg-skeleton-row')
+                  .style({ animationDelay: `${index * 60}ms` })
+                  .children(
+                    h.div.class('tg-skeleton shrink-0 rounded-full'),
+                    h.div
+                      .class('flex min-w-0 flex-1 flex-col gap-2')
+                      .children(
+                        h.div
+                          .class('flex items-center justify-between gap-3')
+                          .children(
+                            h.div
+                              .class('tg-skeleton h-3.5 rounded-full')
+                              .style({ width: `${title}%` }),
+                            h.div.class('tg-skeleton h-3 w-8 rounded-full'),
+                          ),
+                        h.div
+                          .class('tg-skeleton h-3 rounded-full')
+                          .style({ width: `${preview}%` }),
+                      ),
+                  ),
+              ),
+            ),
+        ),
+      h.section
+        .class('relative hidden min-w-0 flex-1 flex-col md:flex')
+        .children(
+          h.div
+            .class('flex flex-1 items-center justify-center')
+            .children(
+              h.p
+                .class('tg-empty-pill tg-skeleton-pill')
+                .children('Connecting to Telegram…'),
+            ),
+        ),
+    )

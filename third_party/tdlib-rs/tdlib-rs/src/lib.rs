@@ -64,6 +64,21 @@ pub fn main_timeout() -> f64 {
     tdjson::main_timeout()
 }
 
+/// crm-chat: hands requests queued since the last call to TDLib. On emscripten
+/// requests are not sent to TDLib directly; call this before each
+/// [`receive_payload`], never while one is running.
+#[cfg(target_os = "emscripten")]
+pub fn flush_sends() {
+    tdjson::flush_sends()
+}
+
+/// crm-chat: on emscripten, `waker` runs whenever a request is queued, so the
+/// receive loop can hand it to TDLib at once instead of at its next poll.
+#[cfg(target_os = "emscripten")]
+pub fn set_send_waker(waker: fn()) {
+    tdjson::set_send_waker(waker)
+}
+
 /// Decodes one TDLib JSON payload.
 ///
 /// A request response (`@extra`) is delivered to its waiter and yields `None`.

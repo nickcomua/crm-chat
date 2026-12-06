@@ -25,7 +25,7 @@ const approver = process.env.CRM_CHAT_QR_APPROVER ?? ''
 const qrBudgetMs = 60_000
 const listBudgetMs = 15_000
 const historyBudgetMs = 10_000
-const saveBudgetMs = 15_000
+const storeBudgetMs = 15_000
 const reloadBudgetMs = 15_000
 // Scrolling back loads at most this many older pages (100 messages each).
 const OLDER_PAGE_CAP = 30
@@ -191,22 +191,43 @@ const visiblePreview = async page => {
   )
 }
 
-const savedCount = page =>
-  page.evaluate(() => Number(document.documentElement.dataset.tdlibSaves ?? 0))
+// TDLib writes its database straight to the Origin Private File System (WasmFS
+// OPFS backend in the page's Telegram worker). Lists the account directories
+// that hold a TDLib binlog, and whether the old IndexedDB copy (IDBFS) exists.
+const storedAccounts = page =>
+  page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory()
+    const accounts = []
+    for await (const [name, handle] of root.entries()) {
+      if (handle.kind !== 'directory') {
+        continue
+      }
+      for await (const [file, entry] of handle.entries()) {
+        if (entry.kind === 'file' && file.endsWith('.binlog')) {
+          accounts.push(name)
+          break
+        }
+      }
+    }
+    const databases = await indexedDB.databases()
+    return { accounts, idbfs: databases.some(database => database.name === '/tdlib') }
+  })
 
-// The page saves TDLib's database to IndexedDB shortly after each command.
-const waitForSave = async (page, label) => {
-  const before = await savedCount(page)
-  const deadline = Date.now() + saveBudgetMs
+const waitForStore = async (page, label) => {
+  const deadline = Date.now() + storeBudgetMs
   while (Date.now() < deadline) {
     assertNoFaults()
-    if ((await savedCount(page)) > before) {
-      note(`${label} saved to IndexedDB`)
+    const stored = await storedAccounts(page)
+    if (stored.idbfs) {
+      throw fail(`${label}: the page still uses IndexedDB (IDBFS)`)
+    }
+    if (stored.accounts.length > 0) {
+      note(`${label} stored in OPFS`)
       return
     }
     await delay(100)
   }
-  throw fail(`${label} was not saved to IndexedDB within ${saveBudgetMs}ms`)
+  throw fail(`${label} was not stored in OPFS within ${storeBudgetMs}ms`)
 }
 
 const stillLoggedIn = async (page, label, shotName) => {
@@ -425,8 +446,8 @@ try {
   await shot(page, '03b-oldest.png')
   note(`older pages=${pages} at ${timing.older_ms}ms`)
 
-  // 4. A reload restores the session from IndexedDB.
-  await waitForSave(page, 'session')
+  // 4. A reload restores the session from OPFS.
+  await waitForStore(page, 'session')
   const reloadStart = Date.now()
   await page.reload({ waitUntil: 'domcontentloaded' })
   await stillLoggedIn(page, 'reload', '04-after-reload.png')
@@ -434,7 +455,7 @@ try {
   note(`reload persisted at ${timing.reload_ms}ms`)
 
   // 5. So does a new browser process on the same profile.
-  await waitForSave(page, 'reloaded session')
+  await waitForStore(page, 'reloaded session')
   await browser.close()
   const reopenStart = Date.now()
   browser = await launch()

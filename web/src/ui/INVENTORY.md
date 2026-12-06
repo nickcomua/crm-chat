@@ -77,7 +77,7 @@ shadcn names match [ui.shadcn.com](https://ui.shadcn.com). "Composed" means the 
 
 | Component                 | Status  | shadcn                                                            | Page use                                                        |
 | ------------------------- | ------- | ----------------------------------------------------------------- | --------------------------------------------------------------- |
-| Login                     | missing | Composed: Field, Input, Button, Alert                             | QR first, then phone, code, and 2FA. Day theme by default, with a theme toggle. No "Keep me signed in" control: a signed-in account always persists in IndexedDB. Page view is `web/src/loginView.ts` |
+| Login                     | missing | Composed: Field, Input, Button, Alert                             | QR first, then phone, code, and 2FA. Day theme by default, with a theme toggle. No "Keep me signed in" control: a signed-in account always persists in the browser's Origin Private File System. Page view is `web/src/loginView.ts` |
 | Account switcher          | missing | Composed: Dropdown Menu, Avatar                                   | Signed-in accounts                                              |
 | Chat list                 | missing | Composed: Scroll Area, Sidebar, Button                            | Dialogs, groups, channels, Saved Messages                       |
 | Chat list search          | missing | Composed: Input                                                   | Filter the chat list                                            |

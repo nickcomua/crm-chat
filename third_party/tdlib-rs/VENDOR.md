@@ -36,3 +36,9 @@ Local patches:
   caller can drain TDLib with a 0 timeout and pass each payload to
   `decode_incoming`. On emscripten, `main_timeout()` returns TDLib's scheduler
   timeout through the archive's `crm_td_main_timeout` shim.
+- On emscripten, requests are queued instead of passed to `td_send` at once;
+  `flush_sends()` hands them to TDLib. The caller's `td_receive` may be
+  suspended (JSPI) inside TDLib's scheduler while other tasks send requests,
+  so the receive loop flushes before each receive. `set_send_waker(fn)`
+  registers a function called whenever a request is queued, so the loop
+  wakes for it instead of waiting for its next poll.

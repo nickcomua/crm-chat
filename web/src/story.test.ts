@@ -356,3 +356,41 @@ test('an older page that does not move the cursor back ends paging', () => {
     expect(s.pending).toEqual([])
   }).pipe(Effect.scoped, Effect.runSync)
 })
+
+test('startup keeps the loading view until restore, then shows chats or login', () => {
+  Effect.gen(function* () {
+    const present = Message.CompletedLoadAppCredentials({
+      credentials: {
+        _tag: 'Present',
+        apiId: '12345',
+        apiHash: Redacted.make('0123456789abcdef0123456789abcdef'),
+      },
+    })
+    const restored = yield* Story.make(App, {})
+    restored
+      .given(UiStruct.evolve(initialModel, { starting: true }))
+      .send(present)
+    expect(restored.model.starting).toBe(true)
+    restored.resolve(Restore, Message.CompletedRestore({ accounts: [first] }))
+    expect(restored.model.starting).toBe(false)
+    expect(restored.model.login._tag).toBe('Closed')
+
+    const empty = yield* Story.make(App, {})
+    empty.given(UiStruct.evolve(initialModel, { starting: true })).send(present)
+    empty.resolve(Restore, Message.CompletedRestore({ accounts: [] }))
+    expect(empty.model.starting).toBe(false)
+    // No saved session: the QR login starts behind the login card.
+    empty.resolve(
+      BeginLogin,
+      Message.FailedAuthenticate({ error: 'offline', sourceId: '' }),
+    )
+
+    const manual = yield* Story.make(App, {})
+    manual.given(UiStruct.evolve(initialModel, { starting: true })).send(
+      Message.CompletedLoadAppCredentials({
+        credentials: { _tag: 'Absent' },
+      }),
+    )
+    expect(manual.model.starting).toBe(false)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
