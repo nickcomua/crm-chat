@@ -14,16 +14,9 @@ mod tdjson;
 
 pub use generated::{enums, functions, types};
 
-/// Send a JSON request and wait for the matching `@extra` response.
-///
-/// crm-chat uses this for the small set of methods both shells share, so a
-/// regenerated TL file does not have to change every call site.
-pub async fn send_json(client_id: i32, request: Value) -> Value {
-    send_request(client_id, request).await
-}
-
 use enums::Update;
 use once_cell::sync::Lazy;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -36,12 +29,16 @@ pub fn create_client() -> i32 {
     tdjson::create_client()
 }
 
-/// Synchronously executes a TDLib request documented as "Can be called synchronously".
+/// Runs a request through `td_execute`. Only the generated `*_sync`
+/// functions call this, for definitions TDLib documents as "Can be called
+/// synchronously".
 ///
-/// Copies the response before returning. TDLib frees that buffer on the next
-/// [`receive`] or `execute`, so call this before [`receive`] is running.
-pub fn execute(request: &str) -> Option<String> {
-    tdjson::execute(request)
+/// TDLib frees the response buffer on the next `receive` or `execute`, so the
+/// response is copied before returning.
+pub(crate) fn execute_request(request: Value) -> Value {
+    tdjson::execute(&request.to_string())
+        .and_then(|response| serde_json::from_str(&response).ok())
+        .unwrap_or_else(|| request_failed("TDLib did not answer a synchronous request"))
 }
 
 /// Receive a single update or response from TdLib. If it's an update, it
@@ -50,6 +47,21 @@ pub fn execute(request: &str) -> Option<String> {
 /// at least a request with it first.
 pub fn receive() -> Option<(Update, i32)> {
     tdjson::receive(2.0).as_deref().and_then(decode_incoming)
+}
+
+/// crm-chat: one raw payload, waiting at most `timeout` seconds. With 0.0
+/// this never blocks, which is how the single-threaded wasm build drains
+/// TDLib. `None` means TDLib had nothing ready; pass a payload to
+/// [`decode_incoming`].
+pub fn receive_payload(timeout: f64) -> Option<String> {
+    tdjson::receive(timeout)
+}
+
+/// crm-chat: seconds until TDLib's scheduler wants the next receive. Only the
+/// emscripten build has a scheduler on the caller's thread.
+#[cfg(target_os = "emscripten")]
+pub fn main_timeout() -> f64 {
+    tdjson::main_timeout()
 }
 
 /// Decodes one TDLib JSON payload.
@@ -88,10 +100,45 @@ pub fn decode_incoming(response_str: &str) -> Option<(Update, i32)> {
 
 pub(crate) async fn send_request(client_id: i32, mut request: Value) -> Value {
     let extra = EXTRA_COUNTER.fetch_add(1, Ordering::Relaxed);
-    request["@extra"] = serde_json::to_value(extra).unwrap();
+    request["@extra"] = Value::from(extra);
 
     let receiver = OBSERVER.subscribe(extra);
     tdjson::send(client_id, request.to_string());
 
-    receiver.await.unwrap()
+    receiver
+        .await
+        .unwrap_or_else(|_| request_failed("TDLib dropped the request"))
+}
+
+/// A local error in TDLib's own `error` shape. The message is fixed text,
+/// never request or response contents.
+fn request_failed(message: &str) -> Value {
+    serde_json::json!({"@type": "error", "code": 500, "message": message})
+}
+
+fn decode_error(response: Value) -> types::Error {
+    serde_json::from_value(response).unwrap_or(types::Error {
+        code: 500,
+        message: "TDLib returned an error that could not be decoded".into(),
+    })
+}
+
+/// Decodes a typed result. An `error` response, or a response that does not
+/// match the result type, is returned as `Err` instead of panicking.
+pub(crate) fn decode_response<T: DeserializeOwned>(response: Value) -> Result<T, types::Error> {
+    if response["@type"] == "error" {
+        return Err(decode_error(response));
+    }
+    serde_json::from_value(response).map_err(|_| types::Error {
+        code: 500,
+        message: "TDLib returned a response that could not be decoded".into(),
+    })
+}
+
+/// Decodes a result whose TL type is `Ok`.
+pub(crate) fn decode_ok(response: Value) -> Result<(), types::Error> {
+    if response["@type"] == "error" {
+        return Err(decode_error(response));
+    }
+    Ok(())
 }

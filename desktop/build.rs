@@ -8,6 +8,7 @@ fn main() {
                 "telegram_submit_password",
                 "telegram_poll",
                 "telegram_load_account",
+                "telegram_chat_previews",
                 "telegram_messages",
                 "telegram_logout",
                 "telegram_restore",

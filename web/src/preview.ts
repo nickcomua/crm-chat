@@ -33,6 +33,42 @@ const shell = (model: Model): Model =>
     fixturePreview: true,
   })
 
+// `?screen=huge`: one chat with this many messages, to check the thread's
+// virtual list at the size of a long-lived Telegram chat.
+const HUGE_CHAT = 30_000
+
+const words =
+  'the deploy is green again and the build cache looks warm so ship it before lunch tomorrow'.split(
+    ' ',
+  )
+
+const hugeLines = () => {
+  const now = Math.floor(Date.now() / 1000)
+  return Array.from({ length: HUGE_CHAT }, (_, index) => {
+    // Lengths from one word to a few wrapped lines, sides in runs of 1-4.
+    const length = 1 + ((index * 7919) % 37)
+    const text = Array.from(
+      { length },
+      (_, word) => words[(index + word) % words.length]!,
+    ).join(' ')
+    const minutes = index % 60
+    // 60 messages a day, the newest today.
+    const day = Math.floor((HUGE_CHAT - 1 - index) / 60)
+    return {
+      id: String(index + 1),
+      date: now - day * 86_400 - (60 - (index % 60)) * 60,
+      text: `#${index + 1} ${text}`,
+      mine: Math.floor(index / (1 + (index % 4))) % 2 === 0,
+      time: `${String(8 + (Math.floor(index / 60) % 12)).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`,
+    }
+  })
+}
+
+const readParam = (name: string): string | null =>
+  typeof window === 'undefined'
+    ? null
+    : new URLSearchParams(window.location.search).get(name)
+
 const readScreen = (): string => {
   if (typeof window === 'undefined') {
     return 'login'
@@ -43,6 +79,8 @@ const readScreen = (): string => {
 const previewModel = (screen: string): Model => {
   const manual = screen === 'login-manual'
   const base = UiStruct.evolve(initialModel, {
+    // `&theme=night` previews the night theme.
+    theme: () => (readParam('theme') === 'night' ? 'Night' : 'Day'),
     fixturePreview: true,
     appCredentials: manual ? 'Manual' : 'Supplied',
     apiId: manual ? '' : '1',
@@ -69,8 +107,36 @@ const previewModel = (screen: string): Model => {
     })
   }
   if (screen === 'thread') {
-    return UiStruct.evolve(shell(base), {
+    const model = shell(base)
+    // Dated so the thread shows its day separators: two from yesterday.
+    const now = Math.floor(Date.now() / 1000)
+    return UiStruct.evolve(model, {
       maybeOpenChatId: Option.some('ada'),
+      faces: model.faces.map(face =>
+        face.id === 'ada'
+          ? {
+              ...face,
+              lines: face.lines.map((line, index) => ({
+                ...line,
+                date:
+                  now -
+                  (index < 2 ? 86_400 : 0) -
+                  (face.lines.length - index) * 60,
+              })),
+            }
+          : face,
+      ),
+    })
+  }
+  if (screen === 'huge') {
+    const model = shell(base)
+    return UiStruct.evolve(model, {
+      maybeOpenChatId: Option.some('ada'),
+      faces: model.faces.map(face =>
+        face.id === 'ada'
+          ? { ...face, lines: hugeLines(), older: 'Complete' as const }
+          : face,
+      ),
     })
   }
   if (screen === 'menu') {

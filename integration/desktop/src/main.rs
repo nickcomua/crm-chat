@@ -317,8 +317,8 @@ async fn accounts() -> Result<(), String> {
 /// first saved desktop account. The link comes from `CRM_CHAT_QR_LINK` so it
 /// never appears in argv. Prints `approve: pass` once Telegram accepts it.
 async fn approve() -> Result<(), String> {
-    let link = std::env::var("CRM_CHAT_QR_LINK")
-        .map_err(|_| "CRM_CHAT_QR_LINK is unset".to_owned())?;
+    let link =
+        std::env::var("CRM_CHAT_QR_LINK").map_err(|_| "CRM_CHAT_QR_LINK is unset".to_owned())?;
     let (api_id, api_hash) = credentials_from_env()?;
     let source = database_root();
     if !source.is_dir() || child_dirs(&source)?.is_empty() {
@@ -366,6 +366,59 @@ async fn login(slot: &str) -> Result<(), String> {
     }
 }
 
+/// Pages through whole chat histories with the shared client, newest to
+/// oldest, the way the web thread loads them on scroll. Prints per chat the
+/// message count, page count, total time and the slowest page. `filter`
+/// keeps chats whose title contains it (case-insensitive); empty means all.
+/// Reads a copy of the saved accounts, like `account`.
+async fn history(filter: &str) -> Result<(), String> {
+    let (api_id, api_hash) = credentials_from_env()?;
+    let source = database_root();
+    if !source.is_dir() || child_dirs(&source)?.is_empty() {
+        return needs_accounts(format!(
+            "{} has no logged-in account. Log in once in the desktop shell.",
+            source.display()
+        ));
+    }
+    let (root, _copy) = isolated_database(&source)?;
+    let client = Client::open(root)?;
+    let filter = filter.to_lowercase();
+    for account in client.restore(api_id, &api_hash).await? {
+        let account = await_chat_list(&client, account).await?;
+        for chat in &account.chats {
+            if !chat.title.to_lowercase().contains(&filter) {
+                continue;
+            }
+            let started = std::time::Instant::now();
+            let mut total = 0usize;
+            let mut pages = 0usize;
+            let mut slowest = std::time::Duration::ZERO;
+            let mut before: Option<String> = None;
+            loop {
+                let page_started = std::time::Instant::now();
+                let page = client
+                    .messages(&account.id, &chat.id, before.as_deref())
+                    .await?;
+                slowest = slowest.max(page_started.elapsed());
+                let Some(oldest) = page.first() else {
+                    break;
+                };
+                before = Some(oldest.id.clone());
+                total += page.len();
+                pages += 1;
+            }
+            println!(
+                "history: {} kind={:?} messages={total} pages={pages} total_ms={} slowest_page_ms={}",
+                chat.id,
+                chat.kind,
+                started.elapsed().as_millis(),
+                slowest.as_millis()
+            );
+        }
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() {
     let mut args = std::env::args().skip(1);
@@ -376,7 +429,10 @@ async fn main() {
         "account" => accounts().await,
         "approve" => approve().await,
         "login" => login(&args.next().unwrap_or_default()).await,
-        _ => Err("usage: shape | credentials | account | approve | login <1|2>".into()),
+        "history" => history(&args.next().unwrap_or_default()).await,
+        _ => Err(
+            "usage: shape | credentials | account | approve | login <1|2> | history [title]".into(),
+        ),
     };
     if let Err(error) = result {
         if error.starts_with("NEEDS TEST ACCOUNTS:") {

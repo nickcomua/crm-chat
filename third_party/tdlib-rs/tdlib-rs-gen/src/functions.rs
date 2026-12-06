@@ -15,6 +15,11 @@ use crate::rustifier;
 use std::io::{self, Write};
 use tdlib_rs_parser::tl::{Category, Definition};
 
+/// TDLib marks functions that `td_execute` accepts with this phrase.
+fn is_synchronous(def: &Definition) -> bool {
+    def.description.contains("Can be called synchronously")
+}
+
 /// Defines the `function` corresponding to the definition:
 ///
 /// ```ignore
@@ -22,6 +27,9 @@ use tdlib_rs_parser::tl::{Category, Definition};
 ///
 /// }
 /// ```
+///
+/// Synchronous definitions also get `name_sync(field: Type) -> Result`,
+/// which runs through `td_execute` instead of a client.
 fn write_function<W: Write>(
     file: &mut W,
     def: &Definition,
@@ -31,7 +39,19 @@ fn write_function<W: Write>(
     if rustifier::definitions::is_for_bots_only(def) && !gen_bots_only_api {
         return Ok(());
     }
+    write_variant(file, def, gen_bots_only_api, false)?;
+    if is_synchronous(def) {
+        write_variant(file, def, gen_bots_only_api, true)?;
+    }
+    Ok(())
+}
 
+fn write_variant<W: Write>(
+    file: &mut W,
+    def: &Definition,
+    gen_bots_only_api: bool,
+    synchronous: bool,
+) -> io::Result<()> {
     // Documentation
     writeln!(file, "{}", rustifier::definitions::description(def, "    "))?;
     writeln!(file, "    /// # Arguments")?;
@@ -47,18 +67,28 @@ fn write_function<W: Write>(
             param.description.replace('\n', "\n    /// ")
         )?;
     }
-    writeln!(
-        file,
-        "    /// * `client_id` - The client id to send the request to"
-    )?;
+    if !synchronous {
+        writeln!(
+            file,
+            "    /// * `client_id` - The client id to send the request to"
+        )?;
+    }
 
     // Function
     writeln!(file, "    #[allow(clippy::too_many_arguments)]")?;
-    write!(
-        file,
-        "    pub async fn {}(",
-        rustifier::definitions::function_name(def)
-    )?;
+    if synchronous {
+        write!(
+            file,
+            "    pub fn {}_sync(",
+            rustifier::definitions::function_name(def)
+        )?;
+    } else {
+        write!(
+            file,
+            "    pub async fn {}(",
+            rustifier::definitions::function_name(def)
+        )?;
+    }
     for param in def.params.iter() {
         if rustifier::parameters::is_for_bots_only(param) && !gen_bots_only_api {
             continue;
@@ -78,9 +108,10 @@ fn write_function<W: Write>(
         write!(file, ", ")?;
     }
 
+    let client_param = if synchronous { "" } else { "client_id: i32" };
     writeln!(
         file,
-        "client_id: i32) -> Result<{}, crate::types::Error> {{",
+        "{client_param}) -> Result<{}, crate::types::Error> {{",
         rustifier::types::qual_name(&def.ty, false)
     )?;
 
@@ -101,25 +132,19 @@ fn write_function<W: Write>(
     }
     writeln!(file, "        }});")?;
 
-    // Send request
-    writeln!(
-        file,
-        "        let response = send_request(client_id, request).await;"
-    )?;
-    writeln!(file, "        if response[\"@type\"] == \"error\" {{")?;
-    writeln!(
-        file,
-        "            return Err(serde_json::from_value(response).unwrap())"
-    )?;
-    writeln!(file, "        }}")?;
-
-    if rustifier::types::is_ok(&def.ty) {
-        writeln!(file, "        Ok(())")?;
+    // Send request. Decoding failures become errors instead of panics.
+    if synchronous {
+        writeln!(file, "        let response = execute_request(request);")?;
     } else {
         writeln!(
             file,
-            "        Ok(serde_json::from_value(response).unwrap())"
+            "        let response = send_request(client_id, request).await;"
         )?;
+    }
+    if rustifier::types::is_ok(&def.ty) {
+        writeln!(file, "        decode_ok(response)")?;
+    } else {
+        writeln!(file, "        decode_response(response)")?;
     }
 
     writeln!(file, "    }}")?;
@@ -148,7 +173,10 @@ pub(crate) fn write_functions_mod<W: Write>(
     writeln!(file, "#[allow(clippy::all)]")?;
     writeln!(file, "pub mod functions {{")?;
     writeln!(file, "    use serde_json::json;")?;
-    writeln!(file, "    use crate::send_request;")?;
+    writeln!(
+        file,
+        "    use crate::{{decode_ok, decode_response, execute_request, send_request}};"
+    )?;
 
     let functions = definitions
         .iter()

@@ -515,11 +515,26 @@ dependencies = [
 name = "crm-chat-telegram"
 version = "0.1.0"
 dependencies = [
+ "js-sys",
  "log",
  "serde",
  "serde_json",
  "tdlib-rs",
  "tokio",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+]
+
+[[package]]
+name = "crm-chat-telegram-web"
+version = "0.1.0"
+dependencies = [
+ "crm-chat-telegram",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]

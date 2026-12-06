@@ -8,6 +8,7 @@ import {
   App,
   BeginLogin,
   Disconnect,
+  LoadHistory,
   Message,
   type Model,
   Refresh,
@@ -224,5 +225,134 @@ test('startup restores a saved account after credentials load', () => {
       }),
     )
     expect(s.model.accounts).toEqual([first])
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('scrolling to the top of a long thread loads older pages until the start', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const line = (id: number) => ({
+      id: String(id),
+      text: `message ${id}`,
+      mine: false,
+      time: '12:00',
+    })
+    const pendingBefore = () =>
+      s.pending
+        .filter(item => item.command.name === 'LoadHistory')
+        .map(item => Reflect.get(Object(item.command.args), 'before'))
+    s.given(signedIn)
+      .send(Message.ClickedChat({ id: 'first:1' }))
+      .resolve(
+        LoadHistory,
+        Message.LoadedHistory({
+          id: 'first:1',
+          lines: [line(41), line(42)],
+          oldestId: '41',
+          complete: false,
+        }),
+      )
+    // Rows far from the top do not load anything.
+    s.send(Message.ScrolledThread({ id: 'first:1', first: 30 }))
+    expect(pendingBefore()).toEqual([])
+    // Near the top: one request for the page before the oldest message,
+    // and repeated scroll events while it loads add nothing.
+    s.send(Message.ScrolledThread({ id: 'first:1', first: 2 }))
+      .keepPending(LoadHistory)
+      .send(Message.ScrolledThread({ id: 'first:1', first: 0 }))
+    expect(pendingBefore()).toEqual(['41'])
+    s.resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'first:1',
+        older: true,
+        // A service message without text still moves the cursor.
+        lines: [line(40)],
+        oldestId: '39',
+        complete: false,
+      }),
+    )
+    const face = () => s.model.faces.find(item => item.id === 'first:1')
+    expect(face()?.lines.map(item => item.id)).toEqual(['40', '41', '42'])
+    s.send(Message.ScrolledThread({ id: 'first:1', first: 0 }))
+    expect(pendingBefore()).toEqual(['39'])
+    s.resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'first:1',
+        older: true,
+        lines: [],
+        complete: true,
+      }),
+    )
+    expect(face()?.older).toBe('Complete')
+    expect(face()?.lines).toHaveLength(3)
+    // At the start of the chat nothing more is requested.
+    s.send(Message.ScrolledThread({ id: 'first:1', first: 0 }))
+    expect(pendingBefore()).toEqual([])
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a failed older page can be retried by scrolling again', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(signedIn)
+      .send(Message.ClickedChat({ id: 'first:1' }))
+      .resolve(
+        LoadHistory,
+        Message.LoadedHistory({
+          id: 'first:1',
+          lines: [{ id: '7', text: 'hi', mine: true, time: '09:00' }],
+          oldestId: '7',
+        }),
+      )
+      .send(Message.ScrolledThread({ id: 'first:1', first: 0 }))
+      .resolve(LoadHistory, Message.FailedOlderHistory({ id: 'first:1' }))
+    expect(s.model.faces.find(item => item.id === 'first:1')?.older).toBe(
+      'Idle',
+    )
+    s.send(Message.ScrolledThread({ id: 'first:1', first: 0 }))
+    expect(s.pending.map(item => item.command.name)).toContain('LoadHistory')
+    s.resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'first:1',
+        older: true,
+        lines: [],
+        complete: true,
+      }),
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('an older page that does not move the cursor back ends paging', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const newest = [
+      { id: '41', text: 'a', mine: false, time: '12:00' },
+      { id: '42', text: 'b', mine: true, time: '12:01' },
+    ]
+    s.given(signedIn)
+      .send(Message.ClickedChat({ id: 'first:1' }))
+      .resolve(
+        LoadHistory,
+        Message.LoadedHistory({ id: 'first:1', lines: newest, oldestId: '41' }),
+      )
+      .send(Message.ScrolledThread({ id: 'first:1', first: 0 }))
+      // A client that ignores `before` answers with the newest page again.
+      .resolve(
+        LoadHistory,
+        Message.LoadedHistory({
+          id: 'first:1',
+          older: true,
+          lines: newest,
+          oldestId: '41',
+        }),
+      )
+    const face = s.model.faces.find(item => item.id === 'first:1')
+    expect(face?.lines.map(line => line.id)).toEqual(['41', '42'])
+    expect(face?.older).toBe('Complete')
+    s.send(Message.ScrolledThread({ id: 'first:1', first: 0 }))
+    expect(s.pending).toEqual([])
   }).pipe(Effect.scoped, Effect.runSync)
 })

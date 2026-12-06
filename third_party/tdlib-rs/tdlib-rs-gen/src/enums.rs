@@ -71,6 +71,38 @@ fn write_enum<W: Write>(
         writeln!(file, "),")?;
     }
     writeln!(file, "    }}")?;
+
+    // `tl_name` returns the TL constructor (the JSON `@type`) without
+    // serializing, so callers can label a variant they do not match. Types
+    // whose constructors are all bots-only are empty here and get no method.
+    let variants: Vec<&Definition> = metadata
+        .defs_with_type(ty)
+        .iter()
+        .copied()
+        .filter(|d| gen_bots_only_api || !rustifier::definitions::is_for_bots_only(d))
+        .collect();
+    if variants.is_empty() {
+        return Ok(());
+    }
+    writeln!(file, "    impl {} {{", rustifier::types::type_name(ty))?;
+    writeln!(
+        file,
+        "        /// The TL constructor name, which is also the JSON `@type`."
+    )?;
+    writeln!(file, "        pub fn tl_name(&self) -> &'static str {{")?;
+    writeln!(file, "            match self {{")?;
+    for d in variants {
+        let pattern = if d.params.is_empty() { "" } else { "(_)" };
+        writeln!(
+            file,
+            "                Self::{}{pattern} => \"{}\",",
+            rustifier::definitions::variant_name(d),
+            d.name
+        )?;
+    }
+    writeln!(file, "            }}")?;
+    writeln!(file, "        }}")?;
+    writeln!(file, "    }}")?;
     Ok(())
 }
 

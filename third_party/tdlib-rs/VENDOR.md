@@ -5,7 +5,7 @@ Upstream: https://github.com/FedericoBruzzone/tdlib-rs tag v1.4.0
 The license files in this directory are the upstream ones.
 
 `tdlib-rs/tl/api.tl` is TDLib `td/generate/scheme/td_api.tl` from the commit
-pinned in `nix/tdlib.nix` (TDLib 1.8.69). `tdlib-rs` generates Rust types from
+pinned in `nix/tdlib.nix` (TDLib 1.8.71). `tdlib-rs` generates Rust types from
 that file at build time.
 
 Regenerate it from the pinned TDLib source:
@@ -15,5 +15,24 @@ Regenerate it from the pinned TDLib source:
 Run that from this repository. It copies `td_api.tl` over `tdlib-rs/tl/api.tl`.
 The next native build regenerates the Rust bindings.
 
-Local patch: `tdlib-rs/src/lib.rs` exports `send_json`, and the pkg-config
-dependency is `tdjson` 1.8.69 so the crate links the Nix-built library.
+Local patches:
+
+- The pkg-config dependency is `tdjson` 1.8.71 so the crate links the
+  Nix-built library.
+- `tdlib-rs-gen` generates functions that return `Err` instead of panicking
+  when TDLib answers with an error or a response that does not decode
+  (`decode_response` and `decode_ok` in `tdlib-rs/src/lib.rs`). A dropped
+  request also returns `Err`.
+- Functions TDLib documents as "Can be called synchronously" also get a
+  `name_sync` variant that runs through `td_execute`. The raw `execute` and
+  `send_json` entry points are no longer public, so callers use typed
+  functions only.
+- Every generated enum has `tl_name()`, which returns its TL constructor (the
+  JSON `@type`).
+- On `target_os = "emscripten"` the build script links one static archive,
+  `libtdwasm.a`, from `TDLIB_WASM_DIR` (built by `nix/tdlib-wasm-archive.nix`)
+  instead of probing pkg-config.
+- `receive_payload(timeout)` returns one raw payload, so a single-threaded
+  caller can drain TDLib with a 0 timeout and pass each payload to
+  `decode_incoming`. On emscripten, `main_timeout()` returns TDLib's scheduler
+  timeout through the archive's `crm_td_main_timeout` shim.

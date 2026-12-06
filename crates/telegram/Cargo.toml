@@ -9,7 +9,18 @@ description = "Telegram accounts, login, chats, and messages through TDLib"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tdlib-rs = { path = "../../third_party/tdlib-rs/tdlib-rs", default-features = false, features = ["pkg-config"] }
+
+# Native: a tokio runtime with timers and a blocking receive thread.
+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+
+# Browser (wasm32-unknown-emscripten): one thread driven by the JS event loop.
+# tokio contributes only channels and select!; timers and tasks come from JS.
+[target.'cfg(target_os = "emscripten")'.dependencies]
+tokio = { version = "1", default-features = false, features = ["macros", "sync"] }
+wasm-bindgen = "0.2.129"
+wasm-bindgen-futures = "0.4.79"
+js-sys = "0.3.106"
 
 [dev-dependencies]
 log = "0.4"
