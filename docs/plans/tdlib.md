@@ -1,9 +1,9 @@
 # TDLib
 
-Telegram goes through TDLib 1.8.69, pinned in `nix/tdlib.nix`. The latest git
+Telegram goes through TDLib 1.8.71, pinned in `nix/tdlib.nix`. The latest git
 tag is v1.8.0 from 2021-12-29. That client cannot talk to current Telegram.
-The flake pins the commit whose CMake version is 1.8.69
-(`4c6377aa7386c39217878a9a56d581922ad37ca4`).
+The flake pins the commit that set the CMake version to 1.8.71
+(`f10611ee1f03f91ddae8185483a1ccfd3d664668`, 2026-11-21).
 
 `third_party/tdlib-rs` is FedericoBruzzone/tdlib-rs v1.4.0, with `tl/api.tl`
 replaced by that commit's `td_api.tl`. The crate generates Rust bindings from
@@ -37,13 +37,36 @@ desktop shell, or with
 writes account `1` or `2` into the same directory. It does not create, delete,
 or change BWS entries.
 
-The browser uses the same TDLib version, built with emscripten 3.1.1. The
-pin is `nix/emscripten.nix`: emsdk's linux release
-`5ee64de9809592480da01372880ea11debd6c740`. `nix build .#tdlibWasm` runs
-TDLib's `example/web` scripts: OpenSSL 1.1.0l, then `td_wasm`. The page loads
-`/tdlib/td_wasm.js` and persists each account under IndexedDB by mounting
-Emscripten's IDBFS at `/tdlib/<account-id>`, the same filesystem mount tdweb
-uses. There is no GramJS package and no grammers fallback.
+The browser runs the same Rust client, `crm_chat_telegram::Client`, compiled
+to `wasm32-unknown-emscripten` with TDLib linked into the same module
+(`crates/telegram-web`). There is no hand-written JS bridge to TDLib: Rust
+calls `td_send`/`td_receive` over FFI, and `emcc -sWASM_BINDGEN` generates the
+module's JS API. The API is the desktop's Tauri commands, `invoke(command,
+args)`, so `web/src/telegram.ts` has one path for both shells.
 
-`nix flake check` builds that package on x86_64-linux and checks the wasm
-magic, `createTdwebModule`, the IDBFS link, and emscripten 3.1.1.
+The build is pure Nix, cached per step:
+
+- `nix/emscripten.nix`: Emscripten 6.0.13, the official emsdk binary release
+  fetched by hash (nixpkgs stops at 6.0.9; wasm-bindgen's emscripten target
+  needs 6.0.10+). Its system library cache (libc, libc++, compiler-rt, zlib) is
+  prebuilt in the store and frozen (`FROZEN_CACHE`), so later builds neither
+  rebuild nor copy it.
+- `nix/openssl-wasm.nix`, `nix/tdlib-wasm.nix`: OpenSSL 1.1.0l and TDLib as
+  static wasm libraries (`nix build .#tdlibWasm`).
+- `nix/tdlib-wasm-archive.nix`: one `libtdwasm.a` with every TDLib library,
+  OpenSSL and a shim for TDLib's scheduler timeout. tdlib-rs links it on
+  emscripten through `TDLIB_WASM_DIR`; a dependency's build script cannot pass
+  `--start-group`, so the archives are merged instead.
+- `telegramWeb` in `flake.nix`: crane builds `crates/telegram-web` with its
+  own fenix toolchain (so the emscripten target does not invalidate desktop
+  builds) and `wasm-bindgen-cli_0_2_129`, matching `Cargo.lock` exactly.
+
+On wasm the client has one thread. `crates/telegram/src/rt.rs` replaces the
+tokio runtime and the blocking receive thread with JS `setTimeout` timers and
+a local task that drains `td_receive(0)` at TDLib's scheduler timeout, at
+most 25 ms apart. `web/src/telegramWasm.ts` mounts IDBFS at `/tdlib` before
+the first command and saves it shortly after each command, every 30 s and on
+`pagehide`, pausing the receive loop during each copy.
+
+`nix flake check` checks the module's wasm magic, its wasm-bindgen API, the
+IndexedDB filesystem, and the Emscripten version.

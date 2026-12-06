@@ -116,8 +116,19 @@ async fn telegram_messages(
     app: tauri::AppHandle,
     id: String,
     chat_id: String,
+    before: Option<String>,
 ) -> Result<Vec<crm_chat_telegram::Message>, String> {
-    client(&app)?.messages(&id, &chat_id).await
+    client(&app)?
+        .messages(&id, &chat_id, before.as_deref())
+        .await
+}
+
+#[tauri::command]
+async fn telegram_chat_previews(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<Vec<crm_chat_telegram::ChatPreview>, String> {
+    client(&app)?.chat_previews(&id).await
 }
 
 #[tauri::command]
@@ -148,6 +159,7 @@ pub fn run() {
             telegram_submit_password,
             telegram_poll,
             telegram_load_account,
+            telegram_chat_previews,
             telegram_messages,
             telegram_logout,
             telegram_restore

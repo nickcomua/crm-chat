@@ -1,11 +1,11 @@
 import * as Array from 'effect/Array'
-import { SecureRandom } from 'effect/crypto'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Redacted from 'effect/Redacted'
 import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
+import { SecureRandom } from 'effect/crypto'
 import {
   Command,
   type Component,
@@ -17,13 +17,12 @@ import { Html } from 'effect/ui/html'
 import * as BrowserCrypto from '@effect/platform-browser/BrowserCrypto'
 
 import { readAppCredentials } from './appCredentials'
-import { StoredFace } from './chatFace'
+import { StoredFace, clockTime } from './chatFace'
 import { countryByIso, defaultCountryIso, dialFor } from './countries'
 import { Login } from './login'
 import { loginScreen } from './loginView'
 import { Message, RuntimeCredentials, Secret } from './message'
 import { chatShell } from './shellView'
-import { clockTime } from './tdlibProtocol'
 import {
   Account,
   accountFaces,
@@ -75,6 +74,8 @@ export const Model = Schema.Struct({
 export type Model = typeof Model.Type
 
 const loginError = desktopFailure
+// Rows from the top of a thread at which the next older page loads.
+const OLDER_THRESHOLD = 5
 export const LoadAppCredentials = Command.make('LoadAppCredentials', {}, () =>
   Effect.tryPromise(() => readAppCredentials()).pipe(
     Effect.map(credentials =>
@@ -165,14 +166,18 @@ export const Restore = Command.make(
     args: { apiId: Schema.String, apiHash: Secret },
   },
   ({ apiId, apiHash }) =>
-    Effect.tryPromise(() =>
-      restoreAccounts(Number(apiId), Redacted.value(apiHash)),
-    ).pipe(
-      Effect.map(accounts =>
-        Message.CompletedRestore({
-          accounts,
-          faces: accounts.flatMap(account => accountFaces(account.id)),
-        }),
+    Effect.tryPromise(async () => {
+      const accounts = await restoreAccounts(
+        Number(apiId),
+        Redacted.value(apiHash),
+      )
+      const faces = await Promise.all(
+        accounts.map(account => accountFaces(account.id)),
+      )
+      return { accounts, faces: faces.flat() }
+    }).pipe(
+      Effect.map(({ accounts, faces }) =>
+        Message.CompletedRestore({ accounts, faces }),
       ),
       Effect.catch(() =>
         Effect.succeed(Message.CompletedRestore({ accounts: [] })),
@@ -186,9 +191,9 @@ export const Refresh = Command.make(
   },
   ({ id }) =>
     Effect.tryPromise(() =>
-      loadAccount(id).then(account => ({
+      loadAccount(id).then(async account => ({
         account,
-        faces: accountFaces(id),
+        faces: await accountFaces(id),
       })),
     ).pipe(
       Effect.map(({ account, faces }) =>
@@ -200,18 +205,28 @@ export const Refresh = Command.make(
 export const LoadHistory = Command.make(
   'LoadHistory',
   {
-    args: { accountId: Schema.String, chatId: Schema.String },
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      before: Schema.optional(Schema.String),
+    },
   },
-  ({ accountId, chatId }) =>
-    Effect.tryPromise(() => loadMessages(accountId, chatId)).pipe(
+  ({ accountId, chatId, before }) =>
+    Effect.tryPromise(() => loadMessages(accountId, chatId, before)).pipe(
       Effect.map(messages =>
         Message.LoadedHistory({
           id: chatId,
+          older: before !== undefined,
+          // Messages without text are not shown, but still move the cursor.
+          oldestId: messages[0]?.id,
+          complete: messages.length === 0,
           lines: messages.flatMap(message =>
             message.text === ''
               ? []
               : [
                   {
+                    id: message.id,
+                    date: message.date,
                     text: message.text,
                     mine: message.outgoing,
                     time: clockTime(message.date),
@@ -221,7 +236,11 @@ export const LoadHistory = Command.make(
         }),
       ),
       Effect.catch(() =>
-        Effect.succeed(Message.LoadedHistory({ id: chatId, lines: [] })),
+        Effect.succeed(
+          before === undefined
+            ? Message.LoadedHistory({ id: chatId, lines: [] })
+            : Message.FailedOlderHistory({ id: chatId }),
+        ),
       ),
     ),
 )
@@ -250,10 +269,16 @@ const mergeFaces = (
       next.push(face)
       continue
     }
-    next[index] = {
-      ...face,
-      lines: face.lines.length > 0 ? face.lines : previous.lines,
-    }
+    // Previews never carry history; keep the loaded lines and their cursor.
+    next[index] =
+      face.lines.length > 0
+        ? face
+        : {
+            ...face,
+            lines: previous.lines,
+            oldestId: previous.oldestId,
+            older: previous.older,
+          }
   }
   return next
 }
@@ -659,9 +684,12 @@ export const update = AppDef.update({
       faces: current =>
         faces === undefined ? current : mergeFaces(current, faces),
     }),
-  LoadedHistory: ($, { id, lines }) =>
+  LoadedHistory: ($, { id, lines, older, oldestId, complete }) =>
     $.evolve({
       faces: current => {
+        const paging = {
+          older: complete === true ? ('Complete' as const) : ('Idle' as const),
+        }
         const index = current.findIndex(face => face.id === id)
         if (index < 0) {
           return [
@@ -673,12 +701,71 @@ export const update = AppDef.update({
               unread: 0,
               receipt: 'none' as const,
               lines,
+              oldestId,
+              ...paging,
             },
           ]
         }
-        return current.map(face => (face.id === id ? { ...face, lines } : face))
+        return current.map(face => {
+          if (face.id !== id) {
+            return face
+          }
+          if (older !== true) {
+            return { ...face, lines, oldestId, ...paging }
+          }
+          // An older page must move the cursor back. One that doesn't (an
+          // empty page, or the same messages again) ends paging, so a client
+          // that ignores `before` cannot make the thread request forever.
+          const moved =
+            oldestId !== undefined &&
+            face.oldestId !== undefined &&
+            Number(oldestId) < Number(face.oldestId)
+          const known = new Set(face.lines.map(line => line.id))
+          return {
+            ...face,
+            lines: moved
+              ? [...lines.filter(line => !known.has(line.id)), ...face.lines]
+              : face.lines,
+            oldestId: moved ? oldestId : face.oldestId,
+            older: moved && complete !== true ? 'Idle' : 'Complete',
+          }
+        })
       },
     }),
+  FailedOlderHistory: ($, { id }) =>
+    $.evolve({
+      faces: current =>
+        current.map(face =>
+          face.id === id ? { ...face, older: 'Idle' as const } : face,
+        ),
+    }),
+  // Load the page before the oldest message once the top rows are on screen.
+  ScrolledThread: ($, { id, first }) => {
+    const { model } = $
+    const face = model.faces.find(item => item.id === id)
+    if (
+      first > OLDER_THRESHOLD ||
+      model.fixturePreview ||
+      model.selectedAccountId === '' ||
+      face === undefined ||
+      face.oldestId === undefined ||
+      (face.older ?? 'Idle') !== 'Idle'
+    ) {
+      return $
+    }
+    return $.evolve({
+      faces: current =>
+        current.map(item =>
+          item.id === id ? { ...item, older: 'Loading' as const } : item,
+        ),
+    }).run(
+      LoadHistory.make({
+        accountId: model.selectedAccountId,
+        chatId: id,
+        before: face.oldestId,
+      }),
+    )
+  },
   FailedRefresh: $ =>
     $.evolve({
       status: 'Ready',
@@ -729,22 +816,23 @@ const storedTheme = (): Model['theme'] => {
 const showLogin = (model: Model): boolean =>
   model.login._tag !== 'Closed' || Array.isReadonlyArrayEmpty(model.accounts)
 
+const themeToggle = (model: Model, h: Html.H<Message>) =>
+  h.button
+    .class('tg-theme-toggle')
+    .attr(
+      'aria-label',
+      model.theme === 'Night' ? 'Switch to day theme' : 'Switch to night theme',
+    )
+    .on('click', Message.ClickedTheme())
+    .children(model.theme === 'Night' ? '☀' : '☾')
+
 export const view = (h: Html.H<Message>, model: Model) =>
   h.div
     .class(
       `app-wallpaper relative min-h-screen ${model.theme === 'Night' ? 'theme-night' : 'theme-day'}`,
     )
     .children(
-      h.button
-        .class('tg-theme-toggle')
-        .attr(
-          'aria-label',
-          model.theme === 'Night'
-            ? 'Switch to day theme'
-            : 'Switch to night theme',
-        )
-        .on('click', Message.ClickedTheme())
-        .children(model.theme === 'Night' ? '☀' : '☾'),
+      showLogin(model) ? themeToggle(model, h) : null,
       model.error === ''
         ? null
         : h.p

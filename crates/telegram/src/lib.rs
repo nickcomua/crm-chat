@@ -4,33 +4,36 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
-use serde_json::{json, Value};
-use tdlib_rs::enums::{AuthorizationState, Update};
+use serde_json::Value;
+use tdlib_rs::enums::{self, AuthorizationState, ChatType, MessageContent, Update};
+use tdlib_rs::{functions, types};
 use tokio::sync::{mpsc, watch};
+
+mod rt;
+
+/// Browser only: pause or resume TDLib's receive loop. The host pauses it
+/// while it saves the database to IndexedDB.
+#[cfg(target_os = "emscripten")]
+pub fn set_receive_paused(paused: bool) {
+    rt::set_receive_paused(paused);
+}
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 const STEP_TIMEOUT: Duration = Duration::from_secs(60);
+const HISTORY_LIMIT: usize = 40;
+/// Older history loads in pages of this many messages, getChatHistory's maximum.
+const OLDER_PAGE: usize = 100;
+const CHAT_LIMIT: i32 = 100;
 
 static RECEIVER_STARTED: AtomicBool = AtomicBool::new(false);
-
-const LOG_SILENCE_REQUESTS: [&str; 2] = [
-    r#"{"@type":"setLogVerbosityLevel","new_verbosity_level":0}"#,
-    r#"{"@type":"setLogStream","log_stream":{"@type":"logStreamEmpty"}}"#,
-];
 
 /// TDLib defaults to verbose stderr logging, which includes phone numbers,
 /// login codes, passwords, `api_hash`, and the database key. Both calls are
 /// synchronous and must finish before a client exists and before `receive` runs.
 fn silence_tdlib_logs() -> Result<(), String> {
-    for request in LOG_SILENCE_REQUESTS {
-        let response = tdlib_rs::execute(request).ok_or("could not silence TDLib logs")?;
-        let value: Value =
-            serde_json::from_str(&response).map_err(|_| "could not silence TDLib logs")?;
-        if value.get("@type").and_then(Value::as_str) != Some("ok") {
-            return Err("could not silence TDLib logs".into());
-        }
-    }
-    Ok(())
+    functions::set_log_verbosity_level_sync(0)
+        .and_then(|()| functions::set_log_stream_sync(enums::LogStream::Empty))
+        .map_err(|_| "could not silence TDLib logs".to_owned())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -60,6 +63,25 @@ pub struct Message {
     pub text: String,
     pub outgoing: bool,
     pub date: i32,
+}
+
+/// Whether the other side has read an outgoing message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Receipt {
+    None,
+    Sent,
+    Read,
+}
+
+/// A chat-list row's last message: text, time, unread count, read receipt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ChatPreview {
+    pub id: String,
+    pub text: String,
+    pub date: i32,
+    pub unread: i32,
+    pub receipt: Receipt,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -104,6 +126,7 @@ struct Shared {
 pub struct Client {
     root: PathBuf,
     shared: Arc<Shared>,
+    #[cfg(not(target_os = "emscripten"))]
     _runtime: Option<tokio::runtime::Runtime>,
 }
 
@@ -147,13 +170,12 @@ pub async fn prove_application_credentials(api_id: i32, api_hash: &str) -> Resul
     }
 }
 
-pub fn chat_kind(type_name: &str, is_channel: bool) -> Option<ChatKind> {
-    match type_name {
-        "chatTypePrivate" | "chatTypeSecret" => Some(ChatKind::Dialog),
-        "chatTypeBasicGroup" => Some(ChatKind::Group),
-        "chatTypeSupergroup" if is_channel => Some(ChatKind::Channel),
-        "chatTypeSupergroup" => Some(ChatKind::Group),
-        _ => None,
+pub fn chat_kind(chat_type: &ChatType) -> ChatKind {
+    match chat_type {
+        ChatType::Private(_) | ChatType::Secret(_) => ChatKind::Dialog,
+        ChatType::BasicGroup(_) => ChatKind::Group,
+        ChatType::Supergroup(supergroup) if supergroup.is_channel => ChatKind::Channel,
+        ChatType::Supergroup(_) => ChatKind::Group,
     }
 }
 
@@ -247,57 +269,20 @@ fn valid_account_id(id: &str) -> Result<(), String> {
     }
 }
 
-fn public_error(value: &Value) -> Option<String> {
-    if value.get("@type").and_then(Value::as_str) != Some("error") {
-        return None;
-    }
-    let message = value
-        .get("message")
-        .and_then(Value::as_str)
-        .unwrap_or("REQUEST_FAILED");
+/// Keeps Telegram's upper-case error codes. Free-text messages can echo
+/// request contents, so they become `REQUEST_FAILED`.
+fn public_error(error: types::Error) -> String {
+    let message = error.message;
     if !message.is_empty()
         && message.chars().all(|character| {
             character.is_ascii_uppercase() || character.is_ascii_digit() || character == '_'
         })
     {
-        Some(message.to_owned())
+        message
     } else {
-        Some("REQUEST_FAILED".into())
+        "REQUEST_FAILED".into()
     }
 }
-
-fn phase_from_state_json(state: &serde_json::Value) -> Option<Phase> {
-    match state.get("@type").and_then(serde_json::Value::as_str)? {
-        "authorizationStateWaitTdlibParameters" => Some(Phase::Opening),
-        "authorizationStateWaitPhoneNumber" => Some(Phase::WaitPhone),
-        "authorizationStateWaitCode" => Some(Phase::WaitCode),
-        "authorizationStateWaitPassword" => Some(Phase::WaitPassword),
-        "authorizationStateWaitOtherDeviceConfirmation" => Some(Phase::WaitQr(
-            state
-                .get("link")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("")
-                .to_owned(),
-        )),
-        "authorizationStateReady" => Some(Phase::Ready),
-        "authorizationStateClosed"
-        | "authorizationStateClosing"
-        | "authorizationStateLoggingOut" => Some(Phase::Closed),
-        _ => None,
-    }
-}
-
-fn phase_from_update_json(value: &serde_json::Value) -> Option<Phase> {
-    let state = if value.get("@type").and_then(serde_json::Value::as_str)
-        == Some("updateAuthorizationState")
-    {
-        value.get("authorization_state")?
-    } else {
-        value
-    };
-    phase_from_state_json(state)
-}
-
 fn apply_refreshed_phase(phase: &watch::Sender<Phase>, next: Phase) {
     if phase.borrow().clone() != next {
         publish(phase, next);
@@ -356,6 +341,34 @@ impl Client {
         }
     }
 
+    #[cfg(target_os = "emscripten")]
+    fn open_receiver(root: PathBuf) -> Result<Self, String> {
+        silence_tdlib_logs()?;
+        std::fs::create_dir_all(&root)
+            .map_err(|_| "could not create the TDLib directory".to_owned())?;
+        let shared = Arc::new(Shared {
+            slots: Mutex::new(std::collections::HashMap::new()),
+            ids: Mutex::new(std::collections::HashMap::new()),
+        });
+        // Same shape as native: the receiver decodes, a task applies.
+        let (tx, mut rx) = mpsc::unbounded_channel::<(Update, i32)>();
+        let handler = Arc::clone(&shared);
+        rt::spawn_local(async move {
+            while let Some((update, client_id)) = rx.recv().await {
+                if let Update::AuthorizationState(update) = update {
+                    apply_authorization(&handler, client_id, update.authorization_state).await;
+                }
+            }
+        });
+        rt::spawn_receiver(move |payload| {
+            if let Some(update) = tdlib_rs::decode_incoming(&payload) {
+                let _ = tx.send(update);
+            }
+        });
+        Ok(Self { root, shared })
+    }
+
+    #[cfg(not(target_os = "emscripten"))]
     fn open_receiver(root: PathBuf) -> Result<Self, String> {
         silence_tdlib_logs()?;
         std::fs::create_dir_all(&root)
@@ -396,6 +409,7 @@ impl Client {
     }
 }
 
+#[cfg(not(target_os = "emscripten"))]
 impl Drop for Client {
     fn drop(&mut self) {
         if let Some(runtime) = self._runtime.take() {
@@ -425,17 +439,9 @@ impl Client {
             return self.authorized(id, client_id).await;
         }
         let seen = self.phase(client_id);
-        let response = tdlib_rs::send_json(
-            client_id,
-            json!({
-                "@type": "setAuthenticationPhoneNumber",
-                "phone_number": phone,
-            }),
-        )
-        .await;
-        if let Some(error) = public_error(&response) {
-            return Err(error);
-        }
+        functions::set_authentication_phone_number(phone.to_owned(), None, client_id)
+            .await
+            .map_err(public_error)?;
         self.step_after_request(id, client_id, seen).await
     }
 
@@ -460,45 +466,27 @@ impl Client {
             return self.step_from_phase(id, client_id).await;
         }
         let seen = self.phase(client_id);
-        let response = tdlib_rs::send_json(
-            client_id,
-            json!({
-                "@type": "requestQrCodeAuthentication",
-                "other_user_ids": [],
-            }),
-        )
-        .await;
-        if let Some(error) = public_error(&response) {
-            return Err(error);
-        }
+        functions::request_qr_code_authentication(Vec::new(), client_id)
+            .await
+            .map_err(public_error)?;
         self.step_after_request(id, client_id, seen).await
     }
 
     pub async fn submit_code(&self, id: &str, code: &str) -> Result<AuthStep, String> {
         let client_id = self.client_id(id)?;
         let seen = self.phase(client_id);
-        let response = tdlib_rs::send_json(
-            client_id,
-            json!({"@type": "checkAuthenticationCode", "code": code}),
-        )
-        .await;
-        if let Some(error) = public_error(&response) {
-            return Err(error);
-        }
+        functions::check_authentication_code(code.to_owned(), client_id)
+            .await
+            .map_err(public_error)?;
         self.step_after_request(id, client_id, seen).await
     }
 
     pub async fn submit_password(&self, id: &str, password: &str) -> Result<AuthStep, String> {
         let client_id = self.client_id(id)?;
         let seen = self.phase(client_id);
-        let response = tdlib_rs::send_json(
-            client_id,
-            json!({"@type": "checkAuthenticationPassword", "password": password}),
-        )
-        .await;
-        if let Some(error) = public_error(&response) {
-            return Err(error);
-        }
+        functions::check_authentication_password(password.to_owned(), client_id)
+            .await
+            .map_err(public_error)?;
         self.step_after_request(id, client_id, seen).await
     }
 
@@ -508,20 +496,15 @@ impl Client {
             return Err("QR login link was not accepted".into());
         }
         let client_id = self.client_id(id)?;
-        let response = tdlib_rs::send_json(
-            client_id,
-            json!({"@type": "confirmQrCodeAuthentication", "link": link}),
-        )
-        .await;
-        if let Some(error) = public_error(&response) {
-            return Err(error);
-        }
+        functions::confirm_qr_code_authentication(link.to_owned(), client_id)
+            .await
+            .map_err(public_error)?;
         Ok(())
     }
 
     pub async fn poll(&self, id: &str) -> Result<AuthStep, String> {
         let client_id = self.client_id(id)?;
-        let _ = tokio::time::timeout(Duration::from_secs(2), self.refresh_phase(client_id)).await;
+        let _ = rt::timeout(Duration::from_secs(2), self.refresh_phase(client_id)).await;
         self.step_from_phase(id, client_id).await
     }
 
@@ -533,43 +516,89 @@ impl Client {
         self.read_account(id, client_id).await
     }
 
-    pub async fn messages(&self, id: &str, chat_id: &str) -> Result<Vec<Message>, String> {
+    /// A page of a chat's history, oldest first. With `before` unset it is the
+    /// newest `HISTORY_LIMIT` messages; with `before` (a message id from an
+    /// earlier page) it is up to `OLDER_PAGE` messages older than that one.
+    /// An empty page means the start of the chat was reached.
+    pub async fn messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        before: Option<&str>,
+    ) -> Result<Vec<Message>, String> {
         let client_id = self.client_id(id)?;
         let td_chat_id = chat_tdlib_id(id, chat_id)?;
-        let response = tdlib_rs::send_json(
-            client_id,
-            json!({
-                "@type": "getChatHistory",
-                "chat_id": td_chat_id,
-                "from_message_id": 0,
-                "offset": 0,
-                "limit": 40,
-                "only_local": false,
-            }),
-        )
-        .await;
-        if let Some(error) = public_error(&response) {
-            return Err(error);
+        let (limit, mut from_message_id) = match before {
+            None => (HISTORY_LIMIT, 0),
+            Some(before) => (
+                OLDER_PAGE,
+                before
+                    .parse::<i64>()
+                    .map_err(|_| "message id is not a Telegram id".to_owned())?,
+            ),
+        };
+        // getChatHistory includes `from_message_id` itself and may answer with
+        // fewer messages than asked (only what it has cached), so page backwards
+        // until `limit` or an empty page, skipping messages already seen.
+        let mut seen: std::collections::HashSet<String> =
+            before.map(str::to_owned).into_iter().collect();
+        let mut parsed: Vec<Message> = Vec::new();
+        while parsed.len() < limit {
+            let remaining = i32::try_from(limit - parsed.len()).unwrap_or(1);
+            let enums::Messages::Messages(page) = functions::get_chat_history(
+                td_chat_id,
+                from_message_id,
+                0,
+                remaining,
+                false,
+                client_id,
+            )
+            .await
+            .map_err(public_error)?;
+            let count = parsed.len();
+            for message in page.messages.into_iter().flatten().map(message_from_td) {
+                if seen.insert(message.id.clone()) {
+                    parsed.push(message);
+                }
+            }
+            if parsed.len() == count {
+                break;
+            }
+            let Some(oldest) = parsed.last().and_then(|m| m.id.parse::<i64>().ok()) else {
+                break;
+            };
+            from_message_id = oldest;
         }
-        let messages = response
-            .get("messages")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let mut parsed = messages
-            .iter()
-            .filter_map(message_from_json)
-            .collect::<Vec<_>>();
         parsed.reverse();
         Ok(parsed)
+    }
+
+    /// The last message of every chat in the main list. Call after
+    /// `load_account`, which loads the list.
+    pub async fn chat_previews(&self, id: &str) -> Result<Vec<ChatPreview>, String> {
+        let client_id = self.client_id(id)?;
+        if !matches!(self.phase(client_id), Phase::Ready) {
+            return Err("account is not logged in".into());
+        }
+        let enums::Chats::Chats(chats) =
+            functions::get_chats(Some(enums::ChatList::Main), CHAT_LIMIT, client_id)
+                .await
+                .map_err(public_error)?;
+        let mut previews = Vec::new();
+        for td_chat_id in chats.chat_ids {
+            if let Ok(enums::Chat::Chat(chat)) = functions::get_chat(td_chat_id, client_id).await {
+                previews.extend(chat_preview(id, chat));
+            }
+        }
+        Ok(previews)
     }
 
     pub async fn logout(&self, id: &str) -> Result<(), String> {
         let Some(client_id) = self.ids().get(id).copied() else {
             return Ok(());
         };
-        let response = tdlib_rs::send_json(client_id, json!({"@type": "logOut"})).await;
-        if let Some(error) = public_error(&response) {
+        if let Err(error) = functions::log_out(client_id).await {
+            let error = public_error(error);
             if error != "REQUEST_FAILED" {
                 return Err(error);
             }
@@ -667,25 +696,16 @@ impl Client {
     }
 
     async fn refresh_phase(&self, client_id: i32) -> Result<Phase, String> {
-        let response =
-            tdlib_rs::send_json(client_id, json!({"@type": "getAuthorizationState"})).await;
-        if let Some(error) = public_error(&response) {
-            return Err(error);
-        }
-        if let Some(phase) = phase_from_update_json(&response) {
-            if matches!(phase, Phase::Opening) {
-                apply_authorization(
-                    &self.shared,
-                    client_id,
-                    AuthorizationState::WaitTdlibParameters,
-                )
-                .await;
-            } else if let Some(slot) = self.shared.slots.lock().expect("slots").get(&client_id) {
-                // A re-read is not a new authorization, so the generation stays.
-                // A different phase is still published: the update may have
-                // been missed, and the waiter must not sit until the timeout.
-                apply_refreshed_phase(&slot.phase, phase);
-            }
+        let state = functions::get_authorization_state(client_id)
+            .await
+            .map_err(public_error)?;
+        if matches!(state, AuthorizationState::WaitTdlibParameters) {
+            apply_authorization(&self.shared, client_id, state).await;
+        } else if let Some(slot) = self.shared.slots.lock().expect("slots").get(&client_id) {
+            // A re-read is not a new authorization, so the generation stays.
+            // A different phase is still published: the update may have
+            // been missed, and the waiter must not sit until the timeout.
+            apply_refreshed_phase(&slot.phase, phase_from_authorization(state));
         }
         Ok(self.phase(client_id))
     }
@@ -720,8 +740,8 @@ impl Client {
                         return Err("account is not open".into());
                     }
                 }
-                _ = tokio::time::sleep(slice) => {
-                    let _ = tokio::time::timeout(slice, self.refresh_phase(client_id)).await;
+                () = rt::sleep(slice) => {
+                    let _ = rt::timeout(slice, self.refresh_phase(client_id)).await;
                 }
             }
         }
@@ -759,7 +779,7 @@ impl Client {
     }
 
     async fn authorized(&self, id: &str, client_id: i32) -> Result<AuthStep, String> {
-        match tokio::time::timeout(Duration::from_secs(5), self.read_account(id, client_id)).await {
+        match rt::timeout(Duration::from_secs(5), self.read_account(id, client_id)).await {
             Ok(Ok(account)) => Ok(AuthStep::Authorized { account }),
             Ok(Err(_)) | Err(_) => Ok(AuthStep::Authorized {
                 account: Account {
@@ -772,13 +792,9 @@ impl Client {
     }
 
     async fn read_account(&self, id: &str, client_id: i32) -> Result<Account, String> {
-        let me = tdlib_rs::send_json(client_id, json!({"@type": "getMe"})).await;
-        if let Some(error) = public_error(&me) {
-            return Err(error);
-        }
-        let title = [me.get("first_name"), me.get("last_name")]
+        let enums::User::User(me) = functions::get_me(client_id).await.map_err(public_error)?;
+        let title = [me.first_name.as_str(), me.last_name.as_str()]
             .into_iter()
-            .filter_map(|value| value.and_then(Value::as_str))
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(" ");
@@ -787,69 +803,32 @@ impl Client {
         } else {
             title
         };
-        let _ = tdlib_rs::send_json(
-            client_id,
-            json!({
-                "@type": "loadChats",
-                "chat_list": {"@type": "chatListMain"},
-                "limit": 100,
-            }),
-        )
-        .await;
-        let chats = tdlib_rs::send_json(
-            client_id,
-            json!({
-                "@type": "getChats",
-                "chat_list": {"@type": "chatListMain"},
-                "limit": 100,
-            }),
-        )
-        .await;
-        if public_error(&chats).is_some() {
+        // loadChats answers 404 once every chat is loaded, which is not a failure.
+        let _ = functions::load_chats(Some(enums::ChatList::Main), CHAT_LIMIT, client_id).await;
+        let Ok(enums::Chats::Chats(chats)) =
+            functions::get_chats(Some(enums::ChatList::Main), CHAT_LIMIT, client_id).await
+        else {
             return Ok(Account {
                 id: id.to_owned(),
                 title,
                 chats: Vec::new(),
             });
-        }
-        let ids = chats
-            .get("chat_ids")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+        };
         let mut parsed = Vec::new();
-        for chat_id in ids {
-            let Some(td_chat_id) = chat_id.as_i64() else {
+        for td_chat_id in chats.chat_ids {
+            let Ok(enums::Chat::Chat(chat)) = functions::get_chat(td_chat_id, client_id).await
+            else {
                 continue;
             };
-            let chat = tdlib_rs::send_json(
-                client_id,
-                json!({"@type": "getChat", "chat_id": td_chat_id}),
-            )
-            .await;
-            if public_error(&chat).is_some() {
-                continue;
-            }
-            let Some(kind) = chat.get("type").and_then(|value| {
-                chat_kind(
-                    value.get("@type").and_then(Value::as_str).unwrap_or(""),
-                    value
-                        .get("is_channel")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false),
-                )
-            }) else {
-                continue;
+            let chat_title = if chat.title.is_empty() {
+                "Unnamed chat".to_owned()
+            } else {
+                chat.title
             };
-            let chat_title = chat
-                .get("title")
-                .and_then(Value::as_str)
-                .filter(|title| !title.is_empty())
-                .unwrap_or("Unnamed chat");
             parsed.push(Chat {
                 id: format!("{id}:{td_chat_id}"),
-                title: chat_title.to_owned(),
-                kind,
+                title: chat_title,
+                kind: chat_kind(&chat.r#type),
             });
         }
         Ok(Account {
@@ -867,8 +846,8 @@ impl Client {
     }
 }
 
-fn apply_parameter_response(shared: &Shared, client_id: i32, response: &Value) {
-    let Some(error) = public_error(response) else {
+fn apply_parameter_response(shared: &Shared, client_id: i32, response: Result<(), String>) {
+    let Err(error) = response else {
         return;
     };
     let mut slots = shared.slots.lock().expect("slots");
@@ -885,7 +864,7 @@ fn apply_parameter_response(shared: &Shared, client_id: i32, response: &Value) {
 }
 
 async fn send_parameters(shared: &Shared, client_id: i32) {
-    let parameters = {
+    let (directory, api_id, api_hash) = {
         let mut slots = shared.slots.lock().expect("slots");
         let Some(slot) = slots.get_mut(&client_id) else {
             return;
@@ -894,26 +873,31 @@ async fn send_parameters(shared: &Shared, client_id: i32) {
             return;
         }
         slot.parameters_sent = true;
-        json!({
-            "@type": "setTdlibParameters",
-            "use_test_dc": false,
-            "database_directory": slot.directory,
-            "files_directory": slot.directory.join("files"),
-            "database_encryption_key": "",
-            "use_file_database": true,
-            "use_chat_info_database": true,
-            "use_message_database": true,
-            "use_secret_chats": false,
-            "api_id": slot.api_id,
-            "api_hash": slot.api_hash,
-            "system_language_code": "en",
-            "device_model": "CRM Chat",
-            "system_version": "",
-            "application_version": "0.1.0",
-        })
+        (slot.directory.clone(), slot.api_id, slot.api_hash.clone())
     };
-    let response = tdlib_rs::send_json(client_id, parameters).await;
-    apply_parameter_response(shared, client_id, &response);
+    let response = match (directory.to_str(), directory.join("files").to_str()) {
+        (Some(database), Some(files)) => functions::set_tdlib_parameters(
+            false,
+            database.to_owned(),
+            files.to_owned(),
+            String::new(),
+            true,
+            true,
+            true,
+            false,
+            api_id,
+            api_hash,
+            "en".into(),
+            "CRM Chat".into(),
+            String::new(),
+            "0.1.0".into(),
+            client_id,
+        )
+        .await
+        .map_err(public_error),
+        _ => Err("the TDLib directory is not UTF-8".into()),
+    };
+    apply_parameter_response(shared, client_id, response);
 }
 
 async fn apply_authorization(shared: &Shared, client_id: i32, state: AuthorizationState) {
@@ -935,46 +919,113 @@ fn chat_tdlib_id(account_id: &str, chat_id: &str) -> Result<i64, String> {
         .map_err(|_| "chat id is not a local identifier".into())
 }
 
-fn message_from_json(value: &Value) -> Option<Message> {
-    let id = value.get("id").and_then(Value::as_i64)?;
-    let content = value.get("content")?;
-    let type_name = content.get("@type").and_then(Value::as_str).unwrap_or("");
-    let text = if type_name == "messageText" {
-        content
-            .pointer("/text/text")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned()
-    } else if type_name.is_empty() {
-        String::new()
+/// `read_up_to` is the chat's last_read_outbox_message_id.
+fn receipt(outgoing: bool, message_id: i64, read_up_to: i64) -> Receipt {
+    if !outgoing {
+        Receipt::None
+    } else if message_id <= read_up_to {
+        Receipt::Read
     } else {
-        type_name.trim_start_matches("message").to_owned()
-    };
-    Some(Message {
-        id: id.to_string(),
-        text,
-        outgoing: value
-            .get("is_outgoing")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        date: value.get("date").and_then(Value::as_i64).unwrap_or(0) as i32,
+        Receipt::Sent
+    }
+}
+
+fn chat_preview(account_id: &str, chat: types::Chat) -> Option<ChatPreview> {
+    let last = chat.last_message?;
+    let receipt = receipt(last.is_outgoing, last.id, chat.last_read_outbox_message_id);
+    let message = message_from_td(last);
+    if message.text.is_empty() {
+        return None;
+    }
+    Some(ChatPreview {
+        id: format!("{account_id}:{}", chat.id),
+        text: message.text,
+        date: message.date,
+        unread: chat.unread_count.max(0),
+        receipt,
     })
+}
+
+fn message_from_td(message: types::Message) -> Message {
+    Message {
+        id: message.id.to_string(),
+        text: content_text(message.content),
+        outgoing: message.is_outgoing,
+        date: message.date,
+    }
+}
+
+/// Text for a message body. Media without text is labelled by its kind, the
+/// same words the web chat list uses.
+fn content_text(content: MessageContent) -> String {
+    // Media shows its caption when it has one, else a label.
+    let labelled = |caption: types::FormattedText, label: &str| {
+        if caption.text.trim().is_empty() {
+            label.to_owned()
+        } else {
+            caption.text
+        }
+    };
+    let or = |text: String, label: &str| {
+        if text.trim().is_empty() {
+            label.to_owned()
+        } else {
+            text
+        }
+    };
+    match content {
+        MessageContent::MessageText(text) => text.text.text,
+        MessageContent::MessagePhoto(photo) => labelled(photo.caption, "Photo"),
+        MessageContent::MessageVideo(video) => labelled(video.caption, "Video"),
+        MessageContent::MessageAnimation(gif) => labelled(gif.caption, "GIF"),
+        MessageContent::MessageSticker(sticker) => or(sticker.sticker.emoji, "Sticker"),
+        MessageContent::MessageVoiceNote(_) => "Voice message".into(),
+        MessageContent::MessageVideoNote(_) => "Video message".into(),
+        MessageContent::MessageAudio(audio) => {
+            let title = or(audio.audio.title, &audio.audio.file_name);
+            or(title, "Audio file")
+        }
+        MessageContent::MessageDocument(document) => {
+            let name = or(document.document.file_name, "File");
+            labelled(document.caption, &name)
+        }
+        MessageContent::MessageContact(_) => "Contact".into(),
+        MessageContent::MessageLocation(_) => "Location".into(),
+        MessageContent::MessageVenue(venue) => or(venue.venue.title, "Location"),
+        MessageContent::MessagePoll(poll) => or(poll.poll.question.text, "Poll"),
+        MessageContent::MessageGame(game) => or(game.game.title, "Game"),
+        MessageContent::MessageDice(dice) => or(dice.emoji, "🎲"),
+        MessageContent::MessageContactRegistered => "joined Telegram".into(),
+        MessageContent::MessageExpiredPhoto => "Photo has expired".into(),
+        MessageContent::MessageExpiredVideo => "Video has expired".into(),
+        MessageContent::MessageCall(call) => match call.discard_reason {
+            enums::CallDiscardReason::Missed | enums::CallDiscardReason::Declined => {
+                "Missed call".into()
+            }
+            _ => "Call".into(),
+        },
+        MessageContent::MessageUnsupported => "Unsupported message".into(),
+        // Service messages and newer kinds: no preview text. The chat list
+        // then shows the chat kind, and the web history skips the message.
+        _ => String::new(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         apply_authorization, apply_parameter_response, apply_refreshed_phase, chat_kind,
-        chat_tdlib_id, database_root_from, phase_from_update_json, public_error, publish,
-        publish_authorization, require_desktop_authorized, send_parameters, valid_account_id,
-        Account, AuthStep, Chat, ChatKind, Client, Phase, Shared, Slot, LOG_SILENCE_REQUESTS,
+        chat_tdlib_id, content_text, database_root_from, phase_from_authorization, public_error,
+        publish, publish_authorization, require_desktop_authorized, send_parameters,
+        silence_tdlib_logs, valid_account_id, Account, AuthStep, Chat, ChatKind, Client, Phase,
+        Shared, Slot,
     };
-    use serde_json::json;
+    use super::{receipt, ChatPreview, Receipt};
     use std::path::Path;
     use std::sync::Mutex;
     use std::time::Duration;
-    use tdlib_rs::enums::AuthorizationState;
-    use tdlib_rs::types::AuthorizationStateWaitOtherDeviceConfirmation;
+    use tdlib_rs::enums::{AuthorizationState, ChatType, MessageContent};
+    use tdlib_rs::types::{self, AuthorizationStateWaitOtherDeviceConfirmation};
 
     fn test_shared() -> Shared {
         Shared {
@@ -1074,8 +1125,8 @@ mod tests {
         });
         assert!(matches!(slot_phase(&shared, client_id), Phase::Ready));
         assert!(matches!(
-            phase_from_update_json(&json!({"@type": "authorizationStateReady"})),
-            Some(Phase::Ready)
+            phase_from_authorization(AuthorizationState::Ready),
+            Phase::Ready
         ));
     }
 
@@ -1241,8 +1292,8 @@ mod tests {
             Phase::WaitQr("tg://login?token=abc".into()),
             true,
         );
-        let error = json!({"@type": "error", "message": "Unexpected setTdlibParameters"});
-        apply_parameter_response(&shared, client_id, &error);
+        let error = || Err(public_error(tdlib_error("Unexpected setTdlibParameters")));
+        apply_parameter_response(&shared, client_id, error());
         assert!(matches!(
             slot_phase(&shared, client_id),
             Phase::WaitQr(ref link) if link == "tg://login?token=abc"
@@ -1257,7 +1308,7 @@ mod tests {
                 .phase,
             Phase::Ready,
         );
-        apply_parameter_response(&shared, client_id, &error);
+        apply_parameter_response(&shared, client_id, error());
         assert!(matches!(slot_phase(&shared, client_id), Phase::Ready));
         publish(
             &shared
@@ -1269,7 +1320,7 @@ mod tests {
                 .phase,
             Phase::Opening,
         );
-        apply_parameter_response(&shared, client_id, &error);
+        apply_parameter_response(&shared, client_id, error());
         assert!(matches!(
             slot_phase(&shared, client_id),
             Phase::Failed(ref message) if message == "REQUEST_FAILED"
@@ -1278,21 +1329,71 @@ mod tests {
 
     #[test]
     fn classifies_the_three_chat_kinds() {
-        assert_eq!(chat_kind("chatTypePrivate", false), Some(ChatKind::Dialog));
-        assert_eq!(chat_kind("chatTypeSecret", false), Some(ChatKind::Dialog));
+        let supergroup = |is_channel| {
+            ChatType::Supergroup(types::ChatTypeSupergroup {
+                supergroup_id: 1,
+                is_channel,
+            })
+        };
         assert_eq!(
-            chat_kind("chatTypeBasicGroup", false),
-            Some(ChatKind::Group)
+            chat_kind(&ChatType::Private(types::ChatTypePrivate { user_id: 1 })),
+            ChatKind::Dialog
         );
         assert_eq!(
-            chat_kind("chatTypeSupergroup", false),
-            Some(ChatKind::Group)
+            chat_kind(&ChatType::BasicGroup(types::ChatTypeBasicGroup {
+                basic_group_id: 1
+            })),
+            ChatKind::Group
         );
+        assert_eq!(chat_kind(&supergroup(false)), ChatKind::Group);
+        assert_eq!(chat_kind(&supergroup(true)), ChatKind::Channel);
+    }
+
+    #[test]
+    fn message_text_and_media_labels() {
+        // Decoded from TDLib's JSON shape, the same path real responses take.
+        let content = |json: &str| -> MessageContent {
+            serde_json::from_str(json).expect("TDLib message content")
+        };
+        let text = content(
+            r#"{"@type":"messageText","text":{"@type":"formattedText","text":"hello","entities":[]}}"#,
+        );
+        assert_eq!(content_text(text), "hello");
+        let contact = content(
+            r#"{"@type":"messageContact","contact":{"@type":"contact","phone_number":"","first_name":"","last_name":"","vcard":"","user_id":0}}"#,
+        );
+        assert_eq!(content_text(contact), "Contact");
+        let joined = content(r#"{"@type":"messageContactRegistered"}"#);
+        assert_eq!(content_text(joined), "joined Telegram");
+        let expired = content(r#"{"@type":"messageExpiredPhoto"}"#);
+        assert_eq!(content_text(expired), "Photo has expired");
+        let service = content(r#"{"@type":"messageChatDeletePhoto"}"#);
+        assert_eq!(content_text(service), "");
+    }
+
+    #[test]
+    fn preview_receipts_follow_the_read_outbox_marker() {
+        assert_eq!(receipt(false, 42, 100), Receipt::None);
+        assert_eq!(receipt(true, 42, 41), Receipt::Sent);
+        assert_eq!(receipt(true, 42, 42), Receipt::Read);
+    }
+
+    #[test]
+    fn chat_preview_serializes_for_the_web_chat_list() {
+        let preview = ChatPreview {
+            id: "acct:7".into(),
+            text: "see you".into(),
+            date: 1_700_000_000,
+            unread: 2,
+            receipt: Receipt::Read,
+        };
         assert_eq!(
-            chat_kind("chatTypeSupergroup", true),
-            Some(ChatKind::Channel)
+            serde_json::to_value(&preview).unwrap(),
+            serde_json::json!({
+                "id": "acct:7", "text": "see you", "date": 1_700_000_000,
+                "unread": 2, "receipt": "read"
+            })
         );
-        assert_eq!(chat_kind("chatTypeUnknown", false), None);
     }
 
     #[test]
@@ -1317,15 +1418,8 @@ mod tests {
     }
 
     #[test]
-    fn log_silence_runs_before_a_client_and_names_no_secrets() {
-        assert!(LOG_SILENCE_REQUESTS[0].contains("setLogVerbosityLevel"));
-        assert!(LOG_SILENCE_REQUESTS[0].contains("\"new_verbosity_level\":0"));
-        assert!(LOG_SILENCE_REQUESTS[1].contains("logStreamEmpty"));
-        for request in LOG_SILENCE_REQUESTS {
-            assert!(!request.contains("api_hash"));
-            assert!(!request.contains("phone"));
-            assert!(!request.contains("password"));
-        }
+    fn log_silence_is_typed_and_runs_before_a_client() {
+        silence_tdlib_logs().expect("TDLib accepted both synchronous log calls");
     }
 
     #[test]
@@ -1378,16 +1472,23 @@ mod tests {
         assert!(logged.iter().all(|line| !line.contains(canary)));
     }
 
+    fn tdlib_error(message: &str) -> types::Error {
+        types::Error {
+            code: 400,
+            message: message.into(),
+        }
+    }
+
     #[test]
     fn errors_keep_telegram_codes_and_drop_free_text() {
         assert_eq!(
-            public_error(&json!({"@type": "error", "message": "PHONE_CODE_INVALID"})).as_deref(),
-            Some("PHONE_CODE_INVALID")
+            public_error(tdlib_error("PHONE_CODE_INVALID")),
+            "PHONE_CODE_INVALID"
         );
         assert_eq!(
-            public_error(&json!({"@type": "error", "message": "phone +1 secret"})).as_deref(),
-            Some("REQUEST_FAILED")
+            public_error(tdlib_error("phone +1 secret")),
+            "REQUEST_FAILED"
         );
-        assert_eq!(public_error(&json!({"@type": "ok"})), None);
+        assert_eq!(public_error(tdlib_error("")), "REQUEST_FAILED");
     }
 }

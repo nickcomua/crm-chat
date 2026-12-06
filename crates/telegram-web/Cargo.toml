@@ -1,0 +1,21 @@
+[package]
+name = "crm-chat-telegram-web"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The Telegram client for the web shell: crm-chat-telegram on wasm32-unknown-emscripten with TDLib linked in"
+
+# Emscripten links a `bin` as a self-contained module; wasm-bindgen generates
+# its JS API (`emcc -sWASM_BINDGEN`). On every other target this is an empty
+# binary, so the workspace still builds and tests natively.
+[[bin]]
+name = "crm-chat-telegram-web"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "emscripten")'.dependencies]
+crm-chat-telegram = { path = "../telegram" }
+serde = "1"
+serde_json = "1"
+wasm-bindgen = "0.2.129"
+wasm-bindgen-futures = "0.4.79"
+js-sys = "0.3.106"

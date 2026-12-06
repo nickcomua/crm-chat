@@ -17,6 +17,18 @@ unsafe extern "C" {
     fn td_execute(request: *const c_char) -> *const c_char;
 }
 
+// crm-chat: shim in libtdwasm.a, td::ConcurrentScheduler's
+// emscripten_get_main_timeout (see nix/tdlib-wasm-static.nix).
+#[cfg(target_os = "emscripten")]
+unsafe extern "C" {
+    fn crm_td_main_timeout() -> c_double;
+}
+
+#[cfg(target_os = "emscripten")]
+pub(crate) fn main_timeout() -> f64 {
+    unsafe { crm_td_main_timeout() }
+}
+
 pub(crate) fn create_client() -> i32 {
     unsafe { td_create_client_id() }
 }

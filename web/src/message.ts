@@ -58,7 +58,18 @@ export const Message = UiSchema.TaggedEnum({
     account: Account,
     faces: Schema.optional(Schema.Array(StoredFace)),
   },
-  LoadedHistory: { id: Schema.String, lines: Schema.Array(ChatLine) },
+  LoadedHistory: {
+    id: Schema.String,
+    lines: Schema.Array(ChatLine),
+    // A page of older messages to put before the loaded ones.
+    older: Schema.optional(Schema.Boolean),
+    // The page's oldest message id, including messages without text.
+    oldestId: Schema.optional(Schema.String),
+    // No messages before this page.
+    complete: Schema.optional(Schema.Boolean),
+  },
+  FailedOlderHistory: { id: Schema.String },
+  ScrolledThread: { id: Schema.String, first: Schema.Number },
   FailedRefresh: {},
   CompletedDisconnect: {},
 })

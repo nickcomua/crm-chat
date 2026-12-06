@@ -6,7 +6,7 @@ Interview record for [KAM-41](https://linear.app/kaminazuma/issue/KAM-41/share-o
 
 ## Accepted
 
-- The core compiles for Linux and wasm32. TypeScript types are generated from it. The web shell does not instantiate WASM. The desktop shell does not call native Rust. Fixture values live in the web shell and are checked against the generated types. The core exports types only: no fixture function and no chat-list API.
+- The core compiles for Linux and wasm32. TypeScript types are generated from it. The web shell does not instantiate WASM (superseded: the web shell now loads `crates/telegram-web`, the Telegram client compiled to wasm; see `tdlib.md`). The desktop shell does not call native Rust. Fixture values live in the web shell and are checked against the generated types. The core exports types only: no fixture function and no chat-list API.
 - The desktop shell shows the fixture because it opens the same page. It does not depend on the core in this ticket.
 - wasm32 acceptance is that the core compiles for wasm32. This ticket does not publish a browser module. The core does not depend on grammers or any socket crate.
 - The fixture is one dialog, one group, and one channel, in one list. Each row shows the title and the kind, and nothing else. No unread count, preview, time, avatar, pin, mute, or account. No sort and no kind sections.
