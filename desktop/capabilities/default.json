@@ -13,6 +13,15 @@
     "allow-telegram-load-account",
     "allow-telegram-chat-previews",
     "allow-telegram-messages",
+    "allow-telegram-send-message",
+    "allow-telegram-set-draft",
+    "allow-telegram-updates",
+    "allow-telegram-file",
+    "allow-telegram-send-media",
+    "allow-telegram-keep",
+    "allow-telegram-open-secret",
+    "allow-telegram-presence",
+    "allow-telegram-mark-read",
     "allow-telegram-logout",
     "allow-telegram-restore"
   ]

@@ -21,14 +21,8 @@
   --tg-badge-muted: #c4c9cc;
   --tg-pill: rgba(36, 60, 30, 0.32);
   color: var(--tg-text);
-  background-color: #d7ebc4;
-  background-image:
-    url('/wallpaper-day.svg'),
-    linear-gradient(165deg, #e8f5cf 0%, #b7d89a 46%, #a9d4c2 100%);
-  background-repeat: repeat, no-repeat;
-  background-size:
-    320px 320px,
-    cover;
+  /* A plain gray chat background, as in Telegram Web's default. */
+  background-color: #dfe3e7;
 }
 
 .theme-night {
@@ -52,14 +46,510 @@
   --tg-badge-muted: #5e6166;
   --tg-pill: rgba(0, 0, 0, 0.45);
   color: var(--tg-text);
-  background-color: #0e0b14;
-  background-image:
-    url('/wallpaper.svg?v=9'),
-    linear-gradient(165deg, #17111f 0%, #0c0a10 48%, #160f22 100%);
-  background-repeat: repeat, no-repeat;
-  background-size:
-    320px 320px,
-    cover;
+  background-color: #181818;
+}
+
+/* Media in messages. */
+.tg-blur {
+  filter: blur(14px);
+  transform: scale(1.12);
+}
+
+.tg-avatar img {
+  display: block;
+}
+
+.tg-media {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.08);
+  max-width: 100%;
+}
+
+.tg-media-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tg-media-round {
+  border-radius: 999px;
+}
+
+.tg-media-sticker {
+  background: transparent;
+}
+
+.tg-media-sticker .tg-media-fill {
+  object-fit: contain;
+}
+
+.tg-media-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tg-media-tap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  color: #fff;
+  cursor: pointer;
+}
+
+.tg-media-tap {
+  width: 54px;
+  height: 54px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(6px);
+  font-size: 20px;
+}
+
+/* Media bubbles, laid out as Telegram Web does. */
+
+/* Photo, video, GIF: the media fills the bubble, no frame around it. */
+.tg-bubble.tg-bubble-visual {
+  padding: 0;
+  overflow: hidden;
+}
+
+.tg-bubble-visual .tg-media {
+  border-radius: 0;
+}
+
+.tg-bubble-visual-only {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+
+.tg-bubble-visual .tg-media-caption {
+  padding: 0.375rem 0.5rem 0.375rem 0.625rem;
+}
+
+/* Voice notes and audio files, drawn like Telegram's player. */
+.tg-listen {
+  --listen-accent: var(--tg-primary);
+  --listen-bar: rgba(51, 144, 236, 0.35);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 240px;
+  padding: 4px 2px 0;
+}
+
+.tg-bubble-out .tg-listen {
+  --listen-accent: #4fae4e;
+  --listen-bar: rgba(79, 174, 78, 0.38);
+}
+
+.theme-night .tg-bubble-out .tg-listen {
+  --listen-accent: #ffffff;
+  --listen-bar: rgba(255, 255, 255, 0.4);
+}
+
+.tg-listen-button {
+  display: flex;
+  flex-shrink: 0;
+  width: 48px;
+  height: 48px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 999px;
+  background: var(--listen-accent);
+  background-position: center;
+  background-size: cover;
+  color: #fff;
+  cursor: pointer;
+  transition: filter 0.15s;
+}
+
+.theme-night .tg-bubble-out .tg-listen-button {
+  color: var(--tg-bubble-out);
+}
+
+.tg-listen-button:hover {
+  filter: brightness(1.08);
+}
+
+.tg-listen-cover svg {
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+}
+
+.tg-listen-button svg {
+  margin-left: 1px;
+}
+
+.tg-listen-body {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tg-listen-title {
+  overflow: hidden;
+  font-size: 14.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tg-wave {
+  display: flex;
+  height: 24px;
+  align-items: flex-end;
+  gap: 2px;
+  cursor: pointer;
+}
+
+.tg-wave-bar {
+  width: 3px;
+  flex-shrink: 0;
+  border-radius: 2px;
+  background: var(--listen-bar);
+  transition: background-color 0.12s;
+}
+
+.tg-wave-played {
+  background: var(--listen-accent);
+}
+
+.tg-track {
+  position: relative;
+  height: 4px;
+  margin: 6px 0 4px;
+  border-radius: 2px;
+  background: var(--listen-bar);
+  cursor: pointer;
+}
+
+.tg-track-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 2px;
+  background: var(--listen-accent);
+}
+
+/* Wide invisible hit areas, so the thin bar is easy to tap. */
+.tg-track-hit {
+  position: absolute;
+  top: -8px;
+  width: 5%;
+  height: 20px;
+}
+
+.tg-listen .tg-media-spinner {
+  width: 22px;
+  height: 22px;
+  border-width: 2.5px;
+}
+
+/* Voice, audio, files: a normal bubble with a player or file row. */
+.tg-bubble-row {
+  min-width: 15rem;
+}
+
+/* Round video messages and stickers: no bubble at all. */
+.tg-bare {
+  position: relative;
+  width: fit-content;
+}
+
+.tg-media-wrap {
+  position: relative;
+}
+
+.tg-media-clickable {
+  cursor: pointer;
+}
+
+/* The time on top of media that has no caption. */
+.tg-time-overlay {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  z-index: 2;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.42);
+  pointer-events: none;
+}
+
+.tg-time-overlay .bubble-time {
+  float: none;
+  margin: 0;
+  color: #fff;
+}
+
+.tg-media-pills {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 3;
+  display: flex;
+  gap: 6px;
+}
+
+.tg-media-pills:empty {
+  display: none;
+}
+
+.tg-media-pills-row {
+  padding: 4px 0 2px;
+}
+
+.tg-media-badge-bottom {
+  top: auto;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.tg-media-round {
+  width: 240px;
+  height: 240px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+
+/* The fullscreen media viewer. */
+.tg-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.92);
+  color: #fff;
+}
+
+.tg-viewer-backdrop {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: transparent;
+  cursor: default;
+}
+
+.tg-viewer-top {
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 14px;
+  background: linear-gradient(rgba(0, 0, 0, 0.55), transparent);
+}
+
+.tg-viewer-count {
+  font-size: 14px;
+  opacity: 0.85;
+}
+
+.tg-viewer-button {
+  display: flex;
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #fff;
+  font-size: 22px;
+  cursor: pointer;
+}
+
+.tg-viewer-button:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.tg-viewer-stage {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  max-width: calc(100vw - 140px);
+  max-height: calc(100vh - 120px);
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.tg-viewer-media {
+  display: block;
+  max-width: calc(100vw - 140px);
+  max-height: calc(100vh - 120px);
+  object-fit: contain;
+  user-select: none;
+}
+
+.tg-viewer-side {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  transform: translateY(-50%);
+}
+
+.tg-viewer-side .tg-viewer-button {
+  width: 56px;
+  height: 56px;
+  font-size: 40px;
+}
+
+.tg-viewer-prev {
+  left: 12px;
+}
+
+.tg-viewer-next {
+  right: 12px;
+}
+
+.tg-viewer-caption {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  z-index: 2;
+  max-width: min(640px, 90vw);
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.5);
+  font-size: 15px;
+  text-align: center;
+}
+
+/* The pill on secret media: open (starts Telegram's timer), countdown, gone. */
+.tg-secret {
+  align-self: flex-start;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.tg-secret-open {
+  background: linear-gradient(90deg, #ff6a3d, #ff3d71);
+  color: #fff;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(255, 61, 113, 0.35);
+}
+
+.tg-secret-open:hover {
+  filter: brightness(1.08);
+}
+
+.tg-secret-running {
+  background: rgba(232, 83, 42, 0.9);
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+
+.tg-secret-gone {
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+}
+
+.tg-media-play {
+  margin-left: 3px;
+}
+
+.tg-media-badge {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font-size: 12px;
+}
+
+.tg-media-spinner {
+  display: inline-block;
+  width: 26px;
+  height: 26px;
+  border: 3px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  border-radius: 999px;
+  animation: tg-spin 0.9s linear infinite;
+}
+
+@keyframes tg-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.tg-media-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 220px;
+  padding: 4px 2px 2px;
+}
+
+.tg-media-round-button,
+.tg-file-icon {
+  display: flex;
+  flex-shrink: 0;
+  width: 46px;
+  height: 46px;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 0;
+  background: var(--tg-primary);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tg-media-round-button {
+  border-radius: 999px;
+}
+
+.tg-file-icon {
+  border-radius: 12px;
+  font-size: 12px;
+}
+
+.tg-bubble-out .tg-media-round-button,
+.tg-bubble-out .tg-file-icon {
+  background: var(--tg-bubble-meta);
+}
+
+.tg-media-meta {
+  color: var(--tg-bubble-meta);
+  font-size: 12.5px;
+}
+
+.tg-media-caption {
+  padding: 6px 4px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tg-attach-icon {
+  display: inline-flex;
+  width: 1.75rem;
+  justify-content: center;
+  font-size: 15px;
+}
+
+.tg-draft-label {
+  font-weight: 500;
 }
 
 .tg-theme-toggle {
@@ -589,6 +1079,7 @@
   opacity: 0.5;
 }
 
+.tg-draft-label,
 .tg-menu-danger,
 .tg-menu-danger .tg-menu-icon {
   color: #e53935;

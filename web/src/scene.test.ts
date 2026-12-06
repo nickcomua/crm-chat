@@ -9,6 +9,7 @@ import {
   App,
   BeginLogin,
   LoadHistory,
+  LoadPresence,
   Message,
   Refresh,
   SubmitAnswer,
@@ -108,6 +109,7 @@ test('opening a chat loads its message history', () => {
       .expect(HtmlLocator.role('region', { name: 'Telegram chats' }))
       .toHaveText(/Bring the notes\./)
       .click(nth(HtmlLocator.role('listitem'), 0))
+      .resolve(LoadPresence, Message.CompletedQuietly())
       .resolve(
         LoadHistory,
         Message.LoadedHistory({

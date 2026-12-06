@@ -5,13 +5,14 @@ import type { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
 import {
+  Presence,
   dayLabel,
   dayOf,
   faceFor,
   hasOlder,
   kindStatus,
   markFor,
-  tintFor,
+  presenceLabel,
 } from './chatFace'
 import type { Chat } from './generated/core'
 import {
@@ -40,6 +41,7 @@ import {
   voiceIcon,
 } from './icons'
 import type { Model } from './main'
+import { attachMenu, avatar, mediaBubble, mediaBubbleClass } from './mediaView'
 import { Message } from './message'
 
 const folders = ['All', 'Personal', 'Groups', 'Channels'] as const
@@ -89,13 +91,18 @@ const accountChats = (model: Model): ReadonlyArray<Chat> =>
 
 const shownChats = (model: Model): ReadonlyArray<Chat> => {
   const needle = model.query.trim().toLowerCase()
-  return Array.filter(
-    accountChats(model),
-    chat =>
-      !model.hiddenChatIds.includes(chat.id) &&
-      (model.folder === 'All' || folderFor(chat.kind) === model.folder) &&
-      (needle === '' || chat.title.toLowerCase().includes(needle)),
-  )
+  const dates = new Map(model.faces.map(face => [face.id, face.date ?? 0]))
+  // Newest message first, as Telegram orders the list; a stable sort keeps
+  // Telegram's order for chats without a known date.
+  return [
+    ...Array.filter(
+      accountChats(model),
+      chat =>
+        !model.hiddenChatIds.includes(chat.id) &&
+        (model.folder === 'All' || folderFor(chat.kind) === model.folder) &&
+        (needle === '' || chat.title.toLowerCase().includes(needle)),
+    ),
+  ].sort((a, b) => (dates.get(b.id) ?? 0) - (dates.get(a.id) ?? 0))
 }
 
 const openChat = (model: Model): Option.Option<Chat> =>
@@ -189,12 +196,15 @@ const iconButton = (
 const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
   const face = faceFor(model.faces, chat.id)
   const preview = face.preview === '' ? kindStatus[chat.kind] : face.preview
+  // Like Telegram, an unsent draft replaces the preview, except in the open chat.
+  const draft =
+    face.draft === undefined ||
+    face.draft === '' ||
+    Option.contains(model.maybeOpenChatId, chat.id)
+      ? undefined
+      : face.draft
   return [
-    h.div
-      .class(
-        `flex size-12 shrink-0 items-center justify-center rounded-full text-base font-medium text-white ${tintFor(chat.kind)}`,
-      )
-      .children(markFor(chat.title)),
+    avatar(model, chat, 'size-12 text-base', h),
     h.div
       .class('min-w-0 flex-1')
       .children(
@@ -211,7 +221,16 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
         h.div
           .class('flex items-center justify-between gap-3')
           .children(
-            h.div.class('chat-row-meta truncate text-[13px]').children(preview),
+            h.div
+              .class('chat-row-meta truncate text-[13px]')
+              .children(
+                ...(draft === undefined
+                  ? [preview]
+                  : [
+                      h.span.class('tg-draft-label').children('Draft: '),
+                      draft,
+                    ]),
+              ),
             receipt(
               face.unread,
               face.receipt,
@@ -470,11 +489,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       .attr('aria-label', 'Back')
                       .on('click', Message.ClickedBack())
                       .children(backIcon(h)),
-                    h.div
-                      .class(
-                        `flex size-10 shrink-0 items-center justify-center rounded-full text-sm font-medium ${tintFor(chat.kind)}`,
-                      )
-                      .children(markFor(chat.title)),
+                    avatar(model, chat, 'size-10 text-sm', h),
                     h.div
                       .class('min-w-0 flex-1')
                       .children(
@@ -487,7 +502,10 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                             muted
                               ? 'muted'
                               : chat.kind === 'Dialog'
-                                ? 'last seen recently'
+                                ? presenceLabel(
+                                    model.presence[chat.id] ??
+                                      Presence.Recently(),
+                                  )
                                 : kindStatus[chat.kind],
                           ),
                       ),
@@ -664,40 +682,67 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                       )
                                       .children(
                                         h.div
-                                          .class(bubbleClass(line.mine, tail))
+                                          .class(
+                                            line.media !== undefined
+                                              ? mediaBubbleClass(
+                                                  line,
+                                                  bubbleClass(line.mine, tail),
+                                                )
+                                              : bubbleClass(line.mine, tail),
+                                          )
                                           .children(
-                                            ...(line.caption === undefined
-                                              ? [
-                                                  line.text,
+                                            ...(line.media !== undefined
+                                              ? mediaBubble(
+                                                  model,
+                                                  chat.id,
+                                                  line,
                                                   time,
                                                   tail
                                                     ? messageTail(line.mine, h)
                                                     : null,
-                                                ]
-                                              : [
-                                                  h.div
-                                                    .class('tg-photo')
-                                                    .children(
-                                                      h.div
-                                                        .class('tg-photo-art')
-                                                        .children(
-                                                          photoArt(h),
-                                                          h.span
-                                                            .class(
-                                                              'tg-photo-caption',
-                                                            )
-                                                            .children(
-                                                              line.caption,
-                                                            ),
-                                                        ),
-                                                    ),
-                                                  h.div
-                                                    .class('px-0.5')
-                                                    .children(line.text, time),
-                                                  tail
-                                                    ? messageTail(line.mine, h)
-                                                    : null,
-                                                ]),
+                                                  h,
+                                                )
+                                              : line.caption === undefined
+                                                ? [
+                                                    line.text,
+                                                    time,
+                                                    tail
+                                                      ? messageTail(
+                                                          line.mine,
+                                                          h,
+                                                        )
+                                                      : null,
+                                                  ]
+                                                : [
+                                                    h.div
+                                                      .class('tg-photo')
+                                                      .children(
+                                                        h.div
+                                                          .class('tg-photo-art')
+                                                          .children(
+                                                            photoArt(h),
+                                                            h.span
+                                                              .class(
+                                                                'tg-photo-caption',
+                                                              )
+                                                              .children(
+                                                                line.caption,
+                                                              ),
+                                                          ),
+                                                      ),
+                                                    h.div
+                                                      .class('px-0.5')
+                                                      .children(
+                                                        line.text,
+                                                        time,
+                                                      ),
+                                                    tail
+                                                      ? messageTail(
+                                                          line.mine,
+                                                          h,
+                                                        )
+                                                      : null,
+                                                  ]),
                                           ),
                                       ),
                                   )
@@ -722,13 +767,21 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                             'tg-composer flex min-w-0 flex-1 items-center gap-0.5 px-1.5',
                           )
                           .children(
-                            iconButton(
-                              'Attach',
-                              model.composerTool === 'Attach',
-                              Message.ClickedAttach(),
-                              attachIcon(h),
-                              h,
-                            ),
+                            h.span
+                              .class('relative')
+                              .children(
+                                iconButton(
+                                  'Attach',
+                                  model.composerTool === 'Attach',
+                                  Message.ClickedAttach(),
+                                  attachIcon(h),
+                                  h,
+                                ),
+                                model.composerTool === 'Attach' &&
+                                  !model.fixturePreview
+                                  ? attachMenu(h)
+                                  : null,
+                              ),
                             h.input
                               .class('tg-composer-input')
                               .attrs({
@@ -739,6 +792,15 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                               .value(model.draft)
                               .on('input', ({ value }) =>
                                 Message.UpdatedDraft({ value }),
+                              )
+                              // Enter sends, like Telegram; Shift+Enter is left alone.
+                              .on(
+                                'keydown',
+                                ({ key, shift, composing }) =>
+                                  key === 'Enter' && !shift && !composing
+                                    ? Message.ClickedSend()
+                                    : undefined,
+                                { preventDefault: true },
                               ),
                             iconButton(
                               'Emoji',
@@ -748,25 +810,24 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                               h,
                             ),
                           ),
-                        h.span
-                          .class('tg-send-button')
-                          .children(
-                            model.draft.trim() === ''
-                              ? iconButton(
-                                  'Voice message',
-                                  model.composerTool === 'Voice',
-                                  Message.ClickedVoice(),
-                                  voiceIcon(h),
-                                  h,
-                                )
-                              : iconButton(
-                                  'Send',
-                                  model.composerTool === 'Send',
-                                  Message.ClickedSend(),
-                                  sendIcon(h),
-                                  h,
-                                ),
-                          ),
+                        h.span.class('tg-send-button').children(
+                          model.draft.trim() === ''
+                            ? iconButton(
+                                'Voice message',
+                                model.composerTool === 'Voice',
+                                Message.ClickedVoice(),
+                                voiceIcon(h),
+                                h,
+                              )
+                            : h.button
+                                .class('tg-icon-button')
+                                .attrs({
+                                  type: 'button',
+                                  'aria-label': 'Send',
+                                })
+                                .on('click', Message.ClickedSend())
+                                .children(sendIcon(h)),
+                        ),
                       ),
               )
             },

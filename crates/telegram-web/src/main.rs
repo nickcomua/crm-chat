@@ -88,6 +88,13 @@ mod web {
             .ok_or_else(|| format!("missing argument {key}"))
     }
 
+    fn file_id(args: &Value) -> Result<i32, String> {
+        args.get("fileId")
+            .and_then(Value::as_i64)
+            .and_then(|id| i32::try_from(id).ok())
+            .ok_or_else(|| "missing argument fileId".to_owned())
+    }
+
     fn api_id(args: &Value) -> Result<i32, String> {
         text(args, "apiId")?
             .parse()
@@ -132,6 +139,73 @@ mod web {
                         .await?,
                 )
             }
+            "telegram_send_message" => json(
+                client
+                    .send_message(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "text")?,
+                    )
+                    .await?,
+            ),
+            "telegram_set_draft" => json(
+                client
+                    .set_draft(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "text")?,
+                    )
+                    .await?,
+            ),
+            "telegram_updates" => json(client.updates(&text(args, "id")?).await?),
+            "telegram_file" => json(client.file(&text(args, "id")?, file_id(args)?).await?),
+            "telegram_send_media" => {
+                let upload = args
+                    .get("upload")
+                    .cloned()
+                    .and_then(|upload| serde_json::from_value(upload).ok())
+                    .ok_or_else(|| "missing argument upload".to_owned())?;
+                json(
+                    client
+                        .send_media(&text(args, "id")?, &text(args, "chatId")?, upload)
+                        .await?,
+                )
+            }
+            "telegram_keep" => json(
+                client
+                    .keep(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "messageId")?,
+                    )
+                    .await?,
+            ),
+            "telegram_open_secret" => json(
+                client
+                    .open_secret(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "messageId")?,
+                    )
+                    .await?,
+            ),
+            "telegram_presence" => json(
+                client
+                    .presence(&text(args, "id")?, &text(args, "chatId")?)
+                    .await?,
+            ),
+            "telegram_mark_read" => {
+                let ids: Vec<String> = args
+                    .get("messageIds")
+                    .cloned()
+                    .and_then(|ids| serde_json::from_value(ids).ok())
+                    .unwrap_or_default();
+                json(
+                    client
+                        .mark_read(&text(args, "id")?, &text(args, "chatId")?, &ids)
+                        .await?,
+                )
+            }
             "telegram_chat_previews" => json(client.chat_previews(&text(args, "id")?).await?),
             "telegram_logout" => json(client.logout(&text(args, "id")?).await?),
             "telegram_restore" => json(
@@ -152,6 +226,10 @@ mod web {
         wasm_bindgen_futures::future_to_promise(AssertUnwindSafe(async move {
             let args: Value =
                 serde_json::from_str(&args).map_err(|_| JsValue::from_str("REQUEST_FAILED"))?;
+            // The long poll for live updates waits on purpose; everything else
+            // waits on an answer from Telegram, which arrives sooner the more
+            // often TDLib is drained.
+            let _busy = (command != "telegram_updates").then(crm_chat_telegram::Busy::start);
             let result = run(&command, &args)
                 .await
                 .map_err(|error| JsValue::from_str(&error))?;

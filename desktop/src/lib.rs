@@ -124,6 +124,88 @@ async fn telegram_messages(
 }
 
 #[tauri::command]
+async fn telegram_send_message(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    text: String,
+) -> Result<crm_chat_telegram::Message, String> {
+    client(&app)?.send_message(&id, &chat_id, &text).await
+}
+
+#[tauri::command]
+async fn telegram_set_draft(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    text: String,
+) -> Result<(), String> {
+    client(&app)?.set_draft(&id, &chat_id, &text).await
+}
+
+#[tauri::command]
+async fn telegram_updates(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<Vec<crm_chat_telegram::LiveEvent>, String> {
+    client(&app)?.updates(&id).await
+}
+
+#[tauri::command]
+async fn telegram_file(app: tauri::AppHandle, id: String, file_id: i32) -> Result<String, String> {
+    client(&app)?.file(&id, file_id).await
+}
+
+#[tauri::command]
+async fn telegram_send_media(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    upload: crm_chat_telegram::Upload,
+) -> Result<crm_chat_telegram::Message, String> {
+    client(&app)?.send_media(&id, &chat_id, upload).await
+}
+
+#[tauri::command]
+async fn telegram_keep(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_id: String,
+) -> Result<crm_chat_telegram::Message, String> {
+    client(&app)?.keep(&id, &chat_id, &message_id).await
+}
+
+#[tauri::command]
+async fn telegram_open_secret(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_id: String,
+) -> Result<crm_chat_telegram::Message, String> {
+    client(&app)?.open_secret(&id, &chat_id, &message_id).await
+}
+
+#[tauri::command]
+async fn telegram_presence(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+) -> Result<crm_chat_telegram::Presence, String> {
+    client(&app)?.presence(&id, &chat_id).await
+}
+
+#[tauri::command]
+async fn telegram_mark_read(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_ids: Vec<String>,
+) -> Result<(), String> {
+    client(&app)?.mark_read(&id, &chat_id, &message_ids).await
+}
+
+#[tauri::command]
 async fn telegram_chat_previews(
     app: tauri::AppHandle,
     id: String,
@@ -161,6 +243,15 @@ pub fn run() {
             telegram_load_account,
             telegram_chat_previews,
             telegram_messages,
+            telegram_send_message,
+            telegram_set_draft,
+            telegram_updates,
+            telegram_file,
+            telegram_send_media,
+            telegram_keep,
+            telegram_open_secret,
+            telegram_presence,
+            telegram_mark_read,
             telegram_logout,
             telegram_restore
         ])

@@ -1,0 +1,580 @@
+#!/usr/bin/env node
+// Live messaging and media check for the website, against real Telegram.
+//
+// The page logs in by QR as the first saved test account (A), approved by
+// the native helper (integration/desktop). The second saved account (B) is
+// the peer: the helper sends from B and reads what B received. Checks, in a
+// real Chromium:
+//   - real-time: a text B sends shows in the open chat without a reload;
+//   - receiving: photo, video, round video message, voice, document, and a
+//     secret photo render; the photo opens fullscreen; the round video and
+//     the video play; the voice note loads into a player;
+//   - secret media: shown like any photo, the Open button starts Telegram's
+//     timer, and the photo stays (marked deleted) after Telegram destroys it,
+//     also after a reload;
+//   - sending: text and every media kind through the paper clip, confirmed
+//     by what B receives.
+// Screenshots go to CRM_CHAT_WEB_SHOTS. Never prints secrets or names.
+//
+// CRM_CHAT_WEB_URL tests an already running page (a dev server) instead of
+// serving the website build.
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+
+const shots = process.env.CRM_CHAT_WEB_SHOTS ?? join(tmpdir(), 'crm-chat-web-media')
+const helper = process.env.CRM_CHAT_QR_APPROVER ?? ''
+const playwrightCore = process.env.PLAYWRIGHT_CORE ?? ''
+const chromium = process.env.CHROMIUM ?? ''
+const givenUrl = process.env.CRM_CHAT_WEB_URL ?? ''
+const root = process.env.CRM_CHAT_WEBSITE ?? ''
+const serveScript = process.env.CRM_CHAT_WEBSITE_SERVE ?? ''
+
+const redact = text =>
+  String(text)
+    .replace(/tg:\/\/\S+/gi, 'tg://[redacted]')
+    .replace(/token=[^\s&'"]+/gi, 'token=[redacted]')
+    .replace(/\b[a-f0-9]{32}\b/gi, '[redacted]')
+
+const note = line => console.log(redact(line))
+const fail = message => new Error(message)
+
+for (const [name, value] of [
+  ['CRM_CHAT_QR_APPROVER', helper],
+  ['PLAYWRIGHT_CORE', playwrightCore],
+  ['CHROMIUM', chromium],
+]) {
+  if (value === '' || !existsSync(value)) {
+    console.error(`integration-test-web-media: ${name} is missing`)
+    process.exit(1)
+  }
+}
+if (givenUrl === '' && (!existsSync(join(root, 'index.html')) || !existsSync(serveScript))) {
+  console.error('integration-test-web-media: set CRM_CHAT_WEB_URL or CRM_CHAT_WEBSITE and CRM_CHAT_WEBSITE_SERVE')
+  process.exit(1)
+}
+
+/** Runs a command; resolves to its stdout. */
+const run = (command, args, env = {}) =>
+  new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      env: { ...process.env, ...env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let out = ''
+    let err = ''
+    child.stdout.on('data', chunk => {
+      out += String(chunk)
+    })
+    child.stderr.on('data', chunk => {
+      err += String(chunk)
+    })
+    child.on('error', reject)
+    child.on('close', code =>
+      code === 0
+        ? resolve(out)
+        : reject(fail(`${command.split('/').pop()} ${args[0]} exited ${code}: ${redact(err).slice(-400)}`)),
+    )
+  })
+
+const helperRun = (...args) => run(helper, args)
+
+// Media files, made with ffmpeg so the test needs no binary fixtures.
+const makeMedia = async dir => {
+  const ff = (...args) => run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args])
+  const files = {
+    photo: join(dir, 'photo.jpg'),
+    video: join(dir, 'video.mp4'),
+    note: join(dir, 'note.mp4'),
+    voice: join(dir, 'voice.ogg'),
+    audio: join(dir, 'tune.mp3'),
+    document: join(dir, 'notes.txt'),
+    animation: join(dir, 'loop.gif'),
+    sticker: join(dir, 'sticker.webp'),
+    secret: join(dir, 'secret.jpg'),
+    // Real-sized files: a 12-megapixel camera photo and a 20 s HD video,
+    // each several MB, so they upload in many parts.
+    bigPhoto: join(dir, 'camera.jpg'),
+    bigVideo: join(dir, 'clip.mp4'),
+  }
+  await ff('-f', 'lavfi', '-i', 'testsrc=size=800x600', '-frames:v', '1', files.photo)
+  await ff('-f', 'lavfi', '-i', 'testsrc2=size=600x600', '-frames:v', '1', files.secret)
+  await ff(
+    '-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=25',
+    '-f', 'lavfi', '-i', 'sine=frequency=440',
+    '-t', '3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest',
+    '-movflags', '+faststart', files.video,
+  )
+  await ff(
+    '-f', 'lavfi', '-i', 'testsrc2=size=384x384:rate=25',
+    '-f', 'lavfi', '-i', 'sine=frequency=550',
+    '-t', '3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest',
+    '-movflags', '+faststart', files.note,
+  )
+  await ff('-f', 'lavfi', '-i', 'sine=frequency=330', '-t', '3', '-c:a', 'libopus', files.voice)
+  await ff('-f', 'lavfi', '-i', 'sine=frequency=262', '-t', '4', '-c:a', 'libmp3lame', files.audio)
+  await ff('-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=10', '-t', '1', files.animation)
+  await ff('-f', 'lavfi', '-i', 'color=c=orange:s=512x512', '-frames:v', '1', files.sticker)
+  await ff(
+    '-f', 'lavfi', '-i', 'nullsrc=size=4000x3000,geq=random(1)*255:128:128',
+    '-frames:v', '1', '-q:v', '2', files.bigPhoto,
+  )
+  await ff(
+    '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30',
+    '-f', 'lavfi', '-i', 'sine=frequency=440',
+    '-t', '20', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18',
+    '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-movflags', '+faststart',
+    files.bigVideo,
+  )
+  await writeFile(files.document, 'crm-chat integration test document\n')
+  return files
+}
+
+const freePort = () =>
+  new Promise((resolve, reject) => {
+    const probe = createServer()
+    probe.once('error', reject)
+    probe.listen(0, '127.0.0.1', () => {
+      const { port } = probe.address()
+      probe.close(() => resolve(port))
+    })
+  })
+
+const decodeQr = async file => {
+  const out = await run('zbarimg', ['-q', '--raw', file])
+  const link = out
+    .split('\n')
+    .map(line => line.trim())
+    .find(line => line.startsWith('tg://login?token='))
+  if (link === undefined) {
+    throw fail('QR did not decode to a login link')
+  }
+  return link
+}
+
+const work = await mkdtemp(join(tmpdir(), 'crm-web-media-'))
+// Messages from before this run do not count as received.
+const runStarted = Math.floor(Date.now() / 1000) - 5
+await mkdir(shots, { recursive: true })
+let server
+let browser
+let failed = false
+const results = []
+const check = (name, ok, detail = '') => {
+  results.push({ name, ok })
+  note(`${ok ? 'pass' : 'FAIL'} ${name}${detail === '' ? '' : ` (${detail})`}`)
+  if (!ok) {
+    failed = true
+  }
+}
+
+try {
+  let pageUrl = givenUrl
+  if (pageUrl === '') {
+    const port = await freePort()
+    server = spawn(serveScript, [root, String(port)], { stdio: 'ignore' })
+    pageUrl = `http://127.0.0.1:${port}/`
+    for (let tries = 0; tries < 200; tries += 1) {
+      if (await fetch(pageUrl).then(r => r.ok, () => false)) {
+        break
+      }
+      await delay(100)
+    }
+  }
+  note(`page ${pageUrl}`)
+  const files = await makeMedia(work)
+  note('media files made')
+  const peerTitle = (await helperRun('peer'))
+    .split('\n')
+    .find(line => line.startsWith('peer-chat-title='))
+    ?.slice('peer-chat-title='.length)
+    .trim()
+  if (!peerTitle) {
+    throw fail('helper did not report the peer chat')
+  }
+  note('peer chat found')
+
+  const { chromium: playwright } = await import(playwrightCore)
+  browser = await playwright.launchPersistentContext(join(work, 'profile'), {
+    executablePath: chromium,
+    headless: process.env.CRM_CHAT_WEB_HEADED !== '1',
+    viewport: { width: 1440, height: 900 },
+    // Media plays in the test like after a user's tap.
+    args: ['--disable-dev-shm-usage', '--autoplay-policy=no-user-gesture-required'],
+  })
+  const page = browser.pages()[0] ?? (await browser.newPage())
+  // Records who revokes object URLs, to explain a dead blob: src.
+  await page.addInitScript(() => {
+    const revoke = URL.revokeObjectURL.bind(URL)
+    window.__revoked = []
+    URL.revokeObjectURL = url => {
+      window.__revoked.push(`${url} ${new Error().stack?.split('\n').slice(2, 6).join(' <- ')}`)
+      return revoke(url)
+    }
+  })
+  const faults = []
+  page.on('pageerror', error => faults.push(redact(error.message).slice(0, 300)))
+  page.on('console', message => {
+    if (message.type() === 'error') {
+      faults.push(redact(message.text()).slice(0, 300))
+    }
+  })
+  const shot = name => page.screenshot({ path: join(shots, name) }).catch(() => undefined)
+
+  // 1. Log in by QR as account A.
+  await page.goto(pageUrl, { waitUntil: 'domcontentloaded' })
+  const qr = page.locator('img[alt="Telegram login QR code"]')
+  await qr.waitFor({ state: 'visible', timeout: 90_000 })
+  const qrFile = join(work, 'qr.png')
+  await qr.screenshot({ path: qrFile })
+  const link = await decodeQr(qrFile)
+  await rm(qrFile, { force: true })
+  await run(helper, ['approve'], { CRM_CHAT_QR_LINK: link })
+  await page.locator('.chat-row').first().waitFor({ state: 'visible', timeout: 60_000 })
+  check('login', true)
+
+  // 2. Open the chat with B.
+  const peerRow = page.locator('.chat-row').filter({ hasText: peerTitle }).first()
+  await peerRow.waitFor({ state: 'visible', timeout: 30_000 })
+  await peerRow.click()
+  const thread = page.locator('[aria-label="Open chat"]')
+  await page.getByRole('textbox', { name: 'Message' }).waitFor({ timeout: 30_000 })
+  await shot('01-open-chat.png')
+  const bubbleWith = text => thread.locator('.tg-bubble, .tg-bare').filter({ hasText: text })
+  const newest = selector => thread.locator(selector).last()
+  const countOf = selector => thread.locator(selector).count()
+
+  // 3. Real-time: B's text shows without a reload.
+  const nonce = `live-${Date.now().toString(36)}`
+  const liveStart = Date.now()
+  await helperRun('peer-send', 'text', nonce)
+  try {
+    await bubbleWith(nonce).first().waitFor({ state: 'visible', timeout: 30_000 })
+    check('real-time text', true, `${Date.now() - liveStart}ms after send`)
+  } catch {
+    check('real-time text', false, 'not shown within 30s')
+  }
+  await shot('02-live-text.png')
+
+  // 4. Receiving media from B.
+  const imagesLoaded = locator =>
+    locator.evaluateAll(images =>
+      images.filter(image => image.complete && image.naturalWidth > 0 && image.src.startsWith('blob:')).length,
+    )
+  const waitFor = async (label, probe, timeout = 90_000) => {
+    const deadline = Date.now() + timeout
+    while (Date.now() < deadline) {
+      if (await probe().catch(() => false)) {
+        return true
+      }
+      await delay(250)
+    }
+    return false
+  }
+
+  // What a player element is doing, for a failed check's detail.
+  const mediaState = locator =>
+    locator
+      .evaluate(el => {
+        const media = el.matches('video, audio') ? el : el.querySelector('video, audio')
+        if (media === null) {
+          return 'no player element'
+        }
+        const state = `ready=${media.readyState} network=${media.networkState} error=${media.error?.code ?? '-'} paused=${media.paused} t=${media.currentTime.toFixed(2)} duration=${media.duration} muted=${media.muted} size=${media.videoWidth ?? '-'}x${media.videoHeight ?? '-'}`
+        return fetch(media.src)
+          .then(response => response.arrayBuffer())
+          .then(buffer => {
+            const head = [...new Uint8Array(buffer.slice(0, 12))]
+              .map(byte => byte.toString(16).padStart(2, '0'))
+              .join('')
+            return `${state} bytes=${buffer.byteLength} head=${head}`
+          })
+          .catch(error => {
+            const src = String(media.getAttribute('src'))
+            const revoked = (window.__revoked ?? []).filter(line => line.startsWith(src))
+            const photo = document.querySelector('.tg-bubble-visual img.tg-media-fill')?.getAttribute('src') ?? ''
+            const fresh = URL.createObjectURL(new Blob(['probe']))
+            return Promise.all([
+              fetch(photo).then(r => `photo ok ${r.status}`, e => `photo fails ${e.message}`),
+              fetch(fresh).then(r => `fresh ok ${r.status}`, e => `fresh fails ${e.message}`),
+            ]).then(
+              ([photoFetch, freshFetch]) =>
+                `${state} src=${JSON.stringify(src.slice(0, 40))} fetch=${error.message.slice(0, 60)} revoked=${revoked.length} | ${photoFetch} (${photo.slice(0, 20)}) | ${freshFetch}`,
+            )
+          })
+      })
+      .catch(error => `no state: ${error.message.slice(0, 80)}`)
+  const viewer = page.getByRole('dialog', { name: 'Media viewer' })
+  // The thread is a virtual list: only rows on screen exist, so a message
+  // counts as received once it is the newest row and shows its kind.
+  const rows = () => thread.locator('[data-key]')
+  const newestRow = () => rows().last()
+  const newestKey = () => newestRow().getAttribute('data-key').catch(() => '')
+  const receive = async (label, args, shows) => {
+    const before = await newestKey()
+    await helperRun('peer-send', ...args)
+    const ok = await waitFor(label, async () =>
+      (await newestKey()) !== before && (await newestRow().locator(shows).count()) > 0,
+    )
+    check(`receive ${label}`, ok)
+    return ok
+  }
+
+  // CRM_CHAT_WEB_ONLY=send skips receiving, to iterate on sending.
+  const only = process.env.CRM_CHAT_WEB_ONLY ?? ''
+  if (only !== 'send') {
+  if (await receive('photo', ['photo', files.photo], '.tg-bubble-visual img.tg-media-fill')) {
+    const loadedPhoto = await waitFor('photo file', async () =>
+      (await imagesLoaded(newestRow().locator('img.tg-media-fill'))) > 0,
+    )
+    check('photo loads', loadedPhoto)
+    const padding = await newestRow().locator('.tg-bubble-visual').evaluate(el => getComputedStyle(el).paddingTop)
+    check('photo bubble has no frame', padding === '0px', `padding ${padding}`)
+    await shot('03-photo.png')
+    // The photo opens fullscreen; Escape closes it.
+    await newestRow().locator('.tg-media-clickable').click()
+    const viewerOpen = await waitFor('viewer', async () =>
+      (await imagesLoaded(viewer.locator('img.tg-viewer-media'))) > 0,
+    )
+    check('photo opens fullscreen', viewerOpen)
+    if (viewerOpen) {
+      const box = await viewer.locator('img.tg-viewer-media').boundingBox()
+      check('fullscreen photo is large', (box?.width ?? 0) >= 700, `${Math.round(box?.width ?? 0)}px wide`)
+    }
+    await shot('04-viewer.png')
+    await page.keyboard.press('Escape')
+    check('viewer closes on Escape', await waitFor('close', async () => (await viewer.count()) === 0, 5_000))
+  }
+
+  // A round video message plays when tapped.
+  if (await receive('round video message', ['videoNote', files.note], '.tg-media-round')) {
+    const note = newestRow().locator('.tg-media-round')
+    await note.click()
+    const playing = await waitFor('note plays', () =>
+      note.evaluate(el => {
+        const video = el.querySelector('video')
+        return video !== null && video.readyState >= 2 && video.currentTime > 0 && !video.error
+      }),
+    )
+    check('round video message plays', playing, playing ? '' : await mediaState(note))
+    await shot('05-video-note.png')
+  }
+
+  // A video plays in the viewer.
+  if (await receive('video', ['video', files.video], '[aria-label="Play video"]')) {
+    const opened = Date.now()
+    await newestRow().locator('[aria-label="Play video"]').click()
+    const playing = await waitFor('video plays', () =>
+      viewer.locator('video').evaluate(video => video.readyState >= 2 && video.currentTime > 0 && !video.error),
+    )
+    check(
+      'video plays fullscreen',
+      playing,
+      playing
+        ? ''
+        : `${await mediaState(viewer.locator('.tg-viewer-stage'))} viewer=${await viewer.count()} spinner=${await viewer.locator('.tg-media-spinner').count()} counter=${await viewer.locator('.tg-viewer-count').innerText().catch(() => '-')}`,
+    )
+    note(`video viewer waited ${Date.now() - opened}ms`)
+    await shot('06-video.png')
+    await page.keyboard.press('Escape')
+  }
+
+  // A voice note plays in Telegram's player: waveform, play/pause, seek.
+  if (await receive('voice message', ['voice', files.voice], '[aria-label="Play voice message"]')) {
+    const player = newestRow().locator('.tg-listen-voice')
+    const heights = await player
+      .locator('.tg-wave-bar')
+      .evaluateAll(bars => bars.map(bar => bar.getBoundingClientRect().height))
+    check(
+      'voice message shows its waveform',
+      heights.length >= 30 && new Set(heights.map(Math.round)).size > 3,
+      `${heights.length} bars, ${new Set(heights.map(Math.round)).size} heights`,
+    )
+    await shot('07a-voice-idle.png')
+    await player.getByRole('button', { name: 'Play voice message' }).click()
+    const time = () => player.getAttribute('data-time').then(Number)
+    const playing = await waitFor('voice plays', async () =>
+      (await player.getAttribute('data-playing')) === 'true' && (await time()) > 0.3,
+    )
+    check('voice message plays', playing, playing ? '' : `playing=${await player.getAttribute('data-playing')} time=${await time()}`)
+    const played = await player.locator('.tg-wave-played').count()
+    check('waveform fills as it plays', played > 0, `${played} bars played`)
+    await shot('07b-voice-playing.png')
+    // A tap near the end of the waveform plays from there.
+    await player.locator('.tg-wave-bar').nth(32).click()
+    check('tapping the waveform seeks', await waitFor('seek', async () => (await time()) >= 2, 10_000), `time=${await time()}`)
+    await player.getByRole('button', { name: /Pause voice message|Play voice message/ }).click()
+    check(
+      'pause stops it',
+      await waitFor('paused', async () => (await player.getAttribute('data-playing')) === 'false', 10_000),
+    )
+  }
+
+  // A document shows its own name and downloads.
+  if (await receive('document', ['document', files.document], ':text("notes.txt")')) {
+    await newestRow().getByRole('button', { name: /Download notes.txt/ }).click()
+    check(
+      'document downloads',
+      await waitFor('doc', async () => (await newestRow().getByText('tap to save').count()) > 0),
+    )
+    await shot('08-document.png')
+  }
+
+  // 5. Secret media: a normal photo with an Open button; after Telegram
+  // destroys it, this client still shows it.
+  await helperRun('peer-send', 'photo', files.secret, '5')
+  const openButton = thread.getByRole('button', { name: /Open · 5s timer/ }).last()
+  const secretShown = await waitFor('secret', async () => (await openButton.count()) > 0)
+  check('receive secret photo with an Open button', secretShown)
+  if (secretShown) {
+    const secretBubble = thread
+      .locator('.tg-media-wrap')
+      .filter({ has: page.getByRole('button', { name: /Open · 5s timer/ }) })
+      .last()
+    const visibleBefore = await waitFor('secret image', async () =>
+      (await imagesLoaded(secretBubble.locator('img.tg-media-fill'))) > 0,
+    )
+    check('secret photo shows like any photo before opening', visibleBefore)
+    const blurred = await secretBubble.locator('img.tg-media-fill').evaluate(el => el.classList.contains('tg-blur'))
+    check('secret photo is not blurred', !blurred)
+    await shot('09-secret-before.png')
+    await openButton.click()
+    check(
+      'Open starts a countdown',
+      await waitFor('countdown', async () => (await thread.getByRole('timer').count()) > 0, 15_000),
+    )
+    await shot('10-secret-countdown.png')
+    const gone = thread.getByText('Deleted in Telegram · kept here').last()
+    check('Telegram destroys it; this client keeps it', await waitFor('gone', async () => (await gone.count()) > 0, 60_000))
+    const keptBubble = thread.locator('.tg-media-wrap').filter({ hasText: 'Deleted in Telegram' }).last()
+    check(
+      'kept photo still shows',
+      await waitFor('kept image', async () => (await imagesLoaded(keptBubble.locator('img.tg-media-fill'))) > 0, 15_000),
+    )
+    await shot('11-secret-kept.png')
+    // After a reload the kept photo is still in the chat.
+    await page.waitForTimeout(3_000)
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.locator('.chat-row').filter({ hasText: peerTitle }).first().click({ timeout: 60_000 })
+    check(
+      'kept photo survives a reload',
+      await waitFor('kept after reload', async () => (await thread.getByText('Deleted in Telegram · kept here').count()) > 0, 45_000),
+    )
+    await shot('12-secret-after-reload.png')
+  }
+
+  }
+
+  // 6. Sending from the page.
+  const textNonce = `sent-${Date.now().toString(36)}`
+  await page.getByRole('textbox', { name: 'Message' }).fill(textNonce)
+  await page.keyboard.press('Enter')
+  check('send text', await waitFor('text', async () => (await bubbleWith(textNonce).count()) > 0, 20_000))
+
+  // Each send must become the thread's newest row, showing that kind.
+  const sendKinds = [
+    ['Photo or video', files.photo, 'photo', 'img.tg-media-fill'],
+    ['Photo or video', files.video, 'video', '[aria-label="Play video"]'],
+    ['Video message', files.note, 'videoNote', '.tg-media-round'],
+    ['Voice message', files.voice, 'voice', '.tg-listen-voice'],
+    ['Audio', files.audio, 'audio', ':text("tune.mp3")'],
+    ['File', files.document, 'document', ':text("notes.txt")'],
+    ['GIF', files.animation, 'animation', ':text("GIF"), video'],
+    ['Sticker', files.sticker, 'sticker', '.tg-media-sticker'],
+    ['Photo or video', files.bigPhoto, 'big photo', 'img.tg-media-fill'],
+    ['Photo or video', files.bigVideo, 'big video', '[aria-label="Play video"]'],
+  ]
+  const lastRow = () => thread.locator('[data-key]').last()
+  const lastKey = () => lastRow().getAttribute('data-key').catch(() => '')
+  for (const [entry, file, kind, shows] of sendKinds) {
+    const before = await lastKey()
+    await page.getByRole('button', { name: 'Attach' }).click()
+    const chooser = page.waitForEvent('filechooser', { timeout: 10_000 })
+    await page.getByRole('menuitem', { name: entry }).click()
+    try {
+      await (await chooser).setFiles(file)
+    } catch {
+      check(`send ${kind}`, false, 'no file picker opened')
+      continue
+    }
+    const alert = page.locator('[role="alert"]')
+    let error = ''
+    const sent = await waitFor(`send ${kind}`, async () => {
+      if ((await alert.count()) > 0) {
+        error = await alert.first().innerText()
+        return true
+      }
+      return (await lastKey()) !== before && (await lastRow().locator(shows).count()) > 0
+    }, 60_000)
+    check(`send ${kind}`, sent && error === '', error)
+    // Delivered: the row's id becomes the server's (a multiple of 2^20 in
+    // TDLib; a message still uploading has a local id).
+    if (sent && error === '') {
+      const sentAt = Date.now()
+      const delivered = await waitFor(
+        `deliver ${kind}`,
+        async () => {
+          const key = Number(await lastKey())
+          return Number.isFinite(key) && key > 0 && key % 1_048_576 === 0
+        },
+        240_000,
+      )
+      check(`${kind} reaches Telegram`, delivered, `${((Date.now() - sentAt) / 1000).toFixed(1)}s`)
+    }
+    // What was sent must look right, not only exist.
+    if (sent && kind === 'animation') {
+      const shown = await waitFor('gif shows', () =>
+        lastRow().evaluate(row => {
+          const video = row.querySelector('video')
+          const image = row.querySelector('img.tg-media-fill:not(.tg-blur)')
+          return (
+            (video !== null && video.readyState >= 2) ||
+            (image !== null && image.complete && image.naturalWidth > 0)
+          )
+        }),
+      )
+      check('sent GIF shows', shown)
+    }
+    if (sent && kind === 'sticker') {
+      const box = await lastRow().locator('.tg-media-sticker').boundingBox()
+      check('sent sticker is sticker-sized', (box?.width ?? 999) <= 200, `${Math.round(box?.width ?? 0)}px`)
+      const shown = await waitFor('sticker shows', async () =>
+        (await imagesLoaded(lastRow().locator('img.tg-media-fill'))) > 0,
+      )
+      check('sent sticker shows', shown)
+    }
+  }
+  await shot('13-sent.png')
+
+  // B received each kind the page sent, and the text.
+  // The text and one message per kind.
+  const received = (await helperRun('peer-read', String(runStarted), String(sendKinds.length + 1)))
+    .split('\n')
+    .filter(line => line.startsWith('peer-read: incoming '))
+  const receivedKinds = received.map(line => line.split(' ')[2])
+  for (const [, , kind] of sendKinds) {
+    check(`peer received ${kind}`, receivedKinds.includes(kind))
+  }
+  check('peer received the text', received.some(line => line.includes(textNonce)))
+  if (faults.length > 0) {
+    note(`page errors: ${faults.slice(0, 5).join(' | ')}`)
+  }
+} catch (error) {
+  failed = true
+  note(`FAIL ${error instanceof Error ? error.message : String(error)}`)
+  if (browser !== undefined) {
+    await browser.pages()[0]?.screenshot({ path: join(shots, 'failure.png') }).catch(() => undefined)
+  }
+} finally {
+  await browser?.close().catch(() => undefined)
+  server?.kill('SIGTERM')
+  await rm(work, { recursive: true, force: true })
+}
+
+const passed = results.filter(result => result.ok).length
+note(`${failed ? 'FAIL' : 'PASS'} ${passed}/${results.length} checks; screenshots in ${shots}`)
+process.exit(failed ? 1 : 0)

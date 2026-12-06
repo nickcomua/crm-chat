@@ -330,10 +330,17 @@ async fn approve() -> Result<(), String> {
     let (root, _copy) = isolated_database(&source)?;
     let client = Client::open(root)?;
     let saved = client.restore(api_id, &api_hash).await?;
-    let Some(approver) = saved.first() else {
-        return Err("no saved account can approve QR login".into());
+    // With the test accounts' ids at hand (the media test), approve as test
+    // account 1, so the page is never logged in as another saved account.
+    let approver = if std::env::var("TG_USER_NUMERIC_ID_1").is_ok() {
+        test_account(&client, &saved, 1).await?
+    } else {
+        saved
+            .first()
+            .map(|account| account.id.clone())
+            .ok_or("no saved account can approve QR login")?
     };
-    client.confirm_qr(&approver.id, &link).await?;
+    client.confirm_qr(&approver, &link).await?;
     println!("approve: pass");
     Ok(())
 }
@@ -419,6 +426,186 @@ async fn history(filter: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The two saved test accounts, restored from a copy of the saved database:
+/// `a` (the first, which also approves the web login, so the web page is
+/// logged in as `a`) and `b`, the peer that sends to `a` and reads what `a` sent.
+struct Pair {
+    client: Client,
+    _copy: RemovedOnDrop,
+    a: String,
+    b: String,
+}
+
+/// The Telegram user id of integration-test account `slot` (1 or 2), from
+/// the integration scope.
+fn test_user_id(slot: u8) -> Result<i64, String> {
+    std::env::var(format!("TG_USER_NUMERIC_ID_{slot}"))
+        .ok()
+        .and_then(|id| id.trim().parse::<i64>().ok())
+        .ok_or_else(|| {
+            format!(
+                "TG_USER_NUMERIC_ID_{slot} is unset: run with secretspec --scope integration. \
+                 The test acts only on the two known test accounts, never on another saved account."
+            )
+        })
+}
+
+/// The saved account that is integration-test account `slot`, matched by its
+/// Telegram user id. Other saved accounts (a person's own) are never used.
+async fn test_account(client: &Client, saved: &[crm_chat_telegram::Account], slot: u8) -> Result<String, String> {
+    let want = test_user_id(slot)?;
+    for account in saved {
+        if client.me(&account.id).await.map(|(user, _)| user) == Ok(want) {
+            return Ok(account.id.clone());
+        }
+    }
+    Err(format!("integration-test account {slot} is not among the saved accounts"))
+}
+
+async fn two_accounts() -> Result<Pair, String> {
+    let (api_id, api_hash) = credentials_from_env()?;
+    let source = database_root();
+    if !source.is_dir() || child_dirs(&source)?.len() < 2 {
+        return Err(format!(
+            "NEEDS TEST ACCOUNTS: {} needs two logged-in test accounts (nix run .#login-test-account -- 1, then 2).",
+            source.display()
+        ));
+    }
+    let (root, copy) = isolated_database(&source)?;
+    let client = Client::open(root)?;
+    let saved = client.restore(api_id, &api_hash).await?;
+    let a = test_account(&client, &saved, 1).await?;
+    let b = test_account(&client, &saved, 2).await?;
+    Ok(Pair {
+        client,
+        _copy: copy,
+        a,
+        b,
+    })
+}
+
+/// The chat between the two accounts: `(a's chat id, b's chat id)`.
+async fn pair_chats(pair: &Pair) -> Result<(String, String), String> {
+    let (a_user, _) = pair.client.me(&pair.a).await?;
+    let (b_user, _) = pair.client.me(&pair.b).await?;
+    let a_chat = pair.client.private_chat(&pair.a, b_user).await?;
+    let b_chat = pair.client.private_chat(&pair.b, a_user).await?;
+    Ok((a_chat, b_chat))
+}
+
+/// Prints the title of B's chat in A's chat list, which the web test opens.
+/// The title is a test account's name; it goes to the test, not the log.
+async fn peer() -> Result<(), String> {
+    let pair = two_accounts().await?;
+    let (a_chat, _) = pair_chats(&pair).await?;
+    let account = await_chat_list(&pair.client, pair.client.load_account(&pair.a).await?).await?;
+    let chat = account
+        .chats
+        .iter()
+        .find(|chat| chat.id == a_chat)
+        .ok_or("the peer chat is not in the first account's chat list")?;
+    println!("peer-chat-title={}", chat.title);
+    Ok(())
+}
+
+/// B sends to A: `peer-send text <message>` or
+/// `peer-send <kind> <file> [self-destruct seconds]`.
+async fn peer_send(kind: &str, value: &str, destruct: Option<&str>) -> Result<(), String> {
+    let pair = two_accounts().await?;
+    let (_, b_chat) = pair_chats(&pair).await?;
+    let sent = if kind == "text" {
+        pair.client.send_message(&pair.b, &b_chat, value).await?
+    } else {
+        let bytes = std::fs::read(value).map_err(|_| "could not read the media file".to_owned())?;
+        let upload: crm_chat_telegram::Upload = serde_json::from_value(serde_json::json!({
+            "kind": kind,
+            "name": Path::new(value).file_name().and_then(|n| n.to_str()).unwrap_or("file"),
+            "data": base64(&bytes),
+            "width": 320,
+            "height": 320,
+            "duration": 3,
+            "selfDestruct": destruct.map(|s| s.parse::<i32>().unwrap_or(0)),
+            // A rising and falling shape, so the voice note has a waveform.
+            "waveform": if kind == "voice" {
+                crm_chat_telegram::encode_waveform(
+                    &(0..100u32).map(|i| ((i * 37 % 100) as f32 / 100.0 * 31.0) as u8).collect::<Vec<_>>(),
+                )
+            } else {
+                String::new()
+            },
+        }))
+        .map_err(|_| "bad upload".to_owned())?;
+        pair.client.send_media(&pair.b, &b_chat, upload).await?
+    };
+    // Wait until Telegram has the message (its id stops being a local one).
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let page = pair.client.messages(&pair.b, &b_chat, None).await?;
+        let pending = page.iter().any(|message| message.id == sent.id);
+        if !pending || std::time::Instant::now() >= deadline {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    println!("peer-send: pass ({kind})");
+    Ok(())
+}
+
+/// B reads what it got from A since `since` (unix seconds), one line each:
+/// `peer-read: <incoming|outgoing> <media kind or text> <caption or text>`.
+/// A database copy starts out of date and catches up gradually, so it
+/// re-reads until `expect` incoming messages are there (or 90 s pass).
+async fn peer_read(since: &str, expect: &str) -> Result<(), String> {
+    let since = since.parse::<i32>().unwrap_or(0);
+    let expect = expect.parse::<usize>().unwrap_or(1);
+    let pair = two_accounts().await?;
+    let (_, b_chat) = pair_chats(&pair).await?;
+    let started = std::time::Instant::now();
+    let mut page = Vec::new();
+    while started.elapsed() < std::time::Duration::from_secs(90) {
+        page = pair
+            .client
+            .messages(&pair.b, &b_chat, None)
+            .await?
+            .into_iter()
+            .filter(|message| message.date >= since)
+            .collect::<Vec<_>>();
+        if page.iter().filter(|message| !message.outgoing).count() >= expect {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+    for message in &page {
+        let direction = if message.outgoing { "outgoing" } else { "incoming" };
+        match &message.media {
+            Some(media) => println!(
+                "peer-read: {direction} {} {}",
+                serde_json::to_value(media.kind).unwrap_or_default().as_str().unwrap_or("?"),
+                media.caption
+            ),
+            None => println!("peer-read: {direction} text {}", message.text),
+        }
+    }
+    Ok(())
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for (index, shift) in [18u32, 12, 6, 0].into_iter().enumerate() {
+            out.push(if index <= chunk.len() {
+                char::from(ALPHABET[((n >> shift) & 63) as usize])
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
 #[tokio::main]
 async fn main() {
     let mut args = std::env::args().skip(1);
@@ -430,6 +617,17 @@ async fn main() {
         "approve" => approve().await,
         "login" => login(&args.next().unwrap_or_default()).await,
         "history" => history(&args.next().unwrap_or_default()).await,
+        "peer" => peer().await,
+        "peer-send" => {
+            let kind = args.next().unwrap_or_default();
+            let value = args.next().unwrap_or_default();
+            let destruct = args.next();
+            peer_send(&kind, &value, destruct.as_deref()).await
+        }
+        "peer-read" => {
+            let since = args.next().unwrap_or_default();
+            peer_read(&since, &args.next().unwrap_or_default()).await
+        }
         _ => Err(
             "usage: shape | credentials | account | approve | login <1|2> | history [title]".into(),
         ),

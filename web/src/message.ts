@@ -1,7 +1,13 @@
 import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
-import { ChatLine, StoredFace } from './chatFace'
+import {
+  ChatLine,
+  LiveEvent,
+  MediaKind,
+  Presence,
+  StoredFace,
+} from './chatFace'
 import { Account, AuthResult } from './telegram'
 
 export const Secret = Schema.Redacted(Schema.String)
@@ -9,6 +15,20 @@ export const RuntimeCredentials = UiSchema.TaggedEnum({
   Absent: {},
   Present: { apiId: Schema.String, apiHash: Secret },
 })
+
+/** A voice note or audio file the player can play. */
+export const AudioTrack = Schema.Struct({
+  chatId: Schema.String,
+  messageId: Schema.String,
+  fileId: Schema.Number,
+  mime: Schema.String,
+  duration: Schema.Number,
+})
+export type AudioTrack = typeof AudioTrack.Type
+
+// A File is not plain data: it travels in a message, never in the Model.
+const Files = Schema.Array(Schema.instanceOf(File))
+
 export const Message = UiSchema.TaggedEnum({
   UpdatedApiId: { value: Schema.String },
   UpdatedApiHash: { value: Secret },
@@ -69,6 +89,44 @@ export const Message = UiSchema.TaggedEnum({
     complete: Schema.optional(Schema.Boolean),
   },
   FailedOlderHistory: { id: Schema.String },
+  PausedTyping: {},
+  ReceivedLive: { accountId: Schema.String, events: Schema.Array(LiveEvent) },
+  LoadedFile: { key: Schema.String, url: Schema.String },
+  FailedFile: { key: Schema.String },
+  ClickedMedia: { fileId: Schema.Number, mime: Schema.String },
+  ClickedOpenSecret: { chatId: Schema.String, messageId: Schema.String },
+  ClickedViewMedia: { chatId: Schema.String, messageId: Schema.String },
+  ClickedPlayAudio: { track: AudioTrack },
+  // A tap on the waveform or progress bar: play from that point.
+  ClickedSeekAudio: { track: AudioTrack, fraction: Schema.Number },
+  ReportedAudio: {
+    time: Schema.Number,
+    duration: Schema.Number,
+    playing: Schema.Boolean,
+    ended: Schema.Boolean,
+  },
+  ClosedViewer: {},
+  SteppedViewer: { step: Schema.Number },
+  ClickedPlayNote: {
+    chatId: Schema.String,
+    messageId: Schema.String,
+    fileId: Schema.Number,
+    mime: Schema.String,
+  },
+  // A secret message, kept (saved) or opened, replacing its line.
+  KeptSecret: { chatId: Schema.String, line: ChatLine },
+  OpenedSecret: { chatId: Schema.String, line: ChatLine, at: Schema.Number },
+  StartedCountdown: { key: Schema.String, endsAt: Schema.Number },
+  Ticked: { now: Schema.Number },
+  FailedOpenSecret: { error: Schema.String },
+  ClickedSaveFile: { fileId: Schema.Number, name: Schema.String },
+  ClickedAttachKind: { kind: MediaKind },
+  ChoseAttachment: { kind: MediaKind, files: Files },
+  LoadedPresence: { chatId: Schema.String, presence: Presence },
+  CompletedQuietly: {},
+  CompletedSaveDraft: {},
+  SentMessage: { id: Schema.String, line: ChatLine },
+  FailedSend: { id: Schema.String, text: Schema.String, error: Schema.String },
   ScrolledThread: { id: Schema.String, first: Schema.Number },
   FailedRefresh: {},
   CompletedDisconnect: {},

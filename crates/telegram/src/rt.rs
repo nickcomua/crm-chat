@@ -49,11 +49,15 @@ pub(crate) async fn blocking<T>(work: impl FnOnce() -> T) -> T {
 }
 
 #[cfg(target_os = "emscripten")]
+pub use web::Busy;
+
+#[cfg(target_os = "emscripten")]
 mod web {
     use super::{Duration, Elapsed, Future};
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
     use std::rc::Rc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use wasm_bindgen::prelude::*;
 
     #[wasm_bindgen]
@@ -140,10 +144,33 @@ mod web {
         }
     }
 
-    /// Longest gap between drains. TDLib's own timeout covers timers and a
-    /// queued request wakes the loop at once; socket data has no wake-up hook
-    /// here, so this bounds network latency.
-    const MAX_IDLE: f64 = 25.0;
+    /// Longest gap between drains while the page waits on nothing. TDLib's
+    /// own timeout covers timers and a queued request wakes the loop at once;
+    /// socket data has no wake-up hook here, so this bounds the latency of
+    /// updates that arrive unasked (a new message).
+    const MAX_IDLE: f64 = 1.0;
+    /// Longest gap while a page command waits on TDLib (a download, a send):
+    /// its answer arrives over the socket in many replies (a file in parts),
+    /// so drain often.
+    const MAX_BUSY: f64 = 0.02;
+
+    static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
+
+    /// Held while a page command runs; the receive loop drains faster then.
+    pub struct Busy;
+
+    impl Busy {
+        pub fn start() -> Self {
+            IN_FLIGHT.fetch_add(1, Ordering::SeqCst);
+            Busy
+        }
+    }
+
+    impl Drop for Busy {
+        fn drop(&mut self) {
+            IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
 
     thread_local! {
         /// Notified when a request is queued for TDLib.
@@ -179,10 +206,15 @@ mod web {
                     drained
                 })
                 .await;
+                let cap = if IN_FLIGHT.load(Ordering::SeqCst) > 0 {
+                    MAX_BUSY
+                } else {
+                    MAX_IDLE
+                };
                 let wait = if drained == BATCH {
                     0.0
                 } else {
-                    (tdlib_rs::main_timeout() * 1000.0).clamp(0.0, MAX_IDLE)
+                    tdlib_rs::main_timeout().clamp(0.0, cap) * 1000.0
                 };
                 tokio::select! {
                     () = sleep(Duration::from_millis(wait as u64)) => {}

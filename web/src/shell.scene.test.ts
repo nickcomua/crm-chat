@@ -6,7 +6,7 @@ import { Locator } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import { fixtureChats, fixtureFaces } from './fixture'
-import { App, initialModel } from './main'
+import { App, LoadPresence, Message, initialModel } from './main'
 
 const nth = (locator: Locator.Locator, index: number): Locator.Locator =>
   Locator.make(`${locator.description}[${index}]`, root => {
@@ -42,6 +42,7 @@ test('opens a fixture chat, shows a caption, and returns with back', () => {
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))
       .toHaveText(/Select a chat/)
       .click(nth(HtmlLocator.role('listitem'), 0))
+      .resolve(LoadPresence, Message.CompletedQuietly())
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))
       .toHaveText(/See you at the station\./)
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))
@@ -93,6 +94,7 @@ test('mute, auto-delete, and delete stay in the open chat menu', () => {
     const s = yield* HtmlScene.make(App, {})
     s.given(signedIn)
       .click(nth(HtmlLocator.role('listitem'), 0))
+      .resolve(LoadPresence, Message.CompletedQuietly())
       .click(HtmlLocator.role('button', { name: 'Chat menu' }))
       .click(HtmlLocator.role('button', { name: 'Auto-delete' }))
       .click(HtmlLocator.role('button', { name: '1 week' }))

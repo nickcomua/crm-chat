@@ -407,6 +407,45 @@
             run system "$CRM_CHAT_SYSTEM_CHROMIUM"
           ''}
         '';
+        # Live messaging and media against Telegram with the two saved test
+        # accounts: real-time text, receiving and sending every media kind,
+        # the fullscreen viewer, round video playback and kept secret media
+        # (integration/web-media.mjs). Uses the system Chromium: Playwright's
+        # build cannot play H.264/AAC video.
+        integrationTestWebMedia = pkgs.writeShellScript "crm-chat-integration-test-web-media" ''
+          set -euo pipefail
+          export PATH=${
+            pkgs.lib.makeBinPath [
+              pkgs.nodejs
+              pkgs.zbar
+              pkgs.ffmpeg
+              rustToolchain
+              pkgs.pkg-config
+              pkgs.gcc
+            ]
+          }:$PATH
+          export PKG_CONFIG_PATH=${tdlib}/lib/pkgconfig:${pkgs.openssl.dev}/lib/pkgconfig:${pkgs.zlib.dev}/lib/pkgconfig
+          export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.openssl pkgs.zlib]}
+          cache=''${XDG_CACHE_HOME:-$HOME/.cache}/crm-chat
+          cargo build --release --manifest-path "$PWD/integration/desktop/Cargo.toml" \
+            --target-dir "$cache/integration-target"
+          export CRM_CHAT_QR_APPROVER=$cache/integration-target/release/crm-chat-integration-desktop
+          export CRM_CHAT_WEB_SHOTS=$cache/web-shots/media
+          export CRM_CHAT_WEBSITE=${website}
+          export CRM_CHAT_WEBSITE_SERVE=${vitePreview}
+          export CRM_CHAT_SECRETS=${./secretspec.toml}
+          export PLAYWRIGHT_CORE=${pkgs.playwright-driver}/index.mjs
+          system_chrome=$(command -v chromium || true)
+          if [ -z "$system_chrome" ] || [ ! -x "$system_chrome" ]; then
+            echo "integration-test-web-media: system chromium is not on PATH" >&2
+            exit 1
+          fi
+          export CHROMIUM=$system_chrome
+          # The integration scope carries the test accounts' user ids; the
+          # helper acts only on those two accounts.
+          exec secretspec run -f "$CRM_CHAT_SECRETS" --provider bws --scope integration -- \
+            ${pkgs.nodejs}/bin/node ${./integration/web-media.mjs}
+        '';
         loginTestAccount = pkgs.writeShellScript "crm-chat-login-test-account" ''
           set -euo pipefail
           export PATH=${
@@ -688,6 +727,10 @@
           integration-test-web = {
             type = "app";
             program = "${integrationTestWeb}";
+          };
+          integration-test-web-media = {
+            type = "app";
+            program = "${integrationTestWebMedia}";
           };
           login-test-account = {
             type = "app";
