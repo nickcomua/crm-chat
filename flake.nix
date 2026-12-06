@@ -254,9 +254,13 @@
             "-Clink-arg=-sSTACK_OVERFLOW_CHECK=1"
             "-Clink-arg=-sUSE_ZLIB=1"
             "-Clink-arg=-sWEBSOCKET_URL=wss://"
-            "-Clink-arg=-lidbfs.js"
-            # Emscripten 6 has no FS.filesystems; IDBFS is exported by name.
-            "-Clink-arg=-sEXPORTED_RUNTIME_METHODS=FS,IDBFS"
+            # WasmFS with the patched socket support (nix/emscripten.nix).
+            # TDLib's files live in OPFS; its operations suspend the module
+            # through JSPI, entered only through `crm_run_suspendable`.
+            "-Clink-arg=-sWASMFS"
+            "-Clink-arg=-sJSPI"
+            "-Clink-arg=-sJSPI_EXPORTS=crm_run_suspendable"
+            "-Clink-arg=--pre-js=${./crates/telegram-web/pre.js}"
           ];
           TDLIB_WASM_DIR = tdlibWasmArchive;
           # The page downloads this module: optimise for size. rustc passes the
@@ -563,13 +567,41 @@
                 test -s $js
                 test -s $wasm
                 od -An -tx1 -N4 $wasm | grep -q '00 61 73 6d'
-                # The wasm-bindgen API and the IndexedDB filesystem the host mounts.
-                grep -q set_receive_paused $js
-                grep -q indexedDB $js
+                # The wasm-bindgen API, the JSPI entry point, OPFS sync access
+                # handles and WebSocket-backed WasmFS sockets.
+                grep -q crm_run_suspendable $js
+                grep -q promising $js
+                grep -q createSyncAccessHandle $js
+                grep -q WebSocket $js
+                ! grep -q IDBFS $js
                 grep -q ' 6.0.13 ' ${tdlibWasm}/emscripten-version.txt
                 touch $out
               ''
             else pkgs.runCommand "telegram-web-skipped" {} "touch $out";
+          # The patched WasmFS (nix/emscripten-wasmfs-sockets.patch): sockets
+          # over WebSockets and blocking poll(), against a local echo server.
+          emscripten-wasmfs =
+            if system == "x86_64-linux"
+            then
+              pkgs.runCommand "emscripten-wasmfs-check" {
+                nativeBuildInputs = [emscripten pkgs.nodejs];
+              } ''
+                export HOME=$TMPDIR
+                cp ${./nix/tests/emscripten-wasmfs}/* .
+                emcc sockets.c -o sockets.js -sWASMFS -sJSPI \
+                  -sWEBSOCKET_URL=ws:// -sEXIT_RUNTIME
+                node wsecho.mjs 8765 > server.log &
+                server=$!
+                for _ in $(seq 100); do
+                  grep -q listening server.log && break
+                  sleep 0.1
+                done
+                node sockets.js > actual.txt
+                kill $server
+                diff -u expected.txt actual.txt
+                touch $out
+              ''
+            else pkgs.runCommand "emscripten-wasmfs-skipped" {} "touch $out";
           desktop-starts =
             pkgs.runCommand "crm-chat-desktop-starts" {
               nativeBuildInputs = [

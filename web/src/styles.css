@@ -782,3 +782,60 @@
     display: none;
   }
 }
+
+/* --- Loading shell ------------------------------------------------------ */
+
+/* A soft band sweeps across the placeholders while the saved session loads. */
+.tg-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--tg-hover) 0%,
+    color-mix(in srgb, var(--tg-muted) 22%, transparent) 50%,
+    var(--tg-hover) 100%
+  );
+  background-size: 200% 100%;
+  animation: tg-skeleton-sweep 1.4s ease-in-out infinite;
+}
+
+.tg-skeleton-row {
+  cursor: default;
+  animation: tg-skeleton-in 0.35s ease-out both;
+}
+
+.tg-skeleton-row:hover {
+  background: transparent;
+}
+
+.tg-skeleton-pill {
+  animation: tg-skeleton-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes tg-skeleton-sweep {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+@keyframes tg-skeleton-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@keyframes tg-skeleton-pulse {
+  50% {
+    opacity: 0.6;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tg-skeleton,
+  .tg-skeleton-row,
+  .tg-skeleton-pill {
+    animation: none;
+  }
+}

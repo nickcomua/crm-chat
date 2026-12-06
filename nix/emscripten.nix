@@ -5,6 +5,12 @@
 # newer, so this takes the same route as nix/emscripten.nix: fetch the
 # emscripten-releases build that emsdk would install, by hash, and patch it.
 #
+# nix/emscripten-wasmfs-sockets.patch adds WasmFS sockets, blocking poll and
+# sync-access-handle OPFS, so the web client can use WasmFS with OPFS instead
+# of the legacy filesystem. The patch says what each part is and its upstream
+# status. It is applied before the cache is built, so libwasmfs is built from
+# the patched sources.
+#
 # The cache (libc, libc++, compiler-rt, the zlib port, ...) is built once
 # here and frozen (FROZEN_CACHE). Every derivation that uses this compiler
 # reads it from the store instead of rebuilding or copying it, so builds stay
@@ -60,6 +66,7 @@ in
       mkdir -p $out
       cp -r . $out/
       autoPatchelf $out/bin $out/lib
+      patch -d $out/emscripten -p1 < ${./emscripten-wasmfs-sockets.patch}
 
       printf '%s\n' '${version}' > $out/emscripten/emscripten-version.txt
       writeConfig() {
@@ -85,7 +92,15 @@ in
       # downloads. Read from embuilder.py so it follows the pinned version.
       targets=$(sed -n '/^MINIMAL_TASKS = \[/,/^\]/p' $out/emscripten/embuilder.py \
         | grep -o "'[^']*'" | tr -d "'" | grep -vx bullet)
-      ${python3.interpreter} $out/emscripten/embuilder.py build $targets zlib
+      # The release ships a prebuilt cache. Rebuild every variant it has of the
+      # libraries compiled from patched sources (WasmFS, standalone.c), so no
+      # stale unpatched copy is left behind.
+      cachelib=$out/emscripten/cache/sysroot/lib/wasm32-emscripten
+      patched=$(cd $cachelib && ls libwasmfs*.a libstandalonewasm*.a \
+        | grep -v -e '^libwasmfs_no_fs\.a$' -e '^libwasmfs_noderawfs\.a$' \
+        | sed 's/\.a$//')
+      (cd $cachelib && for lib in $patched; do rm "$lib.a"; done)
+      ${python3.interpreter} $out/emscripten/embuilder.py build $targets zlib $patched
       rm -f $out/emscripten/cache/cache.lock
       writeConfig True
       runHook postBuild

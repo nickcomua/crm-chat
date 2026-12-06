@@ -11,12 +11,15 @@ use tokio::sync::{mpsc, watch};
 
 mod rt;
 
-/// Browser only: pause or resume TDLib's receive loop. The host pauses it
-/// while it saves the database to IndexedDB.
+/// Browser only: runs a queued task that may suspend on the file system. The
+/// module's `crm_run_suspendable` export calls this; see `rt.rs`.
 #[cfg(target_os = "emscripten")]
-pub fn set_receive_paused(paused: bool) {
-    rt::set_receive_paused(paused);
-}
+pub use rt::run_suspendable_task;
+
+/// Browser only: runs `work` on a stack that may suspend on the file system.
+/// See `rt.rs`.
+#[cfg(target_os = "emscripten")]
+pub use rt::blocking;
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 const STEP_TIMEOUT: Duration = Duration::from_secs(60);
@@ -341,11 +344,12 @@ impl Client {
         }
     }
 
+    /// In the browser `root` is the directory the host mounted the Origin
+    /// Private File System at, so it already exists. Creating it here would
+    /// touch the file system outside a suspendable task.
     #[cfg(target_os = "emscripten")]
     fn open_receiver(root: PathBuf) -> Result<Self, String> {
         silence_tdlib_logs()?;
-        std::fs::create_dir_all(&root)
-            .map_err(|_| "could not create the TDLib directory".to_owned())?;
         let shared = Arc::new(Shared {
             slots: Mutex::new(std::collections::HashMap::new()),
             ids: Mutex::new(std::collections::HashMap::new()),
@@ -613,13 +617,19 @@ impl Client {
     }
 
     pub async fn restore(&self, api_id: i32, api_hash: &str) -> Result<Vec<Account>, String> {
-        let mut ids = std::fs::read_dir(&self.root)
-            .map_err(|_| "could not read the TDLib directory".to_owned())?
-            .filter_map(|entry| entry.ok())
-            .filter(|entry| entry.path().is_dir())
-            .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|id| valid_account_id(id).is_ok())
-            .collect::<Vec<_>>();
+        let root = self.root.clone();
+        let mut ids = rt::blocking(move || {
+            std::fs::read_dir(&root).map(|entries| {
+                entries
+                    .filter_map(|entry| entry.ok())
+                    .filter(|entry| entry.path().is_dir())
+                    .filter_map(|entry| entry.file_name().into_string().ok())
+                    .filter(|id| valid_account_id(id).is_ok())
+                    .collect::<Vec<_>>()
+            })
+        })
+        .await
+        .map_err(|_| "could not read the TDLib directory".to_owned())?;
         ids.sort();
         let mut accounts = Vec::new();
         for id in ids {
@@ -646,11 +656,19 @@ impl Client {
             return Ok(client_id);
         }
         let directory = self.root.join(id);
-        std::fs::create_dir_all(&directory)
-            .map_err(|_| "could not create the account directory".to_owned())?;
-        let directory = directory
-            .canonicalize()
-            .map_err(|_| "could not resolve the account directory".to_owned())?;
+        let directory = rt::blocking(move || {
+            std::fs::create_dir_all(&directory)
+                .map_err(|_| "could not create the account directory".to_owned())?;
+            directory
+                .canonicalize()
+                .map_err(|_| "could not resolve the account directory".to_owned())
+        })
+        .await?;
+        // In the browser the file access above yields to other tasks, which
+        // may have opened this account meanwhile.
+        if let Some(client_id) = self.ids().get(id).copied() {
+            return Ok(client_id);
+        }
         let client_id = tdlib_rs::create_client();
         let (phase, _) = watch::channel(Phase::Opening);
         self.shared.slots.lock().expect("slots").insert(

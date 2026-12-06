@@ -94,4 +94,9 @@ export default defineConfig({
       input: 'index.html',
     },
   },
+  // The Telegram worker (src/telegramWorker.ts) is a module worker: it
+  // imports the wasm client's ES module at run time.
+  worker: {
+    format: 'es',
+  },
 })

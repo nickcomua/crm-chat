@@ -38,11 +38,11 @@ test('phone login requests 2FA then loads distinct chat types', () => {
     s.given(initialModel)
       .click(HtmlLocator.role('button', { name: 'Log in by phone number' }))
       .type(HtmlLocator.role('textbox', { name: 'API ID' }), '12345')
+      .type(HtmlLocator.label('API hash'), '0123456789abcdef0123456789abcdef')
       .type(
-        HtmlLocator.label('API hash'),
-        '0123456789abcdef0123456789abcdef',
+        HtmlLocator.role('textbox', { name: 'Phone number' }),
+        '+31000000000',
       )
-      .type(HtmlLocator.role('textbox', { name: 'Phone number' }), '+31000000000')
       .click(HtmlLocator.role('button', { name: 'Next' }))
       .resolve(
         BeginLogin,
@@ -218,6 +218,17 @@ test('supplied application credentials are not rendered as inputs', () => {
       .expect(HtmlLocator.role('region', { name: 'Telegram login' }))
       .toHaveText(/\+31/)
       .expect(HtmlLocator.role('checkbox', { name: 'Keep me signed in' }))
+      .toBeAbsent()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('startup shows a loading chat list, not the login card', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(UiStruct.evolve(initialModel, { starting: true }))
+      .expect(HtmlLocator.role('region', { name: 'Loading chats' }))
+      .toExist()
+      .expect(HtmlLocator.role('region', { name: 'Telegram login' }))
       .toBeAbsent()
   }).pipe(Effect.scoped, Effect.runSync)
 })

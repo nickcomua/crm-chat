@@ -1,12 +1,12 @@
 # Browser Telegram login and chats (KAM-42, KAM-43)
 
-`web/src/telegram.ts` is the page adapter. Both shells run the same Rust client (`crates/telegram`) behind the same commands: the desktop through Tauri with native TDLib, the browser through `crates/telegram-web`, that client compiled to wasm with TDLib linked into the module. One database directory per account; in the browser it lives in Emscripten's IDBFS at `/tdlib/<account-id>`, saved to IndexedDB. See `tdlib.md`.
+`web/src/telegram.ts` is the page adapter. Both shells run the same Rust client (`crates/telegram`) behind the same commands: the desktop through Tauri with native TDLib, the browser through `crates/telegram-web`, that client compiled to wasm with TDLib linked into the module. One database directory per account; in the browser it lives in the Origin Private File System (OPFS) at `/tdlib/<account-id>`, through Emscripten's WasmFS OPFS backend, and TDLib writes it directly. The client runs in a dedicated worker. See `tdlib.md`.
 
 The UI uses the Telegram application API ID and hash supplied at runtime by SecretSpec (`TG_ID` and `TG_HASH`). See `docs/secrets.md`. If that process was not started with `secretspec run`, the page asks for them instead. Enter a phone number with country code and the code Telegram sends, or choose QR and scan in Telegram → Settings → Devices → Link Desktop Device. Both paths handle a two-step verification password. New Telegram account registration is not supported: create the account in an official app first.
 
-Pending codes stay in this tab. The TDLib database survives a reload through IndexedDB. The Model and input Messages wrap sensitive input in Effect Redacted; Foldkit runtime devtools and the Vite MCP relay are disabled. Do not enable devtools on accounts containing private data.
+Pending codes stay in this tab. The TDLib database survives a reload in OPFS. One tab at a time runs the client: a second tab reports that Telegram is open in another tab. The Model and input Messages wrap sensitive input in Effect Redacted; Foldkit runtime devtools and the Vite MCP relay are disabled. Do not enable devtools on accounts containing private data.
 
-The browser talks to Telegram through TDLib's wasm client. There is no GramJS package, no Buffer polyfill, and no application backend. Serve on HTTPS or localhost so IndexedDB and Web Crypto are available.
+The browser talks to Telegram through TDLib's wasm client. There is no GramJS package, no Buffer polyfill, and no application backend. Serve on HTTPS or localhost so OPFS and Web Crypto are available. The browser needs OPFS sync access handles and WebAssembly JSPI (JavaScript Promise Integration); a browser without JSPI cannot load the client.
 
 Phone authentication uses `setAuthenticationPhoneNumber` and `checkAuthenticationCode`. Two-step verification uses `checkAuthenticationPassword`. QR uses `requestQrCodeAuthentication`; the page renders the `tg://login` link locally and polls the authorization state. Cancelling logs the client out and closes it. Authentication finishes before chat loading, so a chat-list error can be retried without another login.
 
