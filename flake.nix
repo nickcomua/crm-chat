@@ -149,6 +149,12 @@
             runHook postInstall
           '';
         };
+        # The same site for GitHub Pages, which serves it under /crm-chat/.
+        # The check workflow deploys it from main.
+        websitePages = website.overrideAttrs {
+          pname = "crm-chat-website-pages";
+          CRM_CHAT_BASE = "/crm-chat/";
+        };
 
         desktop = craneLib.mkCargoDerivation (
           commonArgs
@@ -520,6 +526,7 @@
           {
             inherit website wasm32 tdlib;
             inherit desktop;
+            website-pages = websitePages;
             default = desktop;
           }
           // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
@@ -566,6 +573,7 @@
               touch $out
             '';
           inherit website wasm32 desktop;
+          website-pages = websitePages;
           coreTypes = cargoTests;
           telegramTests = cargoTests;
           integrationOffline = cargoTests;

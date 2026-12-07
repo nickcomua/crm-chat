@@ -85,6 +85,10 @@ const devTdlibPlugin = (): Plugin => ({
 })
 
 export default defineConfig({
+  // `nix build .#website-pages` sets CRM_CHAT_BASE to the GitHub Pages path
+  // (/crm-chat/). The desktop shell, `vite dev` and `vite preview` serve the
+  // site at the root.
+  base: process.env.CRM_CHAT_BASE ?? '/',
   plugins: [runtimeTelegramAppPlugin(), devTdlibPlugin(), tailwindcss()],
   optimizeDeps: {
     entries: ['src/entry.ts'],

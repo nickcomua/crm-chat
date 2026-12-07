@@ -106,6 +106,15 @@ Launch it under `secretspec run` from this repo if it should see them.
 If the variables are absent, the page still accepts an API ID and hash typed
 for that tab. Those values stay in tab memory and are not written back to BWS.
 
+## GitHub Pages
+
+The `check` workflow publishes `nix build .#website-pages` to
+https://nickcomua.github.io/crm-chat/ on every push to `main`. That package is
+the website built with the base path `/crm-chat/` (`CRM_CHAT_BASE` in
+`web/vite.config.ts`). GitHub Pages is a static host. It has no
+`runtime/telegram-app` route, so the published page asks for an API ID and
+hash. No credentials are bundled.
+
 ## Providing values
 
 Store values in the BWS project selected by the user-local `bws` alias. From

@@ -44,7 +44,11 @@ export const readAppCredentials = async (): Promise<
   if (invoke !== undefined) {
     return parseAppCredentials(await invoke('telegram_app_credentials'))
   }
-  const response = await fetch('/runtime/telegram-app')
+  // A static host such as GitHub Pages has no such route: the page then asks
+  // for an API ID and hash.
+  const response = await fetch(
+    `${import.meta.env.BASE_URL}runtime/telegram-app`,
+  )
   if (!response.ok) {
     return undefined
   }
