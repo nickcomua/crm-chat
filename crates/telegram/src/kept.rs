@@ -187,6 +187,7 @@ mod tests {
             text: String::new(),
             outgoing: false,
             date: 0,
+            sending: None,
             media: secret.then(|| Media {
                 kind: MediaKind::Photo,
                 file_id: 1,

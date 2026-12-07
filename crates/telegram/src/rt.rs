@@ -49,15 +49,7 @@ pub(crate) async fn blocking<T>(work: impl FnOnce() -> T) -> T {
 }
 
 #[cfg(target_os = "emscripten")]
-pub use web::Busy;
-
-#[cfg(target_os = "emscripten")]
-pub(crate) use web::set_transfers;
-
-/// How many files TDLib is moving. Native builds wait in `td_receive`, so
-/// they need not know.
-#[cfg(not(target_os = "emscripten"))]
-pub(crate) fn set_transfers(_active: usize) {}
+pub use web::socket_activity;
 
 #[cfg(target_os = "emscripten")]
 mod web {
@@ -65,7 +57,6 @@ mod web {
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
     use std::rc::Rc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use wasm_bindgen::prelude::*;
 
     #[wasm_bindgen]
@@ -152,42 +143,10 @@ mod web {
         }
     }
 
-    /// Longest gap between drains while the page waits on nothing. TDLib's
-    /// own timeout covers timers and a queued request wakes the loop at once;
-    /// socket data has no wake-up hook here, so this bounds the latency of
-    /// updates that arrive unasked (a new message).
-    const MAX_IDLE: f64 = 1.0;
-    /// Longest gap while a page command waits on TDLib (a download, a send):
-    /// its answer arrives over the socket in many replies (a file in parts),
-    /// so drain often.
-    const MAX_BUSY: f64 = 0.02;
-
-    static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
-    static TRANSFERS: AtomicUsize = AtomicUsize::new(0);
-
-    /// How many files TDLib is uploading or downloading. A big file goes in
-    /// many parts, each a network round trip, and an upload keeps going
-    /// after the command that started it has returned: while any file moves
-    /// the loop drains as often as while a command waits.
-    pub(crate) fn set_transfers(active: usize) {
-        TRANSFERS.store(active, Ordering::SeqCst);
-    }
-
-    /// Held while a page command runs; the receive loop drains faster then.
-    pub struct Busy;
-
-    impl Busy {
-        pub fn start() -> Self {
-            IN_FLIGHT.fetch_add(1, Ordering::SeqCst);
-            Busy
-        }
-    }
-
-    impl Drop for Busy {
-        fn drop(&mut self) {
-            IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
-        }
-    }
+    /// Longest gap between drains with nothing to wake the loop: a queued
+    /// request and data arriving on a socket both wake it at once (see
+    /// `socket_activity`), and TDLib's own timers are its `main_timeout`.
+    const MAX_IDLE: f64 = 25.0;
 
     thread_local! {
         /// Notified when a request is queued for TDLib.
@@ -196,6 +155,13 @@ mod web {
 
     fn request_queued() {
         REQUEST_QUEUED.with(|queued| queued.notify_one());
+    }
+
+    /// Data (or an open or close) arrived on one of TDLib's sockets. The
+    /// module's pre.js calls this from every WebSocket event, so the loop
+    /// drains TDLib when there is something to read instead of polling.
+    pub fn socket_activity() {
+        request_queued();
     }
     /// Drain at most this many payloads before yielding to the browser.
     const BATCH: usize = 64;
@@ -223,17 +189,10 @@ mod web {
                     drained
                 })
                 .await;
-                let cap = if IN_FLIGHT.load(Ordering::SeqCst) > 0
-                    || TRANSFERS.load(Ordering::SeqCst) > 0
-                {
-                    MAX_BUSY
-                } else {
-                    MAX_IDLE
-                };
                 let wait = if drained == BATCH {
                     0.0
                 } else {
-                    tdlib_rs::main_timeout().clamp(0.0, cap) * 1000.0
+                    (tdlib_rs::main_timeout() * 1000.0).clamp(0.0, MAX_IDLE * 1000.0)
                 };
                 tokio::select! {
                     () = sleep(Duration::from_millis(wait as u64)) => {}

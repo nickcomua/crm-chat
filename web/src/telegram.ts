@@ -149,6 +149,12 @@ const TdMessage = Schema.Struct({
   outgoing: Schema.Boolean,
   date: Schema.Number,
   media: Schema.optional(Media),
+  sending: Schema.optional(
+    UiSchema.TaggedEnum({
+      Pending: {},
+      Failed: { error: Schema.String, retry: Schema.Boolean },
+    }),
+  ),
 })
 export type TdMessage = typeof TdMessage.Type
 
@@ -168,6 +174,11 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
   mine: message.outgoing,
   time: clockTime(message.date),
   ...(message.media === undefined ? {} : { media: message.media }),
+  // Still on its way (also after a reload mid-upload), or refused.
+  ...(message.sending?._tag === 'Pending' ? { sending: true } : {}),
+  ...(message.sending?._tag === 'Failed'
+    ? { failed: { error: message.sending.error, retry: message.sending.retry } }
+    : {}),
 })
 
 /** Whether a line has anything to show: text or media. */
@@ -444,6 +455,24 @@ export const openSecret = async (
 ): Promise<TdMessage> =>
   messageOrFail(await invoke('telegram_open_secret', { id, chatId, messageId }))
 
+/** Sends again messages Telegram refused. */
+export const resendMessages = async (
+  id: string,
+  chatId: string,
+  messageIds: ReadonlyArray<string>,
+): Promise<void> => {
+  await invoke('telegram_resend', { id, chatId, messageIds })
+}
+
+/** Deletes this account's messages for everyone. */
+export const deleteMessages = async (
+  id: string,
+  chatId: string,
+  messageIds: ReadonlyArray<string>,
+): Promise<void> => {
+  await invoke('telegram_delete_messages', { id, chatId, messageIds })
+}
+
 /** Marks messages in a chat read. */
 export const markRead = async (
   id: string,
@@ -463,6 +492,16 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
       return typeof chatId === 'string'
         ? Option.toArray(decodeMessage(value['message'])).map(message =>
             LiveEvent.NewLine({ chatId, line: lineFrom(message) }),
+          )
+        : []
+    case 'SendFailed':
+      return typeof chatId === 'string' && typeof value['oldId'] === 'string'
+        ? Option.toArray(decodeMessage(value['message'])).map(message =>
+            LiveEvent.SendFailed({
+              chatId,
+              oldId: String(value['oldId']),
+              line: lineFrom(message),
+            }),
           )
         : []
     case 'Sent':

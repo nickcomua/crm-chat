@@ -388,8 +388,33 @@ fn safe_name(name: &str) -> String {
     }
 }
 
-/// Writes the upload where TDLib can read it and builds the message content.
-pub async fn input_content(upload: Upload) -> Result<enums::InputMessageContent, String> {
+/// The directory, inside an account's, where uploads wait for TDLib. Each
+/// file is removed once Telegram has it (see `live.rs`).
+pub const UPLOADS: &str = "crm-chat-uploads";
+
+/// An upload staged in the account's directory, as `outbox.json` records it:
+/// everything needed to send it again from its files after a reload.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Staged {
+    pub kind: MediaKind,
+    /// The file's name in `dir`.
+    pub file: String,
+    pub caption: String,
+    pub width: i32,
+    pub height: i32,
+    pub duration: i32,
+    pub self_destruct: Option<i32>,
+    pub waveform: String,
+    /// `thumbnail.jpg` in `dir`, and its size, if the page made one.
+    pub thumbnail: Option<(i32, i32)>,
+    /// The upload's own directory, under the account's `UPLOADS`.
+    pub dir: std::path::PathBuf,
+}
+
+/// Writes the upload where TDLib can read it: its own directory under the
+/// account's (OPFS in the browser), so it survives a page reload.
+pub async fn stage(upload: Upload, account: &std::path::Path) -> Result<Staged, String> {
     let bytes = base64_decode(&upload.data).ok_or("FILE_INVALID")?;
     if bytes.is_empty() {
         return Err("FILE_INVALID".into());
@@ -401,45 +426,60 @@ pub async fn input_content(upload: Upload) -> Result<enums::InputMessageContent,
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or_default();
-    // A temporary file: TDLib uploads from it and keeps its own copy. Each
-    // upload gets its own directory so the file keeps its name, which TDLib
-    // sends as the document's file name.
-    let directory = std::env::temp_dir()
-        .join("crm-chat-uploads")
-        .join(unique.to_string());
-    let path = directory.join(safe_name(&upload.name));
+    // Each upload gets its own directory so the file keeps its name, which
+    // TDLib sends as the document's file name.
+    let dir = account.join(UPLOADS).join(unique.to_string());
+    let file = safe_name(&upload.name);
     let thumb = upload.thumbnail.as_ref().and_then(|thumb| {
         let bytes = base64_decode(&thumb.data).filter(|bytes| !bytes.is_empty())?;
-        Some((directory.join("thumbnail.jpg"), bytes, thumb.width, thumb.height))
+        Some((bytes, thumb.width, thumb.height))
     });
-    let written = path.clone();
-    let thumb_file = thumb.as_ref().map(|(path, bytes, ..)| (path.clone(), bytes.clone()));
+    let (written, thumb_path) = (dir.join(&file), dir.join("thumbnail.jpg"));
+    let thumb_bytes = thumb.as_ref().map(|(bytes, ..)| bytes.clone());
+    let made = dir.clone();
     crate::rt::blocking(move || -> std::io::Result<()> {
-        std::fs::create_dir_all(&directory)?;
+        std::fs::create_dir_all(&made)?;
         std::fs::write(&written, &bytes)?;
-        if let Some((path, bytes)) = thumb_file {
-            std::fs::write(path, bytes)?;
+        if let Some(bytes) = thumb_bytes {
+            std::fs::write(thumb_path, bytes)?;
         }
         Ok(())
     })
     .await
     .map_err(|_| "FILE_INVALID".to_owned())?;
-    let thumbnail = thumb.map(|(path, _, width, height)| types::InputThumbnail {
-        thumbnail: enums::InputFile::Local(types::InputFileLocal {
+    Ok(Staged {
+        kind: upload.kind,
+        file,
+        caption: upload.caption,
+        width: upload.width,
+        height: upload.height,
+        duration: upload.duration,
+        self_destruct: upload.self_destruct,
+        waveform: upload.waveform,
+        thumbnail: thumb.map(|(_, width, height)| (width, height)),
+        dir,
+    })
+}
+
+/// The message content for a staged upload.
+pub fn content(staged: &Staged) -> enums::InputMessageContent {
+    let local = |path: std::path::PathBuf| {
+        enums::InputFile::Local(types::InputFileLocal {
             path: path.to_string_lossy().into_owned(),
-        }),
+        })
+    };
+    let thumbnail = staged.thumbnail.map(|(width, height)| types::InputThumbnail {
+        thumbnail: local(staged.dir.join("thumbnail.jpg")),
         width,
         height,
     });
-    let file = enums::InputFile::Local(types::InputFileLocal {
-        path: path.to_string_lossy().into_owned(),
-    });
-    let caption = (!upload.caption.trim().is_empty()).then(|| types::FormattedText {
-        text: upload.caption.trim().to_owned(),
+    let file = local(staged.dir.join(&staged.file));
+    let caption = (!staged.caption.trim().is_empty()).then(|| types::FormattedText {
+        text: staged.caption.trim().to_owned(),
         entities: Vec::new(),
     });
-    let (width, height, duration) = (upload.width, upload.height, upload.duration);
-    let self_destruct = upload.self_destruct.map(|seconds| {
+    let (width, height, duration) = (staged.width, staged.height, staged.duration);
+    let self_destruct = staged.self_destruct.map(|seconds| {
         if seconds <= 0 {
             enums::MessageSelfDestructType::Immediately
         } else {
@@ -448,7 +488,7 @@ pub async fn input_content(upload: Upload) -> Result<enums::InputMessageContent,
             })
         }
     });
-    Ok(match upload.kind {
+    match staged.kind {
         MediaKind::Photo => enums::InputMessageContent::InputMessagePhoto(types::InputMessagePhoto {
             photo: types::InputPhoto {
                 photo: file,
@@ -511,7 +551,7 @@ pub async fn input_content(upload: Upload) -> Result<enums::InputMessageContent,
                 voice_note: types::InputVoiceNote {
                     voice_note: file,
                     duration,
-                    waveform: upload.waveform,
+                    waveform: staged.waveform.clone(),
                 },
                 caption,
                 self_destruct_type: self_destruct.clone(),
@@ -549,7 +589,7 @@ pub async fn input_content(upload: Upload) -> Result<enums::InputMessageContent,
                 caption,
             })
         }
-    })
+    }
 }
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

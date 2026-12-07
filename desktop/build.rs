@@ -19,6 +19,8 @@ fn main() {
                 "telegram_open_secret",
                 "telegram_presence",
                 "telegram_mark_read",
+                "telegram_resend",
+                "telegram_delete_messages",
                 "telegram_logout",
                 "telegram_restore",
             ]),

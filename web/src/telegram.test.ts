@@ -374,3 +374,16 @@ test('voice waveforms pack into Telegram’s 5-bit format', async () => {
   )
   expect(unpacked).toEqual(samples)
 })
+
+test('a message still sending, or refused, keeps that state', async () => {
+  const { lineFrom } = await import('./telegram')
+  const base = { id: '9', text: 'hi', outgoing: true, date: 0 }
+  expect(lineFrom({ ...base, sending: { _tag: 'Pending' } }).sending).toBe(true)
+  expect(
+    lineFrom({
+      ...base,
+      sending: { _tag: 'Failed', error: 'FILE_PART_MISSING', retry: true },
+    }).failed,
+  ).toEqual({ error: 'FILE_PART_MISSING', retry: true })
+  expect(lineFrom(base).sending).toBeUndefined()
+})

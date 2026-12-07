@@ -196,6 +196,26 @@ async fn telegram_presence(
 }
 
 #[tauri::command]
+async fn telegram_resend(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_ids: Vec<String>,
+) -> Result<(), String> {
+    client(&app)?.resend(&id, &chat_id, &message_ids).await
+}
+
+#[tauri::command]
+async fn telegram_delete_messages(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_ids: Vec<String>,
+) -> Result<(), String> {
+    client(&app)?.delete_messages(&id, &chat_id, &message_ids).await
+}
+
+#[tauri::command]
 async fn telegram_mark_read(
     app: tauri::AppHandle,
     id: String,
@@ -252,6 +272,8 @@ pub fn run() {
             telegram_open_secret,
             telegram_presence,
             telegram_mark_read,
+            telegram_resend,
+            telegram_delete_messages,
             telegram_logout,
             telegram_restore
         ])

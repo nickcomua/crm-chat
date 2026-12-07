@@ -22,6 +22,8 @@
     "allow-telegram-open-secret",
     "allow-telegram-presence",
     "allow-telegram-mark-read",
+    "allow-telegram-resend",
+    "allow-telegram-delete-messages",
     "allow-telegram-logout",
     "allow-telegram-restore"
   ]

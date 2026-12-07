@@ -194,6 +194,19 @@ mod web {
                     .presence(&text(args, "id")?, &text(args, "chatId")?)
                     .await?,
             ),
+            "telegram_resend" | "telegram_delete_messages" => {
+                let ids: Vec<String> = args
+                    .get("messageIds")
+                    .cloned()
+                    .and_then(|ids| serde_json::from_value(ids).ok())
+                    .unwrap_or_default();
+                let (id, chat) = (text(args, "id")?, text(args, "chatId")?);
+                json(if command == "telegram_resend" {
+                    client.resend(&id, &chat, &ids).await?
+                } else {
+                    client.delete_messages(&id, &chat, &ids).await?
+                })
+            }
             "telegram_mark_read" => {
                 let ids: Vec<String> = args
                     .get("messageIds")
@@ -226,15 +239,19 @@ mod web {
         wasm_bindgen_futures::future_to_promise(AssertUnwindSafe(async move {
             let args: Value =
                 serde_json::from_str(&args).map_err(|_| JsValue::from_str("REQUEST_FAILED"))?;
-            // The long poll for live updates waits on purpose; everything else
-            // waits on an answer from Telegram, which arrives sooner the more
-            // often TDLib is drained.
-            let _busy = (command != "telegram_updates").then(crm_chat_telegram::Busy::start);
             let result = run(&command, &args)
                 .await
                 .map_err(|error| JsValue::from_str(&error))?;
             js_sys::JSON::parse(&result)
         }))
+    }
+
+    /// Wakes the receive loop: pre.js calls this on every event of TDLib's
+    /// WebSockets (data in, open, close), so incoming data is read at once
+    /// rather than at the loop's next timeout.
+    #[wasm_bindgen]
+    pub fn socket_activity() {
+        crm_chat_telegram::socket_activity();
     }
 }
 

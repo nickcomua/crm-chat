@@ -9,6 +9,7 @@ import { LiveEvent, Presence } from './chatFace'
 import {
   App,
   BeginLogin,
+  DeleteMessages,
   Disconnect,
   KeepSecret,
   LoadFile,
@@ -19,6 +20,7 @@ import {
   type Model,
   OpenSecret,
   Refresh,
+  ResendMessage,
   Restore,
   SaveDraft,
   SendMedia,
@@ -1235,5 +1237,57 @@ test('a player on a sent message follows it to its server id', () => {
     expect(Option.getOrUndefined(s.model.audio)?.track.messageId).toBe(
       '1048576',
     )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a refused message shows why, and can be sent again or deleted', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const line = () =>
+      s.model.faces.find(face => face.id === 'first:1')?.lines.at(-1)
+    s.given(signedIn)
+      .send(Message.ClickedChat({ id: 'first:1' }))
+      .resolve(LoadPresence, quiet)
+      .resolve(
+        LoadHistory,
+        Message.LoadedHistory({
+          id: 'first:1',
+          lines: [
+            { id: '901', text: 'hi', mine: true, time: '', sending: true },
+          ],
+          oldestId: '901',
+        }),
+      )
+      .send(
+        Message.ReceivedLive({
+          accountId: 'first',
+          events: [
+            LiveEvent.SendFailed({
+              chatId: 'first:1',
+              oldId: '901',
+              line: {
+                id: '902',
+                text: 'hi',
+                mine: true,
+                time: '',
+                failed: { error: 'FLOOD_WAIT', retry: true },
+              },
+            }),
+          ],
+        }),
+      )
+    expect(line()).toMatchObject({ id: '902', failed: { retry: true } })
+    expect(s.model.error).toContain('FLOOD_WAIT')
+    // Retry: shown as sending again until Telegram answers.
+    s.send(
+      Message.ClickedRetrySend({ chatId: 'first:1', messageId: '902' }),
+    ).resolve(ResendMessage, quiet)
+    expect(line()).toMatchObject({ id: '902', sending: true })
+    expect(line()?.failed).toBeUndefined()
+    // Delete gives it up.
+    s.send(
+      Message.ClickedDeleteFailed({ chatId: 'first:1', messageId: '902' }),
+    ).resolve(DeleteMessages, quiet)
+    expect(line()).toBeUndefined()
   }).pipe(Effect.scoped, Effect.runSync)
 })

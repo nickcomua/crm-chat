@@ -59,6 +59,10 @@ export const ChatLine = Schema.Struct({
   media: Schema.optional(Media),
   // Sent from this client and not yet confirmed by Telegram (uploading).
   sending: Schema.optional(Schema.Boolean),
+  // Telegram refused it: why, and whether sending it again can work.
+  failed: Schema.optional(
+    Schema.Struct({ error: Schema.String, retry: Schema.Boolean }),
+  ),
 })
 export type ChatLine = typeof ChatLine.Type
 
@@ -196,6 +200,8 @@ export const sizeLabel = (bytes: number): string => {
 export const LiveEvent = UiSchema.TaggedEnum({
   NewLine: { chatId: Schema.String, line: ChatLine },
   Sent: { chatId: Schema.String, oldId: Schema.String, line: ChatLine },
+  // Telegram refused a message this client sent; `line` carries why.
+  SendFailed: { chatId: Schema.String, oldId: Schema.String, line: ChatLine },
   Edited: {
     chatId: Schema.String,
     messageId: Schema.String,

@@ -12,9 +12,11 @@ use tokio::sync::{mpsc, watch};
 mod kept;
 mod live;
 mod media;
+mod outbox;
 mod rt;
 
 pub use live::{LiveEvent, Presence};
+pub use media::UPLOADS;
 pub use media::{
     decode_waveform, encode_waveform, Destruct, Media, MediaKind, Upload, UploadThumbnail,
 };
@@ -29,10 +31,9 @@ pub use rt::run_suspendable_task;
 #[cfg(target_os = "emscripten")]
 pub use rt::blocking;
 
-/// Browser only: hold one while a page command waits on TDLib, so the
-/// receive loop drains often enough for its answer to arrive promptly.
+/// Browser only: wakes the receive loop; called on every WebSocket event.
 #[cfg(target_os = "emscripten")]
-pub use rt::Busy;
+pub use rt::socket_activity;
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 const STEP_TIMEOUT: Duration = Duration::from_secs(60);
@@ -40,6 +41,9 @@ const HISTORY_LIMIT: usize = 40;
 /// Older history loads in pages of this many messages, getChatHistory's maximum.
 const OLDER_PAGE: usize = 100;
 const CHAT_LIMIT: i32 = 100;
+/// TDLib's ids of messages Telegram has are multiples of this; a message
+/// still being sent has a temporary id between two of them.
+const SERVER_ID_STEP: i64 = 1 << 20;
 
 static RECEIVER_STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -81,6 +85,19 @@ pub struct Message {
     pub date: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<Media>,
+    /// Set while this client's message is still on its way (`Pending`), or
+    /// when Telegram refused it (`Failed`); absent once sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sending: Option<Sending>,
+}
+
+/// An outgoing message that Telegram does not have yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(tag = "_tag")]
+pub enum Sending {
+    Pending,
+    /// `retry`: whether sending it again can work.
+    Failed { error: String, retry: bool },
 }
 
 /// Whether the other side has read an outgoing message.
@@ -610,7 +627,14 @@ impl Client {
             let Some(oldest) = parsed.last().and_then(|m| m.id.parse::<i64>().ok()) else {
                 break;
             };
-            from_message_id = oldest;
+            // A message still being sent has a temporary id (not a multiple
+            // of 2^20); history from it returns nothing, so page on from the
+            // last real message id below it.
+            from_message_id = if oldest % SERVER_ID_STEP == 0 {
+                oldest
+            } else {
+                oldest - oldest % SERVER_ID_STEP
+            };
         }
         parsed.reverse();
         // Keep every secret photo or video this client has not saved yet,
@@ -696,7 +720,7 @@ impl Client {
     /// returns every queued update. The page calls it in a loop.
     pub async fn updates(&self, id: &str) -> Result<Vec<LiveEvent>, String> {
         let client_id = self.ready_client(id)?;
-        Ok(live::poll(&self.shared, id, client_id).await)
+        Ok(live::poll(&self.shared, id, client_id, &self.root.join(id)).await)
     }
 
     /// A file's bytes as base64, downloading it first if needed. Negative
@@ -775,11 +799,28 @@ impl Client {
         functions::get_chat(td_chat_id, client_id)
             .await
             .map_err(public_error)?;
-        let content = media::input_content(upload).await?;
-        let enums::Message::Message(sent) =
-            functions::send_message(td_chat_id, None, None, None, content, client_id)
-                .await
-                .map_err(public_error)?;
+        // Staged in the account's own directory (OPFS in the browser), not a
+        // temporary one, and noted in the outbox: after a reload the client
+        // sends it again from there (see `outbox.rs`).
+        let staged = media::stage(upload, &self.root.join(id)).await?;
+        let enums::Message::Message(sent) = functions::send_message(
+            td_chat_id,
+            None,
+            None,
+            None,
+            media::content(&staged),
+            client_id,
+        )
+        .await
+        .map_err(public_error)?;
+        outbox::record(outbox::Entry {
+            chat_id: td_chat_id,
+            message_id: sent.id,
+            staged,
+            retries: 0,
+            replaced: Vec::new(),
+        })
+        .await;
         Ok(message_from_td(sent))
     }
 
@@ -797,6 +838,38 @@ impl Client {
             .await
             .map_err(public_error)?;
         Ok(live::presence(&user.status))
+    }
+
+    /// Sends again messages Telegram refused (a failed upload, a flood wait).
+    pub async fn resend(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<(), String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let ids = message_ids
+            .iter()
+            .filter_map(|message| message.parse::<i64>().ok())
+            .collect::<Vec<_>>();
+        functions::resend_messages(td_chat_id, ids, None, 0, client_id)
+            .await
+            .map(|_| ())
+            .map_err(public_error)
+    }
+
+    /// Deletes this account's messages for everyone (a failed send given up).
+    pub async fn delete_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+    ) -> Result<(), String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let ids = message_ids
+            .iter()
+            .filter_map(|message| message.parse::<i64>().ok())
+            .collect::<Vec<_>>();
+        functions::delete_messages(td_chat_id, ids, true, client_id)
+            .await
+            .map_err(public_error)
     }
 
     /// Marks messages read, as when they are on screen in the open chat.
@@ -927,6 +1000,9 @@ impl Client {
                 .await
                 .unwrap_or(Phase::Failed("timeout".into()));
             if matches!(phase, Phase::Ready) {
+                // Uploads interrupted by the restart (a page reload) start
+                // over cleanly rather than through TDLib's own resume.
+                outbox::recover(&self.root.join(&id), client_id).await;
                 accounts.push(self.read_account(&id, client_id).await?);
             }
         }
@@ -1290,9 +1366,19 @@ fn message_from_td(message: types::Message) -> Message {
         },
         None => media,
     });
+    let sending = message.sending_state.map(|state| match state {
+        enums::MessageSendingState::Pending(_) => Sending::Pending,
+        // Shown to the user under the message, never logged: TDLib's own
+        // words say more than a code ("Can't open file", a flood wait).
+        enums::MessageSendingState::Failed(failed) => Sending::Failed {
+            retry: failed.can_retry,
+            error: failed.error.message.chars().take(160).collect(),
+        },
+    });
     Message {
         id: message.id.to_string(),
         media,
+        sending,
         text: content_text(message.content),
         outgoing: message.is_outgoing,
         date: message.date,

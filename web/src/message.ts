@@ -94,6 +94,9 @@ export const Message = UiSchema.TaggedEnum({
   FailedFile: { key: Schema.String },
   ClickedMedia: { fileId: Schema.Number, mime: Schema.String },
   ClickedOpenSecret: { chatId: Schema.String, messageId: Schema.String },
+  // A message Telegram refused: send it again, or give it up.
+  ClickedRetrySend: { chatId: Schema.String, messageId: Schema.String },
+  ClickedDeleteFailed: { chatId: Schema.String, messageId: Schema.String },
   ClickedViewMedia: { chatId: Schema.String, messageId: Schema.String },
   ClickedPlayAudio: { track: AudioTrack },
   // A tap on the waveform or progress bar: play from that point.

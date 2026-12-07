@@ -677,7 +677,7 @@ const file = (
       )
       .children(
         thumb === undefined
-          ? loading(model, media.fileId)
+          ? sending || loading(model, media.fileId)
             ? transfer(model, media.fileId, h)
             : full === undefined
               ? '↓'

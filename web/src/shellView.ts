@@ -5,6 +5,7 @@ import type { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
 import {
+  type ChatLine,
   Presence,
   dayLabel,
   dayOf,
@@ -178,6 +179,33 @@ const menuButton = (
     .class(menuItemClass)
     .on('click', message)
     .children(...menuLabel(icon, label, h))
+
+/**
+ * Under a message Telegram refused, as in Telegram: why, and Retry (when
+ * sending again can work) or Delete.
+ */
+const failedRow = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
+  const messageId = line.id ?? ''
+  return h.div
+    .class('tg-failed')
+    .attr('role', 'alert')
+    .children(
+      h.span.class('tg-failed-icon').attr('aria-hidden', 'true').children('!'),
+      h.span.children('Not sent'),
+      line.failed?.retry === true
+        ? h.button
+            .class('tg-failed-action')
+            .attrs({ type: 'button', 'aria-label': 'Retry sending' })
+            .on('click', Message.ClickedRetrySend({ chatId, messageId }))
+            .children('Retry')
+        : null,
+      h.button
+        .class('tg-failed-action')
+        .attrs({ type: 'button', 'aria-label': 'Delete unsent message' })
+        .on('click', Message.ClickedDeleteFailed({ chatId, messageId }))
+        .children('Delete'),
+    )
+}
 
 // Live level bars while recording, newest on the right.
 const RECORDING_BARS = 40
@@ -751,7 +779,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                       : null,
                                     h.div
                                       .class(
-                                        `flex ${line.mine ? 'justify-end' : 'justify-start'}`,
+                                        `flex ${line.mine ? 'justify-end' : 'justify-start'}${line.failed === undefined ? '' : ' flex-col items-end'}`,
                                       )
                                       .children(
                                         h.div
@@ -817,6 +845,9 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                       : null,
                                                   ]),
                                           ),
+                                        line.failed === undefined
+                                          ? null
+                                          : failedRow(chat.id, line, h),
                                       ),
                                   )
                               }),

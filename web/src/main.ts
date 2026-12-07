@@ -50,8 +50,10 @@ import {
   loadAccount,
   loadMessages,
   loadPresence,
+  deleteMessages,
   keepSecret,
   markRead,
+  resendMessages,
   openSecret,
   pollAccount,
   removeConnection,
@@ -488,6 +490,45 @@ export const StartCountdown = Command.make(
       Message.StartedCountdown({ key, endsAt: Date.now() + seconds * 1000 }),
     ),
 )
+export const ResendMessage = Command.make(
+  'ResendMessage',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      messageId: Schema.String,
+    },
+  },
+  ({ accountId, chatId, messageId }) =>
+    Effect.tryPromise(() =>
+      resendMessages(accountId, chatId, [messageId]),
+    ).pipe(
+      Effect.match({
+        onSuccess: () => Message.CompletedQuietly(),
+        onFailure: error =>
+          Message.FailedOpenSecret({ error: desktopFailure(error.cause) }),
+      }),
+    ),
+)
+export const DeleteMessages = Command.make(
+  'DeleteMessages',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      messageId: Schema.String,
+    },
+  },
+  ({ accountId, chatId, messageId }) =>
+    Effect.tryPromise(() =>
+      deleteMessages(accountId, chatId, [messageId]),
+    ).pipe(
+      Effect.match({
+        onSuccess: () => Message.CompletedQuietly(),
+        onFailure: () => Message.CompletedQuietly(),
+      }),
+    ),
+)
 export const MarkRead = Command.make(
   'MarkRead',
   {
@@ -916,6 +957,19 @@ const applyLive = (
         [line],
       )
     }
+    case 'SendFailed': {
+      const { chatId, oldId, line } = event
+      return $.evolve({
+        error: `Could not send a message: ${line.failed?.error ?? 'Telegram refused it'}.`,
+        faces: faces =>
+          mapLines(faces, chatId, lines => {
+            const index = lines.findIndex(known => known.id === oldId)
+            return index < 0
+              ? [...lines, line]
+              : lines.map((known, at) => (at === index ? line : known))
+          }),
+      })
+    }
     case 'Sent': {
       const { chatId, oldId, line } = event
       // The server's copy is a new file (a GIF becomes an MP4): load it.
@@ -927,7 +981,10 @@ const applyLive = (
       const follow = (player: Option.Option<Player>) =>
         Option.map(player, current =>
           current.track.chatId === chatId && current.track.messageId === oldId
-            ? { ...current, track: { ...current.track, messageId: line.id ?? oldId } }
+            ? {
+                ...current,
+                track: { ...current.track, messageId: line.id ?? oldId },
+              }
             : current,
         )
       return withFile($).evolve({
@@ -1450,6 +1507,44 @@ export const update = AppDef.update({
       [{ fileId, mime }],
     )
   },
+  // Telegram replaces a resent message with a new one (a NewLine) and
+  // deletes the failed one; until then it shows as sending.
+  ClickedRetrySend: ($, { chatId, messageId }) =>
+    $.model.selectedAccountId === ''
+      ? $
+      : $.evolve({
+          faces: faces =>
+            mapLines(faces, chatId, lines =>
+              lines.map(line => {
+                if (line.id !== messageId) {
+                  return line
+                }
+                const { failed: _failed, ...rest } = line
+                return { ...rest, sending: true }
+              }),
+            ),
+        }).run(
+          ResendMessage.make({
+            accountId: $.model.selectedAccountId,
+            chatId,
+            messageId,
+          }),
+        ),
+  ClickedDeleteFailed: ($, { chatId, messageId }) =>
+    $.model.selectedAccountId === ''
+      ? $
+      : $.evolve({
+          faces: faces =>
+            mapLines(faces, chatId, lines =>
+              lines.filter(line => line.id !== messageId),
+            ),
+        }).run(
+          DeleteMessages.make({
+            accountId: $.model.selectedAccountId,
+            chatId,
+            messageId,
+          }),
+        ),
   ClickedOpenSecret: ($, { chatId, messageId }) => {
     const { model } = $
     return model.fixturePreview || model.selectedAccountId === ''

@@ -25,6 +25,13 @@ const QUEUE_LIMIT: usize = 2_000;
 pub enum LiveEvent {
     /// A new message, incoming or sent from any device.
     Message { chat_id: String, message: Message },
+    /// Telegram refused a message this account sent; `message` carries the
+    /// failure (and its new id).
+    SendFailed {
+        chat_id: String,
+        old_id: String,
+        message: Message,
+    },
     /// A message this account sent got its server id.
     Sent {
         chat_id: String,
@@ -137,6 +144,15 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
                 message: message_from_td(update.message),
             })
         }
+        Update::MessageSendFailed(update) => {
+            let chat_id = update.message.chat_id;
+            dirty = Some(chat_id);
+            Some(LiveEvent::SendFailed {
+                chat_id: chat(chat_id),
+                old_id: update.old_message_id.to_string(),
+                message: message_from_td(update.message),
+            })
+        }
         Update::MessageSendSucceeded(update) => {
             let chat_id = update.message.chat_id;
             dirty = Some(chat_id);
@@ -187,7 +203,6 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
             None
         }
         Update::File(update) => {
-            track_transfer(client_id, &update.file);
             let progress = progress(&update.file);
             if let Some(event) = progress {
                 let mut queues = shared.live.lock().expect("live");
@@ -224,20 +239,66 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
     shared.live_tick.send_modify(|tick| *tick = tick.wrapping_add(1));
 }
 
-/// Files TDLib is moving, by client and file id.
-static MOVING: std::sync::Mutex<Option<HashSet<(i32, i32)>>> = std::sync::Mutex::new(None);
-
-/// Keeps count of files moving, which sets how often the browser's receive
-/// loop drains (see `rt::set_transfers`).
-fn track_transfer(client_id: i32, file: &tdlib_rs::types::File) {
-    let mut moving = MOVING.lock().expect("moving");
-    let set = moving.get_or_insert_with(HashSet::new);
-    if file.remote.is_uploading_active || file.local.is_downloading_active {
-        set.insert((client_id, file.id));
-    } else {
-        set.remove(&(client_id, file.id));
+/// Uploads this client staged: one Telegram has is removed; one TDLib failed
+/// (it cannot resume an upload after a reload) is sent again from its staged
+/// file, and the page sees the new message in place of the failure.
+async fn settle_uploads(
+    events: Vec<LiveEvent>,
+    account_dir: &std::path::Path,
+    client_id: i32,
+) -> Vec<LiveEvent> {
+    let mut settled = Vec::with_capacity(events.len());
+    for event in events {
+        match &event {
+            LiveEvent::Sent { old_id, .. } => {
+                if let Ok(old) = old_id.parse::<i64>() {
+                    if let Some(entry) = crate::outbox::find(account_dir, old).await {
+                        crate::outbox::forget(entry.staged.dir).await;
+                    }
+                }
+                settled.push(event);
+            }
+            LiveEvent::SendFailed { chat_id, old_id, message } => {
+                let entry = match old_id.parse::<i64>() {
+                    Ok(old) => crate::outbox::find(account_dir, old).await,
+                    Err(_) => None,
+                };
+                let failed_id = message.id.parse::<i64>().unwrap_or_default();
+                // Already sent again (after a restart): TDLib's failed copy
+                // goes, quietly.
+                if entry.is_none() {
+                    if let Ok(old) = old_id.parse::<i64>() {
+                        if let Some(newer) = crate::outbox::replacing(account_dir, old).await {
+                            crate::outbox::drop_message(newer.chat_id, failed_id, client_id).await;
+                            settled.push(LiveEvent::Deleted {
+                                chat_id: chat_id.clone(),
+                                message_ids: vec![old_id.clone(), message.id.clone()],
+                            });
+                            continue;
+                        }
+                    }
+                }
+                match entry {
+                    Some(entry) => match crate::outbox::retry(entry, failed_id, client_id).await {
+                        Some(resent) => {
+                            settled.push(LiveEvent::Deleted {
+                                chat_id: chat_id.clone(),
+                                message_ids: vec![old_id.clone(), message.id.clone()],
+                            });
+                            settled.push(LiveEvent::Message {
+                                chat_id: chat_id.clone(),
+                                message: resent,
+                            });
+                        }
+                        None => settled.push(event),
+                    },
+                    None => settled.push(event),
+                }
+            }
+            _ => settled.push(event),
+        }
     }
-    rt::set_transfers(set.len());
+    settled
 }
 
 /// A file's transfer progress, if it is moving or has just finished.
@@ -276,7 +337,12 @@ fn progress(file: &tdlib_rs::types::File) -> Option<LiveEvent> {
 }
 
 /// Waits up to `POLL_WAIT` for updates, then returns everything queued.
-pub async fn poll(shared: &Shared, account: &str, client_id: i32) -> Vec<LiveEvent> {
+pub async fn poll(
+    shared: &Shared,
+    account: &str,
+    client_id: i32,
+    account_dir: &std::path::Path,
+) -> Vec<LiveEvent> {
     let mut tick = shared.live_tick.subscribe();
     let empty = shared
         .live
@@ -291,13 +357,14 @@ pub async fn poll(shared: &Shared, account: &str, client_id: i32) -> Vec<LiveEve
             rt::sleep(Duration::from_millis(150)).await;
         }
     }
-    let (mut events, dirty) = {
+    let (events, dirty) = {
         let mut queues = shared.live.lock().expect("live");
         let queue = queues.entry(client_id).or_default();
         let mut events = queue.events.drain(..).collect::<Vec<_>>();
         events.extend(queue.progress.drain().map(|(_, event)| event));
         (events, std::mem::take(&mut queue.dirty))
     };
+    let mut events = settle_uploads(events, account_dir, client_id).await;
     for chat_id in dirty {
         if let Ok(enums::Chat::Chat(chat)) = functions::get_chat(chat_id, client_id).await {
             if let Some(preview) = chat_preview(account, chat) {

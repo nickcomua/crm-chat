@@ -1484,3 +1484,34 @@
   font-weight: 600;
   cursor: pointer;
 }
+
+/* Under a message Telegram refused: why, Retry, Delete. */
+.tg-failed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 13px;
+  color: #e53935;
+}
+
+.tg-failed-icon {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: #e53935;
+  color: #fff;
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.tg-failed-action {
+  border: 0;
+  background: none;
+  color: var(--tg-primary);
+  font-weight: 600;
+  cursor: pointer;
+}

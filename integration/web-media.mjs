@@ -19,6 +19,7 @@
 // CRM_CHAT_WEB_URL tests an already running page (a dev server) instead of
 // serving the website build.
 import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
@@ -100,10 +101,12 @@ const makeMedia = async dir => {
     animation: join(dir, 'loop.gif'),
     sticker: join(dir, 'sticker.webp'),
     secret: join(dir, 'secret.jpg'),
-    // Real-sized files: a 12-megapixel camera photo and a 20 s HD video,
-    // each several MB, so they upload in many parts.
+    // Big enough to upload in several 512 KB parts (a 4 MP photo, 8 s of
+    // HD video), small enough to keep the test quick.
     bigPhoto: join(dir, 'camera.jpg'),
     bigVideo: join(dir, 'clip.mp4'),
+    // Still uploading when the page reloads: tens of seconds of upload.
+    bigFile: join(dir, 'archive.bin'),
   }
   await ff('-f', 'lavfi', '-i', 'testsrc=size=800x600', '-frames:v', '1', files.photo)
   await ff('-f', 'lavfi', '-i', 'testsrc2=size=600x600', '-frames:v', '1', files.secret)
@@ -128,17 +131,19 @@ const makeMedia = async dir => {
   // which would hide how long a real upload takes.
   const shade = Date.now() % 200
   await ff(
-    '-f', 'lavfi', '-i', `nullsrc=size=4000x3000,geq=random(1)*255:${shade}:128`,
-    '-frames:v', '1', '-q:v', '2', files.bigPhoto,
+    '-f', 'lavfi', '-i', `nullsrc=size=2400x1800,geq=random(1)*255:${shade}:128`,
+    '-frames:v', '1', '-q:v', '4', files.bigPhoto,
   )
   await ff(
     '-f', 'lavfi', '-i', `testsrc2=size=1280x720:rate=30,hue=h=${shade}`,
     '-f', 'lavfi', '-i', 'sine=frequency=440',
-    '-t', '20', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24',
+    '-t', '8', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24',
     '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-movflags', '+faststart',
     files.bigVideo,
   )
   await writeFile(files.document, 'crm-chat integration test document\n')
+  // Random, so Telegram has never seen it and must take every byte.
+  await writeFile(files.bigFile, randomBytes(96 * 1024 * 1024))
   return files
 }
 
@@ -197,6 +202,14 @@ const decodeQr = async file => {
   return link
 }
 
+// The whole run must finish in this time; a stuck step fails it instead of
+// hanging (CRM_CHAT_WEB_LIMIT_S overrides).
+const RUN_LIMIT_MS = Number(process.env.CRM_CHAT_WEB_LIMIT_S ?? 600) * 1000
+setTimeout(() => {
+  console.log(`FAIL the run took longer than ${RUN_LIMIT_MS / 1000}s`)
+  process.exit(1)
+}, RUN_LIMIT_MS).unref()
+
 const work = await mkdtemp(join(tmpdir(), 'crm-web-media-'))
 // Messages from before this run do not count as received.
 const runStarted = Math.floor(Date.now() / 1000) - 5
@@ -240,7 +253,10 @@ try {
   note('peer chat found')
 
   const { chromium: playwright } = await import(playwrightCore)
-  browser = await playwright.launchPersistentContext(join(work, 'profile'), {
+  // CRM_CHAT_WEB_PROFILE keeps the browser (and its signed-in session)
+  // between runs, so a run skips the QR login.
+  const profile = process.env.CRM_CHAT_WEB_PROFILE ?? join(work, 'profile')
+  browser = await playwright.launchPersistentContext(profile, {
     executablePath: chromium,
     headless: process.env.CRM_CHAT_WEB_HEADED !== '1',
     viewport: { width: 1440, height: 900 },
@@ -273,16 +289,23 @@ try {
   })
   const shot = name => page.screenshot({ path: join(shots, name) }).catch(() => undefined)
 
-  // 1. Log in by QR as account A.
+  // 1. Log in by QR as account A, unless the kept profile is signed in.
   await page.goto(pageUrl, { waitUntil: 'domcontentloaded' })
   const qr = page.locator('img[alt="Telegram login QR code"]')
-  await qr.waitFor({ state: 'visible', timeout: 90_000 })
-  const qrFile = join(work, 'qr.png')
-  await qr.screenshot({ path: qrFile })
-  const link = await decodeQr(qrFile)
-  await rm(qrFile, { force: true })
-  await run(helper, ['approve'], { CRM_CHAT_QR_LINK: link })
-  await page.locator('.chat-row').first().waitFor({ state: 'visible', timeout: 60_000 })
+  // The real chat with the peer, not the loading screen's placeholder rows.
+  const signedIn = page.locator('.chat-row').filter({ hasText: peerTitle }).first()
+  await Promise.race([
+    qr.waitFor({ state: 'visible', timeout: 60_000 }),
+    signedIn.waitFor({ state: 'visible', timeout: 60_000 }),
+  ])
+  if (await qr.isVisible().catch(() => false)) {
+    const qrFile = join(work, 'qr.png')
+    await qr.screenshot({ path: qrFile })
+    const link = await decodeQr(qrFile)
+    await rm(qrFile, { force: true })
+    await run(helper, ['approve'], { CRM_CHAT_QR_LINK: link })
+  }
+  await signedIn.waitFor({ state: 'visible', timeout: 30_000 })
   check('login', true)
 
   // 2. Open the chat with B.
@@ -313,7 +336,7 @@ try {
     locator.evaluateAll(images =>
       images.filter(image => image.complete && image.naturalWidth > 0 && image.src.startsWith('blob:')).length,
     )
-  const waitFor = async (label, probe, timeout = 90_000) => {
+  const waitFor = async (label, probe, timeout = 30_000) => {
     const deadline = Date.now() + timeout
     while (Date.now() < deadline) {
       if (await probe().catch(() => false)) {
@@ -374,7 +397,7 @@ try {
 
   // CRM_CHAT_WEB_ONLY=send skips receiving, to iterate on sending.
   const only = process.env.CRM_CHAT_WEB_ONLY ?? ''
-  if (only !== 'send') {
+  if (only === '') {
   if (await receive('photo', ['photo', files.photo], '.tg-bubble-visual img.tg-media-fill')) {
     const loadedPhoto = await waitFor('photo file', async () =>
       (await imagesLoaded(newestRow().locator('img.tg-media-fill'))) > 0,
@@ -567,6 +590,132 @@ try {
 
   }
 
+  // A page reloaded in the middle of a big upload: the page comes back, and
+  // the message still reaches the peer (TDLib resumes the upload) or says it
+  // failed and can be sent again. Never a page that does not load.
+  if (only === '' || only === 'reload') {
+    const lastRowR = () => thread.locator('[data-key]').last()
+    // Unsent leftovers of earlier interrupted runs would be judged instead
+    // of this run's upload.
+    for (let left = 0; left < 10; left += 1) {
+      const leftover = thread.getByRole('button', { name: 'Delete unsent message' }).first()
+      if ((await leftover.count()) === 0) break
+      await leftover.click().catch(() => undefined)
+      await delay(500)
+    }
+    const beforeKey = await lastRowR().getAttribute('data-key').catch(() => '')
+    const reloadStarted = Math.floor(Date.now() / 1000) - 2
+    await page.getByLabel('Attach').setInputFiles(files.bigFile)
+    const uploading = await waitFor('upload started', async () =>
+      Number(
+        await thread
+          .getByRole('progressbar', { name: 'Uploading' })
+          .last()
+          .getAttribute('aria-valuenow', { timeout: 300 })
+          .catch(() => -1),
+      ) >= 5,
+      60_000,
+    )
+    check('big upload is under way before the reload', uploading)
+    // How fast it goes before the reload, to compare with after.
+    const sample = async () =>
+      Number(
+        await thread
+          .getByRole('progressbar', { name: 'Uploading' })
+          .last()
+          .getAttribute('aria-valuenow', { timeout: 300 })
+          .catch(() => -1),
+      )
+    const firstAt = Date.now()
+    const first = await sample()
+    await page.waitForTimeout(3_000)
+    const second = await sample()
+    note(`  before reload: ${first}% to ${second}% in ${((Date.now() - firstAt) / 1000).toFixed(0)}s`)
+    await shot('20-before-reload.png')
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    const listBack = await waitFor('list after reload', async () => (await page.locator('.chat-row').count()) > 0, 60_000)
+    check('the page loads again after reloading mid-upload', listBack, faults.slice(-2).join(' | '))
+    if (listBack) {
+      await page.locator('.chat-row').filter({ hasText: peerTitle }).first().click()
+      await page.getByRole('textbox', { name: 'Message' }).waitFor({ timeout: 30_000 })
+      await shot('21-after-reload.png')
+      const pending = await waitFor('message back', async () => {
+        const key = await lastRowR().getAttribute('data-key').catch(() => '')
+        return key !== beforeKey
+      }, 30_000)
+      check('the interrupted message is still in the chat', pending)
+      if (process.env.CRM_CHAT_WEB_OUTBOX === '1') {
+        // Diagnosis: what is staged, and what the outbox records say.
+        const listing = await page.evaluate(async () => {
+          const out = []
+          const walk = async (dir, path, depth) => {
+            for await (const [name, handle] of dir.entries()) {
+              const here = `${path}/${name}`
+              if (handle.kind === 'directory') {
+                if (depth < 4) await walk(handle, here, depth + 1)
+              } else if (here.includes('crm-chat-uploads')) {
+                const file = await handle.getFile()
+                const text = name === 'outbox.json' ? ` ${(await file.text()).replace(/"staged":\{[^}]*\}/, '"staged":{…}')}` : ''
+                out.push(`${here.replace(/^.*crm-chat-uploads/, 'uploads')} ${file.size}B${text}`)
+              }
+            }
+          }
+          await walk(await navigator.storage.getDirectory(), '', 0)
+          return out
+        })
+        for (const line of listing) note(`  opfs: ${line.slice(0, 260)}`)
+      }
+      if (process.env.CRM_CHAT_WEB_FRESH_AFTER_RELOAD === '1') {
+        // Diagnosis: a brand-new upload after the reload, next to the
+        // recovered one.
+        await page.getByLabel('Attach').setInputFiles(files.bigVideo)
+      }
+      // It finishes, or is clearly marked as failed with a way to resend.
+      const outcome = await (async () => {
+        const deadline = Date.now() + 90_000
+        let nextLog = 0
+        while (Date.now() < deadline) {
+          // What the last rows are doing, every 15 s, for a stuck upload.
+          if (Date.now() >= nextLog) {
+            nextLog = Date.now() + 15_000
+            const rows = await thread.locator('[data-key]').evaluateAll(items =>
+              items.slice(-3).map(item => {
+                const key = item.getAttribute('data-key') ?? ''
+                const local = Number(key) % 1_048_576 !== 0 ? ' (temporary id)' : ''
+                const progress = item.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')
+                const sending = item.querySelector('[aria-label="Sending"]') !== null
+                const failed = item.querySelector('.tg-failed') !== null
+                return `${key.slice(-7)}${local}${sending ? ' sending' : ''}${progress ? ` ${progress}%` : ''}${failed ? ' NOT SENT' : ''}`
+              }),
+            )
+            const alert = await page.locator('[role="alert"]').first().innerText({ timeout: 200 }).catch(() => '')
+            note(`  after reload: ${rows.join(' | ')}${alert ? ` | alert: ${alert.slice(0, 90)}` : ''}`)
+          }
+          if ((await thread.getByRole('button', { name: 'Retry sending' }).count()) > 0) return 'failed'
+          // Done when nothing in the chat is still going out (the upload
+          // may have been resent next to other recovered ones); the peer
+          // check below says it arrived.
+          const busy =
+            (await thread.getByRole('status', { name: 'Sending' }).count()) +
+            (await thread.getByRole('progressbar', { name: 'Uploading' }).count())
+          if (busy === 0) return 'sent'
+          await delay(1000)
+        }
+        return 'stuck'
+      })()
+      await shot('22-after-reload-outcome.png')
+      check('after the reload the upload finishes or offers a retry', outcome !== 'stuck', outcome)
+      if (outcome === 'sent') {
+        const got = (await helperRun('peer-read', String(reloadStarted), '1'))
+          .split('\n')
+          .filter(line => line.startsWith('peer-read: incoming document'))
+        check('the peer receives the file sent before the reload', got.length >= 1)
+      }
+    }
+  }
+  // CRM_CHAT_WEB_ONLY=reload stops after the reload scenario.
+  if (only !== 'reload') {
+
   // 6. Sending from the page.
   const textNonce = `sent-${Date.now().toString(36)}`
   await page.getByRole('textbox', { name: 'Message' }).fill(textNonce)
@@ -637,7 +786,7 @@ try {
       const uploaded = await waitFor(
         `upload ${kind}`,
         async () => (await thread.getByRole('status', { name: 'Sending' }).count()) === 0,
-        240_000,
+        90_000,
       )
       check(`${kind} finishes uploading`, uploaded, `${((Date.now() - startedUpload) / 1000).toFixed(1)}s`)
       await progressWatch
@@ -655,7 +804,7 @@ try {
     if (sent && (kind === 'video' || kind === 'big video')) {
       const still = await waitFor(`${kind} still`, async () =>
         (await imagesLoaded(lastRow().locator('img.tg-media-fill'))) > 0,
-        240_000,
+        90_000,
       )
       check(`sent ${kind} shows a still`, still)
     }
@@ -735,6 +884,7 @@ try {
     check(`peer received ${count} ${kind}`, got >= count, `${got} arrived`)
   }
   check('peer received the text', received.some(line => line.includes(textNonce)))
+  }
   if (faults.length > 0) {
     note(`page errors: ${faults.slice(0, 5).join(' | ')}`)
   }
