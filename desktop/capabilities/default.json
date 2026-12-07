@@ -21,6 +21,7 @@
     "allow-telegram-keep",
     "allow-telegram-open-secret",
     "allow-telegram-presence",
+    "allow-telegram-saved-messages",
     "allow-telegram-mark-read",
     "allow-telegram-resend",
     "allow-telegram-delete-messages",

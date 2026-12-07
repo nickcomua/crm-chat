@@ -242,6 +242,9 @@ export const tintFor = (kind: ChatKind): string => {
   if (kind === 'Channel') {
     return 'bg-[#c47a2c]'
   }
+  if (kind === 'Saved') {
+    return 'bg-[#3d9de0]'
+  }
   return 'bg-[#5288c1]'
 }
 
@@ -249,6 +252,7 @@ export const kindStatus: Record<ChatKind, string> = {
   Dialog: 'personal chat',
   Group: 'group',
   Channel: 'channel',
+  Saved: '',
 }
 
 /** HH:MM in local time for a Unix timestamp, '' when there is none. */

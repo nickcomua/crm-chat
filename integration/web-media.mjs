@@ -593,6 +593,37 @@ try {
   // A page reloaded in the middle of a big upload: the page comes back, and
   // the message still reaches the peer (TDLib resumes the upload) or says it
   // failed and can be sent again. Never a page that does not load.
+  // Saved Messages: the menu opens the chat with oneself, which shows as
+  // Saved Messages with a bookmark, never under one's own name.
+  if (only === '' || only === 'saved') {
+    await page.getByRole('button', { name: 'Menu', exact: true }).click()
+    await page.getByRole('menu', { name: 'Menu' }).getByRole('button', { name: 'Saved messages' }).click()
+    const header = page.locator('header')
+    const opened = await waitFor('saved opens', async () =>
+      (await header.getByText('Saved Messages', { exact: true }).count()) > 0,
+    )
+    check('the menu opens Saved Messages', opened)
+    check(
+      'Saved Messages has a bookmark, not a photo or letter',
+      opened && (await header.locator('.tg-avatar svg').count()) === 1,
+    )
+    check(
+      'Saved Messages has no last-seen line',
+      opened && (await header.getByText(/last seen|online|personal chat/).count()) === 0,
+    )
+    // Its history loads like any chat's (Telegram has at least one saved
+    // message for the test account).
+    check(
+      'Saved Messages shows its messages',
+      opened && (await waitFor('saved history', async () => (await thread.locator('.tg-bubble').count()) > 0)),
+    )
+    const listed = page.locator('.chat-row').filter({ hasText: 'Saved Messages' })
+    check('Saved Messages is in the chat list', (await listed.count()) > 0)
+    await shot('14-saved-messages.png')
+    // Back to the peer's chat for what follows.
+    await page.locator('.chat-row').filter({ hasText: peerTitle }).first().click()
+  }
+
   // A document over the client's 64 MB byte limit: TDLib downloads it and
   // the page reads it from OPFS itself, with progress, and saves it whole.
   if (only === '' || only === 'bigdoc') {
@@ -745,7 +776,7 @@ try {
     }
   }
   // CRM_CHAT_WEB_ONLY=reload stops after the reload scenario.
-  if (only !== 'reload' && only !== 'bigdoc') {
+  if (only !== 'reload' && only !== 'bigdoc' && only !== 'saved') {
 
   // 6. Sending from the page.
   const textNonce = `sent-${Date.now().toString(36)}`

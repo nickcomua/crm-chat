@@ -486,7 +486,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       menuButton(
                         bookmarkIcon(h),
                         'Saved messages',
-                        Message.ClickedDismissMenu(),
+                        Message.ClickedSavedMessages(),
                         h,
                       ),
                       menuButton(
@@ -681,25 +681,28 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       .on('click', Message.ClickedBack())
                       .children(backIcon(h)),
                     avatar(model, chat, 'size-10 text-sm', h),
-                    h.div
-                      .class('min-w-0 flex-1')
-                      .children(
-                        h.div
-                          .class('truncate text-[15px] font-semibold')
-                          .children(chat.title),
-                        h.div
-                          .class('truncate text-[13px] text-[var(--tg-muted)]')
-                          .children(
-                            muted
-                              ? 'muted'
-                              : chat.kind === 'Dialog'
-                                ? presenceLabel(
-                                    model.presence[chat.id] ??
-                                      Presence.Recently(),
-                                  )
-                                : kindStatus[chat.kind],
-                          ),
-                      ),
+                    h.div.class('min-w-0 flex-1').children(
+                      h.div
+                        .class('truncate text-[15px] font-semibold')
+                        .children(chat.title),
+                      // Saved Messages has no status line, as in Telegram.
+                      chat.kind === 'Saved' && !muted
+                        ? null
+                        : h.div
+                            .class(
+                              'truncate text-[13px] text-[var(--tg-muted)]',
+                            )
+                            .children(
+                              muted
+                                ? 'muted'
+                                : chat.kind === 'Dialog'
+                                  ? presenceLabel(
+                                      model.presence[chat.id] ??
+                                        Presence.Recently(),
+                                    )
+                                  : kindStatus[chat.kind],
+                            ),
+                    ),
                     h.span
                       .class('flex shrink-0 items-center gap-0.5')
                       .children(

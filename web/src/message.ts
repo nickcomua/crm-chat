@@ -2,7 +2,7 @@ import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
 import { ChatLine, LiveEvent, Presence, StoredFace } from './chatFace'
-import { Account, AuthResult } from './telegram'
+import { Account, AuthResult, ChatSchema } from './telegram'
 
 export const Secret = Schema.Redacted(Schema.String)
 export const RuntimeCredentials = UiSchema.TaggedEnum({
@@ -66,6 +66,9 @@ export const Message = UiSchema.TaggedEnum({
   ClickedMute: {},
   ClickedDeleteChat: {},
   ClickedDismissMenu: {},
+  // The menu's Saved messages: opens the chat with oneself.
+  ClickedSavedMessages: {},
+  GotSavedMessages: { accountId: Schema.String, chat: ChatSchema },
   CompletedLoadAppCredentials: { credentials: RuntimeCredentials },
   CompletedRestore: {
     accounts: Schema.Array(Account),

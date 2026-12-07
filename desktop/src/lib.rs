@@ -187,6 +187,14 @@ async fn telegram_open_secret(
 }
 
 #[tauri::command]
+async fn telegram_saved_messages(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<crm_chat_telegram::Chat, String> {
+    client(&app)?.saved_messages(&id).await
+}
+
+#[tauri::command]
 async fn telegram_presence(
     app: tauri::AppHandle,
     id: String,
@@ -271,6 +279,7 @@ pub fn run() {
             telegram_keep,
             telegram_open_secret,
             telegram_presence,
+            telegram_saved_messages,
             telegram_mark_read,
             telegram_resend,
             telegram_delete_messages,

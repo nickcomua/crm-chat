@@ -61,7 +61,12 @@ pub enum ChatKind {
     Dialog,
     Group,
     Channel,
+    /// The chat with oneself: Telegram's Saved Messages.
+    Saved,
 }
+
+/// What Telegram calls the chat with oneself.
+pub const SAVED_MESSAGES: &str = "Saved Messages";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Chat {
@@ -239,8 +244,11 @@ pub async fn prove_application_credentials(api_id: i32, api_hash: &str) -> Resul
     }
 }
 
-pub fn chat_kind(chat_type: &ChatType) -> ChatKind {
+/// A chat's kind; `me` is the account's own user id, whose private chat is
+/// Saved Messages.
+pub fn chat_kind(chat_type: &ChatType, me: i64) -> ChatKind {
     match chat_type {
+        ChatType::Private(private) if private.user_id == me => ChatKind::Saved,
         ChatType::Private(_) | ChatType::Secret(_) => ChatKind::Dialog,
         ChatType::BasicGroup(_) => ChatKind::Group,
         ChatType::Supergroup(supergroup) if supergroup.is_channel => ChatKind::Channel,
@@ -317,6 +325,7 @@ pub fn require_desktop_authorized(account: &Account) -> Result<(), String> {
             ChatKind::Dialog => "Dialog",
             ChatKind::Group => "Group",
             ChatKind::Channel => "Channel",
+            ChatKind::Saved => "Saved",
         };
         if kind != expected_kind {
             return Err("Authorized chat kind is not a desktop kind".into());
@@ -926,6 +935,19 @@ impl Client {
         Ok(format!("{id}:{}", chat.id))
     }
 
+    /// Saved Messages, the chat with oneself, which Telegram has for every
+    /// account even before anything is saved (it may not be in the chat
+    /// list yet).
+    pub async fn saved_messages(&self, id: &str) -> Result<Chat, String> {
+        let client_id = self.ready_client(id)?;
+        let enums::User::User(me) = functions::get_me(client_id).await.map_err(public_error)?;
+        Ok(Chat {
+            id: self.private_chat(id, me.id).await?,
+            title: SAVED_MESSAGES.to_owned(),
+            kind: ChatKind::Saved,
+        })
+    }
+
     /// Closes every open TDLib client and waits until each has closed, so
     /// its database directory can be removed safely. Sessions stay valid.
     pub async fn close(&self) {
@@ -1213,7 +1235,10 @@ impl Client {
             else {
                 continue;
             };
-            let chat_title = if chat.title.is_empty() {
+            let kind = chat_kind(&chat.r#type, me.id);
+            let chat_title = if kind == ChatKind::Saved {
+                SAVED_MESSAGES.to_owned()
+            } else if chat.title.is_empty() {
                 "Unnamed chat".to_owned()
             } else {
                 chat.title
@@ -1221,7 +1246,7 @@ impl Client {
             parsed.push(Chat {
                 id: format!("{id}:{td_chat_id}"),
                 title: chat_title,
-                kind: chat_kind(&chat.r#type),
+                kind,
             });
         }
         Ok(Account {
@@ -1768,7 +1793,7 @@ mod tests {
     }
 
     #[test]
-    fn classifies_the_three_chat_kinds() {
+    fn classifies_the_chat_kinds() {
         let supergroup = |is_channel| {
             ChatType::Supergroup(types::ChatTypeSupergroup {
                 supergroup_id: 1,
@@ -1776,17 +1801,23 @@ mod tests {
             })
         };
         assert_eq!(
-            chat_kind(&ChatType::Private(types::ChatTypePrivate { user_id: 1 })),
+            chat_kind(&ChatType::Private(types::ChatTypePrivate { user_id: 1 }), 7),
             ChatKind::Dialog
         );
+        // The private chat with oneself is Saved Messages.
         assert_eq!(
-            chat_kind(&ChatType::BasicGroup(types::ChatTypeBasicGroup {
-                basic_group_id: 1
-            })),
+            chat_kind(&ChatType::Private(types::ChatTypePrivate { user_id: 7 }), 7),
+            ChatKind::Saved
+        );
+        assert_eq!(
+            chat_kind(
+                &ChatType::BasicGroup(types::ChatTypeBasicGroup { basic_group_id: 1 }),
+                7
+            ),
             ChatKind::Group
         );
-        assert_eq!(chat_kind(&supergroup(false)), ChatKind::Group);
-        assert_eq!(chat_kind(&supergroup(true)), ChatKind::Channel);
+        assert_eq!(chat_kind(&supergroup(false), 7), ChatKind::Group);
+        assert_eq!(chat_kind(&supergroup(true), 7), ChatKind::Channel);
     }
 
     #[test]

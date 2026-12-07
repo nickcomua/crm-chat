@@ -14,6 +14,7 @@ import {
   tintFor,
 } from './chatFace'
 import type { Chat } from './generated/core'
+import { savedIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { PlayRoundVideo, type RoundEvent } from './roundVideo'
@@ -58,15 +59,18 @@ export const avatar = (
       `tg-avatar flex ${sizeClass} shrink-0 items-center justify-center overflow-hidden rounded-full font-medium text-white ${tintFor(chat.kind)}`,
     )
     .children(
-      image === undefined
-        ? markFor(chat.title)
-        : h.img
-            .class(
-              blur === undefined
-                ? 'block size-full object-cover'
-                : `${BLUR} block size-full object-cover`,
-            )
-            .attrs({ src: image, alt: '', draggable: 'false' }),
+      // Saved Messages shows a bookmark, never one's own photo, as in Telegram.
+      chat.kind === 'Saved'
+        ? savedIcon(h)
+        : image === undefined
+          ? markFor(chat.title)
+          : h.img
+              .class(
+                blur === undefined
+                  ? 'block size-full object-cover'
+                  : `${BLUR} block size-full object-cover`,
+              )
+              .attrs({ src: image, alt: '', draggable: 'false' }),
     )
 }
 

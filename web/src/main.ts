@@ -64,6 +64,7 @@ import {
   showable,
   submitCode,
   submitPassword,
+  savedMessages,
 } from './telegram'
 
 export { Message }
@@ -152,6 +153,39 @@ export const Model = Schema.Struct({
   replacedIds: Schema.Array(Schema.String),
 })
 export type Model = typeof Model.Type
+
+/** Opens a chat: its history (loaded if new), presence for a person. */
+const openChatStep = (
+  $: Component.Step<Model, Message, never>,
+  id: string,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  const face = model.faces.find(item => item.id === id)
+  const known = face !== undefined && face.lines.length > 0
+  if (Option.contains(model.maybeOpenChatId, id)) {
+    return $.evolve(closedMenus)
+  }
+  const opened = storeDraft($).evolve({
+    maybeOpenChatId: Option.some(id),
+    draft: draftFor(model, id),
+    // A recording belongs to the chat it was started in.
+    recording: Option.none(),
+    ...closedMenus,
+  })
+  if (model.fixturePreview || model.selectedAccountId === '') {
+    return opened
+  }
+  const accountId = model.selectedAccountId
+  const dialog = model.accounts.some(account =>
+    account.chats.some(chat => chat.id === id && chat.kind === 'Dialog'),
+  )
+  const next = dialog
+    ? opened.run(LoadPresence.make({ accountId, chatId: id }))
+    : opened
+  return known
+    ? markOpenRead(next, id, face.lines)
+    : next.run(LoadHistory.make({ accountId, chatId: id }))
+}
 
 const loginError = desktopFailure
 // Rows from the top of a thread at which the next older page loads.
@@ -542,6 +576,18 @@ export const MarkRead = Command.make(
     Effect.tryPromise(() => markRead(accountId, chatId, messageIds)).pipe(
       Effect.match({
         onSuccess: () => Message.CompletedQuietly(),
+        onFailure: () => Message.CompletedQuietly(),
+      }),
+    ),
+)
+/** Saved Messages for an account, which may not be in its chat list yet. */
+export const LoadSavedMessages = Command.make(
+  'LoadSavedMessages',
+  { args: { accountId: Schema.String } },
+  ({ accountId }) =>
+    Effect.tryPromise(() => savedMessages(accountId)).pipe(
+      Effect.match({
+        onSuccess: chat => Message.GotSavedMessages({ accountId, chat }),
         onFailure: () => Message.CompletedQuietly(),
       }),
     ),
@@ -1283,33 +1329,41 @@ export const update = AppDef.update({
           error: '',
         }).run(Refresh.make({ id: model.selectedAccountId }))
   },
-  ClickedChat: ($, { id }) => {
+  ClickedChat: ($, { id }) => openChatStep($, id),
+  ClickedSavedMessages: $ => {
     const { model } = $
-    const face = model.faces.find(item => item.id === id)
-    const known = face !== undefined && face.lines.length > 0
-    if (Option.contains(model.maybeOpenChatId, id)) {
+    const saved = Option.flatMap(
+      Array.findFirst(
+        model.accounts,
+        account => account.id === model.selectedAccountId,
+      ),
+      account => Array.findFirst(account.chats, chat => chat.kind === 'Saved'),
+    )
+    if (Option.isSome(saved)) {
+      return openChatStep($, saved.value.id)
+    }
+    if (model.fixturePreview || model.selectedAccountId === '') {
       return $.evolve(closedMenus)
     }
-    const opened = storeDraft($).evolve({
-      maybeOpenChatId: Option.some(id),
-      draft: draftFor(model, id),
-      // A recording belongs to the chat it was started in.
-      recording: Option.none(),
-      ...closedMenus,
-    })
-    if (model.fixturePreview || model.selectedAccountId === '') {
-      return opened
-    }
-    const accountId = model.selectedAccountId
-    const dialog = model.accounts.some(account =>
-      account.chats.some(chat => chat.id === id && chat.kind === 'Dialog'),
+    return $.evolve(closedMenus).run(
+      LoadSavedMessages.make({ accountId: model.selectedAccountId }),
     )
-    const next = dialog
-      ? opened.run(LoadPresence.make({ accountId, chatId: id }))
-      : opened
-    return known
-      ? markOpenRead(next, id, face.lines)
-      : next.run(LoadHistory.make({ accountId, chatId: id }))
+  },
+  GotSavedMessages: ($, { accountId, chat }) => {
+    if (accountId !== $.model.selectedAccountId) {
+      return $
+    }
+    // Not in the chat list until something is saved: add it at the top.
+    const listed = $.evolve({
+      accounts: accounts =>
+        accounts.map(account =>
+          account.id !== accountId ||
+          account.chats.some(known => known.id === chat.id)
+            ? account
+            : { ...account, chats: [chat, ...account.chats] },
+        ),
+    })
+    return openChatStep(listed, chat.id)
   },
   ClickedBack: $ =>
     storeDraft($).evolve({

@@ -192,6 +192,7 @@ mod web {
                     )
                     .await?,
             ),
+            "telegram_saved_messages" => json(client.saved_messages(&text(args, "id")?).await?),
             "telegram_presence" => json(
                 client
                     .presence(&text(args, "id")?, &text(args, "chatId")?)

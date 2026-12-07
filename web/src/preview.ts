@@ -284,6 +284,39 @@ const previewModel = (screen: string): Model => {
           : Option.none(),
     })
   }
+  if (screen === 'saved') {
+    const model = shell(base)
+    return UiStruct.evolve(model, {
+      accounts: accounts =>
+        accounts.map(account => ({
+          ...account,
+          chats: [
+            { id: 'saved', title: 'Saved Messages', kind: 'Saved' as const },
+            ...account.chats,
+          ],
+        })),
+      faces: faces => [
+        {
+          id: 'saved',
+          time: '09:41',
+          date: Math.floor(Date.now() / 1000),
+          preview: 'Gate code 4512',
+          unread: 0,
+          receipt: 'none' as const,
+          lines: [
+            {
+              id: '1048576',
+              text: 'Gate code 4512',
+              mine: true,
+              time: '09:41',
+            },
+          ],
+        },
+        ...faces,
+      ],
+      maybeOpenChatId: Option.some('saved'),
+    })
+  }
   if (screen === 'recording') {
     return UiStruct.evolve(shell(base), {
       maybeOpenChatId: Option.some('ada'),

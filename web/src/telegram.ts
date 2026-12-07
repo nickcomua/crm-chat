@@ -69,7 +69,12 @@ const decodeAccount = (value: unknown): Account => {
       return []
     }
     const kind = chat['kind']
-    if (kind !== 'Dialog' && kind !== 'Group' && kind !== 'Channel') {
+    if (
+      kind !== 'Dialog' &&
+      kind !== 'Group' &&
+      kind !== 'Channel' &&
+      kind !== 'Saved'
+    ) {
       return []
     }
     return [{ id: chat['id'], title: chat['title'], kind }]
@@ -466,6 +471,15 @@ export const fileUrl = async (
 const decodePresence = Schema.decodeUnknownOption(Presence)
 
 /** Last seen for a private chat's user. */
+/** Saved Messages, the chat with oneself; Telegram has it for every account. */
+export const savedMessages = async (id: string): Promise<Chat> =>
+  Option.getOrThrowWith(
+    Schema.decodeUnknownOption(ChatSchema)(
+      await invoke('telegram_saved_messages', { id }),
+    ),
+    failed,
+  )
+
 export const loadPresence = async (
   id: string,
   chatId: string,
@@ -649,7 +663,7 @@ export const restoreAccounts = async (
 export const ChatSchema = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
-  kind: Schema.Literals(['Dialog', 'Group', 'Channel']),
+  kind: Schema.Literals(['Dialog', 'Group', 'Channel', 'Saved']),
 })
 export const Account = Schema.Struct({
   id: Schema.String,
