@@ -4,7 +4,6 @@ import { UiSchema } from 'effect/ui'
 import {
   ChatLine,
   LiveEvent,
-  MediaKind,
   Presence,
   StoredFace,
 } from './chatFace'
@@ -59,7 +58,6 @@ export const Message = UiSchema.TaggedEnum({
   ClickedHeaderSearch: {},
   ClickedCall: {},
   ClickedEmoji: {},
-  ClickedAttach: {},
   ClickedVoice: {},
   ClickedSend: {},
   ClickedAutoDelete: {},
@@ -125,8 +123,8 @@ export const Message = UiSchema.TaggedEnum({
   Ticked: { now: Schema.Number },
   FailedOpenSecret: { error: Schema.String },
   ClickedSaveFile: { fileId: Schema.Number, name: Schema.String },
-  ClickedAttachKind: { kind: MediaKind },
-  ChoseAttachment: { kind: MediaKind, files: Files },
+  // Files picked with the paper clip.
+  ChoseAttachment: { files: Files },
   LoadedPresence: { chatId: Schema.String, presence: Presence },
   CompletedQuietly: {},
   CompletedSaveDraft: {},

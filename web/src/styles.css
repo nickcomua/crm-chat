@@ -577,11 +577,8 @@
   overflow-wrap: anywhere;
 }
 
-.tg-attach-icon {
-  display: inline-flex;
-  width: 1.75rem;
-  justify-content: center;
-  font-size: 15px;
+.tg-attach {
+  cursor: pointer;
 }
 
 .tg-draft-label {
@@ -1365,4 +1362,72 @@
   .tg-skeleton-pill {
     animation: none;
   }
+}
+
+/* A big file's progress: a ring that fills, with the percentage. */
+.tg-progress {
+  position: relative;
+  display: inline-flex;
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+}
+
+.tg-progress svg {
+  position: absolute;
+  inset: 0;
+  transform: rotate(-90deg);
+}
+
+.tg-progress circle {
+  fill: none;
+  stroke-width: 3;
+}
+
+.tg-progress-track {
+  stroke: rgba(255, 255, 255, 0.3);
+}
+
+.tg-progress-fill {
+  stroke: currentColor;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.2s linear;
+}
+
+.tg-progress-label {
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* In a voice or file row the ring sits on the coloured button. */
+.tg-listen-button .tg-progress,
+.tg-file-icon .tg-progress {
+  width: 40px;
+  height: 40px;
+}
+
+/* The viewer while a video downloads: its blurred preview at full size, and
+   a large progress ring on a dark circle in the middle. */
+.tg-viewer-still {
+  height: auto;
+  max-height: calc(100vh - 120px);
+  object-fit: cover;
+}
+
+.tg-viewer-progress {
+  display: flex;
+  width: 76px;
+  height: 76px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.tg-viewer-progress .tg-progress,
+.tg-viewer-progress .tg-media-spinner {
+  transform: scale(1.4);
 }

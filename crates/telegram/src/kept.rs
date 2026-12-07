@@ -3,7 +3,8 @@
 //! Telegram destroys a secret photo or video once its timer runs out. This
 //! client keeps it: the first time it sees secret media it downloads the file
 //! and saves it, with the message, under the account's `kept/` directory
-//! (on disk for the desktop shell, in IndexedDB for the browser). History
+//! (on disk for the desktop shell, in the Origin Private File System for the
+//! browser). History
 //! then shows the saved copy, marked `destroyed` once Telegram has removed
 //! it. Kept files are addressed by a negative file id, which never collides
 //! with TDLib's positive ones.

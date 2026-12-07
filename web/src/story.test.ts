@@ -21,6 +21,7 @@ import {
   Refresh,
   Restore,
   SaveDraft,
+  SendMedia,
   SendMessage,
   initialModel,
 } from './main'
@@ -1115,5 +1116,39 @@ test('a sent photo shows the picked file at once, marked sending until Telegram 
     ).resolve(LoadFile, Message.LoadedFile({ key: 'first:78', url: 'blob:78' }))
     expect(line()?.id).toBe('1048576')
     expect(line()?.sending).toBeUndefined()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('picked files are each sent as their type says, the first with the caption', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const photo = new File(['p'], 'a.jpg', { type: 'image/jpeg' })
+    const clip = new File(['v'], 'b.mp4', { type: 'video/mp4' })
+    const notes = new File(['d'], 'c.pdf', { type: 'application/pdf' })
+    s.given(signedIn)
+      .send(Message.ClickedChat({ id: 'first:1' }))
+      .resolve(LoadPresence, quiet)
+      .resolve(LoadHistory, Message.LoadedHistory({ id: 'first:1', lines: [] }))
+      .send(Message.UpdatedDraft({ value: 'holiday' }))
+      .send(Message.ChoseAttachment({ files: [photo, clip, notes] }))
+      .keepPending(SendMedia)
+    const sends = s.pending
+      .filter(item => item.command.name === 'SendMedia')
+      .map(item => {
+        const args = Object(item.command.args)
+        return [Reflect.get(args, 'kind'), Reflect.get(args, 'caption')]
+      })
+    expect(sends).toEqual([
+      ['photo', 'holiday'],
+      ['video', ''],
+      ['document', ''],
+    ])
+    expect(s.model.draft).toBe('')
+    for (let sent = 0; sent < 3; sent += 1) {
+      s.resolve(
+        SendMedia,
+        Message.FailedSend({ id: 'first:1', text: '', error: 'test' }),
+      )
+    }
   }).pipe(Effect.scoped, Effect.runSync)
 })

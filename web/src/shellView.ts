@@ -41,7 +41,7 @@ import {
   voiceIcon,
 } from './icons'
 import type { Model } from './main'
-import { attachMenu, avatar, mediaBubble, mediaBubbleClass } from './mediaView'
+import { avatar, mediaBubble, mediaBubbleClass } from './mediaView'
 import { Message } from './message'
 
 const folders = ['All', 'Personal', 'Groups', 'Channels'] as const
@@ -767,20 +767,24 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                             'tg-composer flex min-w-0 flex-1 items-center gap-0.5 px-1.5',
                           )
                           .children(
-                            h.span
-                              .class('relative')
+                            // The paper clip opens the browser's own file
+                            // picker: a label around a hidden file input.
+                            h.label
+                              .class('tg-icon-button tg-attach')
+                              .attrs({ title: 'Attach photos, videos or files' })
                               .children(
-                                iconButton(
-                                  'Attach',
-                                  model.composerTool === 'Attach',
-                                  Message.ClickedAttach(),
-                                  attachIcon(h),
-                                  h,
-                                ),
-                                model.composerTool === 'Attach' &&
-                                  !model.fixturePreview
-                                  ? attachMenu(h)
-                                  : null,
+                                attachIcon(h),
+                                h.input
+                                  .class('sr-only')
+                                  .attrs({
+                                    type: 'file',
+                                    multiple: '',
+                                    'aria-label': 'Attach',
+                                  })
+                                  .value('')
+                                  .on('change', ({ files }) =>
+                                    Message.ChoseAttachment({ files }),
+                                  ),
                               ),
                             h.input
                               .class('tg-composer-input')

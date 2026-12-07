@@ -274,7 +274,10 @@ const videoThumbnail = async (
       video.onseeked = () => resolve()
       video.currentTime = Math.min(0.5, (video.duration || 0) / 2)
     })
-    const scale = Math.min(1, THUMBNAIL_SIDE / Math.max(video.videoWidth, video.videoHeight, 1))
+    const scale = Math.min(
+      1,
+      THUMBNAIL_SIDE / Math.max(video.videoWidth, video.videoHeight, 1),
+    )
     const width = Math.max(1, Math.round(video.videoWidth * scale))
     const height = Math.max(1, Math.round(video.videoHeight * scale))
     const canvas = document.createElement('canvas')
@@ -284,7 +287,9 @@ const videoThumbnail = async (
     const blob = await new Promise<Blob | null>(resolve =>
       canvas.toBlob(resolve, 'image/jpeg', 0.82),
     )
-    return blob === null ? undefined : { data: await readBase64(blob), width, height }
+    return blob === null
+      ? undefined
+      : { data: await readBase64(blob), width, height }
   } catch {
     return undefined
   } finally {
@@ -293,13 +298,11 @@ const videoThumbnail = async (
 }
 
 /**
- * The kind a chosen file is sent as. "Photo or video" picks by type; the
- * other menu entries keep their kind.
+ * How a picked file is sent, by its type, as Telegram does: images as
+ * photos, GIFs as animations, videos as videos, audio as audio files, and
+ * anything else (an SVG, a PDF, an archive) as a file.
  */
-export const kindForFile = (kind: MediaKind, file: File): MediaKind => {
-  if (kind !== 'photo') {
-    return kind
-  }
+export const kindForFile = (file: File): MediaKind => {
   if (file.type === 'image/gif') {
     return 'animation'
   }
@@ -308,6 +311,9 @@ export const kindForFile = (kind: MediaKind, file: File): MediaKind => {
   }
   if (file.type.startsWith('image/') && file.type !== 'image/svg+xml') {
     return 'photo'
+  }
+  if (file.type.startsWith('audio/')) {
+    return 'audio'
   }
   return 'document'
 }
@@ -493,6 +499,22 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
             LiveEvent.Deleted({
               chatId,
               messageIds: ids.filter(item => typeof item === 'string'),
+            }),
+          ]
+        : []
+    }
+    case 'Progress': {
+      const { fileId, done, total } = value
+      return typeof fileId === 'number' &&
+        typeof done === 'number' &&
+        typeof total === 'number'
+        ? [
+            LiveEvent.Progress({
+              fileId,
+              done,
+              total,
+              upload: value['upload'] === true,
+              complete: value['complete'] === true,
             }),
           ]
         : []

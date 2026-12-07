@@ -48,6 +48,14 @@ pub enum LiveEvent {
     Preview { preview: ChatPreview },
     /// A user's presence; `chat_id` is their private chat.
     Status { chat_id: String, status: Presence },
+    /// How far a download or upload is: `done` of `total` bytes.
+    Progress {
+        file_id: i32,
+        done: i64,
+        total: i64,
+        upload: bool,
+        complete: bool,
+    },
 }
 
 /// A user's last-seen state, as Telegram shares it.
@@ -83,6 +91,9 @@ pub struct Queue {
     events: VecDeque<LiveEvent>,
     /// Chats whose row changed; read fresh from TDLib when polled.
     dirty: HashSet<i64>,
+    /// The latest progress of each file moving; TDLib reports many steps
+    /// for a big file, the page needs only the newest.
+    progress: HashMap<i32, LiveEvent>,
 }
 
 impl Queue {
@@ -94,7 +105,7 @@ impl Queue {
     }
 
     fn is_empty(&self) -> bool {
-        self.events.is_empty() && self.dirty.is_empty()
+        self.events.is_empty() && self.dirty.is_empty() && self.progress.is_empty()
     }
 }
 
@@ -175,6 +186,20 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
             dirty = Some(update.chat_id);
             None
         }
+        Update::File(update) => {
+            let progress = progress(&update.file);
+            if let Some(event) = progress {
+                let mut queues = shared.live.lock().expect("live");
+                queues
+                    .entry(client_id)
+                    .or_default()
+                    .progress
+                    .insert(update.file.id, event);
+                drop(queues);
+                shared.live_tick.send_modify(|tick| *tick = tick.wrapping_add(1));
+            }
+            return;
+        }
         // A private chat's id is the user's id.
         Update::UserStatus(update) => Some(LiveEvent::Status {
             chat_id: chat(update.user_id),
@@ -198,6 +223,41 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
     shared.live_tick.send_modify(|tick| *tick = tick.wrapping_add(1));
 }
 
+/// A file's transfer progress, if it is moving or has just finished.
+fn progress(file: &tdlib_rs::types::File) -> Option<LiveEvent> {
+    let total = if file.size > 0 { file.size } else { file.expected_size };
+    let uploading = file.remote.is_uploading_active;
+    let downloading = file.local.is_downloading_active;
+    if uploading {
+        return Some(LiveEvent::Progress {
+            file_id: file.id,
+            done: file.remote.uploaded_size,
+            total,
+            upload: true,
+            complete: false,
+        });
+    }
+    if downloading {
+        return Some(LiveEvent::Progress {
+            file_id: file.id,
+            done: file.local.downloaded_size,
+            total,
+            upload: false,
+            complete: false,
+        });
+    }
+    // Finished (or stopped): one last report so the page drops its bar.
+    (file.local.is_downloading_completed || file.remote.is_uploading_completed).then_some(
+        LiveEvent::Progress {
+            file_id: file.id,
+            done: total,
+            total,
+            upload: file.remote.is_uploading_completed && !file.local.is_downloading_completed,
+            complete: true,
+        },
+    )
+}
+
 /// Waits up to `POLL_WAIT` for updates, then returns everything queued.
 pub async fn poll(shared: &Shared, account: &str, client_id: i32) -> Vec<LiveEvent> {
     let mut tick = shared.live_tick.subscribe();
@@ -208,18 +268,18 @@ pub async fn poll(shared: &Shared, account: &str, client_id: i32) -> Vec<LiveEve
         .get(&client_id)
         .is_none_or(Queue::is_empty);
     if empty {
-        // A short pause after the first update gathers a burst into one reply.
+        // A short pause after the first update gathers a burst (and a big
+        // file's progress steps) into one reply.
         if rt::timeout(POLL_WAIT, tick.changed()).await.is_ok() {
-            rt::sleep(Duration::from_millis(50)).await;
+            rt::sleep(Duration::from_millis(150)).await;
         }
     }
     let (mut events, dirty) = {
         let mut queues = shared.live.lock().expect("live");
         let queue = queues.entry(client_id).or_default();
-        (
-            queue.events.drain(..).collect::<Vec<_>>(),
-            std::mem::take(&mut queue.dirty),
-        )
+        let mut events = queue.events.drain(..).collect::<Vec<_>>();
+        events.extend(queue.progress.drain().map(|(_, event)| event));
+        (events, std::mem::take(&mut queue.dirty))
     };
     for chat_id in dirty {
         if let Ok(enums::Chat::Chat(chat)) = functions::get_chat(chat_id, client_id).await {
@@ -254,6 +314,30 @@ mod tests {
             serde_json::json!({"_tag": "Status", "chatId": "acct:7",
                 "status": {"_tag": "Offline", "wasOnline": 10}})
         );
+    }
+
+    #[test]
+    fn file_progress_reports_bytes_moving_and_completion() {
+        let file = |downloading: bool, done: i64, completed: bool| -> tdlib_rs::types::File {
+            serde_json::from_value(serde_json::json!({
+                "@type": "file", "id": 9, "size": 1000, "expected_size": 1000,
+                "local": {"@type": "localFile", "path": "", "can_be_downloaded": true,
+                    "can_be_deleted": false, "is_downloading_active": downloading,
+                    "is_downloading_completed": completed, "download_offset": 0,
+                    "downloaded_prefix_size": done, "downloaded_size": done},
+                "remote": {"@type": "remoteFile", "id": "", "unique_id": "",
+                    "is_uploading_active": false, "is_uploading_completed": true, "uploaded_size": 0}
+            }))
+            .expect("TDLib file")
+        };
+        assert_eq!(
+            progress(&file(true, 250, false)),
+            Some(LiveEvent::Progress { file_id: 9, done: 250, total: 1000, upload: false, complete: false })
+        );
+        assert!(matches!(
+            progress(&file(false, 1000, true)),
+            Some(LiveEvent::Progress { complete: true, .. })
+        ));
     }
 
     #[test]

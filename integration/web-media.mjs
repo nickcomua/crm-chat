@@ -131,7 +131,7 @@ const makeMedia = async dir => {
   await ff(
     '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30',
     '-f', 'lavfi', '-i', 'sine=frequency=440',
-    '-t', '20', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18',
+    '-t', '20', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24',
     '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-movflags', '+faststart',
     files.bigVideo,
   )
@@ -438,6 +438,39 @@ try {
     await page.keyboard.press('Escape')
   }
 
+  // A big video downloads with a progress ring in the viewer, then plays.
+  if (await receive('big video', ['video', files.bigVideo], '[aria-label="Play video"]')) {
+    await newestRow().locator('[aria-label="Play video"]').click()
+    const downloading = await waitFor('download progress', async () =>
+      (await viewer.getByRole('progressbar', { name: 'Downloading' }).count()) > 0, 30_000)
+    const percent = downloading
+      ? await viewer.getByRole('progressbar', { name: 'Downloading' }).getAttribute('aria-valuenow').catch(() => '?')
+      : '-'
+    check('a big download shows its progress', downloading, `at ${percent}%`)
+    if (downloading) {
+      // Shown as Telegram does: the preview at full size, the ring centred.
+      const ring = await viewer.getByRole('progressbar', { name: 'Downloading' }).boundingBox()
+      const still = await viewer.locator('.tg-viewer-still').boundingBox().catch(() => null)
+      const viewport = page.viewportSize() ?? { width: 1440, height: 900 }
+      const centred =
+        ring !== null &&
+        Math.abs(ring.x + ring.width / 2 - viewport.width / 2) < 40 &&
+        Math.abs(ring.y + ring.height / 2 - viewport.height / 2) < 60
+      check(
+        'download progress is centred over a full-size preview',
+        centred && (still?.width ?? 0) >= 600,
+        `ring at ${Math.round(ring?.x ?? 0)},${Math.round(ring?.y ?? 0)}; preview ${Math.round(still?.width ?? 0)}px wide`,
+      )
+    }
+    await shot('06b-download-progress.png')
+    const playing = await waitFor('big video plays', () =>
+      viewer.locator('video').evaluate(video => video.readyState >= 2 && !video.error),
+      180_000,
+    )
+    check('the big video plays once downloaded', playing)
+    await page.keyboard.press('Escape')
+  }
+
   // A voice note plays in Telegram's player: waveform, play/pause, seek.
   if (await receive('voice message', ['voice', files.voice], '[aria-label="Play voice message"]')) {
     const player = newestRow().locator('.tg-listen-voice')
@@ -530,32 +563,32 @@ try {
   await page.keyboard.press('Enter')
   check('send text', await waitFor('text', async () => (await bubbleWith(textNonce).count()) > 0, 20_000))
 
-  // Each send must become the thread's newest row, showing that kind.
+  // The paper clip opens the browser's file picker at once (no type menu);
+  // each file is sent as its type says. [file, Telegram kind, what shows]
   const sendKinds = [
-    ['Photo or video', files.photo, 'photo', 'img.tg-media-fill'],
-    ['Photo or video', files.video, 'video', '[aria-label="Play video"]'],
-    ['Video message', files.note, 'videoNote', '.tg-media-round'],
-    ['Voice message', files.voice, 'voice', '.tg-listen-voice'],
-    ['Audio', files.audio, 'audio', ':text("tune.mp3")'],
-    ['File', files.document, 'document', ':text("notes.txt")'],
-    ['GIF', files.animation, 'animation', ':text("GIF"), video'],
-    ['Sticker', files.sticker, 'sticker', '.tg-media-sticker'],
-    ['Photo or video', files.bigPhoto, 'big photo', 'img.tg-media-fill'],
-    ['Photo or video', files.bigVideo, 'big video', '[aria-label="Play video"]'],
+    [files.photo, 'photo', 'img.tg-media-fill'],
+    [files.video, 'video', '[aria-label="Play video"]'],
+    // Telegram turns an Opus .ogg into a voice message, as in its own apps.
+    [files.voice, 'voice', '.tg-listen-voice'],
+    [files.audio, 'audio', ':text("tune.mp3")'],
+    [files.document, 'document', ':text("notes.txt")'],
+    [files.animation, 'animation', ':text("GIF"), video'],
+    [files.sticker, 'photo', 'img.tg-media-fill'],
+    [files.bigPhoto, 'big photo', 'img.tg-media-fill'],
+    [files.bigVideo, 'big video', '[aria-label="Play video"]'],
   ]
   const lastRow = () => thread.locator('[data-key]').last()
   const lastKey = () => lastRow().getAttribute('data-key').catch(() => '')
-  for (const [entry, file, kind, shows] of sendKinds) {
+  const pickerOpens = page.waitForEvent('filechooser', { timeout: 10_000 }).then(
+    chooser => chooser.isMultiple(),
+    () => undefined,
+  )
+  await page.locator('label.tg-attach').click()
+  const multiple = await pickerOpens
+  check('the paper clip opens the file picker', multiple !== undefined, multiple ? 'several files allowed' : '')
+  for (const [file, kind, shows] of sendKinds) {
     const before = await lastKey()
-    await page.getByRole('button', { name: 'Attach' }).click()
-    const chooser = page.waitForEvent('filechooser', { timeout: 10_000 })
-    await page.getByRole('menuitem', { name: entry }).click()
-    try {
-      await (await chooser).setFiles(file)
-    } catch {
-      check(`send ${kind}`, false, 'no file picker opened')
-      continue
-    }
+    await page.getByLabel('Attach').setInputFiles(file)
     const alert = page.locator('[role="alert"]')
     let error = ''
     const sent = await waitFor(`send ${kind}`, async () => {
@@ -573,6 +606,23 @@ try {
         return image !== null && image.complete && image.naturalWidth > 0
       })
       check(`${kind} shows at once while uploading`, preview || kind === 'big video')
+      // Upload progress: a ring with a percentage that climbs.
+      const seen = new Set()
+      const progressWatch = (async () => {
+        for (let tries = 0; tries < 400; tries += 1) {
+          const value = await thread
+            .getByRole('progressbar', { name: 'Uploading' })
+            .last()
+            .getAttribute('aria-valuenow', { timeout: 200 })
+            .catch(() => null)
+          if (value !== null) {
+            seen.add(Number(value))
+          } else if (seen.size > 0) {
+            return
+          }
+          await delay(150)
+        }
+      })()
       const startedUpload = Date.now()
       const uploaded = await waitFor(
         `upload ${kind}`,
@@ -580,6 +630,15 @@ try {
         240_000,
       )
       check(`${kind} finishes uploading`, uploaded, `${((Date.now() - startedUpload) / 1000).toFixed(1)}s`)
+      await progressWatch
+      const values = [...seen].sort((a, b) => a - b)
+      if (kind === 'big photo') {
+        check(
+          `${kind} shows upload progress`,
+          values.length >= 2 && values[values.length - 1] > values[0],
+          `${values.length} values, ${values[0] ?? '-'}% to ${values[values.length - 1] ?? '-'}%`,
+        )
+      }
     }
     // A sent video shows a still (the thumbnail this client made), not a
     // blank box, once Telegram has it.
@@ -604,14 +663,6 @@ try {
       )
       check('sent GIF shows', shown)
     }
-    if (sent && kind === 'sticker') {
-      const box = await lastRow().locator('.tg-media-sticker').boundingBox()
-      check('sent sticker is sticker-sized', (box?.width ?? 999) <= 200, `${Math.round(box?.width ?? 0)}px`)
-      const shown = await waitFor('sticker shows', async () =>
-        (await imagesLoaded(lastRow().locator('img.tg-media-fill'))) > 0,
-      )
-      check('sent sticker shows', shown)
-    }
   }
   await shot('13-sent.png')
 
@@ -623,7 +674,7 @@ try {
   const receivedKinds = received.map(line => line.split(' ')[2])
   // "big photo" and "big video" arrive as a photo and a video.
   const want = new Map()
-  for (const [, , kind] of sendKinds) {
+  for (const [, kind] of sendKinds) {
     const telegramKind = kind.replace(/^big /, '')
     want.set(telegramKind, (want.get(telegramKind) ?? 0) + 1)
   }

@@ -4,7 +4,6 @@ import type { Html } from 'effect/ui/html'
 import {
   type ChatLine,
   type Media,
-  type MediaKind,
   countdownKey,
   durationLabel,
   faceFor,
@@ -91,6 +90,72 @@ const spinner = (h: Html.H<Message>) =>
     .class('tg-media-spinner')
     .attr('role', 'status')
     .attr('aria-label', 'Loading')
+
+/** A file's transfer, while TDLib moves it: bytes done of total. */
+const transferOf = (model: Model, fileId: number) => {
+  const transfer = model.transfers[fileKey(model.selectedAccountId, fileId)]
+  return transfer === undefined || transfer.total <= 0 ? undefined : transfer
+}
+
+// The ring is a 44 px circle; its stroke runs round the 19 px radius.
+const PROGRESS_RADIUS = 19
+const PROGRESS_LENGTH = 2 * Math.PI * PROGRESS_RADIUS
+
+/**
+ * How far a big file has come up or down, as Telegram shows it: a ring that
+ * fills, with the percentage. A spinner until TDLib reports the first bytes.
+ */
+const transfer = (model: Model, fileId: number, h: Html.H<Message>) => {
+  const moving = transferOf(model, fileId)
+  if (moving === undefined) {
+    return spinner(h)
+  }
+  const fraction = Math.min(1, moving.done / moving.total)
+  const percent = Math.round(fraction * 100)
+  return h.span
+    .class('tg-progress')
+    .attrs({
+      role: 'progressbar',
+      'aria-label': moving.upload ? 'Uploading' : 'Downloading',
+      'aria-valuemin': '0',
+      'aria-valuemax': '100',
+      'aria-valuenow': String(percent),
+    })
+    .children(
+      h.svg
+        .attrs({
+          viewBox: '0 0 44 44',
+          width: '44',
+          height: '44',
+          'aria-hidden': 'true',
+        })
+        .children(
+          h.circle.attrs({
+            cx: '22',
+            cy: '22',
+            r: String(PROGRESS_RADIUS),
+            class: 'tg-progress-track',
+          }),
+          h.circle.attrs({
+            cx: '22',
+            cy: '22',
+            r: String(PROGRESS_RADIUS),
+            class: 'tg-progress-fill',
+            'stroke-dasharray': PROGRESS_LENGTH.toFixed(1),
+            'stroke-dashoffset': (PROGRESS_LENGTH * (1 - fraction)).toFixed(1),
+          }),
+        ),
+      h.span.class('tg-progress-label').children(`${percent}%`),
+    )
+}
+
+/** "1.2 MB / 5.4 MB" while a file moves. */
+const transferLabel = (model: Model, fileId: number): string | undefined => {
+  const moving = transferOf(model, fileId)
+  return moving === undefined
+    ? undefined
+    : `${sizeLabel(moving.done)} / ${sizeLabel(moving.total)}`
+}
 
 /** Seconds left on a running self-destruct timer, if one runs. */
 const secondsLeft = (
@@ -220,7 +285,11 @@ const visual = (
           ? h.div
               .class('tg-media-center')
               .attrs({ role: 'status', 'aria-label': 'Sending' })
-              .children(h.span.class('tg-media-tap').children(spinner(h)))
+              .children(
+                h.span
+                  .class('tg-media-tap')
+                  .children(transfer(model, media.fileId, h)),
+              )
           : media.kind === 'video'
             ? h.div
                 .class('tg-media-center')
@@ -229,7 +298,9 @@ const visual = (
         media.kind === 'photo' &&
           full === undefined &&
           loading(model, media.fileId)
-          ? h.div.class('tg-media-center').children(spinner(h))
+          ? h.div
+              .class('tg-media-center')
+              .children(transfer(model, media.fileId, h))
           : null,
         media.kind === 'video' || media.kind === 'animation'
           ? h.span
@@ -356,7 +427,7 @@ const videoNote = (
               .children(
                 line.sending === true ||
                   (player !== undefined && full === undefined)
-                  ? spinner(h)
+                  ? transfer(model, media.fileId, h)
                   : h.span.class('tg-media-tap').children(playIcon(h)),
               ),
         h.span
@@ -506,7 +577,11 @@ const listen = (
         )
         .on('click', Message.ClickedPlayAudio({ track }))
         .children(
-          waiting ? spinner(h) : playing ? pauseGlyph(h) : playGlyph(h),
+          waiting
+            ? transfer(model, media.fileId, h)
+            : playing
+              ? pauseGlyph(h)
+              : playGlyph(h),
         ),
       h.div.class('tg-listen-body').children(
         voice
@@ -603,7 +678,7 @@ const file = (
       .children(
         thumb === undefined
           ? loading(model, media.fileId)
-            ? spinner(h)
+            ? transfer(model, media.fileId, h)
             : full === undefined
               ? '↓'
               : extension.toUpperCase() || 'FILE'
@@ -621,11 +696,13 @@ const file = (
           .class('tg-media-meta')
           .children(
             sending
-              ? `${sizeLabel(media.size)} · Sending…`
+              ? (transferLabel(model, media.fileId) ??
+                  `${sizeLabel(media.size)} · Sending…`)
               : failed(model, media.fileId)
                 ? 'Download failed · tap to retry'
                 : full === undefined
-                  ? sizeLabel(media.size)
+                  ? (transferLabel(model, media.fileId) ??
+                    sizeLabel(media.size))
                   : `${sizeLabel(media.size)} · tap to save`,
           ),
       ),
@@ -780,7 +857,25 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
               .key(`viewer:${messageId}`)
               .class('tg-viewer-media')
               .attrs({ src: full, autoplay: '', controls: '', playsinline: '' })
-        : stillImage(image, blurred, media.caption || 'Video', h)
+        : image === undefined
+          ? null
+          : h.img
+              .class(
+                blurred
+                  ? 'tg-viewer-media tg-viewer-still tg-blur'
+                  : 'tg-viewer-media tg-viewer-still',
+              )
+              .attrs({
+                src: image,
+                alt: media.caption || 'Video',
+                draggable: 'false',
+              })
+              // The preview is small; shown at the video's own size it
+              // holds the place the video will take.
+              .style({
+                width: `min(calc(100vw - 140px), ${media.width > 0 ? media.width : 960}px)`,
+                aspectRatio: `${media.width > 0 ? media.width : 16} / ${media.height > 0 ? media.height : 9}`,
+              })
   return h.div
     .class('tg-viewer')
     .attrs({
@@ -817,11 +912,16 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
         .class('tg-viewer-stage')
         .children(
           content,
-          full === undefined && media.kind !== 'photo'
-            ? h.div.class('tg-media-center').children(spinner(h))
-            : full === undefined && loading(model, media.fileId)
-              ? h.div.class('tg-media-center').children(spinner(h))
-              : null,
+          full === undefined &&
+            (media.kind !== 'photo' || loading(model, media.fileId))
+            ? h.div
+                .class('tg-media-center')
+                .children(
+                  h.span
+                    .class('tg-viewer-progress')
+                    .children(transfer(model, media.fileId, h)),
+                )
+            : null,
         ),
       index > 0
         ? h.div
@@ -847,34 +947,3 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
         : h.div.class('tg-viewer-caption').children(media.caption),
     )
 }
-
-const attachEntries: ReadonlyArray<readonly [MediaKind, string, string]> = [
-  ['photo', '🖼', 'Photo or video'],
-  ['document', '📄', 'File'],
-  ['audio', '🎵', 'Audio'],
-  ['voice', '🎙', 'Voice message'],
-  ['videoNote', '⏺', 'Video message'],
-  ['animation', 'GIF', 'GIF'],
-  ['sticker', '🙂', 'Sticker'],
-]
-
-/** The paper-clip menu: one entry per kind a file can be sent as. */
-export const attachMenu = (h: Html.H<Message>) =>
-  h.div
-    .class('tg-menu tg-attach-menu absolute bottom-14 left-0 z-40 w-56 py-1.5')
-    .attrs({ role: 'menu', 'aria-label': 'Attach' })
-    .children(
-      ...attachEntries.map(([kind, icon, label]) =>
-        h.button
-          .class('tg-menu-item')
-          .attrs({ type: 'button', role: 'menuitem' })
-          .on('click', Message.ClickedAttachKind({ kind }))
-          .children(
-            h.span
-              .class('tg-attach-icon')
-              .attr('aria-hidden', 'true')
-              .children(icon),
-            label,
-          ),
-      ),
-    )

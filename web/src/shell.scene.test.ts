@@ -51,7 +51,7 @@ test('opens a fixture chat, shows a caption, and returns with back', () => {
       .toExist()
       .expect(HtmlLocator.role('button', { name: 'Emoji' }))
       .toExist()
-      .expect(HtmlLocator.role('button', { name: 'Attach' }))
+      .expect(HtmlLocator.label('Attach'))
       .toExist()
       .expect(HtmlLocator.role('button', { name: 'Voice message' }))
       .toExist()

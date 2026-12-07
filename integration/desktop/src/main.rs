@@ -537,15 +537,21 @@ async fn peer_send(kind: &str, value: &str, destruct: Option<&str>) -> Result<()
         .map_err(|_| "bad upload".to_owned())?;
         pair.client.send_media(&pair.b, &b_chat, upload).await?
     };
-    // Wait until Telegram has the message (its id stops being a local one).
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    loop {
-        let page = pair.client.messages(&pair.b, &b_chat, None).await?;
-        let pending = page.iter().any(|message| message.id == sent.id);
-        if !pending || std::time::Instant::now() >= deadline {
-            break;
+    // Wait for TDLib's word that Telegram has the message: exiting earlier
+    // cancels the upload. (A message still uploading is not in the chat's
+    // history, so reading history cannot tell.)
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
+    'sent: loop {
+        if std::time::Instant::now() >= deadline {
+            return Err(format!("the {kind} did not finish sending in 300 s"));
         }
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        for event in pair.client.updates(&pair.b).await? {
+            if let crm_chat_telegram::LiveEvent::Sent { old_id, .. } = event {
+                if old_id == sent.id {
+                    break 'sent;
+                }
+            }
+        }
     }
     println!("peer-send: pass ({kind})");
     pair.client.close().await;

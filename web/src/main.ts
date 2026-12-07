@@ -100,7 +100,7 @@ export const Model = Schema.Struct({
   menuOpen: Schema.Boolean,
   moreOpen: Schema.Boolean,
   headerMenuOpen: Schema.Boolean,
-  composerTool: Schema.Literals(['Closed', 'Emoji', 'Attach', 'Voice']),
+  composerTool: Schema.Literals(['Closed', 'Emoji', 'Voice']),
   headerTool: Schema.Literals(['Closed', 'Search', 'Call']),
   autoDeleteOpen: Schema.Boolean,
   autoDelete: Schema.String,
@@ -126,6 +126,15 @@ export const Model = Schema.Struct({
   roundVideo: Schema.Option(Player),
   // The voice note or audio file in the player, and where it is.
   audio: Schema.Option(Player),
+  // Big files moving, by `account:fileId`: bytes done of total.
+  transfers: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      done: Schema.Number,
+      total: Schema.Number,
+      upload: Schema.Boolean,
+    }),
+  ),
   // Last seen, by private chat id.
   presence: Schema.Record(Schema.String, Presence),
   // Temporary ids of sent messages that already got their server id.
@@ -586,17 +595,6 @@ const storeDraft = (
 /** The composer text for a chat: its saved draft, or empty. */
 const draftFor = (model: Model, chatId: string): string =>
   model.faces.find(item => item.id === chatId)?.draft ?? ''
-/** What each attach-menu entry lets the picker choose. */
-const acceptFor: Record<MediaKind, ReadonlyArray<string>> = {
-  photo: ['image/*', 'video/*'],
-  video: ['video/*'],
-  animation: ['image/gif', 'video/mp4'],
-  sticker: ['image/webp', 'video/webm', 'image/png'],
-  voice: ['audio/ogg', '.ogg', '.oga', '.opus'],
-  videoNote: ['video/mp4', 'video/*'],
-  audio: ['audio/*'],
-  document: [],
-}
 /** The chat-list words for a media message without a caption. */
 export const mediaLabel = (line: ChatLine): string => {
   switch (line.media?.kind) {
@@ -989,6 +987,28 @@ const applyLive = (
         ? $
         : $.run(StartCountdown.make({ key, seconds }))
     }
+    case 'Progress': {
+      const key = fileKey(accountId, event.fileId)
+      return $.evolve({
+        transfers: transfers => {
+          if (event.complete) {
+            if (!(key in transfers)) {
+              return transfers
+            }
+            const { [key]: _done, ...rest } = transfers
+            return rest
+          }
+          return {
+            ...transfers,
+            [key]: {
+              done: event.done,
+              total: event.total,
+              upload: event.upload,
+            },
+          }
+        },
+      })
+    }
     case 'Status':
       return $.evolve({
         presence: presence => ({
@@ -1247,10 +1267,6 @@ export const update = AppDef.update({
     $.evolve({
       composerTool: tool => (tool === 'Emoji' ? 'Closed' : 'Emoji'),
     }),
-  ClickedAttach: $ =>
-    $.evolve({
-      composerTool: tool => (tool === 'Attach' ? 'Closed' : 'Attach'),
-    }),
   ClickedVoice: $ =>
     $.evolve({
       composerTool: tool => (tool === 'Voice' ? 'Closed' : 'Voice'),
@@ -1499,33 +1515,30 @@ export const update = AppDef.update({
       ? $
       : $.run(SaveFile.make({ url, name }))
   },
-  // A menu entry opens the picker for that kind; "Photo or video" picks by type.
-  ClickedAttachKind: ($, { kind }) =>
-    $.evolve({ composerTool: 'Closed' }).run(
-      HtmlFiles.pick(({ files }) => Message.ChoseAttachment({ kind, files }), {
-        accept: acceptFor[kind],
-      }),
-    ),
-  ChoseAttachment: ($, { kind, files: [file] }) => {
+  // Each picked file is sent as its type says; the composer's text goes along
+  // as the first one's caption, as in Telegram.
+  ChoseAttachment: ($, { files }) => {
     const { model } = $
     if (
-      file === undefined ||
+      files.length === 0 ||
       model.fixturePreview ||
       model.selectedAccountId === '' ||
       Option.isNone(model.maybeOpenChatId)
     ) {
       return $
     }
-    // The composer's text goes along as the caption, as in Telegram.
+    const chatId = model.maybeOpenChatId.value
     const caption = model.draft.trim()
     return $.evolve({ draft: '', error: '' }).run(
-      SendMedia.make({
-        accountId: model.selectedAccountId,
-        chatId: model.maybeOpenChatId.value,
-        kind: kindForFile(kind, file),
-        file,
-        caption: kind === 'sticker' || kind === 'videoNote' ? '' : caption,
-      }),
+      ...files.map((file, index) =>
+        SendMedia.make({
+          accountId: model.selectedAccountId,
+          chatId,
+          kind: kindForFile(file),
+          file,
+          caption: index === 0 ? caption : '',
+        }),
+      ),
     )
   },
   LoadedPresence: ($, { chatId, presence }) =>
@@ -1871,6 +1884,7 @@ export const initialModel: Model = {
   viewer: Option.none(),
   roundVideo: Option.none(),
   audio: Option.none(),
+  transfers: {},
   presence: {},
   replacedIds: [],
 }

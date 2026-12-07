@@ -205,6 +205,14 @@ export const LiveEvent = UiSchema.TaggedEnum({
   Deleted: { chatId: Schema.String, messageIds: Schema.Array(Schema.String) },
   // Secret media was opened, here or on another device: its timer runs.
   Opened: { chatId: Schema.String, messageId: Schema.String },
+  // A download or upload moved: `done` of `total` bytes.
+  Progress: {
+    fileId: Schema.Number,
+    done: Schema.Number,
+    total: Schema.Number,
+    upload: Schema.Boolean,
+    complete: Schema.Boolean,
+  },
   Preview: { face: StoredFace },
   Status: { chatId: Schema.String, presence: Presence },
 })
