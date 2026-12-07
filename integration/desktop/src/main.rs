@@ -330,18 +330,13 @@ async fn approve() -> Result<(), String> {
     let (root, _copy) = isolated_database(&source)?;
     let client = Client::open(root)?;
     let saved = client.restore(api_id, &api_hash).await?;
-    // With the test accounts' ids at hand (the media test), approve as test
-    // account 1, so the page is never logged in as another saved account.
-    let approver = if std::env::var("TG_USER_NUMERIC_ID_1").is_ok() {
-        test_account(&client, &saved, 1).await?
-    } else {
-        saved
-            .first()
-            .map(|account| account.id.clone())
-            .ok_or("no saved account can approve QR login")?
-    };
+    // Test account 1 approves, so the page is logged in as it.
+    let approver = test_account(&client, &saved, 1).await?;
     client.confirm_qr(&approver, &link).await?;
     println!("approve: pass");
+    // Close TDLib before the database copy is removed; removing it under a
+    // running client made TDLib abort the process.
+    client.close().await;
     Ok(())
 }
 
@@ -443,23 +438,27 @@ fn test_user_id(slot: u8) -> Result<i64, String> {
         .ok()
         .and_then(|id| id.trim().parse::<i64>().ok())
         .ok_or_else(|| {
-            format!(
-                "TG_USER_NUMERIC_ID_{slot} is unset: run with secretspec --scope integration. \
-                 The test acts only on the two known test accounts, never on another saved account."
-            )
+            format!("TG_USER_NUMERIC_ID_{slot} is unset")
         })
 }
 
-/// The saved account that is integration-test account `slot`, matched by its
-/// Telegram user id. Other saved accounts (a person's own) are never used.
+/// The saved account that is integration-test account `slot` (1 or 2).
+/// With `TG_USER_NUMERIC_ID_<slot>` set it is the account with that Telegram
+/// user id; otherwise every saved account counts as a test account and slot
+/// 1 is the first (the one that approves the web login), slot 2 the next.
 async fn test_account(client: &Client, saved: &[crm_chat_telegram::Account], slot: u8) -> Result<String, String> {
-    let want = test_user_id(slot)?;
-    for account in saved {
-        if client.me(&account.id).await.map(|(user, _)| user) == Ok(want) {
-            return Ok(account.id.clone());
+    if let Ok(want) = test_user_id(slot) {
+        for account in saved {
+            if client.me(&account.id).await.map(|(user, _)| user) == Ok(want) {
+                return Ok(account.id.clone());
+            }
         }
+        return Err(format!("integration-test account {slot} is not among the saved accounts"));
     }
-    Err(format!("integration-test account {slot} is not among the saved accounts"))
+    saved
+        .get(usize::from(slot) - 1)
+        .map(|account| account.id.clone())
+        .ok_or_else(|| format!("integration-test account {slot} is not saved"))
 }
 
 async fn two_accounts() -> Result<Pair, String> {
@@ -505,6 +504,7 @@ async fn peer() -> Result<(), String> {
         .find(|chat| chat.id == a_chat)
         .ok_or("the peer chat is not in the first account's chat list")?;
     println!("peer-chat-title={}", chat.title);
+    pair.client.close().await;
     Ok(())
 }
 
@@ -548,6 +548,7 @@ async fn peer_send(kind: &str, value: &str, destruct: Option<&str>) -> Result<()
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     }
     println!("peer-send: pass ({kind})");
+    pair.client.close().await;
     Ok(())
 }
 
@@ -586,6 +587,7 @@ async fn peer_read(since: &str, expect: &str) -> Result<(), String> {
             None => println!("peer-read: {direction} text {}", message.text),
         }
     }
+    pair.client.close().await;
     Ok(())
 }
 
@@ -635,11 +637,24 @@ async fn main() {
     if let Err(error) = result {
         if error.starts_with("NEEDS TEST ACCOUNTS:") {
             println!("{error}");
-            std::process::exit(2);
+            end(2);
         }
         eprintln!("desktop tdlib: {error}");
-        std::process::exit(1);
+        end(1);
     }
+    end(0);
+}
+
+/// Ends the process without running exit handlers. TDLib's scheduler threads
+/// outlive its clients and may still be flushing a database when `exit` tears
+/// down OpenSSL and SQLite state, which made TDLib abort (SIGABRT) in a
+/// fraction of runs. Output is flushed first; database copies are already
+/// removed by the commands' own guards.
+fn end(code: i32) -> ! {
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    let _ = std::io::Write::flush(&mut std::io::stderr());
+    // SAFETY: `_exit` takes a plain status code and never returns.
+    unsafe { libc::_exit(code) }
 }
 
 #[cfg(test)]

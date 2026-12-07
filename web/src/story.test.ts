@@ -988,3 +988,132 @@ test('the audio player plays, pauses, seeks, switches tracks and resets at the e
     expect(player()?.track.messageId).toBe('2')
   }).pipe(Effect.scoped, Effect.runSync)
 })
+
+test('a round video plays, pauses, seeks, and pauses the audio player', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const voice = {
+      chatId: 'first:1',
+      messageId: '1',
+      fileId: 31,
+      mime: 'audio/ogg',
+      duration: 5,
+    }
+    const round = {
+      ...voice,
+      messageId: '2',
+      fileId: 32,
+      mime: 'video/mp4',
+      duration: 8,
+    }
+    s.given(signedIn)
+      .send(Message.ClickedPlayAudio({ track: voice }))
+      .resolve(
+        LoadFile,
+        Message.LoadedFile({ key: 'first:31', url: 'blob:31' }),
+      )
+      // Tapping a round video pauses the voice note and plays the video.
+      .send(Message.TappedRoundVideo({ track: round }))
+      .resolve(
+        LoadFile,
+        Message.LoadedFile({ key: 'first:32', url: 'blob:32' }),
+      )
+    expect(Option.getOrUndefined(s.model.audio)?.playing).toBe(false)
+    expect(Option.getOrUndefined(s.model.roundVideo)).toMatchObject({
+      playing: true,
+      time: 0,
+    })
+    s.send(
+      Message.ReportedRoundVideo({
+        track: round,
+        time: 2,
+        duration: 8,
+        playing: true,
+        ended: false,
+      }),
+    )
+      // A tap on the ring at three o'clock seeks a quarter in.
+      .send(Message.SeekedRoundVideo({ track: round, fraction: 0.25 }))
+    expect(Option.getOrUndefined(s.model.roundVideo)).toMatchObject({
+      playing: true,
+      seekAt: 2,
+      seekNonce: 1,
+    })
+    // Another tap pauses it; the voice note then pauses the video.
+    s.send(Message.TappedRoundVideo({ track: round }))
+    expect(Option.getOrUndefined(s.model.roundVideo)?.playing).toBe(false)
+    s.send(Message.TappedRoundVideo({ track: round })).send(
+      Message.ClickedPlayAudio({ track: voice }),
+    )
+    expect(Option.getOrUndefined(s.model.roundVideo)?.playing).toBe(false)
+    expect(Option.getOrUndefined(s.model.audio)?.playing).toBe(true)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a sent photo shows the picked file at once, marked sending until Telegram has it', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const media = {
+      kind: 'photo' as const,
+      fileId: 77,
+      width: 4000,
+      height: 3000,
+      duration: 0,
+      name: '',
+      mime: 'image/jpeg',
+      size: 9_000_000,
+      caption: '',
+      secret: false,
+      spoiler: false,
+    }
+    const line = () =>
+      s.model.faces
+        .find(face => face.id === 'first:1')
+        ?.lines.find(item => item.media !== undefined)
+    s.given(signedIn)
+      .send(Message.ClickedChat({ id: 'first:1' }))
+      .resolve(LoadPresence, quiet)
+      .resolve(LoadHistory, Message.LoadedHistory({ id: 'first:1', lines: [] }))
+      .send(
+        Message.SentMessage({
+          id: 'first:1',
+          line: {
+            id: '901',
+            text: '',
+            mine: true,
+            time: '',
+            media,
+            sending: true,
+          },
+          localUrl: 'blob:picked',
+        }),
+      )
+    // No download: the picked file is the picture.
+    expect(s.model.files['first:77']).toBe('blob:picked')
+    expect(s.pending.filter(item => item.command.name === 'LoadFile')).toEqual(
+      [],
+    )
+    expect(line()?.sending).toBe(true)
+    // Telegram's copy replaces it once uploaded.
+    s.send(
+      Message.ReceivedLive({
+        accountId: 'first',
+        events: [
+          LiveEvent.Sent({
+            chatId: 'first:1',
+            oldId: '901',
+            line: {
+              id: '1048576',
+              text: '',
+              mine: true,
+              time: '',
+              media: { ...media, fileId: 78, size: 400_000 },
+            },
+          }),
+        ],
+      }),
+    ).resolve(LoadFile, Message.LoadedFile({ key: 'first:78', url: 'blob:78' }))
+    expect(line()?.id).toBe('1048576')
+    expect(line()?.sending).toBeUndefined()
+  }).pipe(Effect.scoped, Effect.runSync)
+})

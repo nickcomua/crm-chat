@@ -306,9 +306,12 @@
   padding: 4px 0 2px;
 }
 
-.tg-media-badge-bottom {
+/* Both classes, so it wins over `.tg-media-badge`'s top/left wherever that
+   rule sits: with top and bottom both set the badge stretched into a dark
+   bar down the circle's left side. */
+.tg-media-badge.tg-media-badge-bottom {
   top: auto;
-  bottom: 10px;
+  bottom: 12px;
   left: 50%;
   transform: translateX(-50%);
 }
@@ -316,7 +319,40 @@
 .tg-media-round {
   width: 240px;
   height: 240px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  /* A clip path, not a rounded corner with overflow: the latter leaves a
+     sliver of the video's square edge showing in Chrome. */
+  clip-path: circle(50%);
+  background: transparent;
+  /* A drag on the ring seeks instead of scrolling the thread. */
+  touch-action: none;
+}
+
+.tg-media-round .tg-media-fill {
+  transform: scale(1.01);
+}
+
+.tg-round-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+
+.tg-round-ring circle {
+  fill: none;
+  stroke-width: 4;
+}
+
+.tg-round-ring-track {
+  stroke: rgba(255, 255, 255, 0.28);
+}
+
+.tg-round-ring-fill {
+  stroke: #fff;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.25s linear;
 }
 
 /* The fullscreen media viewer. */

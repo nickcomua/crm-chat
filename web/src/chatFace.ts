@@ -57,6 +57,8 @@ export const ChatLine = Schema.Struct({
   time: Schema.String,
   caption: Schema.optional(Schema.String),
   media: Schema.optional(Media),
+  // Sent from this client and not yet confirmed by Telegram (uploading).
+  sending: Schema.optional(Schema.Boolean),
 })
 export type ChatLine = typeof ChatLine.Type
 

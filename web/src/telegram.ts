@@ -247,6 +247,51 @@ const measure = async (
   }
 }
 
+// Thumbnails Telegram clients send with a video: JPEG, at most 320 px.
+const THUMBNAIL_SIDE = 320
+
+/**
+ * A still frame of a video as a JPEG thumbnail, which Telegram clients send
+ * along: without one the video shows as an empty box. undefined when the
+ * browser cannot decode the video.
+ */
+const videoThumbnail = async (
+  file: File,
+): Promise<{ data: string; width: number; height: number } | undefined> => {
+  const url = URL.createObjectURL(file)
+  try {
+    const video = document.createElement('video')
+    video.muted = true
+    video.preload = 'auto'
+    video.playsInline = true
+    await new Promise<void>((resolve, reject) => {
+      video.onloadeddata = () => resolve()
+      video.onerror = () => reject(failed())
+      video.src = url
+    })
+    // A moment in, past a possibly black first frame.
+    await new Promise<void>(resolve => {
+      video.onseeked = () => resolve()
+      video.currentTime = Math.min(0.5, (video.duration || 0) / 2)
+    })
+    const scale = Math.min(1, THUMBNAIL_SIDE / Math.max(video.videoWidth, video.videoHeight, 1))
+    const width = Math.max(1, Math.round(video.videoWidth * scale))
+    const height = Math.max(1, Math.round(video.videoHeight * scale))
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    canvas.getContext('2d')?.drawImage(video, 0, 0, width, height)
+    const blob = await new Promise<Blob | null>(resolve =>
+      canvas.toBlob(resolve, 'image/jpeg', 0.82),
+    )
+    return blob === null ? undefined : { data: await readBase64(blob), width, height }
+  } catch {
+    return undefined
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
 /**
  * The kind a chosen file is sent as. "Photo or video" picks by type; the
  * other menu entries keep their kind.
@@ -318,10 +363,14 @@ export const sendMedia = async (
   file: File,
   caption: string,
 ): Promise<TdMessage> => {
-  const [data, size, waveform] = await Promise.all([
+  const [data, size, waveform, thumbnail] = await Promise.all([
     readBase64(file),
     measure(file),
     kind === 'voice' ? voiceWaveform(file) : Promise.resolve(''),
+    (kind === 'video' || kind === 'videoNote' || kind === 'animation') &&
+    file.type.startsWith('video/')
+      ? videoThumbnail(file)
+      : Promise.resolve(undefined),
   ])
   return messageOrFail(
     await invoke('telegram_send_media', {
@@ -334,6 +383,7 @@ export const sendMedia = async (
         caption,
         ...size,
         ...(waveform === '' ? {} : { waveform }),
+        ...(thumbnail === undefined ? {} : { thumbnail }),
       },
     }),
   )

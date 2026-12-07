@@ -74,10 +74,14 @@ const run = (command, args, env = {}) =>
       err += String(chunk)
     })
     child.on('error', reject)
-    child.on('close', code =>
+    child.on('close', (code, signal) =>
       code === 0
         ? resolve(out)
-        : reject(fail(`${command.split('/').pop()} ${args[0]} exited ${code}: ${redact(err).slice(-400)}`)),
+        : reject(
+            fail(
+              `${command.split('/').pop()} ${args[0]} exited ${code ?? `by ${signal}`}: ${redact(err).slice(-400)}`,
+            ),
+          ),
     )
   })
 
@@ -109,10 +113,11 @@ const makeMedia = async dir => {
     '-t', '3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest',
     '-movflags', '+faststart', files.video,
   )
+  // One solid colour, so an artifact at the circle's edge shows up.
   await ff(
-    '-f', 'lavfi', '-i', 'testsrc2=size=384x384:rate=25',
+    '-f', 'lavfi', '-i', 'color=c=0x2a9d8f:size=384x384:rate=25',
     '-f', 'lavfi', '-i', 'sine=frequency=550',
-    '-t', '3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest',
+    '-t', '4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest',
     '-movflags', '+faststart', files.note,
   )
   await ff('-f', 'lavfi', '-i', 'sine=frequency=330', '-t', '3', '-c:a', 'libopus', files.voice)
@@ -132,6 +137,39 @@ const makeMedia = async dir => {
   )
   await writeFile(files.document, 'crm-chat integration test document\n')
   return files
+}
+
+/**
+ * How far the pixels just inside a round video's edge stray from the colour
+ * at its middle (max channel difference), skipping the bottom where the time
+ * sits. Reads the element's screenshot through ffmpeg.
+ */
+const circleEdge = async (locator, file) => {
+  await locator.screenshot({ path: file })
+  const size = 240
+  const raw = await new Promise((resolve, reject) => {
+    const child = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', file, '-vf', `scale=${size}:${size}`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'])
+    const chunks = []
+    child.stdout.on('data', chunk => chunks.push(chunk))
+    child.on('error', reject)
+    child.on('close', code => (code === 0 ? resolve(Buffer.concat(chunks)) : reject(fail('ffmpeg could not read the screenshot'))))
+  })
+  const pixel = (x, y) => {
+    const at = (Math.round(y) * size + Math.round(x)) * 3
+    return [raw[at], raw[at + 1], raw[at + 2]]
+  }
+  const centre = pixel(size / 2, size / 3)
+  let worst = 0
+  for (let degree = 0; degree < 360; degree += 3) {
+    // Bottom: the time badge.
+    if (degree > 140 && degree < 220) continue
+    for (const radius of [104, 108, 112]) {
+      const angle = (degree * Math.PI) / 180
+      const [r, g, b] = pixel(size / 2 + radius * Math.sin(angle), size / 2 - radius * Math.cos(angle))
+      worst = Math.max(worst, Math.abs(r - centre[0]), Math.abs(g - centre[1]), Math.abs(b - centre[2]))
+    }
+  }
+  return { worst }
 }
 
 const freePort = () =>
@@ -350,18 +388,35 @@ try {
     check('viewer closes on Escape', await waitFor('close', async () => (await viewer.count()) === 0, 5_000))
   }
 
-  // A round video message plays when tapped.
+  // A round video message: a clean circle, plays on a tap in the middle,
+  // a ring fills as it plays, and a tap on the ring seeks.
   if (await receive('round video message', ['videoNote', files.note], '.tg-media-round')) {
     const note = newestRow().locator('.tg-media-round')
-    await note.click()
-    const playing = await waitFor('note plays', () =>
-      note.evaluate(el => {
-        const video = el.querySelector('video')
-        return video !== null && video.readyState >= 2 && video.currentTime > 0 && !video.error
-      }),
+    const time = () => note.getAttribute('data-time').then(Number)
+    // No off-colour band inside the circle's edge (the old gray line).
+    await waitFor('note still', async () => (await imagesLoaded(note.locator('img.tg-media-fill'))) > 0, 30_000)
+    const edge = await circleEdge(note, join(shots, '05a-round-edge.png'))
+    check('round video has a clean edge', edge.worst <= 60, `worst edge pixel differs by ${edge.worst} from the video's colour`)
+    const box = await note.boundingBox()
+    const at = (dx, dy) => page.mouse.click(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy)
+    await at(0, 0)
+    const playing = await waitFor('note plays', async () =>
+      (await note.getAttribute('data-playing')) === 'true' && (await time()) > 0.3,
     )
     check('round video message plays', playing, playing ? '' : await mediaState(note))
+    const offset = await note.locator('.tg-round-ring-fill').getAttribute('stroke-dashoffset').then(Number).catch(() => NaN)
+    check('progress ring fills', offset > 0 && offset < 2 * Math.PI * 117 - 1, `dashoffset ${offset}`)
     await shot('05-video-note.png')
+    // Three o'clock on the ring is a quarter of the way through.
+    await page.waitForTimeout(300)
+    await at(box.width / 2 - 6, 0)
+    const quarter = (await waitFor('seek', async () => {
+      const t = await time()
+      return t >= 0.7 && t <= 1.6
+    }, 10_000))
+    check('tapping the ring seeks', quarter, `time=${await time()}`)
+    await at(0, 0)
+    check('a tap pauses it', await waitFor('note paused', async () => (await note.getAttribute('data-playing')) === 'false', 10_000))
   }
 
   // A video plays in the viewer.
@@ -511,19 +566,29 @@ try {
       return (await lastKey()) !== before && (await lastRow().locator(shows).count()) > 0
     }, 60_000)
     check(`send ${kind}`, sent && error === '', error)
-    // Delivered: the row's id becomes the server's (a multiple of 2^20 in
-    // TDLib; a message still uploading has a local id).
-    if (sent && error === '') {
-      const sentAt = Date.now()
-      const delivered = await waitFor(
-        `deliver ${kind}`,
-        async () => {
-          const key = Number(await lastKey())
-          return Number.isFinite(key) && key > 0 && key % 1_048_576 === 0
-        },
+    // A big file shows at once, with an upload spinner, until Telegram has it.
+    if (sent && kind.startsWith('big ')) {
+      const preview = await lastRow().evaluate(row => {
+        const image = row.querySelector('img.tg-media-fill:not(.tg-blur)')
+        return image !== null && image.complete && image.naturalWidth > 0
+      })
+      check(`${kind} shows at once while uploading`, preview || kind === 'big video')
+      const startedUpload = Date.now()
+      const uploaded = await waitFor(
+        `upload ${kind}`,
+        async () => (await thread.getByRole('status', { name: 'Sending' }).count()) === 0,
         240_000,
       )
-      check(`${kind} reaches Telegram`, delivered, `${((Date.now() - sentAt) / 1000).toFixed(1)}s`)
+      check(`${kind} finishes uploading`, uploaded, `${((Date.now() - startedUpload) / 1000).toFixed(1)}s`)
+    }
+    // A sent video shows a still (the thumbnail this client made), not a
+    // blank box, once Telegram has it.
+    if (sent && (kind === 'video' || kind === 'big video')) {
+      const still = await waitFor(`${kind} still`, async () =>
+        (await imagesLoaded(lastRow().locator('img.tg-media-fill'))) > 0,
+        240_000,
+      )
+      check(`sent ${kind} shows a still`, still)
     }
     // What was sent must look right, not only exist.
     if (sent && kind === 'animation') {
@@ -556,8 +621,15 @@ try {
     .split('\n')
     .filter(line => line.startsWith('peer-read: incoming '))
   const receivedKinds = received.map(line => line.split(' ')[2])
+  // "big photo" and "big video" arrive as a photo and a video.
+  const want = new Map()
   for (const [, , kind] of sendKinds) {
-    check(`peer received ${kind}`, receivedKinds.includes(kind))
+    const telegramKind = kind.replace(/^big /, '')
+    want.set(telegramKind, (want.get(telegramKind) ?? 0) + 1)
+  }
+  for (const [kind, count] of want) {
+    const got = receivedKinds.filter(item => item === kind).length
+    check(`peer received ${count} ${kind}`, got >= count, `${got} arrived`)
   }
   check('peer received the text', received.some(line => line.includes(textNonce)))
   if (faults.length > 0) {

@@ -107,11 +107,16 @@ export const Message = UiSchema.TaggedEnum({
   },
   ClosedViewer: {},
   SteppedViewer: { step: Schema.Number },
-  ClickedPlayNote: {
-    chatId: Schema.String,
-    messageId: Schema.String,
-    fileId: Schema.Number,
-    mime: Schema.String,
+  // A round video message: a tap in the middle, a tap or drag on its ring,
+  // and where its player is.
+  TappedRoundVideo: { track: AudioTrack },
+  SeekedRoundVideo: { track: AudioTrack, fraction: Schema.Number },
+  ReportedRoundVideo: {
+    track: AudioTrack,
+    time: Schema.Number,
+    duration: Schema.Number,
+    playing: Schema.Boolean,
+    ended: Schema.Boolean,
   },
   // A secret message, kept (saved) or opened, replacing its line.
   KeptSecret: { chatId: Schema.String, line: ChatLine },
@@ -125,7 +130,12 @@ export const Message = UiSchema.TaggedEnum({
   LoadedPresence: { chatId: Schema.String, presence: Presence },
   CompletedQuietly: {},
   CompletedSaveDraft: {},
-  SentMessage: { id: Schema.String, line: ChatLine },
+  // `localUrl`: the picked file, shown while it uploads.
+  SentMessage: {
+    id: Schema.String,
+    line: ChatLine,
+    localUrl: Schema.optional(Schema.String),
+  },
   FailedSend: { id: Schema.String, text: Schema.String, error: Schema.String },
   ScrolledThread: { id: Schema.String, first: Schema.Number },
   FailedRefresh: {},

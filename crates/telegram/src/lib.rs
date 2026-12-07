@@ -15,7 +15,9 @@ mod media;
 mod rt;
 
 pub use live::{LiveEvent, Presence};
-pub use media::{decode_waveform, encode_waveform, Destruct, Media, MediaKind, Upload};
+pub use media::{
+    decode_waveform, encode_waveform, Destruct, Media, MediaKind, Upload, UploadThumbnail,
+};
 
 /// Browser only: runs a queued task that may suspend on the file system. The
 /// module's `crm_run_suspendable` export calls this; see `rt.rs`.
@@ -836,6 +838,21 @@ impl Client {
             .await
             .map_err(public_error)?;
         Ok(format!("{id}:{}", chat.id))
+    }
+
+    /// Closes every open TDLib client and waits until each has closed, so
+    /// its database directory can be removed safely. Sessions stay valid.
+    pub async fn close(&self) {
+        let clients = self.ids().values().copied().collect::<Vec<_>>();
+        for client_id in clients {
+            let _ = functions::close(client_id).await;
+            let _ = self
+                .wait_until(client_id, OPEN_TIMEOUT, |_, phase| {
+                    matches!(phase, Phase::Closed | Phase::Failed(_))
+                })
+                .await;
+        }
+        self.ids().clear();
     }
 
     fn ready_client(&self, id: &str) -> Result<i32, String> {

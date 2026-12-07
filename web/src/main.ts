@@ -66,6 +66,17 @@ import {
 
 export { Message }
 
+/** A track in a player: what plays, whether it plays, and where. */
+const Player = Schema.Struct({
+  track: AudioTrack,
+  playing: Schema.Boolean,
+  time: Schema.Number,
+  duration: Schema.Number,
+  seekAt: Schema.Number,
+  seekNonce: Schema.Number,
+})
+type Player = typeof Player.Type
+
 export const Model = Schema.Struct({
   login: Login,
   appCredentials: Schema.Literals(['Manual', 'Supplied']),
@@ -111,19 +122,10 @@ export const Model = Schema.Struct({
   viewer: Schema.Option(
     Schema.Struct({ chatId: Schema.String, messageId: Schema.String }),
   ),
-  // Taps on each round video message; each tap plays it again.
-  notePlays: Schema.Record(Schema.String, Schema.Number),
+  // The round video message playing (or paused) in its circle.
+  roundVideo: Schema.Option(Player),
   // The voice note or audio file in the player, and where it is.
-  audio: Schema.Option(
-    Schema.Struct({
-      track: AudioTrack,
-      playing: Schema.Boolean,
-      time: Schema.Number,
-      duration: Schema.Number,
-      seekAt: Schema.Number,
-      seekNonce: Schema.Number,
-    }),
-  ),
+  audio: Schema.Option(Player),
   // Last seen, by private chat id.
   presence: Schema.Record(Schema.String, Presence),
   // Temporary ids of sent messages that already got their server id.
@@ -303,7 +305,10 @@ export const SendMessage = Command.make(
   ({ accountId, chatId, text, fixture }) =>
     Effect.tryPromise(async (): Promise<ChatLine> => {
       if (!fixture) {
-        return lineFrom(await sendMessage(accountId, chatId, text))
+        return {
+          ...lineFrom(await sendMessage(accountId, chatId, text)),
+          sending: true,
+        }
       }
       // The fixture preview has no Telegram; the line only stays in this tab.
       const date = Math.floor(Date.now() / 1000)
@@ -356,7 +361,19 @@ export const SendMedia = Command.make(
       sendMedia(accountId, chatId, kind, file, caption),
     ).pipe(
       Effect.map(message =>
-        Message.SentMessage({ id: chatId, line: lineFrom(message) }),
+        Message.SentMessage({
+          id: chatId,
+          line: { ...lineFrom(message), sending: true },
+          // What the user picked shows at once, as in Telegram, instead of an
+          // empty box until the upload ends.
+          ...(kind === 'photo' ||
+          kind === 'video' ||
+          kind === 'animation' ||
+          kind === 'sticker' ||
+          kind === 'videoNote'
+            ? { localUrl: URL.createObjectURL(file) }
+            : {}),
+        }),
       ),
       Effect.catch(error =>
         Effect.succeed(
@@ -726,22 +743,68 @@ const playableUrl = (url: string | undefined): string =>
 const sameTrack = (a: AudioTrack, b: AudioTrack): boolean =>
   a.chatId === b.chatId && a.messageId === b.messageId
 /** Puts a track in the player and loads its file; `fraction` is where to start. */
+/** A player at `fraction` of `track`, playing. */
+const newPlayer = (track: AudioTrack, fraction: number): Player => ({
+  track,
+  playing: true,
+  time: fraction * track.duration,
+  duration: track.duration,
+  seekAt: fraction * track.duration,
+  seekNonce: fraction > 0 ? 1 : 0,
+})
+/** A player moved to `fraction` of its length, playing from there. */
+const seekPlayer = (current: Player, fraction: number): Player => {
+  const length =
+    current.duration > 0 ? current.duration : current.track.duration
+  return {
+    ...current,
+    playing: true,
+    time: fraction * length,
+    seekAt: fraction * length,
+    seekNonce: current.seekNonce + 1,
+  }
+}
+/** What a player reported; a finished track goes back to its start, paused. */
+const reported = (
+  current: Player,
+  time: number,
+  duration: number,
+  playing: boolean,
+  ended: boolean,
+): Player => ({
+  ...current,
+  time: ended ? 0 : time,
+  duration: duration > 0 ? duration : current.duration,
+  playing: ended ? false : playing,
+})
+const pauseAudio = (
+  $: Component.Step<Model, Message, never>,
+): Component.Step<Model, Message, never> =>
+  Option.match($.model.audio, {
+    onNone: () => $,
+    onSome: current =>
+      current.playing
+        ? $.evolve({ audio: Option.some({ ...current, playing: false }) })
+        : $,
+  })
+const pauseRoundVideo = (
+  $: Component.Step<Model, Message, never>,
+): Component.Step<Model, Message, never> =>
+  Option.match($.model.roundVideo, {
+    onNone: () => $,
+    onSome: current =>
+      current.playing
+        ? $.evolve({ roundVideo: Option.some({ ...current, playing: false }) })
+        : $,
+  })
+/** Puts a track in the player and loads its file; `fraction` is where to start. */
 const startTrack = (
   $: Component.Step<Model, Message, never>,
   track: AudioTrack,
   fraction: number,
 ): Component.Step<Model, Message, never> =>
   loadFiles(
-    $.evolve({
-      audio: Option.some({
-        track,
-        playing: true,
-        time: fraction * track.duration,
-        duration: track.duration,
-        seekAt: fraction * track.duration,
-        seekNonce: fraction > 0 ? 1 : 0,
-      }),
-    }),
+    $.evolve({ audio: Option.some(newPlayer(track, fraction)) }),
     $.model.selectedAccountId,
     [{ fileId: track.fileId, mime: track.mime }],
   )
@@ -1227,12 +1290,17 @@ export const update = AppDef.update({
   PausedTyping: $ => storeDraft($),
   CompletedSaveDraft: $ => $,
   // The sent message joins the thread's end and becomes the chat's preview.
-  SentMessage: ($, { id, line }) => {
+  SentMessage: ($, { id, line, localUrl }) => {
     // The live update already swapped this temporary id for the server's.
     if (line.id !== undefined && $.model.replacedIds.includes(line.id)) {
       return $
     }
+    const local =
+      line.media === undefined || localUrl === undefined
+        ? {}
+        : { [fileKey($.model.selectedAccountId, line.media.fileId)]: localUrl }
     const next = $.evolve({
+      files: files => ({ ...files, ...local }),
       faces: current => {
         const sent = {
           time: line.time,
@@ -1251,10 +1319,15 @@ export const update = AppDef.update({
             : {
                 ...face,
                 ...sent,
+                // The live update may have added it first: mark that one.
                 lines:
                   line.id !== undefined &&
                   face.lines.some(known => known.id === line.id)
-                    ? face.lines
+                    ? face.lines.map(known =>
+                        known.id === line.id
+                          ? { ...known, sending: line.sending }
+                          : known,
+                      )
                     : [...face.lines, line],
               },
         )
@@ -1302,53 +1375,31 @@ export const update = AppDef.update({
         )
   },
   // Play or pause; another track replaces the one playing, as in Telegram.
+  // Play or pause; another track replaces the one playing, as in Telegram.
+  // One thing plays at a time: audio pauses a round video.
   ClickedPlayAudio: ($, { track }) => {
-    const { model } = $
-    if (
-      Option.isSome(model.audio) &&
-      sameTrack(model.audio.value.track, track)
-    ) {
-      return $.evolve({
-        audio: Option.some({
-          ...model.audio.value,
-          playing: !model.audio.value.playing,
-        }),
+    const current = Option.getOrUndefined($.model.audio)
+    const paused = pauseRoundVideo($)
+    if (current !== undefined && sameTrack(current.track, track)) {
+      return paused.evolve({
+        audio: Option.some({ ...current, playing: !current.playing }),
       })
     }
-    return startTrack($, track, 0)
+    return startTrack(paused, track, 0)
   },
   ClickedSeekAudio: ($, { track, fraction }) => {
-    const { model } = $
-    if (
-      Option.isNone(model.audio) ||
-      !sameTrack(model.audio.value.track, track)
-    ) {
-      return startTrack($, track, fraction)
-    }
-    const current = model.audio.value
-    const length = current.duration > 0 ? current.duration : track.duration
-    return $.evolve({
-      audio: Option.some({
-        ...current,
-        playing: true,
-        time: fraction * length,
-        seekAt: fraction * length,
-        seekNonce: current.seekNonce + 1,
-      }),
-    })
+    const current = Option.getOrUndefined($.model.audio)
+    const paused = pauseRoundVideo($)
+    return current === undefined || !sameTrack(current.track, track)
+      ? startTrack(paused, track, fraction)
+      : paused.evolve({ audio: Option.some(seekPlayer(current, fraction)) })
   },
   ReportedAudio: ($, { time, duration, playing, ended }) =>
     Option.match($.model.audio, {
       onNone: () => $,
       onSome: current =>
         $.evolve({
-          audio: Option.some({
-            ...current,
-            // A finished track goes back to its start, paused.
-            time: ended ? 0 : time,
-            duration: duration > 0 ? duration : current.duration,
-            playing: ended ? false : playing,
-          }),
+          audio: Option.some(reported(current, time, duration, playing, ended)),
         }),
     }),
   ClickedViewMedia: ($, { chatId, messageId }) =>
@@ -1364,17 +1415,43 @@ export const update = AppDef.update({
     const next = items[items.findIndex(line => line.id === messageId) + step]
     return next?.id === undefined ? $ : viewMedia($, chatId, next.id)
   },
-  ClickedPlayNote: ($, { chatId, messageId, fileId, mime }) =>
-    loadFiles(
-      $.evolve({
-        notePlays: plays => {
-          const key = countdownKey(chatId, messageId)
-          return { ...plays, [key]: (plays[key] ?? 0) + 1 }
-        },
-      }),
+  // One thing plays at a time: a round video pauses the audio player.
+  TappedRoundVideo: ($, { track }) => {
+    const current = Option.getOrUndefined($.model.roundVideo)
+    const paused = pauseAudio($)
+    if (current !== undefined && sameTrack(current.track, track)) {
+      return paused.evolve({
+        roundVideo: Option.some({ ...current, playing: !current.playing }),
+      })
+    }
+    return loadFiles(
+      paused.evolve({ roundVideo: Option.some(newPlayer(track, 0)) }),
       $.model.selectedAccountId,
-      [{ fileId, mime }],
-    ),
+      [{ fileId: track.fileId, mime: track.mime }],
+    )
+  },
+  SeekedRoundVideo: ($, { track, fraction }) =>
+    Option.match($.model.roundVideo, {
+      onNone: () => $,
+      onSome: current =>
+        sameTrack(current.track, track)
+          ? pauseAudio($).evolve({
+              roundVideo: Option.some(seekPlayer(current, fraction)),
+            })
+          : $,
+    }),
+  ReportedRoundVideo: ($, { track, time, duration, playing, ended }) =>
+    Option.match($.model.roundVideo, {
+      onNone: () => $,
+      onSome: current =>
+        sameTrack(current.track, track)
+          ? $.evolve({
+              roundVideo: Option.some(
+                reported(current, time, duration, playing, ended),
+              ),
+            })
+          : $,
+    }),
   KeptSecret: ($, { chatId, line }) =>
     loadFiles(
       $.evolve({ faces: faces => replaceLine(faces, chatId, line) }),
@@ -1792,7 +1869,7 @@ export const initialModel: Model = {
   countdowns: {},
   now: 0,
   viewer: Option.none(),
-  notePlays: {},
+  roundVideo: Option.none(),
   audio: Option.none(),
   presence: {},
   replacedIds: [],

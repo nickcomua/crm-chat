@@ -358,6 +358,19 @@ pub struct Upload {
     /// `encode_waveform`); empty for none.
     #[serde(default)]
     pub waveform: String,
+    /// A JPEG still for a video, round video or GIF, as Telegram clients
+    /// send one: without it the video shows as an empty box.
+    #[serde(default)]
+    pub thumbnail: Option<UploadThumbnail>,
+}
+
+/// A thumbnail the page made for an upload.
+#[derive(Debug, Clone, Deserialize)]
+pub struct UploadThumbnail {
+    /// JPEG bytes, base64.
+    pub data: String,
+    pub width: i32,
+    pub height: i32,
 }
 
 /// Keeps a name's letters, digits, dots, dashes and underscores, so a page
@@ -395,13 +408,29 @@ pub async fn input_content(upload: Upload) -> Result<enums::InputMessageContent,
         .join("crm-chat-uploads")
         .join(unique.to_string());
     let path = directory.join(safe_name(&upload.name));
+    let thumb = upload.thumbnail.as_ref().and_then(|thumb| {
+        let bytes = base64_decode(&thumb.data).filter(|bytes| !bytes.is_empty())?;
+        Some((directory.join("thumbnail.jpg"), bytes, thumb.width, thumb.height))
+    });
     let written = path.clone();
+    let thumb_file = thumb.as_ref().map(|(path, bytes, ..)| (path.clone(), bytes.clone()));
     crate::rt::blocking(move || -> std::io::Result<()> {
         std::fs::create_dir_all(&directory)?;
-        std::fs::write(&written, &bytes)
+        std::fs::write(&written, &bytes)?;
+        if let Some((path, bytes)) = thumb_file {
+            std::fs::write(path, bytes)?;
+        }
+        Ok(())
     })
     .await
     .map_err(|_| "FILE_INVALID".to_owned())?;
+    let thumbnail = thumb.map(|(path, _, width, height)| types::InputThumbnail {
+        thumbnail: enums::InputFile::Local(types::InputFileLocal {
+            path: path.to_string_lossy().into_owned(),
+        }),
+        width,
+        height,
+    });
     let file = enums::InputFile::Local(types::InputFileLocal {
         path: path.to_string_lossy().into_owned(),
     });
@@ -437,7 +466,7 @@ pub async fn input_content(upload: Upload) -> Result<enums::InputMessageContent,
         MediaKind::Video => enums::InputMessageContent::InputMessageVideo(types::InputMessageVideo {
             video: types::InputVideo {
                 video: file,
-                thumbnail: None,
+                thumbnail: thumbnail.clone(),
                 cover: None,
                 start_timestamp: 0,
                 added_sticker_file_ids: Vec::new(),
@@ -455,7 +484,7 @@ pub async fn input_content(upload: Upload) -> Result<enums::InputMessageContent,
             enums::InputMessageContent::InputMessageAnimation(types::InputMessageAnimation {
                 animation: types::InputAnimation {
                     animation: file,
-                    thumbnail: None,
+                    thumbnail: thumbnail.clone(),
                     added_sticker_file_ids: Vec::new(),
                     duration,
                     width,
@@ -492,7 +521,7 @@ pub async fn input_content(upload: Upload) -> Result<enums::InputMessageContent,
             enums::InputMessageContent::InputMessageVideoNote(types::InputMessageVideoNote {
                 video_note: types::InputVideoNote {
                     video_note: file,
-                    thumbnail: None,
+                    thumbnail: thumbnail.clone(),
                     duration,
                     // A video note is square; Telegram caps the side at 640.
                     length: width.max(height).clamp(1, 640),

@@ -1,4 +1,4 @@
-import type { View } from 'effect/ui'
+import { Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import {
@@ -16,6 +16,7 @@ import {
 import type { Chat } from './generated/core'
 import type { Model } from './main'
 import { Message } from './message'
+import { PlayRoundVideo, type RoundEvent } from './roundVideo'
 
 /** A downloaded file's object URL; undefined while loading or missing. */
 const loaded = (
@@ -215,11 +216,16 @@ const visual = (
       .on('click', Message.ClickedViewMedia({ chatId, messageId }))
       .children(
         shown,
-        media.kind === 'video'
+        line.sending === true
           ? h.div
               .class('tg-media-center')
-              .children(h.span.class('tg-media-tap').children(playIcon(h)))
-          : null,
+              .attrs({ role: 'status', 'aria-label': 'Sending' })
+              .children(h.span.class('tg-media-tap').children(spinner(h)))
+          : media.kind === 'video'
+            ? h.div
+                .class('tg-media-center')
+                .children(h.span.class('tg-media-tap').children(playIcon(h)))
+            : null,
         media.kind === 'photo' &&
           full === undefined &&
           loading(model, media.fileId)
@@ -241,9 +247,14 @@ const visual = (
   )
 }
 
+// The progress ring's radius in a 240 px circle, inside its 4 px stroke.
+const RING_RADIUS = 117
+const RING_LENGTH = 2 * Math.PI * RING_RADIUS
+
 /**
- * A round video message: a tap loads it and plays it with sound; another
- * tap plays it again from the start.
+ * A round video message, as in Telegram: a tap in the middle plays or
+ * pauses it with sound, a ring around it fills as it plays, and a tap or
+ * drag on the ring seeks.
  */
 const videoNote = (
   model: Model,
@@ -253,49 +264,104 @@ const videoNote = (
   h: Html.H<Message>,
 ) => {
   const { full, image, blurred } = stillOf(model, media)
-  const messageId = line.id ?? ''
-  const plays = model.notePlays[countdownKey(chatId, messageId)] ?? 0
-  const playing = full !== undefined && plays > 0
+  const track = {
+    chatId,
+    messageId: line.id ?? '',
+    fileId: media.fileId,
+    mime: media.mime,
+    duration: media.duration,
+  }
+  const player =
+    model.roundVideo._tag === 'Some' &&
+    model.roundVideo.value.track.chatId === chatId &&
+    model.roundVideo.value.track.messageId === track.messageId
+      ? model.roundVideo.value
+      : undefined
+  const playing = player?.playing === true
+  const time = player?.time ?? 0
+  const duration =
+    player !== undefined && player.duration > 0
+      ? player.duration
+      : media.duration
+  const progress = duration > 0 ? Math.min(1, time / duration) : 0
+  // Once tapped, the video stays in the circle, paused or playing.
+  const src = player !== undefined && full !== undefined ? full : ''
   return h.div.class('tg-media-wrap').children(
     h.div
+      .key(`round:${chatId}/${track.messageId}`)
       .class('tg-media tg-media-round tg-media-clickable')
       .attrs({
         role: 'button',
         tabindex: '0',
-        'aria-label': playing
-          ? 'Play video message again'
-          : 'Play video message',
+        'aria-label': playing ? 'Pause video message' : 'Play video message',
+        'data-playing': playing ? 'true' : 'false',
+        'data-time': time.toFixed(1),
       })
-      .on(
-        'click',
-        Message.ClickedPlayNote({
-          chatId,
-          messageId,
-          fileId: media.fileId,
-          mime: media.mime,
-        }),
+      .onMount(
+        PlayRoundVideo({
+          src,
+          playing,
+          seekAt: player?.seekAt ?? 0,
+          seekNonce: player?.seekNonce ?? 0,
+        }).pipe(
+          Mount.map((event: RoundEvent) =>
+            event.kind === 'toggle'
+              ? Message.TappedRoundVideo({ track })
+              : event.kind === 'seek'
+                ? Message.SeekedRoundVideo({ track, fraction: event.fraction })
+                : Message.ReportedRoundVideo({
+                    track,
+                    time: event.time,
+                    duration: event.duration,
+                    playing: event.playing,
+                    ended: event.ended,
+                  }),
+          ),
+        ),
       )
       .children(
-        playing
-          ? h.video
-              // A new key restarts it on each tap.
-              .key(`${messageId}:${plays}`)
+        src === ''
+          ? stillImage(image, blurred, 'Video message', h)
+          : h.video
               .class('tg-media-fill')
-              .attrs({ src: full, autoplay: '', playsinline: '' })
-              .prop('muted', false)
-          : stillImage(image, blurred, 'Video message', h),
+              .attrs({ src, playsinline: '', preload: 'auto' })
+              .prop('muted', false),
+        player === undefined
+          ? null
+          : h.svg
+              .class('tg-round-ring')
+              .attrs({ viewBox: '0 0 240 240', 'aria-hidden': 'true' })
+              .children(
+                h.circle.attrs({
+                  cx: '120',
+                  cy: '120',
+                  r: String(RING_RADIUS),
+                  class: 'tg-round-ring-track',
+                }),
+                h.circle.attrs({
+                  cx: '120',
+                  cy: '120',
+                  r: String(RING_RADIUS),
+                  class: 'tg-round-ring-fill',
+                  'stroke-dasharray': RING_LENGTH.toFixed(1),
+                  'stroke-dashoffset': (RING_LENGTH * (1 - progress)).toFixed(
+                    1,
+                  ),
+                }),
+              ),
         playing
           ? null
           : h.div
               .class('tg-media-center')
               .children(
-                loading(model, media.fileId)
+                line.sending === true ||
+                  (player !== undefined && full === undefined)
                   ? spinner(h)
                   : h.span.class('tg-media-tap').children(playIcon(h)),
               ),
         h.span
           .class('tg-media-badge tg-media-badge-bottom')
-          .children(durationLabel(media.duration)),
+          .children(durationLabel(player === undefined ? duration : time)),
       ),
     h.div
       .class('tg-media-pills')
@@ -490,21 +556,28 @@ const listen = (
         h.div
           .class('tg-media-meta')
           .children(
-            active === undefined
-              ? [
-                  durationLabel(duration),
-                  voice || media.size <= 0 ? '' : sizeLabel(media.size),
-                ]
-                  .filter(part => part !== '')
-                  .join(' · ')
-              : `${durationLabel(time)} / ${durationLabel(duration)}`,
+            line.sending === true
+              ? 'Sending…'
+              : active === undefined
+                ? [
+                    durationLabel(duration),
+                    voice || media.size <= 0 ? '' : sizeLabel(media.size),
+                  ]
+                    .filter(part => part !== '')
+                    .join(' · ')
+                : `${durationLabel(time)} / ${durationLabel(duration)}`,
           ),
       ),
     )
 }
 
 /** A document: icon, name, size, and Save once downloaded. */
-const file = (model: Model, media: Media, h: Html.H<Message>) => {
+const file = (
+  model: Model,
+  media: Media,
+  sending: boolean,
+  h: Html.H<Message>,
+) => {
   const full = loaded(model, media.fileId)
   const thumb = loaded(model, media.thumbFileId)
   const extension = media.name.includes('.')
@@ -547,11 +620,13 @@ const file = (model: Model, media: Media, h: Html.H<Message>) => {
         h.div
           .class('tg-media-meta')
           .children(
-            failed(model, media.fileId)
-              ? 'Download failed · tap to retry'
-              : full === undefined
-                ? sizeLabel(media.size)
-                : `${sizeLabel(media.size)} · tap to save`,
+            sending
+              ? `${sizeLabel(media.size)} · Sending…`
+              : failed(model, media.fileId)
+                ? 'Download failed · tap to retry'
+                : full === undefined
+                  ? sizeLabel(media.size)
+                  : `${sizeLabel(media.size)} · tap to save`,
           ),
       ),
   )
@@ -622,7 +697,7 @@ export const mediaBubble = (
     case 'row':
       return [
         media.kind === 'document'
-          ? file(model, media, h)
+          ? file(model, media, line.sending === true, h)
           : listen(model, chatId, line, media, h),
         media.secret && line.id !== undefined
           ? h.div
