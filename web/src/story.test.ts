@@ -1152,3 +1152,88 @@ test('picked files are each sent as their type says, the first with the caption'
     }
   }).pipe(Effect.scoped, Effect.runSync)
 })
+
+test('a voice message records, sends as a voice note, and can be cancelled', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(signedIn)
+      .send(Message.ClickedChat({ id: 'first:1' }))
+      .resolve(LoadPresence, quiet)
+      .resolve(LoadHistory, Message.LoadedHistory({ id: 'first:1', lines: [] }))
+      .send(Message.ClickedRecordVoice())
+    expect(Option.isSome(s.model.recording)).toBe(true)
+    s.send(Message.RecordingTicked({ elapsed: 1.2, level: 0.4 }))
+    expect(Option.getOrUndefined(s.model.recording)).toMatchObject({
+      elapsed: 1.2,
+      levels: [0.4],
+    })
+    // Send asks the recorder for its file; the file goes as a voice note.
+    s.send(Message.ClickedSendRecording())
+    expect(Option.getOrUndefined(s.model.recording)?.send).toBe(true)
+    const voice = new File(['ogg'], 'voice.ogg', { type: 'audio/ogg' })
+    s.send(Message.RecordedVoice({ file: voice, duration: 2.5 })).keepPending(
+      SendMedia,
+    )
+    expect(Option.isNone(s.model.recording)).toBe(true)
+    expect(
+      s.pending
+        .filter(item => item.command.name === 'SendMedia')
+        .map(item => Reflect.get(Object(item.command.args), 'kind')),
+    ).toEqual(['voice'])
+    s.resolve(
+      SendMedia,
+      Message.FailedSend({ id: 'first:1', text: '', error: 'test' }),
+    )
+    // A tap shorter than half a second sends nothing.
+    s.send(Message.ClickedRecordVoice())
+      .send(Message.ClickedSendRecording())
+      .send(Message.RecordedVoice({ file: voice, duration: 0.2 }))
+    expect(s.pending).toEqual([])
+    // Cancel discards; a refused microphone says so.
+    s.send(Message.ClickedRecordVoice()).send(Message.ClickedCancelRecording())
+    expect(Option.isNone(s.model.recording)).toBe(true)
+    s.send(Message.ClickedRecordVoice()).send(
+      Message.RecordingFailed({
+        error: 'Allow the microphone to record a voice message.',
+      }),
+    )
+    expect(Option.isNone(s.model.recording)).toBe(true)
+    expect(s.model.error).toBe(
+      'Allow the microphone to record a voice message.',
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a player on a sent message follows it to its server id', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const track = {
+      chatId: 'first:1',
+      messageId: '901',
+      fileId: 41,
+      mime: 'audio/ogg',
+      duration: 3,
+    }
+    s.given(signedIn)
+      .send(Message.ClickedPlayAudio({ track }))
+      .resolve(
+        LoadFile,
+        Message.LoadedFile({ key: 'first:41', url: 'blob:41' }),
+      )
+      .send(
+        Message.ReceivedLive({
+          accountId: 'first',
+          events: [
+            LiveEvent.Sent({
+              chatId: 'first:1',
+              oldId: '901',
+              line: { id: '1048576', text: '', mine: true, time: '' },
+            }),
+          ],
+        }),
+      )
+    expect(Option.getOrUndefined(s.model.audio)?.track.messageId).toBe(
+      '1048576',
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
+})

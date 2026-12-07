@@ -1,12 +1,7 @@
 import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
-import {
-  ChatLine,
-  LiveEvent,
-  Presence,
-  StoredFace,
-} from './chatFace'
+import { ChatLine, LiveEvent, Presence, StoredFace } from './chatFace'
 import { Account, AuthResult } from './telegram'
 
 export const Secret = Schema.Redacted(Schema.String)
@@ -58,7 +53,13 @@ export const Message = UiSchema.TaggedEnum({
   ClickedHeaderSearch: {},
   ClickedCall: {},
   ClickedEmoji: {},
-  ClickedVoice: {},
+  // Recording a voice message: start, the recorder's ticks, and the end.
+  ClickedRecordVoice: {},
+  ClickedCancelRecording: {},
+  ClickedSendRecording: {},
+  RecordingTicked: { elapsed: Schema.Number, level: Schema.Number },
+  RecordedVoice: { file: Schema.instanceOf(File), duration: Schema.Number },
+  RecordingFailed: { error: Schema.String },
   ClickedSend: {},
   ClickedAutoDelete: {},
   ClickedAutoDeleteChoice: { value: Schema.String },

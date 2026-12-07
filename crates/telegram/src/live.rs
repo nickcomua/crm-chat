@@ -187,6 +187,7 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
             None
         }
         Update::File(update) => {
+            track_transfer(client_id, &update.file);
             let progress = progress(&update.file);
             if let Some(event) = progress {
                 let mut queues = shared.live.lock().expect("live");
@@ -221,6 +222,22 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
         }
     }
     shared.live_tick.send_modify(|tick| *tick = tick.wrapping_add(1));
+}
+
+/// Files TDLib is moving, by client and file id.
+static MOVING: std::sync::Mutex<Option<HashSet<(i32, i32)>>> = std::sync::Mutex::new(None);
+
+/// Keeps count of files moving, which sets how often the browser's receive
+/// loop drains (see `rt::set_transfers`).
+fn track_transfer(client_id: i32, file: &tdlib_rs::types::File) {
+    let mut moving = MOVING.lock().expect("moving");
+    let set = moving.get_or_insert_with(HashSet::new);
+    if file.remote.is_uploading_active || file.local.is_downloading_active {
+        set.insert((client_id, file.id));
+    } else {
+        set.remove(&(client_id, file.id));
+    }
+    rt::set_transfers(set.len());
 }
 
 /// A file's transfer progress, if it is moving or has just finished.

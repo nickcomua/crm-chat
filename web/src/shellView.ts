@@ -1,6 +1,6 @@
 import * as Array from 'effect/Array'
 import * as Option from 'effect/Option'
-import type { View } from 'effect/ui'
+import { Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
@@ -8,6 +8,7 @@ import {
   Presence,
   dayLabel,
   dayOf,
+  durationLabel,
   faceFor,
   hasOlder,
   kindStatus,
@@ -43,6 +44,7 @@ import {
 import type { Model } from './main'
 import { avatar, mediaBubble, mediaBubbleClass } from './mediaView'
 import { Message } from './message'
+import { type RecordEvent, RecordVoice } from './voiceRecorder'
 
 const folders = ['All', 'Personal', 'Groups', 'Channels'] as const
 
@@ -176,6 +178,77 @@ const menuButton = (
     .class(menuItemClass)
     .on('click', message)
     .children(...menuLabel(icon, label, h))
+
+// Live level bars while recording, newest on the right.
+const RECORDING_BARS = 40
+
+/**
+ * The composer while a voice message records, as in Telegram: a pulsing red
+ * dot, the time, the microphone's level as bars, and Cancel. The recorder
+ * runs on this element: removing it (Cancel, another chat) discards the
+ * recording; Send asks it for the file.
+ */
+const recordingBar = (
+  recording: {
+    readonly send: boolean
+    readonly elapsed: number
+    readonly levels: ReadonlyArray<number>
+  },
+  h: Html.H<Message>,
+) => {
+  const levels = [
+    ...Array.makeBy(
+      Math.max(0, RECORDING_BARS - recording.levels.length),
+      () => 0,
+    ),
+    ...recording.levels,
+  ]
+  const tenths = Math.floor((recording.elapsed * 10) % 10)
+  return h.div
+    .key('recording')
+    .class(
+      'tg-composer tg-recording flex min-w-0 flex-1 items-center gap-3 px-3',
+    )
+    .attrs({ role: 'status', 'aria-label': 'Recording voice message' })
+    .onMount(
+      RecordVoice({ send: recording.send }).pipe(
+        Mount.map((event: RecordEvent) =>
+          event.kind === 'level'
+            ? Message.RecordingTicked({
+                elapsed: event.elapsed,
+                level: event.level,
+              })
+            : event.kind === 'done'
+              ? Message.RecordedVoice({
+                  file: event.file,
+                  duration: event.duration,
+                })
+              : Message.RecordingFailed({ error: event.error }),
+        ),
+      ),
+    )
+    .children(
+      h.span.class('tg-recording-dot').attr('aria-hidden', 'true'),
+      h.span
+        .class('tg-recording-time')
+        .children(`${durationLabel(recording.elapsed)},${tenths}`),
+      h.div
+        .class('tg-recording-levels')
+        .attr('aria-hidden', 'true')
+        .children(
+          ...levels.map(level =>
+            h.span.class('tg-recording-level').style({
+              height: `${Math.round(3 + Math.min(1, level * 2.5) * 19)}px`,
+            }),
+          ),
+        ),
+      h.button
+        .class('tg-recording-cancel')
+        .attrs({ type: 'button' })
+        .on('click', Message.ClickedCancelRecording())
+        .children('Cancel'),
+    )
+}
 
 const iconButton = (
   label: string,
@@ -762,75 +835,92 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                         'tg-composer-dock flex shrink-0 items-end justify-center gap-2',
                       )
                       .children(
-                        h.div
-                          .class(
-                            'tg-composer flex min-w-0 flex-1 items-center gap-0.5 px-1.5',
-                          )
-                          .children(
-                            // The paper clip opens the browser's own file
-                            // picker: a label around a hidden file input.
-                            h.label
-                              .class('tg-icon-button tg-attach')
-                              .attrs({ title: 'Attach photos, videos or files' })
+                        Option.match(model.recording, {
+                          onNone: () =>
+                            h.div
+                              .class(
+                                'tg-composer flex min-w-0 flex-1 items-center gap-0.5 px-1.5',
+                              )
                               .children(
-                                attachIcon(h),
-                                h.input
-                                  .class('sr-only')
+                                // The paper clip opens the browser's own file
+                                // picker: a label around a hidden file input.
+                                h.label
+                                  .class('tg-icon-button tg-attach')
                                   .attrs({
-                                    type: 'file',
-                                    multiple: '',
-                                    'aria-label': 'Attach',
+                                    title: 'Attach photos, videos or files',
                                   })
-                                  .value('')
-                                  .on('change', ({ files }) =>
-                                    Message.ChoseAttachment({ files }),
+                                  .children(
+                                    attachIcon(h),
+                                    h.input
+                                      .class('sr-only')
+                                      .attrs({
+                                        type: 'file',
+                                        multiple: '',
+                                        'aria-label': 'Attach',
+                                      })
+                                      .value('')
+                                      .on('change', ({ files }) =>
+                                        Message.ChoseAttachment({ files }),
+                                      ),
                                   ),
+                                h.input
+                                  .class('tg-composer-input')
+                                  .attrs({
+                                    type: 'text',
+                                    placeholder: 'Message',
+                                    'aria-label': 'Message',
+                                  })
+                                  .value(model.draft)
+                                  .on('input', ({ value }) =>
+                                    Message.UpdatedDraft({ value }),
+                                  )
+                                  // Enter sends, like Telegram; Shift+Enter is left alone.
+                                  .on(
+                                    'keydown',
+                                    ({ key, shift, composing }) =>
+                                      key === 'Enter' && !shift && !composing
+                                        ? Message.ClickedSend()
+                                        : undefined,
+                                    { preventDefault: true },
+                                  ),
+                                iconButton(
+                                  'Emoji',
+                                  model.composerTool === 'Emoji',
+                                  Message.ClickedEmoji(),
+                                  emojiIcon(h),
+                                  h,
+                                ),
                               ),
-                            h.input
-                              .class('tg-composer-input')
-                              .attrs({
-                                type: 'text',
-                                placeholder: 'Message',
-                                'aria-label': 'Message',
-                              })
-                              .value(model.draft)
-                              .on('input', ({ value }) =>
-                                Message.UpdatedDraft({ value }),
-                              )
-                              // Enter sends, like Telegram; Shift+Enter is left alone.
-                              .on(
-                                'keydown',
-                                ({ key, shift, composing }) =>
-                                  key === 'Enter' && !shift && !composing
-                                    ? Message.ClickedSend()
-                                    : undefined,
-                                { preventDefault: true },
-                              ),
-                            iconButton(
-                              'Emoji',
-                              model.composerTool === 'Emoji',
-                              Message.ClickedEmoji(),
-                              emojiIcon(h),
-                              h,
-                            ),
-                          ),
+                          onSome: recording => recordingBar(recording, h),
+                        }),
                         h.span.class('tg-send-button').children(
-                          model.draft.trim() === ''
-                            ? iconButton(
-                                'Voice message',
-                                model.composerTool === 'Voice',
-                                Message.ClickedVoice(),
-                                voiceIcon(h),
-                                h,
-                              )
-                            : h.button
+                          Option.isSome(model.recording)
+                            ? h.button
                                 .class('tg-icon-button')
                                 .attrs({
                                   type: 'button',
-                                  'aria-label': 'Send',
+                                  'aria-label': 'Send voice message',
                                 })
-                                .on('click', Message.ClickedSend())
-                                .children(sendIcon(h)),
+                                .on('click', Message.ClickedSendRecording())
+                                .children(sendIcon(h))
+                            : model.draft.trim() === ''
+                              ? h.button
+                                  .class('tg-icon-button')
+                                  .attrs({
+                                    type: 'button',
+                                    'aria-label': 'Record voice message',
+                                    title: 'Record a voice message',
+                                  })
+                                  .on('click', Message.ClickedRecordVoice())
+                                  .children(voiceIcon(h))
+                              : h.button
+                                  .class('tg-icon-button')
+                                  .attrs({
+                                    type: 'button',
+                                    'aria-label': 'Send',
+                                  })
+                                  .on('click', Message.ClickedSend())
+                                  .children(sendIcon(h)),
                         ),
                       ),
               )

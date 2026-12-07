@@ -1431,3 +1431,56 @@
 .tg-viewer-progress .tg-media-spinner {
   transform: scale(1.4);
 }
+
+/* Recording a voice message. */
+.tg-recording {
+  height: 3rem;
+}
+
+.tg-recording-dot {
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: #e53935;
+  animation: tg-recording-pulse 1s ease-in-out infinite alternate;
+}
+
+@keyframes tg-recording-pulse {
+  to {
+    opacity: 0.3;
+  }
+}
+
+.tg-recording-time {
+  min-width: 3.5rem;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tg-recording-levels {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  height: 24px;
+  align-items: center;
+  gap: 2px;
+  overflow: hidden;
+}
+
+.tg-recording-level {
+  width: 3px;
+  flex-shrink: 0;
+  border-radius: 2px;
+  background: var(--tg-primary);
+  transition: height 0.1s;
+}
+
+.tg-recording-cancel {
+  border: 0;
+  background: none;
+  color: var(--tg-primary);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}

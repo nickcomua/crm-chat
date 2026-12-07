@@ -1,0 +1,361 @@
+import * as Effect from 'effect/Effect'
+import * as Queue from 'effect/Queue'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
+import { Mount } from 'effect/ui'
+
+/*
+ * Voice messages, recorded the way Telegram stores them: Opus in an Ogg
+ * file, mono, 48 kHz. Firefox records that natively (MediaRecorder);
+ * Chromium records only WebM, which Telegram apps do not play as a voice
+ * message, so there the microphone is encoded with WebCodecs' Opus encoder
+ * and the packets are written into an Ogg file here.
+ */
+
+// Chromium's stream-to-frames reader; not yet in TypeScript's DOM types.
+declare class MediaStreamTrackProcessor {
+  constructor(init: { track: MediaStreamTrack })
+  readonly readable: ReadableStream<AudioData>
+}
+
+const SAMPLE_RATE = 48_000
+// Samples libopus adds at the start; players skip them (RFC 7845).
+const PRE_SKIP = 312
+// Opus packets per Ogg page: about a second of audio at 20 ms a packet.
+const PACKETS_PER_PAGE = 50
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256)
+  for (let index = 0; index < 256; index += 1) {
+    let crc = index << 24
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = crc & 0x80000000 ? (crc << 1) ^ 0x04c11db7 : crc << 1
+    }
+    table[index] = crc >>> 0
+  }
+  return table
+})()
+
+/** Ogg's CRC-32: polynomial 0x04c11db7, not reflected, starting at 0. */
+const oggCrc = (bytes: Uint8Array): number => {
+  let crc = 0
+  for (const byte of bytes) {
+    crc = ((crc << 8) ^ (CRC_TABLE[((crc >>> 24) ^ byte) & 0xff] ?? 0)) >>> 0
+  }
+  return crc
+}
+
+/** One Ogg page holding `packets`, each complete (RFC 3533). */
+const oggPage = (
+  packets: ReadonlyArray<Uint8Array>,
+  granule: bigint,
+  sequence: number,
+  flags: number,
+): Uint8Array => {
+  const lacing: Array<number> = []
+  for (const packet of packets) {
+    let left = packet.length
+    while (left >= 255) {
+      lacing.push(255)
+      left -= 255
+    }
+    lacing.push(left)
+  }
+  const bodyLength = packets.reduce((sum, packet) => sum + packet.length, 0)
+  const page = new Uint8Array(27 + lacing.length + bodyLength)
+  const view = new DataView(page.buffer)
+  page.set([0x4f, 0x67, 0x67, 0x53]) // "OggS"
+  page[4] = 0 // version
+  page[5] = flags
+  view.setBigInt64(6, granule, true)
+  view.setUint32(14, 0x63726d63, true) // stream serial: "cmrc"
+  view.setUint32(18, sequence, true)
+  view.setUint32(22, 0, true) // CRC, filled below
+  page[26] = lacing.length
+  page.set(lacing, 27)
+  let at = 27 + lacing.length
+  for (const packet of packets) {
+    page.set(packet, at)
+    at += packet.length
+  }
+  view.setUint32(22, oggCrc(page), true)
+  return page
+}
+
+const ascii = (text: string) => Uint8Array.from(text, c => c.charCodeAt(0))
+
+/** An Ogg Opus file from mono 48 kHz Opus packets and their total samples. */
+export const oggOpus = (
+  packets: ReadonlyArray<Uint8Array>,
+  samples: number,
+): Uint8Array<ArrayBuffer> => {
+  const head = new Uint8Array(19)
+  const headView = new DataView(head.buffer)
+  head.set(ascii('OpusHead'))
+  head[8] = 1 // version
+  head[9] = 1 // channels
+  headView.setUint16(10, PRE_SKIP, true)
+  headView.setUint32(12, SAMPLE_RATE, true)
+  headView.setInt16(16, 0, true) // output gain
+  head[18] = 0 // mapping family
+  const vendor = ascii('crm-chat')
+  const tags = new Uint8Array(8 + 4 + vendor.length + 4)
+  const tagsView = new DataView(tags.buffer)
+  tags.set(ascii('OpusTags'))
+  tagsView.setUint32(8, vendor.length, true)
+  tags.set(vendor, 12)
+  tagsView.setUint32(12 + vendor.length, 0, true)
+  const pages = [oggPage([head], 0n, 0, 0x02), oggPage([tags], 0n, 1, 0)]
+  const perPacket = packets.length === 0 ? 0 : samples / packets.length
+  for (let start = 0; start < packets.length; start += PACKETS_PER_PAGE) {
+    const group = packets.slice(start, start + PACKETS_PER_PAGE)
+    const last = start + PACKETS_PER_PAGE >= packets.length
+    const granule = BigInt(
+      Math.round(PRE_SKIP + perPacket * (start + group.length)),
+    )
+    pages.push(oggPage(group, granule, pages.length, last ? 0x04 : 0))
+  }
+  const file = new Uint8Array(pages.reduce((sum, page) => sum + page.length, 0))
+  let at = 0
+  for (const page of pages) {
+    file.set(page, at)
+    at += page.length
+  }
+  return file
+}
+
+/** What the recorder reports while it records, and at the end. */
+export type RecordEvent =
+  | { readonly kind: 'level'; readonly elapsed: number; readonly level: number }
+  | { readonly kind: 'done'; readonly file: File; readonly duration: number }
+  | { readonly kind: 'failed'; readonly error: string }
+
+type Recording = {
+  readonly finish: () => Promise<{ file: Blob; duration: number }>
+  readonly stop: () => void
+}
+
+/** Chromium: WebCodecs' Opus encoder, written into Ogg here. */
+const encodeWithWebCodecs = (
+  track: MediaStreamTrack,
+  onLevel: (level: number) => void,
+): Recording => {
+  const packets: Array<Uint8Array> = []
+  let samples = 0
+  const encoder = new AudioEncoder({
+    output: chunk => {
+      const packet = new Uint8Array(chunk.byteLength)
+      chunk.copyTo(packet)
+      packets.push(packet)
+    },
+    error: () => undefined,
+  })
+  encoder.configure({
+    codec: 'opus',
+    sampleRate: SAMPLE_RATE,
+    numberOfChannels: 1,
+    bitrate: 32_000,
+  })
+  const processor = new MediaStreamTrackProcessor({ track })
+  const reader = processor.readable.getReader()
+  let running = true
+  const pump = (async () => {
+    while (running) {
+      const { value, done } = await reader.read()
+      if (done || value === undefined) {
+        break
+      }
+      // Loudness for the live waveform: the peak of this block.
+      const frame = new Float32Array(value.numberOfFrames)
+      value.copyTo(frame, { planeIndex: 0, format: 'f32-planar' })
+      let peak = 0
+      for (const sample of frame) {
+        peak = Math.max(peak, Math.abs(sample))
+      }
+      onLevel(peak)
+      samples += Math.round(
+        (value.numberOfFrames * SAMPLE_RATE) / value.sampleRate,
+      )
+      encoder.encode(value)
+      value.close()
+    }
+  })()
+  return {
+    finish: async () => {
+      running = false
+      track.stop()
+      await reader.cancel().catch(() => undefined)
+      await pump.catch(() => undefined)
+      await encoder.flush()
+      encoder.close()
+      const bytes = oggOpus(packets, samples)
+      return {
+        file: new Blob([bytes], { type: 'audio/ogg' }),
+        duration: samples / SAMPLE_RATE,
+      }
+    },
+    stop: () => {
+      running = false
+      track.stop()
+      reader.cancel().catch(() => undefined)
+      if (encoder.state !== 'closed') {
+        encoder.close()
+      }
+    },
+  }
+}
+
+/** Firefox: the browser records Ogg Opus itself. */
+const recordOgg = (
+  stream: MediaStream,
+  onLevel: (level: number) => void,
+): Recording => {
+  const recorder = new MediaRecorder(stream, {
+    mimeType: 'audio/ogg;codecs=opus',
+  })
+  const chunks: Array<Blob> = []
+  recorder.ondataavailable = event => chunks.push(event.data)
+  const context = new AudioContext()
+  const analyser = context.createAnalyser()
+  context.createMediaStreamSource(stream).connect(analyser)
+  const buffer = new Float32Array(analyser.fftSize)
+  const timer = setInterval(() => {
+    analyser.getFloatTimeDomainData(buffer)
+    onLevel(
+      buffer.reduce((peak, sample) => Math.max(peak, Math.abs(sample)), 0),
+    )
+  }, 100)
+  const started = performance.now()
+  recorder.start(250)
+  const end = () => {
+    clearInterval(timer)
+    context.close().catch(() => undefined)
+    for (const track of stream.getTracks()) {
+      track.stop()
+    }
+  }
+  return {
+    finish: () =>
+      new Promise(resolve => {
+        recorder.onstop = () => {
+          end()
+          resolve({
+            file: new Blob(chunks, { type: 'audio/ogg' }),
+            duration: (performance.now() - started) / 1000,
+          })
+        }
+        recorder.stop()
+      }),
+    stop: () => {
+      if (recorder.state !== 'inactive') {
+        recorder.stop()
+      }
+      end()
+    },
+  }
+}
+
+/**
+ * Records a voice message while its bar is on screen. `send` turns true to
+ * finish and hand over the file; removing the element (Cancel, or leaving
+ * the chat) discards the recording. Reports the elapsed time and the
+ * microphone's level as it goes.
+ */
+export const RecordVoice = Mount.makeStream(
+  'RecordVoice',
+  { args: { send: Schema.Boolean } },
+  (_node: HTMLElement, first, changes) =>
+    Stream.callback<RecordEvent>(
+      Effect.fnUntraced(function* (queue) {
+        const started = performance.now()
+        let level = 0
+        let recording: Recording | undefined
+        let finished = false
+        // The loudest the microphone was since the last report, so a short
+        // syllable between two reports still shows.
+        const report = () => {
+          Queue.offerUnsafe(queue, {
+            kind: 'level',
+            elapsed: (performance.now() - started) / 1000,
+            level,
+          })
+          level = 0
+        }
+        const finish = () => {
+          if (finished || recording === undefined) {
+            return
+          }
+          finished = true
+          const current = recording
+          current
+            .finish()
+            .then(({ file, duration }) =>
+              Queue.offerUnsafe(queue, {
+                kind: 'done',
+                file: new File([file], `voice-${Date.now()}.ogg`, {
+                  type: 'audio/ogg',
+                }),
+                duration,
+              }),
+            )
+            .catch(() =>
+              Queue.offerUnsafe(queue, {
+                kind: 'failed',
+                error: 'Could not finish the recording.',
+              }),
+            )
+        }
+        yield* Effect.acquireRelease(
+          Effect.promise(async () => {
+            try {
+              const stream = await navigator.mediaDevices.getUserMedia({
+                audio: true,
+              })
+              const [track] = stream.getAudioTracks()
+              if (track === undefined) {
+                throw new Error('no microphone')
+              }
+              const onLevel = (peak: number) => {
+                level = Math.max(level, peak)
+              }
+              recording =
+                typeof MediaRecorder !== 'undefined' &&
+                MediaRecorder.isTypeSupported('audio/ogg;codecs=opus')
+                  ? recordOgg(stream, onLevel)
+                  : encodeWithWebCodecs(track, onLevel)
+              if (first.send) {
+                finish()
+              }
+            } catch (error) {
+              const denied =
+                error instanceof DOMException &&
+                error.name === 'NotAllowedError'
+              Queue.offerUnsafe(queue, {
+                kind: 'failed',
+                error: denied
+                  ? 'Allow the microphone to record a voice message.'
+                  : 'No microphone to record with.',
+              })
+            }
+          }),
+          () =>
+            Effect.sync(() => {
+              if (!finished) {
+                recording?.stop()
+              }
+            }),
+        )
+        const timer = setInterval(report, 100)
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => clearInterval(timer)),
+        )
+        yield* Stream.runForEach(changes, ({ send }) =>
+          Effect.sync(() => {
+            if (send) {
+              finish()
+            }
+          }),
+        ).pipe(Effect.forkScoped)
+      }),
+    ),
+)

@@ -52,6 +52,14 @@ pub(crate) async fn blocking<T>(work: impl FnOnce() -> T) -> T {
 pub use web::Busy;
 
 #[cfg(target_os = "emscripten")]
+pub(crate) use web::set_transfers;
+
+/// How many files TDLib is moving. Native builds wait in `td_receive`, so
+/// they need not know.
+#[cfg(not(target_os = "emscripten"))]
+pub(crate) fn set_transfers(_active: usize) {}
+
+#[cfg(target_os = "emscripten")]
 mod web {
     use super::{Duration, Elapsed, Future};
     use std::cell::{Cell, RefCell};
@@ -155,6 +163,15 @@ mod web {
     const MAX_BUSY: f64 = 0.02;
 
     static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
+    static TRANSFERS: AtomicUsize = AtomicUsize::new(0);
+
+    /// How many files TDLib is uploading or downloading. A big file goes in
+    /// many parts, each a network round trip, and an upload keeps going
+    /// after the command that started it has returned: while any file moves
+    /// the loop drains as often as while a command waits.
+    pub(crate) fn set_transfers(active: usize) {
+        TRANSFERS.store(active, Ordering::SeqCst);
+    }
 
     /// Held while a page command runs; the receive loop drains faster then.
     pub struct Busy;
@@ -206,7 +223,9 @@ mod web {
                     drained
                 })
                 .await;
-                let cap = if IN_FLIGHT.load(Ordering::SeqCst) > 0 {
+                let cap = if IN_FLIGHT.load(Ordering::SeqCst) > 0
+                    || TRANSFERS.load(Ordering::SeqCst) > 0
+                {
                     MAX_BUSY
                 } else {
                     MAX_IDLE

@@ -100,7 +100,16 @@ export const Model = Schema.Struct({
   menuOpen: Schema.Boolean,
   moreOpen: Schema.Boolean,
   headerMenuOpen: Schema.Boolean,
-  composerTool: Schema.Literals(['Closed', 'Emoji', 'Voice']),
+  composerTool: Schema.Literals(['Closed', 'Emoji']),
+  // A voice message being recorded: how long, the microphone's recent
+  // levels for the live bars, and whether Send was pressed.
+  recording: Schema.Option(
+    Schema.Struct({
+      send: Schema.Boolean,
+      elapsed: Schema.Number,
+      levels: Schema.Array(Schema.Number),
+    }),
+  ),
   headerTool: Schema.Literals(['Closed', 'Search', 'Call']),
   autoDeleteOpen: Schema.Boolean,
   autoDelete: Schema.String,
@@ -592,6 +601,10 @@ const storeDraft = (
         }),
       )
 }
+// Live level bars shown while recording.
+export const RECORDING_BARS = 40
+// Shorter than this is a slip of the finger, as in Telegram.
+const MIN_VOICE_SECONDS = 0.5
 /** The composer text for a chat: its saved draft, or empty. */
 const draftFor = (model: Model, chatId: string): string =>
   model.faces.find(item => item.id === chatId)?.draft ?? ''
@@ -910,7 +923,16 @@ const applyLive = (
         accountId === $.model.selectedAccountId
           ? loadFiles(step, accountId, lineFiles([line]))
           : step
+      // A player on the message follows it to its new id.
+      const follow = (player: Option.Option<Player>) =>
+        Option.map(player, current =>
+          current.track.chatId === chatId && current.track.messageId === oldId
+            ? { ...current, track: { ...current.track, messageId: line.id ?? oldId } }
+            : current,
+        )
       return withFile($).evolve({
+        audio: follow,
+        roundVideo: follow,
         replacedIds: ids => [...ids, oldId].slice(-200),
         faces: faces =>
           mapLines(faces, chatId, lines => {
@@ -1214,6 +1236,8 @@ export const update = AppDef.update({
     const opened = storeDraft($).evolve({
       maybeOpenChatId: Option.some(id),
       draft: draftFor(model, id),
+      // A recording belongs to the chat it was started in.
+      recording: Option.none(),
       ...closedMenus,
     })
     if (model.fixturePreview || model.selectedAccountId === '') {
@@ -1233,6 +1257,7 @@ export const update = AppDef.update({
   ClickedBack: $ =>
     storeDraft($).evolve({
       draft: '',
+      recording: Option.none(),
       maybeOpenChatId: Option.none(),
       ...closedMenus,
     }),
@@ -1267,10 +1292,57 @@ export const update = AppDef.update({
     $.evolve({
       composerTool: tool => (tool === 'Emoji' ? 'Closed' : 'Emoji'),
     }),
-  ClickedVoice: $ =>
-    $.evolve({
-      composerTool: tool => (tool === 'Voice' ? 'Closed' : 'Voice'),
+  // The microphone starts recording; the recorder lives on the recording bar.
+  ClickedRecordVoice: $ =>
+    $.model.fixturePreview || Option.isNone($.model.maybeOpenChatId)
+      ? $
+      : pauseAudio(pauseRoundVideo($)).evolve({
+          recording: Option.some({ send: false, elapsed: 0, levels: [] }),
+          error: '',
+        }),
+  // Removing the bar discards the recording.
+  ClickedCancelRecording: $ => $.evolve({ recording: Option.none() }),
+  ClickedSendRecording: $ =>
+    Option.match($.model.recording, {
+      onNone: () => $,
+      onSome: recording =>
+        $.evolve({ recording: Option.some({ ...recording, send: true }) }),
     }),
+  RecordingTicked: ($, { elapsed, level }) =>
+    Option.match($.model.recording, {
+      onNone: () => $,
+      onSome: recording =>
+        $.evolve({
+          recording: Option.some({
+            ...recording,
+            elapsed,
+            levels: [...recording.levels, level].slice(-RECORDING_BARS),
+          }),
+        }),
+    }),
+  RecordedVoice: ($, { file, duration }) => {
+    const { model } = $
+    const next = $.evolve({ recording: Option.none() })
+    // A tap rather than a message: too short to send.
+    if (
+      duration < MIN_VOICE_SECONDS ||
+      Option.isNone(model.maybeOpenChatId) ||
+      model.selectedAccountId === ''
+    ) {
+      return next
+    }
+    return next.run(
+      SendMedia.make({
+        accountId: model.selectedAccountId,
+        chatId: model.maybeOpenChatId.value,
+        kind: 'voice',
+        file,
+        caption: '',
+      }),
+    )
+  },
+  RecordingFailed: ($, { error }) =>
+    $.evolve({ recording: Option.none(), error }),
   ClickedSend: $ => {
     const { model } = $
     const text = model.draft.trim()
@@ -1870,6 +1942,7 @@ export const initialModel: Model = {
   moreOpen: false,
   headerMenuOpen: false,
   composerTool: 'Closed',
+  recording: Option.none(),
   headerTool: 'Closed',
   autoDeleteOpen: false,
   autoDelete: 'Never',

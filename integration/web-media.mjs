@@ -124,12 +124,15 @@ const makeMedia = async dir => {
   await ff('-f', 'lavfi', '-i', 'sine=frequency=262', '-t', '4', '-c:a', 'libmp3lame', files.audio)
   await ff('-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=10', '-t', '1', files.animation)
   await ff('-f', 'lavfi', '-i', 'color=c=orange:s=512x512', '-frames:v', '1', files.sticker)
+  // Different every run: Telegram skips uploading a file it already has,
+  // which would hide how long a real upload takes.
+  const shade = Date.now() % 200
   await ff(
-    '-f', 'lavfi', '-i', 'nullsrc=size=4000x3000,geq=random(1)*255:128:128',
+    '-f', 'lavfi', '-i', `nullsrc=size=4000x3000,geq=random(1)*255:${shade}:128`,
     '-frames:v', '1', '-q:v', '2', files.bigPhoto,
   )
   await ff(
-    '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30',
+    '-f', 'lavfi', '-i', `testsrc2=size=1280x720:rate=30,hue=h=${shade}`,
     '-f', 'lavfi', '-i', 'sine=frequency=440',
     '-t', '20', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24',
     '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-movflags', '+faststart',
@@ -242,7 +245,14 @@ try {
     headless: process.env.CRM_CHAT_WEB_HEADED !== '1',
     viewport: { width: 1440, height: 900 },
     // Media plays in the test like after a user's tap.
-    args: ['--disable-dev-shm-usage', '--autoplay-policy=no-user-gesture-required'],
+    // Chromium's fake microphone (a beep) stands in for a real one.
+    args: [
+      '--disable-dev-shm-usage',
+      '--autoplay-policy=no-user-gesture-required',
+      '--use-fake-ui-for-media-stream',
+      '--use-fake-device-for-media-stream',
+    ],
+    permissions: ['microphone'],
   })
   const page = browser.pages()[0] ?? (await browser.newPage())
   // Records who revokes object URLs, to explain a dead blob: src.
@@ -666,9 +676,49 @@ try {
   }
   await shot('13-sent.png')
 
+  // Recording a voice message with the microphone button.
+  {
+    const before = await lastKey()
+    await page.getByRole('button', { name: 'Record voice message' }).click()
+    const bar = page.getByRole('status', { name: 'Recording voice message' })
+    await bar.waitFor({ timeout: 10_000 })
+    // The fake microphone beeps now and then: watch the bars for a while.
+    let heard = 0
+    for (let sample = 0; sample < 12; sample += 1) {
+      await page.waitForTimeout(250)
+      heard = Math.max(
+        heard,
+        await bar
+          .locator('.tg-recording-level')
+          .evaluateAll(levels => levels.filter(level => level.getBoundingClientRect().height > 4).length),
+      )
+    }
+    check('recording shows the microphone level', heard > 0, `${heard} bars above silence`)
+    await shot('13a-recording.png')
+    await page.getByRole('button', { name: 'Send voice message' }).click()
+    const sent = await waitFor('recorded voice', async () =>
+      (await lastKey()) !== before && (await lastRow().locator('.tg-listen-voice').count()) > 0,
+      60_000,
+    )
+    check('a recorded voice message is sent', sent)
+    if (sent) {
+      // It plays here: the recording is a valid Ogg Opus file.
+      const player = lastRow().locator('.tg-listen-voice')
+      await waitFor('recorded upload', async () => (await player.getByText('Sending…').count()) === 0, 60_000)
+      await player.getByRole('button', { name: /Play voice message/ }).click()
+      const plays = await waitFor('recorded plays', async () =>
+        Number(await player.getAttribute('data-time')) > 0.3,
+        30_000,
+      )
+      check('the recorded voice message plays', plays)
+      await shot('13b-recorded.png')
+      await player.getByRole('button', { name: /Pause voice message|Play voice message/ }).click()
+    }
+  }
+
   // B received each kind the page sent, and the text.
   // The text and one message per kind.
-  const received = (await helperRun('peer-read', String(runStarted), String(sendKinds.length + 1)))
+  const received = (await helperRun('peer-read', String(runStarted), String(sendKinds.length + 2)))
     .split('\n')
     .filter(line => line.startsWith('peer-read: incoming '))
   const receivedKinds = received.map(line => line.split(' ')[2])
@@ -678,6 +728,8 @@ try {
     const telegramKind = kind.replace(/^big /, '')
     want.set(telegramKind, (want.get(telegramKind) ?? 0) + 1)
   }
+  // The recorded voice message.
+  want.set('voice', (want.get('voice') ?? 0) + 1)
   for (const [kind, count] of want) {
     const got = receivedKinds.filter(item => item === kind).length
     check(`peer received ${count} ${kind}`, got >= count, `${got} arrived`)
