@@ -1,6 +1,7 @@
 import { Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { type BubbleLayout } from './bubble'
 import {
   type ChatLine,
   type Media,
@@ -35,6 +36,9 @@ const loading = (model: Model, fileId: number): boolean =>
 const failed = (model: Model, fileId: number): boolean =>
   model.files[fileKey(model.selectedAccountId, fileId)] === 'failed'
 
+/** A blurred inline preview, scaled up so its soft edge stays outside. */
+const BLUR = 'tg-blur blur-[14px] scale-[1.12]'
+
 const miniUrl = (mini: string | undefined): string | undefined =>
   mini === undefined ? undefined : `data:image/jpeg;base64,${mini}`
 
@@ -59,8 +63,8 @@ export const avatar = (
         : h.img
             .class(
               blur === undefined
-                ? 'size-full object-cover'
-                : 'tg-blur size-full object-cover',
+                ? 'block size-full object-cover'
+                : `${BLUR} block size-full object-cover`,
             )
             .attrs({ src: image, alt: '', draggable: 'false' }),
     )
@@ -83,13 +87,7 @@ const boxSize = (media: Media): { width: string; height: string } => {
 }
 
 const playIcon = (h: Html.H<Message>) =>
-  h.span.class('tg-media-play').attr('aria-hidden', 'true').children('▶')
-
-const spinner = (h: Html.H<Message>) =>
-  h.span
-    .class('tg-media-spinner')
-    .attr('role', 'status')
-    .attr('aria-label', 'Loading')
+  h.span.class('ml-[3px]').attr('aria-hidden', 'true').children('▶')
 
 /** A file's transfer, while TDLib moves it: bytes done of total. */
 const transferOf = (model: Model, fileId: number) => {
@@ -97,23 +95,80 @@ const transferOf = (model: Model, fileId: number) => {
   return transfer === undefined || transfer.total <= 0 ? undefined : transfer
 }
 
-// The ring is a 44 px circle; its stroke runs round the 19 px radius.
+// The ring is drawn in a 44-unit box and scales with the element that
+// holds it; its stroke runs round the 19-unit radius.
 const PROGRESS_RADIUS = 19
 const PROGRESS_LENGTH = 2 * Math.PI * PROGRESS_RADIUS
 
 /**
- * How far a big file has come up or down, as Telegram shows it: a ring that
- * fills, with the percentage. A spinner until TDLib reports the first bytes.
+ * Where a transfer shows: over media (a dark disc, so it reads on any
+ * picture), filling a round or square button (voice, audio, file), or large
+ * in the viewer.
  */
-const transfer = (model: Model, fileId: number, h: Html.H<Message>) => {
+type TransferPlace = 'media' | 'button' | 'viewer'
+
+const TRANSFER_BOX: Record<TransferPlace, string> = {
+  media: 'size-[54px] rounded-full bg-black/45 backdrop-blur-sm',
+  button: 'size-full',
+  viewer: 'size-[76px] rounded-full bg-black/55',
+}
+
+// The ring inside its box: inset so the stroke clears the box's edge.
+const TRANSFER_RING: Record<TransferPlace, string> = {
+  media: 'inset-[5px]',
+  button: 'inset-[4px]',
+  viewer: 'inset-[8px]',
+}
+
+const TRANSFER_LABEL: Record<TransferPlace, string> = {
+  media: 'text-[11px]',
+  button: 'text-[11px]',
+  viewer: 'text-[15px]',
+}
+
+/**
+ * How far a big file has come up or down, as Telegram shows it: a ring that
+ * fills, with the percentage. A spinning arc until TDLib reports the first
+ * bytes. Centred in its box at every size.
+ */
+const transfer = (
+  model: Model,
+  fileId: number,
+  place: TransferPlace,
+  h: Html.H<Message>,
+) => {
   const moving = transferOf(model, fileId)
+  const box = `relative inline-flex shrink-0 items-center justify-center text-white ${TRANSFER_BOX[place]}`
+  const ring = `absolute ${TRANSFER_RING[place]} -rotate-90`
   if (moving === undefined) {
-    return spinner(h)
+    return h.span
+      .class(box)
+      .attrs({ role: 'status', 'aria-label': 'Loading' })
+      .children(
+        h.svg
+          .attrs({
+            class: `${ring} animate-spin`,
+            viewBox: '0 0 44 44',
+            'aria-hidden': 'true',
+          })
+          .children(
+            h.circle.attrs({
+              cx: '22',
+              cy: '22',
+              r: String(PROGRESS_RADIUS),
+              fill: 'none',
+              stroke: 'currentColor',
+              'stroke-width': '3',
+              'stroke-linecap': 'round',
+              'stroke-dasharray': `${(PROGRESS_LENGTH * 0.3).toFixed(1)} ${PROGRESS_LENGTH.toFixed(1)}`,
+            }),
+          ),
+      )
   }
   const fraction = Math.min(1, moving.done / moving.total)
   const percent = Math.round(fraction * 100)
   return h.span
-    .class('tg-progress')
+    .class(box)
     .attrs({
       role: 'progressbar',
       'aria-label': moving.upload ? 'Uploading' : 'Downloading',
@@ -123,29 +178,33 @@ const transfer = (model: Model, fileId: number, h: Html.H<Message>) => {
     })
     .children(
       h.svg
-        .attrs({
-          viewBox: '0 0 44 44',
-          width: '44',
-          height: '44',
-          'aria-hidden': 'true',
-        })
+        .attrs({ class: ring, viewBox: '0 0 44 44', 'aria-hidden': 'true' })
         .children(
           h.circle.attrs({
             cx: '22',
             cy: '22',
             r: String(PROGRESS_RADIUS),
-            class: 'tg-progress-track',
+            fill: 'none',
+            stroke: 'currentColor',
+            'stroke-opacity': '0.3',
+            'stroke-width': '3',
           }),
           h.circle.attrs({
+            class: 'transition-[stroke-dashoffset] duration-200 ease-linear',
             cx: '22',
             cy: '22',
             r: String(PROGRESS_RADIUS),
-            class: 'tg-progress-fill',
+            fill: 'none',
+            stroke: 'currentColor',
+            'stroke-width': '3',
+            'stroke-linecap': 'round',
             'stroke-dasharray': PROGRESS_LENGTH.toFixed(1),
             'stroke-dashoffset': (PROGRESS_LENGTH * (1 - fraction)).toFixed(1),
           }),
         ),
-      h.span.class('tg-progress-label').children(`${percent}%`),
+      h.span
+        .class(`relative font-semibold tabular-nums ${TRANSFER_LABEL[place]}`)
+        .children(`${percent}%`),
     )
 }
 
@@ -169,6 +228,10 @@ const secondsLeft = (
     : Math.max(0, Math.ceil((endsAt - model.now) / 1000))
 }
 
+// The secret pill's shape; its colours say open, running or gone.
+const SECRET =
+  'self-start rounded-full border-0 px-[10px] py-[4px] text-[12.5px] leading-[1.4] font-semibold'
+
 /**
  * Secret media shows like any other media. This pill starts Telegram's
  * self-destruct timer, counts it down, and says when Telegram destroyed it;
@@ -187,24 +250,26 @@ const secretPill = (
   const messageId = line.id
   if (media.destroyed === true) {
     return h.span
-      .class('tg-secret tg-secret-gone')
+      .class(`${SECRET} bg-[rgba(0,0,0,0.55)] text-white`)
       .children('🔥 Deleted in Telegram · kept here')
   }
   const left = secondsLeft(model, chatId, messageId)
   if (left !== undefined) {
     return h.span
-      .class('tg-secret tg-secret-running')
+      .class(`${SECRET} bg-[rgba(232,83,42,0.9)] text-white tabular-nums`)
       .attr('role', 'timer')
       .children(left > 0 ? `🔥 ${left}s` : '🔥 Destroying…')
   }
   if ((media.destruct?.left ?? 0) > 0) {
     return h.span
-      .class('tg-secret tg-secret-running')
+      .class(`${SECRET} bg-[rgba(232,83,42,0.9)] text-white tabular-nums`)
       .children('🔥 Timer running')
   }
   const after = media.destruct?.after ?? 0
   return h.button
-    .class('tg-secret tg-secret-open')
+    .class(
+      `${SECRET} cursor-pointer bg-[linear-gradient(90deg,#ff6a3d,#ff3d71)] text-white shadow-[0_2px_8px_rgba(255,61,113,0.35)] hover:brightness-[1.08]`,
+    )
     .attrs({
       type: 'button',
       title: 'Opens it in Telegram, which starts its self-destruct timer',
@@ -212,6 +277,44 @@ const secretPill = (
     .on('click', Message.ClickedOpenSecret({ chatId, messageId }))
     .children(after > 0 ? `🔥 Open · ${after}s timer` : '🔥 Open · view once')
 }
+
+/**
+ * How media fills its box: cropped to cover it, whole (stickers), or
+ * cropped and scaled a hair past a round video's clip circle.
+ */
+type Fit = 'cover' | 'contain' | 'round'
+
+const FILL: Record<Fit, string> = {
+  cover: 'tg-media-fill block size-full object-cover',
+  contain: 'tg-media-fill block size-full object-contain',
+  round: 'tg-media-fill block size-full object-cover scale-[1.01]',
+}
+
+// In a round video the fill's own scale replaces the blur's.
+const fillClass = (fit: Fit, blurred: boolean): string =>
+  !blurred
+    ? FILL[fit]
+    : fit === 'round'
+      ? `tg-blur blur-[14px] ${FILL[fit]}`
+      : `${BLUR} ${FILL[fit]}`
+
+/** A media box: rounded on its own, square when it fills a bubble. */
+const BOX =
+  'relative max-w-full overflow-hidden group-[.tg-bubble-visual]/bubble:rounded-none'
+
+/** Centres what it holds over the whole media box. */
+const CENTER = 'absolute inset-0 flex items-center justify-center'
+
+/** The round play button over a video. */
+const TAP =
+  'flex size-[54px] cursor-pointer items-center justify-center rounded-full border-0 bg-[rgba(0,0,0,0.45)] text-[20px] text-white backdrop-blur-[6px]'
+
+/** A pill over media: a video's length, or GIF. */
+const BADGE =
+  'absolute rounded-full bg-[rgba(0,0,0,0.45)] px-[7px] py-px text-[12px] text-white'
+
+/** Where the secret pill sits over media; gone when there is none. */
+const PILLS = 'absolute bottom-[8px] left-[8px] z-3 flex gap-[6px] empty:hidden'
 
 /** What a visual media box shows before (or instead of) its full file. */
 const stillOf = (model: Model, media: Media) => {
@@ -229,18 +332,19 @@ const stillImage = (
   image: string | undefined,
   blurred: boolean,
   alt: string,
+  fit: Fit,
   h: Html.H<Message>,
 ) =>
   image === undefined
     ? null
     : h.img
-        .class(blurred ? 'tg-blur tg-media-fill' : 'tg-media-fill')
+        .class(fillClass(fit, blurred))
         .attrs({ src: image, alt, draggable: 'false' })
 
 /** A looping, muted video: GIFs and video stickers. */
-const loopVideo = (src: string, h: Html.H<Message>) =>
+const loopVideo = (src: string, fit: Fit, h: Html.H<Message>) =>
   h.video
-    .class('tg-media-fill')
+    .class(FILL[fit])
     .attrs({ src, autoplay: '', loop: '', playsinline: '' })
     // The property, not the attribute, is what lets autoplay start.
     .prop('muted', true)
@@ -260,13 +364,15 @@ const visual = (
     media.kind === 'animation' &&
     full !== undefined &&
     media.mime !== 'image/gif'
-      ? loopVideo(full, h)
+      ? loopVideo(full, 'cover', h)
       : media.kind === 'animation' && full !== undefined
-        ? stillImage(full, false, media.caption || 'GIF', h)
-        : stillImage(image, blurred, media.caption || media.kind, h)
-  return h.div.class('tg-media-wrap').children(
+        ? stillImage(full, false, media.caption || 'GIF', 'cover', h)
+        : stillImage(image, blurred, media.caption || media.kind, 'cover', h)
+  return h.div.class('tg-media-wrap relative').children(
     h.div
-      .class('tg-media tg-media-clickable')
+      .class(
+        `tg-media-clickable ${BOX} cursor-pointer rounded-[12px] bg-[rgba(0,0,0,0.08)]`,
+      )
       .style(boxSize(media))
       .attrs({
         role: 'button',
@@ -283,28 +389,24 @@ const visual = (
         shown,
         line.sending === true
           ? h.div
-              .class('tg-media-center')
+              .class(CENTER)
               .attrs({ role: 'status', 'aria-label': 'Sending' })
-              .children(
-                h.span
-                  .class('tg-media-tap')
-                  .children(transfer(model, media.fileId, h)),
-              )
+              .children(transfer(model, media.fileId, 'media', h))
           : media.kind === 'video'
             ? h.div
-                .class('tg-media-center')
-                .children(h.span.class('tg-media-tap').children(playIcon(h)))
+                .class(CENTER)
+                .children(h.span.class(TAP).children(playIcon(h)))
             : null,
         media.kind === 'photo' &&
           full === undefined &&
           loading(model, media.fileId)
           ? h.div
-              .class('tg-media-center')
-              .children(transfer(model, media.fileId, h))
+              .class(CENTER)
+              .children(transfer(model, media.fileId, 'media', h))
           : null,
         media.kind === 'video' || media.kind === 'animation'
           ? h.span
-              .class('tg-media-badge')
+              .class(`${BADGE} top-[8px] left-[8px]`)
               .children(
                 media.kind === 'animation'
                   ? 'GIF'
@@ -312,9 +414,7 @@ const visual = (
               )
           : null,
       ),
-    h.div
-      .class('tg-media-pills')
-      .children(secretPill(model, chatId, line, media, h)),
+    h.div.class(PILLS).children(secretPill(model, chatId, line, media, h)),
   )
 }
 
@@ -357,10 +457,15 @@ const videoNote = (
   const progress = duration > 0 ? Math.min(1, time / duration) : 0
   // Once tapped, the video stays in the circle, paused or playing.
   const src = player !== undefined && full !== undefined ? full : ''
-  return h.div.class('tg-media-wrap').children(
+  return h.div.class('tg-media-wrap relative').children(
     h.div
       .key(`round:${chatId}/${track.messageId}`)
-      .class('tg-media tg-media-round tg-media-clickable')
+      // A clip path, not a rounded corner with overflow: the latter leaves
+      // a sliver of the video's square edge showing in Chrome. A drag on
+      // the ring seeks instead of scrolling the thread.
+      .class(
+        `tg-media-round tg-media-clickable ${BOX} size-[240px] cursor-pointer touch-none rounded-full bg-transparent [clip-path:circle(50%)]`,
+      )
       .attrs({
         role: 'button',
         tabindex: '0',
@@ -392,28 +497,33 @@ const videoNote = (
       )
       .children(
         src === ''
-          ? stillImage(image, blurred, 'Video message', h)
+          ? stillImage(image, blurred, 'Video message', 'round', h)
           : h.video
-              .class('tg-media-fill')
+              .class(FILL.round)
               .attrs({ src, playsinline: '', preload: 'auto' })
               .prop('muted', false),
         player === undefined
           ? null
           : h.svg
-              .class('tg-round-ring')
-              .attrs({ viewBox: '0 0 240 240', 'aria-hidden': 'true' })
+              .attrs({
+                class:
+                  'pointer-events-none absolute inset-0 size-full -rotate-90',
+                viewBox: '0 0 240 240',
+                'aria-hidden': 'true',
+              })
               .children(
                 h.circle.attrs({
                   cx: '120',
                   cy: '120',
                   r: String(RING_RADIUS),
-                  class: 'tg-round-ring-track',
+                  class: 'fill-none stroke-[rgba(255,255,255,0.28)] stroke-4',
                 }),
                 h.circle.attrs({
                   cx: '120',
                   cy: '120',
                   r: String(RING_RADIUS),
-                  class: 'tg-round-ring-fill',
+                  class:
+                    'tg-round-ring-fill fill-none stroke-white stroke-4 [stroke-linecap:round] [transition:stroke-dashoffset_0.25s_linear]',
                   'stroke-dasharray': RING_LENGTH.toFixed(1),
                   'stroke-dashoffset': (RING_LENGTH * (1 - progress)).toFixed(
                     1,
@@ -423,20 +533,18 @@ const videoNote = (
         playing
           ? null
           : h.div
-              .class('tg-media-center')
+              .class(CENTER)
               .children(
                 line.sending === true ||
                   (player !== undefined && full === undefined)
-                  ? transfer(model, media.fileId, h)
-                  : h.span.class('tg-media-tap').children(playIcon(h)),
+                  ? transfer(model, media.fileId, 'media', h)
+                  : h.span.class(TAP).children(playIcon(h)),
               ),
         h.span
-          .class('tg-media-badge tg-media-badge-bottom')
+          .class(`${BADGE} bottom-[12px] left-1/2 -translate-x-1/2`)
           .children(durationLabel(player === undefined ? duration : time)),
       ),
-    h.div
-      .class('tg-media-pills')
-      .children(secretPill(model, chatId, line, media, h)),
+    h.div.class(PILLS).children(secretPill(model, chatId, line, media, h)),
   )
 }
 
@@ -450,15 +558,15 @@ const sticker = (model: Model, media: Media, h: Html.H<Message>) => {
     1,
   )
   return h.div
-    .class('tg-media tg-media-sticker')
+    .class(`${BOX} rounded-[12px] bg-transparent`)
     .style({
       width: `${Math.round(media.width > 0 ? media.width * scale : 180)}px`,
       height: `${Math.round(media.height > 0 ? media.height * scale : 180)}px`,
     })
     .children(
       media.mime === 'video/webm' && full !== undefined
-        ? loopVideo(full, h)
-        : stillImage(image, blurred, media.name || 'Sticker', h),
+        ? loopVideo(full, 'contain', h)
+        : stillImage(image, blurred, media.name || 'Sticker', 'contain', h),
     )
 }
 
@@ -485,6 +593,9 @@ export const waveBars = (
     return Math.max(...samples.slice(from, to))
   })
 }
+
+const WAVE_BAR =
+  'tg-wave-bar w-[3px] shrink-0 rounded-[2px] [transition:background-color_0.12s]'
 
 const playGlyph = (h: Html.H<Message>) =>
   h.svg
@@ -549,8 +660,12 @@ const listen = (
   const seek = (fraction: number) =>
     Message.ClickedSeekAudio({ track, fraction })
   const bars = voice ? waveBars(media.waveform ?? [], WAVE_BARS) : []
+  // The player's colours: Telegram's blue, its green in this account's own
+  // messages, white on the night theme's violet.
   return h.div
-    .class(`tg-listen ${voice ? 'tg-listen-voice' : 'tg-listen-audio'}`)
+    .class(
+      `${voice ? 'tg-listen-voice' : ''} flex min-w-[240px] items-center gap-[10px] px-[2px] pt-[4px] [--listen-accent:var(--tg-primary)] [--listen-bar:rgba(51,144,236,0.35)] group-[.bubble-out]/bubble:[--listen-accent:#4fae4e] group-[.bubble-out]/bubble:[--listen-bar:rgba(79,174,78,0.38)] night:group-[.bubble-out]/bubble:[--listen-accent:#ffffff] night:group-[.bubble-out]/bubble:[--listen-bar:rgba(255,255,255,0.4)]`,
+    )
     .attrs({
       'data-playing': playing ? 'true' : 'false',
       'data-time': time.toFixed(1),
@@ -558,7 +673,7 @@ const listen = (
     .children(
       h.button
         .class(
-          `tg-listen-button${cover !== undefined && !voice ? ' tg-listen-cover' : ''}`,
+          `flex size-[48px] shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-cover bg-center text-white [background-color:var(--listen-accent)] [transition:filter_0.15s] hover:brightness-[1.08] night:group-[.bubble-out]/bubble:text-tg-bubble-out [&_svg]:ml-px ${cover !== undefined && !voice ? '[&_svg]:[filter:drop-shadow(0_1px_2px_rgba(0,0,0,0.6))]' : ''}`,
         )
         .attrs({
           type: 'button',
@@ -578,18 +693,20 @@ const listen = (
         .on('click', Message.ClickedPlayAudio({ track }))
         .children(
           waiting
-            ? transfer(model, media.fileId, h)
+            ? transfer(model, media.fileId, 'button', h)
             : playing
               ? pauseGlyph(h)
               : playGlyph(h),
         ),
-      h.div.class('tg-listen-body').children(
+      h.div.class('flex min-w-0 flex-1 flex-col gap-[3px]').children(
         voice
           ? null
-          : h.div.class('tg-listen-title').children(media.name || 'Audio'),
+          : h.div
+              .class('truncate text-[14.5px] font-semibold')
+              .children(media.name || 'Audio'),
         voice
           ? h.div
-              .class('tg-wave')
+              .class('flex h-[24px] cursor-pointer items-end gap-[2px]')
               .attrs({
                 role: 'slider',
                 'aria-label': 'Voice message position',
@@ -602,8 +719,8 @@ const listen = (
                   h.span
                     .class(
                       (bar + 0.5) / bars.length <= progress
-                        ? 'tg-wave-bar tg-wave-played'
-                        : 'tg-wave-bar',
+                        ? `${WAVE_BAR} tg-wave-played [background-color:var(--listen-accent)]`
+                        : `${WAVE_BAR} [background-color:var(--listen-bar)]`,
                     )
                     .style({
                       height: `${Math.round(
@@ -615,21 +732,26 @@ const listen = (
                 ),
               )
           : h.div
-              .class('tg-track')
+              .class(
+                'relative mt-[6px] mb-[4px] h-[4px] cursor-pointer rounded-[2px] [background-color:var(--listen-bar)]',
+              )
               .attrs({ role: 'slider', 'aria-label': 'Audio position' })
               .children(
                 h.span
-                  .class('tg-track-fill')
+                  .class(
+                    'absolute inset-y-0 left-0 rounded-[2px] [background-color:var(--listen-accent)]',
+                  )
                   .style({ width: `${(progress * 100).toFixed(1)}%` }),
                 ...Array.from({ length: 20 }, (_, part) =>
                   h.span
-                    .class('tg-track-hit')
+                    // A wide invisible hit area: the thin bar is easy to tap.
+                    .class('absolute top-[-8px] h-[20px] w-[5%]')
                     .style({ left: `${part * 5}%` })
                     .on('click', seek(part / 20)),
                 ),
               ),
         h.div
-          .class('tg-media-meta')
+          .class(META)
           .children(
             line.sending === true
               ? 'Sending…'
@@ -646,6 +768,8 @@ const listen = (
     )
 }
 
+const META = 'tg-media-meta text-[12.5px] text-tg-bubble-meta'
+
 /** A document: icon, name, size, and Save once downloaded. */
 const file = (
   model: Model,
@@ -658,55 +782,63 @@ const file = (
   const extension = media.name.includes('.')
     ? (media.name.split('.').pop()?.slice(0, 4) ?? '')
     : ''
-  return h.div.class('tg-media-row').children(
-    h.button
-      .class('tg-file-icon')
-      .attrs({
-        type: 'button',
-        'aria-label':
-          full === undefined ? `Download ${media.name}` : `Save ${media.name}`,
-      })
-      .on(
-        'click',
-        full === undefined
-          ? Message.ClickedMedia({ fileId: media.fileId, mime: media.mime })
-          : Message.ClickedSaveFile({
-              fileId: media.fileId,
-              name: media.name || 'file',
-            }),
-      )
-      .children(
-        thumb === undefined
-          ? sending || loading(model, media.fileId)
-            ? transfer(model, media.fileId, h)
-            : full === undefined
-              ? '↓'
-              : extension.toUpperCase() || 'FILE'
-          : h.img
-              .class('size-full rounded-lg object-cover')
-              .attrs({ src: thumb, alt: '' }),
-      ),
-    h.div
-      .class('min-w-0 flex-1')
-      .children(
-        h.div
-          .class('truncate text-[14px] font-medium')
-          .children(media.name || 'File'),
-        h.div
-          .class('tg-media-meta')
-          .children(
-            sending
-              ? (transferLabel(model, media.fileId) ??
-                  `${sizeLabel(media.size)} · Sending…`)
-              : failed(model, media.fileId)
-                ? 'Download failed · tap to retry'
-                : full === undefined
-                  ? (transferLabel(model, media.fileId) ??
-                    sizeLabel(media.size))
-                  : `${sizeLabel(media.size)} · tap to save`,
-          ),
-      ),
-  )
+  return h.div
+    .class(
+      'flex min-w-[220px] items-center gap-[10px] px-[2px] pt-[4px] pb-[2px]',
+    )
+    .children(
+      h.button
+        .class(
+          'flex size-[46px] shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-[12px] border-0 bg-tg-primary text-[12px] font-bold text-white group-[.bubble-out]/bubble:bg-tg-bubble-meta',
+        )
+        .attrs({
+          type: 'button',
+          'aria-label':
+            full === undefined
+              ? `Download ${media.name}`
+              : `Save ${media.name}`,
+        })
+        .on(
+          'click',
+          full === undefined
+            ? Message.ClickedMedia({ fileId: media.fileId, mime: media.mime })
+            : Message.ClickedSaveFile({
+                fileId: media.fileId,
+                name: media.name || 'file',
+              }),
+        )
+        .children(
+          thumb === undefined
+            ? sending || loading(model, media.fileId)
+              ? transfer(model, media.fileId, 'button', h)
+              : full === undefined
+                ? '↓'
+                : extension.toUpperCase() || 'FILE'
+            : h.img
+                .class('size-full rounded-lg object-cover')
+                .attrs({ src: thumb, alt: '' }),
+        ),
+      h.div
+        .class('min-w-0 flex-1')
+        .children(
+          h.div
+            .class('truncate text-[14px] font-medium')
+            .children(media.name || 'File'),
+          h.div
+            .class(META)
+            .children(
+              sending
+                ? (transferLabel(model, media.fileId) ??
+                    `${sizeLabel(media.size)} · Sending…`)
+                : failed(model, media.fileId)
+                  ? 'Download failed · tap to retry'
+                  : full === undefined
+                    ? (transferLabel(model, media.fileId) ??
+                      sizeLabel(media.size))
+                    : `${sizeLabel(media.size)} · tap to save`,
+            ),
+        ),
+    )
 }
 
 /** How a media message is laid out in the thread. */
@@ -726,18 +858,21 @@ export const layoutOf = (line: ChatLine): MediaLayout => {
   }
 }
 
-/** The bubble class for a media message. */
-export const mediaBubbleClass = (line: ChatLine, bubble: string): string => {
+/** How a media message's bubble holds it (see `bubbleClass`). */
+export const mediaLayout = (line: ChatLine): BubbleLayout => {
   switch (layoutOf(line)) {
     case 'bare':
-      return `tg-bare ${line.mine ? 'tg-bare-out' : 'tg-bare-in'}`
+      return 'bare'
     case 'visual':
-      // Media is clipped to the bubble's rounded corners, so it has no tail.
-      return `${bubble.replace(/tg-bubble-tail-(in|out)/, '')} tg-bubble-visual${line.text === '' ? ' tg-bubble-visual-only' : ''}`
+      return line.text === '' ? 'visual-only' : 'visual'
     case 'row':
-      return `${bubble} tg-bubble-row`
+      return 'row'
   }
 }
+
+// Under a player or file; under media filling a bubble, padded as text is.
+const CAPTION =
+  'px-[4px] pt-[6px] whitespace-pre-wrap [overflow-wrap:anywhere] group-[.tg-bubble-visual]/bubble:py-[0.375rem] group-[.tg-bubble-visual]/bubble:pr-[0.5rem] group-[.tg-bubble-visual]/bubble:pl-[0.625rem]'
 
 /**
  * A media message's bubble content. `time` is the bubble's time; over media
@@ -755,7 +890,11 @@ export const mediaBubble = (
   if (media === undefined) {
     return []
   }
-  const overlayTime = h.span.class('tg-time-overlay').children(time)
+  const overlayTime = h.span
+    .class(
+      'pointer-events-none absolute right-[6px] bottom-[6px] z-2 rounded-full bg-[rgba(0,0,0,0.42)] px-[7px] py-[2px] [&_.bubble-time]:float-none [&_.bubble-time]:m-0 [&_.bubble-time]:text-white',
+    )
+    .children(time)
   switch (layoutOf(line)) {
     case 'bare':
       return [
@@ -769,7 +908,7 @@ export const mediaBubble = (
         ? [visual(model, chatId, line, media, h), overlayTime]
         : [
             visual(model, chatId, line, media, h),
-            h.div.class('tg-media-caption').children(line.text, time),
+            h.div.class(CAPTION).children(line.text, time),
           ]
     case 'row':
       return [
@@ -778,12 +917,10 @@ export const mediaBubble = (
           : listen(model, chatId, line, media, h),
         media.secret && line.id !== undefined
           ? h.div
-              .class('tg-media-pills-row')
+              .class('pt-[4px] pb-[2px]')
               .children(secretPill(model, chatId, line, media, h))
           : null,
-        line.text === ''
-          ? null
-          : h.div.class('tg-media-caption').children(line.text),
+        line.text === '' ? null : h.div.class(CAPTION).children(line.text),
         time,
         tail,
       ]
@@ -807,13 +944,23 @@ const viewerButton = (
   label: string,
   icon: string,
   message: Message,
+  size: 'top' | 'side',
   h: Html.H<Message>,
 ) =>
   h.button
-    .class('tg-viewer-button')
+    .class(
+      `flex cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-white hover:bg-[rgba(255,255,255,0.12)] ${
+        size === 'side' ? 'size-[56px] text-[40px]' : 'size-[44px] text-[22px]'
+      }`,
+    )
     .attrs({ type: 'button', 'aria-label': label, title: label })
     .on('click', message)
     .children(icon)
+
+const VIEWER_MEDIA =
+  'tg-viewer-media block max-h-[calc(100vh_-_120px)] max-w-[calc(100vw_-_140px)] select-none'
+
+const VIEWER_SIDE = 'absolute top-1/2 z-2 -translate-y-1/2'
 
 /**
  * The fullscreen media viewer, as in Telegram Web: the photo or video at
@@ -838,8 +985,8 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
       ? h.img
           .class(
             full === undefined && blurred
-              ? 'tg-viewer-media tg-blur'
-              : 'tg-viewer-media',
+              ? `${VIEWER_MEDIA} object-contain ${BLUR}`
+              : `${VIEWER_MEDIA} object-contain`,
           )
           .attrs({
             src: full ?? image ?? '',
@@ -850,20 +997,20 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
         ? media.kind === 'animation'
           ? h.video
               .key(`viewer:${messageId}`)
-              .class('tg-viewer-media')
+              .class(`${VIEWER_MEDIA} object-contain`)
               .attrs({ src: full, autoplay: '', loop: '', playsinline: '' })
               .prop('muted', true)
           : h.video
               .key(`viewer:${messageId}`)
-              .class('tg-viewer-media')
+              .class(`${VIEWER_MEDIA} object-contain`)
               .attrs({ src: full, autoplay: '', controls: '', playsinline: '' })
         : image === undefined
           ? null
           : h.img
               .class(
                 blurred
-                  ? 'tg-viewer-media tg-viewer-still tg-blur'
-                  : 'tg-viewer-media tg-viewer-still',
+                  ? `${VIEWER_MEDIA} tg-viewer-still h-auto object-cover ${BLUR}`
+                  : `${VIEWER_MEDIA} tg-viewer-still h-auto object-cover`,
               )
               .attrs({
                 src: image,
@@ -877,7 +1024,9 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
                 aspectRatio: `${media.width > 0 ? media.width : 16} / ${media.height > 0 ? media.height : 9}`,
               })
   return h.div
-    .class('tg-viewer')
+    .class(
+      'fixed inset-0 z-100 flex items-center justify-center bg-[rgba(0,0,0,0.92)] text-white',
+    )
     .attrs({
       role: 'dialog',
       'aria-modal': 'true',
@@ -885,65 +1034,79 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
     })
     .children(
       h.button
-        .class('tg-viewer-backdrop')
+        .class('absolute inset-0 cursor-default border-0 bg-transparent')
         .attrs({ type: 'button', 'aria-label': 'Close viewer', tabindex: '-1' })
         .on('click', Message.ClosedViewer()),
-      h.div.class('tg-viewer-top').children(
-        h.span
-          .class('tg-viewer-count')
-          .children(`${index + 1} of ${items.length}`),
-        h.span.class('flex-1'),
-        full === undefined
-          ? null
-          : viewerButton(
-              'Save',
-              '⤓',
-              Message.ClickedSaveFile({
-                fileId: media.fileId,
-                name:
-                  media.name ||
-                  `${media.kind}-${messageId}.${media.kind === 'photo' ? 'jpg' : 'mp4'}`,
-              }),
-              h,
-            ),
-        viewerButton('Close', '✕', Message.ClosedViewer(), h),
-      ),
       h.div
-        .class('tg-viewer-stage')
+        .class(
+          'absolute inset-x-0 top-0 z-2 flex items-center gap-[4px] bg-[linear-gradient(rgba(0,0,0,0.55),transparent)] px-[14px] py-[10px]',
+        )
+        .children(
+          h.span
+            .class('tg-viewer-count text-[14px] opacity-85')
+            .children(`${index + 1} of ${items.length}`),
+          h.span.class('flex-1'),
+          full === undefined
+            ? null
+            : viewerButton(
+                'Save',
+                '⤓',
+                Message.ClickedSaveFile({
+                  fileId: media.fileId,
+                  name:
+                    media.name ||
+                    `${media.kind}-${messageId}.${media.kind === 'photo' ? 'jpg' : 'mp4'}`,
+                }),
+                'top',
+                h,
+              ),
+          viewerButton('Close', '✕', Message.ClosedViewer(), 'top', h),
+        ),
+      h.div
+        .class(
+          'tg-viewer-stage relative z-1 flex max-h-[calc(100vh_-_120px)] max-w-[calc(100vw_-_140px)] items-center justify-center overflow-hidden',
+        )
         .children(
           content,
           full === undefined &&
             (media.kind !== 'photo' || loading(model, media.fileId))
             ? h.div
-                .class('tg-media-center')
-                .children(
-                  h.span
-                    .class('tg-viewer-progress')
-                    .children(transfer(model, media.fileId, h)),
-                )
+                .class(CENTER)
+                .children(transfer(model, media.fileId, 'viewer', h))
             : null,
         ),
       index > 0
         ? h.div
-            .class('tg-viewer-side tg-viewer-prev')
+            .class(`${VIEWER_SIDE} left-[12px]`)
             .children(
               viewerButton(
                 'Previous',
                 '‹',
                 Message.SteppedViewer({ step: -1 }),
+                'side',
                 h,
               ),
             )
         : null,
       index < items.length - 1
         ? h.div
-            .class('tg-viewer-side tg-viewer-next')
+            .class(`${VIEWER_SIDE} right-[12px]`)
             .children(
-              viewerButton('Next', '›', Message.SteppedViewer({ step: 1 }), h),
+              viewerButton(
+                'Next',
+                '›',
+                Message.SteppedViewer({ step: 1 }),
+                'side',
+                h,
+              ),
             )
         : null,
       media.caption === ''
         ? null
-        : h.div.class('tg-viewer-caption').children(media.caption),
+        : h.div
+            .class(
+              'absolute bottom-[18px] left-1/2 z-2 max-w-[min(640px,90vw)] -translate-x-1/2 rounded-[12px] bg-[rgba(0,0,0,0.5)] px-[14px] py-[8px] text-center text-[15px]',
+            )
+            .children(media.caption),
     )
 }

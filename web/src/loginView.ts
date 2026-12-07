@@ -10,18 +10,40 @@ import { Login } from './login'
 import type { Model } from './main'
 import { Message } from './message'
 
-const fieldClass = 'tg-input'
+const titleClass = 'text-center text-[1.6rem] font-semibold tracking-[-0.02em]'
 
-const primaryClass = 'tg-primary'
+const fieldClass =
+  'w-full rounded-xl border border-tg-border bg-transparent px-4 py-3 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary'
 
-const linkClass = 'tg-link'
+const inlineFieldClass =
+  'w-full min-w-0 flex-1 rounded-xl border-0 bg-transparent px-4 py-3 text-[16px] text-tg-text outline-none placeholder:text-tg-muted'
+
+const primaryClass =
+  'w-full rounded-xl bg-tg-primary px-4 py-[0.8rem] text-[15px] font-semibold uppercase tracking-[0.04em] text-tg-primary-text disabled:opacity-50'
+
+const linkClass =
+  'w-full rounded-xl bg-tg-link-bg px-4 py-3 text-[14px] font-semibold uppercase tracking-[0.04em] text-tg-primary disabled:opacity-50'
+
+const textLinkClass =
+  'bg-transparent px-2 py-[0.35rem] text-[15px] font-medium uppercase tracking-[0.04em] text-tg-primary'
+
+const stepClass =
+  'flex gap-3 [counter-increment:step] before:flex before:size-[1.4rem] before:shrink-0 before:items-center before:justify-center before:rounded-[999px] before:bg-[color-mix(in_srgb,var(--tg-primary)_16%,transparent)] before:text-[12px] before:font-semibold before:text-tg-primary before:content-[counter(step)]'
 
 const logo = (h: Html.H<Message>) =>
   h.svg
-    .class('tg-logo')
-    .attrs({ viewBox: '0 0 64 64', 'aria-hidden': 'true' })
+    .attrs({
+      class: 'h-[6.5rem] w-[6.5rem]',
+      viewBox: '0 0 64 64',
+      'aria-hidden': 'true',
+    })
     .children(
-      h.circle.class('tg-logo-badge').attrs({ cx: '32', cy: '32', r: '32' }),
+      h.circle.attrs({
+        class: 'fill-tg-primary',
+        cx: '32',
+        cy: '32',
+        r: '32',
+      }),
       h.path.attrs({
         fill: '#FFFFFF',
         d: 'M16.8 32.4 46.2 19.4c1.3-.6 2.6.7 2.1 2.1L41.2 46c-.3 1.3-1.8 1.8-2.8 1l-7.6-4.8-4 3.8c-.5.4-1.2.2-1.3-.4l-.5-6.4 15-13.4-18.6 11.6-6.4-2.2c-1.4-.5-1.4-2.4.2-2.8z',
@@ -81,7 +103,9 @@ const countryPicker = (model: Model, h: Html.H<Message>) => {
     .class('relative w-full')
     .children(
       h.button
-        .class('tg-country')
+        .class(
+          'flex w-full items-center gap-3 rounded-xl border border-tg-border p-3 text-left text-[16px]',
+        )
         .attrs({
           type: 'button',
           'aria-label': 'Country',
@@ -92,23 +116,27 @@ const countryPicker = (model: Model, h: Html.H<Message>) => {
         .children(
           countryFlag(h, country),
           h.span.class('min-w-0 flex-1 truncate text-left').children(country.name),
-          h.span.class('tg-muted').attr('aria-hidden', 'true').children('▾'),
+          h.span.class('text-tg-muted').attr('aria-hidden', 'true').children('▾'),
         ),
       model.countryOpen
         ? h.div
-            .class('tg-menu tg-country-menu')
+            .class(
+              'absolute left-0 right-0 top-full z-20 mt-1 max-h-64 overflow-y-auto rounded-xl bg-tg-menu px-0 py-1 text-tg-text shadow-[0_0.25rem_1rem_rgba(0,0,0,0.35)] backdrop-blur-[12px]',
+            )
             .attrs({ role: 'listbox', 'aria-label': 'Country' })
             .children(
               countries.map(item =>
                 h.button
                   .key(item.iso)
-                  .class('tg-menu-item')
+                  .class(
+                    'mx-[0.3rem] flex w-[calc(100%-0.6rem)] items-center gap-[1.1rem] rounded-lg px-3 py-[0.45rem] text-left text-[14px] font-medium [&:hover]:bg-tg-hover disabled:opacity-50',
+                  )
                   .attrs({ type: 'button', 'aria-label': item.name })
                   .on('click', Message.SelectedCountry({ iso: item.iso }))
                   .children(
                     countryFlag(h, item),
                     h.span.class('min-w-0 flex-1 truncate').children(item.name),
-                    h.span.class('tg-muted').children(item.dial),
+                    h.span.class('text-tg-muted').children(item.dial),
                   ),
               ),
             )
@@ -122,7 +150,7 @@ const manualApplicationFields = (model: Model, h: Html.H<Message>) =>
         .class('flex w-full flex-col gap-3')
         .children(
           h.p
-            .class('tg-muted text-center text-[14px] leading-5')
+            .class('text-tg-muted text-center text-[14px] leading-5')
             .children(
               'Use your application credentials from my.telegram.org. A signed-in account stays in this browser.',
             ),
@@ -149,7 +177,7 @@ const passkeyNote = (model: Model, h: Html.H<Message>) =>
   model.passkeyNote
     ? h.p
         .attr('role', 'status')
-        .class('tg-muted text-center text-[14px] leading-5')
+        .class('text-tg-muted text-center text-[14px] leading-5')
         .children(
           'Passkey login is not available in this client. Use the QR code or your phone number.',
         )
@@ -175,15 +203,19 @@ const textLink = (
   message: Message,
   disabled: boolean,
   h: Html.H<Message>,
-) => action(label, message, disabled, 'tg-text-link', h)
+) => action(label, message, disabled, textLinkClass, h)
 
 const qrSteps = (h: Html.H<Message>) =>
   h.ol
-    .class('tg-steps')
+    .class(
+      'm-0 flex w-full list-none flex-col gap-[0.55rem] p-0 text-[15px] leading-[1.35] text-tg-text [counter-reset:step]',
+    )
     .children(
-      h.li.children('Open Telegram on your phone'),
-      h.li.children('Go to Settings → Devices → Add Device'),
-      h.li.children('Point your phone at this screen to confirm login'),
+      h.li.class(stepClass).children('Open Telegram on your phone'),
+      h.li.class(stepClass).children('Go to Settings → Devices → Add Device'),
+      h.li
+        .class(stepClass)
+        .children('Point your phone at this screen to confirm login'),
     )
 
 const credentialsView = (model: Model, h: Html.H<Message>) =>
@@ -191,15 +223,17 @@ const credentialsView = (model: Model, h: Html.H<Message>) =>
     .class('flex w-full flex-col gap-4')
     .children(
       h.p
-        .class('tg-muted text-center text-[15px] leading-6')
+        .class('text-tg-muted text-center text-[15px] leading-6')
         .children('Please confirm your country code and enter your phone number.'),
       manualApplicationFields(model, h),
       countryPicker(model, h),
       h.div
-        .class('tg-phone')
+        .class(
+          'flex w-full items-center gap-2 rounded-xl border border-tg-primary px-3 py-0',
+        )
         .children(
           h.span
-            .class('tg-dial')
+            .class('shrink-0 text-[16px] text-tg-primary')
             .attr('aria-hidden', 'true')
             .children(dialFor(model.countryIso)),
           textField(model, h, {
@@ -208,7 +242,7 @@ const credentialsView = (model: Model, h: Html.H<Message>) =>
             value: Redacted.value(model.phone),
             placeholder: 'Phone number',
             type: 'tel',
-            className: 'tg-input tg-input-inline',
+            className: inlineFieldClass,
             onInput: value =>
               Message.UpdatedPhone({ value: Redacted.make(value) }),
           }),
@@ -230,7 +264,7 @@ const qrEntry = (model: Model, h: Html.H<Message>) =>
     .class('flex w-full flex-col items-center gap-4')
     .children(
       h.p
-        .class('tg-muted text-center text-[15px] leading-6')
+        .class('text-tg-muted text-center text-[15px] leading-6')
         .children('Scan with Telegram app on your phone'),
       qrSteps(h),
       manualApplicationFields(model, h),
@@ -251,7 +285,7 @@ const answerView = (model: Model, password: boolean, h: Html.H<Message>) =>
     .class('flex w-full flex-col gap-4')
     .children(
       h.p
-        .class('tg-muted text-center text-[15px] leading-6')
+        .class('text-tg-muted text-center text-[15px] leading-6')
         .children(
           password
             ? 'Enter your Telegram two-step verification password.'
@@ -295,13 +329,15 @@ export const loginScreen = (model: Model, h: Html.H<Message>) => {
     .class('flex min-h-screen items-center justify-center px-6 py-10')
     .children(
       h.section
-        .class('login-card')
+        .class(
+          'flex w-full max-w-[392px] flex-col items-center gap-5 rounded-[28px] bg-tg-card px-6 py-8 text-tg-text shadow-[0_16px_40px_rgba(0,0,0,0.12)]',
+        )
         .attr('aria-label', 'Telegram login')
         .children(
           showLogo ? logo(h) : null,
           model.login._tag === 'Qr'
             ? null
-            : h.h1.class('tg-login-title').children(headingFor(model)),
+            : h.h1.class(titleClass).children(headingFor(model)),
           Login.match(model.login, {
             Closed: () => null,
             Editing: () =>
@@ -315,11 +351,11 @@ export const loginScreen = (model: Model, h: Html.H<Message>) => {
                 .class('flex w-full flex-col items-center gap-4')
                 .children(
                   h.img
-                    .class('tg-qr')
+                    .class('w-64 rounded-2xl bg-[#f4f8fb] p-3')
                     .attrs({ src: image, alt: 'Telegram login QR code' }),
-                  h.h1.class('tg-login-title').children('Log in by QR Code'),
+                  h.h1.class(titleClass).children('Log in by QR Code'),
                   h.p
-                    .class('tg-muted text-center text-[15px] leading-6')
+                    .class('text-tg-muted text-center text-[15px] leading-6')
                     .children('Scan with Telegram app on your phone'),
                   qrSteps(h),
                   textLink(
@@ -344,7 +380,7 @@ export const loginScreen = (model: Model, h: Html.H<Message>) => {
           disabled
             ? h.p
                 .attr('role', 'status')
-                .class('tg-muted text-sm')
+                .class('text-sm text-tg-muted')
                 .children('Connecting to Telegram…')
             : null,
         ),

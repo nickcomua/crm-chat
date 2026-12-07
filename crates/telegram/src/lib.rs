@@ -736,6 +736,19 @@ impl Client {
         Ok(media::base64_encode(&bytes))
     }
 
+    /// Where a file is, downloading it first if needed; no size limit. For a
+    /// page that reads files itself (the browser, from OPFS).
+    pub async fn file_path(&self, id: &str, file_id: i32) -> Result<String, String> {
+        let client_id = self.ready_client(id)?;
+        if file_id < 0 {
+            valid_account_id(id)?;
+            return Ok(kept::file_path(&self.root, id, file_id)
+                .to_string_lossy()
+                .into_owned());
+        }
+        media::local_path(file_id, client_id).await
+    }
+
     /// Saves this client's copy of a message's secret media. Returns the
     /// message as kept, or the message itself when it has nothing to keep.
     pub async fn keep(&self, id: &str, chat_id: &str, message_id: &str) -> Result<Message, String> {

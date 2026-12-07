@@ -406,12 +406,51 @@ export const sendMedia = async (
   )
 }
 
+// In the browser TDLib's files live in the Origin Private File System, which
+// the wasm module mounts at this path (crates/telegram-web).
+const OPFS_MOUNT = '/tdlib/'
+
+/**
+ * A file TDLib keeps in OPFS, opened by the page itself: the browser reads
+ * it from disk when it is used, so nothing is copied and any size works.
+ */
+const opfsFile = async (path: string, mime: string): Promise<Blob> => {
+  if (!path.startsWith(OPFS_MOUNT)) {
+    throw failed()
+  }
+  const parts = path
+    .slice(OPFS_MOUNT.length)
+    .split('/')
+    .filter(part => part !== '')
+  const name = parts.pop()
+  if (name === undefined) {
+    throw failed()
+  }
+  let directory = await navigator.storage.getDirectory()
+  for (const part of parts) {
+    directory = await directory.getDirectoryHandle(part)
+  }
+  const file = await (await directory.getFileHandle(name)).getFile()
+  // A slice with the media type, still backed by the file on disk.
+  return file.slice(0, file.size, mime)
+}
+
 /** A file's bytes as an object URL the page can show or play. */
 export const fileUrl = async (
   id: string,
   fileId: number,
   mime: string,
 ): Promise<string> => {
+  if (tauriInvoke() === undefined && 'storage' in navigator) {
+    try {
+      const path = await invoke('telegram_file_path', { id, fileId })
+      if (typeof path === 'string') {
+        return URL.createObjectURL(await opfsFile(path, mime))
+      }
+    } catch {
+      // Below: the bytes through the client, up to its size limit.
+    }
+  }
   const value = await invoke('telegram_file', { id, fileId })
   if (typeof value !== 'string') {
     throw failed()

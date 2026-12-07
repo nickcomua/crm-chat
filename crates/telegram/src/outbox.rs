@@ -153,16 +153,19 @@ pub async fn recover(account: &Path, client_id: i32) {
                     let _ = retry(entry, failed, client_id).await;
                 }
             },
-            // Gone under this id: TDLib failed it while starting, under a
-            // new id, before the account took live updates.
+            // Not found under this id. Either TDLib failed it while starting,
+            // under a new id and before the account took live updates (that
+            // failure is never seen), or TDLib has not loaded the pending
+            // message yet and will resume it. Only a failed copy, found by
+            // its file at the staged path, says which: without one the file
+            // stays where TDLib expects it.
             Err(_) => {
-                // TDLib fails an interrupted upload while it starts, under a
-                // new message id and before the account takes live updates,
-                // so that failure is never seen: find its copy by its file,
-                // still at the staged path until `retry` moves it.
                 let copies = failed_copies(&entry, client_id).await;
+                if copies.is_empty() {
+                    continue;
+                }
                 let (chat_id, failed) = (entry.chat_id, entry.message_id);
-                if retry(entry, failed, client_id).await.is_some() && !copies.is_empty() {
+                if retry(entry, failed, client_id).await.is_some() {
                     let _ = functions::delete_messages(chat_id, copies, true, client_id).await;
                 }
             }

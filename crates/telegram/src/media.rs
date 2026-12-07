@@ -333,6 +333,19 @@ pub async fn download(file_id: i32, client_id: i32) -> Result<Vec<u8>, String> {
         .map_err(|_| "FILE_NOT_DOWNLOADED".to_owned())
 }
 
+/// Downloads a file of any size (if TDLib does not have it yet) and returns
+/// where TDLib keeps it. The browser page reads a big file from there itself
+/// (it is in the Origin Private File System), not through `download`.
+pub async fn local_path(file_id: i32, client_id: i32) -> Result<String, String> {
+    let enums::File::File(file) = functions::download_file(file_id, 16, 0, 0, true, client_id)
+        .await
+        .map_err(super::public_error)?;
+    if !file.local.is_downloading_completed || file.local.path.is_empty() {
+        return Err("FILE_NOT_DOWNLOADED".into());
+    }
+    Ok(file.local.path)
+}
+
 /// A file the page chose to send.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]

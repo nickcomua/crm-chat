@@ -25,7 +25,7 @@ fn record_path(root: &Path, account: &str, chat_id: i64, message_id: i64) -> Pat
     directory(root, account).join(format!("{chat_id}_{message_id}.json"))
 }
 
-fn file_path(root: &Path, account: &str, file_id: i32) -> PathBuf {
+pub(crate) fn file_path(root: &Path, account: &str, file_id: i32) -> PathBuf {
     directory(root, account).join(format!("file_{}.bin", file_id.unsigned_abs()))
 }
 

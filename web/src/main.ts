@@ -2069,7 +2069,9 @@ const showLogin = (model: Model): boolean =>
 
 const themeToggle = (model: Model, h: Html.H<Message>) =>
   h.button
-    .class('tg-theme-toggle')
+    .class(
+      'fixed right-4 top-4 z-70 flex h-10 w-10 items-center justify-center rounded-[999px] bg-tg-card text-[18px] text-tg-primary shadow-[0_1px_4px_rgba(0,0,0,0.18)]',
+    )
     .attr(
       'aria-label',
       model.theme === 'Night' ? 'Switch to day theme' : 'Switch to night theme',

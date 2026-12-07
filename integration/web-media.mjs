@@ -21,7 +21,7 @@
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -464,7 +464,7 @@ try {
       playing,
       playing
         ? ''
-        : `${await mediaState(viewer.locator('.tg-viewer-stage'))} viewer=${await viewer.count()} spinner=${await viewer.locator('.tg-media-spinner').count()} counter=${await viewer.locator('.tg-viewer-count').innerText().catch(() => '-')}`,
+        : `${await mediaState(viewer.locator('.tg-viewer-stage'))} viewer=${await viewer.count()} spinner=${await viewer.getByRole('status', { name: 'Loading' }).count()} counter=${await viewer.locator('.tg-viewer-count').innerText().catch(() => '-')}`,
     )
     note(`video viewer waited ${Date.now() - opened}ms`)
     await shot('06-video.png')
@@ -593,6 +593,37 @@ try {
   // A page reloaded in the middle of a big upload: the page comes back, and
   // the message still reaches the peer (TDLib resumes the upload) or says it
   // failed and can be sent again. Never a page that does not load.
+  // A document over the client's 64 MB byte limit: TDLib downloads it and
+  // the page reads it from OPFS itself, with progress, and saves it whole.
+  if (only === '' || only === 'bigdoc') {
+    if (await receive('big document', ['document', files.bigFile], ':text("archive.bin")')) {
+      await newestRow().getByRole('button', { name: /Download archive.bin/ }).click()
+      check(
+        'a big document shows download progress',
+        await waitFor('big doc ring', async () =>
+          (await newestRow().getByRole('progressbar', { name: 'Downloading' }).count()) > 0,
+        ),
+      )
+      const saved = await waitFor('big doc', async () =>
+        (await newestRow().getByText('tap to save').count()) > 0,
+        120_000,
+      )
+      check('a big document downloads', saved, await newestRow().locator('.tg-media-meta').innerText().catch(() => ''))
+      await shot('08b-big-document.png')
+      if (saved) {
+        const download = page.waitForEvent('download', { timeout: 30_000 })
+        await newestRow().getByRole('button', { name: /Save archive.bin/ }).click()
+        const size = await download
+          .then(file => file.path())
+          .then(path => stat(path))
+          .then(info => info.size)
+          .catch(() => -1)
+        const want = (await stat(files.bigFile)).size
+        check('the saved big document is complete', size === want, `${size} of ${want} bytes`)
+      }
+    }
+  }
+
   if (only === '' || only === 'reload') {
     const lastRowR = () => thread.locator('[data-key]').last()
     // Unsent leftovers of earlier interrupted runs would be judged instead
@@ -714,7 +745,7 @@ try {
     }
   }
   // CRM_CHAT_WEB_ONLY=reload stops after the reload scenario.
-  if (only !== 'reload') {
+  if (only !== 'reload' && only !== 'bigdoc') {
 
   // 6. Sending from the page.
   const textNonce = `sent-${Date.now().toString(36)}`

@@ -159,6 +159,9 @@ mod web {
             ),
             "telegram_updates" => json(client.updates(&text(args, "id")?).await?),
             "telegram_file" => json(client.file(&text(args, "id")?, file_id(args)?).await?),
+            "telegram_file_path" => {
+                json(client.file_path(&text(args, "id")?, file_id(args)?).await?)
+            }
             "telegram_send_media" => {
                 let upload = args
                     .get("upload")
