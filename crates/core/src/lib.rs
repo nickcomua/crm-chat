@@ -9,6 +9,8 @@ pub enum ChatKind {
     Dialog,
     Group,
     Channel,
+    /// The chat with oneself: Telegram's Saved Messages.
+    Saved,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, TS)]

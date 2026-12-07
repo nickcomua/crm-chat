@@ -49,6 +49,9 @@ pub(crate) async fn blocking<T>(work: impl FnOnce() -> T) -> T {
 }
 
 #[cfg(target_os = "emscripten")]
+pub use web::socket_activity;
+
+#[cfg(target_os = "emscripten")]
 mod web {
     use super::{Duration, Elapsed, Future};
     use std::cell::{Cell, RefCell};
@@ -140,9 +143,9 @@ mod web {
         }
     }
 
-    /// Longest gap between drains. TDLib's own timeout covers timers and a
-    /// queued request wakes the loop at once; socket data has no wake-up hook
-    /// here, so this bounds network latency.
+    /// Longest gap between drains with nothing to wake the loop: a queued
+    /// request and data arriving on a socket both wake it at once (see
+    /// `socket_activity`), and TDLib's own timers are its `main_timeout`.
     const MAX_IDLE: f64 = 25.0;
 
     thread_local! {
@@ -152,6 +155,13 @@ mod web {
 
     fn request_queued() {
         REQUEST_QUEUED.with(|queued| queued.notify_one());
+    }
+
+    /// Data (or an open or close) arrived on one of TDLib's sockets. The
+    /// module's pre.js calls this from every WebSocket event, so the loop
+    /// drains TDLib when there is something to read instead of polling.
+    pub fn socket_activity() {
+        request_queued();
     }
     /// Drain at most this many payloads before yielding to the browser.
     const BATCH: usize = 64;
@@ -182,7 +192,7 @@ mod web {
                 let wait = if drained == BATCH {
                     0.0
                 } else {
-                    (tdlib_rs::main_timeout() * 1000.0).clamp(0.0, MAX_IDLE)
+                    (tdlib_rs::main_timeout() * 1000.0).clamp(0.0, MAX_IDLE * 1000.0)
                 };
                 tokio::select! {
                     () = sleep(Duration::from_millis(wait as u64)) => {}

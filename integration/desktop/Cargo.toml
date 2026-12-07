@@ -9,4 +9,6 @@ publish = false
 
 [dependencies]
 crm-chat-telegram = { path = "../../crates/telegram" }
+libc = "0.2"
+serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt", "time"] }

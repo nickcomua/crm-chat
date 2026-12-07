@@ -1,0 +1,1116 @@
+import { Mount, type View } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+
+import { type BubbleLayout } from './bubble'
+import {
+  type ChatLine,
+  type Media,
+  countdownKey,
+  durationLabel,
+  faceFor,
+  fileKey,
+  markFor,
+  sizeLabel,
+  tintFor,
+} from './chatFace'
+import type { Chat } from './generated/core'
+import { savedIcon } from './icons'
+import type { Model } from './main'
+import { Message } from './message'
+import { PlayRoundVideo, type RoundEvent } from './roundVideo'
+
+/** A downloaded file's object URL; undefined while loading or missing. */
+const loaded = (
+  model: Model,
+  fileId: number | undefined,
+): string | undefined => {
+  if (fileId === undefined) {
+    return undefined
+  }
+  const url = model.files[fileKey(model.selectedAccountId, fileId)]
+  return url === undefined || url === '' || url === 'failed' ? undefined : url
+}
+
+const loading = (model: Model, fileId: number): boolean =>
+  model.files[fileKey(model.selectedAccountId, fileId)] === ''
+
+const failed = (model: Model, fileId: number): boolean =>
+  model.files[fileKey(model.selectedAccountId, fileId)] === 'failed'
+
+/** A blurred inline preview, scaled up so its soft edge stays outside. */
+const BLUR = 'tg-blur blur-[14px] scale-[1.12]'
+
+const miniUrl = (mini: string | undefined): string | undefined =>
+  mini === undefined ? undefined : `data:image/jpeg;base64,${mini}`
+
+/** A chat's round avatar: its photo, a blurred inline preview, or its letter. */
+export const avatar = (
+  model: Model,
+  chat: Chat,
+  sizeClass: string,
+  h: Html.H<Message>,
+) => {
+  const face = faceFor(model.faces, chat.id)
+  const photo = loaded(model, face.photo)
+  const blur = photo === undefined ? miniUrl(face.mini) : undefined
+  const image = photo ?? blur
+  return h.div
+    .class(
+      `tg-avatar flex ${sizeClass} shrink-0 items-center justify-center overflow-hidden rounded-full font-medium text-white ${tintFor(chat.kind)}`,
+    )
+    .children(
+      // Saved Messages shows a bookmark, never one's own photo, as in Telegram.
+      chat.kind === 'Saved'
+        ? savedIcon(h)
+        : image === undefined
+          ? markFor(chat.title)
+          : h.img
+              .class(
+                blur === undefined
+                  ? 'block size-full object-cover'
+                  : `${BLUR} block size-full object-cover`,
+              )
+              .attrs({ src: image, alt: '', draggable: 'false' }),
+    )
+}
+
+// Bubble media is at most this wide and this tall, keeping its shape, as
+// Telegram Web sizes it.
+const MAX_WIDTH = 360
+const MAX_HEIGHT = 420
+const MIN_SIDE = 100
+
+const boxSize = (media: Media): { width: string; height: string } => {
+  const width = media.width > 0 ? media.width : 320
+  const height = media.height > 0 ? media.height : 240
+  const scale = Math.min(MAX_WIDTH / width, MAX_HEIGHT / height, 1)
+  return {
+    width: `${Math.max(MIN_SIDE, Math.round(width * scale))}px`,
+    height: `${Math.max(MIN_SIDE, Math.round(height * scale))}px`,
+  }
+}
+
+const playIcon = (h: Html.H<Message>) =>
+  h.span.class('ml-[3px]').attr('aria-hidden', 'true').children('▶')
+
+/** A file's transfer, while TDLib moves it: bytes done of total. */
+const transferOf = (model: Model, fileId: number) => {
+  const transfer = model.transfers[fileKey(model.selectedAccountId, fileId)]
+  return transfer === undefined || transfer.total <= 0 ? undefined : transfer
+}
+
+// The ring is drawn in a 44-unit box and scales with the element that
+// holds it; its stroke runs round the 19-unit radius.
+const PROGRESS_RADIUS = 19
+const PROGRESS_LENGTH = 2 * Math.PI * PROGRESS_RADIUS
+
+/**
+ * Where a transfer shows: over media (a dark disc, so it reads on any
+ * picture), filling a round or square button (voice, audio, file), or large
+ * in the viewer.
+ */
+type TransferPlace = 'media' | 'button' | 'viewer'
+
+const TRANSFER_BOX: Record<TransferPlace, string> = {
+  media: 'size-[54px] rounded-full bg-black/45 backdrop-blur-sm',
+  button: 'size-full',
+  viewer: 'size-[76px] rounded-full bg-black/55',
+}
+
+// The ring inside its box: inset so the stroke clears the box's edge.
+const TRANSFER_RING: Record<TransferPlace, string> = {
+  media: 'inset-[5px]',
+  button: 'inset-[4px]',
+  viewer: 'inset-[8px]',
+}
+
+const TRANSFER_LABEL: Record<TransferPlace, string> = {
+  media: 'text-[11px]',
+  button: 'text-[11px]',
+  viewer: 'text-[15px]',
+}
+
+/**
+ * How far a big file has come up or down, as Telegram shows it: a ring that
+ * fills, with the percentage. A spinning arc until TDLib reports the first
+ * bytes. Centred in its box at every size.
+ */
+const transfer = (
+  model: Model,
+  fileId: number,
+  place: TransferPlace,
+  h: Html.H<Message>,
+) => {
+  const moving = transferOf(model, fileId)
+  const box = `relative inline-flex shrink-0 items-center justify-center text-white ${TRANSFER_BOX[place]}`
+  const ring = `absolute ${TRANSFER_RING[place]} -rotate-90`
+  if (moving === undefined) {
+    return h.span
+      .class(box)
+      .attrs({ role: 'status', 'aria-label': 'Loading' })
+      .children(
+        h.svg
+          .attrs({
+            class: `${ring} animate-spin`,
+            viewBox: '0 0 44 44',
+            'aria-hidden': 'true',
+          })
+          .children(
+            h.circle.attrs({
+              cx: '22',
+              cy: '22',
+              r: String(PROGRESS_RADIUS),
+              fill: 'none',
+              stroke: 'currentColor',
+              'stroke-width': '3',
+              'stroke-linecap': 'round',
+              'stroke-dasharray': `${(PROGRESS_LENGTH * 0.3).toFixed(1)} ${PROGRESS_LENGTH.toFixed(1)}`,
+            }),
+          ),
+      )
+  }
+  const fraction = Math.min(1, moving.done / moving.total)
+  const percent = Math.round(fraction * 100)
+  return h.span
+    .class(box)
+    .attrs({
+      role: 'progressbar',
+      'aria-label': moving.upload ? 'Uploading' : 'Downloading',
+      'aria-valuemin': '0',
+      'aria-valuemax': '100',
+      'aria-valuenow': String(percent),
+    })
+    .children(
+      h.svg
+        .attrs({ class: ring, viewBox: '0 0 44 44', 'aria-hidden': 'true' })
+        .children(
+          h.circle.attrs({
+            cx: '22',
+            cy: '22',
+            r: String(PROGRESS_RADIUS),
+            fill: 'none',
+            stroke: 'currentColor',
+            'stroke-opacity': '0.3',
+            'stroke-width': '3',
+          }),
+          h.circle.attrs({
+            class: 'transition-[stroke-dashoffset] duration-200 ease-linear',
+            cx: '22',
+            cy: '22',
+            r: String(PROGRESS_RADIUS),
+            fill: 'none',
+            stroke: 'currentColor',
+            'stroke-width': '3',
+            'stroke-linecap': 'round',
+            'stroke-dasharray': PROGRESS_LENGTH.toFixed(1),
+            'stroke-dashoffset': (PROGRESS_LENGTH * (1 - fraction)).toFixed(1),
+          }),
+        ),
+      h.span
+        .class(`relative font-semibold tabular-nums ${TRANSFER_LABEL[place]}`)
+        .children(`${percent}%`),
+    )
+}
+
+/** "1.2 MB / 5.4 MB" while a file moves. */
+const transferLabel = (model: Model, fileId: number): string | undefined => {
+  const moving = transferOf(model, fileId)
+  return moving === undefined
+    ? undefined
+    : `${sizeLabel(moving.done)} / ${sizeLabel(moving.total)}`
+}
+
+/** Seconds left on a running self-destruct timer, if one runs. */
+const secondsLeft = (
+  model: Model,
+  chatId: string,
+  messageId: string,
+): number | undefined => {
+  const endsAt = model.countdowns[countdownKey(chatId, messageId)]
+  return endsAt === undefined
+    ? undefined
+    : Math.max(0, Math.ceil((endsAt - model.now) / 1000))
+}
+
+// The secret pill's shape; its colours say open, running or gone.
+const SECRET =
+  'self-start rounded-full border-0 px-[10px] py-[4px] text-[12.5px] leading-[1.4] font-semibold'
+
+/**
+ * Secret media shows like any other media. This pill starts Telegram's
+ * self-destruct timer, counts it down, and says when Telegram destroyed it;
+ * this client keeps its copy either way.
+ */
+const secretPill = (
+  model: Model,
+  chatId: string,
+  line: ChatLine,
+  media: Media,
+  h: Html.H<Message>,
+) => {
+  if (!media.secret || line.id === undefined) {
+    return null
+  }
+  const messageId = line.id
+  if (media.destroyed === true) {
+    return h.span
+      .class(`${SECRET} bg-[rgba(0,0,0,0.55)] text-white`)
+      .children('🔥 Deleted in Telegram · kept here')
+  }
+  const left = secondsLeft(model, chatId, messageId)
+  if (left !== undefined) {
+    return h.span
+      .class(`${SECRET} bg-[rgba(232,83,42,0.9)] text-white tabular-nums`)
+      .attr('role', 'timer')
+      .children(left > 0 ? `🔥 ${left}s` : '🔥 Destroying…')
+  }
+  if ((media.destruct?.left ?? 0) > 0) {
+    return h.span
+      .class(`${SECRET} bg-[rgba(232,83,42,0.9)] text-white tabular-nums`)
+      .children('🔥 Timer running')
+  }
+  const after = media.destruct?.after ?? 0
+  return h.button
+    .class(
+      `${SECRET} cursor-pointer bg-[linear-gradient(90deg,#ff6a3d,#ff3d71)] text-white shadow-[0_2px_8px_rgba(255,61,113,0.35)] hover:brightness-[1.08]`,
+    )
+    .attrs({
+      type: 'button',
+      title: 'Opens it in Telegram, which starts its self-destruct timer',
+    })
+    .on('click', Message.ClickedOpenSecret({ chatId, messageId }))
+    .children(after > 0 ? `🔥 Open · ${after}s timer` : '🔥 Open · view once')
+}
+
+/**
+ * How media fills its box: cropped to cover it, whole (stickers), or
+ * cropped and scaled a hair past a round video's clip circle.
+ */
+type Fit = 'cover' | 'contain' | 'round'
+
+const FILL: Record<Fit, string> = {
+  cover: 'tg-media-fill block size-full object-cover',
+  contain: 'tg-media-fill block size-full object-contain',
+  round: 'tg-media-fill block size-full object-cover scale-[1.01]',
+}
+
+// In a round video the fill's own scale replaces the blur's.
+const fillClass = (fit: Fit, blurred: boolean): string =>
+  !blurred
+    ? FILL[fit]
+    : fit === 'round'
+      ? `tg-blur blur-[14px] ${FILL[fit]}`
+      : `${BLUR} ${FILL[fit]}`
+
+/** A media box: rounded on its own, square when it fills a bubble. */
+const BOX =
+  'relative max-w-full overflow-hidden group-[.tg-bubble-visual]/bubble:rounded-none'
+
+/** Centres what it holds over the whole media box. */
+const CENTER = 'absolute inset-0 flex items-center justify-center'
+
+/** The round play button over a video. */
+const TAP =
+  'flex size-[54px] cursor-pointer items-center justify-center rounded-full border-0 bg-[rgba(0,0,0,0.45)] text-[20px] text-white backdrop-blur-[6px]'
+
+/** A pill over media: a video's length, or GIF. */
+const BADGE =
+  'absolute rounded-full bg-[rgba(0,0,0,0.45)] px-[7px] py-px text-[12px] text-white'
+
+/** Where the secret pill sits over media; gone when there is none. */
+const PILLS = 'absolute bottom-[8px] left-[8px] z-3 flex gap-[6px] empty:hidden'
+
+/** What a visual media box shows before (or instead of) its full file. */
+const stillOf = (model: Model, media: Media) => {
+  const full = loaded(model, media.fileId)
+  const thumb = loaded(model, media.thumbFileId)
+  const mini = miniUrl(media.mini)
+  const image =
+    (media.kind === 'photo' || media.kind === 'sticker' ? full : undefined) ??
+    thumb ??
+    mini
+  return { full, image, blurred: image !== undefined && image === mini }
+}
+
+const stillImage = (
+  image: string | undefined,
+  blurred: boolean,
+  alt: string,
+  fit: Fit,
+  h: Html.H<Message>,
+) =>
+  image === undefined
+    ? null
+    : h.img
+        .class(fillClass(fit, blurred))
+        .attrs({ src: image, alt, draggable: 'false' })
+
+/** A looping, muted video: GIFs and video stickers. */
+const loopVideo = (src: string, fit: Fit, h: Html.H<Message>) =>
+  h.video
+    .class(FILL[fit])
+    .attrs({ src, autoplay: '', loop: '', playsinline: '' })
+    // The property, not the attribute, is what lets autoplay start.
+    .prop('muted', true)
+
+/** Photo, video and GIF: edge to edge in the bubble; a click opens the viewer. */
+const visual = (
+  model: Model,
+  chatId: string,
+  line: ChatLine,
+  media: Media,
+  h: Html.H<Message>,
+) => {
+  const { full, image, blurred } = stillOf(model, media)
+  const messageId = line.id ?? ''
+  // A GIF still on its way up is a GIF file; Telegram's copy is an MP4.
+  const shown =
+    media.kind === 'animation' &&
+    full !== undefined &&
+    media.mime !== 'image/gif'
+      ? loopVideo(full, 'cover', h)
+      : media.kind === 'animation' && full !== undefined
+        ? stillImage(full, false, media.caption || 'GIF', 'cover', h)
+        : stillImage(image, blurred, media.caption || media.kind, 'cover', h)
+  return h.div.class('tg-media-wrap relative').children(
+    h.div
+      .class(
+        `tg-media-clickable ${BOX} cursor-pointer rounded-[12px] bg-[rgba(0,0,0,0.08)]`,
+      )
+      .style(boxSize(media))
+      .attrs({
+        role: 'button',
+        tabindex: '0',
+        'aria-label':
+          media.kind === 'video'
+            ? 'Play video'
+            : media.kind === 'animation'
+              ? 'Open GIF'
+              : 'Open photo',
+      })
+      .on('click', Message.ClickedViewMedia({ chatId, messageId }))
+      .children(
+        shown,
+        line.sending === true
+          ? h.div
+              .class(CENTER)
+              .attrs({ role: 'status', 'aria-label': 'Sending' })
+              .children(transfer(model, media.fileId, 'media', h))
+          : media.kind === 'video'
+            ? h.div
+                .class(CENTER)
+                .children(h.span.class(TAP).children(playIcon(h)))
+            : null,
+        media.kind === 'photo' &&
+          full === undefined &&
+          loading(model, media.fileId)
+          ? h.div
+              .class(CENTER)
+              .children(transfer(model, media.fileId, 'media', h))
+          : null,
+        media.kind === 'video' || media.kind === 'animation'
+          ? h.span
+              .class(`${BADGE} top-[8px] left-[8px]`)
+              .children(
+                media.kind === 'animation'
+                  ? 'GIF'
+                  : durationLabel(media.duration),
+              )
+          : null,
+      ),
+    h.div.class(PILLS).children(secretPill(model, chatId, line, media, h)),
+  )
+}
+
+// The progress ring's radius in a 240 px circle, inside its 4 px stroke.
+const RING_RADIUS = 117
+const RING_LENGTH = 2 * Math.PI * RING_RADIUS
+
+/**
+ * A round video message, as in Telegram: a tap in the middle plays or
+ * pauses it with sound, a ring around it fills as it plays, and a tap or
+ * drag on the ring seeks.
+ */
+const videoNote = (
+  model: Model,
+  chatId: string,
+  line: ChatLine,
+  media: Media,
+  h: Html.H<Message>,
+) => {
+  const { full, image, blurred } = stillOf(model, media)
+  const track = {
+    chatId,
+    messageId: line.id ?? '',
+    fileId: media.fileId,
+    mime: media.mime,
+    duration: media.duration,
+  }
+  const player =
+    model.roundVideo._tag === 'Some' &&
+    model.roundVideo.value.track.chatId === chatId &&
+    model.roundVideo.value.track.messageId === track.messageId
+      ? model.roundVideo.value
+      : undefined
+  const playing = player?.playing === true
+  const time = player?.time ?? 0
+  const duration =
+    player !== undefined && player.duration > 0
+      ? player.duration
+      : media.duration
+  const progress = duration > 0 ? Math.min(1, time / duration) : 0
+  // Once tapped, the video stays in the circle, paused or playing.
+  const src = player !== undefined && full !== undefined ? full : ''
+  return h.div.class('tg-media-wrap relative').children(
+    h.div
+      .key(`round:${chatId}/${track.messageId}`)
+      // A clip path, not a rounded corner with overflow: the latter leaves
+      // a sliver of the video's square edge showing in Chrome. A drag on
+      // the ring seeks instead of scrolling the thread.
+      .class(
+        `tg-media-round tg-media-clickable ${BOX} size-[240px] cursor-pointer touch-none rounded-full bg-transparent [clip-path:circle(50%)]`,
+      )
+      .attrs({
+        role: 'button',
+        tabindex: '0',
+        'aria-label': playing ? 'Pause video message' : 'Play video message',
+        'data-playing': playing ? 'true' : 'false',
+        'data-time': time.toFixed(1),
+      })
+      .onMount(
+        PlayRoundVideo({
+          src,
+          playing,
+          seekAt: player?.seekAt ?? 0,
+          seekNonce: player?.seekNonce ?? 0,
+        }).pipe(
+          Mount.map((event: RoundEvent) =>
+            event.kind === 'toggle'
+              ? Message.TappedRoundVideo({ track })
+              : event.kind === 'seek'
+                ? Message.SeekedRoundVideo({ track, fraction: event.fraction })
+                : Message.ReportedRoundVideo({
+                    track,
+                    time: event.time,
+                    duration: event.duration,
+                    playing: event.playing,
+                    ended: event.ended,
+                  }),
+          ),
+        ),
+      )
+      .children(
+        src === ''
+          ? stillImage(image, blurred, 'Video message', 'round', h)
+          : h.video
+              .class(FILL.round)
+              .attrs({ src, playsinline: '', preload: 'auto' })
+              .prop('muted', false),
+        player === undefined
+          ? null
+          : h.svg
+              .attrs({
+                class:
+                  'pointer-events-none absolute inset-0 size-full -rotate-90',
+                viewBox: '0 0 240 240',
+                'aria-hidden': 'true',
+              })
+              .children(
+                h.circle.attrs({
+                  cx: '120',
+                  cy: '120',
+                  r: String(RING_RADIUS),
+                  class: 'fill-none stroke-[rgba(255,255,255,0.28)] stroke-4',
+                }),
+                h.circle.attrs({
+                  cx: '120',
+                  cy: '120',
+                  r: String(RING_RADIUS),
+                  class:
+                    'tg-round-ring-fill fill-none stroke-white stroke-4 [stroke-linecap:round] [transition:stroke-dashoffset_0.25s_linear]',
+                  'stroke-dasharray': RING_LENGTH.toFixed(1),
+                  'stroke-dashoffset': (RING_LENGTH * (1 - progress)).toFixed(
+                    1,
+                  ),
+                }),
+              ),
+        playing
+          ? null
+          : h.div
+              .class(CENTER)
+              .children(
+                line.sending === true ||
+                  (player !== undefined && full === undefined)
+                  ? transfer(model, media.fileId, 'media', h)
+                  : h.span.class(TAP).children(playIcon(h)),
+              ),
+        h.span
+          .class(`${BADGE} bottom-[12px] left-1/2 -translate-x-1/2`)
+          .children(durationLabel(player === undefined ? duration : time)),
+      ),
+    h.div.class(PILLS).children(secretPill(model, chatId, line, media, h)),
+  )
+}
+
+/** A sticker: no bubble; video stickers loop. */
+const sticker = (model: Model, media: Media, h: Html.H<Message>) => {
+  const { full, image, blurred } = stillOf(model, media)
+  // Telegram shows stickers at most 180 px, keeping their shape.
+  const scale = Math.min(
+    180 / Math.max(media.width, 1),
+    180 / Math.max(media.height, 1),
+    1,
+  )
+  return h.div
+    .class(`${BOX} rounded-[12px] bg-transparent`)
+    .style({
+      width: `${Math.round(media.width > 0 ? media.width * scale : 180)}px`,
+      height: `${Math.round(media.height > 0 ? media.height * scale : 180)}px`,
+    })
+    .children(
+      media.mime === 'video/webm' && full !== undefined
+        ? loopVideo(full, 'contain', h)
+        : stillImage(image, blurred, media.name || 'Sticker', 'contain', h),
+    )
+}
+
+// Waveform bars a voice note shows, and the height range they span.
+const WAVE_BARS = 40
+const WAVE_MIN_PX = 3
+const WAVE_MAX_PX = 22
+
+/** Resamples Telegram's 0–31 samples to `count` bars (the loudest wins). */
+export const waveBars = (
+  samples: ReadonlyArray<number>,
+  count: number,
+): ReadonlyArray<number> => {
+  if (samples.length === 0) {
+    // No waveform sent: a low, even line, as Telegram draws one.
+    return Array.from({ length: count }, () => 2)
+  }
+  return Array.from({ length: count }, (_, bar) => {
+    const from = Math.floor((bar * samples.length) / count)
+    const to = Math.max(
+      from + 1,
+      Math.floor(((bar + 1) * samples.length) / count),
+    )
+    return Math.max(...samples.slice(from, to))
+  })
+}
+
+const WAVE_BAR =
+  'tg-wave-bar w-[3px] shrink-0 rounded-[2px] [transition:background-color_0.12s]'
+
+const playGlyph = (h: Html.H<Message>) =>
+  h.svg
+    .attrs({
+      viewBox: '0 0 24 24',
+      'aria-hidden': 'true',
+      width: '22',
+      height: '22',
+    })
+    .children(h.path.attrs({ d: 'M8 5.5v13l11-6.5z', fill: 'currentColor' }))
+
+const pauseGlyph = (h: Html.H<Message>) =>
+  h.svg
+    .attrs({
+      viewBox: '0 0 24 24',
+      'aria-hidden': 'true',
+      width: '22',
+      height: '22',
+    })
+    .children(
+      h.path.attrs({
+        d: 'M7 5h3.5v14H7zM13.5 5H17v14h-3.5z',
+        fill: 'currentColor',
+      }),
+    )
+
+/**
+ * Voice note and audio file, as in Telegram: a round play/pause button, the
+ * voice note's waveform (an audio file's progress bar) filling as it plays,
+ * and the time. A tap on the waveform plays from there.
+ */
+const listen = (
+  model: Model,
+  chatId: string,
+  line: ChatLine,
+  media: Media,
+  h: Html.H<Message>,
+) => {
+  const voice = media.kind === 'voice'
+  const track = {
+    chatId,
+    messageId: line.id ?? '',
+    fileId: media.fileId,
+    mime: media.mime,
+    duration: media.duration,
+  }
+  const active =
+    model.audio._tag === 'Some' &&
+    model.audio.value.track.chatId === chatId &&
+    model.audio.value.track.messageId === track.messageId
+      ? model.audio.value
+      : undefined
+  const playing = active?.playing === true
+  const time = active?.time ?? 0
+  const duration =
+    active !== undefined && active.duration > 0
+      ? active.duration
+      : media.duration
+  const progress = duration > 0 ? Math.min(1, time / duration) : 0
+  const waiting = playing && loaded(model, media.fileId) === undefined
+  const cover = loaded(model, media.thumbFileId)
+  const seek = (fraction: number) =>
+    Message.ClickedSeekAudio({ track, fraction })
+  const bars = voice ? waveBars(media.waveform ?? [], WAVE_BARS) : []
+  // The player's colours: Telegram's blue, its green in this account's own
+  // messages, white on the night theme's violet.
+  return h.div
+    .class(
+      `${voice ? 'tg-listen-voice' : ''} flex min-w-[240px] items-center gap-[10px] px-[2px] pt-[4px] [--listen-accent:var(--tg-primary)] [--listen-bar:rgba(51,144,236,0.35)] group-[.bubble-out]/bubble:[--listen-accent:#4fae4e] group-[.bubble-out]/bubble:[--listen-bar:rgba(79,174,78,0.38)] night:group-[.bubble-out]/bubble:[--listen-accent:#ffffff] night:group-[.bubble-out]/bubble:[--listen-bar:rgba(255,255,255,0.4)]`,
+    )
+    .attrs({
+      'data-playing': playing ? 'true' : 'false',
+      'data-time': time.toFixed(1),
+    })
+    .children(
+      h.button
+        .class(
+          `flex size-[48px] shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-cover bg-center text-white [background-color:var(--listen-accent)] [transition:filter_0.15s] hover:brightness-[1.08] night:group-[.bubble-out]/bubble:text-tg-bubble-out [&_svg]:ml-px ${cover !== undefined && !voice ? '[&_svg]:[filter:drop-shadow(0_1px_2px_rgba(0,0,0,0.6))]' : ''}`,
+        )
+        .attrs({
+          type: 'button',
+          'aria-label': playing
+            ? voice
+              ? 'Pause voice message'
+              : 'Pause audio'
+            : voice
+              ? 'Play voice message'
+              : 'Play audio',
+        })
+        .style(
+          cover !== undefined && !voice
+            ? { backgroundImage: `url("${cover}")` }
+            : {},
+        )
+        .on('click', Message.ClickedPlayAudio({ track }))
+        .children(
+          waiting
+            ? transfer(model, media.fileId, 'button', h)
+            : playing
+              ? pauseGlyph(h)
+              : playGlyph(h),
+        ),
+      h.div.class('flex min-w-0 flex-1 flex-col gap-[3px]').children(
+        voice
+          ? null
+          : h.div
+              .class('truncate text-[14.5px] font-semibold')
+              .children(media.name || 'Audio'),
+        voice
+          ? h.div
+              .class('flex h-[24px] cursor-pointer items-end gap-[2px]')
+              .attrs({
+                role: 'slider',
+                'aria-label': 'Voice message position',
+                'aria-valuemin': '0',
+                'aria-valuemax': String(Math.round(duration)),
+                'aria-valuenow': String(Math.round(time)),
+              })
+              .children(
+                ...bars.map((value, bar) =>
+                  h.span
+                    .class(
+                      (bar + 0.5) / bars.length <= progress
+                        ? `${WAVE_BAR} tg-wave-played [background-color:var(--listen-accent)]`
+                        : `${WAVE_BAR} [background-color:var(--listen-bar)]`,
+                    )
+                    .style({
+                      height: `${Math.round(
+                        WAVE_MIN_PX +
+                          (value / 31) * (WAVE_MAX_PX - WAVE_MIN_PX),
+                      )}px`,
+                    })
+                    .on('click', seek(bar / bars.length)),
+                ),
+              )
+          : h.div
+              .class(
+                'relative mt-[6px] mb-[4px] h-[4px] cursor-pointer rounded-[2px] [background-color:var(--listen-bar)]',
+              )
+              .attrs({ role: 'slider', 'aria-label': 'Audio position' })
+              .children(
+                h.span
+                  .class(
+                    'absolute inset-y-0 left-0 rounded-[2px] [background-color:var(--listen-accent)]',
+                  )
+                  .style({ width: `${(progress * 100).toFixed(1)}%` }),
+                ...Array.from({ length: 20 }, (_, part) =>
+                  h.span
+                    // A wide invisible hit area: the thin bar is easy to tap.
+                    .class('absolute top-[-8px] h-[20px] w-[5%]')
+                    .style({ left: `${part * 5}%` })
+                    .on('click', seek(part / 20)),
+                ),
+              ),
+        h.div
+          .class(META)
+          .children(
+            line.sending === true
+              ? 'Sending…'
+              : active === undefined
+                ? [
+                    durationLabel(duration),
+                    voice || media.size <= 0 ? '' : sizeLabel(media.size),
+                  ]
+                    .filter(part => part !== '')
+                    .join(' · ')
+                : `${durationLabel(time)} / ${durationLabel(duration)}`,
+          ),
+      ),
+    )
+}
+
+const META = 'tg-media-meta text-[12.5px] text-tg-bubble-meta'
+
+/** A document: icon, name, size, and Save once downloaded. */
+const file = (
+  model: Model,
+  media: Media,
+  sending: boolean,
+  h: Html.H<Message>,
+) => {
+  const full = loaded(model, media.fileId)
+  const thumb = loaded(model, media.thumbFileId)
+  const extension = media.name.includes('.')
+    ? (media.name.split('.').pop()?.slice(0, 4) ?? '')
+    : ''
+  return h.div
+    .class(
+      'flex min-w-[220px] items-center gap-[10px] px-[2px] pt-[4px] pb-[2px]',
+    )
+    .children(
+      h.button
+        .class(
+          'flex size-[46px] shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-[12px] border-0 bg-tg-primary text-[12px] font-bold text-white group-[.bubble-out]/bubble:bg-tg-bubble-meta',
+        )
+        .attrs({
+          type: 'button',
+          'aria-label':
+            full === undefined
+              ? `Download ${media.name}`
+              : `Save ${media.name}`,
+        })
+        .on(
+          'click',
+          full === undefined
+            ? Message.ClickedMedia({ fileId: media.fileId, mime: media.mime })
+            : Message.ClickedSaveFile({
+                fileId: media.fileId,
+                name: media.name || 'file',
+              }),
+        )
+        .children(
+          thumb === undefined
+            ? sending || loading(model, media.fileId)
+              ? transfer(model, media.fileId, 'button', h)
+              : full === undefined
+                ? '↓'
+                : extension.toUpperCase() || 'FILE'
+            : h.img
+                .class('size-full rounded-lg object-cover')
+                .attrs({ src: thumb, alt: '' }),
+        ),
+      h.div
+        .class('min-w-0 flex-1')
+        .children(
+          h.div
+            .class('truncate text-[14px] font-medium')
+            .children(media.name || 'File'),
+          h.div
+            .class(META)
+            .children(
+              sending
+                ? (transferLabel(model, media.fileId) ??
+                    `${sizeLabel(media.size)} · Sending…`)
+                : failed(model, media.fileId)
+                  ? 'Download failed · tap to retry'
+                  : full === undefined
+                    ? (transferLabel(model, media.fileId) ??
+                      sizeLabel(media.size))
+                    : `${sizeLabel(media.size)} · tap to save`,
+            ),
+        ),
+    )
+}
+
+/** How a media message is laid out in the thread. */
+export type MediaLayout = 'visual' | 'bare' | 'row'
+
+export const layoutOf = (line: ChatLine): MediaLayout => {
+  switch (line.media?.kind) {
+    case 'photo':
+    case 'video':
+    case 'animation':
+      return 'visual'
+    case 'sticker':
+    case 'videoNote':
+      return line.text === '' ? 'bare' : 'visual'
+    default:
+      return 'row'
+  }
+}
+
+/** How a media message's bubble holds it (see `bubbleClass`). */
+export const mediaLayout = (line: ChatLine): BubbleLayout => {
+  switch (layoutOf(line)) {
+    case 'bare':
+      return 'bare'
+    case 'visual':
+      return line.text === '' ? 'visual-only' : 'visual'
+    case 'row':
+      return 'row'
+  }
+}
+
+// Under a player or file; under media filling a bubble, padded as text is.
+const CAPTION =
+  'px-[4px] pt-[6px] whitespace-pre-wrap [overflow-wrap:anywhere] group-[.tg-bubble-visual]/bubble:py-[0.375rem] group-[.tg-bubble-visual]/bubble:pr-[0.5rem] group-[.tg-bubble-visual]/bubble:pl-[0.625rem]'
+
+/**
+ * A media message's bubble content. `time` is the bubble's time; over media
+ * without a caption it sits on the media, as in Telegram.
+ */
+export const mediaBubble = (
+  model: Model,
+  chatId: string,
+  line: ChatLine,
+  time: View.Input<Message>,
+  tail: View.Input<Message>,
+  h: Html.H<Message>,
+): ReadonlyArray<View.Input<Message>> => {
+  const media = line.media
+  if (media === undefined) {
+    return []
+  }
+  const overlayTime = h.span
+    .class(
+      'pointer-events-none absolute right-[6px] bottom-[6px] z-2 rounded-full bg-[rgba(0,0,0,0.42)] px-[7px] py-[2px] [&_.bubble-time]:float-none [&_.bubble-time]:m-0 [&_.bubble-time]:text-white',
+    )
+    .children(time)
+  switch (layoutOf(line)) {
+    case 'bare':
+      return [
+        media.kind === 'videoNote'
+          ? videoNote(model, chatId, line, media, h)
+          : sticker(model, media, h),
+        overlayTime,
+      ]
+    case 'visual':
+      return line.text === ''
+        ? [visual(model, chatId, line, media, h), overlayTime]
+        : [
+            visual(model, chatId, line, media, h),
+            h.div.class(CAPTION).children(line.text, time),
+          ]
+    case 'row':
+      return [
+        media.kind === 'document'
+          ? file(model, media, line.sending === true, h)
+          : listen(model, chatId, line, media, h),
+        media.secret && line.id !== undefined
+          ? h.div
+              .class('pt-[4px] pb-[2px]')
+              .children(secretPill(model, chatId, line, media, h))
+          : null,
+        line.text === '' ? null : h.div.class(CAPTION).children(line.text),
+        time,
+        tail,
+      ]
+  }
+}
+
+/** The media in a chat the viewer steps through: photos, videos, GIFs. */
+export const viewerItems = (
+  model: Model,
+  chatId: string,
+): ReadonlyArray<ChatLine> =>
+  faceFor(model.faces, chatId).lines.filter(
+    line =>
+      line.id !== undefined &&
+      (line.media?.kind === 'photo' ||
+        line.media?.kind === 'video' ||
+        line.media?.kind === 'animation'),
+  )
+
+const viewerButton = (
+  label: string,
+  icon: string,
+  message: Message,
+  size: 'top' | 'side',
+  h: Html.H<Message>,
+) =>
+  h.button
+    .class(
+      `flex cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-white hover:bg-[rgba(255,255,255,0.12)] ${
+        size === 'side' ? 'size-[56px] text-[40px]' : 'size-[44px] text-[22px]'
+      }`,
+    )
+    .attrs({ type: 'button', 'aria-label': label, title: label })
+    .on('click', message)
+    .children(icon)
+
+const VIEWER_MEDIA =
+  'tg-viewer-media block max-h-[calc(100vh_-_120px)] max-w-[calc(100vw_-_140px)] select-none'
+
+const VIEWER_SIDE = 'absolute top-1/2 z-2 -translate-y-1/2'
+
+/**
+ * The fullscreen media viewer, as in Telegram Web: the photo or video at
+ * full size on a dark backdrop, with previous/next, save and close. Escape
+ * and the arrow keys work too.
+ */
+export const mediaViewer = (model: Model, h: Html.H<Message>) => {
+  if (model.viewer._tag === 'None') {
+    return null
+  }
+  const { chatId, messageId } = model.viewer.value
+  const items = viewerItems(model, chatId)
+  const index = items.findIndex(line => line.id === messageId)
+  const line = items[index]
+  const media = line?.media
+  if (line === undefined || media === undefined) {
+    return null
+  }
+  const { full, image, blurred } = stillOf(model, media)
+  const content =
+    media.kind === 'photo'
+      ? h.img
+          .class(
+            full === undefined && blurred
+              ? `${VIEWER_MEDIA} object-contain ${BLUR}`
+              : `${VIEWER_MEDIA} object-contain`,
+          )
+          .attrs({
+            src: full ?? image ?? '',
+            alt: media.caption || 'Photo',
+            draggable: 'false',
+          })
+      : full !== undefined
+        ? media.kind === 'animation'
+          ? h.video
+              .key(`viewer:${messageId}`)
+              .class(`${VIEWER_MEDIA} object-contain`)
+              .attrs({ src: full, autoplay: '', loop: '', playsinline: '' })
+              .prop('muted', true)
+          : h.video
+              .key(`viewer:${messageId}`)
+              .class(`${VIEWER_MEDIA} object-contain`)
+              .attrs({ src: full, autoplay: '', controls: '', playsinline: '' })
+        : image === undefined
+          ? null
+          : h.img
+              .class(
+                blurred
+                  ? `${VIEWER_MEDIA} tg-viewer-still h-auto object-cover ${BLUR}`
+                  : `${VIEWER_MEDIA} tg-viewer-still h-auto object-cover`,
+              )
+              .attrs({
+                src: image,
+                alt: media.caption || 'Video',
+                draggable: 'false',
+              })
+              // The preview is small; shown at the video's own size it
+              // holds the place the video will take.
+              .style({
+                width: `min(calc(100vw - 140px), ${media.width > 0 ? media.width : 960}px)`,
+                aspectRatio: `${media.width > 0 ? media.width : 16} / ${media.height > 0 ? media.height : 9}`,
+              })
+  return h.div
+    .class(
+      'fixed inset-0 z-100 flex items-center justify-center bg-[rgba(0,0,0,0.92)] text-white',
+    )
+    .attrs({
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-label': 'Media viewer',
+    })
+    .children(
+      h.button
+        .class('absolute inset-0 cursor-default border-0 bg-transparent')
+        .attrs({ type: 'button', 'aria-label': 'Close viewer', tabindex: '-1' })
+        .on('click', Message.ClosedViewer()),
+      h.div
+        .class(
+          'absolute inset-x-0 top-0 z-2 flex items-center gap-[4px] bg-[linear-gradient(rgba(0,0,0,0.55),transparent)] px-[14px] py-[10px]',
+        )
+        .children(
+          h.span
+            .class('tg-viewer-count text-[14px] opacity-85')
+            .children(`${index + 1} of ${items.length}`),
+          h.span.class('flex-1'),
+          full === undefined
+            ? null
+            : viewerButton(
+                'Save',
+                '⤓',
+                Message.ClickedSaveFile({
+                  fileId: media.fileId,
+                  name:
+                    media.name ||
+                    `${media.kind}-${messageId}.${media.kind === 'photo' ? 'jpg' : 'mp4'}`,
+                }),
+                'top',
+                h,
+              ),
+          viewerButton('Close', '✕', Message.ClosedViewer(), 'top', h),
+        ),
+      h.div
+        .class(
+          'tg-viewer-stage relative z-1 flex max-h-[calc(100vh_-_120px)] max-w-[calc(100vw_-_140px)] items-center justify-center overflow-hidden',
+        )
+        .children(
+          content,
+          full === undefined &&
+            (media.kind !== 'photo' || loading(model, media.fileId))
+            ? h.div
+                .class(CENTER)
+                .children(transfer(model, media.fileId, 'viewer', h))
+            : null,
+        ),
+      index > 0
+        ? h.div
+            .class(`${VIEWER_SIDE} left-[12px]`)
+            .children(
+              viewerButton(
+                'Previous',
+                '‹',
+                Message.SteppedViewer({ step: -1 }),
+                'side',
+                h,
+              ),
+            )
+        : null,
+      index < items.length - 1
+        ? h.div
+            .class(`${VIEWER_SIDE} right-[12px]`)
+            .children(
+              viewerButton(
+                'Next',
+                '›',
+                Message.SteppedViewer({ step: 1 }),
+                'side',
+                h,
+              ),
+            )
+        : null,
+      media.caption === ''
+        ? null
+        : h.div
+            .class(
+              'absolute bottom-[18px] left-1/2 z-2 max-w-[min(640px,90vw)] -translate-x-1/2 rounded-[12px] bg-[rgba(0,0,0,0.5)] px-[14px] py-[8px] text-center text-[15px]',
+            )
+            .children(media.caption),
+    )
+}

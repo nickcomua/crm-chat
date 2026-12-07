@@ -16,6 +16,9 @@ stdenv.mkDerivation {
   pname = "tdlib-wasm";
   version = tdlibVersion;
   src = tdlibSrc;
+  # A file's modification time on WasmFS's OPFS changes at every page load;
+  # TDLib would download every file again and never resume an upload.
+  patches = [./tdlib-wasm-opfs-mtime.patch];
 
   nativeBuildInputs = [cmake gperf ninja python3 emscripten];
   dontConfigure = true;

@@ -1,0 +1,25 @@
+--- a/td/telegram/files/FileLoaderUtils.cpp	2026-12-07 19:29:39.978281881 +0100
++++ b/td/telegram/files/FileLoaderUtils.cpp	2026-12-07 19:29:40.001817985 +0100
+@@ -311,6 +311,14 @@
+                       << ", new size = " << stat.size_;
+     return Status::Error(400, "File size has changed");
+   }
++#if TD_EMSCRIPTEN
++  // WasmFS gives a file on the Origin Private File System a new modification
++  // time each time it loads the file (every page load), so a time never
++  // matches the one recorded before: every downloaded file would be
++  // downloaded again, and no upload could resume. Only this page writes
++  // there; the size check above stays.
++  location.mtime_nsec_ = stat.mtime_nsec_;
++#else
+   if (location.mtime_nsec_ == 0) {
+     VLOG(file_loader) << "Set file \"" << location.path_ << "\" modification time to " << stat.mtime_nsec_;
+     location.mtime_nsec_ = stat.mtime_nsec_;
+@@ -319,6 +327,7 @@
+                       << ", new mtime = " << stat.mtime_nsec_;
+     return Status::Error(400, "File was modified");
+   }
++#endif
+   if (skip_file_size_checks) {
+     return std::move(local_info);
+   }

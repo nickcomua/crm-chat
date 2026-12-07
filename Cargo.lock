@@ -508,6 +508,8 @@ name = "crm-chat-integration-desktop"
 version = "0.1.0"
 dependencies = [
  "crm-chat-telegram",
+ "libc",
+ "serde_json",
  "tokio",
 ]
 

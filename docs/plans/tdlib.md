@@ -63,8 +63,8 @@ The build is pure Nix, cached per step:
 
 On wasm the client has one thread. `crates/telegram/src/rt.rs` replaces the
 tokio runtime and the blocking receive thread with JS `setTimeout` timers and
-a local task that drains `td_receive(0)` at TDLib's scheduler timeout, at
-most 25 ms apart.
+a local task that drains `td_receive(0)` when a request is queued, when one
+of TDLib's WebSockets has an event, or at TDLib's scheduler timeout.
 
 The module is linked with WasmFS (`-sWASMFS`), not Emscripten's legacy
 filesystem. TDLib's databases live in the Origin Private File System: `open()`

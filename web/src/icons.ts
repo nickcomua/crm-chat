@@ -36,6 +36,22 @@ export const sunIcon = <Message>(h: Html.H<Message>) =>
 export const bookmarkIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M6.5 3.5h11v17l-5.5-3.8-5.5 3.8z')
 
+/** Saved Messages' avatar: a filled bookmark, sized by the avatar. */
+export const savedIcon = <Message>(h: Html.H<Message>) =>
+  h.svg
+    .class('size-[52%]')
+    .attrs({
+      viewBox: '0 0 24 24',
+      fill: 'currentColor',
+      'aria-hidden': 'true',
+    })
+    .children(
+      h.path.attr(
+        'd',
+        'M6.5 2.5h11A1.5 1.5 0 0 1 19 4v17.2a.6.6 0 0 1-.94.5L12 17.4l-6.06 4.3A.6.6 0 0 1 5 21.2V4a1.5 1.5 0 0 1 1.5-1.5z',
+      ),
+    )
+
 export const archiveIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M3.5 4.5h17v4h-17zM5 8.5v11h14v-11M10 12.5h4')
 

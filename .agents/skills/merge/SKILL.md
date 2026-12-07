@@ -23,6 +23,18 @@ Once invoked for an explicit merge request (including `/merge`), proceed directl
 - Do not open or update a pull request until the full local CI pass succeeds on this machine (`AGENTS.md`, `docs/project-context.md`, `.github/workflows/check.yml`). A partial test, lint, or build run is not a substitute.
 - Do not commit secrets, dotenv files, BWS tokens, or Telegram credentials (`docs/secrets.md`, `docs/project-context.md`).
 - Keep all terminal commands non-interactive: prefix Git commands that can open an editor (`commit`, `merge`, `rebase`) with `GIT_EDITOR=true`, use `git --no-optional-locks status`, and never start an interactive rebase.
+- The feature branch is kept rebased on `main`, never merged with it. After a rebase, publish the feature branch with `git push --force-with-lease`; never force-push `main`.
+
+## 0. Rebase onto `main` first
+
+Before anything else (preflight, committing, CI), rebase the current branch onto the latest `main`:
+
+1. `git fetch origin main`
+2. If `HEAD` is on `main` or detached, create the feature branch first (`git checkout -b nick/<short-slug>`) so the rebase never moves `main`.
+3. `GIT_EDITOR=true git rebase --autostash origin/main` (`--autostash` carries uncommitted work across the rebase and restores it afterwards).
+4. Resolve conflicts as described in Step 3's conflict rules, then `GIT_EDITOR=true git rebase --continue`. If the intended result is ambiguous, `git rebase --abort`, report that nothing has merged, and stop.
+
+Continue with Step 1 only once the branch contains `origin/main` (`git merge-base --is-ancestor origin/main HEAD`).
 
 ## 1. Preflight checks
 
@@ -58,12 +70,12 @@ Stop and report that changes have not merged if required tools or `gh` authentic
    - `git fetch origin main`
 2. Check whether the feature branch contains `origin/main`:
    - `git merge-base --is-ancestor origin/main HEAD`
-   - Because `main` enforces a strict up-to-date required status-check policy, update the branch whenever it is behind `origin/main`:
-     - Prefer `GIT_EDITOR=true git merge origin/main` (or non-interactive `GIT_EDITOR=true git rebase origin/main` if the branch has not yet been pushed and linear history is cleaner; never force-push a shared branch without explicit approval).
+   - Because `main` enforces a strict up-to-date required status-check policy, update the branch whenever it is behind `origin/main` (Step 0 normally did this already; `main` may have moved since):
+     - `GIT_EDITOR=true git rebase --autostash origin/main`, never a merge of `main` into the branch. A branch already pushed is then published with `git push --force-with-lease` (Step 5).
 3. **Conflict resolution preference — automatic when intent is clear**:
    - If conflicts occur, inspect every conflicted file and resolve them automatically when the intended result is clear, preserving unrelated changes from `origin/main`.
    - If the intended result is ambiguous, resolving requires choosing between competing behaviors, resolution would be unsafe, or checks fail after resolution, abort/leave a clean report and stop—report that changes have not merged, describe the conflicting files and ambiguity, and wait for the user's decision.
-   - After resolving clear conflicts, complete the merge (`GIT_EDITOR=true git commit --no-edit`) or rebase (`GIT_EDITOR=true git rebase --continue`).
+   - After resolving clear conflicts, continue the rebase (`GIT_EDITOR=true git rebase --continue`).
 
 ## 4. Run required local CI verification
 
@@ -93,7 +105,7 @@ Verification rules and fallbacks:
 1. Record the exact commit being verified and merged:
    - `head_sha=$(git rev-parse HEAD)`
 2. Push the feature branch to `origin`:
-   - `git push -u origin HEAD`
+   - `git push -u origin HEAD`, or `git push --force-with-lease -u origin HEAD` when the branch was already pushed and has since been rebased.
 3. Find an existing open pull request for this branch targeting `main`, or create one:
    - `gh pr list --head "$(git rev-parse --abbrev-ref HEAD)" --base main --state open --json number,url,headRefOid`
    - If none exists, create one non-interactively:
