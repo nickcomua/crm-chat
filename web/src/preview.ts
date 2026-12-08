@@ -216,13 +216,10 @@ const readScreen = (): string => {
 }
 
 const previewModel = (screen: string): Model => {
-  const manual = screen === 'login-manual'
   const base = UiStruct.evolve(initialModel, {
     // `&theme=night` previews the night theme.
     theme: () => (readParam('theme') === 'night' ? 'Night' : 'Day'),
     fixturePreview: true,
-    appCredentials: manual ? 'Manual' : 'Supplied',
-    apiId: manual ? '' : '1',
   })
   if (screen === 'code') {
     return UiStruct.evolve(base, {

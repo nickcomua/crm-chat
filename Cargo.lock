@@ -497,7 +497,6 @@ name = "crm-chat-desktop"
 version = "0.1.0"
 dependencies = [
  "crm-chat-telegram",
- "serde",
  "serde_json",
  "tauri",
  "tauri-build",

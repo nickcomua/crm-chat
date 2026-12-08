@@ -1,52 +1,9 @@
 import { createReadStream } from 'node:fs'
 import { basename, join } from 'node:path'
 
-import { defineConfig, type Connect, type Plugin } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 
 import tailwindcss from '@tailwindcss/vite'
-
-const runtimeCredentials = (): string | undefined => {
-  const apiId = process.env.TG_ID
-  const apiHash = process.env.TG_HASH
-  if (typeof apiId !== 'string' || typeof apiHash !== 'string') {
-    return undefined
-  }
-  if (!/^[1-9]\d*$/.test(apiId) || !/^[a-f\d]{32}$/i.test(apiHash)) {
-    return undefined
-  }
-  return JSON.stringify({ apiId, apiHash })
-}
-
-const runtimeTelegramApp = (): Connect.NextHandleFunction => (request, response, next) => {
-  const path = request.url?.split('?')[0]
-  if (path !== '/runtime/telegram-app') {
-    next()
-    return
-  }
-  const body = runtimeCredentials()
-  response.setHeader('Cache-Control', 'no-store')
-  if (body === undefined) {
-    response.statusCode = 404
-    response.end()
-    return
-  }
-  response.statusCode = 200
-  response.setHeader('Content-Type', 'application/json')
-  response.end(body)
-}
-
-const runtimeTelegramAppPlugin = (): Plugin => {
-  const handler = runtimeTelegramApp()
-  return {
-    name: 'runtime-telegram-app',
-    configureServer(server) {
-      server.middlewares.use(handler)
-    },
-    configurePreviewServer(server) {
-      server.middlewares.use(handler)
-    },
-  }
-}
 
 // Only `nix build .#website` copies the Telegram client (crates/telegram-web,
 // Rust with TDLib linked in) into public/tdlib. The dev shell exports
@@ -89,7 +46,7 @@ export default defineConfig({
   // (/crm-chat/). The desktop shell, `vite dev` and `vite preview` serve the
   // site at the root.
   base: process.env.CRM_CHAT_BASE ?? '/',
-  plugins: [runtimeTelegramAppPlugin(), devTdlibPlugin(), tailwindcss()],
+  plugins: [devTdlibPlugin(), tailwindcss()],
   optimizeDeps: {
     entries: ['src/entry.ts'],
   },

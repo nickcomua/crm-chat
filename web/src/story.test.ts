@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
-import * as Redacted from 'effect/Redacted'
 import { UiStruct } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
@@ -45,8 +44,6 @@ const signedIn: Model = UiStruct.evolve(initialModel, {
   login: { _tag: 'Closed' },
   accounts: [first],
   selectedAccountId: first.id,
-  apiId: '12345',
-  apiHash: Redacted.make('0123456789abcdef0123456789abcdef'),
 })
 
 test('attaching another account preserves the first account and switching selects it', () => {
@@ -54,7 +51,6 @@ test('attaching another account preserves the first account and switching select
     const s = yield* Story.make(App, {})
     s.given(signedIn)
       .send(Message.ClickedAddAccount())
-      .send(Message.ClickedQrLogin())
       .resolve(
         BeginLogin,
         Message.SucceededAuthenticate({
@@ -81,6 +77,13 @@ test('cancelled QR authentication cannot reattach itself or overwrite a new logi
       .send(Message.ClickedCancel())
       .resolve(Disconnect, Message.CompletedDisconnect())
       .send(Message.ClickedAddAccount())
+      .resolve(
+        BeginLogin,
+        Message.SucceededAuthenticate({
+          sourceId: '',
+          result: AuthResult.Qr({ id: 'new', image: 'new' }),
+        }),
+      )
       .send(
         Message.SucceededAuthenticate({
           sourceId: 'cancelled',
@@ -93,7 +96,7 @@ test('cancelled QR authentication cannot reattach itself or overwrite a new logi
           error: 'old error',
         }),
       )
-    expect(s.model.login._tag).toBe('Editing')
+    expect(s.model.login).toEqual({ _tag: 'Qr', id: 'new', image: 'new' })
     expect(s.model.accounts).toEqual([first])
     expect(s.model.error).toBe('')
   }).pipe(Effect.scoped, Effect.runSync)
@@ -117,7 +120,7 @@ test('a chat-list failure keeps the authenticated account available for retry', 
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
-test('a failed login can be retried without losing application credentials', () => {
+test('a failed login can be retried', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
     s.given(UiStruct.evolve(signedIn, { login: { _tag: 'Editing' } }))
@@ -128,7 +131,6 @@ test('a failed login can be retried without losing application credentials', () 
       )
     expect(s.model.status).toBe('Ready')
     expect(s.model.error).toBe('Try again')
-    expect(s.model.apiId).toBe('12345')
     s.send(Message.ClickedPhoneLogin()).resolve(
       BeginLogin,
       Message.SucceededAuthenticate({
@@ -198,19 +200,10 @@ test('a successful QR poll clears a transient authentication error', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
-test('startup restores a saved account after credentials load', () => {
+// The application credentials are built in, so `init` restores at once.
+test('startup restores a saved account', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
-    s.given(initialModel).send(
-      Message.CompletedLoadAppCredentials({
-        credentials: {
-          _tag: 'Present',
-          apiId: '12345',
-          apiHash: Redacted.make('0123456789abcdef0123456789abcdef'),
-        },
-      }),
-    )
-    expect(s.model.appCredentials).toBe('Supplied')
     expect(s.model.status).toBe('Busy')
     s.resolve(
       Restore,
@@ -233,12 +226,6 @@ test('startup restores a saved account after credentials load', () => {
     expect(s.model.accounts).toEqual([first])
     expect(s.model.selectedAccountId).toBe('first')
     expect(s.model.faces[0]?.preview).toBe('joined Telegram')
-    s.send(
-      Message.CompletedLoadAppCredentials({
-        credentials: { _tag: 'Absent' },
-      }),
-    )
-    expect(s.model.accounts).toEqual([first])
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -378,24 +365,13 @@ test('an older page that does not move the cursor back ends paging', () => {
 
 test('startup keeps the loading view until restore, then shows chats or login', () => {
   Effect.gen(function* () {
-    const present = Message.CompletedLoadAppCredentials({
-      credentials: {
-        _tag: 'Present',
-        apiId: '12345',
-        apiHash: Redacted.make('0123456789abcdef0123456789abcdef'),
-      },
-    })
     const restored = yield* Story.make(App, {})
-    restored
-      .given(UiStruct.evolve(initialModel, { starting: true }))
-      .send(present)
     expect(restored.model.starting).toBe(true)
     restored.resolve(Restore, Message.CompletedRestore({ accounts: [first] }))
     expect(restored.model.starting).toBe(false)
     expect(restored.model.login._tag).toBe('Closed')
 
     const empty = yield* Story.make(App, {})
-    empty.given(UiStruct.evolve(initialModel, { starting: true })).send(present)
     empty.resolve(Restore, Message.CompletedRestore({ accounts: [] }))
     expect(empty.model.starting).toBe(false)
     // No saved session: the QR login starts behind the login card.
@@ -403,14 +379,6 @@ test('startup keeps the loading view until restore, then shows chats or login', 
       BeginLogin,
       Message.FailedAuthenticate({ error: 'offline', sourceId: '' }),
     )
-
-    const manual = yield* Story.make(App, {})
-    manual.given(UiStruct.evolve(initialModel, { starting: true })).send(
-      Message.CompletedLoadAppCredentials({
-        credentials: { _tag: 'Absent' },
-      }),
-    )
-    expect(manual.model.starting).toBe(false)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

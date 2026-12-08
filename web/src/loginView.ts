@@ -144,35 +144,6 @@ const countryPicker = (model: Model, h: Html.H<Message>) => {
     )
 }
 
-const manualApplicationFields = (model: Model, h: Html.H<Message>) =>
-  model.appCredentials === 'Manual'
-    ? h.div
-        .class('flex w-full flex-col gap-3')
-        .children(
-          h.p
-            .class('text-tg-muted text-center text-[14px] leading-5')
-            .children(
-              'Use your application credentials from my.telegram.org. A signed-in account stays in this browser.',
-            ),
-          textField(model, h, {
-            id: 'telegram-api-id',
-            label: 'API ID',
-            value: model.apiId,
-            placeholder: 'API ID',
-            onInput: value => Message.UpdatedApiId({ value }),
-          }),
-          textField(model, h, {
-            id: 'telegram-api-hash',
-            label: 'API hash',
-            value: Redacted.value(model.apiHash),
-            placeholder: 'API hash',
-            type: 'password',
-            onInput: value =>
-              Message.UpdatedApiHash({ value: Redacted.make(value) }),
-          }),
-        )
-    : null
-
 const passkeyNote = (model: Model, h: Html.H<Message>) =>
   model.passkeyNote
     ? h.p
@@ -225,7 +196,6 @@ const credentialsView = (model: Model, h: Html.H<Message>) =>
       h.p
         .class('text-tg-muted text-center text-[15px] leading-6')
         .children('Please confirm your country code and enter your phone number.'),
-      manualApplicationFields(model, h),
       countryPicker(model, h),
       h.div
         .class(
@@ -267,7 +237,6 @@ const qrEntry = (model: Model, h: Html.H<Message>) =>
         .class('text-tg-muted text-center text-[15px] leading-6')
         .children('Scan with Telegram app on your phone'),
       qrSteps(h),
-      manualApplicationFields(model, h),
       action(
         'Log in by QR code',
         Message.ClickedQrLogin(),

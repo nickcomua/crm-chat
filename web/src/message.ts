@@ -5,10 +5,6 @@ import { ChatLine, LiveEvent, Presence, StoredFace } from './chatFace'
 import { Account, AuthResult, ChatSchema } from './telegram'
 
 export const Secret = Schema.Redacted(Schema.String)
-export const RuntimeCredentials = UiSchema.TaggedEnum({
-  Absent: {},
-  Present: { apiId: Schema.String, apiHash: Secret },
-})
 
 /** A voice note or audio file the player can play. */
 export const AudioTrack = Schema.Struct({
@@ -24,8 +20,6 @@ export type AudioTrack = typeof AudioTrack.Type
 const Files = Schema.Array(Schema.instanceOf(File))
 
 export const Message = UiSchema.TaggedEnum({
-  UpdatedApiId: { value: Schema.String },
-  UpdatedApiHash: { value: Secret },
   UpdatedPhone: { value: Secret },
   ClickedCountry: {},
   SelectedCountry: { iso: Schema.String },
@@ -69,7 +63,6 @@ export const Message = UiSchema.TaggedEnum({
   // The menu's Saved messages: opens the chat with oneself.
   ClickedSavedMessages: {},
   GotSavedMessages: { accountId: Schema.String, chat: ChatSchema },
-  CompletedLoadAppCredentials: { credentials: RuntimeCredentials },
   CompletedRestore: {
     accounts: Schema.Array(Account),
     faces: Schema.optional(Schema.Array(StoredFace)),

@@ -28,6 +28,12 @@ Application credentials, the same key names the legacy worker read:
 - `TG_ID` — Telegram application API ID. Required.
 - `TG_HASH` — Telegram application API hash. Required.
 
+These two are not secret. The website and the desktop shell are built with the
+same values from `web/src/telegramApp.ts` (see "The application credentials"
+below). The BWS copies serve only the integration tools: `integration/run.sh`,
+the QR approver, and `login-test-account`. If you change the application,
+update both.
+
 Integration-test account material, optional so a missing test secret does not
 block the app:
 
@@ -56,9 +62,7 @@ No Clerk, Convex, or other legacy credentials are declared.
 `secretspec run` without `--scope` injects every secret in the active profile.
 Use a scope so a shell does not receive test-account material.
 
-Web and desktop:
-
-    secretspec run --provider bws --scope app -- COMMAND
+The web and desktop shells need no secrets.
 
 Integration tests:
 
@@ -74,16 +78,22 @@ Run the command from this repository so SecretSpec finds `secretspec.toml`.
 already selects it. Pass `--profile default` on a machine whose user config
 selects `default`.
 
+## The application credentials
+
+A Telegram application ID and hash name the client, not a user. Every Telegram
+client ships its own, so they are not secret. `web/src/telegramApp.ts` holds
+them, and the page passes them to the Telegram client for login and restore.
+They are part of every website build, including the GitHub Pages copy, and of
+the desktop shell, which opens the same page. A static host has no other way
+to give them to the page. Without them, a reload could not restore the session
+saved in the browser.
+
+The page never asks for an API ID or hash. Nothing reads them from the
+environment at run time.
+
 ## Serving the web shell
 
-Vite is the only web server. The Vite config's middleware reads `TG_ID` and
-`TG_HASH` from the process environment and answers `GET /runtime/telegram-app`
-in both `vite dev` and `vite preview`. The page then has the credentials, as it
-would if they were in the HTML. The Nix sandbox cannot read BWS, so
-`vite build` and `nix build .#website` do not contain them. The desktop process
-reads the same variables when the page invokes `telegram_app_credentials`.
-
-Serve the Nix-built website with `vite preview` under SecretSpec:
+Serve the Nix-built website with `vite preview`:
 
     nix run .#website-serve --accept-flake-config            # http://127.0.0.1:4173/
     nix run .#website-serve --accept-flake-config -- ROOT PORT
@@ -92,28 +102,18 @@ Or run the dev server from this repo:
 
     npm run dev --prefix web -- --host 127.0.0.1 --port 4173 --strictPort
 
-The `dev` script wraps Vite in
-`secretspec run -f ../secretspec.toml --provider bws --scope app`.
-
 The dev server serves the Telegram client wasm from `CRM_CHAT_TELEGRAM_WEB`,
 which the dev shell sets to the Nix build (`telegramWeb`). Run it from
 `nix develop` (or direnv) so that variable is present.
-
-Start the desktop shell the same way, with the Tauri or Nix command in place
-of `npm run dev`. The installed Nix binary does not contain the credentials.
-Launch it under `secretspec run` from this repo if it should see them.
-
-If the variables are absent, the page still accepts an API ID and hash typed
-for that tab. Those values stay in tab memory and are not written back to BWS.
 
 ## GitHub Pages
 
 The `check` workflow publishes `nix build .#website-pages` to
 https://nickcomua.github.io/crm-chat/ on every push to `main`. That package is
 the website built with the base path `/crm-chat/` (`CRM_CHAT_BASE` in
-`web/vite.config.ts`). GitHub Pages is a static host. It has no
-`runtime/telegram-app` route, so the published page asks for an API ID and
-hash. No credentials are bundled.
+`web/vite.config.ts`), with the same built-in application credentials.
+`nix run .#integration-test-web` logs in to that build too, served under
+`/crm-chat/` by a static server (`integration/static-serve.mjs`).
 
 ## Providing values
 
@@ -123,9 +123,10 @@ this repo:
     secretspec set TG_ID --provider bws
 
 SecretSpec prompts for the value. Do not pass the value as an argument: the
-BWS CLI can place it on a process command line. Do not paste it into chat,
-tickets, pull requests, or commits. Repeat for `TG_HASH` if you need to
-rotate the application credentials.
+BWS CLI can place it on a process command line. Do not paste a secret value
+into chat, tickets, pull requests, or commits. `TG_ID` and `TG_HASH` are the
+exception: they are committed in `web/src/telegramApp.ts`. To switch the
+application, change that file and set both keys here to the same values.
 
 Do not delete or change an existing BWS entry. `secretspec set` is how you
 rotate `TG_ID` and `TG_HASH`. Do not use it to overwrite leftover test-account
