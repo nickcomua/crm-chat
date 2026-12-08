@@ -17,7 +17,6 @@ import { Html, HtmlFiles, HtmlSubscription } from 'effect/ui/html'
 
 import * as BrowserCrypto from '@effect/platform-browser/BrowserCrypto'
 
-import { readAppCredentials } from './appCredentials'
 import {
   type ChatLine,
   type LiveEvent,
@@ -36,7 +35,7 @@ import { countryByIso, defaultCountryIso, dialFor } from './countries'
 import { Login } from './login'
 import { loginScreen } from './loginView'
 import { mediaViewer, viewerItems } from './mediaView'
-import { AudioTrack, Message, RuntimeCredentials, Secret } from './message'
+import { AudioTrack, Message, Secret } from './message'
 import { chatShell, loadingShell } from './shellView'
 import {
   Account,
@@ -66,6 +65,7 @@ import {
   submitPassword,
   savedMessages,
 } from './telegram'
+import { telegramApp } from './telegramApp'
 
 export { Message }
 
@@ -82,9 +82,6 @@ type Player = typeof Player.Type
 
 export const Model = Schema.Struct({
   login: Login,
-  appCredentials: Schema.Literals(['Manual', 'Supplied']),
-  apiId: Schema.String,
-  apiHash: Secret,
   phone: Secret,
   countryIso: Schema.String,
   countryOpen: Schema.Boolean,
@@ -190,47 +187,23 @@ const openChatStep = (
 const loginError = desktopFailure
 // Rows from the top of a thread at which the next older page loads.
 const OLDER_THRESHOLD = 5
-export const LoadAppCredentials = Command.make('LoadAppCredentials', {}, () =>
-  Effect.tryPromise(() => readAppCredentials()).pipe(
-    Effect.map(credentials =>
-      Message.CompletedLoadAppCredentials({
-        credentials:
-          credentials === undefined
-            ? RuntimeCredentials.Absent()
-            : RuntimeCredentials.Present({
-                apiId: credentials.apiId,
-                apiHash: Redacted.make(credentials.apiHash),
-              }),
-      }),
-    ),
-    Effect.catch(() =>
-      Effect.succeed(
-        Message.CompletedLoadAppCredentials({
-          credentials: RuntimeCredentials.Absent(),
-        }),
-      ),
-    ),
-  ),
-)
 export const BeginLogin = Command.make(
   'BeginLogin',
   {
     args: {
-      apiId: Schema.String,
-      apiHash: Secret,
       phone: Secret,
       qr: Schema.Boolean,
     },
   },
-  ({ apiId, apiHash, phone, qr }) =>
+  ({ phone, qr }) =>
     Effect.gen(function* () {
       const random = yield* SecureRandom.SecureRandom
       const id = yield* random.uuidV4()
       return yield* Effect.tryPromise(() =>
         beginLogin(
           id,
-          Number(apiId),
-          Redacted.value(apiHash),
+          telegramApp.apiId,
+          telegramApp.apiHash,
           Redacted.value(phone),
           qr,
         ),
@@ -274,29 +247,24 @@ export const SubmitAnswer = Command.make(
       ),
     ),
 )
-export const Restore = Command.make(
-  'Restore',
-  {
-    args: { apiId: Schema.String, apiHash: Secret },
-  },
-  ({ apiId, apiHash }) =>
-    Effect.tryPromise(async () => {
-      const accounts = await restoreAccounts(
-        Number(apiId),
-        Redacted.value(apiHash),
-      )
-      const faces = await Promise.all(
-        accounts.map(account => accountFaces(account.id)),
-      )
-      return { accounts, faces: faces.flat() }
-    }).pipe(
-      Effect.map(({ accounts, faces }) =>
-        Message.CompletedRestore({ accounts, faces }),
-      ),
-      Effect.catch(() =>
-        Effect.succeed(Message.CompletedRestore({ accounts: [] })),
-      ),
+export const Restore = Command.make('Restore', {}, () =>
+  Effect.tryPromise(async () => {
+    const accounts = await restoreAccounts(
+      telegramApp.apiId,
+      telegramApp.apiHash,
+    )
+    const faces = await Promise.all(
+      accounts.map(account => accountFaces(account.id)),
+    )
+    return { accounts, faces: faces.flat() }
+  }).pipe(
+    Effect.map(({ accounts, faces }) =>
+      Message.CompletedRestore({ accounts, faces }),
     ),
+    Effect.catch(() =>
+      Effect.succeed(Message.CompletedRestore({ accounts: [] })),
+    ),
+  ),
 )
 export const Refresh = Command.make(
   'Refresh',
@@ -1168,21 +1136,8 @@ const startLogin = (
   ) {
     return $
   }
-  if (
-    !/^[1-9]\d*$/.test(model.apiId) ||
-    !/^[a-f\d]{32}$/i.test(Redacted.value(model.apiHash))
-  ) {
-    return $.evolve({
-      error: 'Enter a valid Telegram API ID and 32 character API hash.',
-    })
-  }
   return $.evolve({ status: 'Busy', error: '' }).run(
-    BeginLogin.make({
-      apiId: model.apiId,
-      apiHash: model.apiHash,
-      phone: phoneForLogin(model),
-      qr,
-    }),
+    BeginLogin.make({ phone: phoneForLogin(model), qr }),
   )
 }
 export const AppDef = Html.component({
@@ -1191,8 +1146,6 @@ export const AppDef = Html.component({
   message: Message,
 })
 export const update = AppDef.update({
-  UpdatedApiId: ($, { value }) => $.evolve({ apiId: value }),
-  UpdatedApiHash: ($, { value }) => $.evolve({ apiHash: value }),
   UpdatedPhone: ($, { value }) => $.evolve({ phone: value }),
   ClickedCountry: $ => $.evolve({ countryOpen: open => !open }),
   SelectedCountry: ($, { iso }) =>
@@ -1282,7 +1235,7 @@ export const update = AppDef.update({
       error: '',
       ...closedMenus,
     })
-    if (model.fixturePreview || model.appCredentials !== 'Supplied') {
+    if (model.fixturePreview) {
       return next
     }
     return startLogin(next, true)
@@ -1813,20 +1766,6 @@ export const update = AppDef.update({
     })
   },
   ClickedDismissMenu: $ => $.evolve(closedMenus),
-  CompletedLoadAppCredentials: ($, { credentials }) =>
-    $.model.status === 'Busy' || credentials._tag === 'Absent'
-      ? $.evolve({ starting: false })
-      : $.evolve({
-          appCredentials: 'Supplied',
-          apiId: credentials.apiId,
-          apiHash: credentials.apiHash,
-          status: 'Busy',
-        }).run(
-          Restore.make({
-            apiId: credentials.apiId,
-            apiHash: credentials.apiHash,
-          }),
-        ),
   CompletedRestore: ($, { accounts, faces }) => {
     const { model } = $
     const first = accounts[0]
@@ -1857,18 +1796,10 @@ export const update = AppDef.update({
       first === undefined &&
       model.login._tag === 'Editing' &&
       model.authEntry === 'Qr' &&
-      !model.fixturePreview &&
-      model.appCredentials === 'Supplied' &&
-      /^[1-9]\d*$/.test(model.apiId) &&
-      /^[a-f\d]{32}$/i.test(Redacted.value(model.apiHash))
+      !model.fixturePreview
     ) {
       return $.evolve({ starting: false, status: 'Busy', error: '' }).run(
-        BeginLogin.make({
-          apiId: model.apiId,
-          apiHash: model.apiHash,
-          phone: phoneForLogin(model),
-          qr: true,
-        }),
+        BeginLogin.make({ phone: phoneForLogin(model), qr: true }),
       )
     }
     return $.evolve({ starting: false, status: 'Ready' })
@@ -2069,9 +2000,6 @@ export const update = AppDef.update({
 })
 export const initialModel: Model = {
   login: Login.Editing(),
-  appCredentials: 'Manual',
-  apiId: '',
-  apiHash: Redacted.make(''),
   phone: Redacted.make(''),
   countryIso: defaultCountryIso,
   countryOpen: false,
@@ -2295,8 +2223,9 @@ export const App = AppDef.make({
       UiStruct.evolve(initialModel, {
         theme: () => storedTheme(),
         starting: () => true,
+        status: () => 'Busy' as const,
       }),
-    ).run(LoadAppCredentials.make()),
+    ).run(Restore.make()),
   update,
   view,
   subscriptions,

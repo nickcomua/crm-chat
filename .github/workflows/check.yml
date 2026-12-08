@@ -24,3 +24,28 @@ jobs:
           nix flake check --accept-flake-config --print-build-logs
           nix build .#website .#desktop --accept-flake-config --print-build-logs
           nix develop --accept-flake-config -c true
+      # `nix flake check` already built website-pages; this links it.
+      - name: Build GitHub Pages site
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: nix build .#website-pages --accept-flake-config --print-build-logs --out-link pages
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: pages
+
+  pages:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

@@ -5,6 +5,11 @@
 // a real last-message preview, opened history, a page reload and a browser
 // reopen that stay signed in. Never prints secrets.
 //
+// CRM_CHAT_WEBSITE_BASE is the path the site is served under (default /).
+// The GitHub Pages run serves .#website-pages under /crm-chat/ from a static
+// server, as GitHub Pages does. Every run checks that the page never asks for
+// an API ID or hash: they are built in (web/src/telegramApp.ts).
+//
 // The page runs the Rust Telegram client (crates/telegram-web) with TDLib in
 // one wasm module, the same client the desktop shell uses.
 import { spawn } from 'node:child_process'
@@ -71,12 +76,6 @@ if (approver === '' || !existsSync(approver)) {
   console.error('integration-test-web: CRM_CHAT_QR_APPROVER is missing')
   process.exit(1)
 }
-const apiId = process.env.TG_ID ?? ''
-const apiHash = process.env.TG_HASH ?? ''
-if (!/^[1-9]\d*$/.test(apiId) || !/^[a-fA-F\d]{32}$/.test(apiHash)) {
-  console.error('integration-test-web: app scope did not provide TG_ID and TG_HASH')
-  process.exit(1)
-}
 
 await mkdir(shots, { recursive: true })
 const work = await mkdtemp(join(tmpdir(), 'crm-web-login-'))
@@ -93,7 +92,7 @@ const server = spawn(serveScript, [root, String(port)], {
   env: process.env,
   stdio: ['ignore', 'inherit', 'inherit'],
 })
-const pageUrl = `http://127.0.0.1:${port}/`
+const pageUrl = `http://127.0.0.1:${port}${process.env.CRM_CHAT_WEBSITE_BASE ?? '/'}`
 const serverExit = new Promise((_, reject) => {
   server.once('exit', code => reject(new Error(`website server exited ${code}`)))
   server.once('error', reject)
@@ -329,12 +328,17 @@ try {
   // 1. QR login, approved by the saved test account.
   const qr = page.locator('img[alt="Telegram login QR code"]')
   const qrButton = page.getByRole('button', { name: /log in (by|with) qr/i })
+  const apiIdField = page.getByLabel('API ID', { exact: true })
   const qrDeadline = Date.now() + qrBudgetMs
   while (!(await visible(qr))) {
     assertNoFaults()
     if (Date.now() > qrDeadline) {
       await shot(page, '01-qr.png')
       throw fail(`QR was not visible within ${qrBudgetMs}ms`)
+    }
+    if (await visible(apiIdField)) {
+      await shot(page, '01-credentials.png')
+      throw fail('the page asked for an API ID and hash')
     }
     if ((await qrButton.count()) > 0 && (await qrButton.first().isEnabled().catch(() => false))) {
       await qrButton.first().click().catch(() => undefined)

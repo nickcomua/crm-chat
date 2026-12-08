@@ -12,7 +12,9 @@
 
 import type { Reply, Request } from './telegramProtocol'
 
-const WASM_JS = '/tdlib/crm-chat-telegram-web.js'
+// Under the site's base path: / in the shells, /crm-chat/ on GitHub Pages.
+const TDLIB_DIR = `${import.meta.env.BASE_URL}tdlib/`
+const WASM_JS = `${TDLIB_DIR}crm-chat-telegram-web.js`
 
 // One tab owns TDLib's files. A reloading page releases the lock when its
 // worker ends; a second tab gives up after this long.
@@ -70,7 +72,7 @@ const load = async (): Promise<WebModule> => {
     throw new Error('could not load TDLib')
   }
   const created = await factory({
-    locateFile: (path: string) => `/tdlib/${path}`,
+    locateFile: (path: string) => `${TDLIB_DIR}${path}`,
   })
   if (!isModule(created)) {
     throw new Error('could not load TDLib')

@@ -149,6 +149,16 @@
             runHook postInstall
           '';
         };
+        # The same site for GitHub Pages, which serves it under /crm-chat/.
+        # The check workflow deploys it from main.
+        websitePages = website.overrideAttrs {
+          pname = "crm-chat-website-pages";
+          CRM_CHAT_BASE = "/crm-chat/";
+        };
+        # Serves a site the way GitHub Pages does, for integration-test-web.
+        pagesServe = pkgs.writeShellScript "crm-chat-pages-serve" ''
+          exec ${pkgs.nodejs}/bin/node ${./integration/static-serve.mjs} "$1" "$2" /crm-chat/
+        '';
 
         desktop = craneLib.mkCargoDerivation (
           commonArgs
@@ -405,6 +415,10 @@
             }
             run playwright "$CRM_CHAT_PLAYWRIGHT_CHROMIUM"
             run system "$CRM_CHAT_SYSTEM_CHROMIUM"
+            CRM_CHAT_WEBSITE=${websitePages} \
+            CRM_CHAT_WEBSITE_SERVE=${pagesServe} \
+            CRM_CHAT_WEBSITE_BASE=/crm-chat/ \
+              run pages "$CRM_CHAT_SYSTEM_CHROMIUM"
           ''}
         '';
         # Live messaging and media against Telegram with the two saved test
@@ -469,9 +483,8 @@
           inherit (pkgs) nodejs;
         };
         # `vite preview` with web/vite.config.ts serves a website build. The
-        # config's middleware answers /runtime/telegram-app from TG_ID and
-        # TG_HASH. The native loader imports the config in place, so this
-        # directory can stay read-only.
+        # native loader imports the config in place, so this directory can
+        # stay read-only.
         vitePreviewRoot = pkgs.runCommand "crm-chat-vite-preview" {} ''
           mkdir -p $out
           ln -s ${webNodeModules}/node_modules $out/node_modules
@@ -489,18 +502,7 @@
             --host 127.0.0.1 --port "$2" --strictPort
         '';
         websiteServe = pkgs.writeShellScript "crm-chat-website-serve" ''
-          set -euo pipefail
-          if ! command -v secretspec >/dev/null 2>&1; then
-            echo "website-serve: secretspec is not on PATH" >&2
-            exit 1
-          fi
-          if ! command -v bws >/dev/null 2>&1; then
-            echo "website-serve: bws is not on PATH" >&2
-            exit 1
-          fi
-          export CRM_CHAT_SECRETS=${./secretspec.toml}
-          exec secretspec run -f "$CRM_CHAT_SECRETS" --provider bws --scope app -- \
-            ${vitePreview} "''${1:-${website}}" "''${2:-4173}"
+          exec ${vitePreview} "''${1:-${website}}" "''${2:-4173}"
         '';
         regenerateTdlibBindings = pkgs.writeShellScript "regenerate-tdlib-bindings" ''
           set -euo pipefail
@@ -520,6 +522,7 @@
           {
             inherit website wasm32 tdlib;
             inherit desktop;
+            website-pages = websitePages;
             default = desktop;
           }
           // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
@@ -534,8 +537,8 @@
               alejandra --check $src
               touch $out
             '';
-          # The preview server swaps builds behind a symlink and answers the
-          # credentials route. Stub sites keep this off the wasm build.
+          # The preview server swaps builds behind a symlink. Stub sites keep
+          # this off the wasm build.
           website-serve =
             pkgs.runCommand "crm-chat-website-serve-test" {
               nativeBuildInputs = [pkgs.curl];
@@ -544,8 +547,7 @@
               echo '<!doctype html>OLD' > old/index.html
               echo '<!doctype html>NEW' > new/index.html
               ln -s "$PWD/old" site
-              TG_ID=12345 TG_HASH=0123456789abcdef0123456789abcdef \
-                ${vitePreview} "$PWD/site" 4173 > preview.log 2>&1 &
+              ${vitePreview} "$PWD/site" 4173 > preview.log 2>&1 &
               for _ in $(seq 100); do
                 curl -sf http://127.0.0.1:4173/ > /dev/null && break
                 sleep 0.1
@@ -553,7 +555,6 @@
               curl -sf http://127.0.0.1:4173/ | grep -q OLD
               ln -sfn "$PWD/new" site
               curl -sf http://127.0.0.1:4173/ | grep -q NEW
-              curl -sf http://127.0.0.1:4173/runtime/telegram-app | grep -q '"apiId":"12345"'
               kill %1
               touch $out
             '';
@@ -566,6 +567,7 @@
               touch $out
             '';
           inherit website wasm32 desktop;
+          website-pages = websitePages;
           coreTypes = cargoTests;
           telegramTests = cargoTests;
           integrationOffline = cargoTests;

@@ -4,7 +4,7 @@ Read this before changing shells, the Rust core, or Telegram behavior. The produ
 
 ## Do not revive the legacy stack
 
-The old product lives at `~/Documents/crm-chat-legacy`. Use it as a reference. Do not import its history or port its architecture. Do not copy Clerk, Convex, or other legacy credentials into this repo. Telegram application credentials are the exception in KAM-56: the same BWS-held values are declared for runtime injection, not committed. See `docs/secrets.md`.
+The old product lives at `~/Documents/crm-chat-legacy`. Use it as a reference. Do not import its history or port its architecture. Do not copy Clerk, Convex, or other legacy credentials into this repo. Telegram application credentials are the exception: they are not secret, so they are committed in `web/src/telegramApp.ts` and built into the website and the desktop shell. See `docs/secrets.md`.
 
 Legacy shape: a React + Vite page talked to self-hosted Convex over WebSocket. A Rust worker talked to Telegram with grammers and to Convex with the Rust SDK. Clerk authenticated humans. The worker used Clerk machine-to-machine JWTs. Convex was the database, file store, and queue: worker jobs subscribed to `pendingWork` queries and spawned a tokio task per entity. There was no separate durable-workflow runtime and no worker HTTP API.
 
@@ -24,12 +24,12 @@ Login was phone-code or QR, then dialog sync, history scan, live updates, and me
 
 Public `nickcomua/crm-chat`, empty history. `main` moves only by pull-request merge. A ruleset blocks direct pushes, including from admins, and requires the `check` workflow. Do not merge to `main` and do not push `main`. Do not open or update a pull request until the local CI job has passed: `nix flake check`, `nix build .#website .#desktop`, and `nix develop -c true`.
 
-- `web/` is the web shell: an Effect UI (`effect/ui`) page with browser Telegram login and a Telegram Web chat shell. Read `web/AGENTS.md` and `web/node_modules/effect/AGENTS.md` before changing it. No React.
+- `web/` is the web shell: an Effect UI (`effect/ui`) page with browser Telegram login and a Telegram Web chat shell. Read `web/AGENTS.md` and `web/node_modules/effect/AGENTS.md` before changing it. No React. The `check` workflow deploys it from `main` to GitHub Pages (https://nickcomua.github.io/crm-chat/). See `docs/secrets.md`.
 - `desktop/` is the desktop shell: Tauri 2, packaged with crane as `cargo tauri build --no-bundle`. The Nix package is the app. AppImage and deb are withdrawn. It opens the same page; native Telegram TCP is KAM-43.
 - `crates/core` is the shared Rust core (`crm-chat-core`). It compiles for Linux and wasm32. TypeScript types are generated from it and committed at `web/src/generated/core.ts`. The core exports types only: no fixture function, no chat-list API, no sockets, no grammers. Design: `docs/plans/shared-core.md`.
 - Rust checks use crane, fenix, and `cargo clippy --all-targets -- --deny warnings`.
 - One dev shell: `nix develop`. Acceptance is `nix build` of the website and desktop package, plus `nix flake check`. A launched window is not the acceptance test.
-- No Convex, no Clerk, and no worker. Telegram application credentials are declared in `secretspec.toml` and injected at runtime by `secretspec run --provider bws`. They are not copied into the repo, not bundled, and not Vite build variables. See `docs/secrets.md`.
+- No Convex, no Clerk, and no worker. The Telegram application ID and hash are not secret. They live in `web/src/telegramApp.ts` and ship in every website build and the desktop shell. A static host such as GitHub Pages has no other way to supply them. The page never asks for them. Only the integration tools still read `TG_ID` and `TG_HASH` from BWS. See `docs/secrets.md`.
 - Effect skills are real files in `.agents/skills/`. Effect UI documentation and source ship inside `web/node_modules/effect/`.
 
-The page adapter is `web/src/telegram.ts`. In the desktop shell it calls Tauri commands backed by TDLib (`docs/plans/tdlib.md`), one database directory per account. In the browser it runs that same client and TDLib as WebAssembly in a worker and keeps each account in the Origin Private File System (Emscripten WasmFS with a patched toolchain, see `docs/plans/tdlib.md`). The core remains types only. Application API ID and hash come from SecretSpec at runtime. No credentials are bundled.
+The page adapter is `web/src/telegram.ts`. In the desktop shell it calls Tauri commands backed by TDLib (`docs/plans/tdlib.md`), one database directory per account. In the browser it runs that same client and TDLib as WebAssembly in a worker and keeps each account in the Origin Private File System (Emscripten WasmFS with a patched toolchain, see `docs/plans/tdlib.md`). The core remains types only. The page passes the built-in application API ID and hash (`web/src/telegramApp.ts`) to the client.

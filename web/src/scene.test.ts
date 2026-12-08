@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import * as Redacted from 'effect/Redacted'
 import { UiStruct } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
@@ -38,8 +37,6 @@ test('phone login requests 2FA then loads distinct chat types', () => {
     const s = yield* HtmlScene.make(App, {})
     s.given(initialModel)
       .click(HtmlLocator.role('button', { name: 'Log in by phone number' }))
-      .type(HtmlLocator.role('textbox', { name: 'API ID' }), '12345')
-      .type(HtmlLocator.label('API hash'), '0123456789abcdef0123456789abcdef')
       .type(
         HtmlLocator.role('textbox', { name: 'Phone number' }),
         '+31000000000',
@@ -130,12 +127,7 @@ test('opening a chat loads its message history', () => {
 test('QR login displays a scannable image', () => {
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, {})
-    s.given(
-      UiStruct.evolve(initialModel, {
-        apiId: '12345',
-        apiHash: Redacted.make('0123456789abcdef0123456789abcdef'),
-      }),
-    )
+    s.given(initialModel)
       .click(HtmlLocator.role('button', { name: 'Log in by QR code' }))
       .resolve(
         BeginLogin,
@@ -190,19 +182,14 @@ test('invalid 2FA answers announce the error and allow another attempt', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
-test('supplied application credentials are not rendered as inputs', () => {
+// The application ID and hash are built in (telegramApp.ts).
+test('the login card asks for no application credentials', () => {
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, {})
-    s.given(
-      UiStruct.evolve(initialModel, {
-        appCredentials: 'Supplied',
-        apiId: '12345',
-        apiHash: Redacted.make('0123456789abcdef0123456789abcdef'),
-      }),
-    )
-      .expect(HtmlLocator.role('textbox', { name: 'API ID' }))
+    s.given(initialModel)
+      .expect(HtmlLocator.label('API ID'))
       .toBeAbsent()
-      .expect(HtmlLocator.role('textbox', { name: 'API hash' }))
+      .expect(HtmlLocator.label('API hash'))
       .toBeAbsent()
       .expect(HtmlLocator.role('textbox', { name: 'Phone number' }))
       .toBeAbsent()
