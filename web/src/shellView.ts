@@ -73,9 +73,10 @@ const messageTail = <Message>(mine: boolean, h: Html.H<Message>) =>
   h.span.attr('aria-hidden', 'true').class(tailClass(mine))
 
 // Thin scrollbars in the theme's muted colour. `tg-scroll` marks scroll
-// areas for tests.
+// areas for tests. Overscroll stays inside, so pulling at the top of a list
+// on a phone scrolls it instead of reloading the page.
 const scrollClass =
-  'tg-scroll [scrollbar-color:color-mix(in_srgb,var(--tg-muted)_45%,transparent)_transparent] [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-[3px] [&::-webkit-scrollbar-thumb]:bg-[color-mix(in_srgb,var(--tg-muted)_45%,transparent)]'
+  'tg-scroll overscroll-contain [scrollbar-color:color-mix(in_srgb,var(--tg-muted)_45%,transparent)_transparent] [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-[3px] [&::-webkit-scrollbar-thumb]:bg-[color-mix(in_srgb,var(--tg-muted)_45%,transparent)]'
 
 const iconButtonClass =
   'flex size-9 shrink-0 items-center justify-center rounded-full text-tg-muted hover:bg-tg-hover'
@@ -92,14 +93,29 @@ const emptyPillClass =
   'rounded-full bg-black/35 px-[0.9rem] py-[0.45rem] text-[14px] text-white'
 
 // Header, messages and composer share one centred column, as in Telegram
-// Web; on a desktop the chat list floats as a card over the wallpaper.
+// Web; on a desktop the chat list floats as a card over the wallpaper. The
+// height is the visible one (`dvh`): on a phone `100vh` reaches under the
+// browser's address bar and hides the composer.
 const shellClass =
-  'flex h-screen text-tg-text [--tg-column:45.5rem] md:py-4 md:pl-4'
+  'flex h-dvh text-tg-text [--tg-column:45.5rem] md:py-4 md:pl-4'
 
 // No overflow clipping on the card: the menus open past its edge. The
 // list's scroll area carries the bottom corners instead.
 const listClass =
-  'min-h-0 border-r border-tg-border bg-tg-panel text-tg-text md:rounded-2xl md:border-r-0 md:shadow-[0_1px_3px_rgba(0,0,0,0.18)]'
+  'min-h-0 bg-tg-panel text-tg-text md:rounded-2xl md:shadow-[0_1px_3px_rgba(0,0,0,0.18)]'
+
+// Below `md` a submenu opens under its item, as wide as the menu, instead
+// of beside the menu, which a phone's width has no room for.
+const subMenuBelow =
+  'max-md:left-0 max-md:right-0 max-md:top-full max-md:ml-0 max-md:mr-0 max-md:mt-1 max-md:w-auto'
+
+// Text inputs are 16px on a touch screen, whatever its width: iOS zooms the
+// page into smaller ones when they take focus.
+const inputTextClass = 'text-[15px] pointer-coarse:text-[16px]'
+
+// The composer's row, also the channel's "Replies are off" bar.
+const composerRowClass =
+  'mx-auto flex w-full max-w-[calc(var(--tg-column)+2rem)] shrink-0 gap-2 px-3 pt-1 pb-3 md:px-4 md:pb-4'
 
 const composerClass =
   'min-h-[3.375rem] rounded-xl bg-tg-panel text-tg-text shadow-[0_1px_3px_rgba(0,0,0,0.18)]'
@@ -541,7 +557,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                         model.moreOpen
                           ? h.div
                               .class(
-                                `${menuClass} absolute left-full top-0 z-40 ml-2 w-52 py-2`,
+                                `${menuClass} absolute left-full top-0 z-40 ml-2 w-52 py-2 ${subMenuBelow}`,
                               )
                               .attrs({
                                 role: 'menu',
@@ -565,7 +581,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                 .children(searchIcon(h)),
               h.input
                 .class(
-                  'w-full rounded-full border-2 border-transparent bg-tg-hover py-[0.45rem] pr-4 pl-[2.6rem] text-[15px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary focus:bg-transparent',
+                  `w-full rounded-full border-2 border-transparent bg-tg-hover py-[0.45rem] pr-4 pl-[2.6rem] ${inputTextClass} text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary focus:bg-transparent`,
                 )
                 .attrs({
                   type: 'search',
@@ -670,9 +686,11 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
               const face = faceFor(model.faces, chat.id)
               const muted = model.mutedChatIds.includes(chat.id)
               return h.div.class('flex h-full w-full flex-col').children(
+                // A full-width bar on a phone, as in Telegram's apps; a
+                // floating card over the wallpaper from `md` up.
                 h.header
                   .class(
-                    'relative z-30 mx-auto mt-2 flex h-14 w-[calc(100%-2rem)] max-w-(--tg-column) shrink-0 items-center gap-2 rounded-xl bg-tg-panel px-2 text-tg-text shadow-[0_1px_3px_rgba(0,0,0,0.18)]',
+                    'relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-[0_1px_3px_rgba(0,0,0,0.18)] md:mx-auto md:mt-2 md:w-[calc(100%-2rem)] md:max-w-(--tg-column) md:rounded-xl',
                   )
                   .children(
                     h.button
@@ -747,7 +765,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                               model.autoDeleteOpen
                                 ? h.div
                                     .class(
-                                      `${menuClass} absolute right-full -top-1.5 z-40 mr-1 w-40 py-1.5`,
+                                      `${menuClass} absolute right-full -top-1.5 z-40 mr-1 w-40 py-1.5 ${subMenuBelow}`,
                                     )
                                     .attrs({
                                       role: 'menu',
@@ -840,7 +858,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                         virtualList
                           .viewport(
                             h.div.class(
-                              `${scrollClass} min-h-0 flex-1 overflow-y-auto px-4 py-3`,
+                              `${scrollClass} min-h-0 flex-1 overflow-y-auto px-3 py-3 md:px-4`,
                             ),
                           )
                           .children(
@@ -975,14 +993,16 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                 }),
                 chat.kind === 'Channel'
                   ? h.div
-                      .class(
-                        `${composerClass} flex h-12 shrink-0 items-center justify-center text-sm text-tg-muted`,
+                      .class(composerRowClass)
+                      .children(
+                        h.div
+                          .class(
+                            `${composerClass} flex flex-1 items-center justify-center text-sm text-tg-muted`,
+                          )
+                          .children('Replies are off'),
                       )
-                      .children('Replies are off')
                   : h.div
-                      .class(
-                        'mx-auto flex w-full max-w-[calc(var(--tg-column)+2rem)] shrink-0 items-end justify-center gap-2 px-4 pt-1 pb-4',
-                      )
+                      .class(`${composerRowClass} items-end justify-center`)
                       .children(
                         Option.match(model.recording, {
                           onNone: () =>
@@ -1016,7 +1036,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                   ),
                                 h.input
                                   .class(
-                                    'min-w-0 flex-1 bg-transparent px-2 py-[0.6rem] text-[15px] text-tg-text outline-none placeholder:text-tg-muted',
+                                    `min-w-0 flex-1 bg-transparent px-2 py-[0.6rem] ${inputTextClass} text-tg-text outline-none placeholder:text-tg-muted`,
                                   )
                                   .attrs({
                                     type: 'text',

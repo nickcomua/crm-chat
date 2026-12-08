@@ -234,7 +234,7 @@ const secondsLeft = (
 
 // The secret pill's shape; its colours say open, running or gone.
 const SECRET =
-  'self-start rounded-full border-0 px-[10px] py-[4px] text-[12.5px] leading-[1.4] font-semibold'
+  'min-w-0 self-start truncate rounded-full border-0 px-[10px] py-[4px] text-[12.5px] leading-[1.4] font-semibold'
 
 /**
  * Secret media shows like any other media. This pill starts Telegram's
@@ -317,8 +317,10 @@ const TAP =
 const BADGE =
   'absolute rounded-full bg-[rgba(0,0,0,0.45)] px-[7px] py-px text-[12px] text-white'
 
-/** Where the secret pill sits over media; gone when there is none. */
-const PILLS = 'absolute bottom-[8px] left-[8px] z-3 flex gap-[6px] empty:hidden'
+/** Where the secret pill sits over media; gone when there is none. It
+ *  stops short of the time in the corner, so on a narrow phone it truncates. */
+const PILLS =
+  'absolute bottom-[8px] left-[8px] z-3 flex max-w-[calc(100%-4.5rem)] gap-[6px] empty:hidden'
 
 /** What a visual media box shows before (or instead of) its full file. */
 const stillOf = (model: Model, media: Media) => {
@@ -961,8 +963,13 @@ const viewerButton = (
     .on('click', message)
     .children(icon)
 
+// The box the viewer's media fits in, set on the viewer: the whole width on
+// a phone (the arrows sit over the media), room for the arrows from `md` up.
+const VIEWER_BOX =
+  '[--tg-viewer-h:calc(100dvh_-_120px)] [--tg-viewer-w:100vw] md:[--tg-viewer-w:calc(100vw_-_140px)]'
+
 const VIEWER_MEDIA =
-  'tg-viewer-media block max-h-[calc(100vh_-_120px)] max-w-[calc(100vw_-_140px)] select-none'
+  'tg-viewer-media block max-h-(--tg-viewer-h) max-w-(--tg-viewer-w) select-none'
 
 const VIEWER_SIDE = 'absolute top-1/2 z-2 -translate-y-1/2'
 
@@ -1024,12 +1031,12 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
               // The preview is small; shown at the video's own size it
               // holds the place the video will take.
               .style({
-                width: `min(calc(100vw - 140px), ${media.width > 0 ? media.width : 960}px)`,
+                width: `min(var(--tg-viewer-w), ${media.width > 0 ? media.width : 960}px)`,
                 aspectRatio: `${media.width > 0 ? media.width : 16} / ${media.height > 0 ? media.height : 9}`,
               })
   return h.div
     .class(
-      'fixed inset-0 z-100 flex items-center justify-center bg-[rgba(0,0,0,0.92)] text-white',
+      `fixed inset-0 z-100 flex items-center justify-center bg-[rgba(0,0,0,0.92)] text-white ${VIEWER_BOX}`,
     )
     .attrs({
       role: 'dialog',
@@ -1068,7 +1075,7 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
         ),
       h.div
         .class(
-          'tg-viewer-stage relative z-1 flex max-h-[calc(100vh_-_120px)] max-w-[calc(100vw_-_140px)] items-center justify-center overflow-hidden',
+          'tg-viewer-stage relative z-1 flex max-h-(--tg-viewer-h) max-w-(--tg-viewer-w) items-center justify-center overflow-hidden',
         )
         .children(
           content,
@@ -1109,7 +1116,7 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
         ? null
         : h.div
             .class(
-              'absolute bottom-[18px] left-1/2 z-2 max-w-[min(640px,90vw)] -translate-x-1/2 rounded-[12px] bg-[rgba(0,0,0,0.5)] px-[14px] py-[8px] text-center text-[15px]',
+              'absolute bottom-[18px] left-1/2 z-2 w-max max-w-[min(640px,calc(100vw_-_2rem))] -translate-x-1/2 rounded-[12px] bg-[rgba(0,0,0,0.5)] px-[14px] py-[8px] text-center text-[15px]',
             )
             .children(media.caption),
     )
