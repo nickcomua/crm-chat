@@ -2064,7 +2064,7 @@ const themeToggle = (model: Model, h: Html.H<Message>) =>
 export const view = (h: Html.H<Message>, model: Model) =>
   h.div
     .class(
-      `app-wallpaper relative min-h-screen ${model.theme === 'Night' ? 'theme-night' : 'theme-day'}`,
+      `app-wallpaper relative min-h-dvh ${model.theme === 'Night' ? 'theme-night' : 'theme-day'}`,
     )
     .children(
       !model.starting && showLogin(model) ? themeToggle(model, h) : null,
@@ -2073,7 +2073,7 @@ export const view = (h: Html.H<Message>, model: Model) =>
         : h.p
             .attr('role', 'alert')
             .class(
-              'absolute left-1/2 top-3 z-50 -translate-x-1/2 rounded-xl bg-[#3a2428] px-4 py-2 text-sm text-[#ffb4b4]',
+              'absolute left-1/2 top-3 z-50 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-xl bg-[#3a2428] px-4 py-2 text-center text-sm text-[#ffb4b4]',
             )
             .children(model.error),
       model.starting

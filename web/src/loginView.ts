@@ -294,12 +294,14 @@ const headingFor = (model: Model): string => {
 export const loginScreen = (model: Model, h: Html.H<Message>) => {
   const disabled = model.status === 'Busy'
   const showLogo = model.login._tag !== 'Qr'
+  // On a phone the form fills the screen, as in Telegram's apps, with room
+  // above it for the theme button; from `md` up it is a card.
   return h.div
-    .class('flex min-h-screen items-center justify-center px-6 py-10')
+    .class('flex min-h-dvh justify-center md:items-center md:px-6 md:py-10')
     .children(
       h.section
         .class(
-          'flex w-full max-w-[392px] flex-col items-center gap-5 rounded-[28px] bg-tg-card px-6 py-8 text-tg-text shadow-[0_16px_40px_rgba(0,0,0,0.12)]',
+          'flex w-full flex-col items-center justify-center gap-5 bg-tg-card px-6 pt-16 pb-8 text-tg-text md:max-w-[392px] md:rounded-[28px] md:py-8 md:shadow-[0_16px_40px_rgba(0,0,0,0.12)]',
         )
         .attr('aria-label', 'Telegram login')
         .children(

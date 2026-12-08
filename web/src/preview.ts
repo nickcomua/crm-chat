@@ -70,7 +70,7 @@ const hugeLines = () => {
 const picture = (from: string, to: string, label: string): string =>
   'data:image/svg+xml,' +
   encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient></defs><rect width="320" height="240" fill="url(#g)"/><circle cx="240" cy="70" r="34" fill="#fff" opacity="0.5"/><text x="20" y="220" font-family="sans-serif" font-size="28" fill="#fff">${label}</text></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240" viewBox="0 0 320 240"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient></defs><rect width="320" height="240" fill="url(#g)"/><circle cx="240" cy="70" r="34" fill="#fff" opacity="0.5"/><text x="20" y="220" font-family="sans-serif" font-size="28" fill="#fff">${label}</text></svg>`,
   )
 
 const mediaOf = (
