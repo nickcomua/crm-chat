@@ -112,7 +112,7 @@ The `check` workflow publishes `nix build .#website-pages` to
 https://nickcomua.github.io/crm-chat/ on every push to `main`. That package is
 the website built with the base path `/crm-chat/` (`CRM_CHAT_BASE` in
 `web/vite.config.ts`), with the same built-in application credentials.
-`nix run .#integration-test-web` logs in to that build too, served under
+`nix run .#integration-test-login` logs in to that build too, served under
 `/crm-chat/` by a static server (`integration/static-serve.mjs`).
 
 ## Providing values
