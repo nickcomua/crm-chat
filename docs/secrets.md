@@ -51,9 +51,12 @@ If those names still exist in BWS, leave them. Do not delete or change them.
 The authenticated check copies the desktop TDLib directory. It does not read
 a session file or a grammers session.
 
-`CACHIX_AUTH_TOKEN` remains optional build-tooling material. GitHub Actions
-still reads that token from GitHub's secret store. Local BWS configuration is
-not copied to a runner. Nix checks and package builds do not need vault access.
+`ATTIC_TOKEN` is optional build-tooling material: push access to the
+`nickcomua` Attic cache on alta (`https://cache.kaminazuma.com/nickcomua`).
+GitHub Actions reads its own copy from GitHub's secret store and pushes what
+it builds with `.github/attic-push.sh`. Local BWS configuration is not copied
+to a runner. Pulling from the cache needs no token, and Nix checks and package
+builds do not need vault access.
 
 No Clerk, Convex, or other legacy credentials are declared.
 

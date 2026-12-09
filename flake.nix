@@ -12,16 +12,23 @@
     };
   };
 
+  # The nickcomua cache is Attic on alta; CI pushes what it builds there.
+  # Machines on the awl mesh VPN reach it directly at alta.awl; the public
+  # address is the fallback. Both have the same priority, and Nix keeps the
+  # listed order between equal priorities. Off awl, Nix warns once per command
+  # that alta.awl does not resolve and goes on without it. Both serve paths
+  # signed with the key below, so the plain-HTTP address is still verified.
   nixConfig = {
     extra-substituters = [
       "https://cache.nixos.org"
       "https://nix-community.cachix.org"
-      "https://nickcomua.cachix.org"
+      "http://alta.awl/nickcomua"
+      "https://cache.kaminazuma.com/nickcomua"
     ];
     extra-trusted-public-keys = [
       "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
       "nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs="
-      "nickcomua.cachix.org-1:stcsazuAJ0uhVu6i4yXinhDenHEwKngOtystEXf++so="
+      "nickcomua:Jm9A/GR24HZdL8kAsbjZgki0f3+Kn/41oKp4YrWcQPQ="
     ];
   };
 

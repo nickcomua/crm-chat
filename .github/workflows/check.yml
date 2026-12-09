@@ -8,22 +8,38 @@ on:
 permissions:
   contents: read
 
+# Nix binary cache: Attic on alta (nickcomua/nixos,
+# flake-parts/hosts/alta/attic.nix). Pulling is public; pushing uses the
+# ATTIC_TOKEN secret. Runners are not on awl, so the flake's
+# http://alta.awl/nickcomua fails to resolve and Nix skips it with a warning.
+env:
+  ATTIC_CACHE: https://cache.kaminazuma.com/nickcomua
+  ATTIC_PUBLIC_KEY: "nickcomua:Jm9A/GR24HZdL8kAsbjZgki0f3+Kn/41oKp4YrWcQPQ="
+
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: DeterminateSystems/nix-installer-action@main
-      - uses: cachix/cachix-action@v16
         with:
-          name: nickcomua
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          extraPullNames: nix-community
+          extra-conf: |
+            extra-substituters = https://nix-community.cachix.org ${{ env.ATTIC_CACHE }}
+            extra-trusted-public-keys = nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs= ${{ env.ATTIC_PUBLIC_KEY }}
+      - name: Record store contents
+        run: nix path-info --all > "$RUNNER_TEMP/store-before"
       - name: Build and check
         run: |
           nix flake check --accept-flake-config --print-build-logs
           nix build .#website .#desktop --accept-flake-config --print-build-logs
           nix develop --accept-flake-config -c true
+      # Also after a failed build, so the next run reuses what did build.
+      - name: Push new store paths to Attic
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+        run: .github/attic-push.sh "$RUNNER_TEMP/store-before"
       # `nix flake check` already built website-pages; this links it.
       - name: Build GitHub Pages site
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
