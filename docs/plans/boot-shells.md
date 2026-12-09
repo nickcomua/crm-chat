@@ -59,7 +59,7 @@ The deb was withdrawn after review confirmed its executable requires a Nix-store
 
 ## CI
 
-In scope. `.github/workflows/check.yml` uses Determinate's Nix installer and `cachix/cachix-action` for `nickcomua`, pulling `nix-community` as well. The flake `nixConfig` trusts `cache.nixos.org`, `nix-community.cachix.org`, and `nickcomua.cachix.org`. The job runs `nix flake check` (website, wasm32, clippy, strict TypeScript, Foldkit oxlint, `@effect/eslint-plugin`), builds the website and the Tauri package, and enters the dev shell. The new repo's ruleset requires this `check` status before merge, in addition to blocking direct pushes to `main`. macOS is not a required runner.
+In scope. `.github/workflows/check.yml` uses Determinate's Nix installer and pulls from `nix-community` and the `nickcomua` Attic cache on alta (`https://cache.kaminazuma.com/nickcomua`); after the build it pushes every new store path there with `.github/attic-push.sh` and the `ATTIC_TOKEN` secret. The flake `nixConfig` trusts `cache.nixos.org`, `nix-community.cachix.org`, and the Attic cache, tried first over the awl mesh VPN (`http://alta.awl/nickcomua`) and then at its public address. CI is not on awl and uses only the public address. The job runs `nix flake check` (website, wasm32, clippy, strict TypeScript, Foldkit oxlint, `@effect/eslint-plugin`), builds the website and the Tauri package, and enters the dev shell. The new repo's ruleset requires this `check` status before merge, in addition to blocking direct pushes to `main`. macOS is not a required runner.
 
 ## Cutover and build order
 

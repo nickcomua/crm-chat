@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// Live messaging and media check for the website, against real Telegram.
+// Live messaging and media check against real Telegram, in either shell
+// (CRM_CHAT_SHELL=web or desktop, integration/driver.mjs): the website in
+// Chromium, or the desktop app in WebKitGTK.
 //
 // The page logs in by QR as the first saved test account (A), approved by
 // the native helper (integration/desktop). The second saved account (B) is
-// the peer: the helper sends from B and reads what B received. Checks, in a
-// real Chromium:
+// the peer: the helper sends from B and reads what B received. Checks:
 //   - real-time: a text B sends shows in the open chat without a reload;
 //   - receiving: photo, video, round video message, voice, document, and a
 //     secret photo render; the photo opens fullscreen; the round video and
@@ -14,26 +15,21 @@
 //     also after a reload;
 //   - sending: text and every media kind through the paper clip, confirmed
 //     by what B receives.
-// Screenshots go to CRM_CHAT_WEB_SHOTS. Never prints secrets or names.
+// Screenshots go to CRM_CHAT_SHOTS. Never prints secrets or names.
 //
-// CRM_CHAT_WEB_URL tests an already running page (a dev server) instead of
-// serving the website build.
+// On the web, CRM_CHAT_WEB_URL tests an already running page (a dev server)
+// instead of serving the website build.
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { shellFromEnv } from './driver.mjs'
 
-const shots = process.env.CRM_CHAT_WEB_SHOTS ?? join(tmpdir(), 'crm-chat-web-media')
+const shots = process.env.CRM_CHAT_SHOTS ?? join(tmpdir(), 'crm-chat-media')
 const helper = process.env.CRM_CHAT_QR_APPROVER ?? ''
-const playwrightCore = process.env.PLAYWRIGHT_CORE ?? ''
-const chromium = process.env.CHROMIUM ?? ''
-const givenUrl = process.env.CRM_CHAT_WEB_URL ?? ''
-const root = process.env.CRM_CHAT_WEBSITE ?? ''
-const serveScript = process.env.CRM_CHAT_WEBSITE_SERVE ?? ''
 
 const redact = text =>
   String(text)
@@ -44,18 +40,8 @@ const redact = text =>
 const note = line => console.log(redact(line))
 const fail = message => new Error(message)
 
-for (const [name, value] of [
-  ['CRM_CHAT_QR_APPROVER', helper],
-  ['PLAYWRIGHT_CORE', playwrightCore],
-  ['CHROMIUM', chromium],
-]) {
-  if (value === '' || !existsSync(value)) {
-    console.error(`integration-test-web-media: ${name} is missing`)
-    process.exit(1)
-  }
-}
-if (givenUrl === '' && (!existsSync(join(root, 'index.html')) || !existsSync(serveScript))) {
-  console.error('integration-test-web-media: set CRM_CHAT_WEB_URL or CRM_CHAT_WEBSITE and CRM_CHAT_WEBSITE_SERVE')
+if (helper === '' || !existsSync(helper)) {
+  console.error('integration-test-media: CRM_CHAT_QR_APPROVER is missing')
   process.exit(1)
 }
 
@@ -180,16 +166,6 @@ const circleEdge = async (locator, file) => {
   return { worst }
 }
 
-const freePort = () =>
-  new Promise((resolve, reject) => {
-    const probe = createServer()
-    probe.once('error', reject)
-    probe.listen(0, '127.0.0.1', () => {
-      const { port } = probe.address()
-      probe.close(() => resolve(port))
-    })
-  })
-
 const decodeQr = async file => {
   const out = await run('zbarimg', ['-q', '--raw', file])
   const link = out
@@ -203,8 +179,8 @@ const decodeQr = async file => {
 }
 
 // The whole run must finish in this time; a stuck step fails it instead of
-// hanging (CRM_CHAT_WEB_LIMIT_S overrides).
-const RUN_LIMIT_MS = Number(process.env.CRM_CHAT_WEB_LIMIT_S ?? 600) * 1000
+// hanging (CRM_CHAT_LIMIT_S overrides).
+const RUN_LIMIT_MS = Number(process.env.CRM_CHAT_LIMIT_S ?? 600) * 1000
 setTimeout(() => {
   console.log(`FAIL the run took longer than ${RUN_LIMIT_MS / 1000}s`)
   process.exit(1)
@@ -214,8 +190,7 @@ const work = await mkdtemp(join(tmpdir(), 'crm-web-media-'))
 // Messages from before this run do not count as received.
 const runStarted = Math.floor(Date.now() / 1000) - 5
 await mkdir(shots, { recursive: true })
-let server
-let browser
+let opened
 let failed = false
 const results = []
 const check = (name, ok, detail = '') => {
@@ -227,19 +202,6 @@ const check = (name, ok, detail = '') => {
 }
 
 try {
-  let pageUrl = givenUrl
-  if (pageUrl === '') {
-    const port = await freePort()
-    server = spawn(serveScript, [root, String(port)], { stdio: 'ignore' })
-    pageUrl = `http://127.0.0.1:${port}/`
-    for (let tries = 0; tries < 200; tries += 1) {
-      if (await fetch(pageUrl).then(r => r.ok, () => false)) {
-        break
-      }
-      await delay(100)
-    }
-  }
-  note(`page ${pageUrl}`)
   const files = await makeMedia(work)
   note('media files made')
   const peerTitle = (await helperRun('peer'))
@@ -252,53 +214,43 @@ try {
   }
   note('peer chat found')
 
-  const { chromium: playwright } = await import(playwrightCore)
-  // CRM_CHAT_WEB_PROFILE keeps the browser (and its signed-in session)
-  // between runs, so a run skips the QR login.
-  const profile = process.env.CRM_CHAT_WEB_PROFILE ?? join(work, 'profile')
-  browser = await playwright.launchPersistentContext(profile, {
-    executablePath: chromium,
-    headless: process.env.CRM_CHAT_WEB_HEADED !== '1',
-    viewport: { width: 1440, height: 900 },
-    // Media plays in the test like after a user's tap.
-    // Chromium's fake microphone (a beep) stands in for a real one.
-    args: [
-      '--disable-dev-shm-usage',
-      '--autoplay-policy=no-user-gesture-required',
-      '--use-fake-ui-for-media-stream',
-      '--use-fake-device-for-media-stream',
-    ],
-    permissions: ['microphone'],
+  // CRM_CHAT_PROFILE keeps the browser profile or the app's data (and so the
+  // signed-in session) between runs, so a run skips the QR login.
+  const profile = process.env.CRM_CHAT_PROFILE ?? join(work, 'profile')
+  opened = await shellFromEnv({
+    profile,
+    web: {
+      // Media plays in the test like after a user's tap.
+      // Chromium's fake microphone (a beep) stands in for a real one.
+      args: [
+        '--autoplay-policy=no-user-gesture-required',
+        '--use-fake-ui-for-media-stream',
+        '--use-fake-device-for-media-stream',
+      ],
+      permissions: ['microphone'],
+    },
   })
-  const page = browser.pages()[0] ?? (await browser.newPage())
-  // Records who revokes object URLs, to explain a dead blob: src.
-  await page.addInitScript(() => {
-    const revoke = URL.revokeObjectURL.bind(URL)
-    window.__revoked = []
-    URL.revokeObjectURL = url => {
-      window.__revoked.push(`${url} ${new Error().stack?.split('\n').slice(2, 6).join(' <- ')}`)
-      return revoke(url)
-    }
-  })
-  const faults = []
-  page.on('pageerror', error => faults.push(redact(error.message).slice(0, 300)))
-  page.on('console', message => {
-    if (message.type() === 'error') {
-      faults.push(redact(message.text()).slice(0, 300))
-    }
-  })
-  const shot = name => page.screenshot({ path: join(shots, name) }).catch(() => undefined)
+  const page = opened.shell
+  note(`shell ${opened.label}`)
+  // Page errors and console errors, for the summary.
+  const faults = async () =>
+    (await page.problems())
+      .filter(event => event.kind !== 'console' || event.type === 'error')
+      .map(event => redact(event.text).slice(0, 300))
+  const shot = name => page.screenshot(join(shots, name)).catch(() => undefined)
 
   // 1. Log in by QR as account A, unless the kept profile is signed in.
-  await page.goto(pageUrl, { waitUntil: 'domcontentloaded' })
   const qr = page.locator('img[alt="Telegram login QR code"]')
   // The real chat with the peer, not the loading screen's placeholder rows.
   const signedIn = page.locator('.chat-row').filter({ hasText: peerTitle }).first()
-  await Promise.race([
-    qr.waitFor({ state: 'visible', timeout: 60_000 }),
-    signedIn.waitFor({ state: 'visible', timeout: 60_000 }),
-  ])
-  if (await qr.isVisible().catch(() => false)) {
+  const shown = Date.now() + 60_000
+  while (!(await qr.isVisible()) && !(await signedIn.isVisible())) {
+    if (Date.now() > shown) {
+      throw fail('neither the QR nor the chat list showed within 60s')
+    }
+    await delay(200)
+  }
+  if (await qr.isVisible()) {
     const qrFile = join(work, 'qr.png')
     await qr.screenshot({ path: qrFile })
     const link = await decodeQr(qrFile)
@@ -385,18 +337,20 @@ try {
   const rows = () => thread.locator('[data-key]')
   const newestRow = () => rows().last()
   const newestKey = () => newestRow().getAttribute('data-key').catch(() => '')
+  // `shows` is a CSS selector, or a function from the row to a locator.
+  const within = (row, shows) => (typeof shows === 'function' ? shows(row) : row.locator(shows))
   const receive = async (label, args, shows) => {
     const before = await newestKey()
     await helperRun('peer-send', ...args)
     const ok = await waitFor(label, async () =>
-      (await newestKey()) !== before && (await newestRow().locator(shows).count()) > 0,
+      (await newestKey()) !== before && (await within(newestRow(), shows).count()) > 0,
     )
     check(`receive ${label}`, ok)
     return ok
   }
 
-  // CRM_CHAT_WEB_ONLY=send skips receiving, to iterate on sending.
-  const only = process.env.CRM_CHAT_WEB_ONLY ?? ''
+  // CRM_CHAT_ONLY=send skips receiving, to iterate on sending.
+  const only = process.env.CRM_CHAT_ONLY ?? ''
   if (only === '') {
   if (await receive('photo', ['photo', files.photo], '.tg-bubble-visual img.tg-media-fill')) {
     const loadedPhoto = await waitFor('photo file', async () =>
@@ -417,7 +371,7 @@ try {
       check('fullscreen photo is large', (box?.width ?? 0) >= 700, `${Math.round(box?.width ?? 0)}px wide`)
     }
     await shot('04-viewer.png')
-    await page.keyboard.press('Escape')
+    await page.press('Escape')
     check('viewer closes on Escape', await waitFor('close', async () => (await viewer.count()) === 0, 5_000))
   }
 
@@ -431,7 +385,7 @@ try {
     const edge = await circleEdge(note, join(shots, '05a-round-edge.png'))
     check('round video has a clean edge', edge.worst <= 60, `worst edge pixel differs by ${edge.worst} from the video's colour`)
     const box = await note.boundingBox()
-    const at = (dx, dy) => page.mouse.click(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy)
+    const at = (dx, dy) => page.clickAt(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy)
     await at(0, 0)
     const playing = await waitFor('note plays', async () =>
       (await note.getAttribute('data-playing')) === 'true' && (await time()) > 0.3,
@@ -441,7 +395,7 @@ try {
     check('progress ring fills', offset > 0 && offset < 2 * Math.PI * 117 - 1, `dashoffset ${offset}`)
     await shot('05-video-note.png')
     // Three o'clock on the ring is a quarter of the way through.
-    await page.waitForTimeout(300)
+    await delay(300)
     await at(box.width / 2 - 6, 0)
     const quarter = (await waitFor('seek', async () => {
       const t = await time()
@@ -468,7 +422,7 @@ try {
     )
     note(`video viewer waited ${Date.now() - opened}ms`)
     await shot('06-video.png')
-    await page.keyboard.press('Escape')
+    await page.press('Escape')
   }
 
   // A big video downloads with a progress ring in the viewer, then plays.
@@ -484,7 +438,7 @@ try {
       // Shown as Telegram does: the preview at full size, the ring centred.
       const ring = await viewer.getByRole('progressbar', { name: 'Downloading' }).boundingBox()
       const still = await viewer.locator('.tg-viewer-still').boundingBox().catch(() => null)
-      const viewport = page.viewportSize() ?? { width: 1440, height: 900 }
+      const viewport = await page.viewport()
       const centred =
         ring !== null &&
         Math.abs(ring.x + ring.width / 2 - viewport.width / 2) < 40 &&
@@ -501,7 +455,7 @@ try {
       180_000,
     )
     check('the big video plays once downloaded', playing)
-    await page.keyboard.press('Escape')
+    await page.press('Escape')
   }
 
   // A voice note plays in Telegram's player: waveform, play/pause, seek.
@@ -536,11 +490,22 @@ try {
   }
 
   // A document shows its own name and downloads.
-  if (await receive('document', ['document', files.document], ':text("notes.txt")')) {
+  if (await receive('document', ['document', files.document], row => row.getByText('notes.txt'))) {
     await newestRow().getByRole('button', { name: /Download notes.txt/ }).click()
+    const downloaded = await waitFor('doc', async () => (await newestRow().getByText('tap to save').count()) > 0)
     check(
       'document downloads',
-      await waitFor('doc', async () => (await newestRow().getByText('tap to save').count()) > 0),
+      downloaded,
+      downloaded
+        ? ''
+        : await thread
+            .evaluate(el => {
+              const rows = [...el.querySelectorAll('[data-key]')]
+              const last = rows.at(-1)
+              return `rows=${rows.length} newest=${last?.getAttribute('data-key')?.slice(-6)} text=${JSON.stringify((last?.textContent ?? '').replace(/\s+/g, ' ').slice(0, 120))} anywhere=${el.textContent?.includes('tap to save')}`
+            })
+            .then(async detail => `${detail} engine=${await newestRow().getByText('tap to save').count().catch(error => error.message)}`)
+            .catch(error => `no detail: ${error.message}`),
     )
     await shot('08-document.png')
   }
@@ -578,8 +543,8 @@ try {
     )
     await shot('11-secret-kept.png')
     // After a reload the kept photo is still in the chat.
-    await page.waitForTimeout(3_000)
-    await page.reload({ waitUntil: 'domcontentloaded' })
+    await delay(3_000)
+    await page.reload()
     await page.locator('.chat-row').filter({ hasText: peerTitle }).first().click({ timeout: 60_000 })
     check(
       'kept photo survives a reload',
@@ -627,7 +592,7 @@ try {
   // A document over the client's 64 MB byte limit: TDLib downloads it and
   // the page reads it from OPFS itself, with progress, and saves it whole.
   if (only === '' || only === 'bigdoc') {
-    if (await receive('big document', ['document', files.bigFile], ':text("archive.bin")')) {
+    if (await receive('big document', ['document', files.bigFile], row => row.getByText('archive.bin'))) {
       await newestRow().getByRole('button', { name: /Download archive.bin/ }).click()
       check(
         'a big document shows download progress',
@@ -642,12 +607,8 @@ try {
       check('a big document downloads', saved, await newestRow().locator('.tg-media-meta').innerText().catch(() => ''))
       await shot('08b-big-document.png')
       if (saved) {
-        const download = page.waitForEvent('download', { timeout: 30_000 })
-        await newestRow().getByRole('button', { name: /Save archive.bin/ }).click()
-        const size = await download
-          .then(file => file.path())
-          .then(path => stat(path))
-          .then(info => info.size)
+        const size = await page
+          .download(() => newestRow().getByRole('button', { name: /Save archive.bin/ }).click(), 30_000)
           .catch(() => -1)
         const want = (await stat(files.bigFile)).size
         check('the saved big document is complete', size === want, `${size} of ${want} bytes`)
@@ -690,13 +651,13 @@ try {
       )
     const firstAt = Date.now()
     const first = await sample()
-    await page.waitForTimeout(3_000)
+    await delay(3_000)
     const second = await sample()
     note(`  before reload: ${first}% to ${second}% in ${((Date.now() - firstAt) / 1000).toFixed(0)}s`)
     await shot('20-before-reload.png')
-    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.reload()
     const listBack = await waitFor('list after reload', async () => (await page.locator('.chat-row').count()) > 0, 60_000)
-    check('the page loads again after reloading mid-upload', listBack, faults.slice(-2).join(' | '))
+    check('the page loads again after reloading mid-upload', listBack, (await faults()).slice(-2).join(' | '))
     if (listBack) {
       await page.locator('.chat-row').filter({ hasText: peerTitle }).first().click()
       await page.getByRole('textbox', { name: 'Message' }).waitFor({ timeout: 30_000 })
@@ -706,8 +667,8 @@ try {
         return key !== beforeKey
       }, 30_000)
       check('the interrupted message is still in the chat', pending)
-      if (process.env.CRM_CHAT_WEB_OUTBOX === '1') {
-        // Diagnosis: what is staged, and what the outbox records say.
+      if (process.env.CRM_CHAT_OUTBOX === '1' && page.target === 'web') {
+        // Diagnosis: what is staged in OPFS, and what the outbox records say.
         const listing = await page.evaluate(async () => {
           const out = []
           const walk = async (dir, path, depth) => {
@@ -727,7 +688,7 @@ try {
         })
         for (const line of listing) note(`  opfs: ${line.slice(0, 260)}`)
       }
-      if (process.env.CRM_CHAT_WEB_FRESH_AFTER_RELOAD === '1') {
+      if (process.env.CRM_CHAT_FRESH_AFTER_RELOAD === '1') {
         // Diagnosis: a brand-new upload after the reload, next to the
         // recovered one.
         await page.getByLabel('Attach').setInputFiles(files.bigVideo)
@@ -775,13 +736,13 @@ try {
       }
     }
   }
-  // CRM_CHAT_WEB_ONLY=reload stops after the reload scenario.
+  // CRM_CHAT_ONLY=reload stops after the reload scenario.
   if (only !== 'reload' && only !== 'bigdoc' && only !== 'saved') {
 
   // 6. Sending from the page.
   const textNonce = `sent-${Date.now().toString(36)}`
   await page.getByRole('textbox', { name: 'Message' }).fill(textNonce)
-  await page.keyboard.press('Enter')
+  await page.press('Enter')
   check('send text', await waitFor('text', async () => (await bubbleWith(textNonce).count()) > 0, 20_000))
 
   // The paper clip opens the browser's file picker at once (no type menu);
@@ -791,22 +752,35 @@ try {
     [files.video, 'video', '[aria-label="Play video"]'],
     // Telegram turns an Opus .ogg into a voice message, as in its own apps.
     [files.voice, 'voice', '.tg-listen-voice'],
-    [files.audio, 'audio', ':text("tune.mp3")'],
-    [files.document, 'document', ':text("notes.txt")'],
-    [files.animation, 'animation', ':text("GIF"), video'],
+    [files.audio, 'audio', row => row.getByText('tune.mp3')],
+    [files.document, 'document', row => row.getByText('notes.txt')],
+    [files.animation, 'animation', row => row.getByText('GIF').or(row.locator('video'))],
     [files.sticker, 'photo', 'img.tg-media-fill'],
     [files.bigPhoto, 'big photo', 'img.tg-media-fill'],
     [files.bigVideo, 'big video', '[aria-label="Play video"]'],
   ]
   const lastRow = () => thread.locator('[data-key]').last()
   const lastKey = () => lastRow().getAttribute('data-key').catch(() => '')
-  const pickerOpens = page.waitForEvent('filechooser', { timeout: 10_000 }).then(
-    chooser => chooser.isMultiple(),
-    () => undefined,
-  )
-  await page.locator('label.tg-attach').click()
-  const multiple = await pickerOpens
-  check('the paper clip opens the file picker', multiple !== undefined, multiple ? 'several files allowed' : '')
+  // A click on the paper clip reaches its file input, which is what opens
+  // the picker. The click is cancelled so no picker opens: neither shell's
+  // automation could close it.
+  const multiple = await page.evaluate(() => {
+    const label = document.querySelector('label.tg-attach')
+    const input = label?.querySelector('input[type="file"]')
+    if (input === null || input === undefined) {
+      return undefined
+    }
+    let reached = false
+    const stop = event => {
+      reached = true
+      event.preventDefault()
+    }
+    input.addEventListener('click', stop)
+    label.click()
+    input.removeEventListener('click', stop)
+    return reached ? input.multiple : undefined
+  })
+  check('the paper clip opens the file picker', multiple !== undefined && multiple !== null, multiple ? 'several files allowed' : '')
   for (const [file, kind, shows] of sendKinds) {
     const before = await lastKey()
     await page.getByLabel('Attach').setInputFiles(file)
@@ -817,7 +791,7 @@ try {
         error = await alert.first().innerText()
         return true
       }
-      return (await lastKey()) !== before && (await lastRow().locator(shows).count()) > 0
+      return (await lastKey()) !== before && (await within(lastRow(), shows).count()) > 0
     }, 60_000)
     check(`send ${kind}`, sent && error === '', error)
     // A big file shows at once, with an upload spinner, until Telegram has it.
@@ -850,10 +824,15 @@ try {
         async () => (await thread.getByRole('status', { name: 'Sending' }).count()) === 0,
         90_000,
       )
-      check(`${kind} finishes uploading`, uploaded, `${((Date.now() - startedUpload) / 1000).toFixed(1)}s`)
+      const uploadMs = Date.now() - startedUpload
+      check(`${kind} finishes uploading`, uploaded, `${(uploadMs / 1000).toFixed(1)}s`)
       await progressWatch
       const values = [...seen].sort((a, b) => a - b)
-      if (kind === 'big photo') {
+      // Native TDLib can finish this upload in under a second, before the
+      // page shows any progress; a slower upload must show it climbing.
+      if (kind === 'big photo' && uploaded && uploadMs < 3_000 && values.length < 2) {
+        note(`  ${kind} uploaded in ${(uploadMs / 1000).toFixed(1)}s, too quickly to watch its progress`)
+      } else if (kind === 'big photo') {
         check(
           `${kind} shows upload progress`,
           values.length >= 2 && values[values.length - 1] > values[0],
@@ -896,7 +875,7 @@ try {
     // The fake microphone beeps now and then: watch the bars for a while.
     let heard = 0
     for (let sample = 0; sample < 12; sample += 1) {
-      await page.waitForTimeout(250)
+      await delay(250)
       heard = Math.max(
         heard,
         await bar
@@ -947,18 +926,16 @@ try {
   }
   check('peer received the text', received.some(line => line.includes(textNonce)))
   }
-  if (faults.length > 0) {
-    note(`page errors: ${faults.slice(0, 5).join(' | ')}`)
+  const errors = await faults()
+  if (errors.length > 0) {
+    note(`page errors: ${errors.slice(0, 5).join(' | ')}`)
   }
 } catch (error) {
   failed = true
   note(`FAIL ${error instanceof Error ? error.message : String(error)}`)
-  if (browser !== undefined) {
-    await browser.pages()[0]?.screenshot({ path: join(shots, 'failure.png') }).catch(() => undefined)
-  }
+  await opened?.shell.screenshot(join(shots, 'failure.png')).catch(() => undefined)
 } finally {
-  await browser?.close().catch(() => undefined)
-  server?.kill('SIGTERM')
+  await opened?.close().catch(() => undefined)
   await rm(work, { recursive: true, force: true })
 }
 

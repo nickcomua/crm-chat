@@ -12,16 +12,23 @@
     };
   };
 
+  # The nickcomua cache is Attic on alta; CI pushes what it builds there.
+  # Machines on the awl mesh VPN reach it directly at alta.awl; the public
+  # address is the fallback. Both have the same priority, and Nix keeps the
+  # listed order between equal priorities. Off awl, Nix warns once per command
+  # that alta.awl does not resolve and goes on without it. Both serve paths
+  # signed with the key below, so the plain-HTTP address is still verified.
   nixConfig = {
     extra-substituters = [
       "https://cache.nixos.org"
       "https://nix-community.cachix.org"
-      "https://nickcomua.cachix.org"
+      "http://alta.awl/nickcomua"
+      "https://cache.kaminazuma.com/nickcomua"
     ];
     extra-trusted-public-keys = [
       "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
       "nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs="
-      "nickcomua.cachix.org-1:stcsazuAJ0uhVu6i4yXinhDenHEwKngOtystEXf++so="
+      "nickcomua:Jm9A/GR24HZdL8kAsbjZgki0f3+Kn/41oKp4YrWcQPQ="
     ];
   };
 
@@ -155,7 +162,7 @@
           pname = "crm-chat-website-pages";
           CRM_CHAT_BASE = "/crm-chat/";
         };
-        # Serves a site the way GitHub Pages does, for integration-test-web.
+        # Serves a site the way GitHub Pages does, for integration-test-login.
         pagesServe = pkgs.writeShellScript "crm-chat-pages-serve" ''
           exec ${pkgs.nodejs}/bin/node ${./integration/static-serve.mjs} "$1" "$2" /crm-chat/
         '';
@@ -202,9 +209,21 @@
                   pkgs.zlib
                 ]
               }" $out/bin/.crm-chat-desktop-unwrapped
+              # WebKitGTK plays audio and video through GStreamer. Without its
+              # plugins the web process crashes as soon as a chat shows a
+              # player (no appsink or autoaudiosink); libav decodes H.264/AAC.
               makeWrapper $out/bin/.crm-chat-desktop-unwrapped $out/bin/crm-chat-desktop \
                 --prefix XDG_DATA_DIRS : "${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}" \
-                --prefix GIO_EXTRA_MODULES : "${pkgs.glib-networking}/lib/gio/modules"
+                --prefix GIO_EXTRA_MODULES : "${pkgs.glib-networking}/lib/gio/modules" \
+                --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${
+                pkgs.lib.makeSearchPathOutput "lib" "lib/gstreamer-1.0" (with pkgs.gst_all_1; [
+                  gstreamer
+                  gst-plugins-base
+                  gst-plugins-good
+                  gst-plugins-bad
+                  gst-libav
+                ])
+              }"
             '';
           }
         );
@@ -348,86 +367,19 @@
           export CRM_CHAT_SECRETS=${./secretspec.toml}
           exec ${pkgs.bash}/bin/bash ${./integration/run.sh}
         '';
-        integrationTestWeb = pkgs.writeShellScript "crm-chat-integration-test-web" ''
-          set -euo pipefail
-          export PATH=${
-            pkgs.lib.makeBinPath [
-              pkgs.nodejs
-              pkgs.zbar
-              rustToolchain
-              pkgs.pkg-config
-              pkgs.gcc
-            ]
-          }:$PATH
-          export PKG_CONFIG_PATH=${tdlib}/lib/pkgconfig:${pkgs.openssl.dev}/lib/pkgconfig:${pkgs.zlib.dev}/lib/pkgconfig
-          export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.openssl pkgs.zlib]}
-          cache=''${XDG_CACHE_HOME:-$HOME/.cache}/crm-chat
-          # Approves the web QR login from a saved desktop account (see
-          # integration/desktop). Built the same way integration/run.sh does.
-          cargo build --release --manifest-path "$PWD/integration/desktop/Cargo.toml" \
-            --target-dir "$cache/integration-target"
-          export CRM_CHAT_QR_APPROVER=$cache/integration-target/release/crm-chat-integration-desktop
-          export CRM_CHAT_WEB_SHOTS_ROOT=$cache/web-shots
-          export CRM_CHAT_WEBSITE=${website}
-          export CRM_CHAT_WEBSITE_SERVE=${vitePreview}
-          export CRM_CHAT_SECRETS=${./secretspec.toml}
-          export PLAYWRIGHT_CORE=${pkgs.playwright-driver}/index.mjs
-          browsers=${pkgs.playwright-driver.browsers}
-          playwright_chrome=
-          for candidate in "$browsers"/chromium-*/chrome-linux64/chrome "$browsers"/chromium-*/chrome-linux/chrome; do
-            if [ -x "$candidate" ]; then
-              playwright_chrome=$candidate
-              break
-            fi
-          done
-          if [ -z "$playwright_chrome" ]; then
-            echo "integration-test-web: Playwright Chromium is missing from the nix package" >&2
-            exit 1
-          fi
-          system_chrome=$(command -v chromium || true)
-          if [ -z "$system_chrome" ] || [ ! -x "$system_chrome" ]; then
-            echo "integration-test-web: system chromium is not on PATH" >&2
-            exit 1
-          fi
-          if ! command -v secretspec >/dev/null 2>&1; then
-            echo "integration-test-web: secretspec is not on PATH" >&2
-            exit 1
-          fi
-          if ! command -v bws >/dev/null 2>&1; then
-            echo "integration-test-web: bws is not on PATH" >&2
-            exit 1
-          fi
-          if ! command -v zbarimg >/dev/null 2>&1; then
-            echo "integration-test-web: zbarimg is not on PATH" >&2
-            exit 1
-          fi
-          export CRM_CHAT_PLAYWRIGHT_CHROMIUM="$playwright_chrome"
-          export CRM_CHAT_SYSTEM_CHROMIUM="$system_chrome"
-          exec secretspec run -f "$CRM_CHAT_SECRETS" --provider bws --scope app -- \
-            ${pkgs.bash}/bin/bash -c ${pkgs.lib.escapeShellArg ''
-            set -euo pipefail
-            run() {
-              echo "integration-test-web: $1"
-              CRM_CHAT_CHROMIUM_NAME=$1 \
-              CHROMIUM=$2 \
-              CRM_CHAT_WEB_SHOTS="$CRM_CHAT_WEB_SHOTS_ROOT/$1" \
-                ${pkgs.nodejs}/bin/node ${./integration/web-login.mjs}
-            }
-            run playwright "$CRM_CHAT_PLAYWRIGHT_CHROMIUM"
-            run system "$CRM_CHAT_SYSTEM_CHROMIUM"
-            CRM_CHAT_WEBSITE=${websitePages} \
-            CRM_CHAT_WEBSITE_SERVE=${pagesServe} \
-            CRM_CHAT_WEBSITE_BASE=/crm-chat/ \
-              run pages "$CRM_CHAT_SYSTEM_CHROMIUM"
-          ''}
-        '';
-        # Live messaging and media against Telegram with the two saved test
-        # accounts: real-time text, receiving and sending every media kind,
-        # the fullscreen viewer, round video playback and kept secret media
-        # (integration/web-media.mjs). Uses the system Chromium: Playwright's
-        # build cannot play H.264/AAC video.
-        integrationTestWebMedia = pkgs.writeShellScript "crm-chat-integration-test-web-media" ''
-          set -euo pipefail
+        # The scenarios that run in both shells, with the driver they share
+        # (integration/driver.mjs): the website in Chromium through
+        # Playwright, and the desktop app (.#desktop) in WebKitGTK through
+        # WebKitWebDriver, in a private Xvfb display.
+        scenarios = pkgs.lib.fileset.toSource {
+          root = ./integration;
+          fileset = pkgs.lib.fileset.fileFilter (file: file.hasExt "mjs") ./integration;
+        };
+        # What both scenario apps need: the native helper (integration/
+        # desktop), which approves QR logins and plays the peer account,
+        # built the same way integration/run.sh does; both shells; and the
+        # tools the scenarios call. `$1` names the app in messages.
+        scenarioSetup = ''
           export PATH=${
             pkgs.lib.makeBinPath [
               pkgs.nodejs
@@ -444,21 +396,119 @@
           cargo build --release --manifest-path "$PWD/integration/desktop/Cargo.toml" \
             --target-dir "$cache/integration-target"
           export CRM_CHAT_QR_APPROVER=$cache/integration-target/release/crm-chat-integration-desktop
-          export CRM_CHAT_WEB_SHOTS=$cache/web-shots/media
           export CRM_CHAT_WEBSITE=${website}
           export CRM_CHAT_WEBSITE_SERVE=${vitePreview}
           export CRM_CHAT_SECRETS=${./secretspec.toml}
           export PLAYWRIGHT_CORE=${pkgs.playwright-driver}/index.mjs
-          system_chrome=$(command -v chromium || true)
-          if [ -z "$system_chrome" ] || [ ! -x "$system_chrome" ]; then
-            echo "integration-test-web-media: system chromium is not on PATH" >&2
+          export CRM_CHAT_DESKTOP_APP=${desktop}/bin/crm-chat-desktop
+          export CRM_CHAT_WEBDRIVER=${pkgs.webkitgtk_4_1}/bin/WebKitWebDriver
+          export CRM_CHAT_XVFB=${pkgs.xvfb}/bin/Xvfb
+          export CRM_CHAT_PULSEAUDIO=${pkgs.pulseaudio}/bin/pulseaudio
+          browsers=${pkgs.playwright-driver.browsers}
+          CRM_CHAT_PLAYWRIGHT_CHROMIUM=
+          for candidate in "$browsers"/chromium-*/chrome-linux64/chrome "$browsers"/chromium-*/chrome-linux/chrome; do
+            if [ -x "$candidate" ]; then
+              CRM_CHAT_PLAYWRIGHT_CHROMIUM=$candidate
+              break
+            fi
+          done
+          if [ -z "$CRM_CHAT_PLAYWRIGHT_CHROMIUM" ]; then
+            echo "$1: Playwright Chromium is missing from the nix package" >&2
             exit 1
           fi
-          export CHROMIUM=$system_chrome
+          CRM_CHAT_SYSTEM_CHROMIUM=$(command -v chromium || true)
+          if [ -z "$CRM_CHAT_SYSTEM_CHROMIUM" ] || [ ! -x "$CRM_CHAT_SYSTEM_CHROMIUM" ]; then
+            echo "$1: system chromium is not on PATH" >&2
+            exit 1
+          fi
+          export CRM_CHAT_PLAYWRIGHT_CHROMIUM CRM_CHAT_SYSTEM_CHROMIUM
+          if ! command -v secretspec >/dev/null 2>&1; then
+            echo "$1: secretspec is not on PATH" >&2
+            exit 1
+          fi
+          if ! command -v bws >/dev/null 2>&1; then
+            echo "$1: bws is not on PATH" >&2
+            exit 1
+          fi
+          # CRM_CHAT_SHELLS picks the shells: web, desktop, or both (default).
+          export CRM_CHAT_SHELLS=''${CRM_CHAT_SHELLS:-web desktop}
+          for shell in $CRM_CHAT_SHELLS; do
+            case $shell in
+              web | desktop) ;;
+              *)
+                echo "$1: CRM_CHAT_SHELLS takes web and desktop, not $shell" >&2
+                exit 2
+                ;;
+            esac
+          done
+        '';
+        # QR login, chat list, history, scrolling back, reload and reopen
+        # (integration/qr-login.mjs). The web shell runs in Playwright's
+        # Chromium, the system Chromium, and on the GitHub Pages build.
+        integrationTestLogin = pkgs.writeShellScript "crm-chat-integration-test-login" ''
+          set -euo pipefail
+          set -- integration-test-login
+          ${scenarioSetup}
+          export CRM_CHAT_SHOTS_ROOT=$cache/shots/login
+          exec secretspec run -f "$CRM_CHAT_SECRETS" --provider bws --scope app -- \
+            ${pkgs.bash}/bin/bash -c ${pkgs.lib.escapeShellArg ''
+            set -uo pipefail
+            status=0
+            run() {
+              name=$1
+              shift
+              echo "integration-test-login: $name"
+              if ! env "$@" CRM_CHAT_SHOTS="$CRM_CHAT_SHOTS_ROOT/$name" \
+                ${pkgs.nodejs}/bin/node ${scenarios}/qr-login.mjs; then
+                echo "integration-test-login: $name failed"
+                status=1
+              fi
+            }
+            for shell in $CRM_CHAT_SHELLS; do
+              if [ "$shell" = web ]; then
+                run playwright CRM_CHAT_SHELL=web CRM_CHAT_CHROMIUM_NAME=playwright \
+                  CHROMIUM="$CRM_CHAT_PLAYWRIGHT_CHROMIUM"
+                run system CRM_CHAT_SHELL=web CRM_CHAT_CHROMIUM_NAME=system \
+                  CHROMIUM="$CRM_CHAT_SYSTEM_CHROMIUM"
+                run pages CRM_CHAT_SHELL=web CRM_CHAT_CHROMIUM_NAME=pages \
+                  CHROMIUM="$CRM_CHAT_SYSTEM_CHROMIUM" \
+                  CRM_CHAT_WEBSITE=${websitePages} \
+                  CRM_CHAT_WEBSITE_SERVE=${pagesServe} \
+                  CRM_CHAT_WEBSITE_BASE=/crm-chat/
+              else
+                run desktop CRM_CHAT_SHELL=desktop
+              fi
+            done
+            exit "$status"
+          ''}
+        '';
+        # Live messaging and media against Telegram with the two saved test
+        # accounts: real-time text, receiving and sending every media kind,
+        # the fullscreen viewer, round video playback and kept secret media
+        # (integration/media.mjs). The web shell uses the system Chromium:
+        # Playwright's build cannot play H.264/AAC video.
+        integrationTestMedia = pkgs.writeShellScript "crm-chat-integration-test-media" ''
+          set -euo pipefail
+          set -- integration-test-media
+          ${scenarioSetup}
+          export CRM_CHAT_SHOTS_ROOT=$cache/shots/media
+          export CHROMIUM=$CRM_CHAT_SYSTEM_CHROMIUM
           # The integration scope carries the test accounts' user ids; the
           # helper acts only on those two accounts.
           exec secretspec run -f "$CRM_CHAT_SECRETS" --provider bws --scope integration -- \
-            ${pkgs.nodejs}/bin/node ${./integration/web-media.mjs}
+            ${pkgs.bash}/bin/bash -c ${pkgs.lib.escapeShellArg ''
+            set -uo pipefail
+            status=0
+            for shell in $CRM_CHAT_SHELLS; do
+              echo "integration-test-media: $shell"
+              if ! CRM_CHAT_SHELL=$shell CRM_CHAT_SHOTS="$CRM_CHAT_SHOTS_ROOT/$shell" \
+                ${pkgs.nodejs}/bin/node ${scenarios}/media.mjs; then
+                echo "integration-test-media: $shell failed"
+                status=1
+              fi
+            done
+            exit "$status"
+          ''}
         '';
         loginTestAccount = pkgs.writeShellScript "crm-chat-login-test-account" ''
           set -euo pipefail
@@ -726,13 +776,13 @@
             type = "app";
             program = "${integrationTest}";
           };
-          integration-test-web = {
+          integration-test-login = {
             type = "app";
-            program = "${integrationTestWeb}";
+            program = "${integrationTestLogin}";
           };
-          integration-test-web-media = {
+          integration-test-media = {
             type = "app";
-            program = "${integrationTestWebMedia}";
+            program = "${integrationTestMedia}";
           };
           login-test-account = {
             type = "app";

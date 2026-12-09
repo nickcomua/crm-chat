@@ -1,0 +1,1066 @@
+// One page API for the integration scenarios, over both shells:
+//
+//   web      the website in Chromium, driven by Playwright;
+//   desktop  the Tauri app (.#desktop) in WebKitGTK, driven by WebDriver
+//            (WebKitWebDriver) in a private Xvfb display.
+//
+// Element queries run in the page (ENGINE below), the same code in both
+// shells, so a locator matches the same elements in both. Clicks, typing,
+// keys, file uploads and screenshots go through each shell's automation, as
+// a user's input would. The API follows Playwright's locator API, so the
+// scenarios read like Playwright tests.
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+
+const DEFAULT_TIMEOUT = 30_000
+
+// Runs in the page. Defines globalThis.__crmq once per document.
+const ENGINE = String.raw`
+globalThis.__crmq ??= (() => {
+  const norm = value => String(value ?? '').replace(/\s+/g, ' ').trim()
+  const match = (m, text) =>
+    m.regex !== undefined
+      ? new RegExp(m.regex, m.flags).test(text)
+      : m.exact
+        ? text === norm(m.text)
+        : text.toLowerCase().includes(norm(m.text).toLowerCase())
+  const displayNone = el => {
+    for (let node = el; node instanceof Element; node = node.parentElement) {
+      if (getComputedStyle(node).display === 'none') return true
+    }
+    return false
+  }
+  const hiddenForAria = el => {
+    if (!el.isConnected) return true
+    for (let node = el; node instanceof Element; node = node.parentElement) {
+      if (node.getAttribute('aria-hidden') === 'true') return true
+    }
+    const style = getComputedStyle(el)
+    if (style.visibility === 'hidden' || style.visibility === 'collapse') return true
+    return displayNone(el)
+  }
+  const implicitRole = el => {
+    const tag = el.localName
+    if (tag === 'button') return 'button'
+    if (tag === 'a') return el.hasAttribute('href') ? 'link' : null
+    if (tag === 'input') {
+      const type = (el.getAttribute('type') ?? 'text').toLowerCase()
+      if (['button', 'submit', 'reset', 'image'].includes(type)) return 'button'
+      if (type === 'checkbox' || type === 'radio') return type
+      if (type === 'range') return 'slider'
+      if (type === 'search') return 'searchbox'
+      if (type === 'hidden' || type === 'file' || type === 'color') return null
+      return 'textbox'
+    }
+    if (tag === 'textarea') return 'textbox'
+    if (tag === 'dialog') return 'dialog'
+    if (tag === 'progress') return 'progressbar'
+    if (tag === 'output') return 'status'
+    if (tag === 'img') return el.getAttribute('alt') === '' ? 'presentation' : 'img'
+    if (tag === 'ul' || tag === 'ol') return 'list'
+    if (tag === 'li') return 'listitem'
+    if (tag === 'nav') return 'navigation'
+    if (tag === 'main') return 'main'
+    if (/^h[1-6]$/.test(tag)) return 'heading'
+    return null
+  }
+  const roleOf = el => (el.getAttribute('role') ?? '').trim().split(/\s+/)[0] || implicitRole(el)
+  // Roles whose accessible name comes from their content (WAI-ARIA).
+  const nameFromContent = new Set([
+    'button', 'link', 'heading', 'menuitem', 'menuitemcheckbox', 'menuitemradio',
+    'option', 'tab', 'cell', 'checkbox', 'radio', 'switch', 'tooltip', 'treeitem',
+    'row', 'columnheader', 'rowheader', 'listitem',
+  ])
+  const contentName = el => {
+    const parts = []
+    const walk = node => {
+      for (const child of node.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          parts.push(child.data)
+          continue
+        }
+        if (!(child instanceof Element) || child.getAttribute('aria-hidden') === 'true') continue
+        const style = getComputedStyle(child)
+        if (style.display === 'none') continue
+        const pad = style.display.startsWith('inline') ? '' : ' '
+        const label = child.getAttribute('aria-label')
+        if (label !== null && norm(label) !== '') {
+          parts.push(pad + label + pad)
+        } else if (child.localName === 'img') {
+          parts.push(pad + (child.getAttribute('alt') ?? '') + pad)
+        } else {
+          parts.push(pad)
+          walk(child)
+          parts.push(pad)
+        }
+      }
+    }
+    walk(el)
+    return norm(parts.join(''))
+  }
+  const labelledBy = el => {
+    const ids = el.getAttribute('aria-labelledby')
+    if (ids === null) return ''
+    return norm(ids.split(/\s+/).map(id => document.getElementById(id)?.textContent ?? '').join(' '))
+  }
+  const labelText = el => {
+    const by = labelledBy(el)
+    if (by !== '') return by
+    const aria = norm(el.getAttribute('aria-label'))
+    if (aria !== '') return aria
+    return el.labels ? norm([...el.labels].map(label => label.textContent).join(' ')) : ''
+  }
+  const nameOf = el => {
+    const label = labelText(el)
+    if (label !== '') return label
+    if (['input', 'textarea', 'select'].includes(el.localName)) {
+      if (el.localName === 'input' && ['button', 'submit', 'reset'].includes(el.type)) return norm(el.value)
+      return norm(el.getAttribute('title') ?? el.getAttribute('placeholder'))
+    }
+    if (el.localName === 'img') return norm(el.getAttribute('alt') ?? el.getAttribute('title'))
+    if (nameFromContent.has(roleOf(el))) {
+      const text = contentName(el)
+      if (text !== '') return text
+    }
+    return norm(el.getAttribute('title'))
+  }
+  const ordered = list => {
+    const unique = [...new Set(list)]
+    return unique.sort((a, b) =>
+      a === b ? 0 : a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+    )
+  }
+  const all = roots => ordered(roots.flatMap(root => [...root.querySelectorAll('*')]))
+  const skipText = new Set(['script', 'style', 'noscript', 'template', 'head', 'title'])
+  const step = (roots, s) => {
+    switch (s.k) {
+      case 'css':
+        return ordered(roots.flatMap(root => [...root.querySelectorAll(s.sel)]))
+      case 'role':
+        return all(roots).filter(
+          el => roleOf(el) === s.role && !hiddenForAria(el) && (s.name === undefined || match(s.name, nameOf(el))),
+        )
+      case 'text':
+        // The innermost elements whose text matches.
+        return all(roots).filter(
+          el =>
+            !skipText.has(el.localName) &&
+            match(s.m, norm(el.textContent)) &&
+            ![...el.children].some(child => !skipText.has(child.localName) && match(s.m, norm(child.textContent))),
+        )
+      case 'label':
+        return all(roots).filter(el => {
+          const label = labelText(el)
+          return label !== '' && match(s.m, label)
+        })
+      case 'filter':
+        return roots.filter(
+          el =>
+            (s.hasText === undefined || match(s.hasText, norm(el.textContent))) &&
+            (s.has === undefined || resolve(s.has, [el]).length > 0),
+        )
+      case 'nth': {
+        const index = s.i < 0 ? roots.length + s.i : s.i
+        return roots[index] === undefined ? [] : [roots[index]]
+      }
+      case 'or':
+        return ordered([...resolve(s.a), ...resolve(s.b)])
+      default:
+        throw new Error('unknown locator step ' + s.k)
+    }
+  }
+  const resolve = (chain, roots = [document]) => chain.reduce(step, roots)
+  const visible = el => {
+    const rect = el.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return false
+    const style = getComputedStyle(el)
+    return style.visibility !== 'hidden' && style.visibility !== 'collapse' && !displayNone(el)
+  }
+  const enabled = el => !(el.disabled === true || el.closest('[aria-disabled="true"]') !== null)
+  const describe = chain => chain.map(s => s.k + ':' + JSON.stringify(s.sel ?? s.role ?? s.m ?? s.i ?? '')).join(' > ')
+  // The only element, or a reason why not: { el } or { wait } or { error }.
+  const single = (chain, state) => {
+    const found = resolve(chain)
+    if (found.length === 0) return { wait: 'no element matches ' + describe(chain) }
+    if (found.length > 1) return { error: 'strict mode violation: ' + found.length + ' elements match ' + describe(chain) }
+    const el = found[0]
+    if (state === 'visible' && !visible(el)) return { wait: 'element is not visible: ' + describe(chain) }
+    if (state === 'enabled' && !(visible(el) && enabled(el))) return { wait: 'element is not visible and enabled: ' + describe(chain) }
+    if (state === 'enabled') el.scrollIntoView({ block: 'center', inline: 'center' })
+    return { el }
+  }
+  return { resolve, single, visible, enabled, norm }
+})();
+`
+
+// Records revoked object URLs in __revoked, which the media scenario reads to
+// explain a dead blob: URL. Both shells install it, as an init script in the
+// browser.
+const REVOKED = String.raw`
+if (globalThis.__revoked === undefined) {
+  const revoke = URL.revokeObjectURL.bind(URL)
+  globalThis.__revoked = []
+  URL.revokeObjectURL = url => {
+    globalThis.__revoked.push(url + ' ' + new Error().stack?.split('\n').slice(2, 6).join(' <- '))
+    return revoke(url)
+  }
+}
+`
+
+// The desktop shell's stand-in for Playwright's page events: errors,
+// unhandled rejections and console output collect in __crmEvents. The
+// browser does not get it; Playwright reports those itself.
+const INSTRUMENT = String.raw`
+${REVOKED}
+if (globalThis.__crmEvents === undefined) {
+  globalThis.__crmEvents = []
+  const push = (kind, type, text) => globalThis.__crmEvents.push({ kind, type, text: String(text).slice(0, 2000) })
+  addEventListener('error', event => {
+    // The HTML spec's benign notice that a ResizeObserver callback resized
+    // something again. It is an error event but no exception, so Playwright's
+    // pageerror never reports it; skip it here too.
+    if (event.error == null && /^ResizeObserver loop/.test(event.message)) return
+    push('pageerror', 'error', [event.error?.name, event.message, event.error?.stack].filter(Boolean).join(' | '))
+  })
+  addEventListener('unhandledrejection', event => push('pageerror', 'error', event.reason?.stack ?? event.reason?.message ?? String(event.reason)))
+  for (const type of ['error', 'warn', 'log', 'info']) {
+    const original = console[type].bind(console)
+    console[type] = (...args) => {
+      push('console', type === 'warn' ? 'warning' : type, args.map(arg => (arg instanceof Error ? arg.stack ?? arg.message : String(arg))).join(' '))
+      return original(...args)
+    }
+  }
+}
+`
+
+const matcher = (value, exact = false) =>
+  value instanceof RegExp
+    ? { regex: value.source, flags: value.flags }
+    : { text: String(value), exact }
+
+const json = value => JSON.stringify(value === undefined ? null : value)
+
+/** An expression that runs `fn(arg, __crmq)` in the page. */
+const pageCall = (fn, arg) =>
+  `(() => { ${ENGINE}; return (${fn.toString()})(${json(arg)}, globalThis.__crmq) })()`
+
+/**
+ * An expression that runs `fn(element, arg)` on the only element `chain`
+ * matches (or `fn(elements, arg)` on all of them), resolving to
+ * `{ value }`, or `{ wait }` while there is no such element, or `{ error }`.
+ */
+const elementCall = (chain, fn, arg, all = false) => `(async () => { ${ENGINE};
+  const q = globalThis.__crmq
+  const steps = ${json(chain)}
+  const fn = ${fn.toString()}
+  if (${all}) return { value: await fn(q.resolve(steps), ${json(arg)}) }
+  const found = q.single(steps)
+  if (found.el === undefined) return found
+  return { value: await fn(found.el, ${json(arg)}) }
+})()`
+
+const until = async (timeout, probe) => {
+  const deadline = Date.now() + timeout
+  for (;;) {
+    const result = await probe()
+    if (result.error !== undefined) {
+      throw new Error(result.error)
+    }
+    if (result.wait === undefined) {
+      return result
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(`timed out after ${timeout}ms: ${result.wait}`)
+    }
+    await delay(100)
+  }
+}
+
+export class Locator {
+  constructor(driver, chain) {
+    this.driver = driver
+    this.chain = chain
+  }
+
+  with(...steps) {
+    return new Locator(this.driver, [...this.chain, ...steps])
+  }
+
+  locator(selector, options = {}) {
+    const next = this.with({ k: 'css', sel: selector })
+    return options.hasText === undefined && options.has === undefined ? next : next.filter(options)
+  }
+
+  getByRole(role, options = {}) {
+    return this.with({
+      k: 'role',
+      role,
+      ...(options.name === undefined ? {} : { name: matcher(options.name, options.exact) }),
+    })
+  }
+
+  getByText(text, options = {}) {
+    return this.with({ k: 'text', m: matcher(text, options.exact) })
+  }
+
+  getByLabel(text, options = {}) {
+    return this.with({ k: 'label', m: matcher(text, options.exact) })
+  }
+
+  filter({ hasText, has } = {}) {
+    return this.with({
+      k: 'filter',
+      ...(hasText === undefined ? {} : { hasText: matcher(hasText) }),
+      ...(has === undefined ? {} : { has: has.chain }),
+    })
+  }
+
+  or(other) {
+    return new Locator(this.driver, [{ k: 'or', a: this.chain, b: other.chain }])
+  }
+
+  first() {
+    return this.with({ k: 'nth', i: 0 })
+  }
+
+  last() {
+    return this.with({ k: 'nth', i: -1 })
+  }
+
+  nth(index) {
+    return this.with({ k: 'nth', i: index })
+  }
+
+  count() {
+    return this.driver.evaluate((chain, q) => q.resolve(chain).length, this.chain)
+  }
+
+  /** Whether the first match is visible; false when nothing matches. */
+  isVisible() {
+    return this.driver.evaluate((chain, q) => {
+      const found = q.resolve(chain)
+      return found.length > 0 && q.visible(found[0])
+    }, this.chain)
+  }
+
+  isEnabled(options = {}) {
+    return this.evaluate(el => !(el.disabled === true || el.closest('[aria-disabled="true"]') !== null), undefined, options)
+  }
+
+  /** Waits for the only matching element, then returns `fn(element, arg)`. */
+  async evaluate(fn, arg, options = {}) {
+    const result = await until(options.timeout ?? DEFAULT_TIMEOUT, () =>
+      this.driver.run(elementCall(this.chain, fn, arg)),
+    )
+    return result.value
+  }
+
+  async evaluateAll(fn, arg) {
+    return (await this.driver.run(elementCall(this.chain, fn, arg, true))).value
+  }
+
+  getAttribute(name, options = {}) {
+    return this.evaluate((el, attribute) => el.getAttribute(attribute), name, options)
+  }
+
+  innerText(options = {}) {
+    return this.evaluate(el => el.innerText, undefined, options)
+  }
+
+  textContent(options = {}) {
+    return this.evaluate(el => el.textContent, undefined, options)
+  }
+
+  allTextContents() {
+    return this.evaluateAll(els => els.map(el => el.textContent ?? ''))
+  }
+
+  boundingBox(options = {}) {
+    return this.evaluate(el => {
+      const rect = el.getBoundingClientRect()
+      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+    }, undefined, options)
+  }
+
+  async waitFor({ state = 'visible', timeout = DEFAULT_TIMEOUT } = {}) {
+    await until(timeout, () =>
+      this.driver.evaluate(
+        ([chain, wanted], q) => {
+          const found = q.resolve(chain)
+          if (found.length > 1 && (wanted === 'visible' || wanted === 'attached')) {
+            return { error: `strict mode violation: ${found.length} elements match` }
+          }
+          const shown = found.length === 1 && q.visible(found[0])
+          const ok =
+            wanted === 'attached' ? found.length === 1
+            : wanted === 'detached' ? found.length === 0
+            : wanted === 'hidden' ? !shown
+            : shown
+          return ok ? {} : { wait: `waiting for the element to be ${wanted}` }
+        },
+        [this.chain, state],
+      ),
+    )
+  }
+
+  click(options = {}) {
+    return this.driver.act(this.chain, 'click', undefined, options.timeout ?? DEFAULT_TIMEOUT)
+  }
+
+  fill(text, options = {}) {
+    return this.driver.act(this.chain, 'fill', text, options.timeout ?? DEFAULT_TIMEOUT)
+  }
+
+  setInputFiles(path, options = {}) {
+    return this.driver.act(this.chain, 'files', path, options.timeout ?? DEFAULT_TIMEOUT)
+  }
+
+  screenshot({ path, timeout = DEFAULT_TIMEOUT }) {
+    return this.driver.act(this.chain, 'screenshot', path, timeout)
+  }
+}
+
+// Clicks and typing need a visible, enabled element; file inputs and
+// screenshots only one that exists.
+const actionState = action => (action === 'files' || action === 'screenshot' ? 'attached' : 'enabled')
+
+const freePort = () =>
+  new Promise((resolve, reject) => {
+    const probe = createServer()
+    probe.once('error', reject)
+    probe.listen(0, '127.0.0.1', () => {
+      const { port } = probe.address()
+      probe.close(() => resolve(port))
+    })
+  })
+
+class Driver {
+  constructor(target) {
+    this.target = target
+    this.events = []
+  }
+
+  locator(selector, options) {
+    return new Locator(this, []).locator(selector, options)
+  }
+
+  getByRole(role, options) {
+    return new Locator(this, []).getByRole(role, options)
+  }
+
+  getByText(text, options) {
+    return new Locator(this, []).getByText(text, options)
+  }
+
+  getByLabel(text, options) {
+    return new Locator(this, []).getByLabel(text, options)
+  }
+
+  /** Runs `fn(arg)` in the page and returns its (JSON) result. */
+  evaluate(fn, arg) {
+    return this.run(pageCall(fn, arg))
+  }
+
+  viewport() {
+    return this.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+  }
+
+  /** Page errors and console output since the shell opened. */
+  async problems() {
+    return this.events
+  }
+}
+
+/** The website in Chromium, through Playwright. */
+class WebShell extends Driver {
+  constructor(options) {
+    super('web')
+    this.options = options
+  }
+
+  async launch() {
+    const { chromium } = await import(this.options.playwrightCore)
+    this.context = await chromium.launchPersistentContext(this.options.profile, {
+      executablePath: this.options.chromium,
+      headless: process.env.CRM_CHAT_HEADED !== '1',
+      viewport: { width: 1440, height: 900 },
+      args: ['--disable-dev-shm-usage', ...(this.options.args ?? [])],
+      ...(this.options.permissions === undefined ? {} : { permissions: this.options.permissions }),
+      acceptDownloads: true,
+    })
+    this.page = this.context.pages()[0] ?? (await this.context.newPage())
+    await this.page.addInitScript(REVOKED)
+    this.page.on('console', message =>
+      this.events.push({ kind: 'console', type: message.type(), text: message.text() }),
+    )
+    this.page.on('pageerror', error =>
+      this.events.push({
+        kind: 'pageerror',
+        type: 'error',
+        text: [error.name, error.message, error.stack].filter(Boolean).join(' | ') || '(empty)',
+      }),
+    )
+    this.page.on('crash', () => this.events.push({ kind: 'crash', type: 'error', text: 'page crashed' }))
+    await this.page.goto(this.options.url, { waitUntil: 'domcontentloaded' })
+  }
+
+  run(expression) {
+    return this.page.evaluate(expression)
+  }
+
+  async act(chain, action, value, timeout) {
+    await until(timeout, () =>
+      this.page.evaluate(
+        pageCall(([steps, state], q) => {
+          const found = q.single(steps, state)
+          return found.el === undefined ? found : {}
+        }, [chain, actionState(action)]),
+      ),
+    )
+    const handle = (await this.page.evaluateHandle(pageCall(([steps], q) => q.single(steps).el, [chain]))).asElement()
+    if (handle === null) {
+      throw new Error('the element went away')
+    }
+    try {
+      if (action === 'click') await handle.click({ timeout })
+      else if (action === 'fill') await handle.fill(value, { timeout })
+      else if (action === 'files') await handle.setInputFiles(value, { timeout })
+      else if (action === 'screenshot') await handle.screenshot({ path: value, timeout })
+    } finally {
+      await handle.dispose()
+    }
+  }
+
+  async press(key) {
+    await this.page.keyboard.press(key)
+  }
+
+  async clickAt(x, y) {
+    await this.page.mouse.click(x, y)
+  }
+
+  async screenshot(path) {
+    await this.page.screenshot({ path, fullPage: true })
+  }
+
+  async reload() {
+    await this.page.reload({ waitUntil: 'domcontentloaded' })
+  }
+
+  /** A new browser process on the same profile. */
+  async restart() {
+    await this.context.close()
+    await this.launch()
+  }
+
+  /** Runs `action`, which starts a download; resolves to its size in bytes. */
+  async download(action, timeout) {
+    const started = this.page.waitForEvent('download', { timeout })
+    await action()
+    const file = await started
+    return (await stat(await file.path())).size
+  }
+
+  /**
+   * Account directories that hold a TDLib binlog in the Origin Private File
+   * System, and whether the old IndexedDB copy (IDBFS) exists.
+   */
+  storedAccounts() {
+    return this.page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory()
+      const accounts = []
+      for await (const [name, handle] of root.entries()) {
+        if (handle.kind !== 'directory') continue
+        for await (const [file, entry] of handle.entries()) {
+          if (entry.kind === 'file' && file.endsWith('.binlog')) {
+            accounts.push(name)
+            break
+          }
+        }
+      }
+      const databases = await indexedDB.databases()
+      return { accounts, legacy: databases.some(database => database.name === '/tdlib') }
+    })
+  }
+
+  async close() {
+    await this.context?.close().catch(() => undefined)
+  }
+}
+
+const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf'
+// WebDriver key codes.
+const KEYS = { Escape: '\uE00C', Enter: '\uE007' }
+// Element errors worth another try until the action's timeout.
+const RETRY = new Set(['element click intercepted', 'element not interactable', 'stale element reference'])
+
+/**
+ * The desktop app under WebKitWebDriver, in its own Xvfb display. The app
+ * keeps its data (TDLib databases, WebKit storage, downloads) under `home`,
+ * never in the user's own directories.
+ */
+class DesktopShell extends Driver {
+  constructor(options) {
+    super('desktop')
+    this.options = options
+  }
+
+  async start() {
+    const { home } = this.options
+    this.dirs = {
+      data: join(home, 'data'),
+      cache: join(home, 'cache'),
+      config: join(home, 'config'),
+      downloads: join(home, 'downloads'),
+      pulse: join(home, 'pulse'),
+    }
+    for (const dir of Object.values(this.dirs)) {
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+    }
+    // Short, because PulseAudio's socket lives in it and a Unix socket path
+    // has at most 107 bytes.
+    this.dirs.runtime = await mkdtemp('/tmp/crm-rt-')
+    // The app's sound stays here: a private PulseAudio with a silent output
+    // and a 440 Hz tone for a microphone, as Chromium's fake device gives the
+    // web shell. With its own runtime directory the app cannot reach the
+    // desktop's PipeWire or PulseAudio, and GStreamer's ALSA device provider
+    // is off, so no real microphone or speaker is used.
+    const socket = join(this.dirs.runtime, 'pulse', 'native')
+    this.pulse = spawn(
+      this.options.pulseaudio,
+      [
+        '--daemonize=no',
+        '--system=no',
+        '--exit-idle-time=-1',
+        '--use-pid-file=no',
+        '--log-target=stderr',
+        '-n',
+        '-L', `module-native-protocol-unix socket=${socket} auth-anonymous=1`,
+        '-L', 'module-null-sink sink_name=speakers',
+        '-L', 'module-sine-source source_name=microphone frequency=440 rate=48000',
+      ],
+      {
+        env: {
+          PATH: process.env.PATH ?? '',
+          HOME: this.dirs.pulse,
+          XDG_CONFIG_HOME: this.dirs.pulse,
+          XDG_RUNTIME_DIR: this.dirs.runtime,
+        },
+        stdio: ['ignore', 'ignore', process.env.CRM_CHAT_WEBDRIVER_LOG === '1' ? 'inherit' : 'ignore'],
+      },
+    )
+    const soundBy = Date.now() + 10_000
+    while (!existsSync(socket)) {
+      if (this.pulse.exitCode !== null || Date.now() >= soundBy) {
+        throw new Error('the private PulseAudio did not start')
+      }
+      await delay(50)
+    }
+    // GLib finds the download directory in user-dirs.dirs.
+    await writeFile(join(this.dirs.config, 'user-dirs.dirs'), `XDG_DOWNLOAD_DIR="${this.dirs.downloads}"\n`)
+    // 96 DPI, so WebKit draws one CSS pixel per screen pixel, as Chromium
+    // does: WebDriver's pointer actions are in screen pixels.
+    this.xvfb = spawn(this.options.xvfb, ['-displayfd', '1', '-screen', '0', '1920x1080x24', '-dpi', '96', '-nolisten', 'tcp'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    const display = await new Promise((resolve, reject) => {
+      let out = ''
+      this.xvfb.stdout.on('data', chunk => {
+        out += String(chunk)
+        if (out.includes('\n')) resolve(`:${out.trim()}`)
+      })
+      this.xvfb.once('exit', code => reject(new Error(`Xvfb exited ${code}`)))
+      this.xvfb.once('error', reject)
+    })
+    this.port = await freePort()
+    // The app gets the session's environment, as when a user starts it,
+    // without what the test runner adds to build the native helper, and on
+    // the private X display instead of the desktop's Wayland one.
+    const {
+      WAYLAND_DISPLAY: _wayland,
+      LD_LIBRARY_PATH: _libraries,
+      PKG_CONFIG_PATH: _pkgConfig,
+      PIPEWIRE_REMOTE: _pipewire,
+      ...env
+    } = process.env
+    this.webdriver = spawn(this.options.webdriver, [`--port=${this.port}`, '--host=127.0.0.1'], {
+      env: {
+        ...env,
+        DISPLAY: display,
+        GDK_BACKEND: 'x11',
+        // Tauri lets WebKit's automation drive the window only with this.
+        TAURI_WEBVIEW_AUTOMATION: 'true',
+        // GTK's own input method, not the desktop's (an fcitx module built
+        // against another GLib).
+        GTK_IM_MODULE: 'gtk-im-context-simple',
+        XDG_DATA_HOME: this.dirs.data,
+        XDG_CACHE_HOME: this.dirs.cache,
+        XDG_CONFIG_HOME: this.dirs.config,
+        XDG_RUNTIME_DIR: this.dirs.runtime,
+        PULSE_SERVER: `unix:${socket}`,
+        GST_PLUGIN_FEATURE_RANK: 'alsadeviceprovider:NONE,pipewiredeviceprovider:NONE',
+      },
+      stdio: ['ignore', 'ignore', process.env.CRM_CHAT_WEBDRIVER_LOG === '1' ? 'inherit' : 'ignore'],
+    })
+    const deadline = Date.now() + 20_000
+    for (;;) {
+      const up = await fetch(`http://127.0.0.1:${this.port}/status`).then(r => r.ok, () => false)
+      if (up) break
+      if (Date.now() >= deadline) throw new Error('WebKitWebDriver did not start')
+      await delay(100)
+    }
+    await this.launch()
+  }
+
+  async call(method, path, body) {
+    const prefix = path.startsWith('/session') ? '' : `/session/${this.session}`
+    const response = await fetch(`http://127.0.0.1:${this.port}${prefix}${path}`, {
+      method,
+      headers: { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const reply = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      const code = reply.value?.error ?? String(response.status)
+      const error = new Error(`webdriver ${method} ${path.replace(/[0-9a-f-]{20,}/g, ':id')}: ${code} ${String(reply.value?.message ?? '').slice(0, 300)}`)
+      error.code = code
+      throw error
+    }
+    return reply.value
+  }
+
+  async launch() {
+    const created = await this.call('POST', '/session', {
+      capabilities: { alwaysMatch: { 'webkitgtk:browserOptions': { binary: this.options.app, args: [] } } },
+    })
+    this.session = created.sessionId
+    await this.call('POST', '/timeouts', { script: 300_000, pageLoad: 60_000, implicit: 0 })
+    // The app opens its page itself; wait until the page has a body.
+    const deadline = Date.now() + 30_000
+    for (;;) {
+      const ready = await this.raw('return document.readyState !== "loading" && document.body !== null').catch(() => false)
+      if (ready) break
+      if (Date.now() >= deadline) throw new Error('the desktop page did not load')
+      await delay(100)
+    }
+    const ratio = await this.raw('return devicePixelRatio')
+    if (ratio !== 1) {
+      throw new Error(`the desktop page has devicePixelRatio ${ratio}; pointer actions would miss`)
+    }
+    // The page gets 1440x900, as in Chromium: the window adds its frame.
+    let size = { width: 1440, height: 900 }
+    for (let tries = 0; tries < 4; tries += 1) {
+      await this.call('POST', '/window/rect', size)
+      await delay(200)
+      const [width, height] = await this.raw('return [innerWidth, innerHeight]')
+      if (width === 1440 && height === 900) break
+      size = { width: size.width + 1440 - width, height: size.height + 900 - height }
+    }
+  }
+
+  raw(script) {
+    return this.call('POST', '/execute/sync', { script, args: [] })
+  }
+
+  /** Moves the page's instrumented events into this.events. */
+  async drain() {
+    const events = await this.raw(`${INSTRUMENT}; return globalThis.__crmEvents.splice(0)`).catch(() => [])
+    this.events.push(...events)
+  }
+
+  async run(expression) {
+    const reply = await this.call('POST', '/execute/async', {
+      script: `${INSTRUMENT}; const done = arguments[arguments.length - 1];
+        Promise.resolve().then(() => ${expression}).then(
+          value => done({ ok: true, value: value === undefined ? null : value }),
+          error => done({ ok: false, error: String(error?.message ?? error) }),
+        )`,
+      args: [],
+    })
+    if (!reply.ok) {
+      throw new Error(reply.error)
+    }
+    return reply.value
+  }
+
+  /**
+   * Clicks like Playwright: the element is scrolled to the middle of the
+   * view, must keep still for two frames and be what the pointer hits, and
+   * then gets a real mouse click there. WebDriver's own element click checks
+   * the hit before scrolling the element to the bottom edge, so a list that
+   * moves in between sends the click to whatever is there instead.
+   */
+  async click(chain, timeout) {
+    const result = await until(timeout, () =>
+      this.run(
+        `(async () => { ${ENGINE};
+          const q = globalThis.__crmq
+          const found = q.single(${json(chain)}, 'enabled')
+          if (found.el === undefined) return found
+          const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()))
+          const box = () => {
+            const r = found.el.getBoundingClientRect()
+            return [r.x, r.y, r.width, r.height].map(Math.round).join(',')
+          }
+          await frame()
+          const before = box()
+          await frame()
+          await frame()
+          if (box() !== before) return { wait: 'the element is still moving' }
+          const r = found.el.getBoundingClientRect()
+          const x = Math.round(r.x + r.width / 2)
+          const y = Math.round(r.y + r.height / 2)
+          const hit = document.elementFromPoint(x, y)
+          if (hit === null || !(hit === found.el || found.el.contains(hit))) {
+            return { wait: 'another element would receive the click: ' + (hit?.outerHTML ?? 'nothing').slice(0, 120) }
+          }
+          return { x, y }
+        })()`,
+      ),
+    )
+    await this.clickAt(result.x, result.y)
+  }
+
+  async act(chain, action, value, timeout) {
+    if (action === 'click') {
+      return this.click(chain, timeout)
+    }
+    const deadline = Date.now() + timeout
+    for (;;) {
+      const found = await this.raw(
+        `return ${pageCall(([steps, state], q) => {
+          const result = q.single(steps, state)
+          return result.el === undefined ? result : { el: result.el }
+        }, [chain, actionState(action)])}`,
+      )
+      if (found.error !== undefined) {
+        throw new Error(found.error)
+      }
+      if (found.el !== undefined) {
+        const id = found.el[ELEMENT]
+        try {
+          if (action === 'fill') {
+            await this.call('POST', `/element/${id}/clear`, {})
+            await this.call('POST', `/element/${id}/value`, { text: value })
+          } else if (action === 'files') {
+            await this.call('POST', `/element/${id}/value`, { text: value })
+          } else if (action === 'screenshot') {
+            const png = await this.call('GET', `/element/${id}/screenshot`)
+            await writeFile(value, Buffer.from(png, 'base64'))
+          }
+          return
+        } catch (error) {
+          if (!RETRY.has(error.code) || Date.now() >= deadline) {
+            throw error
+          }
+        }
+      } else if (Date.now() >= deadline) {
+        throw new Error(`timed out after ${timeout}ms: ${found.wait}`)
+      }
+      await delay(100)
+    }
+  }
+
+  async press(key) {
+    const value = KEYS[key] ?? key
+    await this.call('POST', '/actions', {
+      actions: [{ type: 'key', id: 'keyboard', actions: [{ type: 'keyDown', value }, { type: 'keyUp', value }] }],
+    })
+    await this.call('DELETE', '/actions').catch(() => undefined)
+  }
+
+  async clickAt(x, y) {
+    await this.call('POST', '/actions', {
+      actions: [
+        {
+          type: 'pointer',
+          id: 'mouse',
+          parameters: { pointerType: 'mouse' },
+          actions: [
+            { type: 'pointerMove', x: Math.round(x), y: Math.round(y), origin: 'viewport', duration: 0 },
+            { type: 'pointerDown', button: 0 },
+            { type: 'pointerUp', button: 0 },
+          ],
+        },
+      ],
+    })
+    await this.call('DELETE', '/actions').catch(() => undefined)
+  }
+
+  async screenshot(path) {
+    const png = await this.call('GET', '/screenshot')
+    await writeFile(path, Buffer.from(png, 'base64'))
+  }
+
+  async reload() {
+    await this.drain()
+    await this.call('POST', '/refresh', {})
+  }
+
+  /** Quits the app and starts it again on the same data. */
+  async restart() {
+    await this.drain()
+    await this.call('DELETE', `/session/${this.session}`)
+    await this.launch()
+  }
+
+  /** Runs `action`, which starts a download; resolves to its size in bytes. */
+  async download(action, timeout) {
+    const before = new Set(await readdir(this.dirs.downloads))
+    await action()
+    const deadline = Date.now() + timeout
+    let last = -1
+    let steady = 0
+    while (Date.now() < deadline) {
+      const added = (await readdir(this.dirs.downloads)).filter(
+        name => !before.has(name) && !name.endsWith('.wkdownload') && !name.endsWith('.part'),
+      )
+      if (added.length > 0) {
+        const size = (await stat(join(this.dirs.downloads, added[0]))).size
+        steady = size === last ? steady + 1 : 0
+        last = size
+        if (steady >= 5) return size
+      }
+      await delay(200)
+    }
+    throw new Error(`no download finished within ${timeout}ms`)
+  }
+
+  /** Account directories that hold a TDLib binlog, where the app saves them. */
+  async storedAccounts() {
+    const root = join(this.dirs.data, this.options.identifier, 'tdlib')
+    const accounts = []
+    for (const name of existsSync(root) ? await readdir(root) : []) {
+      const files = await readdir(join(root, name)).catch(() => [])
+      if (files.some(file => file.endsWith('.binlog'))) {
+        accounts.push(name)
+      }
+    }
+    return { accounts, legacy: false }
+  }
+
+  async problems() {
+    await this.drain()
+    return this.events
+  }
+
+  async close() {
+    if (this.session !== undefined) {
+      await this.call('DELETE', `/session/${this.session}`).catch(() => undefined)
+    }
+    this.webdriver?.kill('SIGTERM')
+    this.xvfb?.kill('SIGTERM')
+    this.pulse?.kill('SIGTERM')
+    if (this.dirs?.runtime !== undefined) {
+      await rm(this.dirs.runtime, { recursive: true, force: true })
+    }
+  }
+}
+
+/**
+ * Opens a shell: "web" or "desktop".
+ *
+ * web:     { url, profile, playwrightCore, chromium, args?, permissions? }
+ * desktop: { home, app, webdriver, xvfb, pulseaudio, identifier }
+ */
+export const openShell = async (target, options) => {
+  if (target === 'web') {
+    const shell = new WebShell(options)
+    await shell.launch()
+    return shell
+  }
+  if (target === 'desktop') {
+    const shell = new DesktopShell(options)
+    try {
+      await shell.start()
+    } catch (error) {
+      await shell.close()
+      throw error
+    }
+    return shell
+  }
+  throw new Error(`unknown shell ${target}`)
+}
+
+const need = name => {
+  const value = process.env[name] ?? ''
+  if (value === '' || !existsSync(value)) {
+    throw new Error(`${name} is missing`)
+  }
+  return value
+}
+
+/**
+ * Opens the shell named by CRM_CHAT_SHELL ("web", the default, or
+ * "desktop") from the environment the flake apps set:
+ *
+ *   web      CRM_CHAT_WEB_URL (a running page), or CRM_CHAT_WEBSITE and
+ *            CRM_CHAT_WEBSITE_SERVE (served here, under CRM_CHAT_WEBSITE_BASE);
+ *            PLAYWRIGHT_CORE and CHROMIUM; CRM_CHAT_CHROMIUM_NAME names it
+ *   desktop  CRM_CHAT_DESKTOP_APP (the .#desktop binary), CRM_CHAT_WEBDRIVER
+ *            (WebKitWebDriver), CRM_CHAT_XVFB and CRM_CHAT_PULSEAUDIO
+ *
+ * `profile` holds the shell's data: the browser profile, or the app's data
+ * directories. `web` adds Chromium `args` and `permissions`.
+ * Resolves to { shell, label, close }.
+ */
+export const shellFromEnv = async ({ profile, web = {} }) => {
+  const target = process.env.CRM_CHAT_SHELL ?? 'web'
+  if (target === 'desktop') {
+    const shell = await openShell('desktop', {
+      home: profile,
+      app: need('CRM_CHAT_DESKTOP_APP'),
+      webdriver: need('CRM_CHAT_WEBDRIVER'),
+      xvfb: need('CRM_CHAT_XVFB'),
+      pulseaudio: need('CRM_CHAT_PULSEAUDIO'),
+      identifier: 'app.crmchat.desktop',
+    })
+    return { shell, label: 'desktop', close: () => shell.close() }
+  }
+  if (target !== 'web') {
+    throw new Error(`CRM_CHAT_SHELL must be web or desktop, not ${target}`)
+  }
+  const playwrightCore = need('PLAYWRIGHT_CORE')
+  const chromium = need('CHROMIUM')
+  let url = process.env.CRM_CHAT_WEB_URL ?? ''
+  let server
+  if (url === '') {
+    const root = process.env.CRM_CHAT_WEBSITE ?? ''
+    if (!existsSync(join(root, 'index.html'))) {
+      throw new Error('CRM_CHAT_WEBSITE is not a website build')
+    }
+    const serve = need('CRM_CHAT_WEBSITE_SERVE')
+    const port = await freePort()
+    server = spawn(serve, [root, String(port)], { stdio: ['ignore', 'inherit', 'inherit'] })
+    url = `http://127.0.0.1:${port}${process.env.CRM_CHAT_WEBSITE_BASE ?? '/'}`
+    const exited = new Promise((_, reject) => {
+      server.once('exit', code => reject(new Error(`website server exited ${code}`)))
+      server.once('error', reject)
+    })
+    exited.catch(() => undefined)
+    const up = (async () => {
+      while (!(await fetch(url).then(response => response.ok, () => false))) {
+        await delay(100)
+      }
+    })()
+    await Promise.race([up, exited])
+  }
+  try {
+    const shell = await openShell('web', { url, profile, playwrightCore, chromium, ...web })
+    return {
+      shell,
+      label: process.env.CRM_CHAT_CHROMIUM_NAME ?? 'chromium',
+      close: async () => {
+        await shell.close()
+        server?.kill('SIGTERM')
+      },
+    }
+  } catch (error) {
+    server?.kill('SIGTERM')
+    throw error
+  }
+}
