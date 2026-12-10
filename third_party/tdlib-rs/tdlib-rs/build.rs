@@ -298,8 +298,26 @@ fn main() -> std::io::Result<()> {
         println!("cargo:rustc-link-search=native={dir}/lib");
         println!("cargo:rustc-link-lib=static:-bundle=tdwasm");
     }
+    // crm-chat: on Android TDLib is libtdjson.so (OpenSSL and libc++ linked
+    // in, nix/tdlib-android.nix), one per ABI in TDLIB_ANDROID_DIR/<abi>. The
+    // APK ships it next to the app's library, where Android's linker finds it.
+    println!("cargo:rerun-if-env-changed=TDLIB_ANDROID_DIR");
+    let android = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android");
+    if android {
+        let dir = env::var("TDLIB_ANDROID_DIR")
+            .expect("TDLIB_ANDROID_DIR must point at the tdlib-android output");
+        let abi = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+            Ok("aarch64") => "arm64-v8a",
+            Ok("x86_64") => "x86_64",
+            Ok("arm") => "armeabi-v7a",
+            Ok("x86") => "x86",
+            other => panic!("no Android ABI for target architecture {other:?}"),
+        };
+        println!("cargo:rustc-link-search=native={dir}/{abi}");
+        println!("cargo:rustc-link-lib=dylib=tdjson");
+    }
     #[cfg(not(feature = "docs"))]
-    if !emscripten {
+    if !emscripten && !android {
         // It requires the following variables to be set:
         // - export PKG_CONFIG_PATH=$HOME/lib/tdlib/lib/pkgconfig/:$PKG_CONFIG_PATH
         // - export LD_LIBRARY_PATH=$HOME/lib/tdlib/lib/:$LD_LIBRARY_PATH

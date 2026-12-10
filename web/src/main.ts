@@ -2049,6 +2049,68 @@ const storedTheme = (): Model['theme'] => {
 const showLogin = (model: Model): boolean =>
   model.login._tag !== 'Closed' || Array.isReadonlyArrayEmpty(model.accounts)
 
+/**
+ * The document event a shell's Back button sends (the Android app's,
+ * MainActivity.kt). It is cancelable: the page cancels it when it closes
+ * something, and otherwise the shell does its own Back.
+ */
+export const BACK_EVENT = 'crm:back'
+
+/**
+ * What Back does here: the message of the control that closes the topmost
+ * thing open, as a tap on it would, or none when nothing is open.
+ */
+export const backMessage = (model: Model): Option.Option<Message> => {
+  if (model.starting) {
+    return Option.none()
+  }
+  if (showLogin(model)) {
+    if (model.countryOpen) {
+      return Option.some(Message.ClickedCountry())
+    }
+    // Back is the login card's Cancel, while the card shows it.
+    return model.status !== 'Busy' &&
+      (model.login._tag !== 'Editing' ||
+        Array.isReadonlyArrayNonEmpty(model.accounts))
+      ? Option.some(Message.ClickedCancel())
+      : Option.none()
+  }
+  if (Option.isSome(model.viewer)) {
+    return Option.some(Message.ClosedViewer())
+  }
+  if (model.autoDeleteOpen) {
+    return Option.some(Message.ClickedAutoDelete())
+  }
+  if (model.headerMenuOpen) {
+    return Option.some(Message.ClickedHeaderMenu())
+  }
+  if (model.moreOpen) {
+    return Option.some(Message.ClickedMore())
+  }
+  if (model.menuOpen) {
+    return Option.some(Message.ClickedMenu())
+  }
+  if (Option.isSome(model.recording)) {
+    return Option.some(Message.ClickedCancelRecording())
+  }
+  if (model.composerTool === 'Emoji') {
+    return Option.some(Message.ClickedEmoji())
+  }
+  if (model.headerTool === 'Search') {
+    return Option.some(Message.ClickedHeaderSearch())
+  }
+  if (model.headerTool === 'Call') {
+    return Option.some(Message.ClickedCall())
+  }
+  if (Option.isSome(model.maybeOpenChatId)) {
+    return Option.some(Message.ClickedBack())
+  }
+  if (model.query !== '') {
+    return Option.some(Message.UpdatedQuery({ value: '' }))
+  }
+  return Option.none()
+}
+
 const themeToggle = (model: Model, h: Html.H<Message>) =>
   h.button
     .class(
@@ -2176,6 +2238,16 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...typingSubscription(model),
     ...liveSubscriptions(model),
     ...tickSubscription(model),
+    // Only while something can close: otherwise the event stays
+    // uncancelled and the shell does its own Back.
+    ...Option.match(backMessage(model), {
+      onNone: () => [],
+      onSome: message => [
+        HtmlSubscription.onCustomEvent(BACK_EVENT, message, {
+          preventDefault: true,
+        }),
+      ],
+    }),
     ...(Option.isSome(model.viewer)
       ? [
           HtmlSubscription.shortcuts([

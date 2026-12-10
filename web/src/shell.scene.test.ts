@@ -6,7 +6,15 @@ import { Locator } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import { fixtureChats, fixtureFaces } from './fixture'
-import { App, LoadPresence, Message, initialModel } from './main'
+import { Login } from './login'
+import {
+  App,
+  BACK_EVENT,
+  LoadPresence,
+  Message,
+  backMessage,
+  initialModel,
+} from './main'
 
 const nth = (locator: Locator.Locator, index: number): Locator.Locator =>
   Locator.make(`${locator.description}[${index}]`, root => {
@@ -161,4 +169,90 @@ test('the Groups folder shows only groups', () => {
     expect(chatsText).not.toContain('Ada')
     expect(chatsText).not.toContain('Announcements')
   }).pipe(Effect.scoped, Effect.runSync)
+})
+
+// Back as the Android app sends it (MainActivity.kt): a cancelable event on
+// the document. It closes the topmost thing open, one at a time.
+test('Back closes the topmost menu, then the open chat, then the search', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(signedIn)
+      .click(HtmlLocator.role('button', { name: 'Menu' }))
+      .click(HtmlLocator.role('button', { name: 'More' }))
+      .fireCustomEvent(BACK_EVENT)
+      .expect(HtmlLocator.role('menu', { name: 'More menu' }))
+      .toBeAbsent()
+      .expect(HtmlLocator.role('menu', { name: 'Menu' }))
+      .toExist()
+      .fireCustomEvent(BACK_EVENT)
+      .expect(HtmlLocator.role('menu', { name: 'Menu' }))
+      .toBeAbsent()
+      .click(nth(HtmlLocator.role('listitem'), 0))
+      .resolve(LoadPresence, Message.CompletedQuietly())
+      .click(HtmlLocator.role('button', { name: 'Chat menu' }))
+      .fireCustomEvent(BACK_EVENT)
+      .expect(HtmlLocator.role('menu', { name: 'Chat menu' }))
+      .toBeAbsent()
+      .expect(HtmlLocator.role('button', { name: 'Back' }))
+      .toExist()
+      .fireCustomEvent(BACK_EVENT)
+      .expect(HtmlLocator.role('button', { name: 'Back' }))
+      .toBeAbsent()
+      .expect(HtmlLocator.role('region', { name: 'Open chat' }))
+      .toHaveText(/Select a chat/)
+      .type(HtmlLocator.role('searchbox', { name: 'Search chats' }), 'Ada')
+      .expect(HtmlLocator.role('listitem'))
+      .toHaveCount(1)
+      .fireCustomEvent(BACK_EVENT)
+      .expect(HtmlLocator.role('listitem'))
+      .toHaveCount(12)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('Back closes the viewer before the chat, and is not taken with nothing open', () => {
+  const chat = UiStruct.evolve(signedIn, {
+    maybeOpenChatId: Option.some('ada'),
+  })
+  expect(
+    backMessage(
+      UiStruct.evolve(chat, {
+        viewer: Option.some({ chatId: 'ada', messageId: '1' }),
+      }),
+    ),
+  ).toEqual(Option.some(Message.ClosedViewer()))
+  expect(
+    backMessage(
+      UiStruct.evolve(chat, {
+        recording: Option.some({ send: false, elapsed: 1, levels: [] }),
+      }),
+    ),
+  ).toEqual(Option.some(Message.ClickedCancelRecording()))
+  expect(backMessage(chat)).toEqual(Option.some(Message.ClickedBack()))
+  // The chat list with nothing open: Android does its own Back.
+  expect(backMessage(signedIn)).toEqual(Option.none())
+  // Still loading the saved session.
+  expect(backMessage(UiStruct.evolve(signedIn, { starting: true }))).toEqual(
+    Option.none(),
+  )
+})
+
+test('Back on the login card is its Cancel, while the card shows one', () => {
+  // The first login, nothing to go back to.
+  expect(backMessage(initialModel)).toEqual(Option.none())
+  // A QR login under way: Cancel goes back to the phone form.
+  expect(
+    backMessage(
+      UiStruct.evolve(initialModel, {
+        login: Login.Qr({ id: 'login', image: '' }),
+      }),
+    ),
+  ).toEqual(Option.some(Message.ClickedCancel()))
+  // Adding an account while signed in.
+  expect(
+    backMessage(UiStruct.evolve(signedIn, { login: Login.Editing() })),
+  ).toEqual(Option.some(Message.ClickedCancel()))
+  // The country list closes first.
+  expect(
+    backMessage(UiStruct.evolve(initialModel, { countryOpen: true })),
+  ).toEqual(Option.some(Message.ClickedCountry()))
 })

@@ -1,6 +1,6 @@
 # Rebuild context
 
-Read this before changing shells, the Rust core, or Telegram behavior. The product being rebuilt is a local Telegram client. Two shells open one page. Vocabulary is in `GLOSSARY.md`.
+Read this before changing shells, the Rust core, or Telegram behavior. The product being rebuilt is a local Telegram client. Three shells open one page. Vocabulary is in `GLOSSARY.md`.
 
 ## Do not revive the legacy stack
 
@@ -26,9 +26,10 @@ Public `nickcomua/crm-chat`, empty history. `main` moves only by pull-request me
 
 - `web/` is the web shell: an Effect UI (`effect/ui`) page with browser Telegram login and a Telegram Web chat shell. Read `web/AGENTS.md` and `web/node_modules/effect/AGENTS.md` before changing it. No React. The `check` workflow deploys it from `main` to GitHub Pages (https://nickcomua.github.io/crm-chat/). See `docs/secrets.md`.
 - `desktop/` is the desktop shell: Tauri 2, packaged with crane as `cargo tauri build --no-bundle`. The Nix package is the app. AppImage and deb are withdrawn. It opens the same page in a webview. Telegram runs natively: Tauri commands call `crates/telegram` linked against native TDLib, which connects to Telegram over TCP. No wasm is involved. The wrapper puts GStreamer's plugins (base, good, bad, libav) on `GST_PLUGIN_SYSTEM_PATH_1_0`: WebKitGTK plays audio and video through them, and without them its web process crashes at the first player. The live scenarios in `integration/` run in this app as well as the website (`docs/plans/web-telegram.md`).
+- The Android shell is the same Tauri app built for Android (`desktop/gen/android`, `nix/android-app.nix`): one APK for arm64 phones and x86_64 (Waydroid). Telegram runs natively through the same Tauri commands, with TDLib built for Android. `.#android` is the unsigned APK and `nix run .#android-install` signs and installs it. The live scenarios run in its test build as well (`CRM_CHAT_SHELLS=android`). See `docs/plans/android.md`.
 - `crates/core` is the shared Rust core (`crm-chat-core`). It compiles for Linux and wasm32. TypeScript types are generated from it and committed at `web/src/generated/core.ts`. The core exports types only: no fixture function, no chat-list API, no sockets, no grammers. Design: `docs/plans/shared-core.md`.
 - Rust checks use crane, fenix, and `cargo clippy --all-targets -- --deny warnings`.
-- One dev shell: `nix develop`. Acceptance is `nix build` of the website and desktop package, plus `nix flake check`. A launched window is not the acceptance test.
+- One dev shell: `nix develop`, plus `nix develop .#android` for the Tauri CLI's Android commands. Acceptance is `nix build` of the website and desktop package, plus `nix flake check`, which builds the APK on x86_64-linux. A launched window is not the acceptance test.
 - No Convex, no Clerk, and no worker. The Telegram application ID and hash are not secret. They live in `web/src/telegramApp.ts` and ship in every website build and the desktop shell. A static host such as GitHub Pages has no other way to supply them. The page never asks for them. Only the integration tools still read `TG_ID` and `TG_HASH` from BWS. See `docs/secrets.md`.
 - Effect skills are real files in `.agents/skills/`. Effect UI documentation and source ship inside `web/node_modules/effect/`.
 

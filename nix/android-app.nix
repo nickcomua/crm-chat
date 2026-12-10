@@ -1,0 +1,242 @@
+# The Android app: the Tauri shell in desktop/ as one APK for arm64 phones and
+# x86_64 (Waydroid, the emulator).
+#
+# Two pure steps:
+#
+# - `rustLibs.<abi>` is the Rust side, desktop/'s library (the same Tauri
+#   commands and embedded page as the desktop app) built for Android with the
+#   NDK and linked to TDLib (nix/tdlib-android.nix). Tauri's and wry's build
+#   scripts also write the Kotlin glue and Gradle snippets that the Tauri CLI
+#   would put into desktop/gen/android; this build keeps them.
+# - The APK is the Gradle build of desktop/gen/android, flavour `universal`,
+#   with those libraries and libtdjson.so in jniLibs. The Tauri CLI's own Rust
+#   tasks are skipped. Gradle's downloads are pinned in
+#   nix/android-gradle-deps.json through nixpkgs' mitm-cache. After changing
+#   Gradle files or dependencies, regenerate it from the repository root:
+#
+#     nix build .#android.mitmCache.updateScript --accept-flake-config && ./result
+#
+# The APK is unsigned. `nix run .#android-install` signs it with a key kept
+# outside the repository and installs it with adb.
+{
+  lib,
+  stdenv,
+  craneLib,
+  gradle,
+  jdk,
+  src,
+  website,
+  android,
+  # libtdjson.so per ABI, at <abi>/libtdjson.so.
+  tdlibAndroid,
+  abis,
+}: let
+  # Rust target, and the names desktop/gen/android's RustPlugin.kt uses.
+  abiInfo = {
+    "arm64-v8a" = {
+      rustTarget = "aarch64-linux-android";
+      arch = "arm64";
+      target = "aarch64";
+    };
+    "x86_64" = {
+      rustTarget = "x86_64-linux-android";
+      arch = "x86_64";
+      target = "x86_64";
+    };
+  };
+  capitalize = s: lib.toUpper (lib.substring 0 1 s) + lib.substring 1 (-1) s;
+  ndkBin = "${android.ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin";
+
+  tauriConfig = lib.importJSON ../desktop/tauri.conf.json;
+  inherit ((lib.importJSON ../desktop/tauri.android.conf.json)) identifier;
+  packageDir = builtins.replaceStrings ["."] ["/"] identifier;
+  libName = "crm_chat_desktop_lib";
+  inherit (tauriConfig) version;
+  # The Tauri CLI's formula: major * 1000000 + minor * 1000 + patch.
+  versionCode = let
+    parts = map lib.toInt (lib.splitString "." version);
+  in
+    builtins.elemAt parts 0 * 1000000 + builtins.elemAt parts 1 * 1000 + builtins.elemAt parts 2;
+
+  rustLibFor = abi: let
+    inherit (abiInfo.${abi}) rustTarget;
+    envTarget = builtins.replaceStrings ["-"] ["_"] rustTarget;
+    clang = "${ndkBin}/${rustTarget}${toString android.minSdk}-clang";
+    cargoArgs = {
+      inherit src version;
+      pname = "crm-chat-android-lib-${abi}";
+      strictDeps = true;
+      doCheck = false;
+      # custom-protocol: serve the embedded page, not the dev server's URL.
+      # `cargo tauri build` turns it on for the desktop app.
+      cargoExtraArgs = "--locked -p crm-chat-desktop --lib --features tauri/custom-protocol";
+      # Only the build is cached; `cargo check` would compile everything twice.
+      cargoCheckCommand = "true";
+      CARGO_BUILD_TARGET = rustTarget;
+      "CARGO_TARGET_${lib.toUpper envTarget}_LINKER" = clang;
+      "CC_${envTarget}" = clang;
+      "CXX_${envTarget}" = "${clang}++";
+      "AR_${envTarget}" = "${ndkBin}/llvm-ar";
+      TDLIB_ANDROID_DIR = tdlibAndroid;
+      # Tauri's and wry's build scripts write the Kotlin glue and Gradle
+      # snippets only while these are set. Set them in the dependency build
+      # too: tauri's script reruns only when a file it recorded is missing, as
+      # these are in the final build's fresh directory, and it records them
+      # only if they were written.
+      preBuild = ''
+        export ANDROID_GEN=$NIX_BUILD_TOP/android-gen
+        mkdir -p $ANDROID_GEN/kotlin $ANDROID_GEN/project/app
+        export WRY_ANDROID_PACKAGE=${identifier}
+        export TAURI_ANDROID_PACKAGE_UNESCAPED=${identifier}
+        export WRY_ANDROID_LIBRARY=${libName}
+        export WRY_ANDROID_KOTLIN_FILES_OUT_DIR=$ANDROID_GEN/kotlin
+        export TAURI_ANDROID_PROJECT_PATH=$ANDROID_GEN/project
+      '';
+    };
+  in
+    craneLib.mkCargoDerivation (
+      cargoArgs
+      // {
+        cargoArtifacts = craneLib.buildDepsOnly cargoArgs;
+        doInstallCargoArtifacts = false;
+        # Android binaries: the host's strip and patchelf must not touch them.
+        dontFixup = true;
+        buildPhaseCargoCommand = ''
+          mkdir -p web/dist
+          cp -a ${website}/. web/dist/
+          cargo rustc --release $cargoExtraArgs --crate-type cdylib
+        '';
+        installPhaseCommand = ''
+          gen=$ANDROID_GEN
+          for file in kotlin/TauriActivity.kt kotlin/WryActivity.kt kotlin/proguard-wry.pro \
+            project/app/proguard-tauri.pro project/app/tauri.build.gradle.kts \
+            project/tauri.settings.gradle; do
+            if [ ! -f "$gen/$file" ]; then
+              echo "the Tauri build scripts did not write $file" >&2
+              exit 1
+            fi
+          done
+          mkdir -p $out/lib $out/kotlin $out/app
+          ${ndkBin}/llvm-strip --strip-unneeded \
+            target/${rustTarget}/release/lib${libName}.so -o $out/lib/lib${libName}.so
+          cp $gen/kotlin/* $out/kotlin/
+          cp $gen/project/app/proguard-tauri.pro $gen/project/app/tauri.build.gradle.kts $out/app/
+          # tauri.settings.gradle points at Tauri's Android library in the
+          # vendored crate sources. Gradle writes into a project's directory,
+          # so keep a copy for the APK build to make writable.
+          tauriAndroid=$(sed -n "s|^project(':tauri-android').projectDir = new File(\"\(.*\)\")$|\1|p" \
+            $gen/project/tauri.settings.gradle)
+          test -d "$tauriAndroid"
+          cp -r "$tauriAndroid" $out/tauri-android
+        '';
+      }
+    );
+  rustLibs = lib.genAttrs abis rustLibFor;
+  # The Kotlin glue and Gradle snippets are the same for every ABI.
+  glue = rustLibs.${lib.head abis};
+
+  gradleJdk = gradle.override {java = jdk;};
+  releaseTask = "assembleUniversalRelease";
+  # The test build: debuggable, installed as <identifier>.test beside the
+  # app, with WebView debugging on (MainActivity.kt) for the scenarios.
+  debugTask = "assembleUniversalDebug";
+  csv = f: lib.concatMapStringsSep "," f abis;
+in
+  stdenv.mkDerivation (finalAttrs: {
+    pname = "crm-chat-android";
+    inherit version;
+
+    src = lib.fileset.toSource {
+      root = ../desktop/gen/android;
+      fileset = ../desktop/gen/android;
+    };
+
+    nativeBuildInputs = [gradleJdk];
+
+    mitmCache = gradleJdk.fetchDeps {
+      pkg = finalAttrs.finalPackage;
+      data = ./android-gradle-deps.json;
+    };
+
+    ANDROID_HOME = android.home;
+    ANDROID_SDK_ROOT = android.home;
+
+    gradleFlags =
+      [
+        "-Dorg.gradle.java.home=${jdk.home}"
+        # Gradle's Maven aapt2 is a generic Linux binary; the SDK's runs here.
+        "-Pandroid.aapt2FromMavenOverride=${android.home}/build-tools/${android.buildToolsVersion}/aapt2"
+        "-Pandroid.builder.sdkDownload=false"
+        "-Pkotlin.compiler.execution.strategy=in-process"
+        "-PabiList=${csv (abi: abi)}"
+        "-ParchList=${csv (abi: abiInfo.${abi}.arch)}"
+        "-PtargetList=${csv (abi: abiInfo.${abi}.target)}"
+      ]
+      # The libraries come from rustLibs, not from the Tauri CLI.
+      ++ lib.concatMap (profile:
+        ["-x" "rustBuildUniversal${profile}"]
+        ++ lib.concatMap (abi: ["-x" "rustBuild${capitalize abiInfo.${abi}.arch}${profile}"]) abis)
+      ["Release" "Debug"];
+    gradleBuildTask = releaseTask;
+    # Record every download the real builds make (aapt2, lint, R8), not only
+    # the declared configurations, for both APKs.
+    gradleUpdateTask = "${releaseTask} ${debugTask}";
+
+    # Runs in the build and in the mitm-cache update script.
+    preBuild = ''
+      export HOME=$NIX_BUILD_TOP/home
+      export ANDROID_USER_HOME=$HOME/.android
+      mkdir -p $ANDROID_USER_HOME
+
+      generated=app/src/main/java/${packageDir}/generated
+      mkdir -p $generated
+      cp ${glue}/kotlin/* $generated/
+      ${lib.concatMapStrings (abi: ''
+          mkdir -p app/src/main/jniLibs/${abi}
+          cp ${rustLibs.${abi}}/lib/lib${libName}.so ${tdlibAndroid}/${abi}/libtdjson.so \
+            app/src/main/jniLibs/${abi}/
+        '')
+        abis}
+      cp ${glue}/app/proguard-tauri.pro ${glue}/app/tauri.build.gradle.kts app/
+      cp -r ${glue}/tauri-android tauri-android
+      chmod -R u+w app tauri-android
+      cat > tauri.settings.gradle <<'EOF'
+      include ':tauri-android'
+      project(':tauri-android').projectDir = new File(settingsDir, 'tauri-android')
+      EOF
+      cat > app/tauri.properties <<'EOF'
+      tauri.android.versionName=${version}
+      tauri.android.versionCode=${toString versionCode}
+      EOF
+    '';
+
+    installPhase = ''
+      runHook preInstall
+      mkdir -p $out
+      cp app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk \
+        $out/crm-chat-unsigned.apk
+      runHook postInstall
+    '';
+
+    passthru = {
+      inherit rustLibs identifier;
+      testIdentifier = "${identifier}.test";
+      debuggable = finalAttrs.finalPackage.overrideAttrs {
+        pname = "crm-chat-android-test";
+        gradleBuildTask = debugTask;
+        installPhase = ''
+          runHook preInstall
+          mkdir -p $out
+          cp app/build/outputs/apk/universal/debug/app-universal-debug.apk \
+            $out/crm-chat-test.apk
+          runHook postInstall
+        '';
+      };
+    };
+
+    meta.sourceProvenance = with lib.sourceTypes; [
+      fromSource
+      binaryBytecode # Gradle dependencies from Maven
+      binaryNativeCode # the Android SDK's build tools
+    ];
+  })

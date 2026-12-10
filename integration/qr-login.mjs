@@ -355,6 +355,32 @@ try {
   await shot('03b-oldest.png')
   note(`older pages=${pages} at ${timing.older_ms}ms`)
 
+  // 3c. In the Android app the phone's Back closes the open chat, as the
+  // header's back arrow does. With nothing open it leaves the app, which
+  // keeps its page and comes back as it was.
+  if (page.target === 'android') {
+    const back = page.getByRole('button', { name: 'Back' })
+    await page.systemBack()
+    const closeBy = Date.now() + 5_000
+    while ((await back.count()) > 0 && Date.now() < closeBy) {
+      await delay(100)
+    }
+    if ((await back.count()) > 0) {
+      throw fail('Back did not close the open chat')
+    }
+    await shot('03c-back-closed-chat.png')
+    note('Back closed the open chat')
+    await page.systemBack()
+    if (!(await page.leftApp(5_000))) {
+      throw fail('Back with nothing open did not leave the app')
+    }
+    await page.resume()
+    if ((await page.locator('.chat-row').count()) === 0) {
+      throw fail('the app came back without its chat list')
+    }
+    note('Back with nothing open left the app; it came back as it was')
+  }
+
   // 4. A reload restores the session from storage.
   await waitForStore(page, 'session')
   const reloadStart = Date.now()
