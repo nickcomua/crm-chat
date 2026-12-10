@@ -1,8 +1,10 @@
-// One page API for the integration scenarios, over both shells:
+// One page API for the integration scenarios, over every shell:
 //
 //   web      the website in Chromium, driven by Playwright;
 //   desktop  the Tauri app (.#desktop) in WebKitGTK, driven by WebDriver
-//            (WebKitWebDriver) in a private Xvfb display.
+//            (WebKitWebDriver) in a private Xvfb display;
+//   android  the Android app's test build on a device or Waydroid, driven by
+//            Playwright over the WebView's DevTools socket through adb.
 //
 // Element queries run in the page (ENGINE below), the same code in both
 // shells, so a locator matches the same elements in both. Clicks, typing,
@@ -11,7 +13,7 @@
 // scenarios read like Playwright tests.
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -512,7 +514,8 @@ class WebShell extends Driver {
     return this.page.evaluate(expression)
   }
 
-  async act(chain, action, value, timeout) {
+  /** The only element `chain` matches once it is ready for `action`. */
+  async element(chain, action, timeout) {
     await until(timeout, () =>
       this.page.evaluate(
         pageCall(([steps, state], q) => {
@@ -525,6 +528,11 @@ class WebShell extends Driver {
     if (handle === null) {
       throw new Error('the element went away')
     }
+    return handle
+  }
+
+  async act(chain, action, value, timeout) {
+    const handle = await this.element(chain, action, timeout)
     try {
       if (action === 'click') await handle.click({ timeout })
       else if (action === 'fill') await handle.fill(value, { timeout })
@@ -591,6 +599,270 @@ class WebShell extends Driver {
     await this.context?.close().catch(() => undefined)
   }
 }
+
+/**
+ * The Android app's test build (.#android.debuggable) on the device adb
+ * picks (ANDROID_SERIAL chooses one), driven by Playwright over the WebView's
+ * DevTools socket, which adb forwards. The test build is debuggable and
+ * installed as <identifier>.test beside the app; only it turns on WebView
+ * debugging (MainActivity.kt). Opening clears the test app's data, so a run
+ * starts logged out, and closing clears it again. The release app and its
+ * data are never touched.
+ */
+class AndroidShell extends WebShell {
+  constructor(options) {
+    super(options)
+    this.target = 'android'
+  }
+
+  adb(...args) {
+    return new Promise((resolve, reject) => {
+      const child = spawn(this.options.adb, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+      let out = ''
+      let err = ''
+      child.stdout.on('data', chunk => {
+        out += chunk
+      })
+      child.stderr.on('data', chunk => {
+        err += chunk
+      })
+      child.on('error', reject)
+      child.on('close', code =>
+        code === 0
+          ? resolve(out)
+          : reject(new Error(`adb ${args.slice(0, 3).join(' ')} exited ${code}: ${err.trim()}`)),
+      )
+    })
+  }
+
+  async start() {
+    await this.adb('shell', 'pm', 'clear', this.options.package)
+    if (this.options.microphone) {
+      // Otherwise Android asks the user when the page records.
+      await this.adb('shell', 'pm', 'grant', this.options.package, 'android.permission.RECORD_AUDIO')
+    }
+    await this.launch()
+  }
+
+  async launch() {
+    const { package: pkg, activity } = this.options
+    await this.adb('shell', 'am', 'start', '-W', '-n', `${pkg}/${activity}`)
+    // The WebView opens its DevTools socket, named after the app's process,
+    // once it exists.
+    const deadline = Date.now() + 30_000
+    let socket
+    while (socket === undefined) {
+      const pid = (await this.adb('shell', 'pidof', pkg).catch(() => '')).trim()
+      if (pid !== '') {
+        const sockets = await this.adb('shell', 'cat', '/proc/net/unix')
+        if (sockets.includes(`@webview_devtools_remote_${pid}`)) {
+          socket = `webview_devtools_remote_${pid}`
+        }
+      }
+      if (socket === undefined) {
+        if (Date.now() > deadline) {
+          throw new Error(`${pkg} opened no WebView DevTools socket`)
+        }
+        await delay(250)
+      }
+    }
+    this.port = await freePort()
+    await this.adb('forward', `tcp:${this.port}`, `localabstract:${socket}`)
+    const { chromium } = await import(this.options.playwrightCore)
+    this.browser = await chromium.connectOverCDP(`http://127.0.0.1:${this.port}`)
+    for (;;) {
+      this.page = this.browser
+        .contexts()
+        .flatMap(context => context.pages())
+        .find(page => page.url().startsWith('http://tauri.localhost'))
+      if (this.page !== undefined) {
+        break
+      }
+      if (Date.now() > deadline) {
+        throw new Error(`${pkg} shows no page`)
+      }
+      await delay(250)
+    }
+    // The page loaded before Playwright attached: install the init script
+    // for later loads and run it in this one.
+    await this.page.addInitScript(REVOKED)
+    await this.page.evaluate(REVOKED)
+    this.page.on('console', message =>
+      this.events.push({ kind: 'console', type: message.type(), text: message.text() }),
+    )
+    this.page.on('pageerror', error =>
+      this.events.push({
+        kind: 'pageerror',
+        type: 'error',
+        text: [error.name, error.message, error.stack].filter(Boolean).join(' | ') || '(empty)',
+      }),
+    )
+    this.page.on('crash', () => this.events.push({ kind: 'crash', type: 'error', text: 'page crashed' }))
+  }
+
+  /**
+   * Paths on this machine do not exist on the device, and Playwright sends a
+   * file's bytes in one message of at most 50 MB. So the bytes go into the
+   * page in pieces, and the page sets the files on the input as a file picker
+   * would.
+   */
+  async act(chain, action, value, timeout) {
+    if (action !== 'files') {
+      return super.act(chain, action, value, timeout)
+    }
+    const paths = Array.isArray(value) ? value : [value]
+    await this.page.evaluate(() => {
+      globalThis.__crmFiles = []
+    })
+    for (const path of paths) {
+      const bytes = await readFile(path)
+      await this.page.evaluate(() => globalThis.__crmFiles.push([]))
+      for (let at = 0; at < bytes.length; at += FILE_PIECE) {
+        await this.page.evaluate(piece => {
+          const text = atob(piece)
+          const part = new Uint8Array(text.length)
+          for (let index = 0; index < text.length; index += 1) {
+            part[index] = text.charCodeAt(index)
+          }
+          globalThis.__crmFiles.at(-1).push(part)
+        }, bytes.subarray(at, at + FILE_PIECE).toString('base64'))
+      }
+    }
+    const handle = await this.element(chain, action, timeout)
+    try {
+      await handle.evaluate(
+        (el, files) => {
+          const input = el instanceof HTMLInputElement ? el : (el.control ?? el.querySelector('input[type=file]'))
+          const transfer = new DataTransfer()
+          files.forEach(({ name, type }, index) =>
+            transfer.items.add(new File(globalThis.__crmFiles[index], name, { type })),
+          )
+          delete globalThis.__crmFiles
+          input.files = transfer.files
+          input.dispatchEvent(new Event('input', { bubbles: true }))
+          input.dispatchEvent(new Event('change', { bubbles: true }))
+        },
+        paths.map(path => ({ name: path.split('/').pop(), type: mimeOf(path) })),
+      )
+    } finally {
+      await handle.dispose()
+    }
+  }
+
+  async disconnect() {
+    await this.browser?.close().catch(() => undefined)
+    this.browser = undefined
+    if (this.port !== undefined) {
+      await this.adb('forward', '--remove', `tcp:${this.port}`).catch(() => undefined)
+      this.port = undefined
+    }
+  }
+
+  /** The phone's Back key. */
+  async systemBack() {
+    await this.adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+  }
+
+  /** Whether the app's activity left the foreground within `timeout` ms. */
+  async leftApp(timeout) {
+    const deadline = Date.now() + timeout
+    for (;;) {
+      const activities = await this.adb('shell', 'dumpsys', 'activity', 'activities')
+      const resumed = activities.split('\n').filter(line => /ResumedActivity/.test(line))
+      if (resumed.length > 0 && !resumed.some(line => line.includes(`${this.options.package}/`))) {
+        return true
+      }
+      if (Date.now() > deadline) {
+        return false
+      }
+      await delay(200)
+    }
+  }
+
+  /**
+   * Brings the app back to the front. A backgrounded app keeps its page; an
+   * Android that finished the activity instead gets a new one, attached anew.
+   */
+  async resume() {
+    await this.adb('shell', 'am', 'start', '-W', '-n', `${this.options.package}/${this.options.activity}`)
+    const alive = await Promise.race([
+      this.page.evaluate('1').then(() => true, () => false),
+      delay(3_000).then(() => false),
+    ])
+    if (!alive) {
+      await this.disconnect()
+      await this.launch()
+    }
+  }
+
+  /** The app's process ended and started again on the same data. */
+  async restart() {
+    await this.disconnect()
+    await this.adb('shell', 'am', 'force-stop', this.options.package)
+    await this.launch()
+  }
+
+  /**
+   * Account directories under the app's TDLib root (tdlib/ in its data
+   * directory) that hold a binlog, read with run-as. Waydroid's container refuses run-as (it cannot change group
+   * there) and has no su, so nothing can list the app's files: there this
+   * waits for TDLib's first write and reports one unlisted account. The
+   * scenario's reload and restart checks then show whether it was stored.
+   */
+  async storedAccounts() {
+    let listing
+    try {
+      listing = await this.adb(
+        'shell',
+        'run-as',
+        this.options.package,
+        'sh',
+        '-c',
+        "'for f in tdlib/*/*.binlog; do [ -f \"$f\" ] && echo \"$f\"; done; true'",
+      )
+    } catch (error) {
+      if (!/run-as: .*(not permitted|Permission denied)/.test(String(error.message))) {
+        throw error
+      }
+      if (!this.runAsRefused) {
+        this.runAsRefused = true
+        console.log('android: run-as is refused on this device; the app files are not listed')
+      }
+      await delay(2_000)
+      return { accounts: ['unlisted'], legacy: false }
+    }
+    const accounts = listing
+      .split('\n')
+      .map(line => line.trim().split('/')[1])
+      .filter(name => name !== undefined && name !== '')
+    return { accounts, legacy: false }
+  }
+
+  async close() {
+    await this.disconnect()
+    await this.adb('shell', 'am', 'force-stop', this.options.package).catch(() => undefined)
+    await this.adb('shell', 'pm', 'clear', this.options.package).catch(() => undefined)
+  }
+}
+
+// Bytes per piece of a file sent into the Android page (8 MB, as base64).
+const FILE_PIECE = 8 * 1024 * 1024
+
+const MIME = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  ogg: 'audio/ogg',
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  pdf: 'application/pdf',
+  txt: 'text/plain',
+}
+const mimeOf = path => MIME[path.split('.').pop()?.toLowerCase() ?? ''] ?? 'application/octet-stream'
 
 const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf'
 // WebDriver key codes.
@@ -962,12 +1234,23 @@ class DesktopShell extends Driver {
 }
 
 /**
- * Opens a shell: "web" or "desktop".
+ * Opens a shell: "web", "desktop" or "android".
  *
  * web:     { url, profile, playwrightCore, chromium, args?, permissions? }
  * desktop: { home, app, webdriver, xvfb, pulseaudio, identifier }
+ * android: { adb, package, activity, playwrightCore, microphone? }
  */
 export const openShell = async (target, options) => {
+  if (target === 'android') {
+    const shell = new AndroidShell(options)
+    try {
+      await shell.start()
+    } catch (error) {
+      await shell.close()
+      throw error
+    }
+    return shell
+  }
   if (target === 'web') {
     const shell = new WebShell(options)
     await shell.launch()
@@ -995,14 +1278,17 @@ const need = name => {
 }
 
 /**
- * Opens the shell named by CRM_CHAT_SHELL ("web", the default, or
- * "desktop") from the environment the flake apps set:
+ * Opens the shell named by CRM_CHAT_SHELL ("web", the default, "desktop" or
+ * "android") from the environment the flake apps set:
  *
  *   web      CRM_CHAT_WEB_URL (a running page), or CRM_CHAT_WEBSITE and
  *            CRM_CHAT_WEBSITE_SERVE (served here, under CRM_CHAT_WEBSITE_BASE);
  *            PLAYWRIGHT_CORE and CHROMIUM; CRM_CHAT_CHROMIUM_NAME names it
  *   desktop  CRM_CHAT_DESKTOP_APP (the .#desktop binary), CRM_CHAT_WEBDRIVER
  *            (WebKitWebDriver), CRM_CHAT_XVFB and CRM_CHAT_PULSEAUDIO
+ *   android  CRM_CHAT_ADB and CRM_CHAT_ANDROID_PACKAGE (the installed test
+ *            build), PLAYWRIGHT_CORE; ANDROID_SERIAL picks the device, and
+ *            CRM_CHAT_ANDROID_MIC=1 lets the page use its microphone
  *
  * `profile` holds the shell's data: the browser profile, or the app's data
  * directories. `web` adds Chromium `args` and `permissions`.
@@ -1021,8 +1307,19 @@ export const shellFromEnv = async ({ profile, web = {} }) => {
     })
     return { shell, label: 'desktop', close: () => shell.close() }
   }
+  if (target === 'android') {
+    const shell = await openShell('android', {
+      adb: need('CRM_CHAT_ADB'),
+      package: process.env.CRM_CHAT_ANDROID_PACKAGE ?? '',
+      activity: 'app.crmchat.android.MainActivity',
+      playwrightCore: need('PLAYWRIGHT_CORE'),
+      // The device's real microphone: only when a run asks for it.
+      microphone: process.env.CRM_CHAT_ANDROID_MIC === '1',
+    })
+    return { shell, label: 'android', close: () => shell.close() }
+  }
   if (target !== 'web') {
-    throw new Error(`CRM_CHAT_SHELL must be web or desktop, not ${target}`)
+    throw new Error(`CRM_CHAT_SHELL must be web, desktop or android, not ${target}`)
   }
   const playwrightCore = need('PLAYWRIGHT_CORE')
   const chromium = need('CHROMIUM')

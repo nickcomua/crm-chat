@@ -1,11 +1,11 @@
 # CRM Chat
 
-The product being rebuilt as a local Telegram client. Two shells open one page.
+The product being rebuilt as a local Telegram client. Three shells open one page.
 
 ## Language
 
 **Shell**:
-One opening of the product page. This product has a web shell and a desktop shell.
+One opening of the product page. This product has a web shell, a desktop shell and an Android shell.
 _Avoid_: app, client, frontend
 
 **Web shell**:
@@ -16,8 +16,12 @@ _Avoid_: web app, site, frontend
 The shell that opens the page in a desktop window.
 _Avoid_: native app, desktop app, Tauri app
 
+**Android shell**:
+The shell that opens the page in an Android app.
+_Avoid_: mobile app, phone app, Tauri Android app
+
 **Page**:
-The one UI both shells open.
+The one UI every shell opens.
 _Avoid_: screen, view, frontend
 
 ## Chats

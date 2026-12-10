@@ -367,8 +367,22 @@ try {
     )
     check('photo opens fullscreen', viewerOpen)
     if (viewerOpen) {
-      const box = await viewer.locator('img.tg-viewer-media').boundingBox()
-      check('fullscreen photo is large', (box?.width ?? 0) >= 700, `${Math.round(box?.width ?? 0)}px wide`)
+      // Large: the photo at its own size, made smaller only as far as the
+      // viewer's box (most of the window) needs, whatever the window's
+      // shape: a desktop window, a phone, a short wide window.
+      const photo = viewer.locator('img.tg-viewer-media')
+      const box = await photo.boundingBox()
+      const fit = await photo.evaluate(el => {
+        const style = getComputedStyle(el)
+        const room = { width: parseFloat(style.maxWidth), height: parseFloat(style.maxHeight) }
+        const scale = Math.min(1, room.width / el.naturalWidth, room.height / el.naturalHeight)
+        return { width: el.naturalWidth * scale, room }
+      })
+      check(
+        'fullscreen photo is large',
+        (box?.width ?? 0) >= 0.9 * fit.width,
+        `${Math.round(box?.width ?? 0)}px wide of ${Math.round(fit.width)} in ${Math.round(fit.room.width)}x${Math.round(fit.room.height)}`,
+      )
     }
     await shot('04-viewer.png')
     await page.press('Escape')
@@ -582,8 +596,24 @@ try {
       'Saved Messages shows its messages',
       opened && (await waitFor('saved history', async () => (await thread.locator('.tg-bubble').count()) > 0)),
     )
+    // The chat list is virtual: it shows the rows near its scroll position.
+    // Scroll it as a user would until the row shows or the list ends.
     const listed = page.locator('.chat-row').filter({ hasText: 'Saved Messages' })
-    check('Saved Messages is in the chat list', (await listed.count()) > 0)
+    const scrollChats = top =>
+      page.evaluate(top => {
+        const list = document.querySelector('.chat-row')?.closest('.overflow-y-auto')
+        if (list == null) return false
+        const before = list.scrollTop
+        list.scrollTop = top ? 0 : before + list.clientHeight
+        return list.scrollTop !== before
+      }, top)
+    let inList = (await listed.count()) > 0
+    for (let step = 0; !inList && step < 50 && (await scrollChats(false)); step += 1) {
+      await delay(200)
+      inList = (await listed.count()) > 0
+    }
+    await scrollChats(true)
+    check('Saved Messages is in the chat list', inList)
     await shot('14-saved-messages.png')
     // Back to the peer's chat for what follows.
     await page.locator('.chat-row').filter({ hasText: peerTitle }).first().click()
@@ -866,8 +896,13 @@ try {
   }
   await shot('13-sent.png')
 
-  // Recording a voice message with the microphone button.
-  {
+  // Recording a voice message with the microphone button. On Android the
+  // microphone is the device's own (on Waydroid, this computer's), so that
+  // runs only when CRM_CHAT_ANDROID_MIC=1 asks for it.
+  const records = page.target !== 'android' || process.env.CRM_CHAT_ANDROID_MIC === '1'
+  if (!records) {
+    note('skip recording: on Android it needs CRM_CHAT_ANDROID_MIC=1 (it records the real microphone)')
+  } else {
     const before = await lastKey()
     await page.getByRole('button', { name: 'Record voice message' }).click()
     const bar = page.getByRole('status', { name: 'Recording voice message' })
@@ -919,7 +954,9 @@ try {
     want.set(telegramKind, (want.get(telegramKind) ?? 0) + 1)
   }
   // The recorded voice message.
-  want.set('voice', (want.get('voice') ?? 0) + 1)
+  if (records) {
+    want.set('voice', (want.get('voice') ?? 0) + 1)
+  }
   for (const [kind, count] of want) {
     const got = receivedKinds.filter(item => item === kind).length
     check(`peer received ${count} ${kind}`, got >= count, `${got} arrived`)

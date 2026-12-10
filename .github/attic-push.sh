@@ -15,6 +15,14 @@ attic=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#attic-clie
 "$attic" login alta https://cache.kaminazuma.com "$ATTIC_TOKEN"
 
 new=$RUNNER_TEMP/new-store-paths
-nix path-info --all | sort | comm -13 <(sort "$before") - | grep -v '\.drv$' > "$new" || true
+# The cache is public, and Google's Android SDK licence does not allow
+# redistributing the SDK: its components and the archives fetched from Google
+# (nix/android-sdk.nix) stay out, and Nix fetches them from Google instead.
+# Paths go up on their own, not with their closures, so a path that refers
+# to the SDK does not bring it along. Every other new path is in the list,
+# and the rest of a closure was already in a cache before the job.
+google='^/nix/store/[a-z0-9]{32}-(androidsdk|android-sdk-|androidenv-|android-ndk-|build-tools_|platform-[0-9.]+_|platform-tools_|commandlinetools-|sdk-tools-linux-|cmake-[0-9.]+-linux\.zip)'
+nix path-info --all | sort | comm -13 <(sort "$before") - | grep -v '\.drv$' |
+  grep -vE "$google" > "$new" || true
 echo "$(wc -l < "$new" | tr -d ' ') new store paths"
-"$attic" push alta:nickcomua --stdin < "$new"
+"$attic" push alta:nickcomua --no-closure --stdin < "$new"

@@ -69,6 +69,41 @@
           inherit emscripten tdlibWasm;
           tdlibSrc = tdlib.src;
         };
+        # The Android app. The SDK is unfree and licence-gated, so it comes
+        # from a second nixpkgs that accepts the licence and allows unfree
+        # packages; nothing else is taken from it. The NDK and build tools
+        # run on x86_64 hosts only: the Android outputs exist on x86_64-linux.
+        androidPkgs = import nixpkgs {
+          inherit system;
+          config = {
+            allowUnfree = true;
+            android_sdk.accept_license = true;
+          };
+        };
+        android = import ./nix/android-sdk.nix {inherit (androidPkgs) androidenv;};
+        # arm64-v8a for phones; x86_64 for Waydroid and the emulator.
+        androidAbis = ["arm64-v8a" "x86_64"];
+        tdlibAndroidFor = abi:
+          pkgs.callPackage ./nix/tdlib-android.nix {
+            inherit android abi;
+            opensslAndroid = pkgs.callPackage ./nix/openssl-android.nix {inherit android abi;};
+            tdlibSrc = tdlib.src;
+            tdlibVersion = tdlib.version;
+          };
+        # libtdjson.so for every ABI, at <abi>/libtdjson.so: the layout
+        # tdlib-rs reads through TDLIB_ANDROID_DIR and jniLibs uses.
+        tdlibAndroid = pkgs.linkFarm "tdlib-android-${tdlib.version}" (map (abi: {
+            name = "${abi}/libtdjson.so";
+            path = "${tdlibAndroidFor abi}/lib/libtdjson.so";
+          })
+          androidAbis);
+        # Its own toolchain, like the web build's, so adding the Android
+        # target does not rebuild the desktop crates.
+        rustToolchainAndroid = fenix.packages.${system}.combine [
+          (fenix.packages.${system}.latest.withComponents ["cargo" "rustc" "rust-src"])
+          fenix.packages.${system}.targets.aarch64-linux-android.latest.rust-std
+          fenix.packages.${system}.targets.x86_64-linux-android.latest.rust-std
+        ];
         craneLib = (crane.mkLib pkgs).overrideToolchain rustToolchain;
         nixSrc = pkgs.lib.fileset.toSource {
           root = ./.;
@@ -116,6 +151,31 @@
             ./desktop/capabilities
             ./desktop/icons
           ];
+        };
+
+        craneLibAndroid = (crane.mkLib pkgs).overrideToolchain rustToolchainAndroid;
+        androidApp = pkgs.callPackage ./nix/android-app.nix {
+          craneLib = craneLibAndroid;
+          gradle = pkgs.gradle_9;
+          jdk = pkgs.jdk21;
+          src = pkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = pkgs.lib.fileset.unions [
+              cargoFiles
+              ./desktop/tauri.conf.json
+              ./desktop/tauri.android.conf.json
+              ./desktop/capabilities
+              ./desktop/icons
+            ];
+          };
+          # The page without the browser's wasm TDLib: the app calls the
+          # Rust client through Tauri commands.
+          website = website.overrideAttrs {
+            pname = "crm-chat-website-app";
+            preBuild = "";
+          };
+          inherit android tdlibAndroid;
+          abis = androidAbis;
         };
 
         website = pkgs.buildNpmPackage {
@@ -430,13 +490,27 @@
             echo "$1: bws is not on PATH" >&2
             exit 1
           fi
-          # CRM_CHAT_SHELLS picks the shells: web, desktop, or both (default).
+          # CRM_CHAT_SHELLS picks the shells: web, desktop (both by default),
+          # and android, which needs a device or Waydroid on adb.
           export CRM_CHAT_SHELLS=''${CRM_CHAT_SHELLS:-web desktop}
           for shell in $CRM_CHAT_SHELLS; do
             case $shell in
               web | desktop) ;;
+              ${
+            if system == "x86_64-linux"
+            then ''
+              android)
+                # The test build, signed with this machine's key and
+                # installed beside the app as its .test package.
+                ${androidInstall} ${androidApp.debuggable}/crm-chat-test.apk
+                export CRM_CHAT_ADB=${android.home}/platform-tools/adb
+                export CRM_CHAT_ANDROID_PACKAGE=${androidApp.testIdentifier}
+                ;;
+            ''
+            else ""
+          }
               *)
-                echo "$1: CRM_CHAT_SHELLS takes web and desktop, not $shell" >&2
+                echo "$1: CRM_CHAT_SHELLS takes web, desktop and android, not $shell" >&2
                 exit 2
                 ;;
             esac
@@ -476,7 +550,7 @@
                   CRM_CHAT_WEBSITE_SERVE=${pagesServe} \
                   CRM_CHAT_WEBSITE_BASE=/crm-chat/
               else
-                run desktop CRM_CHAT_SHELL=desktop
+                run "$shell" CRM_CHAT_SHELL="$shell"
               fi
             done
             exit "$status"
@@ -554,6 +628,33 @@
         websiteServe = pkgs.writeShellScript "crm-chat-website-serve" ''
           exec ${vitePreview} "''${1:-${website}}" "''${2:-4173}"
         '';
+        # Signs the APK from .#android (or the APK given as $1, such as the
+        # test build) and installs it with adb on the device adb picks
+        # (ANDROID_SERIAL chooses one). The signing key is made on
+        # first use and kept outside the repository: Android installs an
+        # update only over an app signed with the same key, and anyone holding
+        # the key can replace the app and read its Telegram session. Its
+        # password is no protection; the file's permissions are.
+        androidInstall = pkgs.writeShellScript "crm-chat-android-install" ''
+          set -euo pipefail
+          tools=${android.home}/build-tools/${android.buildToolsVersion}
+          export PATH=${pkgs.lib.makeBinPath [pkgs.jdk21]}:$PATH
+          dir=''${XDG_DATA_HOME:-$HOME/.local/share}/crm-chat
+          keystore=$dir/android-signing.p12
+          if [ ! -f "$keystore" ]; then
+            mkdir -p "$dir"
+            (umask 077 && keytool -genkeypair -keystore "$keystore" -storetype PKCS12 \
+              -storepass crm-chat -alias crm-chat -keyalg RSA -keysize 4096 \
+              -validity 10000 -dname "CN=crm-chat local build")
+            echo "android-install: new signing key at $keystore; keep it to update the app"
+          fi
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          "$tools/zipalign" -P 16 -f 4 "''${1:-${androidApp}/crm-chat-unsigned.apk}" "$work/aligned.apk"
+          "$tools/apksigner" sign --ks "$keystore" --ks-pass pass:crm-chat \
+            --out "$work/crm-chat.apk" "$work/aligned.apk"
+          ${android.home}/platform-tools/adb install -r --no-incremental "$work/crm-chat.apk"
+        '';
         regenerateTdlibBindings = pkgs.writeShellScript "regenerate-tdlib-bindings" ''
           set -euo pipefail
           if [ ! -f third_party/tdlib-rs/tdlib-rs/tl/api.tl ]; then
@@ -577,6 +678,9 @@
           }
           // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
             inherit emscripten opensslWasm tdlibWasm tdlibWasmArchive telegramWeb;
+            inherit tdlibAndroid;
+            android-sdk = android.sdk;
+            android = androidApp;
           };
         checks = {
           nix-fmt =
@@ -618,6 +722,11 @@
             '';
           inherit website wasm32 desktop;
           website-pages = websitePages;
+          # The APK. The NDK and build tools exist for x86_64 hosts only.
+          android =
+            if system == "x86_64-linux"
+            then androidApp
+            else pkgs.runCommand "crm-chat-android-skipped" {} "touch $out";
           coreTypes = cargoTests;
           telegramTests = cargoTests;
           integrationOffline = cargoTests;
@@ -771,39 +880,66 @@
           # build copies the wasm into public/tdlib.
           CRM_CHAT_TELEGRAM_WEB = telegramWeb;
         };
-        apps = {
-          integration-test = {
-            type = "app";
-            program = "${integrationTest}";
-          };
-          integration-test-login = {
-            type = "app";
-            program = "${integrationTestLogin}";
-          };
-          integration-test-media = {
-            type = "app";
-            program = "${integrationTestMedia}";
-          };
-          login-test-account = {
-            type = "app";
-            program = "${loginTestAccount}";
-          };
-          regenerate-tdlib-bindings = {
-            type = "app";
-            program = "${regenerateTdlibBindings}";
-          };
-          website-serve = {
-            type = "app";
-            program = "${websiteServe}";
-          };
+        # `nix develop .#android`: the Tauri CLI's Android commands
+        # (`cargo tauri android dev`, `init`) with the same SDK, NDK, Rust
+        # target and TDLib as the Nix build. The CLI runs the project's Gradle
+        # wrapper, which fetches from the network; the .#android package does
+        # not.
+        devShells.android = pkgs.mkShell {
+          packages = [
+            rustToolchainAndroid
+            pkgs.cargo-tauri
+            pkgs.nodejs
+            pkgs.jdk21
+          ];
+          ANDROID_HOME = android.home;
+          NDK_HOME = android.ndk;
+          JAVA_HOME = pkgs.jdk21.home;
+          TDLIB_ANDROID_DIR = tdlibAndroid;
         };
+        apps =
+          pkgs.lib.optionalAttrs (system == "x86_64-linux") {
+            android-install = {
+              type = "app";
+              program = "${androidInstall}";
+            };
+          }
+          // {
+            integration-test = {
+              type = "app";
+              program = "${integrationTest}";
+            };
+            integration-test-login = {
+              type = "app";
+              program = "${integrationTestLogin}";
+            };
+            integration-test-media = {
+              type = "app";
+              program = "${integrationTestMedia}";
+            };
+            login-test-account = {
+              type = "app";
+              program = "${loginTestAccount}";
+            };
+            regenerate-tdlib-bindings = {
+              type = "app";
+              program = "${regenerateTdlibBindings}";
+            };
+            website-serve = {
+              type = "app";
+              program = "${websiteServe}";
+            };
+          };
       }
     );
   in {
     formatter = nixpkgs.lib.mapAttrs (_: v: v.formatter) perSystem;
     packages = nixpkgs.lib.mapAttrs (_: v: v.packages) perSystem;
     checks = nixpkgs.lib.mapAttrs (_: v: v.checks) perSystem;
-    devShells = nixpkgs.lib.mapAttrs (_: v: {default = v.devShells.default;}) perSystem;
+    devShells = nixpkgs.lib.mapAttrs (system: v:
+      {inherit (v.devShells) default;}
+      // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {inherit (v.devShells) android;})
+    perSystem;
     apps = nixpkgs.lib.mapAttrs (_: v: v.apps) perSystem;
   };
 }
