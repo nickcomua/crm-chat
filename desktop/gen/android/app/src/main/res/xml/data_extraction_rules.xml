@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and later: nothing of the app's goes to Google Drive or to
+     another phone (AndroidManifest.xml's allowBackup="false" covers older
+     Android). TDLib's database holds the account's login key. -->
+<data-extraction-rules>
+  <cloud-backup>
+    <exclude domain="root" path="." />
+    <exclude domain="device_root" path="." />
+    <exclude domain="external" path="." />
+  </cloud-backup>
+  <device-transfer>
+    <exclude domain="root" path="." />
+    <exclude domain="device_root" path="." />
+    <exclude domain="external" path="." />
+  </device-transfer>
+</data-extraction-rules>

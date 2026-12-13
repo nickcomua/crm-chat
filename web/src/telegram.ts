@@ -3,17 +3,38 @@ import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 import QRCode from 'qrcode'
 
+import { type ActivityKind, ChatActivity } from './activity'
 import {
+  BackfillStatus,
+  BigEmoji,
   type ChatLine,
+  Connection,
+  CustomEmoji,
+  Entity,
+  Folder,
+  ForwardInfo,
   LiveEvent,
   Media,
   type MediaKind,
   Presence,
+  ProfileInfo,
+  Reaction,
+  Reply,
+  SavedTopic,
+  Sender,
+  type SharedTab,
   StoredFace,
+  TopicInfo,
+  TopicState,
   clockTime,
 } from './chatFace'
+import { diag, since } from './diag'
+import { MessageDetails } from './messageInfo'
+import { Poll } from './poll'
+import { Schedule, type SendOptions, sendOptionsArg } from './sendOptions'
 import type { Chat } from './generated/core'
 import { wasmInvoke } from './telegramWasm'
+import { dropPart, readBase64, streamFile } from './upload'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -37,7 +58,7 @@ const tauriInvoke = (): Invoke | undefined => {
 
 // Both shells run the same Rust client (crates/telegram) behind the same
 // commands: the desktop through Tauri, the browser in a wasm module.
-const invoke: Invoke = (command, args) =>
+export const invoke: Invoke = (command, args) =>
   (tauriInvoke() ?? wasmInvoke)(command, args)
 
 const failed = (): Error =>
@@ -148,9 +169,11 @@ export const desktopFailure = (error: unknown): string => {
  * `before` (a message id) the page older than it. Empty at the chat's start.
  */
 /** A message as crates/telegram sends it. */
-const TdMessage = Schema.Struct({
+export const TdMessage = Schema.Struct({
   id: Schema.String,
   text: Schema.String,
+  entities: Schema.optional(Schema.Array(Entity)),
+  bigEmoji: Schema.optional(BigEmoji),
   outgoing: Schema.Boolean,
   date: Schema.Number,
   media: Schema.optional(Media),
@@ -160,6 +183,19 @@ const TdMessage = Schema.Struct({
       Failed: { error: Schema.String, retry: Schema.Boolean },
     }),
   ),
+  sender: Schema.optional(Sender),
+  reply: Schema.optional(Reply),
+  forward: Schema.optional(ForwardInfo),
+  album: Schema.optional(Schema.String),
+  edited: Schema.optional(Schema.Boolean),
+  reactions: Schema.optional(Schema.Array(Reaction)),
+  earlier: Schema.optional(Schema.Array(Schema.String)),
+  deleted: Schema.optional(Schema.Boolean),
+  pinned: Schema.optional(Schema.Boolean),
+  thread: Schema.optional(Schema.String),
+  comments: Schema.optional(Schema.Number),
+  poll: Schema.optional(Poll),
+  scheduled: Schema.optional(Schedule),
 })
 export type TdMessage = typeof TdMessage.Type
 
@@ -176,6 +212,10 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
   id: message.id,
   date: message.date,
   text: message.media === undefined ? message.text : message.media.caption,
+  ...(message.entities === undefined || message.entities.length === 0
+    ? {}
+    : { entities: message.entities }),
+  ...(message.bigEmoji === undefined ? {} : { bigEmoji: message.bigEmoji }),
   mine: message.outgoing,
   time: clockTime(message.date),
   ...(message.media === undefined ? {} : { media: message.media }),
@@ -184,11 +224,34 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
   ...(message.sending?._tag === 'Failed'
     ? { failed: { error: message.sending.error, retry: message.sending.retry } }
     : {}),
+  ...(message.sender === undefined || message.outgoing
+    ? {}
+    : { sender: message.sender }),
+  ...(message.reply === undefined ? {} : { reply: message.reply }),
+  ...(message.forward === undefined ? {} : { forward: message.forward }),
+  ...(message.album === undefined ? {} : { album: message.album }),
+  ...(message.edited === true ? { edited: true } : {}),
+  ...(message.reactions === undefined || message.reactions.length === 0
+    ? {}
+    : { reactions: message.reactions }),
+  ...(message.earlier === undefined || message.earlier.length === 0
+    ? {}
+    : { earlier: message.earlier }),
+  ...(message.deleted === true ? { deleted: true } : {}),
+  ...(message.pinned === true ? { pinned: true } : {}),
+  ...(message.thread === undefined ? {} : { thread: message.thread }),
+  ...(message.comments === undefined ? {} : { comments: message.comments }),
+  ...(message.poll === undefined ? {} : { poll: message.poll }),
+  ...(message.scheduled === undefined ? {} : { scheduled: message.scheduled }),
 })
 
-/** Whether a line has anything to show: text or media. */
+/**
+ * Whether a line has anything to show in the thread: text, media or a
+ * poll. A scheduled message shows only in the chat's scheduled list.
+ */
 export const showable = (line: ChatLine): boolean =>
-  line.text !== '' || line.media !== undefined
+  line.scheduled === undefined &&
+  (line.text !== '' || line.media !== undefined || line.poll !== undefined)
 
 export const loadMessages = async (
   id: string,
@@ -204,24 +267,675 @@ export const loadMessages = async (
     : []
 }
 
-/** Sends a text message. Resolves to the message as Telegram queued it. */
+/**
+ * Sends a text message, as a reply when `replyTo` is a message id; without
+ * sound or scheduled with `options`.
+ */
 export const sendMessage = async (
   id: string,
   chatId: string,
   text: string,
+  replyTo?: string,
+  options?: SendOptions,
 ): Promise<TdMessage> =>
-  messageOrFail(await invoke('telegram_send_message', { id, chatId, text }))
+  messageOrFail(
+    await invoke('telegram_send_message', {
+      id,
+      chatId,
+      text,
+      ...(replyTo === undefined ? {} : { replyTo }),
+      ...(options === undefined ? {} : { options: sendOptionsArg(options) }),
+    }),
+  )
 
-const readBase64 = (file: Blob): Promise<string> =>
-  new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => {
-      const url = String(reader.result)
-      resolve(url.slice(url.indexOf(',') + 1))
-    }
-    reader.onerror = () => reject(failed())
-    reader.readAsDataURL(file)
+/** Votes in a poll; no options takes the vote back (polls.rs). */
+export const vote = async (
+  id: string,
+  chatId: string,
+  messageId: string,
+  optionIds: ReadonlyArray<number>,
+): Promise<void> => {
+  await invoke('telegram_vote', { id, chatId, messageId, optionIds })
+}
+
+/** Closes a poll this account sent. */
+export const stopPoll = async (
+  id: string,
+  chatId: string,
+  messageId: string,
+): Promise<void> => {
+  await invoke('telegram_stop_poll', { id, chatId, messageId })
+}
+
+/** Sends a poll or a quiz (crates/telegram's `NewPoll`). */
+export const sendPoll = async (
+  id: string,
+  chatId: string,
+  poll: {
+    readonly question: string
+    readonly options: ReadonlyArray<string>
+    readonly anonymous: boolean
+    readonly multiple: boolean
+    readonly quiz: boolean
+    readonly correct?: number | undefined
+    readonly explanation?: string | undefined
+  },
+): Promise<TdMessage> =>
+  messageOrFail(await invoke('telegram_send_poll', { id, chatId, poll }))
+
+/** A chat's scheduled messages, in the order they go out (schedule.rs). */
+export const scheduledMessages = async (
+  id: string,
+  chatId: string,
+): Promise<Array<TdMessage>> =>
+  messagesFrom(await invoke('telegram_scheduled_messages', { id, chatId }))
+
+/** Moves a scheduled message to another time; none sends it now. */
+export const reschedule = async (
+  id: string,
+  chatId: string,
+  messageId: string,
+  schedule: Schedule | undefined,
+): Promise<void> => {
+  await invoke('telegram_reschedule', {
+    id,
+    chatId,
+    messageId,
+    ...(schedule === undefined
+      ? {}
+      : { schedule: sendOptionsArg({ schedule }).schedule }),
   })
+}
+
+const messagesFrom = (value: unknown): Array<TdMessage> =>
+  Array.isArray(value)
+    ? value.flatMap(item => Option.toArray(decodeMessage(item)))
+    : []
+
+/** Replaces the text (or caption) of this account's message. */
+export const editMessage = async (
+  id: string,
+  chatId: string,
+  messageId: string,
+  text: string,
+): Promise<TdMessage> =>
+  messageOrFail(
+    await invoke('telegram_edit_message', { id, chatId, messageId, text }),
+  )
+
+/** Forwards messages to another chat of the account. */
+export const forwardMessages = async (
+  id: string,
+  fromChatId: string,
+  messageIds: ReadonlyArray<string>,
+  toChatId: string,
+): Promise<Array<TdMessage>> =>
+  messagesFrom(
+    await invoke('telegram_forward_messages', {
+      id,
+      fromChatId,
+      messageIds,
+      toChatId,
+    }),
+  )
+
+/** Adds or removes this account's reaction on a message. */
+export const react = async (
+  id: string,
+  chatId: string,
+  messageId: string,
+  emoji: string,
+  add: boolean,
+): Promise<void> => {
+  await invoke('telegram_react', { id, chatId, messageId, emoji, add })
+}
+
+/** What may be done to a message, and the reactions its chat takes. */
+export const MessageActions = Schema.Struct({
+  canEdit: Schema.Boolean,
+  canDeleteForAll: Schema.Boolean,
+  canDeleteForSelf: Schema.Boolean,
+  canForward: Schema.Boolean,
+  canReply: Schema.Boolean,
+  canSave: Schema.Boolean,
+  canTranslate: Schema.Boolean,
+  canPin: Schema.Boolean,
+  reactions: Schema.Array(Schema.String),
+})
+export type MessageActions = typeof MessageActions.Type
+
+export const messageActions = async (
+  id: string,
+  chatId: string,
+  messageId: string,
+): Promise<MessageActions> =>
+  Option.getOrThrowWith(
+    Schema.decodeUnknownOption(MessageActions)(
+      await invoke('telegram_message_actions', { id, chatId, messageId }),
+    ),
+    failed,
+  )
+
+/** A message's text in `language`, as Telegram translates it. */
+export const translateMessage = async (
+  id: string,
+  chatId: string,
+  messageId: string,
+  language: string,
+): Promise<string> => {
+  const value = await invoke('telegram_translate', {
+    id,
+    chatId,
+    messageId,
+    language,
+  })
+  if (!isRecord(value) || typeof value['text'] !== 'string') {
+    throw failed()
+  }
+  return value['text']
+}
+
+/** The chat's pinned message (the newest, when several are). */
+export const pinnedMessage = async (
+  id: string,
+  chatId: string,
+): Promise<TdMessage | undefined> => {
+  const value = await invoke('telegram_pinned_message', { id, chatId })
+  return value === null || value === undefined
+    ? undefined
+    : Option.getOrUndefined(decodeMessage(value))
+}
+
+/** Pins a message in its chat, or unpins it. */
+export const setMessagePinned = async (
+  id: string,
+  chatId: string,
+  messageId: string,
+  pinned: boolean,
+): Promise<void> => {
+  await invoke('telegram_set_message_pinned', {
+    id,
+    chatId,
+    messageId,
+    pinned,
+  })
+}
+
+/**
+ * Shows "typing…", "recording a voice message…" and the like in the chat
+ * for a few seconds; `Cancel` ends it (crates/telegram's typing.rs).
+ */
+export const sendChatAction = async (
+  id: string,
+  chatId: string,
+  action: ActivityKind,
+): Promise<void> => {
+  await invoke('telegram_chat_action', { id, chatId, action })
+}
+
+/** Whether the account shows as online. */
+export const setOnline = async (id: string, online: boolean): Promise<void> => {
+  await invoke('telegram_set_online', { id, online })
+}
+
+/** Tells Telegram a voice or round video message was played. */
+export const openContent = async (
+  id: string,
+  chatId: string,
+  messageId: string,
+): Promise<void> => {
+  await invoke('telegram_open_content', { id, chatId, messageId })
+}
+
+/** A page of a chat's shared media of one kind, newest first. */
+export const sharedMedia = async (
+  id: string,
+  chatId: string,
+  kind: Exclude<SharedTab, 'chats' | 'messages'>,
+  from: string | undefined,
+  topic: string | undefined,
+): Promise<{ lines: Array<ChatLine>; next: string | undefined }> => {
+  const value = await invoke('telegram_shared_media', {
+    id,
+    chatId,
+    kind,
+    ...(from === undefined ? {} : { from }),
+    ...(topic === undefined ? {} : { topic }),
+  })
+  const page = Option.getOrThrowWith(
+    Schema.decodeUnknownOption(
+      Schema.Struct({
+        messages: Schema.Array(TdMessage),
+        next: Schema.optional(Schema.String),
+      }),
+    )(value),
+    failed,
+  )
+  return { lines: page.messages.map(lineFrom), next: page.next }
+}
+
+/** A page of the messages saved from one chat (a Saved Messages topic). */
+export const savedTopicMessages = async (
+  id: string,
+  topic: string,
+  from: string | undefined,
+): Promise<{ lines: Array<ChatLine>; next: string | undefined }> => {
+  const value = await invoke('telegram_saved_topic_messages', {
+    id,
+    topic,
+    ...(from === undefined ? {} : { from }),
+  })
+  const page = Option.getOrThrowWith(
+    Schema.decodeUnknownOption(
+      Schema.Struct({
+        messages: Schema.Array(TdMessage),
+        next: Schema.optional(Schema.String),
+      }),
+    )(value),
+    failed,
+  )
+  return { lines: page.messages.map(lineFrom), next: page.next }
+}
+
+/** How many messages each shared media tab of a chat has. */
+export const sharedCounts = async (
+  id: string,
+  chatId: string,
+  topic: string | undefined,
+): Promise<Record<string, number>> => {
+  const value = await invoke('telegram_shared_counts', {
+    id,
+    chatId,
+    ...(topic === undefined ? {} : { topic }),
+  })
+  const counts = Option.getOrThrowWith(
+    Schema.decodeUnknownOption(
+      Schema.Array(
+        Schema.Struct({ kind: Schema.String, count: Schema.Number }),
+      ),
+    )(value),
+    failed,
+  )
+  return Object.fromEntries(counts.map(({ kind, count }) => [kind, count]))
+}
+
+/** The chats Saved Messages has messages from. */
+export const savedTopics = async (
+  id: string,
+): Promise<ReadonlyArray<SavedTopic>> =>
+  Option.getOrThrowWith(
+    Schema.decodeUnknownOption(Schema.Array(SavedTopic))(
+      await invoke('telegram_saved_topics', { id }),
+    ),
+    failed,
+  )
+
+/** Who or what a chat is: username, phone, bio, members. */
+export const chatProfile = async (
+  id: string,
+  chatId: string,
+): Promise<ProfileInfo> =>
+  Option.getOrThrowWith(
+    Schema.decodeUnknownOption(ProfileInfo)(
+      await invoke('telegram_chat_profile', { id, chatId }),
+    ),
+    failed,
+  )
+
+/** The stickers of custom emoji, by id; ids Telegram does not know are
+ *  left out. */
+export const customEmoji = async (
+  id: string,
+  ids: ReadonlyArray<string>,
+): Promise<Array<CustomEmoji>> =>
+  Option.getOrElse(
+    Schema.decodeUnknownOption(Schema.Array(CustomEmoji))(
+      await invoke('telegram_custom_emoji', { id, ids }),
+    ),
+    () => [],
+  ).slice()
+
+/**
+ * Opens a link outside the page: the Android app's browser, the desktop's
+ * (`open_link`), or a new tab. Only web, mail and phone links.
+ */
+export const openLink = async (url: string): Promise<void> => {
+  if (!/^(https?:|mailto:|tel:)/i.test(url)) {
+    return
+  }
+  const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
+  const android: unknown = isRecord(bridge)
+    ? Reflect.get(bridge, 'openUrl')
+    : undefined
+  if (isRecord(bridge) && typeof android === 'function') {
+    Reflect.apply(android, bridge, [url])
+    return
+  }
+  const tauri = tauriInvoke()
+  if (tauri !== undefined) {
+    await tauri('open_link', { url })
+    return
+  }
+  window.open(url, '_blank', 'noopener,noreferrer')
+}
+
+/**
+ * Tells the account's TDLib that the device's network may have changed: it
+ * reopens its connections at once rather than waiting for dead ones to time
+ * out (`network_changed` in crates/telegram).
+ */
+export const networkChanged = async (id: string): Promise<void> => {
+  await invoke('telegram_network_changed', { id })
+}
+
+export const setPinned = async (
+  id: string,
+  chatId: string,
+  pinned: boolean,
+  archived: boolean,
+): Promise<void> => {
+  await invoke('telegram_set_pinned', { id, chatId, pinned, archived })
+}
+
+export const setArchived = async (
+  id: string,
+  chatId: string,
+  archived: boolean,
+): Promise<void> => {
+  await invoke('telegram_set_archived', { id, chatId, archived })
+}
+
+export const setMuted = async (
+  id: string,
+  chatId: string,
+  muted: boolean,
+): Promise<void> => {
+  await invoke('telegram_set_muted', { id, chatId, muted })
+}
+
+/**
+ * Telegram's "Delete chat": a private or secret chat loses its history
+ * (for the other side too with `revoke`) and leaves the list; a group or
+ * channel is left.
+ */
+export const deleteChat = async (
+  id: string,
+  chatId: string,
+  revoke: boolean,
+): Promise<void> => {
+  await invoke('telegram_delete_chat', { id, chatId, revoke })
+}
+
+/** Deletes new messages in a chat this many seconds after sending; 0 is off. */
+export const setAutoDelete = async (
+  id: string,
+  chatId: string,
+  seconds: number,
+): Promise<void> => {
+  await invoke('telegram_set_auto_delete', { id, chatId, seconds })
+}
+
+/** Marks a chat read, or unread as Telegram's "Mark as unread" does. */
+export const setChatRead = async (
+  id: string,
+  chatId: string,
+  read: boolean,
+): Promise<void> => {
+  await invoke('telegram_set_chat_read', { id, chatId, read })
+}
+
+/** A chat a search found; `global` when only Telegram has it (not joined). */
+export type FoundChat = {
+  readonly face: StoredFace
+  readonly global: boolean
+}
+
+/** Chats whose name matches: the account's first, then Telegram's public ones. */
+export const searchChats = async (
+  id: string,
+  query: string,
+): Promise<Array<FoundChat>> => {
+  const value = await invoke('telegram_search_chats', { id, query })
+  return Array.isArray(value)
+    ? value.flatMap(item =>
+        decodeFace(item).map(face => ({
+          face,
+          global: isRecord(item) && item['global'] === true,
+        })),
+      )
+    : []
+}
+
+/** A message a search found, in its chat. */
+export type FoundMessage = { readonly chatId: string; readonly line: ChatLine }
+
+/** Messages in every chat that contain the text, newest first. */
+export const searchMessages = async (
+  id: string,
+  query: string,
+): Promise<Array<FoundMessage>> => {
+  const value = await invoke('telegram_search_messages', { id, query })
+  return Array.isArray(value)
+    ? value.flatMap(item =>
+        isRecord(item) && typeof item['chatId'] === 'string'
+          ? Option.toArray(decodeMessage(item['message'])).map(message => ({
+              chatId: String(item['chatId']),
+              line: lineFrom(message),
+            }))
+          : [],
+      )
+    : []
+}
+
+/** Messages in one chat that contain the text, newest first. */
+export const searchChatMessages = async (
+  id: string,
+  chatId: string,
+  query: string,
+  // Only this member's (`user:<id>`, `chat:<id>`, or `me`); then no words
+  // find every one of theirs.
+  sender?: string,
+): Promise<Array<TdMessage>> =>
+  messagesFrom(
+    await invoke(
+      'telegram_search_chat_messages',
+      sender === undefined
+        ? { id, chatId, query }
+        : { id, chatId, query, sender },
+    ),
+  )
+
+/** A group's members matching the words, to search one's messages. */
+export const chatMembers = async (
+  id: string,
+  chatId: string,
+  query: string,
+): Promise<Array<Sender>> => {
+  const value = await invoke('telegram_chat_members', { id, chatId, query })
+  return Array.isArray(value)
+    ? value.flatMap(item =>
+        Option.toArray(Schema.decodeUnknownOption(Sender)(item)),
+      )
+    : []
+}
+
+/** A message's details (crates/telegram's `details.rs`); fails for one Telegram deleted. */
+export const messageDetails = async (
+  id: string,
+  chatId: string,
+  messageId: string,
+): Promise<MessageDetails> =>
+  Option.getOrThrowWith(
+    Schema.decodeUnknownOption(MessageDetails)(
+      await invoke('telegram_message_details', { id, chatId, messageId }),
+    ),
+    failed,
+  )
+
+/** A chat's messages Telegram deleted that this client kept, newest first. */
+export const deletedMessages = async (
+  id: string,
+  chatId: string,
+): Promise<Array<TdMessage>> =>
+  messagesFrom(await invoke('telegram_deleted_messages', { id, chatId }))
+
+/** Forgets a chat's kept deleted messages and their files. */
+export const clearDeleted = async (
+  id: string,
+  chatId: string,
+): Promise<void> => {
+  await invoke('telegram_clear_deleted', { id, chatId })
+}
+
+/** The history around a message, oldest first. */
+export const loadAround = async (
+  id: string,
+  chatId: string,
+  messageId: string,
+): Promise<Array<TdMessage>> =>
+  messagesFrom(
+    await invoke('telegram_messages_around', { id, chatId, messageId }),
+  )
+
+/** A page of messages newer than `after`; empty at the newest. */
+export const loadNewer = async (
+  id: string,
+  chatId: string,
+  after: string,
+): Promise<Array<TdMessage>> =>
+  messagesFrom(await invoke('telegram_messages_after', { id, chatId, after }))
+
+/** Where a tap on "Forwarded from" goes (crates/telegram's `ForwardTarget`). */
+export const ForwardTarget = UiSchema.TaggedEnum({
+  // The chat, on the history around the message.
+  Message: { face: StoredFace, messageId: Schema.String },
+  // The chat at its newest: a user's chat, or the message is gone.
+  Chat: { face: StoredFace },
+  // Nothing to open, and why.
+  Notice: { reason: Schema.String },
+})
+export type ForwardTarget = typeof ForwardTarget.Type
+
+/** The client's answer; `chat` is a list row, as a search's chats are. */
+const TdForwardTarget = Schema.Union([
+  Schema.TaggedStruct('Message', {
+    chat: Schema.Unknown,
+    messageId: Schema.String,
+  }),
+  Schema.TaggedStruct('Chat', { chat: Schema.Unknown }),
+  Schema.TaggedStruct('Notice', { reason: Schema.String }),
+])
+
+/**
+ * Where a forward's "Forwarded from" goes: the original message (or the
+ * one a Saved Messages copy came from), else the sender's chat, else why
+ * neither can open.
+ */
+export const forwardTarget = async (
+  id: string,
+  forward: ForwardInfo,
+): Promise<ForwardTarget> => {
+  const target = Option.getOrThrowWith(
+    Schema.decodeUnknownOption(TdForwardTarget)(
+      await invoke('telegram_forward_target', { id, forward }),
+    ),
+    failed,
+  )
+  if (target._tag === 'Notice') {
+    return ForwardTarget.Notice({ reason: target.reason })
+  }
+  const face = decodeFace(target.chat)[0]
+  if (face === undefined) {
+    throw failed()
+  }
+  return target._tag === 'Message'
+    ? ForwardTarget.Message({ face, messageId: target.messageId })
+    : ForwardTarget.Chat({ face })
+}
+
+/** A sticker Telegram has: its file, a still, its emoji and pack. */
+export const StickerItem = Schema.Struct({
+  fileId: Schema.Number,
+  thumbFileId: Schema.optional(Schema.Number),
+  emoji: Schema.String,
+  mime: Schema.String,
+  width: Schema.Number,
+  height: Schema.Number,
+  setId: Schema.String,
+})
+export type StickerItem = typeof StickerItem.Type
+
+/** A sticker pack; `stickers` is empty in the installed list. */
+export const StickerPack = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  name: Schema.String,
+  installed: Schema.Boolean,
+  archived: Schema.Boolean,
+  official: Schema.Boolean,
+  count: Schema.Number,
+  cover: Schema.optional(StickerItem),
+  stickers: Schema.Array(StickerItem),
+})
+export type StickerPack = typeof StickerPack.Type
+
+const decodePacks = Schema.decodeUnknownOption(Schema.Array(StickerPack))
+const decodeStickers = Schema.decodeUnknownOption(Schema.Array(StickerItem))
+
+/** The account's installed sticker packs. */
+export const stickerPacks = async (
+  id: string,
+): Promise<ReadonlyArray<StickerPack>> =>
+  Option.getOrElse(
+    decodePacks(await invoke('telegram_sticker_packs', { id })),
+    () => [],
+  )
+
+/** One pack with all its stickers. */
+export const stickerPack = async (
+  id: string,
+  setId: string,
+): Promise<StickerPack> =>
+  Option.getOrThrowWith(
+    Schema.decodeUnknownOption(StickerPack)(
+      await invoke('telegram_sticker_pack', { id, setId }),
+    ),
+    failed,
+  )
+
+/** Stickers the account sent lately. */
+export const recentStickers = async (
+  id: string,
+): Promise<ReadonlyArray<StickerItem>> =>
+  Option.getOrElse(
+    decodeStickers(await invoke('telegram_recent_stickers', { id })),
+    () => [],
+  )
+
+/** Adds a pack to the account's stickers, or removes it. */
+export const setStickerPackInstalled = async (
+  id: string,
+  setId: string,
+  installed: boolean,
+): Promise<void> => {
+  await invoke('telegram_set_sticker_pack_installed', { id, setId, installed })
+}
+
+/** Sends a sticker, as a reply when `replyTo` is a message id. */
+export const sendSticker = async (
+  id: string,
+  chatId: string,
+  sticker: StickerItem,
+  replyTo?: string,
+): Promise<TdMessage> =>
+  messageOrFail(
+    await invoke(
+      'telegram_send_sticker',
+      replyTo === undefined
+        ? { id, chatId, sticker }
+        : { id, chatId, sticker, replyTo },
+    ),
+  )
 
 /** Width, height and duration the browser can read from a chosen file. */
 const measure = async (
@@ -271,6 +985,12 @@ const THUMBNAIL_SIDE = 320
  * along: without one the video shows as an empty box. undefined when the
  * browser cannot decode the video.
  */
+/** A still the page already made (a round video's), as an upload's. */
+const stillOf = async (still: Blob, side: number) => {
+  const shown = Math.min(side, THUMBNAIL_SIDE)
+  return { data: await readBase64(still), width: shown, height: shown }
+}
+
 const videoThumbnail = async (
   file: File,
 ): Promise<{ data: string; width: number; height: number } | undefined> => {
@@ -377,6 +1097,79 @@ const voiceWaveform = async (file: File): Promise<string> => {
   }
 }
 
+/** `work`'s result, or `fallback` once `ms` pass: a slow media element
+ *  never holds a message back. */
+const within = <A>(ms: number, work: Promise<A>, fallback: A): Promise<A> =>
+  Promise.race([
+    work,
+    new Promise<A>(resolve => setTimeout(() => resolve(fallback), ms)),
+  ])
+
+/** What the page already knows about a file: a recording's length and
+ *  waveform (0–31 samples); a round video's side and still. */
+export type Known = {
+  readonly duration?: number | undefined
+  readonly waveform?: ReadonlyArray<number> | undefined
+  readonly side?: number | undefined
+  readonly still?: Blob | undefined
+}
+
+/**
+ * A picked file as crates/telegram's `Upload`: its bytes streamed to a part
+ * beforehand (`streamFile` in upload.ts), which the upload names.
+ */
+const upload = async (
+  id: string,
+  kind: MediaKind,
+  file: File,
+  caption: string,
+  replyTo: string | undefined,
+  known: Known = {},
+) => {
+  const none = { width: 0, height: 0, duration: 0 }
+  const start = performance.now()
+  // How long each step took, for the timing log.
+  const steps: Array<string> = []
+  const step = <A>(name: string, work: Promise<A>): Promise<A> =>
+    work.then(result => {
+      steps.push(`${name} ${since(start)} ms`)
+      return result
+    })
+  diag(`send ${kind}: preparing ${file.size} bytes`)
+  const [part, size, waveform, thumbnail] = await Promise.all([
+    step('stream', streamFile(invoke, id, file)),
+    known.duration === undefined
+      ? step('measure', within(3_000, measure(file), none))
+      : Promise.resolve({
+          width: known.side ?? 0,
+          height: known.side ?? 0,
+          duration: Math.round(known.duration),
+        }),
+    kind !== 'voice'
+      ? Promise.resolve('')
+      : known.waveform !== undefined && known.waveform.length > 0
+        ? Promise.resolve(packWaveform(known.waveform))
+        : step('waveform', within(3_000, voiceWaveform(file), '')),
+    known.still !== undefined && known.side !== undefined
+      ? stillOf(known.still, known.side)
+      : (kind === 'video' || kind === 'videoNote' || kind === 'animation') &&
+          file.type.startsWith('video/')
+        ? step('still', within(5_000, videoThumbnail(file), undefined))
+        : Promise.resolve(undefined),
+  ])
+  diag(`send ${kind}: prepared in ${since(start)} ms (${steps.join(', ')})`)
+  return {
+    kind,
+    name: file.name,
+    part,
+    caption,
+    ...size,
+    ...(waveform === '' ? {} : { waveform }),
+    ...(thumbnail === undefined ? {} : { thumbnail }),
+    ...(replyTo === undefined ? {} : { replyTo }),
+  }
+}
+
 /** Sends a file as one of the eight media kinds, with an optional caption. */
 export const sendMedia = async (
   id: string,
@@ -384,30 +1177,47 @@ export const sendMedia = async (
   kind: MediaKind,
   file: File,
   caption: string,
+  replyTo?: string,
+  known?: Known,
 ): Promise<TdMessage> => {
-  const [data, size, waveform, thumbnail] = await Promise.all([
-    readBase64(file),
-    measure(file),
-    kind === 'voice' ? voiceWaveform(file) : Promise.resolve(''),
-    (kind === 'video' || kind === 'videoNote' || kind === 'animation') &&
-    file.type.startsWith('video/')
-      ? videoThumbnail(file)
-      : Promise.resolve(undefined),
-  ])
-  return messageOrFail(
-    await invoke('telegram_send_media', {
-      id,
-      chatId,
-      upload: {
-        kind,
-        name: file.name,
-        data,
-        caption,
-        ...size,
-        ...(waveform === '' ? {} : { waveform }),
-        ...(thumbnail === undefined ? {} : { thumbnail }),
-      },
-    }),
+  const prepared = await upload(id, kind, file, caption, replyTo, known)
+  const start = performance.now()
+  const sent = await invoke('telegram_send_media', {
+    id,
+    chatId,
+    upload: prepared,
+  })
+  diag(`send ${kind}: the client answered in ${since(start)} ms`)
+  return messageOrFail(sent)
+}
+
+/**
+ * Sends photos and videos together as one album, as Telegram groups them;
+ * the caption goes on the first. Resolves to the messages as queued.
+ */
+export const sendAlbum = async (
+  id: string,
+  chatId: string,
+  files: ReadonlyArray<File>,
+  caption: string,
+  replyTo?: string,
+): Promise<Array<TdMessage>> => {
+  const settled = await Promise.allSettled(
+    files.map((file, index) =>
+      upload(id, kindForFile(file), file, index === 0 ? caption : '', replyTo),
+    ),
+  )
+  const uploads = settled.flatMap(result =>
+    result.status === 'fulfilled' ? [result.value] : [],
+  )
+  const refused = settled.find(result => result.status === 'rejected')
+  if (refused !== undefined) {
+    // The other files' parts will not be sent.
+    await Promise.all(uploads.map(({ part }) => dropPart(invoke, id, part)))
+    throw refused.reason
+  }
+  return messagesFrom(
+    await invoke('telegram_send_album', { id, chatId, uploads }),
   )
 }
 
@@ -440,6 +1250,30 @@ const opfsFile = async (path: string, mime: string): Promise<Blob> => {
   return file.slice(0, file.size, mime)
 }
 
+/**
+ * A file at the desktop or Android app's `tdfile:` protocol
+ * (desktop/src/files.rs), which serves TDLib's copy on disk a range at a
+ * time; undefined outside those apps.
+ */
+const appFileUrl = (
+  id: string,
+  fileId: number,
+  mime: string,
+): string | undefined => {
+  const internals: unknown = Reflect.get(globalThis, '__TAURI_INTERNALS__')
+  const convert: unknown = isRecord(internals)
+    ? Reflect.get(internals, 'convertFileSrc')
+    : undefined
+  return typeof convert === 'function'
+    ? String(
+        Reflect.apply(convert, internals, [
+          `${id}/${fileId}/${mime}`,
+          'tdfile',
+        ]),
+      )
+    : undefined
+}
+
 /** A file's bytes as an object URL the page can show or play. */
 export const fileUrl = async (
   id: string,
@@ -456,7 +1290,20 @@ export const fileUrl = async (
       // Below: the bytes through the client, up to its size limit.
     }
   }
-  const value = await invoke('telegram_file', { id, fileId })
+  let value: unknown
+  try {
+    value = await invoke('telegram_file', { id, fileId })
+  } catch (error) {
+    // Past the client's byte limit the desktop and Android apps play the
+    // file from TDLib's copy instead, never holding it in the page.
+    const big = String(error).includes('FILE_TOO_LARGE')
+      ? appFileUrl(id, fileId, mime)
+      : undefined
+    if (big === undefined) {
+      throw error
+    }
+    return big
+  }
   if (typeof value !== 'string') {
     throw failed()
   }
@@ -466,6 +1313,93 @@ export const fileUrl = async (
     bytes[index] = binary.charCodeAt(index)
   }
   return URL.createObjectURL(new Blob([bytes], { type: mime }))
+}
+
+// The Android app's answer to a save (MainActivity.kt's `saveLater`).
+const SAVED_EVENT = 'crm:saved'
+let saveTickets = 0
+
+/** The Android app's bridge (MainActivity.kt), when the page runs there. */
+const androidBridge = ():
+  | {
+      readonly save: (
+        path: string,
+        name: string,
+        mime: string,
+      ) => Promise<string>
+    }
+  | undefined => {
+  const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
+  if (!isRecord(bridge)) {
+    return undefined
+  }
+  const saveLater: unknown = Reflect.get(bridge, 'saveLater')
+  if (typeof saveLater !== 'function') {
+    return undefined
+  }
+  // The app copies the file on a thread of its own (a big one would hold
+  // up the page), then answers with a `crm:saved` event for this ticket:
+  // where it went, or "" when it could not.
+  return {
+    save: (path, name, mime) =>
+      new Promise<string>(resolve => {
+        saveTickets += 1
+        const ticket = String(saveTickets)
+        const answered = (event: Event) => {
+          const detail: unknown =
+            event instanceof CustomEvent ? event.detail : undefined
+          if (!isRecord(detail) || detail['ticket'] !== ticket) {
+            return
+          }
+          document.removeEventListener(SAVED_EVENT, answered)
+          const where = detail['where']
+          resolve(typeof where === 'string' ? where : '')
+        }
+        document.addEventListener(SAVED_EVENT, answered)
+        Reflect.apply(saveLater, bridge, [path, name, mime, ticket])
+      }),
+  }
+}
+
+/** Whether files are saved by the shell itself (the Android app). */
+export const savesNatively = (): boolean =>
+  androidBridge() !== undefined || tauriInvoke() !== undefined
+
+/**
+ * Saves a Telegram file to the device's Downloads, whatever its size, as
+ * Telegram Desktop does: the shell copies TDLib's file on disk there, so
+ * its bytes never pass through the page. The Android app's bridge does it
+ * on Android (a WebView ignores a page's own download links), the
+ * `telegram_save_file` command in the desktop app. Resolves to where it
+ * went ("Download/name", "Downloads/name").
+ */
+export const saveToDevice = async (
+  id: string,
+  fileId: number,
+  name: string,
+  mime: string,
+): Promise<string> => {
+  const bridge = androidBridge()
+  if (bridge === undefined) {
+    const tauri = tauriInvoke()
+    if (tauri === undefined) {
+      throw failed()
+    }
+    const saved = await tauri('telegram_save_file', { id, fileId, name })
+    if (typeof saved !== 'string') {
+      throw failed()
+    }
+    return saved
+  }
+  const path = await invoke('telegram_file_path', { id, fileId })
+  if (typeof path !== 'string') {
+    throw failed()
+  }
+  const saved = await bridge.save(path, name, mime)
+  if (saved === '') {
+    throw new Error('Could not save the file.')
+  }
+  return saved
 }
 
 const decodePresence = Schema.decodeUnknownOption(Presence)
@@ -517,13 +1451,14 @@ export const resendMessages = async (
   await invoke('telegram_resend', { id, chatId, messageIds })
 }
 
-/** Deletes this account's messages for everyone. */
+/** Deletes messages: for everyone with `revoke`, else only for this account. */
 export const deleteMessages = async (
   id: string,
   chatId: string,
   messageIds: ReadonlyArray<string>,
+  revoke = true,
 ): Promise<void> => {
-  await invoke('telegram_delete_messages', { id, chatId, messageIds })
+  await invoke('telegram_delete_messages', { id, chatId, messageIds, revoke })
 }
 
 /** Marks messages in a chat read. */
@@ -534,6 +1469,8 @@ export const markRead = async (
 ): Promise<void> => {
   await invoke('telegram_mark_read', { id, chatId, messageIds })
 }
+
+const decodeBackfill = Schema.decodeUnknownOption(BackfillStatus)
 
 const liveEvent = (value: unknown): Array<LiveEvent> => {
   if (!isRecord(value) || typeof value['_tag'] !== 'string') {
@@ -571,6 +1508,11 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
       const media = Option.getOrUndefined(
         Schema.decodeUnknownOption(Media)(value['media']),
       )
+      // The new text's formatting and custom emoji.
+      const entities = Option.getOrElse(
+        Schema.decodeUnknownOption(Schema.Array(Entity))(value['entities']),
+        () => [],
+      )
       return typeof chatId === 'string' &&
         typeof value['messageId'] === 'string' &&
         typeof value['text'] === 'string'
@@ -579,22 +1521,90 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
               chatId,
               messageId: value['messageId'],
               text: media === undefined ? value['text'] : media.caption,
+              ...(entities.length === 0 ? {} : { entities }),
               ...(media === undefined ? {} : { media }),
+              // A poll's new counts (polls.rs).
+              ...Option.match(Schema.decodeUnknownOption(Poll)(value['poll']), {
+                onNone: () => ({}),
+                onSome: poll => ({ poll }),
+              }),
             }),
           ]
         : []
     }
     case 'Deleted': {
       const ids = value['messageIds']
+      const kept = value['kept']
       return typeof chatId === 'string' && Array.isArray(ids)
         ? [
             LiveEvent.Deleted({
               chatId,
               messageIds: ids.filter(item => typeof item === 'string'),
+              ...(Array.isArray(kept)
+                ? { kept: kept.filter(item => typeof item === 'string') }
+                : {}),
             }),
           ]
         : []
     }
+    case 'WasEdited':
+      return typeof chatId === 'string' &&
+        typeof value['messageId'] === 'string'
+        ? [LiveEvent.WasEdited({ chatId, messageId: value['messageId'] })]
+        : []
+    case 'Reactions': {
+      const reactions = Schema.decodeUnknownOption(Schema.Array(Reaction))(
+        value['reactions'],
+      )
+      return typeof chatId === 'string' &&
+        typeof value['messageId'] === 'string' &&
+        Option.isSome(reactions)
+        ? [
+            LiveEvent.Reactions({
+              chatId,
+              messageId: value['messageId'],
+              reactions: reactions.value,
+              ...(typeof value['comments'] === 'number'
+                ? { comments: value['comments'] }
+                : {}),
+            }),
+          ]
+        : []
+    }
+    case 'Topic': {
+      const info = Schema.decodeUnknownOption(TopicInfo)(value['info'])
+      const state = Schema.decodeUnknownOption(TopicState)(value['state'])
+      return typeof chatId === 'string' && typeof value['topicId'] === 'number'
+        ? [
+            LiveEvent.Topic({
+              chatId,
+              topicId: value['topicId'],
+              ...(Option.isSome(info) ? { info: info.value } : {}),
+              ...(Option.isSome(state) ? { state: state.value } : {}),
+            }),
+          ]
+        : []
+    }
+    case 'Connection':
+      return Option.toArray(
+        Schema.decodeUnknownOption(Connection)(value['state']),
+      ).map(state => LiveEvent.Connection({ state }))
+    case 'Folders':
+      return Option.toArray(
+        Schema.decodeUnknownOption(Schema.Array(Folder))(value['folders']),
+      ).map(folders => LiveEvent.Folders({ folders }))
+    case 'Pinned':
+      return typeof chatId === 'string' &&
+        typeof value['messageId'] === 'string' &&
+        typeof value['pinned'] === 'boolean'
+        ? [
+            LiveEvent.Pinned({
+              chatId,
+              messageId: value['messageId'],
+              pinned: value['pinned'],
+            }),
+          ]
+        : []
     case 'Progress': {
       const { fileId, done, total } = value
       return typeof fileId === 'number' &&
@@ -626,17 +1636,71 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
             LiveEvent.Status({ chatId, presence }),
           )
         : []
+    // "typing…" and the like (activity.ts).
+    case 'Activity':
+      return Option.toArray(decodeActivity(value)).map(activity =>
+        LiveEvent.Activity(activity),
+      )
+    case 'HistoryProgress': {
+      const { loaded, total, wait } = value
+      return typeof chatId === 'string' &&
+        typeof loaded === 'number' &&
+        typeof total === 'number' &&
+        typeof wait === 'number'
+        ? [LiveEvent.HistoryProgress({ chatId, loaded, total, wait })]
+        : []
+    }
+    case 'Backfill':
+      return Option.toArray(decodeBackfill(value)).map(status =>
+        LiveEvent.Backfill(status),
+      )
     default:
       return []
   }
 }
 
 /**
+ * Downloads a chat's whole history to this device and gives its first
+ * message's id (undefined for a chat with no messages). How far it got
+ * comes as `HistoryProgress` live events. Rejects with "CANCELLED" after
+ * `cancelFirstMessage`.
+ */
+export const firstMessage = async (
+  id: string,
+  chatId: string,
+): Promise<string | undefined> => {
+  const value = await invoke('telegram_first_message', { id, chatId })
+  return typeof value === 'string' ? value : undefined
+}
+
+/** Stops a chat's `firstMessage`; what it downloaded stays. */
+export const cancelFirstMessage = async (
+  id: string,
+  chatId: string,
+): Promise<void> => {
+  await invoke('telegram_cancel_first_message', { id, chatId })
+}
+
+/**
+ * Starts or stops downloading every chat's history in the background; it
+ * reports as `Backfill` live events.
+ */
+export const setBackgroundDownload = async (
+  id: string,
+  on: boolean,
+): Promise<void> => {
+  await invoke('telegram_background_download', { id, on })
+}
+
+/**
  * Real-time updates for an account. Waits up to 25 s for one; call again
  * as soon as it resolves.
  */
-export const liveUpdates = async (id: string): Promise<Array<LiveEvent>> => {
-  const value = await invoke('telegram_updates', { id })
+export const liveUpdates = async (
+  id: string,
+  first = false,
+): Promise<Array<LiveEvent>> => {
+  const value = await invoke('telegram_updates', { id, first })
   return Array.isArray(value) ? value.flatMap(liveEvent) : []
 }
 
@@ -686,7 +1750,9 @@ export type AuthResult = typeof AuthResult.Type
 export const loadAccount = async (id: string): Promise<Account> =>
   decodeAccount(await invoke('telegram_load_account', { id }))
 
-const decodeFace = (value: unknown): Array<StoredFace> => {
+const decodeActivity = Schema.decodeUnknownOption(ChatActivity)
+
+export const decodeFace = (value: unknown): Array<StoredFace> => {
   if (
     !isRecord(value) ||
     typeof value['id'] !== 'string' ||
@@ -700,6 +1766,9 @@ const decodeFace = (value: unknown): Array<StoredFace> => {
   const draft = value['draft']
   const photo = value['photo']
   const mini = value['mini']
+  const title = value['title']
+  const kind = value['kind']
+  const order = value['order']
   return [
     {
       id: value['id'],
@@ -712,6 +1781,43 @@ const decodeFace = (value: unknown): Array<StoredFace> => {
       ...(value['date'] > 0 ? { date: value['date'] } : {}),
       ...(typeof photo === 'number' ? { photo } : {}),
       ...(typeof mini === 'string' && mini !== '' ? { mini } : {}),
+      ...(typeof title === 'string' ? { title } : {}),
+      ...(kind === 'Dialog' ||
+      kind === 'Group' ||
+      kind === 'Channel' ||
+      kind === 'Saved'
+        ? { kind }
+        : {}),
+      ...(typeof order === 'string' ? { order } : {}),
+      ...(typeof value['pinned'] === 'boolean'
+        ? { pinned: value['pinned'] }
+        : {}),
+      ...(typeof value['archived'] === 'boolean'
+        ? { archived: value['archived'] }
+        : {}),
+      ...(typeof value['muted'] === 'boolean' ? { muted: value['muted'] } : {}),
+      ...(value['markedUnread'] === true ? { markedUnread: true } : {}),
+      ...(typeof value['autoDelete'] === 'number'
+        ? { autoDelete: value['autoDelete'] }
+        : {}),
+      ...(typeof value['canDeleteForAll'] === 'boolean'
+        ? { canDeleteForAll: value['canDeleteForAll'] }
+        : {}),
+      ...(value['scheduled'] === true ? { scheduled: true } : {}),
+      ...(value['forum'] === true ? { forum: true } : {}),
+      ...(typeof value['thread'] === 'string'
+        ? { thread: value['thread'] }
+        : {}),
+      ...(typeof value['readOutbox'] === 'string'
+        ? { readOutbox: value['readOutbox'] }
+        : {}),
+      ...(Array.isArray(value['folders'])
+        ? {
+            folders: value['folders'].filter(
+              (folder): folder is number => typeof folder === 'number',
+            ),
+          }
+        : {}),
     },
   ]
 }

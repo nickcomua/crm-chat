@@ -101,6 +101,28 @@ mod web {
             .map_err(|_| "API_ID_INVALID".to_owned())
     }
 
+    fn optional_text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+        args.get(key).and_then(Value::as_str)
+    }
+
+    fn flag(args: &Value, key: &str) -> bool {
+        args.get(key).and_then(Value::as_bool) == Some(true)
+    }
+
+    fn texts(args: &Value, key: &str) -> Vec<String> {
+        args.get(key)
+            .cloned()
+            .and_then(|ids| serde_json::from_value(ids).ok())
+            .unwrap_or_default()
+    }
+
+    fn decoded<T: serde::de::DeserializeOwned>(args: &Value, key: &str) -> Result<T, String> {
+        args.get(key)
+            .cloned()
+            .and_then(|value| serde_json::from_value(value).ok())
+            .ok_or_else(|| format!("missing argument {key}"))
+    }
+
     fn json<T: Serialize>(value: T) -> Result<String, String> {
         serde_json::to_string(&value).map_err(|_| "REQUEST_FAILED".to_owned())
     }
@@ -141,10 +163,58 @@ mod web {
             }
             "telegram_send_message" => json(
                 client
-                    .send_message(
+                    .send_message_with(
                         &text(args, "id")?,
                         &text(args, "chatId")?,
                         &text(args, "text")?,
+                        optional_text(args, "replyTo"),
+                        &decoded(args, "options").unwrap_or_default(),
+                    )
+                    .await?,
+            ),
+            // Polls (crates/telegram's polls.rs).
+            "telegram_vote" => json(
+                client
+                    .vote(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "messageId")?,
+                        &decoded::<Vec<i32>>(args, "optionIds")?,
+                    )
+                    .await?,
+            ),
+            "telegram_stop_poll" => json(
+                client
+                    .stop_poll(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "messageId")?,
+                    )
+                    .await?,
+            ),
+            "telegram_send_poll" => json(
+                client
+                    .send_poll(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &decoded(args, "poll")?,
+                        &decoded(args, "options").unwrap_or_default(),
+                    )
+                    .await?,
+            ),
+            // Scheduled messages (schedule.rs).
+            "telegram_scheduled_messages" => json(
+                client
+                    .scheduled_messages(&text(args, "id")?, &text(args, "chatId")?)
+                    .await?,
+            ),
+            "telegram_reschedule" => json(
+                client
+                    .reschedule(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "messageId")?,
+                        decoded(args, "schedule").ok(),
                     )
                     .await?,
             ),
@@ -157,23 +227,50 @@ mod web {
                     )
                     .await?,
             ),
-            "telegram_updates" => json(client.updates(&text(args, "id")?).await?),
+            "telegram_updates" => json(
+                client
+                    .updates(&text(args, "id")?, flag(args, "first"))
+                    .await?,
+            ),
             "telegram_file" => json(client.file(&text(args, "id")?, file_id(args)?).await?),
             "telegram_file_path" => {
                 json(client.file_path(&text(args, "id")?, file_id(args)?).await?)
             }
-            "telegram_send_media" => {
-                let upload = args
-                    .get("upload")
-                    .cloned()
-                    .and_then(|upload| serde_json::from_value(upload).ok())
-                    .ok_or_else(|| "missing argument upload".to_owned())?;
-                json(
-                    client
-                        .send_media(&text(args, "id")?, &text(args, "chatId")?, upload)
-                        .await?,
-                )
-            }
+            "telegram_send_media" => json(
+                client
+                    .send_media(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        decoded(args, "upload")?,
+                    )
+                    .await?,
+            ),
+            "telegram_send_album" => json(
+                client
+                    .send_album(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        decoded(args, "uploads")?,
+                    )
+                    .await?,
+            ),
+            "telegram_upload_part" => json(
+                client
+                    .upload_part(
+                        &text(args, "id")?,
+                        optional_text(args, "part"),
+                        args.get("offset")
+                            .and_then(Value::as_u64)
+                            .ok_or("missing argument offset")?,
+                        optional_text(args, "data").ok_or("missing argument data")?,
+                    )
+                    .await?,
+            ),
+            "telegram_upload_abort" => json(
+                client
+                    .upload_abort(&text(args, "id")?, &text(args, "part")?)
+                    .await?,
+            ),
             "telegram_keep" => json(
                 client
                     .keep(
@@ -199,24 +296,368 @@ mod web {
                     .await?,
             ),
             "telegram_resend" | "telegram_delete_messages" => {
-                let ids: Vec<String> = args
-                    .get("messageIds")
-                    .cloned()
-                    .and_then(|ids| serde_json::from_value(ids).ok())
-                    .unwrap_or_default();
+                let ids = texts(args, "messageIds");
                 let (id, chat) = (text(args, "id")?, text(args, "chatId")?);
                 json(if command == "telegram_resend" {
                     client.resend(&id, &chat, &ids).await?
                 } else {
-                    client.delete_messages(&id, &chat, &ids).await?
+                    // A failed send given up is deleted for everyone.
+                    let revoke = args.get("revoke").and_then(Value::as_bool) != Some(false);
+                    client.delete_messages(&id, &chat, &ids, revoke).await?
                 })
             }
+            "telegram_edit_message" => json(
+                client
+                    .edit_message(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "messageId")?,
+                        &text(args, "text")?,
+                    )
+                    .await?,
+            ),
+            "telegram_open_content" => json(
+                client
+                    .open_content(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "messageId")?,
+                    )
+                    .await?,
+            ),
+            "telegram_shared_media" => json(
+                client
+                    .shared_media(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        decoded(args, "kind")?,
+                        optional_text(args, "from"),
+                        optional_text(args, "topic"),
+                    )
+                    .await?,
+            ),
+            "telegram_shared_counts" => json(
+                client
+                    .shared_counts(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        optional_text(args, "topic"),
+                    )
+                    .await?,
+            ),
+            "telegram_saved_topics" => json(client.saved_topics(&text(args, "id")?).await?),
+            "telegram_saved_topic_messages" => json(
+                client
+                    .saved_topic_messages(
+                        &text(args, "id")?,
+                        &text(args, "topic")?,
+                        optional_text(args, "from"),
+                    )
+                    .await?,
+            ),
+            "telegram_chat_profile" => json(
+                client
+                    .chat_profile(&text(args, "id")?, &text(args, "chatId")?)
+                    .await?,
+            ),
+            "telegram_custom_emoji" => json(
+                client
+                    .custom_emoji(&text(args, "id")?, &texts(args, "ids"))
+                    .await?,
+            ),
+            "telegram_forward_messages" => json(
+                client
+                    .forward_messages(
+                        &text(args, "id")?,
+                        &text(args, "fromChatId")?,
+                        &texts(args, "messageIds"),
+                        &text(args, "toChatId")?,
+                    )
+                    .await?,
+            ),
+            "telegram_react" => json(
+                client
+                    .react(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "messageId")?,
+                        &text(args, "emoji")?,
+                        flag(args, "add"),
+                    )
+                    .await?,
+            ),
+            "telegram_message_actions" => json(
+                client
+                    .message_actions(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "messageId")?,
+                    )
+                    .await?,
+            ),
+            "telegram_translate" => json(
+                client
+                    .translate(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "messageId")?,
+                        &text(args, "language")?,
+                    )
+                    .await?,
+            ),
+            // Typing status and joining chats (typing.rs, join.rs).
+            "telegram_chat_action" => json(
+                client
+                    .chat_action(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        decoded::<crm_chat_telegram::Activity>(args, "action")?,
+                    )
+                    .await?,
+            ),
+            "telegram_open_link" => json(
+                client
+                    .open_link(&text(args, "id")?, &text(args, "url")?)
+                    .await?,
+            ),
+            "telegram_membership" => json(
+                client
+                    .membership(&text(args, "id")?, &text(args, "chatId")?)
+                    .await?,
+            ),
+            "telegram_join_chat" => json(
+                client
+                    .join_chat(&text(args, "id")?, &text(args, "chatId")?)
+                    .await?,
+            ),
+            "telegram_join_by_invite" => json(
+                client
+                    .join_by_invite(&text(args, "id")?, &text(args, "link")?)
+                    .await?,
+            ),
+            "telegram_set_online" => json(
+                client
+                    .set_online(&text(args, "id")?, flag(args, "online"))
+                    .await?,
+            ),
+            "telegram_network_changed" => json(client.network_changed(&text(args, "id")?).await?),
+            "telegram_pinned_message" => json(
+                client
+                    .pinned_message(&text(args, "id")?, &text(args, "chatId")?)
+                    .await?,
+            ),
+            "telegram_set_message_pinned" => json(
+                client
+                    .set_message_pinned(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "messageId")?,
+                        flag(args, "pinned"),
+                    )
+                    .await?,
+            ),
+            "telegram_set_pinned" => json(
+                client
+                    .set_pinned(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        flag(args, "pinned"),
+                        flag(args, "archived"),
+                    )
+                    .await?,
+            ),
+            "telegram_set_archived" => json(
+                client
+                    .set_archived(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        flag(args, "archived"),
+                    )
+                    .await?,
+            ),
+            "telegram_set_muted" => json(
+                client
+                    .set_muted(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        flag(args, "muted"),
+                    )
+                    .await?,
+            ),
+            "telegram_delete_chat" => json(
+                client
+                    .delete_chat(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        flag(args, "revoke"),
+                    )
+                    .await?,
+            ),
+            "telegram_set_auto_delete" => json(
+                client
+                    .set_auto_delete(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        decoded(args, "seconds")?,
+                    )
+                    .await?,
+            ),
+            "telegram_set_chat_read" => json(
+                client
+                    .set_chat_read(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        flag(args, "read"),
+                    )
+                    .await?,
+            ),
+            "telegram_search_chats" => json(
+                client
+                    .search_chats(&text(args, "id")?, &text(args, "query")?)
+                    .await?,
+            ),
+            "telegram_search_messages" => json(
+                client
+                    .search_messages(&text(args, "id")?, &text(args, "query")?)
+                    .await?,
+            ),
+            "telegram_search_chat_messages" => json(
+                client
+                    .search_chat_from(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "query")?,
+                        optional_text(args, "sender"),
+                    )
+                    .await?,
+            ),
+            "telegram_chat_members" => json(
+                client
+                    .chat_members(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "query")?,
+                    )
+                    .await?,
+            ),
+            "telegram_message_details" => json(
+                client
+                    .message_details(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "messageId")?,
+                    )
+                    .await?,
+            ),
+            "telegram_deleted_messages" => json(
+                client
+                    .deleted_messages(&text(args, "id")?, &text(args, "chatId")?)
+                    .await?,
+            ),
+            "telegram_clear_deleted" => json(
+                client
+                    .clear_deleted(&text(args, "id")?, &text(args, "chatId")?)
+                    .await?,
+            ),
+            "telegram_messages_around" => json(
+                client
+                    .messages_around(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "messageId")?,
+                    )
+                    .await?,
+            ),
+            "telegram_messages_after" => json(
+                client
+                    .messages_after(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "after")?,
+                    )
+                    .await?,
+            ),
+            "telegram_forum_topics" => json(
+                client
+                    .forum_topics(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        optional_text(args, "next"),
+                    )
+                    .await?,
+            ),
+            "telegram_forum_topic" => json(
+                client
+                    .forum_topic(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        args.get("topicId")
+                            .and_then(Value::as_i64)
+                            .and_then(|topic| i32::try_from(topic).ok())
+                            .ok_or_else(|| "missing argument topicId".to_owned())?,
+                    )
+                    .await?,
+            ),
+            "telegram_comment_thread" => json(
+                client
+                    .comment_thread(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "messageId")?,
+                    )
+                    .await?,
+            ),
+            "telegram_first_message" => json(
+                client
+                    .first_message(&text(args, "id")?, &text(args, "chatId")?)
+                    .await?,
+            ),
+            "telegram_cancel_first_message" => json(
+                client
+                    .cancel_first_message(&text(args, "id")?, &text(args, "chatId")?)
+                    .await?,
+            ),
+            "telegram_background_download" => json(
+                client
+                    .set_background_download(&text(args, "id")?, flag(args, "on"))
+                    .await?,
+            ),
+            "telegram_forward_target" => json(
+                client
+                    .forward_target(
+                        &text(args, "id")?,
+                        &decoded::<crm_chat_telegram::Forward>(args, "forward")?,
+                    )
+                    .await?,
+            ),
+            "telegram_sticker_packs" => json(client.sticker_packs(&text(args, "id")?).await?),
+            "telegram_sticker_pack" => json(
+                client
+                    .sticker_pack(&text(args, "id")?, &text(args, "setId")?)
+                    .await?,
+            ),
+            "telegram_recent_stickers" => json(client.recent_stickers(&text(args, "id")?).await?),
+            "telegram_set_sticker_pack_installed" => json(
+                client
+                    .set_sticker_pack_installed(
+                        &text(args, "id")?,
+                        &text(args, "setId")?,
+                        flag(args, "installed"),
+                    )
+                    .await?,
+            ),
+            "telegram_send_sticker" => json(
+                client
+                    .send_sticker(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        decoded(args, "sticker")?,
+                        optional_text(args, "replyTo"),
+                    )
+                    .await?,
+            ),
             "telegram_mark_read" => {
-                let ids: Vec<String> = args
-                    .get("messageIds")
-                    .cloned()
-                    .and_then(|ids| serde_json::from_value(ids).ok())
-                    .unwrap_or_default();
+                let ids = texts(args, "messageIds");
                 json(
                     client
                         .mark_read(&text(args, "id")?, &text(args, "chatId")?, &ids)

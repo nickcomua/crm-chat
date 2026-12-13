@@ -1,8 +1,33 @@
 import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
-import { ChatLine, LiveEvent, Presence, StoredFace } from './chatFace'
-import { Account, AuthResult, ChatSchema } from './telegram'
+import { activityMessages } from './activity'
+import {
+  ChatLine,
+  CustomEmoji,
+  ForwardInfo,
+  LiveEvent,
+  Presence,
+  ProfileInfo,
+  Reaction,
+  SavedTopic,
+  SharedTab,
+  StoredFace,
+} from './chatFace'
+import { joinMessages } from './joinLink'
+import { messageInfoMessages } from './messageInfo'
+import { pollMessages } from './poll'
+import { scheduleMessages } from './scheduled'
+import {
+  Account,
+  AuthResult,
+  ChatSchema,
+  ForwardTarget,
+  MessageActions,
+  StickerItem,
+  StickerPack,
+} from './telegram'
+import { topicMessages } from './topicSchema'
 
 export const Secret = Schema.Redacted(Schema.String)
 
@@ -13,6 +38,10 @@ export const AudioTrack = Schema.Struct({
   fileId: Schema.Number,
   mime: Schema.String,
   duration: Schema.Number,
+  // What the player bar says: a voice message, an audio file or a round
+  // video message, and who sent it (or the file's name).
+  kind: Schema.optional(Schema.Literals(['voice', 'audio', 'videoNote'])),
+  title: Schema.optional(Schema.String),
 })
 export type AudioTrack = typeof AudioTrack.Type
 
@@ -20,18 +49,30 @@ export type AudioTrack = typeof AudioTrack.Type
 const Files = Schema.Array(Schema.instanceOf(File))
 
 export const Message = UiSchema.TaggedEnum({
+  // Polls (poll.ts), and sending without sound or scheduled (scheduled.ts).
+  ...pollMessages,
+  // Details, "Messages from" and Deleted messages (messageInfo.ts).
+  ...messageInfoMessages,
+  ...scheduleMessages,
+  // Forum topics and channel posts' comments (topics.ts).
+  ...topicMessages,
+  // Typing status (typing.ts), and joining chats and links to them (join.ts).
+  ...activityMessages,
+  ...joinMessages,
   UpdatedPhone: { value: Secret },
   ClickedCountry: {},
   SelectedCountry: { iso: Schema.String },
   ClickedPhoneForm: {},
   ClickedPasskey: {},
   ClickedTheme: {},
-  ClickedFolder: {
-    folder: Schema.Literals(['All', 'Personal', 'Groups', 'Channels']),
-  },
+  // A folder tab: All, a kind ('Personal', 'Groups', 'Channels'), or a
+  // Telegram folder ('f' and its id).
+  ClickedFolder: { folder: Schema.String },
   UpdatedAnswer: { value: Secret },
   UpdatedQuery: { value: Schema.String },
   UpdatedDraft: { value: Schema.String },
+  // Enter in the composer, with its text as it is then.
+  SubmittedDraft: { value: Schema.String },
   ClickedPhoneLogin: {},
   ClickedQrLogin: {},
   SubmittedAnswer: {},
@@ -42,7 +83,6 @@ export const Message = UiSchema.TaggedEnum({
   ClickedChat: { id: Schema.String },
   ClickedBack: {},
   ClickedMenu: {},
-  ClickedMore: {},
   ClickedHeaderMenu: {},
   ClickedHeaderSearch: {},
   ClickedCall: {},
@@ -52,13 +92,59 @@ export const Message = UiSchema.TaggedEnum({
   ClickedCancelRecording: {},
   ClickedSendRecording: {},
   RecordingTicked: { elapsed: Schema.Number, level: Schema.Number },
-  RecordedVoice: { file: Schema.instanceOf(File), duration: Schema.Number },
+  RecordedVoice: {
+    file: Schema.instanceOf(File),
+    duration: Schema.Number,
+    waveform: Schema.optional(Schema.Array(Schema.Number)),
+  },
   RecordingFailed: { error: Schema.String },
+  // The record button (recordButton.ts), as Telegram's: a tap switches
+  // between voice and video (or, while a locked recording goes on, sends
+  // it), a hold records, dragged up it locks, let go it sends (or cancels,
+  // let go far to the left); Enter starts hands-free.
+  TappedRecordButton: {},
+  HeldRecord: {},
+  LockedRecording: {},
+  DraggedRecording: { cancelling: Schema.Boolean },
+  ReleasedRecording: { cancel: Schema.Boolean },
+  PressedRecordKey: {},
+  // A round video message's recorder (videoRecorder.ts): the time, the
+  // camera flip (Telegram's), how many cameras, which way it faces.
+  VideoTicked: { elapsed: Schema.Number },
+  ClickedFlipCamera: {},
+  FoundCameras: { count: Schema.Number },
+  FacedCamera: { front: Schema.Boolean },
+  RecordedVideo: {
+    file: Schema.instanceOf(File),
+    duration: Schema.Number,
+    side: Schema.Number,
+    still: Schema.optional(Schema.instanceOf(Blob)),
+  },
   ClickedSend: {},
   ClickedAutoDelete: {},
-  ClickedAutoDeleteChoice: { value: Schema.String },
+  // An auto-delete timer for the open chat, in seconds (0 is off).
+  ClickedAutoDeleteChoice: { seconds: Schema.Number },
+  // Telegram refused it: the timer it had before goes back.
+  FailedAutoDelete: {
+    chatId: Schema.String,
+    seconds: Schema.Number,
+    error: Schema.String,
+  },
   ClickedMute: {},
+  // The open chat's Delete chat (or Leave): the dialog, its "Also delete
+  // for" box, and what Telegram answered.
   ClickedDeleteChat: {},
+  ToggledDeleteChatForAll: {},
+  ConfirmedDeleteChat: {},
+  ClosedDeleteChatDialog: {},
+  DeletedChat: { accountId: Schema.String, chatId: Schema.String },
+  FailedDeleteChat: { error: Schema.String },
+  // The menu's Log out, for the account shown: the dialog and the result.
+  ClickedLogOut: {},
+  ConfirmedLogOut: {},
+  ClosedLogOutDialog: {},
+  LoggedOut: { accountId: Schema.String },
+  FailedLogOut: { error: Schema.String },
   ClickedDismissMenu: {},
   // The menu's Saved messages: opens the chat with oneself.
   ClickedSavedMessages: {},
@@ -82,6 +168,8 @@ export const Message = UiSchema.TaggedEnum({
     oldestId: Schema.optional(Schema.String),
     // No messages before this page.
     complete: Schema.optional(Schema.Boolean),
+    // With the newest page: the chat's pinned message, if any.
+    pinned: Schema.optional(ChatLine),
   },
   FailedOlderHistory: { id: Schema.String },
   PausedTyping: {},
@@ -97,12 +185,23 @@ export const Message = UiSchema.TaggedEnum({
   ClickedPlayAudio: { track: AudioTrack },
   // A tap on the waveform or progress bar: play from that point.
   ClickedSeekAudio: { track: AudioTrack, fraction: Schema.Number },
+  // The player's state, for the track it was playing: reports still on
+  // their way when the next track starts are left out.
   ReportedAudio: {
+    chatId: Schema.String,
+    messageId: Schema.String,
     time: Schema.Number,
     duration: Schema.Number,
     playing: Schema.Boolean,
     ended: Schema.Boolean,
   },
+  // The player bar: play or pause, close, the speed, the next or previous
+  // track, and its title (which goes to the message).
+  ClickedPlayerToggle: {},
+  ClickedPlayerClose: {},
+  ClickedPlayerRate: {},
+  ClickedPlayerStep: { step: Schema.Number },
+  ClickedPlayerTitle: {},
   ClosedViewer: {},
   SteppedViewer: { step: Schema.Number },
   // A round video message: a tap in the middle, a tap or drag on its ring,
@@ -135,8 +234,226 @@ export const Message = UiSchema.TaggedEnum({
     localUrl: Schema.optional(Schema.String),
   },
   FailedSend: { id: Schema.String, text: Schema.String, error: Schema.String },
-  ScrolledThread: { id: Schema.String, first: Schema.Number },
+  // The thread scrolled: its first row shown, and whether its end is in view.
+  ScrolledThread: {
+    id: Schema.String,
+    first: Schema.Number,
+    atEnd: Schema.Boolean,
+  },
   FailedRefresh: {},
   CompletedDisconnect: {},
+  // History: a page failed to load; Retry asks again.
+  FailedHistory: { id: Schema.String },
+  ClickedRetryHistory: { id: Schema.String },
+  // Paging forward after a jump: near the end, a page newer than the last.
+  ScrolledThreadEnd: { id: Schema.String },
+  LoadedNewer: {
+    id: Schema.String,
+    lines: Schema.Array(ChatLine),
+    // No newer messages: the thread reached the chat's newest.
+    complete: Schema.Boolean,
+  },
+  // The thread shows the history around a message, scrolled to it.
+  LoadedAround: {
+    id: Schema.String,
+    messageId: Schema.String,
+    lines: Schema.Array(ChatLine),
+    oldestId: Schema.optional(Schema.String),
+    newest: Schema.Boolean,
+    // The message is the chat's first: nothing older to page to.
+    start: Schema.optional(Schema.Boolean),
+  },
+  ClickedScrollDown: {},
+  // "Go to the first message" (the chat's menu): the whole history loads to
+  // this device, a popup shows how far once it takes a while, and Cancel
+  // stops it. Then the thread shows the first message.
+  ClickedFirstMessage: {},
+  RevealedFirstLoad: { chatId: Schema.String },
+  FoundFirstMessage: {
+    chatId: Schema.String,
+    messageId: Schema.optional(Schema.String),
+  },
+  FailedFirstMessage: { chatId: Schema.String, error: Schema.String },
+  ClickedCancelFirstLoad: {},
+  // A message: its context menu (right click, long press), and its actions.
+  OpenedMessageMenu: {
+    chatId: Schema.String,
+    messageId: Schema.String,
+    x: Schema.Number,
+    y: Schema.Number,
+  },
+  LoadedMessageActions: {
+    chatId: Schema.String,
+    messageId: Schema.String,
+    actions: MessageActions,
+  },
+  ClosedMessageMenu: {},
+  ClickedReply: { chatId: Schema.String, messageId: Schema.String },
+  SwipedReply: { messageId: Schema.String },
+  ClickedCancelReply: {},
+  ClickedEdit: { chatId: Schema.String, messageId: Schema.String },
+  ClickedCancelEdit: {},
+  EditedMessage: { chatId: Schema.String, line: ChatLine },
+  ClickedCopyText: { chatId: Schema.String, messageId: Schema.String },
+  ClickedDelete: {
+    chatId: Schema.String,
+    messageIds: Schema.Array(Schema.String),
+  },
+  ToggledDeleteForAll: {},
+  ConfirmedDelete: {},
+  ClosedDeleteDialog: {},
+  ClickedReaction: {
+    chatId: Schema.String,
+    messageId: Schema.String,
+    emoji: Schema.String,
+  },
+  // The reaction was refused: put the old ones back.
+  FailedReaction: {
+    chatId: Schema.String,
+    messageId: Schema.String,
+    reactions: Schema.Array(Reaction),
+    error: Schema.String,
+  },
+  ClickedTranslate: { chatId: Schema.String, messageId: Schema.String },
+  Translated: { key: Schema.String, text: Schema.String },
+  ClickedQuote: { chatId: Schema.String, messageId: Schema.String },
+  ClickedShowEarlier: { key: Schema.String },
+  // Selecting messages, and forwarding them.
+  ClickedSelect: { chatId: Schema.String, messageId: Schema.String },
+  ToggledSelected: { messageId: Schema.String },
+  ClickedCancelSelection: {},
+  ClickedForward: {
+    chatId: Schema.String,
+    messageIds: Schema.Array(Schema.String),
+  },
+  UpdatedForwardQuery: { value: Schema.String },
+  ChoseForwardChat: { chatId: Schema.String },
+  ClosedForward: {},
+  Forwarded: { chatId: Schema.String, lines: Schema.Array(ChatLine) },
+  // Saving a file: to Downloads in the Android app.
+  SavedToDevice: { where: Schema.String },
+  ClickedSaveMedia: { chatId: Schema.String, messageId: Schema.String },
+  ClickedRoundFullscreen: { chatId: Schema.String, messageId: Schema.String },
+  // The viewer's video started: nothing else plays with it.
+  PlayedViewerVideo: {},
+  // The swipe from an open chat back to the list (on a phone).
+  SwipedBack: {},
+  // The chat list: archive, pinned, a row's context menu.
+  ClickedArchive: {},
+  OpenedChatMenu: { chatId: Schema.String, x: Schema.Number, y: Schema.Number },
+  ClosedChatMenu: {},
+  ClickedPinChat: { chatId: Schema.String, pinned: Schema.Boolean },
+  ClickedArchiveChat: { chatId: Schema.String, archived: Schema.Boolean },
+  ClickedMuteChat: { chatId: Schema.String, muted: Schema.Boolean },
+  ClickedMarkRead: { chatId: Schema.String, read: Schema.Boolean },
+  // Telegram's search: chats and messages, and within the open chat.
+  SearchPaused: { query: Schema.String },
+  FoundChats: {
+    query: Schema.String,
+    chats: Schema.Array(
+      Schema.Struct({ face: StoredFace, global: Schema.Boolean }),
+    ),
+    messages: Schema.Array(
+      Schema.Struct({ chatId: Schema.String, line: ChatLine }),
+    ),
+  },
+  ClickedFoundChat: { face: StoredFace },
+  ClickedFoundMessage: { chatId: Schema.String, messageId: Schema.String },
+  // A tap on a forward's "Forwarded from", and where the client says it goes.
+  ClickedForwardedFrom: { forward: ForwardInfo },
+  FoundForwardTarget: { accountId: Schema.String, target: ForwardTarget },
+  UpdatedChatQuery: { value: Schema.String },
+  ChatSearchPaused: { chatId: Schema.String, query: Schema.String },
+  FoundInChat: {
+    chatId: Schema.String,
+    query: Schema.String,
+    lines: Schema.Array(ChatLine),
+    // The member the search was for ("from:").
+    sender: Schema.optional(Schema.String),
+  },
+  SteppedChatResult: { step: Schema.Number },
+  // Stickers: the panel's packs, a pack opened, sending one.
+  ClickedComposerTab: { tab: Schema.Literals(['Emoji', 'Stickers']) },
+  ClickedEmojiChoice: { emoji: Schema.String },
+  LoadedStickers: {
+    accountId: Schema.String,
+    packs: Schema.Array(StickerPack),
+    recent: Schema.Array(StickerItem),
+  },
+  FailedStickers: {},
+  ClickedStickerTab: { tab: Schema.String },
+  ClickedSticker: { sticker: StickerItem },
+  ClickedOpenPack: { setId: Schema.String },
+  // A chat's profile: opened from the chat's avatar or name, its tabs, a
+  // Saved Messages topic, more of a tab, and a photo or video in it.
+  ClickedChatInfo: { chatId: Schema.String },
+  ClosedProfile: {},
+  ClickedProfileTab: { tab: SharedTab },
+  ClickedSavedTopic: { topic: Schema.optional(Schema.String) },
+  ClickedMoreShared: {},
+  ClickedProfileMedia: { messageId: Schema.String },
+  LoadedChatProfile: { chatId: Schema.String, info: ProfileInfo },
+  LoadedSharedCounts: {
+    chatId: Schema.String,
+    topic: Schema.optional(Schema.String),
+    counts: Schema.Record(Schema.String, Schema.Number),
+  },
+  LoadedSavedTopics: { topics: Schema.Array(SavedTopic) },
+  LoadedSharedMedia: {
+    chatId: Schema.String,
+    tab: SharedTab,
+    topic: Schema.optional(Schema.String),
+    lines: Schema.Array(ChatLine),
+    next: Schema.optional(Schema.String),
+    // A further page, added to what is there.
+    more: Schema.Boolean,
+  },
+  FailedSharedMedia: { chatId: Schema.String, tab: SharedTab },
+  // The emoji panel's section: 'Recent', or a section's name.
+  ClickedEmojiTab: { tab: Schema.String },
+  // A link in a message: it opens outside the page.
+  ClickedLink: { url: Schema.String },
+  // Custom emoji stickers Telegram answered, by the ids asked.
+  LoadedCustomEmoji: {
+    accountId: Schema.String,
+    ids: Schema.Array(Schema.String),
+    emoji: Schema.Array(CustomEmoji),
+  },
+  LoadedPack: { pack: StickerPack },
+  FailedPack: { error: Schema.String },
+  ClosedPack: {},
+  ClickedInstallPack: { setId: Schema.String, installed: Schema.Boolean },
+  ChangedPack: { setId: Schema.String, installed: Schema.Boolean },
+  // Settings: ghost mode and streamer mode.
+  ClickedSettings: {},
+  ClosedSettings: {},
+  ToggledGhost: {},
+  ToggledGhostChat: { chatId: Schema.String },
+  ToggledStreamer: {},
+  ToggledBackgroundDownload: {},
+  // The page became visible or hidden, `at` ms since the epoch: online
+  // status follows, and coming back after a while reopens Telegram's
+  // connections.
+  ChangedVisibility: { visible: Schema.Boolean, at: Schema.Number },
+  ChangedConnectivity: { online: Schema.Boolean },
+  // The device's network changed (Wi-Fi to mobile data, say).
+  ChangedNetwork: {},
+  DismissedNotice: {},
+  // Pinned messages: pin or unpin one, the bar's tap, and what loaded.
+  ClickedPinMessage: {
+    chatId: Schema.String,
+    messageId: Schema.String,
+    pinned: Schema.Boolean,
+  },
+  ClickedPinnedBar: { chatId: Schema.String, messageId: Schema.String },
+  LoadedPinned: { chatId: Schema.String, line: Schema.optional(ChatLine) },
+  // Telegram refused an action: why, for the error line.
+  FailedAction: { error: Schema.String },
+  // An album went out: its messages, and what was picked for each.
+  SentAlbum: {
+    id: Schema.String,
+    lines: Schema.Array(ChatLine),
+    localUrls: Schema.Array(Schema.String),
+  },
 })
 export type Message = typeof Message.Type

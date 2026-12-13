@@ -4,6 +4,8 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
+import { EmojiField } from './emojiField'
+import { SwipeGestures } from './gestures'
 import {
   App,
   BeginLogin,
@@ -14,6 +16,7 @@ import {
   SubmitAnswer,
   initialModel,
 } from './main'
+import { RecordButton } from './recordButton'
 import { AuthResult } from './telegram'
 
 const nth = (locator: Locator.Locator, index: number): Locator.Locator =>
@@ -106,6 +109,11 @@ test('opening a chat loads its message history', () => {
       .expect(HtmlLocator.role('region', { name: 'Telegram chats' }))
       .toHaveText(/Bring the notes\./)
       .click(nth(HtmlLocator.role('listitem'), 0))
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
+      .expect(HtmlLocator.role('status', { name: 'Loading messages' }))
+      .toExist()
       .resolve(LoadPresence, Message.CompletedQuietly())
       .resolve(
         LoadHistory,

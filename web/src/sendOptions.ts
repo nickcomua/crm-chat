@@ -1,0 +1,135 @@
+/**
+ * How a message is sent besides at once (crates/telegram's `schedule.rs`):
+ * without sound, at a time, or when the other user is online, and the
+ * words and dates for those. Schemas and pure functions only:
+ * `chatFace.ts` imports this module, so it imports none of the page's.
+ */
+import * as Schema from 'effect/Schema'
+import { UiSchema } from 'effect/ui'
+
+/** When a scheduled message goes out: a Unix time, or once online. */
+export const Schedule = UiSchema.TaggedEnum({
+  At: { date: Schema.Number },
+  WhenOnline: {},
+})
+export type Schedule = typeof Schedule.Type
+
+/** "Send without sound" and "Schedule message". */
+export const SendOptions = Schema.Struct({
+  silent: Schema.optional(Schema.Boolean),
+  schedule: Schema.optional(Schedule),
+})
+export type SendOptions = typeof SendOptions.Type
+
+/** The options as crates/telegram's `SendOptions` reads them. */
+export const sendOptionsArg = (options: SendOptions) => ({
+  silent: options.silent === true,
+  ...(options.schedule === undefined
+    ? {}
+    : {
+        schedule:
+          options.schedule._tag === 'At'
+            ? { _tag: 'At', date: options.schedule.date }
+            : { _tag: 'WhenOnline' },
+      }),
+})
+
+/** Telegram takes a scheduled time at most this far ahead. */
+export const SCHEDULE_DAYS_MAX = 365
+
+const pad = (value: number): string => value.toString().padStart(2, '0')
+
+/** A date input's value (local `YYYY-MM-DD`) for a moment. */
+export const dateValue = (date: Date): string =>
+  `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+
+/** A time input's value (local `HH:MM`) for a moment. */
+export const timeValue = (date: Date): string =>
+  `${pad(date.getHours())}:${pad(date.getMinutes())}`
+
+/**
+ * The picker's first choice: the next whole hour at least ten minutes
+ * away, as a date and a time.
+ */
+export const defaultSchedule = (
+  now: Date,
+): { readonly date: string; readonly time: string } => {
+  const at = new Date(now.getTime() + 10 * 60_000)
+  at.setMinutes(0, 0, 0)
+  at.setHours(at.getHours() + 1)
+  return { date: dateValue(at), time: timeValue(at) }
+}
+
+/** A date and time typed in, as a Unix time; undefined when not a time. */
+export const scheduledUnix = (
+  date: string,
+  time: string,
+): number | undefined => {
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date)
+  const clock = /^(\d{2}):(\d{2})/.exec(time)
+  if (day === null || clock === null) {
+    return undefined
+  }
+  const at = new Date(
+    Number(day[1]),
+    Number(day[2]) - 1,
+    Number(day[3]),
+    Number(clock[1]),
+    Number(clock[2]),
+  )
+  const unix = Math.floor(at.getTime() / 1000)
+  return Number.isFinite(unix) ? unix : undefined
+}
+
+/** Why a time cannot be chosen; '' when it can. */
+export const scheduleProblem = (
+  unix: number | undefined,
+  now: Date,
+): string => {
+  const seconds = Math.floor(now.getTime() / 1000)
+  if (unix === undefined) {
+    return 'Choose a date and a time'
+  }
+  if (unix <= seconds + 30) {
+    return 'Choose a time in the future'
+  }
+  if (unix > seconds + SCHEDULE_DAYS_MAX * 86_400) {
+    return 'Choose a time within a year'
+  }
+  return ''
+}
+
+const startOfDay = (date: Date): number =>
+  new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+
+/** "today at 14:05", "tomorrow at 09:00", "on December 13 at 09:00". */
+export const atLabel = (unix: number, now: Date): string => {
+  const date = new Date(unix * 1000)
+  const days = Math.round((startOfDay(date) - startOfDay(now)) / 86_400_000)
+  const time = timeValue(date)
+  if (days === 0) {
+    return `today at ${time}`
+  }
+  if (days === 1) {
+    return `tomorrow at ${time}`
+  }
+  const day = date.toLocaleDateString('en-US', {
+    month: 'long',
+    day: 'numeric',
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
+  })
+  return `on ${day} at ${time}`
+}
+
+/** When a scheduled message goes out, as its row says it. */
+export const scheduleLabel = (schedule: Schedule, now: Date): string =>
+  schedule._tag === 'WhenOnline'
+    ? 'When online'
+    : (() => {
+        const label = atLabel(schedule.date, now)
+        return label.charAt(0).toUpperCase() + label.slice(1)
+      })()
+
+/** The picker's button: "Send today at 14:05", as Telegram's says. */
+export const sendAtLabel = (unix: number | undefined, now: Date): string =>
+  unix === undefined ? 'Schedule' : `Send ${atLabel(unix, now)}`

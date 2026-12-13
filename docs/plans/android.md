@@ -42,7 +42,8 @@ Everything is a pure flake output, cached like the rest:
 
 `desktop/gen/android` is the project `cargo tauri android init` generated,
 committed as Tauri recommends. Changes from the generated files:
-`MainActivity.kt` (window insets, WebView debugging in the test build), the
+`MainActivity.kt` (window insets, WebView debugging in the test build, and
+the rest below), `RenderGuard.kt` (a dead renderer, below), the
 microphone permissions in `AndroidManifest.xml`, and the debug build's
 `.test` application id suffix.
 
@@ -86,6 +87,7 @@ shell clears the test app's data; the release app is not touched.
 
     CRM_CHAT_SHELLS=android nix run .#integration-test-login --accept-flake-config
     CRM_CHAT_SHELLS=android nix run .#integration-test-media --accept-flake-config
+    CRM_CHAT_SHELLS=android nix run .#integration-test-features --accept-flake-config
 
 The scenario apps sign and install the test build first. They need one
 device on adb: a phone, or Waydroid (`waydroid show-full-ui`, then
@@ -96,12 +98,82 @@ device on adb: a phone, or Waydroid (`waydroid show-full-ui`, then
 The phone's Back goes to the page first. `MainActivity.kt` dispatches a
 cancelable `crm:back` event on the document; the page closes the topmost
 thing open, as a tap on its own control would (`backMessage` in
-`web/src/main.ts`): the login card's Cancel, the media viewer, a menu, a
-voice recording, the emoji panel, the header's search or call bar, the open
-chat, then the chat search. It cancels the event when it closed something.
+`web/src/main.ts`): the login card's Cancel, the media viewer, a dialog
+(delete, forward, a sticker pack), a menu, settings, a voice recording, the
+emoji and sticker panel, a selection, an edit or a reply, the header's search
+or call bar, the open chat, the chat search, then the Archive. It cancels the
+event when it closed something.
 Otherwise Back does what it does in any app: Android 12 and later move the
 app to the background, keeping its page. The login scenario checks both on a
 device.
+
+## In the background
+
+The app's WebView keeps the page "visible" while the app is in the
+background: `visibilitychange` never fires. `MainActivity.kt` therefore
+tells the page itself, with a `crm:app` event on the document (false in
+`onStop`, true in `onStart`; `APP_EVENT` in `web/src/main.ts`), which the
+page treats as its visibility. The account is offline while the app is
+away, and when the app is back after 10 s or more the page has TDLib reopen
+its connections ("Dead connections" in `messaging-features.md`).
+
+## Touch
+
+A swipe right on the open chat goes back to the chat list, and a swipe left
+on a message replies to it, as in Telegram's app (`web/src/gestures.ts`: the
+pane or the message follows the finger and springs back if the swipe was
+short). A long press opens a message's or a chat's menu: the WebView sends
+`contextmenu` for it.
+
+## Saving files and streamer mode
+
+The WebView ignores a page's download links, so Save did nothing here. The
+app adds a JavaScript interface, `CrmAndroid` (`MainActivity.kt`):
+`saveLater(path, name, mime, ticket)` copies a file from the app's own data
+(TDLib's directory; other paths, and TDLib's binlog and databases, are
+refused) to Downloads through MediaStore, or to the app's own Downloads
+folder before Android 10 under a free name, "name (1).ext". It copies on a
+thread of its own, because a call from the page holds up the page's script
+and every other call to the app until it returns, then answers with a
+`crm:saved` event carrying the ticket and where the file went ("" when it
+could not). A MediaStore row stays pending until the copy is done, and a
+failed copy is deleted. The page gets the path from `telegram_file_path`. `setSecure(on)` sets
+`FLAG_SECURE` for streamer mode. See `docs/plans/messaging-features.md`.
+
+## Timing log
+
+Sending media leaves one line per step in logcat, all starting `crm-chat:`.
+The client writes its steps to stderr, which the app sends to logcat (tag
+`RustStdoutStderr`): staged, queued, the upload's start and end, and when
+Telegram had the message, or why it failed; also each time the page has
+TDLib reopen its connections ("network changed", see "Dead connections" in
+`messaging-features.md`). The page writes its own (tag
+`CrmChatPage`, through `CrmAndroid.log`, since a release WebView keeps the
+console out of logcat): the recorder's path and the microphone's format,
+when Send was tapped, how long stopping took, how long preparing the file
+took and when the client answered. Logcat's timestamps then show where a
+slow send spent its time. Durations, ids, sizes and Telegram's error codes
+only, never contents. Read them with
+
+    adb logcat -s RustStdoutStderr CrmChatPage | grep crm-chat:
+
+## A dead renderer
+
+The WebView draws the page in a renderer process of its own. When that
+process crashes, or Android kills it for memory, Chromium aborts the whole
+app ("Render process's crash wasn't handled by all associated webviews")
+unless the WebViewClient handles `onRenderProcessGone`, and wry's
+`RustWebViewClient` does not. `MainActivity.kt` wraps wry's client once wry
+has set it (`RenderGuard.kt`; every other callback goes to wry's client
+unchanged). On a dead renderer the app logs it (`CrmChatPage`, "crm-chat:
+the page's renderer crashed; reloading the page"), destroys that WebView and
+recreates the activity: wry treats that as a configuration change, keeps its
+state and builds a new WebView that loads the page again. The Telegram
+client is not touched, so an upload it was sending goes on, and the page
+comes back as after a reload. A renderer killed while the app is in the
+background is reloaded once the app comes back, not there, and after three
+reloads within a minute the app stops trying (it logs "keeps dying").
+Android 7 has no separate renderer, so nothing to catch there.
 
 ## Commands on the JavaBridge thread
 
@@ -114,12 +186,11 @@ future built there is a pointer and the arguments (under 1 KB).
 
 ## Known limits
 
-- Sending a 96 MB file crashes the app; the scenario's other files, a few
-  MB each, send fine, and sizes in between are untested. The page sends a
-  file's bytes as base64 inside one command call; on Android that call
-  crosses the WebView's JavaBridge as one message, the renderer dies, and
-  the WebView takes the app with it. Uploading in pieces would lift this in
-  every shell.
+- Sending a 96 MB file crashed the app: the page sent the bytes as base64
+  in one command, one JavaBridge message, and the renderer died. The page
+  now streams files 2 MiB at a time ("Sending a file" in
+  `web-telegram.md`); the media scenario's reload step, which sends 96 MB,
+  is the check on a device.
 - Downloads go through `telegram_file`, which returns bytes and stops at
   64 MB, as in the desktop app (`docs/plans/web-telegram.md`).
 - The APK carries both ABIs, so it holds two copies of the native code

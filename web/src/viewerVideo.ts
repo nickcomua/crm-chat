@@ -1,0 +1,738 @@
+import * as Effect from 'effect/Effect'
+import * as Queue from 'effect/Queue'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
+import { Mount } from 'effect/ui'
+
+/**
+ * What the viewer's video tells the page, each only when it changes: it
+ * started playing (so the page pauses voice and round video messages: one
+ * thing plays at a time), or it played to its end.
+ */
+export type ViewerVideoEvent =
+  | { readonly kind: 'playing' }
+  | { readonly kind: 'ended' }
+
+/** The page's args: the video file, and the speed it starts at (1 if unset). */
+export type ViewerVideoArgs = {
+  readonly src: string
+  readonly rate?: number | undefined
+}
+
+// The seek bar holds where the video is as a share of it, in this many
+// steps, so it needs no length before the video has one.
+export const SEEK_STEPS = 1000
+// The arrow keys skip this far, in seconds.
+export const SKIP_SECONDS = 5
+// The controls fade this long after the last tap, click, move or key while
+// the video plays.
+export const HIDE_AFTER_MS = 2500
+// The speed button's steps, as in Telegram.
+export const RATES: ReadonlyArray<number> = [1, 1.5, 2]
+
+const clamp = (value: number, low: number, high: number) =>
+  Number.isFinite(value) ? Math.min(high, Math.max(low, value)) : low
+
+// A length or time the maths can use: unknown (NaN), endless or negative
+// counts as 0.
+const known = (seconds: number) =>
+  Number.isFinite(seconds) && seconds > 0 ? seconds : 0
+
+const pad = (value: number) => value.toString().padStart(2, '0')
+
+/**
+ * A time as a player shows it: "0:07", "1:23", or "1:02:03" from an hour.
+ * `longest` (the video's length) picks the form, so the time and the length
+ * beside it read alike ("0:00:07 / 1:02:03"). Seconds are cut, not rounded,
+ * so the time reaches the length only at the end.
+ */
+export const clockLabel = (seconds: number, longest = seconds): string => {
+  const whole = Math.floor(known(seconds))
+  const minutes = Math.floor(whole / 60)
+  return Math.floor(known(longest)) < 3600 && whole < 3600
+    ? `${minutes}:${pad(whole % 60)}`
+    : `${Math.floor(whole / 3600)}:${pad(minutes % 60)}:${pad(whole % 60)}`
+}
+
+/** Where `time` is in a video `duration` long, from 0 to 1; 0 while its length is unknown. */
+export const fractionOf = (time: number, duration: number): number => {
+  const length = known(duration)
+  return length === 0 ? 0 : clamp(time / length, 0, 1)
+}
+
+/** The time `fraction` of the way through a video `duration` long. */
+export const timeAt = (fraction: number, duration: number): number =>
+  known(duration) * clamp(fraction, 0, 1)
+
+/** `time` moved by `delta` seconds, kept within the video. */
+export const skipTo = (
+  time: number,
+  delta: number,
+  duration: number,
+): number => {
+  const next = Math.max(0, known(time) + delta)
+  const length = known(duration)
+  return length === 0 ? next : Math.min(length, next)
+}
+
+/**
+ * A seek to make now (`apply`, for `currentTime`), and the one waiting for
+ * the seek in progress to end (`pending`).
+ */
+export type SeekStep = {
+  readonly apply: number | undefined
+  readonly pending: number | undefined
+}
+
+/**
+ * A drag asks for a seek on every move. A video that is still seeking gets
+ * the new target when that seek ends, and a later target replaces it, so
+ * only the latest waits: the picture follows the finger as fast as the
+ * video can seek, without a queue of stale seeks behind it.
+ */
+export const requestSeek = (seeking: boolean, target: number): SeekStep =>
+  seeking
+    ? { apply: undefined, pending: target }
+    : { apply: target, pending: undefined }
+
+/** A seek ended (`seeked`): make the waiting one, if any. */
+export const finishSeek = (pending: number | undefined): SeekStep => ({
+  apply: pending,
+  pending: undefined,
+})
+
+/** The speed after `rate` on the speed button: 1×, 1.5×, 2×, then 1× again. */
+export const nextRate = (rate: number): number =>
+  RATES.find(step => step > rate) ?? RATES[0] ?? 1
+
+/** "1×", "1.5×". */
+export const rateLabel = (rate: number): string => `${rate}×`
+
+/** What `bufferedUntil` reads of a media element's `buffered`. */
+export interface Ranges {
+  readonly length: number
+  readonly start: (index: number) => number
+  readonly end: (index: number) => number
+}
+
+/** How far the video is loaded from `time` on: the end of the loaded range holding it, or `time`. */
+export const bufferedUntil = (ranges: Ranges, time: number): number => {
+  for (let index = 0; index < ranges.length; index++) {
+    if (ranges.start(index) <= time && time <= ranges.end(index)) {
+      return ranges.end(index)
+    }
+  }
+  return time
+}
+
+const percent = (fraction: number) =>
+  `${(clamp(fraction, 0, 1) * 100).toFixed(2)}%`
+
+/** The seek bar's track: white up to where the video is, then lighter as far as it is loaded, then faint. */
+export const seekTrack = (played: number, loaded: number): string => {
+  const at = percent(played)
+  const until = percent(Math.max(played, loaded))
+  return `linear-gradient(to right, #fff ${at}, rgba(255,255,255,0.5) ${at}, rgba(255,255,255,0.5) ${until}, rgba(255,255,255,0.22) ${until})`
+}
+
+// Icons, as in icons.ts: play and pause filled, the speaker drawn.
+const PLAY_PATH =
+  'M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z'
+const PAUSE_PATH = 'M7 5h3.5v14H7zM13.5 5H17v14h-3.5z'
+const SOUND_PATH =
+  'M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9.5a3.5 3.5 0 0 1 0 5M18 7a7 7 0 0 1 0 10'
+const MUTED_PATH = 'M4 9.5h3.5L12 5.5v13l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5'
+
+// The player fits the viewer's box (its `--tg-viewer-*`, or the screen).
+const ROOT =
+  'tg-viewer-video relative flex w-fit max-h-[var(--tg-viewer-h,100dvh)] max-w-[var(--tg-viewer-w,100vw)] items-center justify-center outline-none select-none [-webkit-tap-highlight-color:transparent]'
+const VIDEO =
+  'tg-viewer-media block max-h-[var(--tg-viewer-h,100dvh)] max-w-[var(--tg-viewer-w,100vw)] object-contain'
+const BIG_PLAY =
+  'pointer-events-none absolute top-1/2 left-1/2 flex size-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white transition-opacity duration-200'
+// The shade under the controls, so white reads on a light picture.
+const SHADE =
+  'pointer-events-none absolute inset-x-0 bottom-0 h-28 max-h-full bg-[linear-gradient(transparent,rgba(0,0,0,0.6))] transition-opacity duration-300'
+const BAR =
+  'tg-viewer-video-controls absolute inset-x-0 bottom-0 flex touch-none flex-col px-3 pb-1 text-white transition-opacity duration-300'
+// A thin track with a round handle, in Chrome (and Android's WebView) and
+// Firefox; the track's colours come from `--tg-seek` (`seekTrack`).
+const SEEK = [
+  'tg-viewer-video-seek block h-6 w-full cursor-pointer touch-none appearance-none rounded bg-transparent focus-visible:outline-2 focus-visible:outline-white/50',
+  '[&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:[background:var(--tg-seek,rgba(255,255,255,0.22))]',
+  '[&::-webkit-slider-thumb]:-mt-[5px] [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white',
+  '[&::-moz-range-track]:h-1 [&::-moz-range-track]:rounded-full [&::-moz-range-track]:[background:var(--tg-seek,rgba(255,255,255,0.22))]',
+  '[&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-white',
+].join(' ')
+const ROW = 'flex items-center gap-1'
+const BUTTON =
+  'flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-white hover:bg-white/15'
+const TIME =
+  'shrink-0 px-1 text-[13px] whitespace-nowrap tabular-nums opacity-90'
+const SPEED =
+  'h-8 min-w-11 shrink-0 cursor-pointer rounded-full border-0 bg-transparent px-2 text-[13px] font-semibold text-white tabular-nums hover:bg-white/15'
+// The controls while hidden.
+const FADED = 'opacity-0'
+const INERT = 'pointer-events-none'
+const NO_CURSOR = 'cursor-none'
+
+// Events that stay in the controls: the viewer behind them must not take a
+// drag on the seek bar for a swipe, or a tap for a click on its backdrop.
+const CONTROL_EVENTS = [
+  'pointerdown',
+  'pointermove',
+  'pointerup',
+  'pointercancel',
+  'touchstart',
+  'touchmove',
+  'touchend',
+  'touchcancel',
+  'mousedown',
+  'mouseup',
+  'dblclick',
+] as const
+
+const SVG = 'http://www.w3.org/2000/svg'
+
+const icon = (
+  doc: Document,
+  d: string,
+  filled: boolean,
+  size = 'size-6',
+): SVGSVGElement => {
+  const svg = doc.createElementNS(SVG, 'svg')
+  const attrs: Record<string, string> = filled
+    ? { fill: 'currentColor' }
+    : {
+        fill: 'none',
+        stroke: 'currentColor',
+        'stroke-width': '1.8',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+      }
+  for (const [name, value] of Object.entries({
+    viewBox: '0 0 24 24',
+    class: size,
+    'aria-hidden': 'true',
+    ...attrs,
+  })) {
+    svg.setAttribute(name, value)
+  }
+  const path = doc.createElementNS(SVG, 'path')
+  path.setAttribute('d', d)
+  svg.append(path)
+  return svg
+}
+
+const element = <K extends keyof HTMLElementTagNameMap>(
+  doc: Document,
+  tag: K,
+  className: string,
+  attrs: Record<string, string> = {},
+): HTMLElementTagNameMap[K] => {
+  const made = doc.createElement(tag)
+  made.className = className
+  for (const [name, value] of Object.entries(attrs)) {
+    made.setAttribute(name, value)
+  }
+  return made
+}
+
+const stop = (event: Event) => event.stopPropagation()
+
+/** A player built in an element: `update` takes the page's new args, `dispose` takes it all away. */
+export interface ViewerVideoPlayer {
+  readonly update: (args: ViewerVideoArgs) => void
+  readonly dispose: () => void
+}
+
+/**
+ * Builds the viewer's video player in `node`: the `<video>`, and over its
+ * bottom Telegram's controls (play or pause, the time, a seek bar, speed and
+ * sound), which fade while it plays untouched. Dragging the seek bar shows
+ * the picture under the handle as it goes. `emit` hears `ViewerVideoEvent`s.
+ * `ViewerVideo` is the same as a mount; this is it without Effect, for tests.
+ */
+export const attachViewerVideo = (
+  node: HTMLElement,
+  first: ViewerVideoArgs,
+  emit: (event: ViewerVideoEvent) => void,
+): ViewerVideoPlayer => {
+  const doc = node.ownerDocument
+  const view = doc.defaultView ?? window
+  const root = element(doc, 'div', ROOT, {
+    tabindex: '0',
+    role: 'group',
+    'aria-label': 'Video player',
+  })
+  const video = element(doc, 'video', VIDEO, {
+    playsinline: '',
+    autoplay: '',
+    preload: 'auto',
+  })
+  const big = element(doc, 'div', `${BIG_PLAY} ${FADED}`, {
+    'aria-hidden': 'true',
+  })
+  big.append(icon(doc, PLAY_PATH, true, 'size-8 translate-x-[2px]'))
+  const shade = element(doc, 'div', SHADE)
+  const bar = element(doc, 'div', BAR, {
+    role: 'group',
+    'aria-label': 'Video controls',
+    'data-no-swipe': '',
+  })
+  const seek = element(doc, 'input', SEEK, {
+    type: 'range',
+    min: '0',
+    max: String(SEEK_STEPS),
+    step: 'any',
+    'aria-label': 'Seek',
+  })
+  seek.value = '0'
+  const playButton = element(doc, 'button', BUTTON, { type: 'button' })
+  const time = element(doc, 'span', TIME)
+  const speed = element(doc, 'button', SPEED, { type: 'button' })
+  const mute = element(doc, 'button', BUTTON, { type: 'button' })
+  const row = element(doc, 'div', ROW)
+  row.append(playButton, time, element(doc, 'span', 'flex-1'), speed, mute)
+  bar.append(seek, row)
+  root.append(video, big, shade, bar)
+  node.append(root)
+
+  let args = first
+  let disposed = false
+  // A drag on the seek bar: the video pauses under it, and plays on after
+  // if it played before (`resume`), once its last seek is done.
+  let dragging = false
+  let resume = false
+  let resumeOnSeeked = false
+  // The pause of a drag, which the page is not told of.
+  let quietPause = false
+  // Where the bar shows while a drag or a waiting seek leads the video.
+  let target = 0
+  let pending: number | undefined
+  // What the page was told last.
+  let announced = false
+  let finished = false
+  // Paused by a tap, its end, or a browser that would not play it: the big
+  // play button shows. Not while it starts.
+  let idle = false
+  let shown = true
+  let overControls = false
+  let byKeyboard = false
+  // A touch on the hidden controls only shows them.
+  let revealOnly = false
+  let hideTimer: number | undefined
+  let frame: number | undefined
+  let lastLabel = ''
+  let lastPaused: boolean | undefined
+  let lastMuted: boolean | undefined
+
+  const send = (event: ViewerVideoEvent) => {
+    if (!disposed) {
+      emit(event)
+    }
+  }
+  const playing = () => !video.paused && !video.ended
+  const shownTime = () =>
+    dragging || pending !== undefined ? target : video.currentTime
+
+  const render = () => {
+    const length = video.duration
+    const now = shownTime()
+    const played = fractionOf(now, length)
+    if (!dragging) {
+      seek.value = String(played * SEEK_STEPS)
+    }
+    seek.style.setProperty(
+      '--tg-seek',
+      seekTrack(played, fractionOf(bufferedUntil(video.buffered, now), length)),
+    )
+    const label = `${clockLabel(now, length)} / ${clockLabel(length)}`
+    if (label !== lastLabel) {
+      lastLabel = label
+      time.textContent = label
+      seek.setAttribute(
+        'aria-valuetext',
+        `${clockLabel(now, length)} of ${clockLabel(length)}`,
+      )
+    }
+    // A drag's own pause shows as playing.
+    const paused = dragging
+      ? !resume
+      : (video.paused || video.ended) && !resumeOnSeeked
+    if (paused !== lastPaused) {
+      lastPaused = paused
+      playButton.setAttribute('aria-label', paused ? 'Play' : 'Pause')
+      playButton.replaceChildren(
+        icon(doc, paused ? PLAY_PATH : PAUSE_PATH, true),
+      )
+    }
+    big.classList.toggle(FADED, !(idle && paused))
+    if (video.muted !== lastMuted) {
+      lastMuted = video.muted
+      mute.setAttribute('aria-label', video.muted ? 'Unmute' : 'Mute')
+      mute.replaceChildren(
+        icon(doc, video.muted ? MUTED_PATH : SOUND_PATH, false),
+      )
+    }
+  }
+
+  const renderRate = () => {
+    const label = rateLabel(video.playbackRate)
+    speed.textContent = label
+    speed.setAttribute('aria-label', `Playback speed ${label}`)
+  }
+
+  // While it plays the bar moves every frame, not only at `timeupdate`
+  // (four times a second).
+  const tick = () => {
+    frame = undefined
+    render()
+    if (playing()) {
+      frame = view.requestAnimationFrame(tick)
+    }
+  }
+  const ticking = () => {
+    if (frame === undefined) {
+      frame = view.requestAnimationFrame(tick)
+    }
+  }
+
+  const setShown = (value: boolean) => {
+    if (shown === value) {
+      return
+    }
+    shown = value
+    shade.classList.toggle(FADED, !value)
+    bar.classList.toggle(FADED, !value)
+    bar.classList.toggle(INERT, !value)
+    root.classList.toggle(NO_CURSOR, !value)
+  }
+  const hideIfIdle = () => {
+    hideTimer = undefined
+    const focused = doc.activeElement
+    if (
+      playing() &&
+      !dragging &&
+      !overControls &&
+      !(byKeyboard && focused !== null && bar.contains(focused))
+    ) {
+      setShown(false)
+    }
+  }
+  const scheduleHide = () => {
+    if (hideTimer !== undefined) {
+      view.clearTimeout(hideTimer)
+      hideTimer = undefined
+    }
+    if (playing() && !dragging) {
+      hideTimer = view.setTimeout(hideIfIdle, HIDE_AFTER_MS)
+    }
+  }
+  const reveal = () => {
+    setShown(true)
+    scheduleHide()
+  }
+
+  const play = () => {
+    video.play().catch(() => {
+      // Not allowed to play with sound yet (or paused before it began):
+      // the big play button asks for a tap.
+      idle = video.paused
+      reveal()
+      render()
+    })
+  }
+  const toggle = () => {
+    if (video.paused || video.ended) {
+      play()
+    } else {
+      video.pause()
+    }
+  }
+  const applySeek = (step: SeekStep) => {
+    pending = step.pending
+    if (step.apply !== undefined) {
+      video.currentTime = step.apply
+    }
+  }
+  const seekTo = (to: number) => {
+    target = to
+    applySeek(requestSeek(video.seeking, to))
+    render()
+  }
+  const playOn = () => {
+    if (pending === undefined && !video.seeking) {
+      if (!video.ended) {
+        play()
+      }
+    } else {
+      resumeOnSeeked = true
+    }
+  }
+
+  const endDrag = () => {
+    if (!dragging) {
+      return
+    }
+    dragging = false
+    view.removeEventListener('pointerup', endDrag, true)
+    view.removeEventListener('pointercancel', endDrag, true)
+    // A target whose seek never ended (the browser dropped it) goes now.
+    if (pending !== undefined && !video.seeking) {
+      applySeek(finishSeek(pending))
+    }
+    if (resume) {
+      resume = false
+      playOn()
+    }
+    render()
+    scheduleHide()
+  }
+  const startDrag = (event: PointerEvent) => {
+    // A right click is no drag.
+    if (dragging || event.button > 0) {
+      return
+    }
+    target = shownTime()
+    resume = playing() || resumeOnSeeked
+    resumeOnSeeked = false
+    dragging = true
+    if (playing()) {
+      quietPause = true
+      video.pause()
+    }
+    // Captured on the window: the controls keep their events to themselves.
+    view.addEventListener('pointerup', endDrag, true)
+    view.addEventListener('pointercancel', endDrag, true)
+    reveal()
+    render()
+  }
+
+  const onInput = () => {
+    if (known(video.duration) === 0) {
+      render()
+      return
+    }
+    seekTo(timeAt(Number(seek.value) / SEEK_STEPS, video.duration))
+  }
+  const onSeeked = () => {
+    applySeek(finishSeek(pending))
+    if (
+      pending === undefined &&
+      !video.seeking &&
+      resumeOnSeeked &&
+      !dragging
+    ) {
+      resumeOnSeeked = false
+      if (!video.ended) {
+        play()
+      }
+    }
+    render()
+  }
+  const onPlay = () => {
+    idle = false
+    finished = false
+    if (!announced) {
+      announced = true
+      send({ kind: 'playing' })
+    }
+    ticking()
+    render()
+    scheduleHide()
+  }
+  const onPause = () => {
+    if (quietPause) {
+      quietPause = false
+      render()
+      return
+    }
+    announced = false
+    idle = true
+    reveal()
+    render()
+  }
+  const onEnded = () => {
+    announced = false
+    idle = true
+    if (!finished) {
+      finished = true
+      send({ kind: 'ended' })
+    }
+    reveal()
+    render()
+  }
+  const onKey = (event: KeyboardEvent) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+      return
+    }
+    byKeyboard = true
+    if (event.key === ' ') {
+      // A focused button takes Space itself.
+      if (
+        event.target instanceof Element &&
+        event.target.closest('button') !== null
+      ) {
+        reveal()
+        return
+      }
+      if (!event.repeat) {
+        toggle()
+      }
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      seekTo(
+        skipTo(
+          shownTime(),
+          event.key === 'ArrowLeft' ? -SKIP_SECONDS : SKIP_SECONDS,
+          video.duration,
+        ),
+      )
+    } else {
+      reveal()
+      return
+    }
+    // The viewer's own keys (the arrows step through its media) stay out.
+    event.preventDefault()
+    event.stopPropagation()
+    reveal()
+  }
+  const onRootPointerDown = (event: PointerEvent) => {
+    byKeyboard = false
+    revealOnly = event.pointerType !== 'mouse' && !shown
+    reveal()
+  }
+  const onVideoClick = () => {
+    if (revealOnly) {
+      revealOnly = false
+      return
+    }
+    toggle()
+  }
+  const onOverControls = (event: PointerEvent) => {
+    if (event.pointerType === 'mouse') {
+      overControls = event.type === 'pointerenter'
+      if (!overControls) {
+        scheduleHide()
+      }
+    }
+  }
+  const applyRate = (rate: number) => {
+    // Loading a file resets `playbackRate` to `defaultPlaybackRate`.
+    video.defaultPlaybackRate = rate
+    video.playbackRate = rate
+    renderRate()
+  }
+  const load = (src: string) => {
+    pending = undefined
+    resumeOnSeeked = false
+    target = 0
+    announced = false
+    finished = false
+    idle = false
+    if (src === '') {
+      video.removeAttribute('src')
+      video.load()
+    } else {
+      video.src = src
+      play()
+    }
+    render()
+  }
+
+  video.addEventListener('play', onPlay)
+  video.addEventListener('pause', onPause)
+  video.addEventListener('ended', onEnded)
+  video.addEventListener('seeked', onSeeked)
+  video.addEventListener('ratechange', renderRate)
+  for (const type of [
+    'timeupdate',
+    'durationchange',
+    'loadedmetadata',
+    'progress',
+    'volumechange',
+  ]) {
+    video.addEventListener(type, render)
+  }
+  video.addEventListener('click', onVideoClick)
+  seek.addEventListener('pointerdown', startDrag)
+  seek.addEventListener('input', onInput)
+  seek.addEventListener('change', endDrag)
+  playButton.addEventListener('click', toggle)
+  speed.addEventListener('click', () => applyRate(nextRate(video.playbackRate)))
+  mute.addEventListener('click', () => {
+    video.muted = !video.muted
+    render()
+  })
+  bar.addEventListener('pointerenter', onOverControls)
+  bar.addEventListener('pointerleave', onOverControls)
+  for (const type of CONTROL_EVENTS) {
+    bar.addEventListener(type, stop)
+  }
+  // In the capture phase: the controls stop their pointer events on the way up.
+  root.addEventListener('pointerdown', onRootPointerDown, true)
+  root.addEventListener('pointermove', reveal, true)
+  root.addEventListener('keydown', onKey)
+  root.addEventListener('focusin', reveal)
+  // A click anywhere on the player is the player's, not the viewer's
+  // backdrop's.
+  root.addEventListener('click', stop)
+
+  applyRate(first.rate ?? 1)
+  load(first.src)
+
+  return {
+    update: next => {
+      if (next.src !== args.src) {
+        load(next.src)
+      }
+      if (next.rate !== undefined && next.rate !== args.rate) {
+        applyRate(next.rate)
+      }
+      args = next
+    },
+    dispose: () => {
+      disposed = true
+      if (hideTimer !== undefined) {
+        view.clearTimeout(hideTimer)
+      }
+      if (frame !== undefined) {
+        view.cancelAnimationFrame(frame)
+      }
+      view.removeEventListener('pointerup', endDrag, true)
+      view.removeEventListener('pointercancel', endDrag, true)
+      video.pause()
+      video.removeAttribute('src')
+      video.load()
+      root.remove()
+    },
+  }
+}
+
+/**
+ * The media viewer's video player, as in Telegram: the element it is on
+ * (which the view leaves empty) gets the `<video>` and its controls.
+ * Dragging the seek bar moves the picture with the handle. It plays from
+ * `src` at `rate` (1, 1.5 or 2; its speed button changes it from there),
+ * and reports `ViewerVideoEvent`s. Removing the element stops it.
+ */
+export const ViewerVideo = Mount.makeStream(
+  'ViewerVideo',
+  { args: { src: Schema.String, rate: Schema.optional(Schema.Number) } },
+  (node: HTMLElement, first, changes) =>
+    Stream.callback<ViewerVideoEvent>(
+      Effect.fnUntraced(function* (queue) {
+        const player = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            attachViewerVideo(node, first, event => {
+              Queue.offerUnsafe(queue, event)
+            }),
+          ),
+          player => Effect.sync(() => player.dispose()),
+        )
+        yield* Stream.runForEach(changes, next =>
+          Effect.sync(() => player.update(next)),
+        ).pipe(Effect.forkScoped)
+      }),
+    ),
+)

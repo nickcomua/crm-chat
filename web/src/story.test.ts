@@ -256,13 +256,13 @@ test('scrolling to the top of a long thread loads older pages until the start', 
       )
       .resolve(MarkRead, quiet)
     // Rows far from the top do not load anything.
-    s.send(Message.ScrolledThread({ id: 'first:1', first: 30 }))
+    s.send(Message.ScrolledThread({ id: 'first:1', first: 30, atEnd: false }))
     expect(pendingBefore()).toEqual([])
     // Near the top: one request for the page before the oldest message,
     // and repeated scroll events while it loads add nothing.
-    s.send(Message.ScrolledThread({ id: 'first:1', first: 2 }))
+    s.send(Message.ScrolledThread({ id: 'first:1', first: 2, atEnd: false }))
       .keepPending(LoadHistory)
-      .send(Message.ScrolledThread({ id: 'first:1', first: 0 }))
+      .send(Message.ScrolledThread({ id: 'first:1', first: 0, atEnd: false }))
     expect(pendingBefore()).toEqual(['41'])
     s.resolve(
       LoadHistory,
@@ -277,7 +277,7 @@ test('scrolling to the top of a long thread loads older pages until the start', 
     )
     const face = () => s.model.faces.find(item => item.id === 'first:1')
     expect(face()?.lines.map(item => item.id)).toEqual(['40', '41', '42'])
-    s.send(Message.ScrolledThread({ id: 'first:1', first: 0 }))
+    s.send(Message.ScrolledThread({ id: 'first:1', first: 0, atEnd: false }))
     expect(pendingBefore()).toEqual(['39'])
     s.resolve(
       LoadHistory,
@@ -291,7 +291,7 @@ test('scrolling to the top of a long thread loads older pages until the start', 
     expect(face()?.older).toBe('Complete')
     expect(face()?.lines).toHaveLength(3)
     // At the start of the chat nothing more is requested.
-    s.send(Message.ScrolledThread({ id: 'first:1', first: 0 }))
+    s.send(Message.ScrolledThread({ id: 'first:1', first: 0, atEnd: false }))
     expect(pendingBefore()).toEqual([])
   }).pipe(Effect.scoped, Effect.runSync)
 })
@@ -310,12 +310,12 @@ test('a failed older page can be retried by scrolling again', () => {
           oldestId: '7',
         }),
       )
-      .send(Message.ScrolledThread({ id: 'first:1', first: 0 }))
+      .send(Message.ScrolledThread({ id: 'first:1', first: 0, atEnd: false }))
       .resolve(LoadHistory, Message.FailedOlderHistory({ id: 'first:1' }))
     expect(s.model.faces.find(item => item.id === 'first:1')?.older).toBe(
       'Idle',
     )
-    s.send(Message.ScrolledThread({ id: 'first:1', first: 0 }))
+    s.send(Message.ScrolledThread({ id: 'first:1', first: 0, atEnd: false }))
     expect(s.pending.map(item => item.command.name)).toContain('LoadHistory')
     s.resolve(
       LoadHistory,
@@ -344,7 +344,7 @@ test('an older page that does not move the cursor back ends paging', () => {
         Message.LoadedHistory({ id: 'first:1', lines: newest, oldestId: '41' }),
       )
       .resolve(MarkRead, quiet)
-      .send(Message.ScrolledThread({ id: 'first:1', first: 0 }))
+      .send(Message.ScrolledThread({ id: 'first:1', first: 0, atEnd: false }))
       // A client that ignores `before` answers with the newest page again.
       .resolve(
         LoadHistory,
@@ -358,7 +358,7 @@ test('an older page that does not move the cursor back ends paging', () => {
     const face = s.model.faces.find(item => item.id === 'first:1')
     expect(face?.lines.map(line => line.id)).toEqual(['41', '42'])
     expect(face?.older).toBe('Complete')
-    s.send(Message.ScrolledThread({ id: 'first:1', first: 0 }))
+    s.send(Message.ScrolledThread({ id: 'first:1', first: 0, atEnd: false }))
     expect(s.pending).toEqual([])
   }).pipe(Effect.scoped, Effect.runSync)
 })
@@ -928,6 +928,8 @@ test('the audio player plays, pauses, seeks, switches tracks and resets at the e
     expect(player()).toMatchObject({ playing: true, time: 0 })
     s.send(
       Message.ReportedAudio({
+        chatId: 'first:1',
+        messageId: '1',
         time: 4,
         duration: 10,
         playing: true,
@@ -944,6 +946,8 @@ test('the audio player plays, pauses, seeks, switches tracks and resets at the e
     // At the end it goes back to the start, paused.
     s.send(
       Message.ReportedAudio({
+        chatId: 'first:1',
+        messageId: '1',
         time: 10,
         duration: 10,
         playing: false,
@@ -960,7 +964,7 @@ test('the audio player plays, pauses, seeks, switches tracks and resets at the e
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
-test('a round video plays, pauses, seeks, and pauses the audio player', () => {
+test('a round video plays, pauses and seeks, and one thing plays at a time', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
     const voice = {
@@ -983,13 +987,13 @@ test('a round video plays, pauses, seeks, and pauses the audio player', () => {
         LoadFile,
         Message.LoadedFile({ key: 'first:31', url: 'blob:31' }),
       )
-      // Tapping a round video pauses the voice note and plays the video.
+      // Tapping a round video stops the voice note and plays the video.
       .send(Message.TappedRoundVideo({ track: round }))
       .resolve(
         LoadFile,
         Message.LoadedFile({ key: 'first:32', url: 'blob:32' }),
       )
-    expect(Option.getOrUndefined(s.model.audio)?.playing).toBe(false)
+    expect(Option.isNone(s.model.audio)).toBe(true)
     expect(Option.getOrUndefined(s.model.roundVideo)).toMatchObject({
       playing: true,
       time: 0,
@@ -1010,13 +1014,13 @@ test('a round video plays, pauses, seeks, and pauses the audio player', () => {
       seekAt: 2,
       seekNonce: 1,
     })
-    // Another tap pauses it; the voice note then pauses the video.
+    // Another tap pauses it; the voice note then stops the video.
     s.send(Message.TappedRoundVideo({ track: round }))
     expect(Option.getOrUndefined(s.model.roundVideo)?.playing).toBe(false)
     s.send(Message.TappedRoundVideo({ track: round })).send(
       Message.ClickedPlayAudio({ track: voice }),
     )
-    expect(Option.getOrUndefined(s.model.roundVideo)?.playing).toBe(false)
+    expect(Option.isNone(s.model.roundVideo)).toBe(true)
     expect(Option.getOrUndefined(s.model.audio)?.playing).toBe(true)
   }).pipe(Effect.scoped, Effect.runSync)
 })

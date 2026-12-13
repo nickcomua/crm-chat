@@ -40,6 +40,9 @@
   --animate-skeleton-pulse: tg-skeleton-pulse 1.6s ease-in-out infinite;
   --animate-recording-pulse: tg-recording-pulse 1s ease-in-out infinite
     alternate;
+  --animate-jump-highlight: tg-jump-highlight 2.2s ease-out both;
+  --animate-menu-in: tg-menu-in 0.14s ease-out both;
+  --animate-spin-slow: tg-spin 0.9s linear infinite;
 }
 
 .theme-day {
@@ -118,4 +121,41 @@
   to {
     opacity: 0.3;
   }
+}
+
+/* A message the thread jumped to (a search result, a quoted reply). */
+@keyframes tg-jump-highlight {
+  0%,
+  45% {
+    background-color: color-mix(in srgb, var(--tg-primary) 22%, transparent);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+@keyframes tg-menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+@keyframes tg-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* A spoiler is veiled until tapped or focused, as Telegram veils it. */
+.tg-spoiler {
+  border-radius: 4px;
+  cursor: pointer;
+  transition: filter 0.2s;
+}
+
+.tg-spoiler:not(:focus) {
+  filter: blur(5px);
+  background: color-mix(in srgb, currentColor 18%, transparent);
+  user-select: none;
 }

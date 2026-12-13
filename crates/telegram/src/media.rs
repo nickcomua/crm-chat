@@ -62,6 +62,13 @@ pub struct Media {
     /// Telegram destroyed it; only this client's copy is left.
     #[serde(default)]
     pub destroyed: bool,
+    /// A sticker's pack, to open it from the sticker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_id: Option<String>,
+    /// A voice or round video message someone has played: for an incoming
+    /// one this account, for an outgoing one the other side.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub listened: bool,
 }
 
 /// A secret message's self-destruct timer.
@@ -76,6 +83,9 @@ pub struct Destruct {
 
 /// Files larger than this are not sent to the page in one piece.
 pub const MAX_FILE_BYTES: i64 = 64 * 1024 * 1024;
+
+/// The largest file the page may send: 2 GiB, Telegram's limit.
+pub const MAX_UPLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 fn file_size(file: &types::File) -> i64 {
     if file.size > 0 {
@@ -118,6 +128,8 @@ fn media(
         kept: false,
         destroyed: false,
         waveform: Vec::new(),
+        set_id: None,
+        listened: false,
     }
 }
 
@@ -188,6 +200,8 @@ pub fn media_from_content(content: &MessageContent) -> Option<Media> {
                 kept: false,
                 destroyed: false,
                 waveform: Vec::new(),
+                set_id: None,
+                listened: false,
             }
         }
         MessageContent::MessageVideo(message) => {
@@ -232,29 +246,34 @@ pub fn media_from_content(content: &MessageContent) -> Option<Media> {
                 // Animated (Lottie) stickers: the page shows the thumbnail.
                 enums::StickerFormat::Tgs => "application/x-tgsticker",
             };
-            media(
-                MediaKind::Sticker,
-                &sticker.sticker,
-                sticker.thumbnail.as_ref(),
-                None,
-                (sticker.width, sticker.height, 0),
-                sticker.emoji.clone(),
-                mime.into(),
-                &none,
-            )
+            Media {
+                set_id: (sticker.set_id != 0).then(|| sticker.set_id.to_string()),
+                thumb_file_id: crate::stickers::still(sticker.thumbnail.as_ref()),
+                ..media(
+                    MediaKind::Sticker,
+                    &sticker.sticker,
+                    sticker.thumbnail.as_ref(),
+                    None,
+                    (sticker.width, sticker.height, 0),
+                    sticker.emoji.clone(),
+                    mime.into(),
+                    &none,
+                )
+            }
         }
         MessageContent::MessageVoiceNote(message) => {
             let voice = &message.voice_note;
             let waveform = decode_waveform(&voice.waveform);
             Media {
                 waveform,
+                listened: message.is_listened,
                 ..media(
-                MediaKind::Voice,
-                &voice.voice,
-                None,
-                None,
-                (0, 0, voice.duration),
-                String::new(),
+                    MediaKind::Voice,
+                    &voice.voice,
+                    None,
+                    None,
+                    (0, 0, voice.duration),
+                    String::new(),
                     if voice.mime_type.is_empty() {
                         "audio/ogg".into()
                     } else {
@@ -268,6 +287,7 @@ pub fn media_from_content(content: &MessageContent) -> Option<Media> {
             let note = &message.video_note;
             Media {
                 secret: message.is_secret,
+                listened: message.is_viewed,
                 ..media(
                     MediaKind::VideoNote,
                     &note.video,
@@ -352,8 +372,13 @@ pub async fn local_path(file_id: i32, client_id: i32) -> Result<String, String> 
 pub struct Upload {
     pub kind: MediaKind,
     pub name: String,
-    /// The file's bytes, base64.
+    /// The file's bytes, base64, when they come in this call.
+    #[serde(default)]
     pub data: String,
+    /// The part the page streamed the file's bytes to beforehand
+    /// (`telegram_upload_part`, see `parts.rs`), instead of `data`.
+    #[serde(default)]
+    pub part: Option<String>,
     #[serde(default)]
     pub caption: String,
     #[serde(default)]
@@ -375,6 +400,13 @@ pub struct Upload {
     /// send one: without it the video shows as an empty box.
     #[serde(default)]
     pub thumbnail: Option<UploadThumbnail>,
+    /// The message this one replies to, in the same chat.
+    #[serde(default)]
+    pub reply_to: Option<String>,
+    /// Without sound, or scheduled (`schedule.rs`); an album's first
+    /// upload's apply to it all.
+    #[serde(default)]
+    pub options: crate::SendOptions,
 }
 
 /// A thumbnail the page made for an upload.
@@ -425,16 +457,59 @@ pub struct Staged {
     pub dir: std::path::PathBuf,
 }
 
+/// Where a staged file's bytes come from.
+enum Source {
+    /// Sent in the `Upload` itself.
+    Inline(Vec<u8>),
+    /// Streamed to this part beforehand.
+    Part(std::path::PathBuf),
+}
+
+/// The size of a staged upload's file, for the timing log.
+pub async fn staged_bytes(staged: &Staged) -> u64 {
+    let file = staged.dir.join(&staged.file);
+    crate::rt::blocking(move || std::fs::metadata(file).map(|meta| meta.len()))
+        .await
+        .unwrap_or_default()
+}
+
+/// Writes a staged upload's file, and its thumbnail if it has one.
+fn write_staged(
+    source: Source,
+    file: &std::path::Path,
+    thumbnail: Option<Vec<u8>>,
+    thumbnail_path: &std::path::Path,
+) -> std::io::Result<()> {
+    match source {
+        Source::Inline(bytes) => std::fs::write(file, bytes)?,
+        Source::Part(part) => {
+            crate::parts::move_to(&part, file)?;
+        }
+    }
+    if let Some(bytes) = thumbnail {
+        std::fs::write(thumbnail_path, bytes)?;
+    }
+    Ok(())
+}
+
 /// Writes the upload where TDLib can read it: its own directory under the
 /// account's (OPFS in the browser), so it survives a page reload.
 pub async fn stage(upload: Upload, account: &std::path::Path) -> Result<Staged, String> {
-    let bytes = base64_decode(&upload.data).ok_or("FILE_INVALID")?;
-    if bytes.is_empty() {
-        return Err("FILE_INVALID".into());
-    }
-    if i64::try_from(bytes.len()).unwrap_or(i64::MAX) > MAX_FILE_BYTES * 32 {
-        return Err("FILE_TOO_LARGE".into());
-    }
+    // A big file was streamed to a part beforehand (`parts.rs`), which is
+    // moved here; a small one may come inline.
+    let source = match upload.part.as_deref() {
+        Some(part) => Source::Part(crate::parts::path(account, part).ok_or("FILE_INVALID")?),
+        None => {
+            let bytes = base64_decode(&upload.data).ok_or("FILE_INVALID")?;
+            if bytes.is_empty() {
+                return Err("FILE_INVALID".into());
+            }
+            if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_UPLOAD_BYTES {
+                return Err("FILE_TOO_LARGE".into());
+            }
+            Source::Inline(bytes)
+        }
+    };
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())
@@ -452,11 +527,12 @@ pub async fn stage(upload: Upload, account: &std::path::Path) -> Result<Staged, 
     let made = dir.clone();
     crate::rt::blocking(move || -> std::io::Result<()> {
         std::fs::create_dir_all(&made)?;
-        std::fs::write(&written, &bytes)?;
-        if let Some(bytes) = thumb_bytes {
-            std::fs::write(thumb_path, bytes)?;
+        let wrote = write_staged(source, &written, thumb_bytes, &thumb_path);
+        // Nothing is left behind for a file that could not be staged.
+        if wrote.is_err() {
+            let _ = std::fs::remove_dir_all(&made);
         }
-        Ok(())
+        wrote
     })
     .await
     .map_err(|_| "FILE_INVALID".to_owned())?;
@@ -481,11 +557,13 @@ pub fn content(staged: &Staged) -> enums::InputMessageContent {
             path: path.to_string_lossy().into_owned(),
         })
     };
-    let thumbnail = staged.thumbnail.map(|(width, height)| types::InputThumbnail {
-        thumbnail: local(staged.dir.join("thumbnail.jpg")),
-        width,
-        height,
-    });
+    let thumbnail = staged
+        .thumbnail
+        .map(|(width, height)| types::InputThumbnail {
+            thumbnail: local(staged.dir.join("thumbnail.jpg")),
+            width,
+            height,
+        });
     let file = local(staged.dir.join(&staged.file));
     let caption = (!staged.caption.trim().is_empty()).then(|| types::FormattedText {
         text: staged.caption.trim().to_owned(),
@@ -502,37 +580,41 @@ pub fn content(staged: &Staged) -> enums::InputMessageContent {
         }
     });
     match staged.kind {
-        MediaKind::Photo => enums::InputMessageContent::InputMessagePhoto(types::InputMessagePhoto {
-            photo: types::InputPhoto {
-                photo: file,
-                thumbnail: None,
-                video: None,
-                added_sticker_file_ids: Vec::new(),
-                width,
-                height,
-            },
-            caption,
-            show_caption_above_media: false,
-            self_destruct_type: self_destruct.clone(),
-            has_spoiler: false,
-        }),
-        MediaKind::Video => enums::InputMessageContent::InputMessageVideo(types::InputMessageVideo {
-            video: types::InputVideo {
-                video: file,
-                thumbnail: thumbnail.clone(),
-                cover: None,
-                start_timestamp: 0,
-                added_sticker_file_ids: Vec::new(),
-                duration,
-                width,
-                height,
-                supports_streaming: true,
-            },
-            caption,
-            show_caption_above_media: false,
-            self_destruct_type: self_destruct.clone(),
-            has_spoiler: false,
-        }),
+        MediaKind::Photo => {
+            enums::InputMessageContent::InputMessagePhoto(types::InputMessagePhoto {
+                photo: types::InputPhoto {
+                    photo: file,
+                    thumbnail: None,
+                    video: None,
+                    added_sticker_file_ids: Vec::new(),
+                    width,
+                    height,
+                },
+                caption,
+                show_caption_above_media: false,
+                self_destruct_type: self_destruct.clone(),
+                has_spoiler: false,
+            })
+        }
+        MediaKind::Video => {
+            enums::InputMessageContent::InputMessageVideo(types::InputMessageVideo {
+                video: types::InputVideo {
+                    video: file,
+                    thumbnail: thumbnail.clone(),
+                    cover: None,
+                    start_timestamp: 0,
+                    added_sticker_file_ids: Vec::new(),
+                    duration,
+                    width,
+                    height,
+                    supports_streaming: true,
+                },
+                caption,
+                show_caption_above_media: false,
+                self_destruct_type: self_destruct.clone(),
+                has_spoiler: false,
+            })
+        }
         MediaKind::Animation => {
             enums::InputMessageContent::InputMessageAnimation(types::InputMessageAnimation {
                 animation: types::InputAnimation {
@@ -582,16 +664,18 @@ pub fn content(staged: &Staged) -> enums::InputMessageContent {
                 self_destruct_type: self_destruct.clone(),
             })
         }
-        MediaKind::Audio => enums::InputMessageContent::InputMessageAudio(types::InputMessageAudio {
-            audio: types::InputAudio {
-                audio: file,
-                album_cover_thumbnail: None,
-                duration,
-                title: String::new(),
-                performer: String::new(),
-            },
-            caption,
-        }),
+        MediaKind::Audio => {
+            enums::InputMessageContent::InputMessageAudio(types::InputMessageAudio {
+                audio: types::InputAudio {
+                    audio: file,
+                    album_cover_thumbnail: None,
+                    duration,
+                    title: String::new(),
+                    performer: String::new(),
+                },
+                caption,
+            })
+        }
         MediaKind::Document => {
             enums::InputMessageContent::InputMessageDocument(types::InputMessageDocument {
                 document: types::InputDocument {

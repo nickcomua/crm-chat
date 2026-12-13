@@ -59,7 +59,10 @@ test('badges expose variant and live name without taking a tab stop', () => {
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(Harness, {})
     s.expect(
-      Locator.and(badgeWithVariant('default'), Locator.not(Locator.attr('role'))),
+      Locator.and(
+        badgeWithVariant('default'),
+        Locator.not(Locator.attr('role')),
+      ),
     )
       .toHaveText('Online')
       .expect(badgeWithVariant('secondary'))

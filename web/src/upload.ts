@@ -1,0 +1,100 @@
+// A picked file streamed to the Telegram client before it is sent.
+//
+// The file crosses to the client (Tauri commands in the desktop and Android
+// apps, the wasm worker in the browser) one piece at a time, so the page
+// never holds the whole file or its base64: in the Android app a 96 MB file
+// sent in one command killed the WebView's renderer, and the app with it.
+// The client writes the pieces in order to a part file
+// (crates/telegram/src/parts.rs), and the send names the part instead of
+// carrying the bytes.
+//
+// The pieces are base64 inside a JSON command. Tauri's raw binary IPC does
+// not help on Android: the WebView cannot read a request's body, so Tauri
+// posts every call through its JavaScript bridge as JSON, with bytes as an
+// array of numbers (about 3.6 characters a byte, base64 is 1.33).
+
+type Invoke = (
+  command: string,
+  args?: Record<string, unknown>,
+) => Promise<unknown>
+
+/** How much of a file one command carries: 2 MiB, under 3 MB of base64. */
+export const PIECE_BYTES = 2 * 1024 * 1024
+
+const unreadable = (): Error => new Error('The file could not be read.')
+
+const refused = (): Error =>
+  new Error('Telegram could not complete the request.')
+
+/** A blob's bytes as base64, encoded by the browser itself. */
+export const readBase64 = (blob: Blob): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const url = String(reader.result)
+      resolve(url.slice(url.indexOf(',') + 1))
+    }
+    reader.onerror = () => reject(unreadable())
+    reader.readAsDataURL(blob)
+  })
+
+// The file streaming now, if any: files stream one after another, so an
+// album or a quick second send holds one piece in memory, not one per file.
+let streaming: Promise<unknown> = Promise.resolve()
+
+const inTurn = <A>(work: () => Promise<A>): Promise<A> => {
+  const turn = streaming.then(work, work)
+  streaming = turn.catch(() => undefined)
+  return turn
+}
+
+/** Removes a streamed part that will not be sent. */
+export const dropPart = (
+  invoke: Invoke,
+  id: string,
+  part: string,
+): Promise<void> =>
+  invoke('telegram_upload_abort', { id, part }).then(
+    () => undefined,
+    () => undefined,
+  )
+
+/**
+ * Streams a file to the client `pieceBytes` at a time and resolves to the
+ * part's name, which the upload then names. A small file is one piece. When
+ * a piece fails the part is removed and the error passed on.
+ */
+export const streamFile = (
+  invoke: Invoke,
+  id: string,
+  file: Blob,
+  pieceBytes: number = PIECE_BYTES,
+): Promise<string> =>
+  inTurn(async () => {
+    let part: string | undefined
+    try {
+      for (
+        let offset = 0;
+        part === undefined || offset < file.size;
+        offset += pieceBytes
+      ) {
+        const data = await readBase64(file.slice(offset, offset + pieceBytes))
+        const named = await invoke(
+          'telegram_upload_part',
+          part === undefined
+            ? { id, offset, data }
+            : { id, part, offset, data },
+        )
+        if (typeof named !== 'string') {
+          throw refused()
+        }
+        part = named
+      }
+      return part
+    } catch (error) {
+      if (part !== undefined) {
+        await dropPart(invoke, id, part)
+      }
+      throw error
+    }
+  })

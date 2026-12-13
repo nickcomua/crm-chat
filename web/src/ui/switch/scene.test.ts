@@ -32,7 +32,10 @@ test('Space and click toggle the switch; read-only and disabled do not', () => {
       .expectIgnored()
       .expect(HtmlLocator.role('switch', { name: 'Locked notifications' }))
       .toHaveAttribute('aria-readonly', 'true')
-      .keydown(HtmlLocator.role('switch', { name: 'Locked notifications' }), ' ')
+      .keydown(
+        HtmlLocator.role('switch', { name: 'Locked notifications' }),
+        ' ',
+      )
       .expectIgnored()
       .expect(HtmlLocator.role('switch', { name: 'Locked notifications' }))
       .toBeChecked()

@@ -1,0 +1,62 @@
+--- a/td/telegram/ConfigManager.cpp
++++ b/td/telegram/ConfigManager.cpp
+@@ -145,6 +145,14 @@
+                                          std::function<Result<string>(HttpQuery &)> get_config,
+                                          string content = string(), string content_type = string()) {
+   VLOG(config_recoverer) << "Request simple config from " << url;
++  // crm-chat: TDLib talks only to Telegram's data centers. The "simple config"
++  // fallback fetches DC addresses over HTTPS from Microsoft/Azure, Google and
++  // Firebase, and over DNS-over-HTTPS from dns.google and
++  // mozilla.cloudflare-dns.com, after a system DNS lookup of each host. All
++  // of those fetchers come through here: fail at once and send nothing. See
++  // docs/plans/tdlib-network.md in crm-chat.
++  promise.set_error(400, "Simple config is disabled: only Telegram data centers are contacted");
++  return ActorOwn<>();
+ #if TD_EMSCRIPTEN  // FIXME
+   return ActorOwn<>();
+ #else
+--- a/tdnet/td/net/GetHostByNameActor.cpp
++++ b/tdnet/td/net/GetHostByNameActor.cpp
+@@ -138,6 +138,13 @@
+   if (ascii_host.empty()) {
+     return promise.set_error("Host is empty");
+   }
++  // crm-chat: no name resolution. Only an IP literal resolves (to itself);
++  // a host name fails here, before the Google DNS-over-HTTPS resolver or the
++  // system resolver can see it. Proxies must be given by IP address. See
++  // docs/plans/tdlib-network.md in crm-chat.
++  if (IPAddress::get_ip_address(ascii_host).is_error()) {
++    return promise.set_error(PSLICE() << "Host name resolution is disabled; use an IP address instead of " << host);
++  }
+ 
+   auto begin_time = Time::now();
+   auto &value = cache_[prefer_ipv6].emplace(ascii_host, Value{{}, begin_time - 1.0}).first->second;
+--- a/tdnet/td/net/Wget.cpp
++++ b/tdnet/td/net/Wget.cpp
+@@ -39,6 +39,10 @@
+ }
+ 
+ Status Wget::try_init() {
++  // crm-chat: TDLib's HTTP client fetches arbitrary URLs (the simple-config
++  // fallback, DNS-over-HTTPS). It must not open any connection: fail before
++  // resolving or connecting. See docs/plans/tdlib-network.md in crm-chat.
++  return Status::Error("HTTP requests are disabled: only Telegram data centers are contacted");
+   TRY_RESULT(url, parse_url(input_url_));
+   TRY_RESULT_ASSIGN(url.host_, idn_to_ascii(url.host_));
+ 
+--- a/tdutils/td/utils/port/IPAddress.cpp
++++ b/tdutils/td/utils/port/IPAddress.cpp
+@@ -520,6 +520,13 @@
+   hints.ai_family = AF_UNSPEC;
+   hints.ai_socktype = SOCK_STREAM;
+   hints.ai_protocol = IPPROTO_TCP;
++#if !TD_EMSCRIPTEN
++  // crm-chat: getaddrinfo parses IP literals only and never queries DNS; a
++  // host name fails with EAI_NONAME. Data centers are IP addresses. The wasm
++  // build keeps names: its sockets are WebSockets to *.web.telegram.org,
++  // which the browser resolves. See docs/plans/tdlib-network.md in crm-chat.
++  hints.ai_flags |= AI_NUMERICHOST;
++#endif
+   LOG(DEBUG + 10) << "Trying to init IP address of " << host << " with port " << port;
+   auto err = getaddrinfo(host.c_str(), port.c_str(), &hints, &info);
+   if (err != 0) {

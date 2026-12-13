@@ -62,7 +62,8 @@
 
 .ui-input:focus-visible {
   border-color: var(--ring, #3390ec);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring, #3390ec) 28%, transparent);
+  box-shadow: 0 0 0 3px
+    color-mix(in srgb, var(--ring, #3390ec) 28%, transparent);
   outline: none;
 }
 
@@ -71,7 +72,8 @@
 }
 
 .ui-input[aria-invalid='true']:focus-visible {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--destructive, #e53935) 28%, transparent);
+  box-shadow: 0 0 0 3px
+    color-mix(in srgb, var(--destructive, #e53935) 28%, transparent);
 }
 
 .ui-input:disabled {

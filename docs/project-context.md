@@ -33,4 +33,6 @@ Public `nickcomua/crm-chat`, empty history. `main` moves only by pull-request me
 - No Convex, no Clerk, and no worker. The Telegram application ID and hash are not secret. They live in `web/src/telegramApp.ts` and ship in every website build and the desktop shell. A static host such as GitHub Pages has no other way to supply them. The page never asks for them. Only the integration tools still read `TG_ID` and `TG_HASH` from BWS. See `docs/secrets.md`.
 - Effect skills are real files in `.agents/skills/`. Effect UI documentation and source ship inside `web/node_modules/effect/`.
 
+What a person does with messages and chats (reply, edit, delete, react, forward, albums, search, Telegram folders, pins and the Archive, stickers, kept copies of edits and deletes, ghost and streamer mode) is in `docs/plans/messaging-features.md`.
+
 The page adapter is `web/src/telegram.ts`. In the desktop shell it calls Tauri commands backed by TDLib (`docs/plans/tdlib.md`), one database directory per account. In the browser it runs that same client and TDLib as WebAssembly in a worker and keeps each account in the Origin Private File System (Emscripten WasmFS with a patched toolchain, see `docs/plans/tdlib.md`). The core remains types only. The page passes the built-in application API ID and hash (`web/src/telegramApp.ts`) to the client.

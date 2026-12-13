@@ -1,0 +1,401 @@
+//! A chat's profile, as Telegram's apps show it beside the chat: who or what
+//! it is (username, phone, bio or description, members), and what was
+//! shared in it by kind (media, files, links, music, voice, GIFs). Saved
+//! Messages also lists the chats its messages were saved from (Telegram's
+//! Saved Messages topics), and each of those filters it.
+
+use serde::{Deserialize, Serialize};
+use tdlib_rs::{enums, functions, types};
+
+use super::{chat_tdlib_id, enrich, message_from_td, public_error, rich, Client, Message};
+
+/// Messages per page of a shared media tab.
+const SHARED_PAGE: i32 = 60;
+/// Saved Messages topics asked for at once.
+const TOPICS_PAGE: i32 = 100;
+
+/// A tab of shared media, as Telegram's profile has them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SharedKind {
+    /// Photos and videos.
+    Media,
+    Files,
+    Links,
+    Music,
+    /// Voice and round video messages.
+    Voice,
+    Gifs,
+}
+
+impl SharedKind {
+    pub const ALL: [SharedKind; 6] = [
+        SharedKind::Media,
+        SharedKind::Files,
+        SharedKind::Links,
+        SharedKind::Music,
+        SharedKind::Voice,
+        SharedKind::Gifs,
+    ];
+
+    fn filter(self) -> enums::SearchMessagesFilter {
+        match self {
+            SharedKind::Media => enums::SearchMessagesFilter::PhotoAndVideo,
+            SharedKind::Files => enums::SearchMessagesFilter::Document,
+            SharedKind::Links => enums::SearchMessagesFilter::Url,
+            SharedKind::Music => enums::SearchMessagesFilter::Audio,
+            SharedKind::Voice => enums::SearchMessagesFilter::VoiceAndVideoNote,
+            SharedKind::Gifs => enums::SearchMessagesFilter::Animation,
+        }
+    }
+}
+
+/// A page of a shared media tab, newest first, and where the next starts.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedPage {
+    pub messages: Vec<Message>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+/// How many messages a tab has.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedCount {
+    pub kind: SharedKind,
+    pub count: i32,
+}
+
+/// A chat Saved Messages has messages from (a Saved Messages topic).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedTopic {
+    pub id: String,
+    pub title: String,
+    /// `notes` (one's own), `hidden` (from someone who hides their
+    /// account when forwarded) or `chat`.
+    pub kind: String,
+    /// The small photo of the chat it is from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub photo: Option<i32>,
+    pub text: String,
+    pub date: i32,
+    pub pinned: bool,
+    /// Telegram's sort key, a decimal string.
+    pub order: String,
+}
+
+/// Who or what a chat is, beyond its title.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatProfile {
+    pub username: String,
+    pub phone: String,
+    /// A user's bio or a group's or channel's description.
+    pub bio: String,
+    /// Members of a group or subscribers of a channel; 0 for a person.
+    pub members: i32,
+}
+
+/// A Saved Messages topic as this client keeps it, from TDLib's updates.
+pub(crate) type Topics = std::collections::HashMap<i64, types::SavedMessagesTopic>;
+
+/// The topic a Saved Messages message filter names, as TDLib takes it.
+fn topic_of(topic: Option<&str>) -> Result<Option<enums::MessageTopic>, String> {
+    topic
+        .map(|topic| {
+            topic
+                .parse::<i64>()
+                .map(|saved_messages_topic_id| {
+                    enums::MessageTopic::SavedMessages(types::MessageTopicSavedMessages {
+                        saved_messages_topic_id,
+                    })
+                })
+                .map_err(|_| "bad topic".to_owned())
+        })
+        .transpose()
+}
+
+impl Client {
+    /// A page of one tab of a chat's shared media, newest first; `from` is
+    /// the `next` of the page before; `topic` filters Saved Messages.
+    pub async fn shared_media(
+        &self,
+        id: &str,
+        chat_id: &str,
+        kind: SharedKind,
+        from: Option<&str>,
+        topic: Option<&str>,
+    ) -> Result<SharedPage, String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let from = from.and_then(|from| from.parse::<i64>().ok()).unwrap_or(0);
+        functions::get_chat(td_chat_id, client_id)
+            .await
+            .map_err(public_error)?;
+        let enums::FoundChatMessages::FoundChatMessages(found) = functions::search_chat_messages(
+            td_chat_id,
+            topic_of(topic)?,
+            String::new(),
+            None,
+            from,
+            0,
+            SHARED_PAGE,
+            Some(kind.filter()),
+            client_id,
+        )
+        .await
+        .map_err(public_error)?;
+        let mut messages: Vec<Message> = found.messages.into_iter().map(message_from_td).collect();
+        enrich::enrich(&mut messages, td_chat_id, client_id).await;
+        Ok(SharedPage {
+            messages,
+            next: (found.next_from_message_id != 0).then(|| found.next_from_message_id.to_string()),
+        })
+    }
+
+    /// How many messages each tab of a chat's shared media has, as
+    /// Telegram counts them; `topic` filters Saved Messages.
+    pub async fn shared_counts(
+        &self,
+        id: &str,
+        chat_id: &str,
+        topic: Option<&str>,
+    ) -> Result<Vec<SharedCount>, String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let topic = topic_of(topic)?;
+        let mut counts = Vec::new();
+        for kind in SharedKind::ALL {
+            let count = functions::get_chat_message_count(
+                td_chat_id,
+                topic.clone(),
+                kind.filter(),
+                false,
+                client_id,
+            )
+            .await;
+            // A kind Telegram did not count (a flood wait, no network) stays
+            // unknown, so its tab still shows; 0 would hide it.
+            if let Ok(enums::Count::Count(count)) = count {
+                counts.push(SharedCount {
+                    kind,
+                    count: count.count,
+                });
+            }
+        }
+        Ok(counts)
+    }
+
+    /// The chats Saved Messages has messages from, in Telegram's order
+    /// (pinned first).
+    pub async fn saved_topics(&self, id: &str) -> Result<Vec<SavedTopic>, String> {
+        let client_id = self.ready_client(id)?;
+        // TDLib sends the topics as updates (`live.rs` keeps them); it
+        // answers 404 once it has sent them all.
+        let _ = functions::load_saved_messages_topics(TOPICS_PAGE, client_id).await;
+        let known: Vec<types::SavedMessagesTopic> = self
+            .shared
+            .saved_topics
+            .lock()
+            .expect("saved topics")
+            .get(&client_id)
+            .map(|topics| topics.values().cloned().collect())
+            .unwrap_or_default();
+        let mut topics = Vec::new();
+        for topic in known {
+            if topic.order == 0 {
+                continue;
+            }
+            let (title, kind, photo) = match &topic.r#type {
+                enums::SavedMessagesTopicType::MyNotes => ("My notes".to_owned(), "notes", None),
+                enums::SavedMessagesTopicType::AuthorHidden => {
+                    ("Author hidden".to_owned(), "hidden", None)
+                }
+                enums::SavedMessagesTopicType::SavedFromChat(from) => {
+                    match functions::get_chat(from.chat_id, client_id).await {
+                        Ok(enums::Chat::Chat(chat)) => {
+                            (chat.title, "chat", chat.photo.map(|photo| photo.small.id))
+                        }
+                        Err(_) => ("Deleted account".to_owned(), "chat", None),
+                    }
+                }
+            };
+            let (text, date) = topic.last_message.map_or((String::new(), 0), |last| {
+                (rich::preview_text(last.content), last.date)
+            });
+            topics.push(SavedTopic {
+                id: topic.id.to_string(),
+                title,
+                kind: kind.to_owned(),
+                photo,
+                text,
+                date,
+                pinned: topic.is_pinned,
+                order: topic.order.to_string(),
+            });
+        }
+        topics.sort_by(|a, b| {
+            b.order
+                .parse::<i64>()
+                .unwrap_or(0)
+                .cmp(&a.order.parse::<i64>().unwrap_or(0))
+        });
+        Ok(topics)
+    }
+
+    /// A page of the messages saved from one chat (a Saved Messages
+    /// topic), newest first; `from` is the `next` of the page before.
+    pub async fn saved_topic_messages(
+        &self,
+        id: &str,
+        topic: &str,
+        from: Option<&str>,
+    ) -> Result<SharedPage, String> {
+        let client_id = self.ready_client(id)?;
+        let topic_id = topic.parse::<i64>().map_err(|_| "bad topic".to_owned())?;
+        let mut from_message_id = from.and_then(|from| from.parse::<i64>().ok()).unwrap_or(0);
+        // Like getChatHistory, this includes `from_message_id` itself and may
+        // answer with fewer messages than asked (what it has cached): page on
+        // until a full page or nothing new, skipping messages already seen.
+        let limit = usize::try_from(SHARED_PAGE).unwrap_or(1);
+        let mut seen: std::collections::HashSet<String> =
+            from.map(str::to_owned).into_iter().collect();
+        let mut messages: Vec<Message> = Vec::new();
+        let mut ended = false;
+        while messages.len() < limit {
+            let remaining = i32::try_from(limit - messages.len()).unwrap_or(1);
+            let enums::Messages::Messages(page) = functions::get_saved_messages_topic_history(
+                topic_id,
+                from_message_id,
+                0,
+                remaining,
+                client_id,
+            )
+            .await
+            .map_err(public_error)?;
+            let count = messages.len();
+            for message in page.messages.into_iter().flatten().map(message_from_td) {
+                if seen.insert(message.id.clone()) {
+                    messages.push(message);
+                }
+            }
+            let oldest = messages
+                .last()
+                .and_then(|oldest| oldest.id.parse::<i64>().ok());
+            match oldest {
+                Some(oldest) if messages.len() > count => from_message_id = oldest,
+                _ => {
+                    ended = true;
+                    break;
+                }
+            }
+        }
+        let next = if ended {
+            None
+        } else {
+            messages.last().map(|oldest| oldest.id.clone())
+        };
+        if let Some(saved) = self.saved_chat(client_id).await {
+            enrich::enrich(&mut messages, saved, client_id).await;
+        }
+        Ok(SharedPage { next, messages })
+    }
+
+    /// The account's Saved Messages chat.
+    async fn saved_chat(&self, client_id: i32) -> Option<i64> {
+        let enums::User::User(me) = functions::get_me(client_id).await.ok()?;
+        Some(me.id)
+    }
+
+    /// Who or what a chat is: username, phone, bio or description, members.
+    pub async fn chat_profile(&self, id: &str, chat_id: &str) -> Result<ChatProfile, String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let enums::Chat::Chat(chat) = functions::get_chat(td_chat_id, client_id)
+            .await
+            .map_err(public_error)?;
+        let mut profile = ChatProfile::default();
+        match chat.r#type {
+            enums::ChatType::Private(private) => {
+                if let Ok(enums::User::User(user)) =
+                    functions::get_user(private.user_id, client_id).await
+                {
+                    profile.phone = user.phone_number;
+                    profile.username = user
+                        .usernames
+                        .and_then(|names| names.active_usernames.into_iter().next())
+                        .unwrap_or_default();
+                }
+                if let Ok(enums::UserFullInfo::UserFullInfo(full)) =
+                    functions::get_user_full_info(private.user_id, client_id).await
+                {
+                    profile.bio = full.bio.map(|bio| bio.text).unwrap_or_default();
+                }
+            }
+            enums::ChatType::BasicGroup(group) => {
+                if let Ok(enums::BasicGroupFullInfo::BasicGroupFullInfo(full)) =
+                    functions::get_basic_group_full_info(group.basic_group_id, client_id).await
+                {
+                    profile.bio = full.description;
+                    profile.members = full.members.len() as i32;
+                }
+            }
+            enums::ChatType::Supergroup(group) => {
+                if let Ok(enums::Supergroup::Supergroup(supergroup)) =
+                    functions::get_supergroup(group.supergroup_id, client_id).await
+                {
+                    profile.username = supergroup
+                        .usernames
+                        .and_then(|names| names.active_usernames.into_iter().next())
+                        .unwrap_or_default();
+                    profile.members = supergroup.member_count;
+                }
+                if let Ok(enums::SupergroupFullInfo::SupergroupFullInfo(full)) =
+                    functions::get_supergroup_full_info(group.supergroup_id, client_id).await
+                {
+                    profile.bio = full.description;
+                    if full.member_count > 0 {
+                        profile.members = full.member_count;
+                    }
+                }
+            }
+            enums::ChatType::Secret(secret) => {
+                if let Ok(enums::User::User(user)) =
+                    functions::get_user(secret.user_id, client_id).await
+                {
+                    profile.phone = user.phone_number;
+                }
+            }
+        }
+        Ok(profile)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tabs_ask_telegram_for_their_kind() {
+        assert_eq!(
+            serde_json::to_value(SharedKind::ALL).expect("json"),
+            serde_json::json!(["media", "files", "links", "music", "voice", "gifs"])
+        );
+        assert!(matches!(
+            SharedKind::Voice.filter(),
+            enums::SearchMessagesFilter::VoiceAndVideoNote
+        ));
+        assert!(matches!(
+            topic_of(Some("42")),
+            Ok(Some(enums::MessageTopic::SavedMessages(
+                types::MessageTopicSavedMessages {
+                    saved_messages_topic_id: 42
+                }
+            )))
+        ));
+        assert!(topic_of(Some("x")).is_err());
+        assert!(matches!(topic_of(None), Ok(None)));
+    }
+}

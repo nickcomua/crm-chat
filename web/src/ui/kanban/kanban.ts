@@ -4,7 +4,13 @@ import * as Option from 'effect/Option'
 import * as Queue from 'effect/Queue'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import { Component, Subscription, UiSchema, UiStruct, type View } from 'effect/ui'
+import {
+  Component,
+  Subscription,
+  UiSchema,
+  UiStruct,
+  type View,
+} from 'effect/ui'
 import { Html, HtmlCommand, HtmlSubscription } from 'effect/ui/html'
 
 import {
@@ -15,16 +21,10 @@ import {
   header,
   title,
 } from '../card/card'
-
 import './kanban.css'
 
 // MODEL
-export const CaseStatus = Schema.Literals([
-  'New',
-  'Active',
-  'Waiting',
-  'Done',
-])
+export const CaseStatus = Schema.Literals(['New', 'Active', 'Waiting', 'Done'])
 export type CaseStatus = typeof CaseStatus.Type
 
 export const caseStatuses: ReadonlyArray<CaseStatus> = [
@@ -177,7 +177,8 @@ const demoCases: ReadonlyArray<CaseCard> = [
 const columnCases = (
   cases: ReadonlyArray<CaseCard>,
   status: CaseStatus,
-): ReadonlyArray<CaseCard> => cases.filter(caseCard => caseCard.status === status)
+): ReadonlyArray<CaseCard> =>
+  cases.filter(caseCard => caseCard.status === status)
 
 const titleFor = (cases: ReadonlyArray<CaseCard>, caseId: string): string =>
   Option.match(
@@ -223,7 +224,12 @@ const reorderCases = (
   const moved = UiStruct.evolve(item, { status: toStatus })
   const removed = Array.remove(source, fromIndex)
   if (fromStatus === toStatus) {
-    return replaceColumn(cases, statuses, toStatus, insertCase(removed, slot, moved))
+    return replaceColumn(
+      cases,
+      statuses,
+      toStatus,
+      insertCase(removed, slot, moved),
+    )
   }
   const withoutSource = replaceColumn(cases, statuses, fromStatus, removed)
   const destination = columnCases(withoutSource, toStatus)
@@ -242,7 +248,8 @@ const sameBoard = (
   left.length === right.length &&
   left.every(
     (caseCard, index) =>
-      caseCard.id === right[index]?.id && caseCard.status === right[index]?.status,
+      caseCard.id === right[index]?.id &&
+      caseCard.status === right[index]?.status,
   )
 
 const slotLabel = (
@@ -373,10 +380,7 @@ const placeCase = (
   return next
 }
 
-export const update = (
-  $: Step,
-  message: Message,
-) =>
+export const update = ($: Step, message: Message) =>
   Message.match(message, {
     PressedDraggable: ({ itemId, status, index, clientX, clientY }) =>
       $.evolve({
@@ -779,10 +783,7 @@ const ghost = (
     .children(titleFor(model.cases, itemId))
 }
 
-export const view = (
-  h: Html.H<Message>,
-  model: Model,
-): View.Content<Message> =>
+export const view = (h: Html.H<Message>, model: Model): View.Content<Message> =>
   h.section
     .class('ui-kanban')
     .attr('aria-label', 'Case pipeline')

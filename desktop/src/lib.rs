@@ -2,6 +2,8 @@ use std::future::Future;
 use std::pin::Pin;
 use tauri::Manager;
 
+mod files;
+
 /// A command's work as a heap future.
 ///
 /// In release builds Tauri builds an async command's future on the thread
@@ -117,8 +119,91 @@ async fn telegram_send_message(
     id: String,
     chat_id: String,
     text: String,
+    reply_to: Option<String>,
+    options: Option<crm_chat_telegram::SendOptions>,
 ) -> Result<crm_chat_telegram::Message, String> {
-    on_heap(async move { client(&app)?.send_message(&id, &chat_id, &text).await }).await
+    on_heap(async move {
+        client(&app)?
+            .send_message_with(
+                &id,
+                &chat_id,
+                &text,
+                reply_to.as_deref(),
+                &options.unwrap_or_default(),
+            )
+            .await
+    })
+    .await
+}
+
+/// Votes in a poll; no options takes the vote back.
+#[tauri::command]
+async fn telegram_vote(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_id: String,
+    option_ids: Vec<i32>,
+) -> Result<(), String> {
+    on_heap(async move {
+        client(&app)?
+            .vote(&id, &chat_id, &message_id, &option_ids)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_stop_poll(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_id: String,
+) -> Result<(), String> {
+    on_heap(async move { client(&app)?.stop_poll(&id, &chat_id, &message_id).await }).await
+}
+
+#[tauri::command]
+async fn telegram_send_poll(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    poll: crm_chat_telegram::NewPoll,
+    options: Option<crm_chat_telegram::SendOptions>,
+) -> Result<crm_chat_telegram::Message, String> {
+    on_heap(async move {
+        client(&app)?
+            .send_poll(&id, &chat_id, &poll, &options.unwrap_or_default())
+            .await
+    })
+    .await
+}
+
+/// The chat's scheduled messages, in the order they go out.
+#[tauri::command]
+async fn telegram_scheduled_messages(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+) -> Result<Vec<crm_chat_telegram::Message>, String> {
+    on_heap(async move { client(&app)?.scheduled_messages(&id, &chat_id).await }).await
+}
+
+/// Moves a scheduled message to another time; none sends it now.
+#[tauri::command]
+async fn telegram_reschedule(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_id: String,
+    schedule: Option<crm_chat_telegram::Schedule>,
+) -> Result<(), String> {
+    on_heap(async move {
+        client(&app)?
+            .reschedule(&id, &chat_id, &message_id, schedule)
+            .await
+    })
+    .await
 }
 
 #[tauri::command]
@@ -135,8 +220,83 @@ async fn telegram_set_draft(
 async fn telegram_updates(
     app: tauri::AppHandle,
     id: String,
+    first: Option<bool>,
 ) -> Result<Vec<crm_chat_telegram::LiveEvent>, String> {
-    on_heap(async move { client(&app)?.updates(&id).await }).await
+    on_heap(async move { client(&app)?.updates(&id, first == Some(true)).await }).await
+}
+
+/// Where a file is on disk, downloading it first if needed. The Android
+/// app copies it to Downloads from there (MainActivity's `CrmAndroid`).
+#[tauri::command]
+async fn telegram_file_path(
+    app: tauri::AppHandle,
+    id: String,
+    file_id: i32,
+) -> Result<String, String> {
+    on_heap(async move { client(&app)?.file_path(&id, file_id).await }).await
+}
+
+/// The Downloads folder: the desktop's own (XDG's user-dirs on Linux), or
+/// `~/Downloads` where none is set.
+fn downloads(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    let path = app.path();
+    path.download_dir()
+        .or_else(|_| path.home_dir().map(|home| home.join("Downloads")))
+        .map_err(|_| "Could not find the Downloads folder.".to_owned())
+}
+
+/// Saves a file to Downloads, as Telegram Desktop does, whatever its size:
+/// TDLib downloads it first if needed, then its copy on disk is copied
+/// there under a free name ("name (1).ext"). Returns where it went,
+/// "Downloads/name". (The Android app saves through MainActivity's bridge.)
+#[tauri::command]
+async fn telegram_save_file(
+    app: tauri::AppHandle,
+    id: String,
+    file_id: i32,
+    name: String,
+) -> Result<String, String> {
+    on_heap(async move {
+        let source = client(&app)?.file_path(&id, file_id).await?;
+        let folder = downloads(&app)?;
+        let saved = tauri::async_runtime::spawn_blocking(move || {
+            files::save_copy(std::path::Path::new(&source), &folder, &name)
+        })
+        .await
+        .map_err(|_| "Could not save the file.".to_owned())?
+        .map_err(|error| format!("Could not save the file: {error}"))?;
+        Ok(files::shown(&saved))
+    })
+    .await
+}
+
+/// A `tdfile:` request (files.rs): TDLib's copy of a file too big for the
+/// page's byte limit, downloaded first if needed, served a range at a time
+/// so a video plays without the page holding it.
+async fn file_response(
+    app: tauri::AppHandle,
+    request: tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    let Some(wanted) = files::wanted(request.uri().path()) else {
+        return files::status(tauri::http::StatusCode::BAD_REQUEST);
+    };
+    let path = match client(&app) {
+        Ok(client) => client.file_path(&wanted.account, wanted.file_id).await,
+        Err(error) => Err(error),
+    };
+    let Ok(path) = path else {
+        return files::status(tauri::http::StatusCode::NOT_FOUND);
+    };
+    let range = request
+        .headers()
+        .get(tauri::http::header::RANGE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    tauri::async_runtime::spawn_blocking(move || {
+        files::response(std::path::Path::new(&path), range.as_deref(), &wanted.mime)
+    })
+    .await
+    .unwrap_or_else(|_| files::status(tauri::http::StatusCode::INTERNAL_SERVER_ERROR))
 }
 
 #[tauri::command]
@@ -152,6 +312,34 @@ async fn telegram_send_media(
     upload: crm_chat_telegram::Upload,
 ) -> Result<crm_chat_telegram::Message, String> {
     on_heap(async move { client(&app)?.send_media(&id, &chat_id, upload).await }).await
+}
+
+/// One piece of a file the page streams before sending it (base64 `data`
+/// at `offset`; a new part when `part` is absent). On Android a whole big
+/// file in one call killed the WebView's renderer. Returns the part's name.
+#[tauri::command]
+async fn telegram_upload_part(
+    app: tauri::AppHandle,
+    id: String,
+    part: Option<String>,
+    offset: u64,
+    data: String,
+) -> Result<String, String> {
+    on_heap(async move {
+        client(&app)?
+            .upload_part(&id, part.as_deref(), offset, &data)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_upload_abort(
+    app: tauri::AppHandle,
+    id: String,
+    part: String,
+) -> Result<(), String> {
+    on_heap(async move { client(&app)?.upload_abort(&id, &part).await }).await
 }
 
 #[tauri::command]
@@ -207,10 +395,600 @@ async fn telegram_delete_messages(
     id: String,
     chat_id: String,
     message_ids: Vec<String>,
+    revoke: Option<bool>,
+) -> Result<(), String> {
+    on_heap(async move {
+        // A failed send given up is deleted for everyone.
+        client(&app)?
+            .delete_messages(&id, &chat_id, &message_ids, revoke != Some(false))
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_send_album(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    uploads: Vec<crm_chat_telegram::Upload>,
+) -> Result<Vec<crm_chat_telegram::Message>, String> {
+    on_heap(async move { client(&app)?.send_album(&id, &chat_id, uploads).await }).await
+}
+
+#[tauri::command]
+async fn telegram_edit_message(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_id: String,
+    text: String,
+) -> Result<crm_chat_telegram::Message, String> {
+    on_heap(async move {
+        client(&app)?
+            .edit_message(&id, &chat_id, &message_id, &text)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_forward_messages(
+    app: tauri::AppHandle,
+    id: String,
+    from_chat_id: String,
+    message_ids: Vec<String>,
+    to_chat_id: String,
+) -> Result<Vec<crm_chat_telegram::Message>, String> {
+    on_heap(async move {
+        client(&app)?
+            .forward_messages(&id, &from_chat_id, &message_ids, &to_chat_id)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_react(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_id: String,
+    emoji: String,
+    add: bool,
 ) -> Result<(), String> {
     on_heap(async move {
         client(&app)?
-            .delete_messages(&id, &chat_id, &message_ids)
+            .react(&id, &chat_id, &message_id, &emoji, add)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_message_actions(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_id: String,
+) -> Result<crm_chat_telegram::MessageActions, String> {
+    on_heap(async move {
+        client(&app)?
+            .message_actions(&id, &chat_id, &message_id)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_translate(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_id: String,
+    language: String,
+) -> Result<crm_chat_telegram::Translation, String> {
+    on_heap(async move {
+        client(&app)?
+            .translate(&id, &chat_id, &message_id, &language)
+            .await
+    })
+    .await
+}
+
+/// "typing…", "recording a voice message…", or `Cancel` (typing.rs).
+#[tauri::command]
+async fn telegram_chat_action(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    action: crm_chat_telegram::Activity,
+) -> Result<(), String> {
+    on_heap(async move { client(&app)?.chat_action(&id, &chat_id, action).await }).await
+}
+
+/// What a link to a chat opens (join.rs).
+#[tauri::command]
+async fn telegram_open_link(
+    app: tauri::AppHandle,
+    id: String,
+    url: String,
+) -> Result<crm_chat_telegram::LinkTarget, String> {
+    on_heap(async move { client(&app)?.open_link(&id, &url).await }).await
+}
+
+#[tauri::command]
+async fn telegram_membership(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+) -> Result<crm_chat_telegram::Membership, String> {
+    on_heap(async move { client(&app)?.membership(&id, &chat_id).await }).await
+}
+
+#[tauri::command]
+async fn telegram_join_chat(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+) -> Result<crm_chat_telegram::Joined, String> {
+    on_heap(async move { client(&app)?.join_chat(&id, &chat_id).await }).await
+}
+
+#[tauri::command]
+async fn telegram_join_by_invite(
+    app: tauri::AppHandle,
+    id: String,
+    link: String,
+) -> Result<crm_chat_telegram::Joined, String> {
+    on_heap(async move { client(&app)?.join_by_invite(&id, &link).await }).await
+}
+
+#[tauri::command]
+async fn telegram_set_online(
+    app: tauri::AppHandle,
+    id: String,
+    online: bool,
+) -> Result<(), String> {
+    on_heap(async move { client(&app)?.set_online(&id, online).await }).await
+}
+
+/// Opens a link from a message in the desktop's own browser, mail or phone
+/// app. Only web, mail and phone links: the page cannot run anything else.
+/// (The Android app opens links through its bridge, MainActivity.kt.)
+#[tauri::command]
+async fn open_link(url: String) -> Result<(), String> {
+    let lower = url.to_ascii_lowercase();
+    if !["https://", "http://", "mailto:", "tel:"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme))
+    {
+        return Err("not a web, mail or phone link".into());
+    }
+    #[cfg(target_os = "macos")]
+    let opener = "open";
+    #[cfg(not(target_os = "macos"))]
+    let opener = "xdg-open";
+    let mut child = std::process::Command::new(opener)
+        .arg(&url)
+        .spawn()
+        .map_err(|_| "could not open the link".to_owned())?;
+    // Reaped when it exits, so it leaves no zombie behind.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+#[tauri::command]
+async fn telegram_open_content(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_id: String,
+) -> Result<(), String> {
+    on_heap(async move { client(&app)?.open_content(&id, &chat_id, &message_id).await }).await
+}
+
+#[tauri::command]
+async fn telegram_shared_media(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    kind: crm_chat_telegram::SharedKind,
+    from: Option<String>,
+    topic: Option<String>,
+) -> Result<crm_chat_telegram::SharedPage, String> {
+    on_heap(async move {
+        client(&app)?
+            .shared_media(&id, &chat_id, kind, from.as_deref(), topic.as_deref())
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_shared_counts(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    topic: Option<String>,
+) -> Result<Vec<crm_chat_telegram::SharedCount>, String> {
+    on_heap(async move {
+        client(&app)?
+            .shared_counts(&id, &chat_id, topic.as_deref())
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_saved_topics(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<Vec<crm_chat_telegram::SavedTopic>, String> {
+    on_heap(async move { client(&app)?.saved_topics(&id).await }).await
+}
+
+#[tauri::command]
+async fn telegram_saved_topic_messages(
+    app: tauri::AppHandle,
+    id: String,
+    topic: String,
+    from: Option<String>,
+) -> Result<crm_chat_telegram::SharedPage, String> {
+    on_heap(async move {
+        client(&app)?
+            .saved_topic_messages(&id, &topic, from.as_deref())
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_chat_profile(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+) -> Result<crm_chat_telegram::ChatProfile, String> {
+    on_heap(async move { client(&app)?.chat_profile(&id, &chat_id).await }).await
+}
+
+#[tauri::command]
+async fn telegram_custom_emoji(
+    app: tauri::AppHandle,
+    id: String,
+    ids: Vec<String>,
+) -> Result<Vec<crm_chat_telegram::CustomEmoji>, String> {
+    on_heap(async move { client(&app)?.custom_emoji(&id, &ids).await }).await
+}
+
+#[tauri::command]
+async fn telegram_network_changed(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    on_heap(async move { client(&app)?.network_changed(&id).await }).await
+}
+
+#[tauri::command]
+async fn telegram_pinned_message(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+) -> Result<Option<crm_chat_telegram::Message>, String> {
+    on_heap(async move { client(&app)?.pinned_message(&id, &chat_id).await }).await
+}
+
+#[tauri::command]
+async fn telegram_set_message_pinned(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_id: String,
+    pinned: bool,
+) -> Result<(), String> {
+    on_heap(async move {
+        client(&app)?
+            .set_message_pinned(&id, &chat_id, &message_id, pinned)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_set_pinned(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    pinned: bool,
+    archived: bool,
+) -> Result<(), String> {
+    on_heap(async move {
+        client(&app)?
+            .set_pinned(&id, &chat_id, pinned, archived)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_set_archived(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    archived: bool,
+) -> Result<(), String> {
+    on_heap(async move { client(&app)?.set_archived(&id, &chat_id, archived).await }).await
+}
+
+#[tauri::command]
+async fn telegram_set_muted(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    muted: bool,
+) -> Result<(), String> {
+    on_heap(async move { client(&app)?.set_muted(&id, &chat_id, muted).await }).await
+}
+
+#[tauri::command]
+async fn telegram_delete_chat(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    revoke: bool,
+) -> Result<(), String> {
+    on_heap(async move { client(&app)?.delete_chat(&id, &chat_id, revoke).await }).await
+}
+
+#[tauri::command]
+async fn telegram_set_auto_delete(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    seconds: i32,
+) -> Result<(), String> {
+    on_heap(async move { client(&app)?.set_auto_delete(&id, &chat_id, seconds).await }).await
+}
+
+#[tauri::command]
+async fn telegram_set_chat_read(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    read: bool,
+) -> Result<(), String> {
+    on_heap(async move { client(&app)?.set_chat_read(&id, &chat_id, read).await }).await
+}
+
+#[tauri::command]
+async fn telegram_search_chats(
+    app: tauri::AppHandle,
+    id: String,
+    query: String,
+) -> Result<Vec<crm_chat_telegram::FoundChat>, String> {
+    on_heap(async move { client(&app)?.search_chats(&id, &query).await }).await
+}
+
+#[tauri::command]
+async fn telegram_search_messages(
+    app: tauri::AppHandle,
+    id: String,
+    query: String,
+) -> Result<Vec<crm_chat_telegram::FoundMessage>, String> {
+    on_heap(async move { client(&app)?.search_messages(&id, &query).await }).await
+}
+
+#[tauri::command]
+async fn telegram_search_chat_messages(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    query: String,
+    sender: Option<String>,
+) -> Result<Vec<crm_chat_telegram::Message>, String> {
+    on_heap(async move {
+        client(&app)?
+            .search_chat_from(&id, &chat_id, &query, sender.as_deref())
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_chat_members(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    query: String,
+) -> Result<Vec<crm_chat_telegram::Sender>, String> {
+    on_heap(async move { client(&app)?.chat_members(&id, &chat_id, &query).await }).await
+}
+
+#[tauri::command]
+async fn telegram_message_details(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_id: String,
+) -> Result<crm_chat_telegram::MessageDetails, String> {
+    on_heap(async move {
+        client(&app)?
+            .message_details(&id, &chat_id, &message_id)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_deleted_messages(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+) -> Result<Vec<crm_chat_telegram::Message>, String> {
+    on_heap(async move { client(&app)?.deleted_messages(&id, &chat_id).await }).await
+}
+
+#[tauri::command]
+async fn telegram_clear_deleted(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+) -> Result<usize, String> {
+    on_heap(async move { client(&app)?.clear_deleted(&id, &chat_id).await }).await
+}
+
+#[tauri::command]
+async fn telegram_messages_around(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_id: String,
+) -> Result<Vec<crm_chat_telegram::Message>, String> {
+    on_heap(async move {
+        client(&app)?
+            .messages_around(&id, &chat_id, &message_id)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_messages_after(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    after: String,
+) -> Result<Vec<crm_chat_telegram::Message>, String> {
+    on_heap(async move { client(&app)?.messages_after(&id, &chat_id, &after).await }).await
+}
+
+#[tauri::command]
+async fn telegram_forum_topics(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    next: Option<String>,
+) -> Result<crm_chat_telegram::TopicPage, String> {
+    on_heap(async move {
+        client(&app)?
+            .forum_topics(&id, &chat_id, next.as_deref())
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_forum_topic(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    topic_id: i32,
+) -> Result<crm_chat_telegram::ForumTopic, String> {
+    on_heap(async move { client(&app)?.forum_topic(&id, &chat_id, topic_id).await }).await
+}
+
+#[tauri::command]
+async fn telegram_comment_thread(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_id: String,
+) -> Result<crm_chat_telegram::CommentThread, String> {
+    on_heap(async move {
+        client(&app)?
+            .comment_thread(&id, &chat_id, &message_id)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_first_message(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+) -> Result<Option<String>, String> {
+    on_heap(async move { client(&app)?.first_message(&id, &chat_id).await }).await
+}
+
+#[tauri::command]
+async fn telegram_cancel_first_message(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+) -> Result<(), String> {
+    on_heap(async move { client(&app)?.cancel_first_message(&id, &chat_id).await }).await
+}
+
+#[tauri::command]
+async fn telegram_background_download(
+    app: tauri::AppHandle,
+    id: String,
+    on: bool,
+) -> Result<(), String> {
+    on_heap(async move { client(&app)?.set_background_download(&id, on).await }).await
+}
+
+/// Where a tap on a forward's "Forwarded from" goes.
+#[tauri::command]
+async fn telegram_forward_target(
+    app: tauri::AppHandle,
+    id: String,
+    forward: crm_chat_telegram::Forward,
+) -> Result<crm_chat_telegram::ForwardTarget, String> {
+    on_heap(async move { client(&app)?.forward_target(&id, &forward).await }).await
+}
+
+#[tauri::command]
+async fn telegram_sticker_packs(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<Vec<crm_chat_telegram::StickerPack>, String> {
+    on_heap(async move { client(&app)?.sticker_packs(&id).await }).await
+}
+
+#[tauri::command]
+async fn telegram_sticker_pack(
+    app: tauri::AppHandle,
+    id: String,
+    set_id: String,
+) -> Result<crm_chat_telegram::StickerPack, String> {
+    on_heap(async move { client(&app)?.sticker_pack(&id, &set_id).await }).await
+}
+
+#[tauri::command]
+async fn telegram_recent_stickers(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<Vec<crm_chat_telegram::StickerItem>, String> {
+    on_heap(async move { client(&app)?.recent_stickers(&id).await }).await
+}
+
+#[tauri::command]
+async fn telegram_set_sticker_pack_installed(
+    app: tauri::AppHandle,
+    id: String,
+    set_id: String,
+    installed: bool,
+) -> Result<(), String> {
+    on_heap(async move {
+        client(&app)?
+            .set_sticker_pack_installed(&id, &set_id, installed)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_send_sticker(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    sticker: crm_chat_telegram::StickerItem,
+    reply_to: Option<String>,
+) -> Result<crm_chat_telegram::Message, String> {
+    on_heap(async move {
+        client(&app)?
+            .send_sticker(&id, &chat_id, sticker, reply_to.as_deref())
             .await
     })
     .await
@@ -252,11 +1030,33 @@ async fn telegram_restore(
     .await
 }
 
+/// Whether the app's window may go to `url`: only its own page (tauri://
+/// on the desktop, http://tauri.localhost on Android, the dev server in a
+/// debug build) and local documents. A link from a message opens in the
+/// system's browser (`open_link`); were one to navigate the window itself,
+/// it would leave the app and reach a host other than Telegram's.
+fn stays_local(url: &tauri::Url) -> bool {
+    matches!(url.scheme(), "tauri" | "blob" | "data" | "about")
+        || url.host_str() == Some("tauri.localhost")
+        || (cfg!(debug_assertions) && url.host_str() == Some("127.0.0.1"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("stay-local")
+                .on_navigation(|_, url| stays_local(url))
+                .build(),
+        )
         .manage(TelegramState {
             client: std::sync::Mutex::new(None),
+        })
+        .register_asynchronous_uri_scheme_protocol(files::SCHEME, |context, request, responder| {
+            let app = context.app_handle().clone();
+            tauri::async_runtime::spawn(async move {
+                responder.respond(file_response(app, request).await);
+            });
         })
         .invoke_handler(tauri::generate_handler![
             telegram_begin_login,
@@ -267,10 +1067,17 @@ pub fn run() {
             telegram_chat_previews,
             telegram_messages,
             telegram_send_message,
+            telegram_vote,
+            telegram_stop_poll,
+            telegram_send_poll,
+            telegram_scheduled_messages,
+            telegram_reschedule,
             telegram_set_draft,
             telegram_updates,
             telegram_file,
             telegram_send_media,
+            telegram_upload_part,
+            telegram_upload_abort,
             telegram_keep,
             telegram_open_secret,
             telegram_presence,
@@ -279,8 +1086,112 @@ pub fn run() {
             telegram_resend,
             telegram_delete_messages,
             telegram_logout,
-            telegram_restore
+            telegram_restore,
+            telegram_file_path,
+            telegram_save_file,
+            telegram_send_album,
+            telegram_edit_message,
+            telegram_forward_messages,
+            telegram_react,
+            telegram_message_actions,
+            telegram_translate,
+            telegram_chat_action,
+            telegram_open_link,
+            telegram_membership,
+            telegram_join_chat,
+            telegram_join_by_invite,
+            telegram_set_online,
+            telegram_network_changed,
+            telegram_custom_emoji,
+            telegram_shared_media,
+            telegram_open_content,
+            telegram_shared_counts,
+            telegram_saved_topics,
+            telegram_chat_profile,
+            telegram_saved_topic_messages,
+            open_link,
+            telegram_pinned_message,
+            telegram_set_message_pinned,
+            telegram_set_pinned,
+            telegram_set_archived,
+            telegram_set_muted,
+            telegram_delete_chat,
+            telegram_set_auto_delete,
+            telegram_set_chat_read,
+            telegram_search_chats,
+            telegram_search_messages,
+            telegram_search_chat_messages,
+            telegram_chat_members,
+            telegram_message_details,
+            telegram_deleted_messages,
+            telegram_clear_deleted,
+            telegram_messages_around,
+            telegram_messages_after,
+            telegram_forum_topics,
+            telegram_forum_topic,
+            telegram_comment_thread,
+            telegram_first_message,
+            telegram_cancel_first_message,
+            telegram_background_download,
+            telegram_forward_target,
+            telegram_sticker_packs,
+            telegram_sticker_pack,
+            telegram_recent_stickers,
+            telegram_set_sticker_pack_installed,
+            telegram_send_sticker
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+
+    #[test]
+    fn the_window_stays_on_the_app_page() {
+        let allowed = |url: &str| super::stays_local(&url.parse().expect("url"));
+        assert!(allowed("tauri://localhost/index.html"));
+        assert!(allowed("http://tauri.localhost/"));
+        assert!(allowed("blob:tauri://localhost/1234"));
+        assert!(allowed("about:blank"));
+        assert!(!allowed("https://telegram.org/blog"));
+        assert!(!allowed("https://example.com/"));
+        assert!(!allowed("http://tauri.localhost.example.com/"));
+        assert!(!allowed("file:///etc/passwd"));
+    }
+    /// The names of the Tauri commands this crate defines.
+    fn defined() -> Vec<String> {
+        let source = include_str!("lib.rs");
+        source
+            .split("#[tauri::command]")
+            .skip(1)
+            .filter_map(|after| {
+                let after = after.trim_start().strip_prefix("async fn ")?;
+                Some(after.split('(').next()?.trim().to_owned())
+            })
+            .collect()
+    }
+
+    /// Every command the page can call is allowed: in the app manifest
+    /// (build.rs) and in the window's capability. A command missing from
+    /// either fails in the desktop and Android apps alone, since the browser
+    /// does not go through Tauri.
+    #[test]
+    fn every_command_is_allowed() {
+        let build = include_str!("../build.rs");
+        let capability = include_str!("../capabilities/default.json");
+        let commands = defined();
+        assert!(commands.len() > 20, "found {} commands", commands.len());
+        for command in commands {
+            assert!(
+                build.contains(&format!("\"{command}\"")),
+                "{command} is not in build.rs's app manifest"
+            );
+            let permission = format!("\"allow-{}\"", command.replace('_', "-"));
+            assert!(
+                capability.contains(&permission),
+                "{command} is not allowed in capabilities/default.json"
+            );
+        }
+    }
 }

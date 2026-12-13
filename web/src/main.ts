@@ -1,10 +1,12 @@
 import * as Array from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Queue from 'effect/Queue'
 import * as Redacted from 'effect/Redacted'
 import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
+import * as Struct from 'effect/Struct'
 import { SecureRandom } from 'effect/crypto'
 import {
   Command,
@@ -18,11 +20,19 @@ import { Html, HtmlFiles, HtmlSubscription } from 'effect/ui/html'
 import * as BrowserCrypto from '@effect/platform-browser/BrowserCrypto'
 
 import {
-  type ChatLine,
+  BackfillStatus,
+  ChatLine,
+  Connection,
+  CustomEmoji,
+  type Entity,
+  Folder,
   type LiveEvent,
   type Media,
   MediaKind,
   Presence,
+  ProfileState,
+  type Reaction,
+  type SharedTab,
   StoredFace,
   clockTime,
   countdownKey,
@@ -30,15 +40,40 @@ import {
 } from './chatFace'
 
 export { fileKey }
+import { ActivityState, noActivity, received } from './activity'
 import { PlayAudio } from './audioPlayer'
+import * as Commands from './commands'
 import { countryByIso, defaultCountryIso, dialFor } from './countries'
+import * as Deleted from './deleted'
+import { deletedPanel } from './deletedView'
+import * as Details from './details'
+import * as Join from './join'
+import { InviteDialog, Membership } from './joinLink'
 import { Login } from './login'
 import { loginScreen } from './loginView'
 import { mediaViewer, viewerItems } from './mediaView'
 import { AudioTrack, Message, Secret } from './message'
-import { chatShell, loadingShell } from './shellView'
+import {
+  DeletedState,
+  DetailsState,
+  chatSearchKey,
+  senderSearchFields,
+} from './messageInfo'
+import * as Overlays from './overlays'
+import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
+import { PollState, initialPolls } from './poll'
+import * as Polls from './pollView'
+import { type CustomShown, customEmojiIds, markdownOf } from './richText'
+import * as Scheduling from './schedule'
+import { ScheduleState, initialSchedule } from './scheduled'
+import { SendOptions } from './sendOptions'
+import * as SenderSearch from './senderSearch'
+import { chatShell, folderTabs, loadingShell } from './shellView'
 import {
   Account,
+  MessageActions,
+  StickerItem,
+  StickerPack,
   accountFaces,
   beginLogin,
   desktopFailure,
@@ -54,20 +89,41 @@ import {
   markRead,
   resendMessages,
   openSecret,
+  pinnedMessage,
   pollAccount,
   removeConnection,
   restoreAccounts,
   saveDraft,
+  savesNatively,
   sendMedia,
   sendMessage,
+  setOnline,
   showable,
   submitCode,
   submitPassword,
   savedMessages,
+  setBackgroundDownload,
 } from './telegram'
 import { telegramApp } from './telegramApp'
+import { topicModel } from './topicSchema'
+import * as Topics from './topics'
+import { activityHandlers, activitySubscriptions } from './typing'
+import { canRecordVideoNotes } from './videoRecorder'
 
 export { Message }
+
+/** Per-device settings, kept in localStorage. */
+export const Settings = Schema.Struct({
+  // Read receipts, typing and online status stay off everywhere.
+  ghost: Schema.Boolean,
+  // ...or only in these chats.
+  ghostChats: Schema.Array(Schema.String),
+  // Hide the app from screen capture where the shell can.
+  streamer: Schema.Boolean,
+  // Download every chat's whole history in the background.
+  download: Schema.optional(Schema.Boolean),
+})
+export type Settings = typeof Settings.Type
 
 /** A track in a player: what plays, whether it plays, and where. */
 const Player = Schema.Struct({
@@ -82,12 +138,19 @@ type Player = typeof Player.Type
 
 export const Model = Schema.Struct({
   login: Login,
+  // Polls: ticks before Vote, the new-poll dialog (pollView.ts).
+  polls: PollState,
+  // The Send button's menu, the schedule picker and a chat's scheduled
+  // messages (schedule.ts).
+  schedule: ScheduleState,
   phone: Secret,
   countryIso: Schema.String,
   countryOpen: Schema.Boolean,
   authEntry: Schema.Literals(['Qr', 'Phone']),
   theme: Schema.Literals(['Day', 'Night']),
-  folder: Schema.Literals(['All', 'Personal', 'Groups', 'Channels']),
+  // The folder tab: 'All', a kind ('Personal', 'Groups', 'Channels'), or a
+  // Telegram folder ('f' and its id).
+  folder: Schema.String,
   passkeyNote: Schema.Boolean,
   answer: Secret,
   status: Schema.Literals(['Ready', 'Busy']),
@@ -98,23 +161,41 @@ export const Model = Schema.Struct({
   draft: Schema.String,
   maybeOpenChatId: Schema.Option(Schema.String),
   menuOpen: Schema.Boolean,
-  moreOpen: Schema.Boolean,
   headerMenuOpen: Schema.Boolean,
-  composerTool: Schema.Literals(['Closed', 'Emoji']),
-  // A voice message being recorded: how long, the microphone's recent
-  // levels for the live bars, and whether Send was pressed.
+  // The panel under the composer: emoji, or the sticker packs.
+  composerTool: Schema.Literals(['Closed', 'Emoji', 'Stickers']),
+  // What the record button records: a voice message or a round video
+  // message (a click on it switches, as in Telegram).
+  recordMode: Schema.Literals(['Voice', 'Video']),
+  // A voice or round video message being recorded: how long, the
+  // microphone's recent levels for the live bars, whether Send was
+  // pressed, whether the button is still held (let go, it sends), and
+  // whether letting go now would cancel it.
   recording: Schema.Option(
     Schema.Struct({
+      kind: Schema.Literals(['Voice', 'Video']),
       send: Schema.Boolean,
       elapsed: Schema.Number,
       levels: Schema.Array(Schema.Number),
+      held: Schema.Boolean,
+      cancelling: Schema.Boolean,
+      // A round video's camera: the front one, and how many there are
+      // (the flip shows with two or more).
+      front: Schema.Boolean,
+      cameras: Schema.Number,
     }),
   ),
-  headerTool: Schema.Literals(['Closed', 'Search', 'Call']),
+  headerTool: Schema.Literals(['Closed', 'Search']),
   autoDeleteOpen: Schema.Boolean,
-  autoDelete: Schema.String,
-  hiddenChatIds: Schema.Array(Schema.String),
-  mutedChatIds: Schema.Array(Schema.String),
+  // The open chat's Delete chat dialog: the chat, and whether "Also delete
+  // for" is ticked.
+  deletingChat: Schema.Option(
+    Schema.Struct({ chatId: Schema.String, revoke: Schema.Boolean }),
+  ),
+  // The Log out dialog: the account, and whether Telegram is logging it out.
+  loggingOut: Schema.Option(
+    Schema.Struct({ accountId: Schema.String, busy: Schema.Boolean }),
+  ),
   faces: Schema.Array(StoredFace),
   fixturePreview: Schema.Boolean,
   // From page load until the saved session is restored (or there is none):
@@ -129,10 +210,20 @@ export const Model = Schema.Struct({
   now: Schema.Number,
   // The fullscreen media viewer: the message it shows.
   viewer: Schema.Option(
-    Schema.Struct({ chatId: Schema.String, messageId: Schema.String }),
+    Schema.Struct({
+      chatId: Schema.String,
+      messageId: Schema.String,
+      // Opened from the chat's profile: it steps through the profile's
+      // photos and videos rather than the thread's.
+      profile: Schema.optional(Schema.Boolean),
+    }),
   ),
+  // The open chat's profile, beside it or over it.
+  profile: Schema.Option(ProfileState),
   // The round video message playing (or paused) in its circle.
   roundVideo: Schema.Option(Player),
+  // The player bar's speed, for every track (1, 1.5 or 2).
+  playbackRate: Schema.Number,
   // The voice note or audio file in the player, and where it is.
   audio: Schema.Option(Player),
   // Big files moving, by `account:fileId`: bytes done of total.
@@ -146,17 +237,193 @@ export const Model = Schema.Struct({
   ),
   // Last seen, by private chat id.
   presence: Schema.Record(Schema.String, Presence),
+  // Typing status: who is doing what in each chat, and what this account
+  // reported last (activity.ts, typing.ts).
+  activity: ActivityState,
+  // Whether the account is in a chat opened outside its list (search, a
+  // forward, a link), by chat id; Join shows where it is not (join.ts).
+  membership: Schema.Record(Schema.String, Membership),
+  // An invite link's dialog.
+  invite: Schema.Option(InviteDialog),
   // Temporary ids of sent messages that already got their server id.
   replacedIds: Schema.Array(Schema.String),
+  // Each account's connection to Telegram.
+  connection: Schema.Record(Schema.String, Connection),
+  // Each account's Telegram folders, in its order.
+  folders: Schema.Record(Schema.String, Schema.Array(Folder)),
+  // The pinned message each chat's bar shows, by chat id.
+  pinnedBar: Schema.Record(Schema.String, ChatLine),
+  // The chat list shows the Archive instead of the main list.
+  archiveOpen: Schema.Boolean,
+  // Telegram's search for the chat-list query: chats, then messages.
+  search: Schema.Struct({
+    query: Schema.String,
+    status: Schema.Literals(['Idle', 'Loading', 'Done']),
+    chats: Schema.Array(
+      Schema.Struct({ face: StoredFace, global: Schema.Boolean }),
+    ),
+    messages: Schema.Array(
+      Schema.Struct({ chatId: Schema.String, line: ChatLine }),
+    ),
+  }),
+  // Search in the open chat (the header's Search): its results, newest
+  // first, and the one shown.
+  chatSearch: Schema.Struct({
+    chatId: Schema.String,
+    // What is typed, and what the results are for.
+    query: Schema.String,
+    searched: Schema.String,
+    status: Schema.Literals(['Idle', 'Loading', 'Done']),
+    results: Schema.Array(ChatLine),
+    index: Schema.Number,
+    // "from:" one member, and the member picker (senderSearch.ts).
+    ...senderSearchFields,
+  }),
+  // A message's Details dialog (details.ts).
+  details: Schema.Option(DetailsState),
+  // The open chat's kept deleted messages, listed (deletedView.ts).
+  deletedList: Schema.Option(DeletedState),
+  // The composer answers this message, or edits it.
+  reply: Schema.Option(
+    Schema.Struct({ chatId: Schema.String, messageId: Schema.String }),
+  ),
+  editing: Schema.Option(
+    Schema.Struct({ chatId: Schema.String, messageId: Schema.String }),
+  ),
+  // A message's context menu: where, and what Telegram allows (loading).
+  messageMenu: Schema.Option(
+    Schema.Struct({
+      chatId: Schema.String,
+      messageId: Schema.String,
+      x: Schema.Number,
+      y: Schema.Number,
+      actions: Schema.Option(MessageActions),
+    }),
+  ),
+  // Messages picked in the open chat, to forward or delete together.
+  selection: Schema.Option(
+    Schema.Struct({ chatId: Schema.String, ids: Schema.Array(Schema.String) }),
+  ),
+  // The chat picker for forwarding.
+  forward: Schema.Option(
+    Schema.Struct({
+      fromChatId: Schema.String,
+      messageIds: Schema.Array(Schema.String),
+      query: Schema.String,
+    }),
+  ),
+  // The delete dialog: which messages, and whether for everyone.
+  deleting: Schema.Option(
+    Schema.Struct({
+      chatId: Schema.String,
+      messageIds: Schema.Array(Schema.String),
+      forAll: Schema.Boolean,
+      canForAll: Schema.Boolean,
+    }),
+  ),
+  // A chat row's context menu: pin, archive, mute, read.
+  chatMenu: Schema.Option(
+    Schema.Struct({
+      chatId: Schema.String,
+      x: Schema.Number,
+      y: Schema.Number,
+    }),
+  ),
+  // The sticker panel: the account's packs and recent stickers, and the
+  // tab shown ('recent' or a pack id).
+  stickers: Schema.Struct({
+    status: Schema.Literals(['Idle', 'Loading', 'Loaded', 'Failed']),
+    packs: Schema.Array(StickerPack),
+    recent: Schema.Array(StickerItem),
+    tab: Schema.String,
+  }),
+  // A sticker pack opened from a sticker; its stickers once loaded.
+  pack: Schema.Option(
+    Schema.Struct({
+      setId: Schema.String,
+      pack: Schema.Option(StickerPack),
+      busy: Schema.Boolean,
+    }),
+  ),
+  // Translations by `chatId/messageId`: '' while loading, 'failed'.
+  translations: Schema.Record(Schema.String, Schema.String),
+  // Messages whose earlier (edited) texts are shown, by `chatId/messageId`.
+  shownEarlier: Schema.Array(Schema.String),
+  // Whether the open thread shows its newest message (then no buttons to
+  // its first or newest message float over it), and a count bumped to
+  // scroll it back to the newest.
+  threadAtEnd: Schema.Boolean,
+  endNonce: Schema.Number,
+  // Where the open thread scrolls to: a message, highlighted.
+  jump: Schema.Option(
+    Schema.Struct({
+      chatId: Schema.String,
+      messageId: Schema.String,
+      nonce: Schema.Number,
+    }),
+  ),
+  // Per-device settings: ghost mode (globally, or per chat) and streamer
+  // mode.
+  settings: Settings,
+  settingsOpen: Schema.Boolean,
+  // "Go to the first message" loading a chat's whole history: how far, of
+  // about how many (0: unknown), a flood wait in seconds, and whether the
+  // popup shows (only once it takes a while).
+  firstLoad: Schema.Option(
+    Schema.Struct({
+      accountId: Schema.String,
+      chatId: Schema.String,
+      loaded: Schema.Number,
+      total: Schema.Number,
+      wait: Schema.Number,
+      shown: Schema.Boolean,
+    }),
+  ),
+  // Each account's background download of every chat, as last reported.
+  backfill: Schema.Record(Schema.String, BackfillStatus),
+  // A short note at the top ("Saved to Downloads"); '' for none.
+  notice: Schema.String,
+  // The page is on screen, for online status.
+  visible: Schema.Boolean,
+  // Since when the page has been hidden (ms since the epoch).
+  hiddenSince: Schema.Option(Schema.Number),
+  // The emoji panel's section ('Recent', or a section's name), and the
+  // emoji used last, newest first (kept in localStorage).
+  emojiTab: Schema.String,
+  recentEmoji: Schema.Array(Schema.String),
+  // Custom emoji stickers by `account\u0000id`; 'asked' while Telegram is
+  // asked, and for ids it does not know.
+  customEmoji: Schema.Record(
+    Schema.String,
+    Schema.Union([CustomEmoji, Schema.Literal('asked')]),
+  ),
+  // The browser has a network connection.
+  browserOnline: Schema.Boolean,
+  // Saves waiting for their file to download.
+  pendingSave: Schema.Array(
+    Schema.Struct({ fileId: Schema.Number, name: Schema.String }),
+  ),
+  // Forums' topic lists, and the topics and comment threads the page
+  // knows, by their chat ids (topics.ts).
+  ...topicModel,
 })
 export type Model = typeof Model.Type
 
-/** Opens a chat: its history (loaded if new), presence for a person. */
+/**
+ * Opens a chat: its history (loaded if new), presence for a person. With
+ * `load` false the caller loads the history itself (around a message).
+ */
 const openChatStep = (
   $: Component.Step<Model, Message, never>,
   id: string,
+  load = true,
 ): Component.Step<Model, Message, never> => {
   const { model } = $
+  // A forum opens to its topic list (topics.ts); a jump into it opens its
+  // messages.
+  if (load && Topics.opensTopics(model, id)) {
+    return openChatStep($, Topics.topicListId(id))
+  }
   const face = model.faces.find(item => item.id === id)
   const known = face !== undefined && face.lines.length > 0
   if (Option.contains(model.maybeOpenChatId, id)) {
@@ -165,24 +432,104 @@ const openChatStep = (
   const opened = storeDraft($).evolve({
     maybeOpenChatId: Option.some(id),
     draft: draftFor(model, id),
-    // A recording belongs to the chat it was started in.
+    // A recording, a reply, an edit, a selection and a search belong to
+    // the chat they were started in.
     recording: Option.none(),
+    ...leftChat,
     ...closedMenus,
   })
   if (model.fixturePreview || model.selectedAccountId === '') {
     return opened
   }
+  if (Topics.isTopicList(id)) {
+    return Topics.loadTopicList(opened, id)
+  }
   const accountId = model.selectedAccountId
   const dialog = model.accounts.some(account =>
     account.chats.some(chat => chat.id === id && chat.kind === 'Dialog'),
   )
-  const next = dialog
+  const presence = dialog
     ? opened.run(LoadPresence.make({ accountId, chatId: id }))
     : opened
+  // Opening a chat marked unread by hand clears the mark, as in Telegram.
+  const next =
+    face?.markedUnread === true && !isGhost(model, id)
+      ? presence
+          .evolve({
+            faces: faces =>
+              faces.map(item =>
+                item.id === id ? { ...item, markedUnread: false } : item,
+              ),
+          })
+          .run(
+            Commands.ChangeChat.make({
+              accountId,
+              chatId: id,
+              change: 'Read',
+              archived: face.archived === true,
+            }),
+          )
+      : presence
   return known
     ? markOpenRead(next, id, face.lines)
-    : next.run(LoadHistory.make({ accountId, chatId: id }))
+    : load
+      ? historyLoading(next, id).run(
+          LoadHistory.make({ accountId, chatId: id }),
+        )
+      : historyLoading(next, id)
 }
+
+/** What belongs to the open chat and goes when another one opens. */
+const leftChat = {
+  threadAtEnd: true,
+  profile: Option.none(),
+  // A round video plays in its thread: it stops when the chat is left.
+  roundVideo: Option.none(),
+  reply: Option.none(),
+  editing: Option.none(),
+  selection: Option.none(),
+  messageMenu: Option.none(),
+  jump: Option.none(),
+  composerTool: 'Closed',
+  headerTool: 'Closed',
+  chatSearch: {
+    chatId: '',
+    query: '',
+    searched: '',
+    status: 'Idle',
+    results: [],
+    index: 0,
+  },
+  details: Option.none(),
+  deletedList: Option.none(),
+} as const
+
+/** Marks a chat's history as loading, adding its face if it has none. */
+const historyLoading = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+): Component.Step<Model, Message, never> =>
+  $.evolve({
+    faces: faces =>
+      faces.some(face => face.id === chatId)
+        ? faces.map(face =>
+            face.id === chatId
+              ? { ...face, history: 'Loading' as const }
+              : face,
+          )
+        : [
+            ...faces,
+            {
+              id: chatId,
+              time: '',
+              preview: '',
+              unread: 0,
+              receipt: 'none' as const,
+              lines: [],
+              history: 'Loading' as const,
+            },
+          ],
+  })
 
 const loginError = desktopFailure
 // Rows from the top of a thread at which the next older page loads.
@@ -294,8 +641,16 @@ export const LoadHistory = Command.make(
     },
   },
   ({ accountId, chatId, before }) =>
-    Effect.tryPromise(() => loadMessages(accountId, chatId, before)).pipe(
-      Effect.map(messages =>
+    Effect.tryPromise(() =>
+      Promise.all([
+        loadMessages(accountId, chatId, before),
+        // The pinned bar comes with the newest page.
+        before === undefined
+          ? pinnedMessage(accountId, chatId).catch(() => undefined)
+          : Promise.resolve(undefined),
+      ]),
+    ).pipe(
+      Effect.map(([messages, pinned]) =>
         Message.LoadedHistory({
           id: chatId,
           older: before !== undefined,
@@ -303,12 +658,13 @@ export const LoadHistory = Command.make(
           oldestId: messages[0]?.id,
           complete: messages.length === 0,
           lines: messages.map(lineFrom).filter(showable),
+          ...(pinned === undefined ? {} : { pinned: lineFrom(pinned) }),
         }),
       ),
       Effect.catch(() =>
         Effect.succeed(
           before === undefined
-            ? Message.LoadedHistory({ id: chatId, lines: [] })
+            ? Message.FailedHistory({ id: chatId })
             : Message.FailedOlderHistory({ id: chatId }),
         ),
       ),
@@ -322,19 +678,32 @@ export const SendMessage = Command.make(
       chatId: Schema.String,
       text: Schema.String,
       fixture: Schema.Boolean,
+      replyTo: Schema.optional(Schema.String),
+      // Without sound, or scheduled (schedule.ts).
+      options: Schema.optional(SendOptions),
     },
   },
-  ({ accountId, chatId, text, fixture }) =>
+  ({ accountId, chatId, text, fixture, replyTo, options }) =>
     Effect.tryPromise(async (): Promise<ChatLine> => {
       if (!fixture) {
         return {
-          ...lineFrom(await sendMessage(accountId, chatId, text)),
+          ...lineFrom(
+            await sendMessage(accountId, chatId, text, replyTo, options),
+          ),
           sending: true,
         }
       }
       // The fixture preview has no Telegram; the line only stays in this tab.
       const date = Math.floor(Date.now() / 1000)
-      return { text, date, mine: true, time: clockTime(date) }
+      return {
+        text,
+        date,
+        mine: true,
+        time: clockTime(date),
+        ...(options?.schedule === undefined
+          ? {}
+          : { id: String(date), scheduled: options.schedule }),
+      }
     }).pipe(
       Effect.map(line => Message.SentMessage({ id: chatId, line })),
       Effect.catch(error =>
@@ -376,11 +745,34 @@ export const SendMedia = Command.make(
       kind: MediaKind,
       file: Schema.instanceOf(File),
       caption: Schema.String,
+      replyTo: Schema.optional(Schema.String),
+      // A recording's length and waveform, known without reading the file;
+      // a round video's side and still.
+      duration: Schema.optional(Schema.Number),
+      waveform: Schema.optional(Schema.Array(Schema.Number)),
+      side: Schema.optional(Schema.Number),
+      still: Schema.optional(Schema.instanceOf(Blob)),
     },
   },
-  ({ accountId, chatId, kind, file, caption }) =>
+  ({
+    accountId,
+    chatId,
+    kind,
+    file,
+    caption,
+    replyTo,
+    duration,
+    waveform,
+    side,
+    still,
+  }) =>
     Effect.tryPromise(() =>
-      sendMedia(accountId, chatId, kind, file, caption),
+      sendMedia(accountId, chatId, kind, file, caption, replyTo, {
+        duration,
+        waveform,
+        side,
+        still,
+      }),
     ).pipe(
       Effect.map(message =>
         Message.SentMessage({
@@ -388,11 +780,7 @@ export const SendMedia = Command.make(
           line: { ...lineFrom(message), sending: true },
           // What the user picked shows at once, as in Telegram, instead of an
           // empty box until the upload ends.
-          ...(kind === 'photo' ||
-          kind === 'video' ||
-          kind === 'animation' ||
-          kind === 'sticker' ||
-          kind === 'videoNote'
+          ...(Commands.isVisual(kind)
             ? { localUrl: URL.createObjectURL(file) }
             : {}),
         }),
@@ -605,10 +993,93 @@ const mergeFaces = (
             lines: previous.lines,
             oldestId: previous.oldestId,
             older: previous.older,
+            history: previous.history,
+            newer: previous.newer,
           }
   }
   return next
 }
+/**
+ * Sends the composer's text (or saves an edit); without sound or scheduled
+ * with `options` (the Send button's menu, schedule.ts).
+ */
+export const sendDraft = (
+  $: Component.Step<Model, Message, never>,
+  options?: SendOptions,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  const text = model.draft.trim()
+  if (
+    text === '' ||
+    Option.isNone(model.maybeOpenChatId) ||
+    (!model.fixturePreview && model.selectedAccountId === '')
+  ) {
+    return $
+  }
+  const chatId = model.maybeOpenChatId.value
+  // Editing: the composer's text replaces the message's.
+  const editing = Option.filter(model.editing, edit => edit.chatId === chatId)
+  if (Option.isSome(editing)) {
+    const { messageId } = editing.value
+    const next = $.evolve({
+      draft: draftFor(model, chatId),
+      editing: Option.none(),
+      error: '',
+      faces: faces =>
+        mapLines(faces, chatId, lines =>
+          lines.map(line =>
+            line.id === messageId
+              ? line.media === undefined
+                ? { ...line, text, edited: true }
+                : {
+                    ...line,
+                    text,
+                    edited: true,
+                    media: { ...line.media, caption: text },
+                  }
+              : line,
+          ),
+        ),
+    })
+    return model.fixturePreview
+      ? next
+      : next.run(
+          Commands.EditMessage.make({
+            accountId: model.selectedAccountId,
+            chatId,
+            messageId,
+            text,
+          }),
+        )
+  }
+  const replyTo = replyFor(model, chatId)
+  // sendMessage clears the Telegram draft (clear_draft), so only this tab's
+  // copy needs clearing.
+  return $.evolve({
+    draft: '',
+    composerTool: 'Closed',
+    reply: Option.none(),
+    // Back to the newest messages, where this one goes.
+    jump: Option.none(),
+    error: '',
+    faces: current =>
+      current.map(item =>
+        item.id === chatId && item.draft !== undefined
+          ? { ...item, draft: '' }
+          : item,
+      ),
+  }).run(
+    SendMessage.make({
+      accountId: model.selectedAccountId,
+      chatId,
+      text,
+      fixture: model.fixturePreview,
+      ...(replyTo === undefined ? {} : { replyTo }),
+      ...(options === undefined ? {} : { options }),
+    }),
+  )
+}
+
 /**
  * Keeps the open chat's composer text as that chat's draft: in the model, and
  * with Telegram when it changed. Call before the composer is cleared or moves
@@ -660,6 +1131,30 @@ const storeDraft = (
 export const RECORDING_BARS = 40
 // Shorter than this is a slip of the finger, as in Telegram.
 const MIN_VOICE_SECONDS = 0.5
+
+/** Starts recording a voice or round video message in the open chat. */
+const startRecording = (
+  $: Component.Step<Model, Message, never>,
+  kind: 'Voice' | 'Video',
+  held: boolean,
+): Component.Step<Model, Message, never> =>
+  $.model.fixturePreview ||
+  Option.isNone($.model.maybeOpenChatId) ||
+  Option.isSome($.model.recording)
+    ? $
+    : pauseAudio(pauseRoundVideo($)).evolve({
+        recording: Option.some({
+          kind,
+          send: false,
+          elapsed: 0,
+          levels: [],
+          held,
+          cancelling: false,
+          front: true,
+          cameras: 0,
+        }),
+        error: '',
+      })
 /** The composer text for a chat: its saved draft, or empty. */
 const draftFor = (model: Model, chatId: string): string =>
   model.faces.find(item => item.id === chatId)?.draft ?? ''
@@ -750,10 +1245,143 @@ const loadFiles = (
     ),
   )
 }
-const lineFiles = (lines: ReadonlyArray<ChatLine>) =>
-  lines.map(line =>
-    line.media === undefined ? undefined : autoFile(line.media),
+/**
+ * Loads files a tap asks for: as `loadFiles`, but one whose download
+ * failed before is tried again (the page never retries one by itself).
+ */
+const retryFiles = (
+  $: Component.Step<Model, Message, never>,
+  accountId: string,
+  wanted: ReadonlyArray<WantedFile>,
+): Component.Step<Model, Message, never> => {
+  const failed = new Set(
+    wanted
+      .map(file => fileKey(accountId, file.fileId))
+      .filter(key => $.model.files[key] === 'failed'),
   )
+  return loadFiles(
+    failed.size === 0
+      ? $
+      : $.evolve({
+          files: files =>
+            Object.fromEntries(
+              Object.entries(files).filter(([key]) => !failed.has(key)),
+            ),
+        }),
+    accountId,
+    wanted,
+  )
+}
+const lineFiles = (lines: ReadonlyArray<ChatLine>) =>
+  lines.flatMap(line => [
+    // Telegram's animation of a one-emoji message.
+    line.bigEmoji === undefined
+      ? undefined
+      : { fileId: line.bigEmoji.fileId, mime: line.bigEmoji.mime },
+    ...(line.media === undefined
+      ? []
+      : [
+          autoFile(line.media),
+          // An animated sticker plays from its TGS file once it is here.
+          line.media.mime === 'application/x-tgsticker'
+            ? { fileId: line.media.fileId, mime: line.media.mime }
+            : undefined,
+        ]),
+  ])
+
+// The emoji panel's Recent section, as Telegram's: this many, kept here.
+const RECENT_EMOJI_MOST = 32
+
+const customKey = (accountId: string, id: string) => `${accountId}\u0000${id}`
+
+const ASKED: 'asked' = 'asked'
+
+/**
+ * Asks Telegram for the custom emoji the lines use, in their text or their
+ * reactions, that the page has not asked for yet.
+ */
+const askCustomEmoji = (
+  $: Component.Step<Model, Message, never>,
+  accountId: string,
+  lines: ReadonlyArray<{
+    readonly entities?: ReadonlyArray<Entity> | undefined
+    readonly reactions?: ReadonlyArray<Reaction> | undefined
+  }>,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  if (model.fixturePreview || accountId === '') {
+    return $
+  }
+  const ids = [
+    ...new Set(
+      lines.flatMap(line => [
+        ...customEmojiIds(line.entities),
+        ...(line.reactions ?? []).flatMap(reaction =>
+          reaction.custom === undefined ? [] : [reaction.custom],
+        ),
+      ]),
+    ),
+  ].filter(id => !(customKey(accountId, id) in model.customEmoji))
+  if (ids.length === 0) {
+    return $
+  }
+  return $.evolve({
+    customEmoji: known => ({
+      ...known,
+      ...Object.fromEntries(ids.map(id => [customKey(accountId, id), ASKED])),
+    }),
+  }).run(Commands.LoadCustomEmoji.make({ accountId, ids }))
+}
+
+/** Starts what lines show: their files and their custom emoji. */
+const loadLineAssets = (
+  $: Component.Step<Model, Message, never>,
+  accountId: string,
+  lines: ReadonlyArray<ChatLine>,
+): Component.Step<Model, Message, never> =>
+  askCustomEmoji(loadFiles($, accountId, lineFiles(lines)), accountId, lines)
+
+/** A custom emoji's files: an animated one's still, then its animation. */
+const customEmojiFiles = (emoji: CustomEmoji): Array<WantedFile> =>
+  emoji.mime === 'application/x-tgsticker'
+    ? [
+        ...(emoji.thumbFileId === undefined
+          ? []
+          : [{ fileId: emoji.thumbFileId, mime: 'image/webp' }]),
+        { fileId: emoji.fileId, mime: emoji.mime },
+      ]
+    : [{ fileId: emoji.fileId, mime: emoji.mime }]
+
+/** A downloaded file's object URL, once it is here. */
+export const loadedFile = (
+  model: Model,
+  fileId: number,
+): string | undefined => {
+  const url = model.files[fileKey(model.selectedAccountId, fileId)]
+  return url === undefined || url === '' || url === 'failed' ? undefined : url
+}
+
+/**
+ * A custom emoji's file to draw, once it is here: an animated one's still
+ * until its animation is.
+ */
+export const customEmojiShown =
+  (model: Model) =>
+  (id: string): CustomShown | undefined => {
+    const emoji = model.customEmoji[customKey(model.selectedAccountId, id)]
+    if (emoji === undefined || emoji === ASKED) {
+      return undefined
+    }
+    const src = loadedFile(model, emoji.fileId)
+    if (src !== undefined) {
+      return { src, mime: emoji.mime }
+    }
+    const still =
+      emoji.thumbFileId === undefined
+        ? undefined
+        : loadedFile(model, emoji.thumbFileId)
+    return still === undefined ? undefined : { src: still, mime: 'image/webp' }
+  }
 const avatarFiles = (faces: ReadonlyArray<StoredFace>) =>
   faces.map(face =>
     face.photo === undefined
@@ -770,9 +1398,11 @@ const markOpenRead = (
   const ids = lines.flatMap(line =>
     !line.mine && line.id !== undefined ? [line.id] : [],
   )
+  // Ghost mode sends no read receipts.
   return model.fixturePreview ||
     model.selectedAccountId === '' ||
     ids.length === 0 ||
+    isGhost(model, chatId) ||
     !Option.contains(model.maybeOpenChatId, chatId)
     ? $
     : $.run(
@@ -783,6 +1413,25 @@ const markOpenRead = (
         }),
       )
 }
+// Telegram's albums hold at most ten photos and videos.
+const ALBUM_MAX = 10
+
+/** The message the composer answers in a chat, if any. */
+const replyFor = (model: Model, chatId: string): string | undefined =>
+  Option.getOrUndefined(
+    Option.map(
+      Option.filter(model.reply, reply => reply.chatId === chatId),
+      reply => reply.messageId,
+    ),
+  )
+
+/** Whether ghost mode is on for a chat: everywhere, or in that chat. */
+export const isGhost = (model: Model, chatId: string): boolean =>
+  model.settings.ghost ||
+  model.settings.ghostChats.includes(chatId) ||
+  // A forum topic, or a post's comments, of a chat in ghost mode.
+  Topics.ghostThread(model, chatId)
+
 /** Adds a line at a thread's end, unless the thread already has it. */
 const appendLine = (
   faces: ReadonlyArray<StoredFace>,
@@ -869,25 +1518,212 @@ const startTrack = (
   track: AudioTrack,
   fraction: number,
 ): Component.Step<Model, Message, never> =>
-  loadFiles(
-    $.evolve({ audio: Option.some(newPlayer(track, fraction)) }),
+  retryFiles(
+    reportPlayed(
+      $.evolve({ audio: Option.some(newPlayer(track, fraction)) }),
+      track,
+    ),
     $.model.selectedAccountId,
     [{ fileId: track.fileId, mime: track.mime }],
   )
+
+/** A message's line, in its thread or in its chat's open profile. */
+const lineOf = (
+  model: Model,
+  chatId: string,
+  messageId: string,
+): ChatLine | undefined =>
+  lineIn(model, chatId, messageId) ??
+  Option.getOrUndefined(model.profile)?.items.find(
+    line => line.id === messageId,
+  )
+
+/** Marks a message's voice or round video as played, wherever it shows. */
+const markListened = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  messageId: string,
+): Component.Step<Model, Message, never> => {
+  const listened = (line: ChatLine): ChatLine =>
+    line.id === messageId && line.media !== undefined
+      ? { ...line, media: { ...line.media, listened: true } }
+      : line
+  return $.evolve({
+    faces: faces => mapLines(faces, chatId, lines => lines.map(listened)),
+    profile: profile =>
+      Option.map(profile, current =>
+        current.chatId === chatId
+          ? { ...current, items: current.items.map(listened) }
+          : current,
+      ),
+  })
+}
+
+/**
+ * A voice or round video message someone sent is played: Telegram is told
+ * (it shows as listened, to its sender too), as its apps do. Not in ghost
+ * mode, which tells Telegram nothing of what is read or played.
+ */
+const reportPlayed = (
+  $: Component.Step<Model, Message, never>,
+  track: Pick<AudioTrack, 'chatId' | 'messageId'>,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  const line = lineOf(model, track.chatId, track.messageId)
+  if (
+    line?.mine === true ||
+    line?.media?.listened === true ||
+    !isServerId(track.messageId) ||
+    isGhost(model, track.chatId) ||
+    model.fixturePreview ||
+    model.selectedAccountId === ''
+  ) {
+    return $
+  }
+  return markListened($, track.chatId, track.messageId).run(
+    Commands.OpenContent.make({
+      accountId: model.selectedAccountId,
+      chatId: track.chatId,
+      messageId: track.messageId,
+    }),
+  )
+}
+/** A file's media, wherever the page shows it: a thread or a profile. */
+const mediaOfFile = (model: Model, fileId: number): Media | undefined => {
+  for (const face of model.faces) {
+    const found = face.lines.find(line => line.media?.fileId === fileId)
+    if (found?.media !== undefined) {
+      return found.media
+    }
+  }
+  return Option.getOrUndefined(model.profile)?.items.find(
+    line => line.media?.fileId === fileId,
+  )?.media
+}
+
+/** A profile without its `next` page (a new tab or filter starts over). */
+const withoutNext = (profile: ProfileState) => Struct.omit(profile, ['next'])
+
+/** Shows a profile's tab, loading what it lists. */
+const loadProfileTab = (
+  $: Component.Step<Model, Message, never>,
+  profile: ProfileState,
+): Component.Step<Model, Message, never> => {
+  const next = $.evolve({
+    profile: Option.some({ ...profile, status: 'Loading' as const }),
+  })
+  const { model } = $
+  if (model.fixturePreview || model.selectedAccountId === '') {
+    return next
+  }
+  const accountId = model.selectedAccountId
+  return next.run(
+    profile.tab === 'chats'
+      ? Commands.LoadSavedTopics.make({ accountId })
+      : Commands.LoadSharedMedia.make({
+          accountId,
+          chatId: profile.chatId,
+          tab: profile.tab,
+          ...(profile.topic === undefined ? {} : { topic: profile.topic }),
+        }),
+  )
+}
+
+/** Asks Telegram how many messages each of a profile's tabs has. */
+const countShared = (
+  $: Component.Step<Model, Message, never>,
+  profile: ProfileState,
+): Component.Step<Model, Message, never> =>
+  $.model.fixturePreview || $.model.selectedAccountId === ''
+    ? $
+    : $.run(
+        Commands.LoadSharedCounts.make({
+          accountId: $.model.selectedAccountId,
+          chatId: profile.chatId,
+          ...(profile.topic === undefined ? {} : { topic: profile.topic }),
+        }),
+      )
+
+/**
+ * Opens a chat's profile on its first tab (Chats in Saved Messages, Media
+ * elsewhere), asking Telegram who the chat is and what its tabs hold.
+ */
+const openProfile = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  const saved =
+    model.accounts
+      .flatMap(account => account.chats)
+      .find(chat => chat.id === chatId)?.kind === 'Saved'
+  const tab: SharedTab = saved ? 'chats' : 'media'
+  const profile: ProfileState = {
+    chatId,
+    tab,
+    counts: {},
+    topics: [],
+    items: [],
+    status: 'Loading',
+  }
+  const shown = countShared(loadProfileTab($, profile), profile)
+  return saved || model.fixturePreview || model.selectedAccountId === ''
+    ? shown
+    : shown.run(
+        Commands.LoadChatProfile.make({
+          accountId: model.selectedAccountId,
+          chatId,
+        }),
+      )
+}
+
 /** Opens the viewer on a message and loads its full photo or video. */
 const viewMedia = (
   $: Component.Step<Model, Message, never>,
   chatId: string,
   messageId: string,
+  // From the chat's profile: its photos and videos, not the thread's.
+  profile = false,
 ): Component.Step<Model, Message, never> => {
-  const media = viewerItems($.model, chatId).find(
-    line => line.id === messageId,
-  )?.media
-  if (media === undefined) {
+  const line = viewerItems($.model, chatId, profile).find(
+    item => item.id === messageId,
+  )
+  const media = line?.media
+  if (line === undefined || media === undefined) {
     return $
   }
-  return loadFiles(
-    $.evolve({ viewer: Option.some({ chatId, messageId }) }),
+  // A round video full screen plays in the page's one player, on from
+  // where its circle was; a video with sound plays alone (the player
+  // pauses); anything else shown stops a round video, as in Telegram.
+  const track = trackOf(chatId, line, media)
+  const current = Option.getOrUndefined($.model.roundVideo)
+  const quiet =
+    media.kind === 'videoNote'
+      ? $.evolve({
+          audio: Option.none(),
+          roundVideo: Option.some(
+            current !== undefined && sameTrack(current.track, track)
+              ? { ...current, playing: true }
+              : newPlayer(track, 0),
+          ),
+        })
+      : media.kind === 'video'
+        ? pauseAudio(pauseRoundVideo($))
+        : pauseRoundVideo($)
+  // A round video watched full screen counts as played, as one played in
+  // the thread does.
+  const watched =
+    media.kind === 'videoNote'
+      ? reportPlayed(quiet, { chatId, messageId })
+      : quiet
+  return retryFiles(
+    watched.evolve({
+      viewer: Option.some({
+        chatId,
+        messageId,
+        ...(profile ? { profile: true } : {}),
+      }),
+    }),
     $.model.selectedAccountId,
     [
       {
@@ -922,7 +1758,12 @@ const applyLive = (
       // A thread not opened yet loads its history when opened. The open
       // chat takes the message even while its history is still loading.
       const open = Option.contains($.model.maybeOpenChatId, chatId)
-      if ((!loaded(chatId) && !open) || !showable(line)) {
+      // After a jump to an older message the thread does not reach the
+      // newest yet; paging forward brings this one in.
+      const detached = $.model.faces.some(
+        face => face.id === chatId && face.newer !== undefined,
+      )
+      if ((!loaded(chatId) && !open) || !showable(line) || detached) {
         return $
       }
       const known = $.model.faces.some(
@@ -965,7 +1806,7 @@ const applyLive = (
           : next
       return markOpenRead(
         accountId === $.model.selectedAccountId
-          ? loadFiles(keeping, accountId, lineFiles([line]))
+          ? loadLineAssets(keeping, accountId, [line])
           : keeping,
         chatId,
         [line],
@@ -989,7 +1830,7 @@ const applyLive = (
       // The server's copy is a new file (a GIF becomes an MP4): load it.
       const withFile = (step: Component.Step<Model, Message, never>) =>
         accountId === $.model.selectedAccountId
-          ? loadFiles(step, accountId, lineFiles([line]))
+          ? loadLineAssets(step, accountId, [line])
           : step
       // A player on the message follows it to its new id.
       const follow = (player: Option.Option<Player>) =>
@@ -1019,8 +1860,8 @@ const applyLive = (
       })
     }
     case 'Edited': {
-      const { chatId, messageId, text, media } = event
-      return $.evolve({
+      const { chatId, messageId, text, media, entities } = event
+      const edited = $.evolve({
         faces: faces =>
           mapLines(faces, chatId, lines =>
             lines.map(line => {
@@ -1036,17 +1877,100 @@ const applyLive = (
                     }
                   : { ...line, media: { ...line.media, destroyed: true } }
               }
+              // Someone else's edit: keep the text it had (KAM-50).
+              const earlier =
+                !line.mine &&
+                line.text.trim() !== '' &&
+                line.text !== text &&
+                line.earlier?.at(-1) !== line.text
+                  ? { earlier: [...(line.earlier ?? []), line.text] }
+                  : {}
               return {
-                ...line,
+                ...Struct.omit(line, ['entities']),
                 text,
+                ...(entities === undefined || entities.length === 0
+                  ? {}
+                  : { entities }),
+                edited: line.text !== text ? true : line.edited,
+                ...earlier,
                 ...(media === undefined ? {} : { media }),
               }
             }),
           ),
       })
+      return askCustomEmoji(edited, accountId, [{ entities }])
+    }
+    case 'WasEdited': {
+      const { chatId, messageId } = event
+      return $.evolve({
+        faces: faces =>
+          mapLines(faces, chatId, lines =>
+            lines.map(line =>
+              line.id === messageId ? { ...line, edited: true } : line,
+            ),
+          ),
+      })
+    }
+    case 'Reactions': {
+      const { chatId, messageId, reactions } = event
+      return askCustomEmoji(
+        $.evolve({
+          faces: faces =>
+            mapLines(faces, chatId, lines =>
+              lines.map(line =>
+                line.id === messageId ? { ...line, reactions } : line,
+              ),
+            ),
+        }),
+        accountId,
+        [{ reactions }],
+      )
+    }
+    case 'Connection':
+      return $.evolve({
+        connection: connection => ({ ...connection, [accountId]: event.state }),
+      })
+    case 'Folders':
+      return $.evolve({
+        folders: folders => ({ ...folders, [accountId]: event.folders }),
+        // A folder that went away leaves its tab.
+        folder: folder =>
+          folder.startsWith('f') &&
+          accountId === $.model.selectedAccountId &&
+          !event.folders.some(known => `f${known.id}` === folder)
+            ? 'All'
+            : folder,
+      })
+    case 'Pinned': {
+      const { chatId, messageId, pinned } = event
+      const line = $.model.faces
+        .find(face => face.id === chatId)
+        ?.lines.find(known => known.id === messageId)
+      const shown = $.model.pinnedBar[chatId]?.id === messageId
+      const next = $.evolve({
+        faces: faces =>
+          mapLines(faces, chatId, lines =>
+            lines.map(known =>
+              known.id === messageId ? { ...known, pinned } : known,
+            ),
+          ),
+        // A newly pinned message this page has goes in the bar at once.
+        pinnedBar: bar =>
+          pinned && line !== undefined
+            ? { ...bar, [chatId]: { ...line, pinned: true } }
+            : bar,
+      })
+      // Otherwise Telegram says which is pinned now: the bar's message was
+      // unpinned, or one this page has not loaded was pinned.
+      return $.model.fixturePreview ||
+        accountId !== $.model.selectedAccountId ||
+        (pinned && line !== undefined) ||
+        (!pinned && !shown)
+        ? next
+        : next.run(Commands.LoadPinned.make({ accountId, chatId }))
     }
     case 'Deleted': {
-      const { chatId, messageIds } = event
+      const { chatId, messageIds, kept = [] } = event
       return $.evolve({
         faces: faces =>
           mapLines(faces, chatId, lines =>
@@ -1055,30 +1979,67 @@ const applyLive = (
                 return [line]
               }
               // Kept secret media outlives its deletion in Telegram.
-              return line.media?.kept === true
-                ? [{ ...line, media: { ...line.media, destroyed: true } }]
-                : []
+              if (line.media?.kept === true) {
+                return [{ ...line, media: { ...line.media, destroyed: true } }]
+              }
+              // Someone else's message stays as this client's copy (KAM-50).
+              return kept.includes(line.id) ? [{ ...line, deleted: true }] : []
             }),
           ),
+        selection: selection =>
+          Option.map(selection, current => ({
+            ...current,
+            ids: current.ids.filter(id => !messageIds.includes(id)),
+          })),
       })
     }
     case 'Preview': {
+      const { face } = event
       const next = $.evolve({
-        faces: faces => mergeFaces(faces, [event.face]),
+        faces: faces => mergeFaces(faces, [face]),
+        // A chat new to this page (a first message, one unarchived) joins
+        // its account's list. One in no list (order 0: deleted or left)
+        // does not.
+        accounts: accounts =>
+          face.title === undefined ||
+          face.kind === undefined ||
+          face.order === '0'
+            ? accounts
+            : accounts.map(account =>
+                account.id !== accountId ||
+                account.chats.some(chat => chat.id === face.id)
+                  ? account
+                  : {
+                      ...account,
+                      chats: [
+                        ...account.chats,
+                        {
+                          id: face.id,
+                          title: face.title ?? '',
+                          kind: face.kind ?? 'Dialog',
+                        },
+                      ],
+                    },
+              ),
       })
       return accountId === $.model.selectedAccountId
         ? loadFiles(next, accountId, avatarFiles([event.face]))
         : next
     }
     case 'Opened': {
+      // A voice or round video message played: by the other side for one
+      // this account sent.
+      const listened = markListened($, event.chatId, event.messageId)
       const key = countdownKey(event.chatId, event.messageId)
       const line = $.model.faces
         .find(face => face.id === event.chatId)
         ?.lines.find(known => known.id === event.messageId)
       const seconds = line?.media?.destruct?.after ?? 0
-      return key in $.model.countdowns || line === undefined
-        ? $
-        : $.run(StartCountdown.make({ key, seconds }))
+      return key in $.model.countdowns ||
+        line === undefined ||
+        line.media?.secret !== true
+        ? listened
+        : listened.run(StartCountdown.make({ key, seconds }))
     }
     case 'Progress': {
       const key = fileKey(accountId, event.fileId)
@@ -1109,11 +2070,35 @@ const applyLive = (
           [event.chatId]: event.presence,
         }),
       })
+    // "typing…" and the like, until cancelled or unrenewed (typing.ts).
+    case 'Activity':
+      return $.evolve({ activity: state => received(state, event) })
+    // A forum topic renamed, pinned, read or muted (topics.ts).
+    case 'Topic':
+      return Topics.topicEvent($, accountId, event)
+    case 'HistoryProgress': {
+      const { chatId, loaded, total, wait } = event
+      return $.evolve({
+        firstLoad: firstLoad =>
+          Option.map(
+            Option.filter(firstLoad, current => current.chatId === chatId),
+            current => ({ ...current, loaded, total, wait }),
+          ).pipe(Option.orElse(() => firstLoad)),
+      })
+    }
+    case 'Backfill': {
+      const { _tag: _backfill, ...status } = event
+      // Switched off meanwhile: a late report does not bring it back.
+      return $.model.settings.download === true
+        ? $.evolve({
+            backfill: backfill => ({ ...backfill, [accountId]: status }),
+          })
+        : $
+    }
   }
 }
 const closedMenus = {
   menuOpen: false,
-  moreOpen: false,
   headerMenuOpen: false,
   autoDeleteOpen: false,
 } as const
@@ -1140,12 +2125,457 @@ const startLogin = (
     BeginLogin.make({ phone: phoneForLogin(model), qr }),
   )
 }
+/** Telegram's ids of messages it has; a message on its way has another. */
+export const isServerId = (id: string): boolean =>
+  /^\d+$/.test(id) && Number(id) % 1_048_576 === 0
+
+/** A loaded message in a chat. */
+export const lineIn = (
+  model: Model,
+  chatId: string,
+  messageId: string,
+): ChatLine | undefined =>
+  model.faces
+    .find(face => face.id === chatId)
+    ?.lines.find(line => line.id === messageId)
+
+/** A chat of the selected account. */
+const chatOf = (model: Model, chatId: string) =>
+  model.accounts
+    .find(account => account.id === model.selectedAccountId)
+    ?.chats.find(chat => chat.id === chatId)
+
+/**
+ * Reactions after this account adds or takes back one. Like Telegram for
+ * accounts without Premium, one at a time: a new one replaces the last.
+ */
+export const toggleReaction = (
+  reactions: ReadonlyArray<Reaction>,
+  emoji: string,
+  add: boolean,
+): Array<Reaction> => {
+  const without = reactions.flatMap(reaction =>
+    reaction.chosen
+      ? reaction.count > 1
+        ? [{ ...reaction, count: reaction.count - 1, chosen: false }]
+        : []
+      : [reaction],
+  )
+  if (!add) {
+    return without
+  }
+  return without.some(reaction => reaction.emoji === emoji)
+    ? without.map(reaction =>
+        reaction.emoji === emoji
+          ? { ...reaction, count: reaction.count + 1, chosen: true }
+          : reaction,
+      )
+    : [...without, { emoji, count: 1, chosen: true }]
+}
+
+/** A file name's extension for a media type. */
+const extensionOf = (mime: string): string => {
+  switch (mime) {
+    case 'image/jpeg':
+      return 'jpg'
+    case 'image/png':
+      return 'png'
+    case 'image/webp':
+      return 'webp'
+    case 'image/gif':
+      return 'gif'
+    case 'video/mp4':
+      return 'mp4'
+    case 'video/webm':
+      return 'webm'
+    case 'audio/ogg':
+      return 'ogg'
+    case 'audio/mpeg':
+      return 'mp3'
+    default:
+      return 'bin'
+  }
+}
+
+/**
+ * Scrolls the open thread to a message, highlighted: at once when it is
+ * loaded, or after loading the history around it.
+ */
+const jumpTo = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  messageId: string,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  if (lineIn(model, chatId, messageId) !== undefined) {
+    return $.evolve({
+      jump: jump =>
+        Option.some({
+          chatId,
+          messageId,
+          nonce: Option.match(jump, {
+            onNone: () => 1,
+            onSome: j => j.nonce + 1,
+          }),
+        }),
+    })
+  }
+  return model.fixturePreview || model.selectedAccountId === ''
+    ? $
+    : $.run(
+        Commands.LoadAround.make({
+          accountId: model.selectedAccountId,
+          chatId,
+          messageId,
+        }),
+      )
+}
+
+/**
+ * Opens where a forward's "Forwarded from" led: the chat joins the
+ * account's list (a public channel not joined opens as a preview, as a
+ * search's does) and opens, at the message when there is one. The profile
+ * and the viewer cover the chat on a phone, so they close.
+ */
+const openForwardTarget = (
+  $: Component.Step<Model, Message, never>,
+  face: StoredFace,
+  messageId: string | undefined,
+): Component.Step<Model, Message, never> => {
+  const accountId = $.model.selectedAccountId
+  const listed = $.evolve({
+    profile: Option.none(),
+    viewer: Option.none(),
+    faces: faces => mergeFaces(faces, [face]),
+    accounts: accounts =>
+      accounts.map(account =>
+        account.id !== accountId ||
+        account.chats.some(chat => chat.id === face.id)
+          ? account
+          : {
+              ...account,
+              chats: [
+                ...account.chats,
+                {
+                  id: face.id,
+                  title: face.title ?? 'Chat',
+                  kind: face.kind ?? 'Dialog',
+                },
+              ],
+            },
+      ),
+  })
+  return messageId === undefined
+    ? openChatStep(listed, face.id)
+    : jumpTo(openChatStep(listed, face.id, false), face.id, messageId)
+}
+
+/** Back from an open chat to the list, keeping its draft. */
+const backToList = (
+  $: Component.Step<Model, Message, never>,
+): Component.Step<Model, Message, never> =>
+  storeDraft($).evolve({
+    draft: '',
+    recording: Option.none(),
+    maybeOpenChatId: Option.none(),
+    ...leftChat,
+    ...closedMenus,
+  })
+
+/**
+ * A change to a chat in Telegram's list (pin, archive, mute, read): shown
+ * at once, then made; the chat's next preview from Telegram confirms it.
+ */
+const changeChat = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  change:
+    | 'Pin'
+    | 'Unpin'
+    | 'Archive'
+    | 'Unarchive'
+    | 'Mute'
+    | 'Unmute'
+    | 'Read'
+    | 'Unread',
+  f: (face: StoredFace) => StoredFace,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  const archived =
+    model.faces.find(face => face.id === chatId)?.archived === true
+  const next = $.evolve({
+    chatMenu: Option.none(),
+    headerMenuOpen: false,
+    faces: faces =>
+      faces.some(face => face.id === chatId)
+        ? faces.map(face => (face.id === chatId ? f(face) : face))
+        : [
+            ...faces,
+            f({
+              id: chatId,
+              time: '',
+              preview: '',
+              unread: 0,
+              receipt: 'none',
+              lines: [],
+            }),
+          ],
+  })
+  return model.fixturePreview || model.selectedAccountId === ''
+    ? next
+    : next.run(
+        Commands.ChangeChat.make({
+          accountId: model.selectedAccountId,
+          chatId,
+          change,
+          archived,
+        }),
+      )
+}
+
+/** Sets a chat's auto-delete timer, in seconds, on its face. */
+const withAutoDelete =
+  (chatId: string, seconds: number) =>
+  (faces: ReadonlyArray<StoredFace>): ReadonlyArray<StoredFace> =>
+    faces.map(face =>
+      face.id === chatId ? { ...face, autoDelete: seconds } : face,
+    )
+
+/** A chat Telegram deleted or left: off the list, and closed if open. */
+const removeChat = (
+  $: Component.Step<Model, Message, never>,
+  accountId: string,
+  chatId: string,
+): Component.Step<Model, Message, never> => {
+  const next = $.evolve({
+    accounts: accounts =>
+      accounts.map(account =>
+        account.id !== accountId
+          ? account
+          : {
+              ...account,
+              chats: account.chats.filter(chat => chat.id !== chatId),
+            },
+      ),
+    faces: faces => faces.filter(face => face.id !== chatId),
+    viewer: viewer =>
+      Option.filter(viewer, current => current.chatId !== chatId),
+  })
+  return Option.contains($.model.maybeOpenChatId, chatId)
+    ? next.evolve({
+        draft: '',
+        recording: Option.none(),
+        maybeOpenChatId: Option.none(),
+        ...leftChat,
+        ...closedMenus,
+      })
+    : next
+}
+
+/**
+ * An account Telegram logged out: it leaves the page, which shows another
+ * signed-in account, or the login card (with a QR code) when none is left.
+ */
+const loggedOut = (
+  $: Component.Step<Model, Message, never>,
+  accountId: string,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  const remaining = model.accounts.filter(account => account.id !== accountId)
+  const { [accountId]: _connection, ...connection } = model.connection
+  const { [accountId]: _folders, ...folders } = model.folders
+  const next = $.evolve({
+    accounts: remaining,
+    connection,
+    folders,
+    faces: faces => faces.filter(face => !face.id.startsWith(`${accountId}:`)),
+  })
+  if (model.selectedAccountId !== accountId) {
+    return next
+  }
+  const away = next.evolve({
+    query: '',
+    draft: '',
+    folder: 'All',
+    archiveOpen: false,
+    recording: Option.none(),
+    maybeOpenChatId: Option.none(),
+    viewer: Option.none(),
+    audio: Option.none(),
+    ...leftChat,
+    ...closedMenus,
+  })
+  const other = remaining[0]
+  return other === undefined
+    ? startLogin(
+        away.evolve({
+          selectedAccountId: '',
+          login: Login.Editing(),
+          authEntry: 'Qr',
+          passkeyNote: false,
+          error: '',
+        }),
+        true,
+      )
+    : away.evolve({ selectedAccountId: other.id })
+}
+
+/** An opened pack plays its stickers: their TGS files and their stills. */
+const packFiles = (stickers: ReadonlyArray<StickerItem>) =>
+  stickers.flatMap(sticker =>
+    sticker.mime === 'application/x-tgsticker'
+      ? [stickerFile(sticker), { fileId: sticker.fileId, mime: sticker.mime }]
+      : [stickerFile(sticker)],
+  )
+
+/** The sticker file a panel or pack shows: a still for animated ones. */
+export const stickerFile = (sticker: StickerItem): WantedFile =>
+  sticker.mime === 'application/x-tgsticker' &&
+  sticker.thumbFileId !== undefined
+    ? { fileId: sticker.thumbFileId, mime: 'image/webp' }
+    : { fileId: sticker.fileId, mime: sticker.mime }
+
+/** Loads the account's sticker packs the first time the panel opens. */
+const loadStickerPanel = (
+  $: Component.Step<Model, Message, never>,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  if (
+    model.fixturePreview ||
+    model.selectedAccountId === '' ||
+    model.stickers.status === 'Loading' ||
+    model.stickers.status === 'Loaded'
+  ) {
+    return $
+  }
+  return $.evolve({
+    stickers: stickers => ({ ...stickers, status: 'Loading' as const }),
+  }).run(Commands.LoadStickers.make({ accountId: model.selectedAccountId }))
+}
+
+/** A pack's tab in the panel: its stickers, loaded the first time. */
+const showStickerTab = (
+  $: Component.Step<Model, Message, never>,
+  tab: string,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  if (tab === 'recent') {
+    return $
+  }
+  const pack = model.stickers.packs.find(known => known.id === tab)
+  if (pack === undefined) {
+    return $
+  }
+  if (pack.stickers.length > 0) {
+    return loadFiles($, model.selectedAccountId, pack.stickers.map(stickerFile))
+  }
+  return model.fixturePreview || model.selectedAccountId === ''
+    ? $
+    : $.run(
+        Commands.LoadPack.make({
+          accountId: model.selectedAccountId,
+          setId: tab,
+        }),
+      )
+}
+
+/** New settings: applied, and kept for the next visit. */
+const storeSettings = (
+  $: Component.Step<Model, Message, never>,
+  settings: Settings,
+): Component.Step<Model, Message, never> =>
+  $.evolve({ settings }).run(
+    Commands.StoreSettings.make({ json: JSON.stringify(settings) }),
+  )
+
+/**
+ * A message this client sent joins its thread's end and becomes the chat's
+ * preview. `localUrl`: the picked file, shown while it uploads.
+ */
+const sentLine = (
+  $: Component.Step<Model, Message, never>,
+  id: string,
+  line: ChatLine,
+  localUrl: string | undefined,
+): Component.Step<Model, Message, never> => {
+  // The live update already swapped this temporary id for the server's.
+  if (line.id !== undefined && $.model.replacedIds.includes(line.id)) {
+    return $
+  }
+  const local =
+    line.media === undefined || localUrl === undefined
+      ? {}
+      : { [fileKey($.model.selectedAccountId, line.media.fileId)]: localUrl }
+  const next = $.evolve({
+    files: files => ({ ...files, ...local }),
+    faces: current => {
+      const sent = {
+        time: line.time,
+        date: line.date,
+        preview: line.text === '' ? mediaLabel(line) : line.text,
+        unread: 0,
+        receipt: 'sent' as const,
+      }
+      const index = current.findIndex(face => face.id === id)
+      if (index < 0) {
+        return [...current, { id, ...sent, lines: [line] }]
+      }
+      return current.map(face =>
+        face.id !== id
+          ? face
+          : {
+              ...face,
+              ...sent,
+              // The live update may have added it first: mark that one.
+              lines:
+                line.id !== undefined &&
+                face.lines.some(known => known.id === line.id)
+                  ? face.lines.map(known =>
+                      known.id === line.id
+                        ? { ...known, sending: line.sending }
+                        : known,
+                    )
+                  : // A thread scrolled back to an older message gets it
+                    // when it pages forward to the end.
+                    face.newer === undefined
+                    ? [...face.lines, line]
+                    : face.lines,
+            },
+      )
+    },
+  })
+  return loadLineAssets(next, $.model.selectedAccountId, [line])
+}
+
+// A forum topic or a post's comments opens and closes as a chat does
+// (topics.ts).
+const threadSteps: Topics.Steps = {
+  openChat: openChatStep,
+  jumpTo,
+  backToList,
+}
+
 export const AppDef = Html.component({
   name: 'App',
   model: Model,
   message: Message,
 })
 export const update = AppDef.update({
+  // Typing status (typing.ts), and joining chats and Telegram's links to
+  // them (join.ts).
+  ...activityHandlers,
+  ...Join.joinHandlers({ openChat: openForwardTarget, loadFiles }),
+  // Polls (pollView.ts), the Send button's menu and scheduled messages
+  // (schedule.ts).
+  ...Polls.pollUpdates,
+  ...Scheduling.scheduleUpdates,
+  // Forum topics and channel posts' comments (topics.ts).
+  ...Topics.topicUpdates(threadSteps),
+  // Details, "Messages from" and Deleted messages (details.ts,
+  // senderSearch.ts, deleted.ts). These modules do not load main.ts.
+  ...Details.detailsUpdates,
+  ...SenderSearch.senderSearchUpdates,
+  ...Deleted.deletedUpdates,
   UpdatedPhone: ($, { value }) => $.evolve({ phone: value }),
   ClickedCountry: $ => $.evolve({ countryOpen: open => !open }),
   SelectedCountry: ($, { iso }) =>
@@ -1191,7 +2621,20 @@ export const update = AppDef.update({
       maybeOpenChatId: Option.none(),
     }),
   UpdatedAnswer: ($, { value }) => $.evolve({ answer: value }),
-  UpdatedQuery: ($, { value }) => $.evolve({ query: value }),
+  UpdatedQuery: ($, { value }) =>
+    $.evolve({
+      query: value,
+      ...(value.trim() === ''
+        ? {
+            search: {
+              query: '',
+              status: 'Idle' as const,
+              chats: [],
+              messages: [],
+            },
+          }
+        : {}),
+    }),
   UpdatedDraft: ($, { value }) => $.evolve({ draft: value }),
   ClickedPhoneLogin: $ => startLogin($, false),
   ClickedQrLogin: $ =>
@@ -1263,6 +2706,8 @@ export const update = AppDef.update({
     }
     return next
   },
+  // Another account: what played was the last one's, and its files are
+  // that account's, so the player stops.
   SelectedAccount: ($, { id }) =>
     storeDraft($).evolve({
       selectedAccountId: id,
@@ -1270,6 +2715,9 @@ export const update = AppDef.update({
       draft: '',
       maybeOpenChatId: Option.none(),
       ...closedMenus,
+      ...leftChat,
+      audio: Option.none(),
+      viewer: Option.none(),
     }),
   ClickedRefresh: $ => {
     const { model } = $
@@ -1318,54 +2766,165 @@ export const update = AppDef.update({
     })
     return openChatStep(listed, chat.id)
   },
-  ClickedBack: $ =>
-    storeDraft($).evolve({
-      draft: '',
-      recording: Option.none(),
-      maybeOpenChatId: Option.none(),
-      ...closedMenus,
-    }),
+  // From a topic to its forum's topics, from comments to their post.
+  ClickedBack: $ => Topics.back($, threadSteps),
   ClickedMenu: $ =>
     $.evolve({
       menuOpen: open => !open,
-      moreOpen: false,
       headerMenuOpen: false,
       autoDeleteOpen: false,
     }),
-  ClickedMore: $ => $.evolve({ moreOpen: open => !open }),
   ClickedHeaderMenu: $ =>
     $.evolve({
       headerMenuOpen: open => !open,
       autoDeleteOpen: false,
       menuOpen: false,
-      moreOpen: false,
     }),
   ClickedHeaderSearch: $ =>
     $.evolve({
       headerTool: tool => (tool === 'Search' ? 'Closed' : 'Search'),
       headerMenuOpen: false,
       autoDeleteOpen: false,
+      chatSearch: leftChat.chatSearch,
     }),
+  // Calls are not implemented: the button says so.
   ClickedCall: $ =>
     $.evolve({
-      headerTool: tool => (tool === 'Call' ? 'Closed' : 'Call'),
+      notice: 'Calls are not supported in this app yet',
       headerMenuOpen: false,
       autoDeleteOpen: false,
     }),
   ClickedEmoji: $ =>
     $.evolve({
-      composerTool: tool => (tool === 'Emoji' ? 'Closed' : 'Emoji'),
+      composerTool: tool => (tool === 'Closed' ? 'Emoji' : 'Closed'),
     }),
   // The microphone starts recording; the recorder lives on the recording bar.
-  ClickedRecordVoice: $ =>
-    $.model.fixturePreview || Option.isNone($.model.maybeOpenChatId)
-      ? $
-      : pauseAudio(pauseRoundVideo($)).evolve({
-          recording: Option.some({ send: false, elapsed: 0, levels: [] }),
-          error: '',
-        }),
+  ClickedRecordVoice: $ => startRecording($, 'Voice', false),
   // Removing the bar discards the recording.
   ClickedCancelRecording: $ => $.evolve({ recording: Option.none() }),
+  // A tap on the record button: voice or video, as in Telegram (a browser
+  // that cannot record round videos stays on voice and says so). While a
+  // locked recording goes on, the button is Send.
+  TappedRecordButton: $ =>
+    Option.match($.model.recording, {
+      onSome: recording =>
+        recording.held
+          ? $
+          : $.evolve({ recording: Option.some({ ...recording, send: true }) }),
+      onNone: () =>
+        $.model.recordMode === 'Video'
+          ? $.evolve({ recordMode: 'Voice' })
+          : canRecordVideoNotes()
+            ? $.evolve({ recordMode: 'Video' })
+            : $.evolve({ notice: 'Video messages cannot be recorded here' }),
+    }),
+  // Held: it records what the button shows, until let go.
+  HeldRecord: $ => startRecording($, $.model.recordMode, true),
+  LockedRecording: $ =>
+    Option.match($.model.recording, {
+      onNone: () => $,
+      onSome: recording =>
+        $.evolve({
+          recording: Option.some({
+            ...recording,
+            held: false,
+            cancelling: false,
+          }),
+        }),
+    }),
+  DraggedRecording: ($, { cancelling }) =>
+    Option.match($.model.recording, {
+      onNone: () => $,
+      onSome: recording =>
+        recording.held
+          ? $.evolve({ recording: Option.some({ ...recording, cancelling }) })
+          : $,
+    }),
+  // Let go: it sends, or is cancelled when let go far to the left. On a
+  // locked recording the button is Send: a press of any length sends (one
+  // dragged away does nothing; its Cancel cancels).
+  ReleasedRecording: ($, { cancel }) =>
+    Option.match($.model.recording, {
+      onNone: () => $,
+      onSome: recording =>
+        cancel
+          ? recording.held
+            ? $.evolve({ recording: Option.none() })
+            : $
+          : $.evolve({
+              recording: Option.some({
+                ...recording,
+                held: false,
+                cancelling: false,
+                send: true,
+              }),
+            }),
+    }),
+  // Enter or Space on the button: a hands-free recording, or Send.
+  PressedRecordKey: $ =>
+    Option.isSome($.model.recording)
+      ? Option.match($.model.recording, {
+          onNone: () => $,
+          onSome: recording =>
+            $.evolve({ recording: Option.some({ ...recording, send: true }) }),
+        })
+      : startRecording($, $.model.recordMode, false),
+  // The other camera, as Telegram's flip: while a round video records.
+  ClickedFlipCamera: $ =>
+    Option.match($.model.recording, {
+      onNone: () => $,
+      onSome: recording =>
+        recording.kind === 'Video'
+          ? $.evolve({
+              recording: Option.some({ ...recording, front: !recording.front }),
+            })
+          : $,
+    }),
+  FoundCameras: ($, { count }) =>
+    Option.match($.model.recording, {
+      onNone: () => $,
+      onSome: recording =>
+        $.evolve({ recording: Option.some({ ...recording, cameras: count }) }),
+    }),
+  // Where the camera faces once flipped (the old one, if the other failed).
+  FacedCamera: ($, { front }) =>
+    Option.match($.model.recording, {
+      onNone: () => $,
+      onSome: recording =>
+        $.evolve({ recording: Option.some({ ...recording, front }) }),
+    }),
+  VideoTicked: ($, { elapsed }) =>
+    Option.match($.model.recording, {
+      onNone: () => $,
+      onSome: recording =>
+        $.evolve({ recording: Option.some({ ...recording, elapsed }) }),
+    }),
+  RecordedVideo: ($, { file, duration, side, still }) => {
+    const { model } = $
+    const next = $.evolve({ recording: Option.none() })
+    // A tap rather than a message: too short to send.
+    if (
+      duration < MIN_VOICE_SECONDS ||
+      Option.isNone(model.maybeOpenChatId) ||
+      model.selectedAccountId === ''
+    ) {
+      return next
+    }
+    const replyTo = replyFor(model, model.maybeOpenChatId.value)
+    return next.evolve({ reply: Option.none() }).run(
+      SendMedia.make({
+        accountId: model.selectedAccountId,
+        chatId: model.maybeOpenChatId.value,
+        kind: 'videoNote',
+        file,
+        caption: '',
+        duration,
+        side,
+        ...(still === undefined ? {} : { still }),
+        ...(replyTo === undefined ? {} : { replyTo }),
+      }),
+    )
+  },
   ClickedSendRecording: $ =>
     Option.match($.model.recording, {
       onNone: () => $,
@@ -1384,7 +2943,7 @@ export const update = AppDef.update({
           }),
         }),
     }),
-  RecordedVoice: ($, { file, duration }) => {
+  RecordedVoice: ($, { file, duration, waveform }) => {
     const { model } = $
     const next = $.evolve({ recording: Option.none() })
     // A tap rather than a message: too short to send.
@@ -1395,124 +2954,97 @@ export const update = AppDef.update({
     ) {
       return next
     }
-    return next.run(
+    const replyTo = replyFor(model, model.maybeOpenChatId.value)
+    return next.evolve({ reply: Option.none() }).run(
       SendMedia.make({
         accountId: model.selectedAccountId,
         chatId: model.maybeOpenChatId.value,
         kind: 'voice',
         file,
         caption: '',
+        duration,
+        ...(waveform === undefined ? {} : { waveform }),
+        ...(replyTo === undefined ? {} : { replyTo }),
       }),
     )
   },
   RecordingFailed: ($, { error }) =>
     $.evolve({ recording: Option.none(), error }),
-  ClickedSend: $ => {
-    const { model } = $
-    const text = model.draft.trim()
-    if (
-      text === '' ||
-      Option.isNone(model.maybeOpenChatId) ||
-      (!model.fixturePreview && model.selectedAccountId === '')
-    ) {
-      return $
-    }
-    const chatId = model.maybeOpenChatId.value
-    // sendMessage clears the Telegram draft (clear_draft), so only this tab's
-    // copy needs clearing.
-    return $.evolve({
-      draft: '',
-      composerTool: 'Closed',
-      error: '',
-      faces: current =>
-        current.map(item =>
-          item.id === chatId && item.draft !== undefined
-            ? { ...item, draft: '' }
-            : item,
-        ),
-    }).run(
-      SendMessage.make({
-        accountId: model.selectedAccountId,
-        chatId,
-        text,
-        fixture: model.fixturePreview,
-      }),
-    )
-  },
+  ClickedSend: $ => sendDraft($),
+  // Enter in the composer: its text as it is then, which the field
+  // reports with it so a keystroke just before is never lost.
+  SubmittedDraft: ($, { value }) => sendDraft($.evolve({ draft: value })),
   PausedTyping: $ => storeDraft($),
   CompletedSaveDraft: $ => $,
   // The sent message joins the thread's end and becomes the chat's preview.
-  SentMessage: ($, { id, line, localUrl }) => {
-    // The live update already swapped this temporary id for the server's.
-    if (line.id !== undefined && $.model.replacedIds.includes(line.id)) {
-      return $
-    }
-    const local =
-      line.media === undefined || localUrl === undefined
-        ? {}
-        : { [fileKey($.model.selectedAccountId, line.media.fileId)]: localUrl }
-    const next = $.evolve({
-      files: files => ({ ...files, ...local }),
-      faces: current => {
-        const sent = {
-          time: line.time,
-          date: line.date,
-          preview: line.text === '' ? mediaLabel(line) : line.text,
-          unread: 0,
-          receipt: 'sent' as const,
-        }
-        const index = current.findIndex(face => face.id === id)
-        if (index < 0) {
-          return [...current, { id, ...sent, lines: [line] }]
-        }
-        return current.map(face =>
-          face.id !== id
-            ? face
-            : {
-                ...face,
-                ...sent,
-                // The live update may have added it first: mark that one.
-                lines:
-                  line.id !== undefined &&
-                  face.lines.some(known => known.id === line.id)
-                    ? face.lines.map(known =>
-                        known.id === line.id
-                          ? { ...known, sending: line.sending }
-                          : known,
-                      )
-                    : [...face.lines, line],
-              },
-        )
-      },
-    })
-    return loadFiles(next, $.model.selectedAccountId, lineFiles([line]))
-  },
+  // A scheduled one goes to the chat's scheduled messages instead.
+  SentMessage: ($, { id, line, localUrl }) =>
+    line.scheduled === undefined
+      ? sentLine($, id, line, localUrl)
+      : Scheduling.sentScheduled($, id, line),
+  // Scheduled messages and polls first (schedule.ts, pollView.ts); a
+  // scheduled message never reaches the thread.
+  // A forum topic or a post's comments open here take their events too;
+  // then topic lists and comment counts follow (topics.ts).
   ReceivedLive: ($, { accountId, events }) =>
-    events.reduce<Component.Step<Model, Message, never>>(
-      (step, event) => applyLive(step, accountId, event),
-      $,
+    Topics.afterLive(
+      Topics.routeLive($.model, events).reduce<
+        Component.Step<Model, Message, never>
+      >((step, event) => {
+        const known = Polls.applyPollLive(
+          Scheduling.applyScheduleLive(step, event),
+          event,
+        )
+        return Scheduling.onlyScheduled(event)
+          ? known
+          : applyLive(known, accountId, event)
+      }, $),
+      accountId,
+      events,
     ),
-  LoadedFile: ($, { key, url }) =>
-    $.evolve({ files: files => ({ ...files, [key]: url }) }),
+  LoadedFile: ($, { key, url }) => {
+    const next = $.evolve({ files: files => ({ ...files, [key]: url }) })
+    // A Save that waited for the download.
+    const waiting = $.model.pendingSave.filter(
+      save => fileKey($.model.selectedAccountId, save.fileId) === key,
+    )
+    return waiting.length === 0
+      ? next
+      : next
+          .evolve({
+            pendingSave: saves =>
+              saves.filter(
+                save => fileKey($.model.selectedAccountId, save.fileId) !== key,
+              ),
+          })
+          .run(...waiting.map(save => SaveFile.make({ url, name: save.name })))
+  },
   FailedFile: ($, { key }) =>
     $.evolve({ files: files => ({ ...files, [key]: 'failed' }) }),
   // A tap loads the full file: a video, a voice note, a document. A failed
   // download is tried again.
   ClickedMedia: ($, { fileId, mime }) => {
     const { model } = $
-    const key = fileKey(model.selectedAccountId, fileId)
-    return loadFiles(
-      model.files[key] === 'failed'
-        ? $.evolve({
-            files: files =>
-              Object.fromEntries(
-                Object.entries(files).filter(([name]) => name !== key),
-              ),
-          })
-        : $,
-      model.selectedAccountId,
-      [{ fileId, mime }],
-    )
+    // In the desktop and Android apps a document goes straight to
+    // Downloads, as in Telegram Desktop: TDLib fetches it to disk and the
+    // app copies it there. Its bytes never pass through the page, which a
+    // WebView cannot save, and any size works.
+    const media = mediaOfFile(model, fileId)
+    if (
+      media?.kind === 'document' &&
+      savesNatively() &&
+      model.selectedAccountId !== ''
+    ) {
+      return $.run(
+        Commands.SaveToDevice.make({
+          accountId: model.selectedAccountId,
+          fileId,
+          name: media.name || 'file',
+          mime: media.mime,
+        }),
+      )
+    }
+    return retryFiles($, model.selectedAccountId, [{ fileId, mime }])
   },
   // Telegram replaces a resent message with a new one (a NewLine) and
   // deletes the failed one; until then it shows as sending.
@@ -1554,6 +3086,13 @@ export const update = AppDef.update({
         ),
   ClickedOpenSecret: ($, { chatId, messageId }) => {
     const { model } = $
+    // Opening tells Telegram (its timer starts, the sender sees it opened);
+    // ghost mode tells it nothing. The media shows here either way.
+    if (isGhost(model, chatId)) {
+      return $.evolve({
+        notice: 'Ghost mode is on: turn it off here to open this in Telegram',
+      })
+    }
     return model.fixturePreview || model.selectedAccountId === ''
       ? $
       : $.run(
@@ -1565,11 +3104,10 @@ export const update = AppDef.update({
         )
   },
   // Play or pause; another track replaces the one playing, as in Telegram.
-  // Play or pause; another track replaces the one playing, as in Telegram.
-  // One thing plays at a time: audio pauses a round video.
+  // One thing plays at a time: audio stops a round video.
   ClickedPlayAudio: ($, { track }) => {
     const current = Option.getOrUndefined($.model.audio)
-    const paused = pauseRoundVideo($)
+    const paused = $.evolve({ roundVideo: Option.none() })
     if (current !== undefined && sameTrack(current.track, track)) {
       return paused.evolve({
         audio: Option.some({ ...current, playing: !current.playing }),
@@ -1579,18 +3117,83 @@ export const update = AppDef.update({
   },
   ClickedSeekAudio: ($, { track, fraction }) => {
     const current = Option.getOrUndefined($.model.audio)
-    const paused = pauseRoundVideo($)
+    const paused = $.evolve({ roundVideo: Option.none() })
     return current === undefined || !sameTrack(current.track, track)
       ? startTrack(paused, track, fraction)
       : paused.evolve({ audio: Option.some(seekPlayer(current, fraction)) })
   },
-  ReportedAudio: ($, { time, duration, playing, ended }) =>
+  ReportedAudio: ($, { chatId, messageId, time, duration, playing, ended }) =>
     Option.match($.model.audio, {
       onNone: () => $,
+      onSome: current => {
+        // The ended track reports `timeupdate`, `pause` and `ended` at once;
+        // only the first moves on, or one ending would skip several tracks
+        // (and tell Telegram they were heard).
+        if (
+          current.track.chatId !== chatId ||
+          current.track.messageId !== messageId
+        ) {
+          return $
+        }
+        // A voice message plays on into the next, audio into the next
+        // audio file, as in Telegram.
+        const next = ended
+          ? adjacentTrack($.model, current.track, 1)
+          : undefined
+        return next !== undefined
+          ? startTrack($, next, 0)
+          : $.evolve({
+              audio: Option.some(
+                reported(current, time, duration, playing, ended),
+              ),
+            })
+      },
+    }),
+  ClickedPlayerToggle: $ =>
+    Option.match($.model.audio, {
       onSome: current =>
         $.evolve({
-          audio: Option.some(reported(current, time, duration, playing, ended)),
+          audio: Option.some({ ...current, playing: !current.playing }),
         }),
+      onNone: () =>
+        Option.match($.model.roundVideo, {
+          onNone: () => $,
+          onSome: current =>
+            $.evolve({
+              roundVideo: Option.some({
+                ...current,
+                playing: !current.playing,
+              }),
+            }),
+        }),
+    }),
+  ClickedPlayerClose: $ =>
+    $.evolve({ audio: Option.none(), roundVideo: Option.none() }),
+  ClickedPlayerRate: $ => {
+    const at = PLAYBACK_RATES.findIndex(rate => rate === $.model.playbackRate)
+    return $.evolve({
+      playbackRate: PLAYBACK_RATES[(at + 1) % PLAYBACK_RATES.length] ?? 1,
+    })
+  },
+  ClickedPlayerStep: ($, { step }) =>
+    Option.match($.model.audio, {
+      onNone: () => $,
+      onSome: current => {
+        const next = adjacentTrack($.model, current.track, step)
+        return next === undefined ? $ : startTrack($, next, 0)
+      },
+    }),
+  ClickedPlayerTitle: $ =>
+    Option.match(currentPlayer($.model), {
+      onNone: () => $,
+      onSome: ({ track }) =>
+        jumpTo(
+          Option.contains($.model.maybeOpenChatId, track.chatId)
+            ? $
+            : openChatStep($.evolve({ query: '' }), track.chatId, false),
+          track.chatId,
+          track.messageId,
+        ),
     }),
   ClickedViewMedia: ($, { chatId, messageId }) =>
     viewMedia($.evolve(closedMenus), chatId, messageId),
@@ -1600,22 +3203,145 @@ export const update = AppDef.update({
     if (Option.isNone(model.viewer)) {
       return $
     }
-    const { chatId, messageId } = model.viewer.value
-    const items = viewerItems(model, chatId)
+    const { chatId, messageId, profile } = model.viewer.value
+    const items = viewerItems(model, chatId, profile === true)
     const next = items[items.findIndex(line => line.id === messageId) + step]
-    return next?.id === undefined ? $ : viewMedia($, chatId, next.id)
+    return next?.id === undefined
+      ? $
+      : viewMedia($, chatId, next.id, profile === true)
   },
-  // One thing plays at a time: a round video pauses the audio player.
+  ClickedChatInfo: ($, { chatId }) =>
+    openProfile($.evolve(closedMenus), chatId),
+  ClosedProfile: $ => $.evolve({ profile: Option.none() }),
+  ClickedProfileTab: ($, { tab }) =>
+    Option.match($.model.profile, {
+      onNone: () => $,
+      onSome: profile =>
+        loadProfileTab($, { ...withoutNext(profile), tab, items: [] }),
+    }),
+  ClickedSavedTopic: ($, { topic }) =>
+    Option.match($.model.profile, {
+      onNone: () => $,
+      onSome: profile => {
+        const base = {
+          ...Struct.omit(withoutNext(profile), ['topic']),
+          counts: {},
+          items: [],
+        }
+        const next =
+          topic === undefined
+            ? { ...base, tab: 'chats' as const }
+            : { ...base, topic, tab: 'messages' as const }
+        return countShared(loadProfileTab($, next), next)
+      },
+    }),
+  ClickedMoreShared: $ =>
+    Option.match($.model.profile, {
+      onNone: () => $,
+      onSome: profile =>
+        profile.next === undefined || profile.status === 'Loading'
+          ? $
+          : $.evolve({
+              profile: Option.some({ ...profile, status: 'Loading' as const }),
+            }).run(
+              Commands.LoadSharedMedia.make({
+                accountId: $.model.selectedAccountId,
+                chatId: profile.chatId,
+                tab: profile.tab,
+                from: profile.next,
+                ...(profile.topic === undefined
+                  ? {}
+                  : { topic: profile.topic }),
+              }),
+            ),
+    }),
+  ClickedProfileMedia: ($, { messageId }) =>
+    Option.match($.model.profile, {
+      onNone: () => $,
+      onSome: profile => viewMedia($, profile.chatId, messageId, true),
+    }),
+  LoadedChatProfile: ($, { chatId, info }) =>
+    $.evolve({
+      profile: profile =>
+        Option.map(profile, current =>
+          current.chatId === chatId ? { ...current, info } : current,
+        ),
+    }),
+  LoadedSharedCounts: ($, { chatId, topic, counts }) =>
+    $.evolve({
+      profile: profile =>
+        Option.map(profile, current =>
+          current.chatId === chatId && current.topic === topic
+            ? { ...current, counts }
+            : current,
+        ),
+    }),
+  LoadedSavedTopics: ($, { topics }) => {
+    const next = $.evolve({
+      profile: profile =>
+        Option.map(profile, current => ({
+          ...current,
+          topics,
+          ...(current.tab === 'chats' ? { status: 'Loaded' as const } : {}),
+        })),
+    })
+    return loadFiles(
+      next,
+      $.model.selectedAccountId,
+      topics.flatMap(topic =>
+        topic.photo === undefined
+          ? []
+          : [{ fileId: topic.photo, mime: 'image/jpeg' }],
+      ),
+    )
+  },
+  LoadedSharedMedia: ($, { chatId, tab, topic, lines, next, more }) => {
+    const current = Option.getOrUndefined($.model.profile)
+    if (
+      current === undefined ||
+      current.chatId !== chatId ||
+      current.tab !== tab ||
+      current.topic !== topic
+    ) {
+      return $
+    }
+    const items = more ? [...current.items, ...lines] : lines
+    return loadLineAssets(
+      $.evolve({
+        profile: Option.some({
+          ...withoutNext(current),
+          items,
+          status: 'Loaded' as const,
+          ...(next === undefined ? {} : { next }),
+        }),
+      }),
+      $.model.selectedAccountId,
+      lines,
+    )
+  },
+  FailedSharedMedia: ($, { chatId, tab }) =>
+    $.evolve({
+      profile: profile =>
+        Option.map(profile, current =>
+          current.chatId === chatId && current.tab === tab
+            ? { ...current, status: 'Failed' as const }
+            : current,
+        ),
+    }),
+  // One thing plays at a time: a round video stops the audio player.
   TappedRoundVideo: ($, { track }) => {
     const current = Option.getOrUndefined($.model.roundVideo)
-    const paused = pauseAudio($)
+    const paused = $.evolve({ audio: Option.none() })
     if (current !== undefined && sameTrack(current.track, track)) {
       return paused.evolve({
         roundVideo: Option.some({ ...current, playing: !current.playing }),
       })
     }
-    return loadFiles(
-      paused.evolve({ roundVideo: Option.some(newPlayer(track, 0)) }),
+    return retryFiles(
+      reportPlayed(
+        paused.evolve({ roundVideo: Option.some(newPlayer(track, 0)) }),
+        track,
+      ),
       $.model.selectedAccountId,
       [{ fileId: track.fileId, mime: track.mime }],
     )
@@ -1643,18 +3369,18 @@ export const update = AppDef.update({
           : $,
     }),
   KeptSecret: ($, { chatId, line }) =>
-    loadFiles(
+    loadLineAssets(
       $.evolve({ faces: faces => replaceLine(faces, chatId, line) }),
       $.model.selectedAccountId,
-      lineFiles([line]),
+      [line],
     ),
   OpenedSecret: ($, { chatId, line, at }) => {
     const seconds =
       line.media?.destruct?.left || line.media?.destruct?.after || 0
-    const next = loadFiles(
+    const next = loadLineAssets(
       $.evolve({ faces: faces => replaceLine(faces, chatId, line) }),
       $.model.selectedAccountId,
-      lineFiles([line]),
+      [line],
     )
     return line.id === undefined
       ? next
@@ -1684,6 +3410,19 @@ export const update = AppDef.update({
     }),
   FailedOpenSecret: ($, { error }) => $.evolve({ error }),
   ClickedSaveFile: ($, { fileId, name }) => {
+    // The desktop and Android apps copy TDLib's file to Downloads (a
+    // WebView ignores a page's download).
+    if (savesNatively() && $.model.selectedAccountId !== '') {
+      return $.run(
+        Commands.SaveToDevice.make({
+          accountId: $.model.selectedAccountId,
+          fileId,
+          name,
+          mime:
+            mediaOfFile($.model, fileId)?.mime ?? 'application/octet-stream',
+        }),
+      )
+    }
     const url = $.model.files[fileKey($.model.selectedAccountId, fileId)]
     return url === undefined || url === '' || url === 'failed'
       ? $
@@ -1703,7 +3442,30 @@ export const update = AppDef.update({
     }
     const chatId = model.maybeOpenChatId.value
     const caption = model.draft.trim()
-    return $.evolve({ draft: '', error: '' }).run(
+    const replyTo = replyFor(model, chatId)
+    const reply = replyTo === undefined ? {} : { replyTo }
+    const next = $.evolve({ draft: '', error: '', reply: Option.none() })
+    // Two to ten photos and videos go as one album, as Telegram sends them.
+    const album = files.filter(file => {
+      const kind = kindForFile(file)
+      return kind === 'photo' || kind === 'video'
+    })
+    if (
+      album.length >= 2 &&
+      album.length === files.length &&
+      files.length <= ALBUM_MAX
+    ) {
+      return next.run(
+        Commands.SendAlbum.make({
+          accountId: model.selectedAccountId,
+          chatId,
+          files,
+          caption,
+          ...reply,
+        }),
+      )
+    }
+    return next.run(
       ...files.map((file, index) =>
         SendMedia.make({
           accountId: model.selectedAccountId,
@@ -1711,6 +3473,7 @@ export const update = AppDef.update({
           kind: kindForFile(file),
           file,
           caption: index === 0 ? caption : '',
+          ...(index === 0 ? reply : {}),
         }),
       ),
     )
@@ -1730,41 +3493,116 @@ export const update = AppDef.update({
           : draft,
     }),
   ClickedAutoDelete: $ => $.evolve({ autoDeleteOpen: open => !open }),
-  ClickedAutoDeleteChoice: ($, { value }) =>
-    $.evolve({
-      autoDelete: value,
-      autoDeleteOpen: false,
-      headerMenuOpen: false,
+  // Shown at once and set in Telegram; the chat's next preview confirms it.
+  ClickedAutoDeleteChoice: ($, { seconds }) => {
+    const { model } = $
+    const closed = $.evolve({ autoDeleteOpen: false, headerMenuOpen: false })
+    if (Option.isNone(model.maybeOpenChatId)) {
+      return closed
+    }
+    const chatId = model.maybeOpenChatId.value
+    const before = model.faces.find(face => face.id === chatId)?.autoDelete ?? 0
+    if (before === seconds) {
+      return closed
+    }
+    const next = closed.evolve({ faces: withAutoDelete(chatId, seconds) })
+    return model.fixturePreview || model.selectedAccountId === ''
+      ? next
+      : next.run(
+          Commands.SetAutoDelete.make({
+            accountId: model.selectedAccountId,
+            chatId,
+            seconds,
+            before,
+          }),
+        )
+  },
+  FailedAutoDelete: ($, { chatId, seconds, error }) =>
+    $.evolve({ notice: error, faces: withAutoDelete(chatId, seconds) }),
+  ClickedMute: $ =>
+    Option.match($.model.maybeOpenChatId, {
+      onNone: () => $.evolve({ headerMenuOpen: false }),
+      onSome: chatId => {
+        const muted =
+          $.model.faces.find(face => face.id === chatId)?.muted !== true
+        return changeChat($, chatId, muted ? 'Mute' : 'Unmute', face => ({
+          ...face,
+          muted,
+        }))
+      },
     }),
-  // NOTE: Mute, delete, and auto-delete stay in this tab. They do not call Telegram.
-  ClickedMute: $ => {
-    const { model } = $
-    return $.evolve({
-      mutedChatIds: Option.match(model.maybeOpenChatId, {
-        onNone: () => model.mutedChatIds,
-        onSome: id =>
-          model.mutedChatIds.includes(id)
-            ? Array.filter(model.mutedChatIds, mutedId => mutedId !== id)
-            : Array.append(model.mutedChatIds, id),
-      }),
-      headerMenuOpen: false,
-    })
-  },
-  ClickedDeleteChat: $ => {
-    const { model } = $
-    return $.evolve({
-      hiddenChatIds: Option.match(model.maybeOpenChatId, {
-        onNone: () => model.hiddenChatIds,
-        onSome: id =>
-          model.hiddenChatIds.includes(id)
-            ? model.hiddenChatIds
-            : Array.append(model.hiddenChatIds, id),
-      }),
-      maybeOpenChatId: Option.none(),
+  // Telegram's Delete chat (Leave for a group or channel) asks first.
+  ClickedDeleteChat: $ =>
+    $.evolve({
+      deletingChat: Option.map($.model.maybeOpenChatId, chatId => ({
+        chatId,
+        revoke: false,
+      })),
       headerMenuOpen: false,
       autoDeleteOpen: false,
-    })
+    }),
+  ToggledDeleteChatForAll: $ =>
+    $.evolve({
+      deletingChat: deleting =>
+        Option.map(deleting, current => ({
+          ...current,
+          revoke: !current.revoke,
+        })),
+    }),
+  ClosedDeleteChatDialog: $ => $.evolve({ deletingChat: Option.none() }),
+  // The chat stays until Telegram has deleted or left it.
+  ConfirmedDeleteChat: $ => {
+    const { model } = $
+    if (Option.isNone(model.deletingChat)) {
+      return $
+    }
+    const { chatId, revoke } = model.deletingChat.value
+    const next = $.evolve({ deletingChat: Option.none() })
+    return model.fixturePreview || model.selectedAccountId === ''
+      ? removeChat(next, model.selectedAccountId, chatId)
+      : next.run(
+          Commands.DeleteChat.make({
+            accountId: model.selectedAccountId,
+            chatId,
+            revoke,
+          }),
+        )
   },
+  DeletedChat: ($, { accountId, chatId }) => removeChat($, accountId, chatId),
+  FailedDeleteChat: ($, { error }) => $.evolve({ notice: error }),
+  // Log out asks first, for the account shown.
+  ClickedLogOut: $ =>
+    $.evolve({
+      ...closedMenus,
+      loggingOut:
+        $.model.selectedAccountId === ''
+          ? Option.none()
+          : Option.some({
+              accountId: $.model.selectedAccountId,
+              busy: false,
+            }),
+    }),
+  ClosedLogOutDialog: $ =>
+    Option.exists($.model.loggingOut, current => current.busy)
+      ? $
+      : $.evolve({ loggingOut: Option.none() }),
+  ConfirmedLogOut: $ => {
+    const { model } = $
+    if (Option.isNone(model.loggingOut) || model.loggingOut.value.busy) {
+      return $
+    }
+    const { accountId } = model.loggingOut.value
+    if (model.fixturePreview) {
+      return loggedOut($.evolve({ loggingOut: Option.none() }), accountId)
+    }
+    return $.evolve({
+      loggingOut: Option.some({ accountId, busy: true }),
+    }).run(Commands.LogOut.make({ accountId }))
+  },
+  LoggedOut: ($, { accountId }) =>
+    loggedOut($.evolve({ loggingOut: Option.none() }), accountId),
+  FailedLogOut: ($, { error }) =>
+    $.evolve({ loggingOut: Option.none(), notice: error }),
   ClickedDismissMenu: $ => $.evolve(closedMenus),
   CompletedRestore: ($, { accounts, faces }) => {
     const { model } = $
@@ -1871,8 +3709,16 @@ export const update = AppDef.update({
       account.id,
       avatarFiles(faces ?? []),
     ),
-  LoadedHistory: ($, { id, lines, older, oldestId, complete }) => {
+  LoadedHistory: ($, { id, lines, older, oldestId, complete, pinned }) => {
     const next = $.evolve({
+      pinnedBar: bar =>
+        older === true
+          ? bar
+          : pinned === undefined
+            ? Object.fromEntries(
+                Object.entries(bar).filter(([chatId]) => chatId !== id),
+              )
+            : { ...bar, [id]: pinned },
       faces: current => {
         const paging = {
           older: complete === true ? ('Complete' as const) : ('Idle' as const),
@@ -1889,6 +3735,7 @@ export const update = AppDef.update({
               receipt: 'none' as const,
               lines,
               oldestId,
+              history: 'Loaded' as const,
               ...paging,
             },
           ]
@@ -1912,6 +3759,7 @@ export const update = AppDef.update({
               ...face,
               lines: [...lines, ...arrived],
               oldestId,
+              history: 'Loaded' as const,
               ...paging,
             }
           }
@@ -1934,11 +3782,7 @@ export const update = AppDef.update({
         })
       },
     })
-    const withFiles = loadFiles(
-      next,
-      $.model.selectedAccountId,
-      lineFiles(lines),
-    )
+    const withFiles = loadLineAssets(next, $.model.selectedAccountId, lines)
     // Timers already running in Telegram (opened elsewhere) count down here.
     const running = lines.flatMap(line =>
       line.id !== undefined &&
@@ -1965,8 +3809,11 @@ export const update = AppDef.update({
         ),
     }),
   // Load the page before the oldest message once the top rows are on screen.
-  ScrolledThread: ($, { id, first }) => {
-    const { model } = $
+  ScrolledThread: (step, { id, first, atEnd }) => {
+    const { model } = step
+    // Away from the newest, buttons to the first and newest message show.
+    const $ =
+      model.threadAtEnd === atEnd ? step : step.evolve({ threadAtEnd: atEnd })
     const face = model.faces.find(item => item.id === id)
     if (
       first > OLDER_THRESHOLD ||
@@ -1997,9 +3844,1119 @@ export const update = AppDef.update({
       error: 'Could not load chats. Try refreshing again.',
     }),
   CompletedDisconnect: $ => $,
+  FailedHistory: ($, { id }) =>
+    $.evolve({
+      faces: faces =>
+        faces.map(face =>
+          face.id === id ? { ...face, history: 'Failed' as const } : face,
+        ),
+    }),
+  ClickedRetryHistory: ($, { id }) => {
+    const { model } = $
+    return model.fixturePreview || model.selectedAccountId === ''
+      ? $
+      : historyLoading($, id).run(
+          LoadHistory.make({ accountId: model.selectedAccountId, chatId: id }),
+        )
+  },
+  // After a jump, scrolling to the end loads the next newer page.
+  ScrolledThreadEnd: ($, { id }) => {
+    const { model } = $
+    const face = model.faces.find(item => item.id === id)
+    const after = face?.lines.at(-1)?.id
+    if (
+      model.fixturePreview ||
+      model.selectedAccountId === '' ||
+      face?.newer !== 'Idle' ||
+      after === undefined
+    ) {
+      return $
+    }
+    return $.evolve({
+      faces: faces =>
+        faces.map(item =>
+          item.id === id ? { ...item, newer: 'Loading' as const } : item,
+        ),
+    }).run(
+      Commands.LoadNewer.make({
+        accountId: model.selectedAccountId,
+        chatId: id,
+        after,
+      }),
+    )
+  },
+  LoadedNewer: ($, { id, lines, complete }) => {
+    const next = $.evolve({
+      faces: faces =>
+        faces.map(face => {
+          if (face.id !== id) {
+            return face
+          }
+          const known = new Set(face.lines.map(line => line.id))
+          const { newer: _newer, ...attached } = face
+          const joined = {
+            ...face,
+            lines: [
+              ...face.lines,
+              ...lines.filter(line => !known.has(line.id)),
+            ],
+          }
+          return complete
+            ? { ...attached, lines: joined.lines }
+            : { ...joined, newer: 'Idle' as const }
+        }),
+    })
+    return markOpenRead(
+      loadLineAssets(next, $.model.selectedAccountId, lines),
+      id,
+      lines,
+    )
+  },
+  // A found or quoted message's history replaces the thread, scrolled to it.
+  LoadedAround: ($, { id, messageId, lines, oldestId, newest, start }) => {
+    const next = $.evolve({
+      faces: faces => {
+        const base = faces.some(face => face.id === id)
+          ? faces
+          : [
+              ...faces,
+              {
+                id,
+                time: '',
+                preview: '',
+                unread: 0,
+                receipt: 'none' as const,
+                lines: [],
+              },
+            ]
+        return base.map(face => {
+          if (face.id !== id) {
+            return face
+          }
+          const { newer: _newer, ...rest } = face
+          const shown = {
+            ...rest,
+            lines,
+            oldestId,
+            // From the chat's first message nothing older is left.
+            older: start === true ? ('Complete' as const) : ('Idle' as const),
+            history: 'Loaded' as const,
+          }
+          return newest ? shown : { ...shown, newer: 'Idle' as const }
+        })
+      },
+      jump: jump =>
+        Option.some({
+          chatId: id,
+          messageId,
+          nonce: Option.match(jump, {
+            onNone: () => 1,
+            onSome: j => j.nonce + 1,
+          }),
+        }),
+    })
+    return markOpenRead(
+      loadLineAssets(next, $.model.selectedAccountId, lines),
+      id,
+      lines,
+    )
+  },
+  // Back to the newest messages: reload them when the thread left them.
+  ClickedScrollDown: $ => {
+    const { model } = $
+    if (Option.isNone(model.maybeOpenChatId)) {
+      return $
+    }
+    const chatId = model.maybeOpenChatId.value
+    const face = model.faces.find(item => item.id === chatId)
+    // The thread scrolls to its newest message (the end's target changes).
+    const next = $.evolve({
+      jump: Option.none(),
+      endNonce: nonce => nonce + 1,
+      threadAtEnd: true,
+    })
+    if (
+      face?.newer === undefined ||
+      model.fixturePreview ||
+      model.selectedAccountId === ''
+    ) {
+      return next
+    }
+    return next
+      .evolve({
+        faces: faces =>
+          faces.map(item => {
+            if (item.id !== chatId) {
+              return item
+            }
+            const { newer: _newer, ...rest } = item
+            return { ...rest, lines: [], history: 'Loading' as const }
+          }),
+      })
+      .run(LoadHistory.make({ accountId: model.selectedAccountId, chatId }))
+  },
+  OpenedMessageMenu: ($, { chatId, messageId, x, y }) => {
+    const { model } = $
+    // In selection mode a press picks the message instead.
+    if (Option.isSome(model.selection)) {
+      return $
+    }
+    const next = $.evolve({
+      ...closedMenus,
+      messageMenu: Option.some({
+        chatId,
+        messageId,
+        x,
+        y,
+        actions: Option.none(),
+      }),
+    })
+    return model.fixturePreview ||
+      model.selectedAccountId === '' ||
+      !isServerId(messageId)
+      ? next
+      : next.run(
+          Commands.LoadMessageActions.make({
+            accountId: model.selectedAccountId,
+            chatId,
+            messageId,
+          }),
+        )
+  },
+  LoadedMessageActions: ($, { chatId, messageId, actions }) =>
+    $.evolve({
+      messageMenu: menu =>
+        Option.map(menu, current =>
+          current.chatId === chatId && current.messageId === messageId
+            ? { ...current, actions: Option.some(actions) }
+            : current,
+        ),
+    }),
+  ClosedMessageMenu: $ => $.evolve({ messageMenu: Option.none() }),
+  ClickedReply: ($, { chatId, messageId }) =>
+    $.evolve({
+      messageMenu: Option.none(),
+      editing: Option.none(),
+      reply: Option.some({ chatId, messageId }),
+    }),
+  // A swipe on a message in the open chat.
+  SwipedReply: ($, { messageId }) =>
+    Option.match($.model.maybeOpenChatId, {
+      onNone: () => $,
+      onSome: chatId =>
+        isServerId(messageId) && Option.isNone($.model.selection)
+          ? $.evolve({
+              messageMenu: Option.none(),
+              editing: Option.none(),
+              reply: Option.some({ chatId, messageId }),
+            })
+          : $,
+    }),
+  ClickedCancelReply: $ => $.evolve({ reply: Option.none() }),
+  // The composer takes the message's text; Send saves it.
+  ClickedEdit: ($, { chatId, messageId }) => {
+    const line = lineIn($.model, chatId, messageId)
+    return line === undefined
+      ? $
+      : storeDraft($).evolve({
+          messageMenu: Option.none(),
+          reply: Option.none(),
+          editing: Option.some({ chatId, messageId }),
+          // Its formatting as markdown, so the edit keeps it.
+          draft: markdownOf(line.text, line.entities),
+        })
+  },
+  ClickedCancelEdit: $ =>
+    Option.match($.model.maybeOpenChatId, {
+      onNone: () => $.evolve({ editing: Option.none() }),
+      onSome: chatId =>
+        $.evolve({ editing: Option.none(), draft: draftFor($.model, chatId) }),
+    }),
+  EditedMessage: ($, { chatId, line }) =>
+    $.evolve({
+      faces: faces =>
+        mapLines(faces, chatId, lines =>
+          lines.map(known =>
+            known.id === line.id
+              ? {
+                  ...line,
+                  ...(known.media === undefined
+                    ? {}
+                    : { media: line.media ?? known.media }),
+                }
+              : known,
+          ),
+        ),
+    }),
+  ClickedCopyText: ($, { chatId, messageId }) => {
+    const line = lineIn($.model, chatId, messageId)
+    const next = $.evolve({ messageMenu: Option.none() })
+    return line === undefined || line.text === ''
+      ? next
+      : next.run(Commands.CopyText.make({ text: line.text }))
+  },
+  // Asks first, as Telegram does, with "for everyone" when it can.
+  ClickedDelete: ($, { chatId, messageIds }) => {
+    const { model } = $
+    const menuActions = Option.getOrUndefined(
+      Option.flatMap(model.messageMenu, menu => menu.actions),
+    )
+    const lines = messageIds.flatMap(id => {
+      const line = lineIn(model, chatId, id)
+      return line === undefined ? [] : [line]
+    })
+    const chat = chatOf(model, chatId)
+    // Everyone's copy can go for one's own messages, and in a private chat.
+    const canForAll =
+      menuActions?.canDeleteForAll ??
+      (chat?.kind !== 'Saved' &&
+        lines.length > 0 &&
+        lines.every(line => line.mine || chat?.kind === 'Dialog'))
+    return $.evolve({
+      messageMenu: Option.none(),
+      deleting: Option.some({
+        chatId,
+        messageIds,
+        forAll: canForAll,
+        canForAll,
+      }),
+    })
+  },
+  ToggledDeleteForAll: $ =>
+    $.evolve({
+      deleting: deleting =>
+        Option.map(deleting, current => ({
+          ...current,
+          forAll: !current.forAll,
+        })),
+    }),
+  ConfirmedDelete: $ => {
+    const { model } = $
+    if (Option.isNone(model.deleting)) {
+      return $
+    }
+    const { chatId, messageIds, forAll } = model.deleting.value
+    const next = $.evolve({
+      deleting: Option.none(),
+      selection: Option.none(),
+      faces: faces =>
+        mapLines(faces, chatId, lines =>
+          lines.filter(
+            line => line.id === undefined || !messageIds.includes(line.id),
+          ),
+        ),
+    })
+    return model.fixturePreview || model.selectedAccountId === ''
+      ? next
+      : next.run(
+          Commands.DeleteChosen.make({
+            accountId: model.selectedAccountId,
+            chatId,
+            messageIds: messageIds.filter(isServerId),
+            revoke: forAll,
+          }),
+        )
+  },
+  ClosedDeleteDialog: $ => $.evolve({ deleting: Option.none() }),
+  // This account's reaction: one at a time, as Telegram's free accounts.
+  ClickedReaction: ($, { chatId, messageId, emoji }) => {
+    const { model } = $
+    const line = lineIn(model, chatId, messageId)
+    if (line === undefined) {
+      return $
+    }
+    const before = line.reactions ?? []
+    const had = before.some(
+      reaction => reaction.emoji === emoji && reaction.chosen,
+    )
+    const after = toggleReaction(before, emoji, !had)
+    const next = $.evolve({
+      messageMenu: Option.none(),
+      faces: faces =>
+        mapLines(faces, chatId, lines =>
+          lines.map(known =>
+            known.id === messageId ? { ...known, reactions: after } : known,
+          ),
+        ),
+    })
+    return model.fixturePreview || model.selectedAccountId === ''
+      ? next
+      : next.run(
+          Commands.React.make({
+            accountId: model.selectedAccountId,
+            chatId,
+            messageId,
+            emoji,
+            add: !had,
+            before,
+          }),
+        )
+  },
+  FailedReaction: ($, { chatId, messageId, reactions, error }) =>
+    $.evolve({
+      error,
+      faces: faces =>
+        mapLines(faces, chatId, lines =>
+          lines.map(line =>
+            line.id === messageId ? { ...line, reactions } : line,
+          ),
+        ),
+    }),
+  ClickedTranslate: ($, { chatId, messageId }) => {
+    const { model } = $
+    const key = countdownKey(chatId, messageId)
+    const next = $.evolve({ messageMenu: Option.none() })
+    // A second tap hides the translation.
+    if (key in model.translations && model.translations[key] !== 'failed') {
+      return next.evolve({
+        translations: translations =>
+          Object.fromEntries(
+            Object.entries(translations).filter(([name]) => name !== key),
+          ),
+      })
+    }
+    return model.fixturePreview || model.selectedAccountId === ''
+      ? next
+      : next.evolve({ translations: t => ({ ...t, [key]: '' }) }).run(
+          Commands.Translate.make({
+            accountId: model.selectedAccountId,
+            chatId,
+            messageId,
+            key,
+          }),
+        )
+  },
+  Translated: ($, { key, text }) =>
+    $.evolve({ translations: t => ({ ...t, [key]: text }) }),
+  // A reply's quote: to the quoted message, loading around it if needed.
+  ClickedQuote: ($, { chatId, messageId }) => jumpTo($, chatId, messageId),
+  ClickedShowEarlier: ($, { key }) =>
+    $.evolve({
+      shownEarlier: shown =>
+        shown.includes(key)
+          ? shown.filter(item => item !== key)
+          : [...shown, key],
+    }),
+  ClickedSelect: ($, { chatId, messageId }) =>
+    $.evolve({
+      messageMenu: Option.none(),
+      reply: Option.none(),
+      selection: Option.some({ chatId, ids: [messageId] }),
+    }),
+  ToggledSelected: ($, { messageId }) =>
+    $.evolve({
+      selection: selection =>
+        Option.flatMap(selection, current => {
+          const ids = current.ids.includes(messageId)
+            ? current.ids.filter(id => id !== messageId)
+            : [...current.ids, messageId]
+          // Picking the last one off ends selecting, as in Telegram.
+          return ids.length === 0
+            ? Option.none()
+            : Option.some({ ...current, ids })
+        }),
+    }),
+  ClickedCancelSelection: $ => $.evolve({ selection: Option.none() }),
+  ClickedForward: ($, { chatId, messageIds }) =>
+    $.evolve({
+      messageMenu: Option.none(),
+      forward: Option.some({
+        fromChatId: chatId,
+        messageIds: messageIds.filter(isServerId),
+        query: '',
+      }),
+    }),
+  UpdatedForwardQuery: ($, { value }) =>
+    $.evolve({
+      forward: forward =>
+        Option.map(forward, current => ({ ...current, query: value })),
+    }),
+  // Forwarding opens the chat it went to, as Telegram does.
+  ChoseForwardChat: ($, { chatId }) => {
+    const { model } = $
+    if (Option.isNone(model.forward)) {
+      return $
+    }
+    const { fromChatId, messageIds } = model.forward.value
+    const next = openChatStep(
+      $.evolve({ forward: Option.none(), selection: Option.none() }),
+      chatId,
+    )
+    return model.fixturePreview ||
+      model.selectedAccountId === '' ||
+      messageIds.length === 0
+      ? next
+      : next.run(
+          Commands.Forward.make({
+            accountId: model.selectedAccountId,
+            fromChatId,
+            messageIds,
+            toChatId: chatId,
+          }),
+        )
+  },
+  ClosedForward: $ => $.evolve({ forward: Option.none() }),
+  Forwarded: ($, { chatId, lines }) =>
+    lines.reduce<Component.Step<Model, Message, never>>(
+      (step, line) => sentLine(step, chatId, line, undefined),
+      $,
+    ),
+  SentAlbum: ($, { id, lines, localUrls }) =>
+    lines.reduce<Component.Step<Model, Message, never>>(
+      (step, line, index) =>
+        sentLine(step, id, line, localUrls[index] || undefined),
+      $,
+    ),
+  SavedToDevice: ($, { where }) =>
+    $.evolve({
+      notice:
+        where === 'clipboard' ? 'Copied to clipboard' : `Saved to ${where}`,
+    }),
+  // The context menu's Save: a photo, video, round video, voice or file.
+  ClickedSaveMedia: ($, { chatId, messageId }) => {
+    const { model } = $
+    const media = lineIn(model, chatId, messageId)?.media
+    const next = $.evolve({ messageMenu: Option.none() })
+    if (
+      media === undefined ||
+      model.fixturePreview ||
+      model.selectedAccountId === ''
+    ) {
+      return next
+    }
+    const name =
+      media.name || `${media.kind}-${messageId}.${extensionOf(media.mime)}`
+    if (savesNatively()) {
+      return next.run(
+        Commands.SaveToDevice.make({
+          accountId: model.selectedAccountId,
+          fileId: media.fileId,
+          name,
+          mime: media.mime,
+        }),
+      )
+    }
+    const url = model.files[fileKey(model.selectedAccountId, media.fileId)]
+    if (url !== undefined && url !== '' && url !== 'failed') {
+      return next.run(SaveFile.make({ url, name }))
+    }
+    // Not downloaded yet: download, then save once it is here.
+    return retryFiles(
+      next.evolve({
+        pendingSave: saves => [...saves, { fileId: media.fileId, name }],
+      }),
+      model.selectedAccountId,
+      [{ fileId: media.fileId, mime: media.mime }],
+    )
+  },
+  PlayedViewerVideo: $ => pauseAudio(pauseRoundVideo($)),
+  ClickedRoundFullscreen: ($, { chatId, messageId }) =>
+    viewMedia(
+      $.evolve({ ...closedMenus, messageMenu: Option.none() }),
+      chatId,
+      messageId,
+    ),
+  SwipedBack: $ => Topics.back($, threadSteps),
+  ClickedArchive: $ =>
+    storeDraft($).evolve({
+      archiveOpen: open => !open,
+      draft: '',
+      maybeOpenChatId: Option.none(),
+      ...leftChat,
+      ...closedMenus,
+    }),
+  OpenedChatMenu: ($, { chatId, x, y }) =>
+    $.evolve({ ...closedMenus, chatMenu: Option.some({ chatId, x, y }) }),
+  ClosedChatMenu: $ => $.evolve({ chatMenu: Option.none() }),
+  ClickedPinChat: ($, { chatId, pinned }) =>
+    changeChat($, chatId, pinned ? 'Pin' : 'Unpin', face => ({
+      ...face,
+      pinned,
+    })),
+  ClickedArchiveChat: ($, { chatId, archived }) =>
+    changeChat($, chatId, archived ? 'Archive' : 'Unarchive', face => ({
+      ...face,
+      archived,
+      pinned: false,
+    })),
+  ClickedMuteChat: ($, { chatId, muted }) =>
+    changeChat($, chatId, muted ? 'Mute' : 'Unmute', face => ({
+      ...face,
+      muted,
+    })),
+  ClickedMarkRead: ($, { chatId, read }) =>
+    isGhost($.model, chatId) && read
+      ? $.evolve({ chatMenu: Option.none() })
+      : changeChat($, chatId, read ? 'Read' : 'Unread', face => ({
+          ...face,
+          unread: read ? 0 : face.unread,
+          markedUnread: !read,
+        })),
+  // The list's query paused: ask Telegram for chats and messages.
+  SearchPaused: ($, { query }) => {
+    const { model } = $
+    const trimmed = query.trim()
+    if (
+      trimmed === '' ||
+      trimmed !== model.query.trim() ||
+      model.fixturePreview ||
+      model.selectedAccountId === ''
+    ) {
+      return $
+    }
+    return $.evolve({
+      search: search => ({
+        ...search,
+        query: trimmed,
+        status: 'Loading' as const,
+      }),
+    }).run(
+      Commands.SearchTelegram.make({
+        accountId: model.selectedAccountId,
+        query: trimmed,
+      }),
+    )
+  },
+  FoundChats: ($, { query, chats, messages }) => {
+    if (query !== $.model.query.trim()) {
+      return $
+    }
+    const next = $.evolve({
+      search: { query, status: 'Done' as const, chats, messages },
+    })
+    return loadFiles(
+      next,
+      $.model.selectedAccountId,
+      avatarFiles(chats.map(found => found.face)),
+    )
+  },
+  // A chat a search found: joins the list (a public one as a preview) and opens.
+  ClickedFoundChat: ($, { face }) => {
+    const { model } = $
+    const accountId = model.selectedAccountId
+    const listed = $.evolve({
+      query: '',
+      faces: faces => mergeFaces(faces, [face]),
+      accounts: accounts =>
+        accounts.map(account =>
+          account.id !== accountId ||
+          account.chats.some(chat => chat.id === face.id)
+            ? account
+            : {
+                ...account,
+                chats: [
+                  ...account.chats,
+                  {
+                    id: face.id,
+                    title: face.title ?? 'Chat',
+                    kind: face.kind ?? 'Dialog',
+                  },
+                ],
+              },
+        ),
+    })
+    // A public group or channel the account may not be in: Join (join.ts).
+    return Join.checkMembership(openChatStep(listed, face.id), face)
+  },
+  // The chat opens on the history around the found message.
+  // A found message, or "Show in chat" from the profile or the media
+  // viewer (both cover the chat on a phone, so they close).
+  ClickedFoundMessage: ($, { chatId, messageId }) =>
+    jumpTo(
+      openChatStep(
+        $.evolve({
+          query: '',
+          profile: Option.none(),
+          viewer: Option.none(),
+        }),
+        chatId,
+        false,
+      ),
+      chatId,
+      messageId,
+    ),
+  // "Forwarded from" goes to the original message, else the sender's
+  // chat, else says why it cannot: the client decides.
+  ClickedForwardedFrom: ($, { forward }) => {
+    const { model } = $
+    return model.fixturePreview || model.selectedAccountId === ''
+      ? $
+      : $.evolve(closedMenus).run(
+          Commands.FollowForward.make({
+            accountId: model.selectedAccountId,
+            forward,
+          }),
+        )
+  },
+  FoundForwardTarget: ($, { accountId, target }) => {
+    if (accountId !== $.model.selectedAccountId) {
+      return $
+    }
+    switch (target._tag) {
+      case 'Notice':
+        return $.evolve({ notice: target.reason })
+      // A public channel may be one the account is not in: Join (join.ts).
+      case 'Chat':
+        return Join.checkMembership(
+          openForwardTarget($, target.face, undefined),
+          target.face,
+        )
+      case 'Message':
+        return Join.checkMembership(
+          openForwardTarget($, target.face, target.messageId),
+          target.face,
+        )
+    }
+  },
+  UpdatedChatQuery: ($, { value }) =>
+    $.evolve({
+      chatSearch: search => ({
+        ...search,
+        query: value,
+        // With "from:" no words still find that member's messages.
+        ...(value.trim() === '' && search.sender === undefined
+          ? { results: [], status: 'Idle' as const, index: 0, searched: '' }
+          : {}),
+      }),
+    }),
+  ChatSearchPaused: ($, { chatId, query }) => {
+    const { model } = $
+    const trimmed = query.trim()
+    const { sender } = model.chatSearch
+    if (
+      (trimmed === '' && sender === undefined) ||
+      model.chatSearch.picking === true ||
+      trimmed !== model.chatSearch.query.trim() ||
+      !Option.contains(model.maybeOpenChatId, chatId) ||
+      model.fixturePreview ||
+      model.selectedAccountId === ''
+    ) {
+      return $
+    }
+    return $.evolve({
+      chatSearch: search => ({
+        ...search,
+        chatId,
+        searched: chatSearchKey(trimmed, sender),
+        status: 'Loading' as const,
+      }),
+    }).run(
+      Commands.SearchInChat.make({
+        accountId: model.selectedAccountId,
+        chatId,
+        query: trimmed,
+        ...(sender === undefined ? {} : { sender: sender.id }),
+      }),
+    )
+  },
+  FoundInChat: ($, { chatId, query, lines, sender }) => {
+    const { model } = $
+    if (
+      query !== model.chatSearch.query.trim() ||
+      (sender ?? '') !== (model.chatSearch.sender?.id ?? '') ||
+      !Option.contains(model.maybeOpenChatId, chatId)
+    ) {
+      return $
+    }
+    const next = $.evolve({
+      chatSearch: search => ({
+        ...search,
+        chatId,
+        status: 'Done' as const,
+        results: lines,
+        index: 0,
+      }),
+    })
+    const first = lines[0]?.id
+    return first === undefined ? next : jumpTo(next, chatId, first)
+  },
+  // Up and down through the open chat's results: older is up.
+  SteppedChatResult: ($, { step }) => {
+    const { chatSearch } = $.model
+    const index = chatSearch.index + step
+    const line = chatSearch.results[index]
+    return line?.id === undefined
+      ? $
+      : jumpTo(
+          $.evolve({ chatSearch: search => ({ ...search, index }) }),
+          chatSearch.chatId,
+          line.id,
+        )
+  },
+  ClickedComposerTab: ($, { tab }) => {
+    const next = $.evolve({ composerTool: tab })
+    return tab === 'Stickers' ? loadStickerPanel(next) : next
+  },
+  ClickedEmojiChoice: ($, { emoji }) => {
+    const recentEmoji = [
+      emoji,
+      ...$.model.recentEmoji.filter(used => used !== emoji),
+    ].slice(0, RECENT_EMOJI_MOST)
+    return $.evolve({
+      draft: draft => `${draft}${emoji}`,
+      recentEmoji,
+    }).run(
+      Commands.StoreRecentEmoji.make({ json: JSON.stringify(recentEmoji) }),
+    )
+  },
+  ClickedEmojiTab: ($, { tab }) => $.evolve({ emojiTab: tab }),
+  LoadedStickers: ($, { accountId, packs, recent }) => {
+    if (accountId !== $.model.selectedAccountId) {
+      return $
+    }
+    const tab = recent.length > 0 ? 'recent' : (packs[0]?.id ?? 'recent')
+    const next = $.evolve({
+      stickers: { status: 'Loaded' as const, packs, recent, tab },
+    })
+    return showStickerTab(
+      loadFiles(next, accountId, [
+        ...recent.map(stickerFile),
+        ...packs.map(pack =>
+          pack.cover === undefined ? undefined : stickerFile(pack.cover),
+        ),
+      ]),
+      tab,
+    )
+  },
+  FailedStickers: $ =>
+    $.evolve({
+      stickers: stickers => ({ ...stickers, status: 'Failed' as const }),
+    }),
+  ClickedStickerTab: ($, { tab }) =>
+    showStickerTab(
+      $.evolve({ stickers: stickers => ({ ...stickers, tab }) }),
+      tab,
+    ),
+  ClickedSticker: ($, { sticker }) => {
+    const { model } = $
+    if (
+      Option.isNone(model.maybeOpenChatId) ||
+      model.fixturePreview ||
+      model.selectedAccountId === ''
+    ) {
+      return $
+    }
+    const chatId = model.maybeOpenChatId.value
+    const replyTo = replyFor(model, chatId)
+    return $.evolve({
+      composerTool: 'Closed',
+      pack: Option.none(),
+      reply: Option.none(),
+    }).run(
+      Commands.SendSticker.make({
+        accountId: model.selectedAccountId,
+        chatId,
+        sticker,
+        ...(replyTo === undefined ? {} : { replyTo }),
+      }),
+    )
+  },
+  // A sticker in a chat opens its pack, as in Telegram.
+  // Telegram's links open in the app (join.ts), any other outside.
+  ClickedLink: ($, { url }) => Join.clickedLink($, url),
+  LoadedCustomEmoji: ($, { accountId, ids, emoji }) => {
+    const found = new Map(emoji.map(item => [item.id, item]))
+    const next = $.evolve({
+      customEmoji: known => ({
+        ...known,
+        ...Object.fromEntries(
+          ids.map(id => [customKey(accountId, id), found.get(id) ?? ASKED]),
+        ),
+      }),
+    })
+    return accountId === $.model.selectedAccountId
+      ? loadFiles(next, accountId, emoji.flatMap(customEmojiFiles))
+      : next
+  },
+  ClickedOpenPack: ($, { setId }) => {
+    const { model } = $
+    const known = model.stickers.packs.find(
+      pack => pack.id === setId && pack.stickers.length > 0,
+    )
+    const next = $.evolve({
+      ...closedMenus,
+      messageMenu: Option.none(),
+      pack: Option.some({
+        setId,
+        pack: known === undefined ? Option.none() : Option.some(known),
+        busy: false,
+      }),
+    })
+    if (known !== undefined) {
+      return loadFiles(next, model.selectedAccountId, packFiles(known.stickers))
+    }
+    return model.fixturePreview || model.selectedAccountId === ''
+      ? next
+      : next.run(
+          Commands.LoadPack.make({ accountId: model.selectedAccountId, setId }),
+        )
+  },
+  LoadedPack: ($, { pack }) => {
+    const next = $.evolve({
+      pack: current =>
+        Option.map(current, open =>
+          open.setId === pack.id ? { ...open, pack: Option.some(pack) } : open,
+        ),
+      stickers: stickers => ({
+        ...stickers,
+        packs: stickers.packs.map(known =>
+          known.id === pack.id ? pack : known,
+        ),
+      }),
+    })
+    return loadFiles(
+      next,
+      $.model.selectedAccountId,
+      // An opened pack plays its stickers; the panel shows stills.
+      Option.exists($.model.pack, open => open.setId === pack.id)
+        ? packFiles(pack.stickers)
+        : pack.stickers.map(stickerFile),
+    )
+  },
+  FailedPack: ($, { error }) =>
+    $.evolve({
+      error,
+      pack: current => Option.map(current, open => ({ ...open, busy: false })),
+    }),
+  ClosedPack: $ => $.evolve({ pack: Option.none() }),
+  ClickedInstallPack: ($, { setId, installed }) => {
+    const { model } = $
+    const next = $.evolve({
+      pack: current => Option.map(current, open => ({ ...open, busy: true })),
+    })
+    return model.fixturePreview || model.selectedAccountId === ''
+      ? next
+      : next.run(
+          Commands.InstallPack.make({
+            accountId: model.selectedAccountId,
+            setId,
+            installed,
+          }),
+        )
+  },
+  // A pack added or removed: the panel's list follows.
+  ChangedPack: ($, { setId, installed }) => {
+    const open = Option.getOrUndefined(
+      Option.flatMap($.model.pack, current => current.pack),
+    )
+    return $.evolve({
+      notice: installed ? 'Stickers added' : 'Stickers removed',
+      pack: current =>
+        Option.map(current, value => ({
+          ...value,
+          busy: false,
+          pack: Option.map(value.pack, pack =>
+            pack.id === setId ? { ...pack, installed } : pack,
+          ),
+        })),
+      stickers: stickers => ({
+        ...stickers,
+        packs: installed
+          ? stickers.packs.some(pack => pack.id === setId) || open === undefined
+            ? stickers.packs
+            : [{ ...open, installed: true }, ...stickers.packs]
+          : stickers.packs.filter(pack => pack.id !== setId),
+        tab: !installed && stickers.tab === setId ? 'recent' : stickers.tab,
+      }),
+    })
+  },
+  ClickedSettings: $ => $.evolve({ ...closedMenus, settingsOpen: true }),
+  ClosedSettings: $ => $.evolve({ settingsOpen: false }),
+  ToggledGhost: $ =>
+    storeSettings($, { ...$.model.settings, ghost: !$.model.settings.ghost }),
+  ToggledGhostChat: ($, { chatId }) => {
+    const { ghostChats } = $.model.settings
+    return storeSettings($.evolve({ headerMenuOpen: false }), {
+      ...$.model.settings,
+      ghostChats: ghostChats.includes(chatId)
+        ? ghostChats.filter(id => id !== chatId)
+        : [...ghostChats, chatId],
+    })
+  },
+  ToggledStreamer: $ => {
+    const streamer = !$.model.settings.streamer
+    return storeSettings($, { ...$.model.settings, streamer }).run(
+      Commands.SetSecure.make({ secure: streamer }),
+    )
+  },
+  // On, each account's download runs while its subscription does
+  // (`backgroundDownloads`); off, it stops and its progress goes.
+  ToggledBackgroundDownload: $ => {
+    const download = $.model.settings.download !== true
+    return storeSettings(download ? $ : $.evolve({ backfill: {} }), {
+      ...$.model.settings,
+      download,
+    })
+  },
+  ClickedFirstMessage: $ => {
+    const { model } = $
+    const next = $.evolve(closedMenus)
+    if (
+      Option.isNone(model.maybeOpenChatId) ||
+      model.fixturePreview ||
+      model.selectedAccountId === ''
+    ) {
+      return next
+    }
+    const chatId = model.maybeOpenChatId.value
+    const accountId = model.selectedAccountId
+    if (Option.exists(model.firstLoad, load => load.chatId === chatId)) {
+      return next
+    }
+    // One load at a time: another chat's stops (it would run on unseen,
+    // and hold up the background download meanwhile).
+    const previous = Option.getOrUndefined(model.firstLoad)
+    return (
+      previous === undefined
+        ? next
+        : next.run(
+            Commands.CancelFirstMessage.make({
+              accountId: previous.accountId,
+              chatId: previous.chatId,
+            }),
+          )
+    )
+      .evolve({
+        firstLoad: Option.some({
+          accountId,
+          chatId,
+          loaded: 0,
+          total: 0,
+          wait: 0,
+          shown: false,
+        }),
+      })
+      .run(Commands.FirstMessage.make({ accountId, chatId }))
+  },
+  RevealedFirstLoad: ($, { chatId }) =>
+    $.evolve({
+      firstLoad: firstLoad =>
+        Option.map(firstLoad, load =>
+          load.chatId === chatId ? { ...load, shown: true } : load,
+        ),
+    }),
+  // The history is on this device: the thread shows the first message at
+  // the top (scrolled to when loaded, otherwise the page from it), and
+  // pages forward from there as it scrolls.
+  FoundFirstMessage: ($, { chatId, messageId }) => {
+    const { model } = $
+    // Cancelled meanwhile.
+    if (!Option.exists(model.firstLoad, load => load.chatId === chatId)) {
+      return $
+    }
+    const next = $.evolve({ firstLoad: Option.none() })
+    if (
+      messageId === undefined ||
+      !Option.contains(model.maybeOpenChatId, chatId)
+    ) {
+      return next
+    }
+    return lineIn(model, chatId, messageId) === undefined
+      ? next.run(
+          Commands.LoadStart.make({
+            accountId: model.selectedAccountId,
+            chatId,
+            messageId,
+          }),
+        )
+      : jumpTo(
+          next.evolve({
+            faces: faces =>
+              faces.map(face =>
+                face.id === chatId
+                  ? { ...face, older: 'Complete' as const }
+                  : face,
+              ),
+          }),
+          chatId,
+          messageId,
+        )
+  },
+  FailedFirstMessage: ($, { chatId, error }) =>
+    Option.exists($.model.firstLoad, load => load.chatId === chatId)
+      ? $.evolve({
+          firstLoad: Option.none(),
+          notice: `Could not load the messages: ${error}`,
+        })
+      : $,
+  ClickedCancelFirstLoad: $ =>
+    Option.match($.model.firstLoad, {
+      onNone: () => $,
+      onSome: ({ accountId, chatId }) =>
+        $.evolve({ firstLoad: Option.none() }).run(
+          Commands.CancelFirstMessage.make({ accountId, chatId }),
+        ),
+    }),
+  ChangedVisibility: ($, { visible, at }) => {
+    const { model } = $
+    const next = $.evolve({
+      visible,
+      hiddenSince: visible
+        ? Option.none()
+        : Option.orElse(model.hiddenSince, () => Option.some(at)),
+    })
+    // Back after a while: the device may have slept, been frozen in the
+    // background or changed networks, leaving dead connections behind.
+    const away = Option.match(model.hiddenSince, {
+      onNone: () => false,
+      onSome: since => visible && at - since >= AWAY_FOR,
+    })
+    return away ? next.run(...reconnect(model)) : next
+  },
+  ChangedConnectivity: ($, { online }) => {
+    const { model } = $
+    const next = $.evolve({ browserOnline: online })
+    return online && !model.browserOnline ? next.run(...reconnect(model)) : next
+  },
+  ChangedNetwork: $ => $.evolve({}).run(...reconnect($.model)),
+  DismissedNotice: $ => $.evolve({ notice: '' }),
+  FailedAction: ($, { error }) => $.evolve({ error }),
+  ClickedPinMessage: ($, { chatId, messageId, pinned }) => {
+    const { model } = $
+    const line = lineIn(model, chatId, messageId)
+    const next = $.evolve({
+      messageMenu: Option.none(),
+      faces: faces =>
+        mapLines(faces, chatId, lines =>
+          lines.map(known =>
+            known.id === messageId ? { ...known, pinned } : known,
+          ),
+        ),
+      pinnedBar: bar =>
+        pinned && line !== undefined
+          ? { ...bar, [chatId]: { ...line, pinned: true } }
+          : bar[chatId]?.id === messageId
+            ? Object.fromEntries(
+                Object.entries(bar).filter(([id]) => id !== chatId),
+              )
+            : bar,
+    })
+    return model.fixturePreview || model.selectedAccountId === ''
+      ? next
+      : next.run(
+          Commands.SetMessagePinned.make({
+            accountId: model.selectedAccountId,
+            chatId,
+            messageId,
+            pinned,
+          }),
+        )
+  },
+  ClickedPinnedBar: ($, { chatId, messageId }) => jumpTo($, chatId, messageId),
+  LoadedPinned: ($, { chatId, line }) =>
+    $.evolve({
+      pinnedBar: bar =>
+        line === undefined
+          ? Object.fromEntries(
+              Object.entries(bar).filter(([id]) => id !== chatId),
+            )
+          : { ...bar, [chatId]: line },
+    }),
 })
 export const initialModel: Model = {
   login: Login.Editing(),
+  polls: initialPolls,
+  schedule: initialSchedule,
   phone: Redacted.make(''),
   countryIso: defaultCountryIso,
   countryOpen: false,
@@ -2016,15 +4973,14 @@ export const initialModel: Model = {
   draft: '',
   maybeOpenChatId: Option.none(),
   menuOpen: false,
-  moreOpen: false,
   headerMenuOpen: false,
   composerTool: 'Closed',
+  recordMode: 'Voice',
   recording: Option.none(),
   headerTool: 'Closed',
   autoDeleteOpen: false,
-  autoDelete: 'Never',
-  hiddenChatIds: [],
-  mutedChatIds: [],
+  deletingChat: Option.none(),
+  loggingOut: Option.none(),
   faces: [],
   fixturePreview: false,
   starting: false,
@@ -2032,17 +4988,97 @@ export const initialModel: Model = {
   countdowns: {},
   now: 0,
   viewer: Option.none(),
+  profile: Option.none(),
   roundVideo: Option.none(),
+  playbackRate: 1,
   audio: Option.none(),
   transfers: {},
   presence: {},
+  activity: noActivity,
+  membership: {},
+  invite: Option.none(),
   replacedIds: [],
+  connection: {},
+  folders: {},
+  pinnedBar: {},
+  archiveOpen: false,
+  search: { query: '', status: 'Idle', chats: [], messages: [] },
+  chatSearch: {
+    chatId: '',
+    query: '',
+    searched: '',
+    status: 'Idle',
+    results: [],
+    index: 0,
+  },
+  details: Option.none(),
+  deletedList: Option.none(),
+  reply: Option.none(),
+  editing: Option.none(),
+  messageMenu: Option.none(),
+  selection: Option.none(),
+  forward: Option.none(),
+  deleting: Option.none(),
+  chatMenu: Option.none(),
+  stickers: { status: 'Idle', packs: [], recent: [], tab: 'recent' },
+  pack: Option.none(),
+  translations: {},
+  shownEarlier: [],
+  threadAtEnd: true,
+  endNonce: 0,
+  jump: Option.none(),
+  settings: { ghost: false, ghostChats: [], streamer: false },
+  settingsOpen: false,
+  firstLoad: Option.none(),
+  backfill: {},
+  notice: '',
+  visible: true,
+  browserOnline: true,
+  hiddenSince: Option.none(),
+  pendingSave: [],
+  emojiTab: 'Recent',
+  recentEmoji: [],
+  customEmoji: {},
+  topics: {},
+  threads: {},
 }
 const storedTheme = (): Model['theme'] => {
   try {
     return localStorage.getItem('crm-chat.theme') === 'Dark' ? 'Night' : 'Day'
   } catch {
     return 'Day'
+  }
+}
+
+const decodeSettings = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Settings),
+)
+
+/** The settings kept from the last visit, or the defaults. */
+const decodeRecentEmoji = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+)
+
+/** The emoji used last, as this device keeps them. */
+const storedRecentEmoji = (): ReadonlyArray<string> => {
+  try {
+    return Option.getOrElse(
+      decodeRecentEmoji(localStorage.getItem(Commands.RECENT_EMOJI_KEY) ?? ''),
+      () => [],
+    )
+  } catch {
+    return []
+  }
+}
+
+const storedSettings = (): Settings => {
+  try {
+    return Option.getOrElse(
+      decodeSettings(localStorage.getItem('crm-chat.settings') ?? ''),
+      () => initialModel.settings,
+    )
+  } catch {
+    return initialModel.settings
   }
 }
 
@@ -2055,6 +5091,13 @@ const showLogin = (model: Model): boolean =>
  * something, and otherwise the shell does its own Back.
  */
 export const BACK_EVENT = 'crm:back'
+
+/**
+ * The Android app going to the background (detail false) and coming back
+ * (true), sent by MainActivity.kt: its WebView keeps the page "visible"
+ * meanwhile, with no `visibilitychange`.
+ */
+export const APP_EVENT = 'crm:app'
 
 /**
  * What Back does here: the message of the control that closes the topmost
@@ -2078,14 +5121,64 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(model.viewer)) {
     return Option.some(Message.ClosedViewer())
   }
+  if (Option.isSome(model.profile)) {
+    return Option.some(Message.ClosedProfile())
+  }
+  // A poll's or a scheduled message's dialog or menu (pollView.ts,
+  // schedule.ts).
+  const ownBack = Option.orElse(Polls.pollBack(model), () =>
+    Scheduling.scheduleBack(model),
+  )
+  if (Option.isSome(ownBack)) {
+    return ownBack
+  }
+  if (Option.isSome(model.deleting)) {
+    return Option.some(Message.ClosedDeleteDialog())
+  }
+  if (Option.isSome(model.deletingChat)) {
+    return Option.some(Message.ClosedDeleteChatDialog())
+  }
+  if (Option.isSome(model.invite)) {
+    return Option.some(Message.ClosedInvite())
+  }
+  // While Telegram logs out the dialog stays; Back does nothing.
+  if (Option.isSome(model.loggingOut)) {
+    return Option.some(Message.ClosedLogOutDialog())
+  }
+  if (Option.isSome(model.forward)) {
+    return Option.some(Message.ClosedForward())
+  }
+  if (Option.isSome(model.pack)) {
+    return Option.some(Message.ClosedPack())
+  }
+  if (Option.isSome(model.details)) {
+    return Option.some(Message.ClosedDetails())
+  }
+  if (Option.isSome(model.deletedList)) {
+    return Option.some(
+      model.deletedList.value.confirming
+        ? Message.CancelledClearDeleted()
+        : Message.ClosedDeleted(),
+    )
+  }
+  if (Option.isSome(model.messageMenu)) {
+    return Option.some(Message.ClosedMessageMenu())
+  }
+  if (Option.isSome(model.chatMenu)) {
+    return Option.some(Message.ClosedChatMenu())
+  }
+  if (model.settingsOpen) {
+    return Option.some(Message.ClosedSettings())
+  }
+  // The popup's Cancel.
+  if (Option.exists(model.firstLoad, load => load.shown)) {
+    return Option.some(Message.ClickedCancelFirstLoad())
+  }
   if (model.autoDeleteOpen) {
     return Option.some(Message.ClickedAutoDelete())
   }
   if (model.headerMenuOpen) {
     return Option.some(Message.ClickedHeaderMenu())
-  }
-  if (model.moreOpen) {
-    return Option.some(Message.ClickedMore())
   }
   if (model.menuOpen) {
     return Option.some(Message.ClickedMenu())
@@ -2093,20 +5186,33 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(model.recording)) {
     return Option.some(Message.ClickedCancelRecording())
   }
-  if (model.composerTool === 'Emoji') {
+  if (model.composerTool !== 'Closed') {
     return Option.some(Message.ClickedEmoji())
+  }
+  if (Option.isSome(model.selection)) {
+    return Option.some(Message.ClickedCancelSelection())
+  }
+  if (Option.isSome(model.editing)) {
+    return Option.some(Message.ClickedCancelEdit())
+  }
+  if (Option.isSome(model.reply)) {
+    return Option.some(Message.ClickedCancelReply())
+  }
+  // The member picker closes first, then the search.
+  if (model.headerTool === 'Search' && model.chatSearch.picking === true) {
+    return Option.some(Message.ClickedSearchByMember())
   }
   if (model.headerTool === 'Search') {
     return Option.some(Message.ClickedHeaderSearch())
-  }
-  if (model.headerTool === 'Call') {
-    return Option.some(Message.ClickedCall())
   }
   if (Option.isSome(model.maybeOpenChatId)) {
     return Option.some(Message.ClickedBack())
   }
   if (model.query !== '') {
     return Option.some(Message.UpdatedQuery({ value: '' }))
+  }
+  if (model.archiveOpen) {
+    return Option.some(Message.ClickedArchive())
   }
   return Option.none()
 }
@@ -2144,6 +5250,28 @@ export const view = (h: Html.H<Message>, model: Model) =>
           ? loginScreen(model, h)
           : chatShell(model, h),
       model.starting || showLogin(model) ? null : mediaViewer(model, h),
+      ...(model.starting || showLogin(model)
+        ? []
+        : [
+            Overlays.messageMenu(model, h),
+            Overlays.chatMenu(model, h),
+            Overlays.deleteDialog(model, h),
+            Overlays.deleteChatDialog(model, h),
+            Overlays.logOutDialog(model, h),
+            Overlays.forwardPicker(model, h),
+            Overlays.packDialog(model, h),
+            Overlays.settingsDialog(model, h),
+            Overlays.firstLoadDialog(model, h),
+            Details.detailsDialog(model, h),
+            deletedPanel(model, h),
+            Join.inviteDialog(model, h),
+            Overlays.noticeToast(model, h),
+            Polls.pollDialog(model, h),
+            Polls.stopPollDialog(model, h),
+            Scheduling.sendMenu(model, h),
+            Scheduling.scheduledList(model, h),
+            Scheduling.schedulePicker(model, h),
+          ]),
       // The player sits outside the thread, so playback survives scrolling.
       Option.match(model.audio, {
         onNone: () => null,
@@ -2161,7 +5289,16 @@ export const view = (h: Html.H<Message>, model: Model) =>
                 playing: audio.playing,
                 seekAt: audio.seekAt,
                 seekNonce: audio.seekNonce,
-              }).pipe(Mount.map(state => Message.ReportedAudio(state))),
+                rate: model.playbackRate,
+              }).pipe(
+                Mount.map(state =>
+                  Message.ReportedAudio({
+                    ...state,
+                    chatId: audio.track.chatId,
+                    messageId: audio.track.messageId,
+                  }),
+                ),
+              ),
             ),
       }),
     )
@@ -2199,9 +5336,15 @@ const liveSubscriptions = (model: Model) =>
   model.fixturePreview
     ? []
     : model.accounts.map(account =>
-        Subscription.make('live', account.id, accountId =>
-          Stream.fromEffectRepeat(
-            Effect.tryPromise(() => liveUpdates(accountId)).pipe(
+        Subscription.make('live', account.id, accountId => {
+          // The first poll answers at once with the connection state.
+          let first = true
+          return Stream.fromEffectRepeat(
+            Effect.tryPromise(() => {
+              const asked = first
+              first = false
+              return liveUpdates(accountId, asked)
+            }).pipe(
               Effect.map(events => Message.ReceivedLive({ accountId, events })),
               Effect.catch(() =>
                 Effect.sleep(LIVE_RETRY).pipe(
@@ -2209,8 +5352,8 @@ const liveSubscriptions = (model: Model) =>
                 ),
               ),
             ),
-          ),
-        ),
+          )
+        }),
       )
 
 /** A clock tick each second while a self-destruct countdown runs. */
@@ -2222,6 +5365,230 @@ const tickSubscription = (model: Model) =>
           Stream.fromEffectSchedule(
             Effect.sync(() => Message.Ticked({ now: Date.now() })),
             Schedule.spaced('1 second'),
+          ),
+        ),
+      ]
+
+// Telegram's search runs once typing pauses this long.
+const SEARCH_PAUSE = '400 millis'
+
+/** Telegram's search for the chat list's query, once typing pauses. */
+const searchSubscriptions = (model: Model) => {
+  const query = model.query.trim()
+  const chatQuery = model.chatSearch.query.trim()
+  const chatId = Option.getOrElse(model.maybeOpenChatId, () => '')
+  return [
+    ...(query === '' || query === model.search.query || model.fixturePreview
+      ? []
+      : [
+          Subscription.make('search', query, value =>
+            Stream.fromEffect(
+              Effect.sleep(SEARCH_PAUSE).pipe(
+                Effect.as(Message.SearchPaused({ query: value })),
+              ),
+            ),
+          ),
+        ]),
+    ...((chatQuery === '' && model.chatSearch.sender === undefined) ||
+    model.chatSearch.picking === true ||
+    chatId === '' ||
+    model.headerTool !== 'Search' ||
+    (model.chatSearch.chatId === chatId &&
+      model.chatSearch.searched ===
+        chatSearchKey(chatQuery, model.chatSearch.sender)) ||
+    model.fixturePreview
+      ? []
+      : [
+          Subscription.make(
+            'chat-search',
+            `${chatId}\u0000${chatSearchKey(chatQuery, model.chatSearch.sender)}`,
+            () =>
+              Stream.fromEffect(
+                Effect.sleep(SEARCH_PAUSE).pipe(
+                  Effect.as(
+                    Message.ChatSearchPaused({ chatId, query: chatQuery }),
+                  ),
+                ),
+              ),
+          ),
+        ]),
+  ]
+}
+
+/**
+ * Online while the page is on screen, as Telegram's apps are; never in
+ * ghost mode. Each account's status is set when it should change.
+ */
+// Hidden at least this long (ms), the page has Telegram reconnect when it
+// is back: it costs a moment, and a phone may well have dropped the old
+// connections by then.
+const AWAY_FOR = 10_000
+
+/** Every account's TDLib reopens its connections. */
+const reconnect = (model: Model) =>
+  model.fixturePreview
+    ? []
+    : model.accounts.map(account =>
+        Commands.NetworkChanged.make({ accountId: account.id }),
+      )
+
+/**
+ * The device's network changing (Wi-Fi to mobile data) while the page is
+ * open, from the browser's Network Information API where it has one
+ * (Chromium, and so Android's WebView).
+ */
+const networkChanges = (model: Model) =>
+  model.fixturePreview || model.accounts.length === 0
+    ? []
+    : [
+        Subscription.make('network', 'connection', () =>
+          Stream.callback<Message>(
+            Effect.fnUntraced(function* (queue) {
+              const connection: unknown =
+                typeof navigator === 'undefined'
+                  ? undefined
+                  : Reflect.get(navigator, 'connection')
+              if (!(connection instanceof EventTarget)) {
+                return
+              }
+              const changed = () =>
+                Queue.offerUnsafe(queue, Message.ChangedNetwork())
+              yield* Effect.acquireRelease(
+                Effect.sync(() =>
+                  connection.addEventListener('change', changed),
+                ),
+                () =>
+                  Effect.sync(() =>
+                    connection.removeEventListener('change', changed),
+                  ),
+              )
+            }),
+          ),
+        ),
+      ]
+
+const onlineSubscriptions = (model: Model) =>
+  model.fixturePreview
+    ? []
+    : model.accounts.map(account => {
+        const online = model.visible && !model.settings.ghost
+        return Subscription.make('online', `${account.id}\u0000${online}`, () =>
+          Stream.fromEffect(
+            Effect.tryPromise(() => setOnline(account.id, online)).pipe(
+              Effect.match({
+                onSuccess: () => Message.CompletedQuietly(),
+                onFailure: () => Message.CompletedQuietly(),
+              }),
+            ),
+          ),
+        )
+      })
+
+/** Ctrl+1 selects All, Ctrl+2 to Ctrl+8 the next folder tabs, as in Telegram Desktop. */
+/**
+ * The page's keyboard shortcuts, in one Subscription: every `shortcuts`
+ * listens under the same key, and two Subscriptions sharing a key fail the
+ * page (it went blank when the viewer opened over the folder shortcuts).
+ * The media viewer's keys while it is open; otherwise Ctrl+1 for All and
+ * Ctrl+2 to Ctrl+8 for the next folder tabs, and Esc for what is open on
+ * top (a menu, a dialog, the profile).
+ */
+const keyboardShortcuts = (model: Model) => {
+  if (Option.isSome(model.viewer)) {
+    return [
+      HtmlSubscription.shortcuts([
+        {
+          key: 'Escape',
+          message: Message.ClosedViewer(),
+          whileTyping: true,
+        },
+        { key: 'ArrowLeft', message: Message.SteppedViewer({ step: -1 }) },
+        { key: 'ArrowRight', message: Message.SteppedViewer({ step: 1 }) },
+      ]),
+    ]
+  }
+  const folders =
+    model.starting || showLogin(model) || model.archiveOpen
+      ? []
+      : folderTabs(model)
+          .slice(0, 8)
+          .map(({ key }, index) => ({
+            key: String(index + 1),
+            ctrl: true,
+            message: Message.ClickedFolder({ folder: key }),
+          }))
+  // Esc closes what is open on top, as in Telegram Desktop: a menu, a
+  // dialog, the profile, a recording (what Back closes), but never the open
+  // chat itself. Also while typing: a menu opened from the composer.
+  const escape = Option.match(backMessage(model), {
+    onNone: () => [],
+    onSome: message =>
+      message._tag === 'ClickedBack'
+        ? []
+        : [{ key: 'Escape', message, whileTyping: true }],
+  })
+  const keys = [...folders, ...escape]
+  return keys.length === 0 ? [] : [HtmlSubscription.shortcuts(keys)]
+}
+
+// A notice shows this long.
+const NOTICE_FOR = '2500 millis'
+
+/**
+ * "Download all chats in the background": while the setting is on, each
+ * signed-in account's client downloads every chat's history. Starting the
+ * subscription starts it (again after a reload: the client resumes where
+ * it got to); its end (switched off, logged out, the page closed) stops it.
+ */
+export const backgroundDownloads = (model: Model) =>
+  model.fixturePreview || model.settings.download !== true
+    ? []
+    : model.accounts.map(account =>
+        Subscription.make('background-download', account.id, accountId =>
+          Stream.callback<Message>(() =>
+            Effect.acquireRelease(
+              Effect.ignore(
+                Effect.tryPromise(() => setBackgroundDownload(accountId, true)),
+              ),
+              () =>
+                Effect.ignore(
+                  Effect.tryPromise(() =>
+                    setBackgroundDownload(accountId, false),
+                  ),
+                ),
+            ),
+          ),
+        ),
+      )
+
+// "Go to the first message" shows its popup only once loading takes this
+// long, so a history already on this device opens without a flash.
+const FIRST_LOAD_POPUP = '400 millis'
+
+const firstLoadPopup = (model: Model) =>
+  Option.match(model.firstLoad, {
+    onNone: () => [],
+    onSome: load =>
+      load.shown
+        ? []
+        : [
+            Subscription.make('first-load', load.chatId, chatId =>
+              Stream.fromEffect(
+                Effect.sleep(FIRST_LOAD_POPUP).pipe(
+                  Effect.as(Message.RevealedFirstLoad({ chatId })),
+                ),
+              ),
+            ),
+          ],
+  })
+
+const noticeSubscription = (model: Model) =>
+  model.notice === ''
+    ? []
+    : [
+        Subscription.make('notice', model.notice, () =>
+          Stream.fromEffect(
+            Effect.sleep(NOTICE_FOR).pipe(Effect.as(Message.DismissedNotice())),
           ),
         ),
       ]
@@ -2238,6 +5605,26 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...typingSubscription(model),
     ...liveSubscriptions(model),
     ...tickSubscription(model),
+    ...searchSubscriptions(model),
+    ...SenderSearch.memberSearchSubscriptions(model),
+    ...noticeSubscription(model),
+    ...onlineSubscriptions(model),
+    // "typing…" sent and shown (typing.ts); never sent in ghost mode.
+    ...activitySubscriptions(model, isGhost),
+    HtmlSubscription.onVisibility(visible =>
+      Message.ChangedVisibility({ visible, at: Date.now() }),
+    ),
+    HtmlSubscription.onCustomEvent(APP_EVENT, ({ detail }) =>
+      typeof detail === 'boolean'
+        ? Message.ChangedVisibility({ visible: detail, at: Date.now() })
+        : undefined,
+    ),
+    ...networkChanges(model),
+    ...backgroundDownloads(model),
+    ...firstLoadPopup(model),
+    HtmlSubscription.onConnectivity(online =>
+      Message.ChangedConnectivity({ online }),
+    ),
     // Only while something can close: otherwise the event stays
     // uncancelled and the shell does its own Back.
     ...Option.match(backMessage(model), {
@@ -2248,19 +5635,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
         }),
       ],
     }),
-    ...(Option.isSome(model.viewer)
-      ? [
-          HtmlSubscription.shortcuts([
-            {
-              key: 'Escape',
-              message: Message.ClosedViewer(),
-              whileTyping: true,
-            },
-            { key: 'ArrowLeft', message: Message.SteppedViewer({ step: -1 }) },
-            { key: 'ArrowRight', message: Message.SteppedViewer({ step: 1 }) },
-          ]),
-        ]
-      : []),
+    ...keyboardShortcuts(model),
   ]
   if (id === '') {
     return typing
@@ -2294,10 +5669,16 @@ export const App = AppDef.make({
     $.set(
       UiStruct.evolve(initialModel, {
         theme: () => storedTheme(),
+        settings: () => storedSettings(),
+        recentEmoji: () => storedRecentEmoji(),
         starting: () => true,
         status: () => 'Busy' as const,
       }),
-    ).run(Restore.make()),
+    ).pipe(next =>
+      next.model.settings.streamer
+        ? next.run(Restore.make(), Commands.SetSecure.make({ secure: true }))
+        : next.run(Restore.make()),
+    ),
   update,
   view,
   subscriptions,

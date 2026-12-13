@@ -235,7 +235,10 @@ describe('real-time updates and media', () => {
     ])
     const { liveUpdates } = await import('./telegram')
     const events = await liveUpdates('acct')
-    expect(wasmInvoke).toHaveBeenCalledWith('telegram_updates', { id: 'acct' })
+    expect(wasmInvoke).toHaveBeenCalledWith('telegram_updates', {
+      id: 'acct',
+      first: false,
+    })
     expect(events.map(event => event._tag)).toEqual([
       'NewLine',
       'Deleted',
@@ -254,6 +257,102 @@ describe('real-time updates and media', () => {
     expect(preview).toMatchObject({
       face: { id: 'acct:7', date: 50, photo: 9 },
     })
+  })
+
+  test('live messages and edits keep their formatting', async () => {
+    const bold = [{ offset: 0, length: 4, type: 'bold' }]
+    wasmInvoke.mockResolvedValue([
+      {
+        _tag: 'Message',
+        chatId: 'acct:7',
+        message: {
+          id: '6',
+          text: 'bold',
+          outgoing: true,
+          date: 0,
+          entities: bold,
+        },
+      },
+      {
+        _tag: 'Edited',
+        chatId: 'acct:7',
+        messageId: '6',
+        text: 'bold again',
+        entities: bold,
+      },
+    ])
+    const { liveUpdates } = await import('./telegram')
+    const [message, edited] = await liveUpdates('acct')
+    expect(message).toMatchObject({ line: { id: '6', entities: bold } })
+    expect(edited).toMatchObject({
+      _tag: 'Edited',
+      text: 'bold again',
+      entities: bold,
+    })
+  })
+
+  test('history downloads report how far, with the commands the client takes', async () => {
+    wasmInvoke.mockResolvedValue([
+      {
+        _tag: 'HistoryProgress',
+        chatId: 'acct:7',
+        loaded: 300,
+        total: 1200,
+        wait: 0,
+      },
+      {
+        _tag: 'Backfill',
+        done: 12,
+        total: 340,
+        current: 'Ann',
+        wait: 15,
+        finished: false,
+      },
+      { _tag: 'Backfill', done: 12 },
+    ])
+    const {
+      cancelFirstMessage,
+      firstMessage,
+      liveUpdates,
+      setBackgroundDownload,
+    } = await import('./telegram')
+    expect(await liveUpdates('acct')).toEqual([
+      {
+        _tag: 'HistoryProgress',
+        chatId: 'acct:7',
+        loaded: 300,
+        total: 1200,
+        wait: 0,
+      },
+      {
+        _tag: 'Backfill',
+        done: 12,
+        total: 340,
+        current: 'Ann',
+        wait: 15,
+        finished: false,
+      },
+    ])
+    wasmInvoke.mockResolvedValue('1048576')
+    await expect(firstMessage('acct', 'acct:7')).resolves.toBe('1048576')
+    expect(wasmInvoke).toHaveBeenLastCalledWith('telegram_first_message', {
+      id: 'acct',
+      chatId: 'acct:7',
+    })
+    // A chat with no messages has no first one.
+    wasmInvoke.mockResolvedValue(null)
+    await expect(firstMessage('acct', 'acct:7')).resolves.toBeUndefined()
+    wasmInvoke.mockResolvedValue(null)
+    await cancelFirstMessage('acct', 'acct:7')
+    expect(wasmInvoke).toHaveBeenLastCalledWith(
+      'telegram_cancel_first_message',
+      { id: 'acct', chatId: 'acct:7' },
+    )
+    await setBackgroundDownload('acct', true)
+    expect(wasmInvoke).toHaveBeenLastCalledWith(
+      'telegram_background_download',
+      { id: 'acct', on: true },
+    )
   })
 
   test('files arrive as base64 and become object URLs of the given type', async () => {
@@ -277,22 +376,29 @@ describe('real-time updates and media', () => {
   })
 
   test('a chosen file is sent as its kind with its caption', async () => {
-    wasmInvoke.mockResolvedValue({
-      id: '9',
-      text: 'Document',
-      outgoing: true,
-      date: 0,
-    })
+    wasmInvoke.mockImplementation((command: string) =>
+      Promise.resolve(
+        command === 'telegram_upload_part'
+          ? 'part-1'
+          : { id: '9', text: 'Document', outgoing: true, date: 0 },
+      ),
+    )
     const { kindForFile, sendMedia } = await import('./telegram')
     const file = new File(['abc'], 'notes.txt', { type: 'text/plain' })
     await sendMedia('acct', 'acct:7', 'document', file, 'see this')
-    expect(wasmInvoke).toHaveBeenCalledWith('telegram_send_media', {
+    // The bytes go ahead in a part (upload.ts); the send names it.
+    expect(wasmInvoke).toHaveBeenNthCalledWith(1, 'telegram_upload_part', {
+      id: 'acct',
+      offset: 0,
+      data: btoa('abc'),
+    })
+    expect(wasmInvoke).toHaveBeenLastCalledWith('telegram_send_media', {
       id: 'acct',
       chatId: 'acct:7',
       upload: {
         kind: 'document',
         name: 'notes.txt',
-        data: btoa('abc'),
+        part: 'part-1',
         caption: 'see this',
         width: 0,
         height: 0,
@@ -386,4 +492,140 @@ test('a message still sending, or refused, keeps that state', async () => {
     }).failed,
   ).toEqual({ error: 'FILE_PART_MISSING', retry: true })
   expect(lineFrom(base).sending).toBeUndefined()
+})
+
+test('the desktop app saves a file to Downloads itself and plays a big one from disk', async () => {
+  const { fileUrl, saveToDevice, savesNatively } = await import('./telegram')
+  expect(savesNatively()).toBe(false)
+  const calls: Array<Call> = []
+  Reflect.set(globalThis, '__TAURI_INTERNALS__', {
+    invoke: (command: string, args?: Record<string, unknown>) => {
+      calls.push({ command, args })
+      return command === 'telegram_save_file'
+        ? Promise.resolve('Downloads/archive (1).bin')
+        : Promise.reject('FILE_TOO_LARGE')
+    },
+    convertFileSrc: (path: string, protocol: string) =>
+      `${protocol}://localhost/${encodeURIComponent(path)}`,
+  })
+  expect(savesNatively()).toBe(true)
+  // The app copies TDLib's file; its bytes never reach the page.
+  expect(
+    await saveToDevice('acct', 7, 'archive.bin', 'application/octet-stream'),
+  ).toBe('Downloads/archive (1).bin')
+  // Past the client's byte limit a video plays from the app's protocol.
+  expect(await fileUrl('acct', 9, 'video/mp4')).toBe(
+    'tdfile://localhost/acct%2F9%2Fvideo%2Fmp4',
+  )
+  expect(calls).toEqual([
+    {
+      command: 'telegram_save_file',
+      args: { id: 'acct', fileId: 7, name: 'archive.bin' },
+    },
+    { command: 'telegram_file', args: { id: 'acct', fileId: 9 } },
+  ])
+  expect(wasmInvoke).not.toHaveBeenCalled()
+})
+
+test('the Android app saves on a thread of its own and answers with an event', async () => {
+  const { saveToDevice, savesNatively } = await import('./telegram')
+  wasmInvoke.mockResolvedValue('/data/user/0/app/files/tdlib/a/videos/clip.mp4')
+  const asked: Array<unknown> = []
+  // The app answers later, as MainActivity.kt's saveLater does; a save it
+  // could not make answers "".
+  Reflect.set(globalThis, 'CrmAndroid', {
+    saveLater: (path: string, name: string, mime: string, ticket: string) => {
+      asked.push([path, name, mime])
+      setTimeout(() => {
+        // Another save's answer first: not this one's.
+        document.dispatchEvent(
+          new CustomEvent('crm:saved', {
+            detail: { ticket: `${ticket}0`, where: 'Download/other' },
+          }),
+        )
+        document.dispatchEvent(
+          new CustomEvent('crm:saved', {
+            detail: {
+              ticket,
+              where: name === 'clip.mp4' ? 'Download/clip.mp4' : '',
+            },
+          }),
+        )
+      }, 0)
+    },
+  })
+  try {
+    expect(savesNatively()).toBe(true)
+    expect(await saveToDevice('a', 7, 'clip.mp4', 'video/mp4')).toBe(
+      'Download/clip.mp4',
+    )
+    await expect(
+      saveToDevice('a', 7, 'locked.bin', 'application/octet-stream'),
+    ).rejects.toThrow('Could not save the file.')
+    expect(asked[0]).toEqual([
+      '/data/user/0/app/files/tdlib/a/videos/clip.mp4',
+      'clip.mp4',
+      'video/mp4',
+    ])
+  } finally {
+    Reflect.deleteProperty(globalThis, 'CrmAndroid')
+  }
+})
+
+test("a forward keeps where it goes, and the client's answer is a chat to open or a notice", async () => {
+  const { forwardTarget, lineFrom } = await import('./telegram')
+  const forward = {
+    from: 'News',
+    source: 'chat:-100',
+    origin: 'Channel',
+    chatId: '-100',
+    messageId: '5242880',
+    savedChatId: '-200',
+    savedMessageId: '7340032',
+  } as const
+  expect(
+    lineFrom({ id: '9', text: 'hi', outgoing: false, date: 0, forward })
+      .forward,
+  ).toEqual(forward)
+  const calls: Array<Call> = []
+  const answers: Array<unknown> = [
+    {
+      _tag: 'Message',
+      messageId: '5242880',
+      chat: {
+        id: 'acct:-100',
+        text: 'Big news',
+        date: 0,
+        unread: 0,
+        receipt: 'none',
+        draft: '',
+        title: 'News',
+        kind: 'Channel',
+        order: '0',
+      },
+    },
+    { _tag: 'Notice', reason: 'The account was hidden by the user' },
+    { _tag: 'Chat' },
+  ]
+  Reflect.set(globalThis, '__TAURI_INTERNALS__', {
+    invoke: (command: string, args?: Record<string, unknown>) => {
+      calls.push({ command, args })
+      return Promise.resolve(answers.shift())
+    },
+  })
+  const post = await forwardTarget('acct', forward)
+  expect(post._tag === 'Message' && [post.face.id, post.face.kind]).toEqual([
+    'acct:-100',
+    'Channel',
+  ])
+  expect(post._tag === 'Message' && post.messageId).toBe('5242880')
+  expect(
+    await forwardTarget('acct', { from: 'Bob', origin: 'Hidden' }),
+  ).toEqual({ _tag: 'Notice', reason: 'The account was hidden by the user' })
+  // A chat the page cannot list is a failure, not a target.
+  await expect(forwardTarget('acct', forward)).rejects.toThrow()
+  expect(calls[0]).toEqual({
+    command: 'telegram_forward_target',
+    args: { id: 'acct', forward },
+  })
 })

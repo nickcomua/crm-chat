@@ -29,6 +29,14 @@ pub(crate) fn file_path(root: &Path, account: &str, file_id: i32) -> PathBuf {
     directory(root, account).join(format!("file_{}.bin", file_id.unsigned_abs()))
 }
 
+/// A kept file's path in an account's own directory. Deleted messages'
+/// files are kept here too (`history.rs`), under their own negative ids.
+pub(crate) fn kept_path(account_dir: &Path, file_id: i32) -> PathBuf {
+    account_dir
+        .join("kept")
+        .join(format!("file_{}.bin", file_id.unsigned_abs()))
+}
+
 /// A stable negative id for a kept file (FNV-1a of chat and message id).
 pub fn kept_file_id(chat_id: i64, message_id: i64) -> i32 {
     let mut hash: u32 = 0x811c_9dc5;
@@ -110,7 +118,8 @@ pub async fn keep(
     media.file_id = kept_id;
     media.thumb_file_id = None;
     media.kept = true;
-    let json = serde_json::to_string(&message).map_err(|_| "could not save the media".to_owned())?;
+    let json =
+        serde_json::to_string(&message).map_err(|_| "could not save the media".to_owned())?;
     let (dir, file, record) = (
         directory(root, account),
         file_path(root, account, kept_id),
@@ -206,7 +215,10 @@ mod tests {
                 kept: false,
                 destroyed: false,
                 waveform: Vec::new(),
+                set_id: None,
+                listened: false,
             }),
+            ..Message::default()
         }
     }
 
@@ -250,7 +262,11 @@ mod tests {
 
     #[test]
     fn kept_messages_outside_an_older_page_wait_for_their_own_page() {
-        let merged = merge(vec![message(10, false), message(20, false)], vec![kept(30)], false);
+        let merged = merge(
+            vec![message(10, false), message(20, false)],
+            vec![kept(30)],
+            false,
+        );
         assert_eq!(merged.len(), 2);
     }
 
@@ -258,6 +274,9 @@ mod tests {
     fn kept_records_round_trip_through_json() {
         let saved = kept(9);
         let json = serde_json::to_string(&saved).expect("json");
-        assert_eq!(serde_json::from_str::<Message>(&json).expect("message"), saved);
+        assert_eq!(
+            serde_json::from_str::<Message>(&json).expect("message"),
+            saved
+        );
     }
 }

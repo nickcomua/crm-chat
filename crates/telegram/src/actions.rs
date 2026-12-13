@@ -1,0 +1,474 @@
+//! What a person does to a message or a chat besides sending: edit, forward,
+//! react, translate, and pin, archive, mute or read a chat. Also the account's
+//! online status, which ghost mode keeps quiet (the page decides; typing
+//! status is `typing.rs`).
+
+use serde::Serialize;
+use tdlib_rs::enums::{self, ChatList};
+use tdlib_rs::{functions, types};
+
+use super::{chat_tdlib_id, enrich, message_from_td, public_error, Client, Message};
+
+/// What can be done to one message, as Telegram allows it, and the emoji
+/// reactions the chat takes (most used first).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageActions {
+    pub can_edit: bool,
+    pub can_delete_for_all: bool,
+    pub can_delete_for_self: bool,
+    pub can_forward: bool,
+    pub can_reply: bool,
+    pub can_save: bool,
+    pub can_translate: bool,
+    pub can_pin: bool,
+    pub reactions: Vec<String>,
+}
+
+/// A message's text in another language.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Translation {
+    pub text: String,
+}
+
+/// Reactions offered at most, as one row in Telegram's menu.
+const REACTION_ROW: usize = 8;
+
+fn message_id(message_id: &str) -> Result<i64, String> {
+    message_id
+        .parse::<i64>()
+        .map_err(|_| "message id is not a Telegram id".to_owned())
+}
+
+fn plain(text: &str) -> types::FormattedText {
+    types::FormattedText {
+        text: text.to_owned(),
+        entities: Vec::new(),
+    }
+}
+
+/// The emoji of available reactions, without paid and custom ones.
+fn emoji_of(reactions: &[types::AvailableReaction]) -> impl Iterator<Item = String> + '_ {
+    reactions
+        .iter()
+        .filter(|reaction| !reaction.needs_premium)
+        .filter_map(|reaction| match &reaction.r#type {
+            enums::ReactionType::Emoji(emoji) => Some(emoji.emoji.clone()),
+            _ => None,
+        })
+}
+
+impl Client {
+    /// Replaces the text of this account's message (or a media caption).
+    pub async fn edit_message(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        text: &str,
+    ) -> Result<Message, String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let td_message_id = message_id(message)?;
+        let text = text.trim();
+        if text.is_empty() {
+            return Err("message is empty".into());
+        }
+        let enums::Message::Message(current) =
+            functions::get_message(td_chat_id, td_message_id, client_id)
+                .await
+                .map_err(public_error)?;
+        // Its formatting comes back as markdown; its custom emoji, which
+        // markdown has no mark for, from the message as it was.
+        let mut new_text = crate::rich::typed(text, client_id).await;
+        if let Some(original) = crate::rich::formatted(&current.content) {
+            crate::rich::keep_custom_emoji(&mut new_text, original);
+        }
+        let edited = if matches!(current.content, enums::MessageContent::MessageText(_)) {
+            let content = enums::InputMessageContent::InputMessageText(types::InputMessageText {
+                text: new_text,
+                link_preview_options: None,
+                clear_draft: false,
+            });
+            functions::edit_message_text(td_chat_id, td_message_id, content, client_id).await
+        } else {
+            functions::edit_message_caption(
+                td_chat_id,
+                td_message_id,
+                Some(new_text),
+                false,
+                client_id,
+            )
+            .await
+        };
+        let enums::Message::Message(edited) = edited.map_err(public_error)?;
+        let mut edited = vec![message_from_td(edited)];
+        enrich::enrich(&mut edited, td_chat_id, client_id).await;
+        edited.pop().ok_or_else(|| "REQUEST_FAILED".to_owned())
+    }
+
+    /// Forwards messages to another chat of the same account, as Telegram
+    /// does (with "Forwarded from"). Returns them as TDLib queued them.
+    pub async fn forward_messages(
+        &self,
+        id: &str,
+        from_chat_id: &str,
+        message_ids: &[String],
+        to_chat_id: &str,
+    ) -> Result<Vec<Message>, String> {
+        let client_id = self.ready_client(id)?;
+        let from = chat_tdlib_id(id, from_chat_id)?;
+        let to = chat_tdlib_id(id, to_chat_id)?;
+        let mut ids = message_ids
+            .iter()
+            .map(|message| message_id(message))
+            .collect::<Result<Vec<_>, _>>()?;
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        ids.sort_unstable();
+        // forwardMessages needs both chats in TDLib's memory.
+        for chat in [from, to] {
+            functions::get_chat(chat, client_id)
+                .await
+                .map_err(public_error)?;
+        }
+        let enums::Messages::Messages(sent) =
+            functions::forward_messages(to, None, from, ids, None, false, false, client_id)
+                .await
+                .map_err(public_error)?;
+        let mut sent = sent
+            .messages
+            .into_iter()
+            .flatten()
+            .map(message_from_td)
+            .collect::<Vec<_>>();
+        enrich::enrich(&mut sent, to, client_id).await;
+        Ok(sent)
+    }
+
+    /// Adds or removes this account's emoji reaction on a message.
+    pub async fn react(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        emoji: &str,
+        add: bool,
+    ) -> Result<(), String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let td_message_id = message_id(message)?;
+        let reaction = enums::ReactionType::Emoji(types::ReactionTypeEmoji {
+            emoji: emoji.to_owned(),
+        });
+        let result = if add {
+            functions::add_message_reaction(
+                td_chat_id,
+                td_message_id,
+                reaction,
+                false,
+                true,
+                client_id,
+            )
+            .await
+        } else {
+            functions::remove_message_reaction(td_chat_id, td_message_id, reaction, client_id).await
+        };
+        result.map_err(public_error)
+    }
+
+    /// What the account may do to a message, for its context menu.
+    pub async fn message_actions(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+    ) -> Result<MessageActions, String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let td_message_id = message_id(message)?;
+        let enums::MessageProperties::MessageProperties(properties) =
+            functions::get_message_properties(td_chat_id, td_message_id, client_id)
+                .await
+                .map_err(public_error)?;
+        let reactions = match functions::get_message_available_reactions(
+            td_chat_id,
+            td_message_id,
+            i32::try_from(REACTION_ROW).unwrap_or(8),
+            client_id,
+        )
+        .await
+        {
+            Ok(enums::AvailableReactions::AvailableReactions(available)) => {
+                let mut emoji = Vec::new();
+                for each in emoji_of(&available.top_reactions)
+                    .chain(emoji_of(&available.recent_reactions))
+                    .chain(emoji_of(&available.popular_reactions))
+                {
+                    if !emoji.contains(&each) {
+                        emoji.push(each);
+                    }
+                }
+                emoji
+            }
+            Err(_) => Vec::new(),
+        };
+        let translatable = match functions::get_chat(td_chat_id, client_id).await {
+            Ok(enums::Chat::Chat(chat)) => chat.is_translatable,
+            Err(_) => false,
+        };
+        Ok(MessageActions {
+            can_edit: properties.can_be_edited,
+            can_delete_for_all: properties.can_be_deleted_for_all_users,
+            can_delete_for_self: properties.can_be_deleted_only_for_self,
+            can_forward: properties.can_be_forwarded,
+            can_reply: properties.can_be_replied,
+            can_save: properties.can_be_saved,
+            can_translate: translatable || properties.can_be_copied,
+            can_pin: properties.can_be_pinned,
+            reactions,
+        })
+    }
+
+    /// A message's text in `language` (an ISO 639-1 code), as Telegram
+    /// translates it.
+    pub async fn translate(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        language: &str,
+    ) -> Result<Translation, String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let td_message_id = message_id(message)?;
+        let language = language.chars().take(10).collect::<String>();
+        let translated = match functions::translate_message_text(
+            td_chat_id,
+            td_message_id,
+            language.clone(),
+            String::new(),
+            client_id,
+        )
+        .await
+        {
+            Ok(enums::FormattedText::FormattedText(text)) => text,
+            // Some messages (a chat Telegram does not translate) still
+            // translate as plain text.
+            Err(_) => {
+                let enums::Message::Message(original) =
+                    functions::get_message(td_chat_id, td_message_id, client_id)
+                        .await
+                        .map_err(public_error)?;
+                let text = super::content_text(original.content);
+                let enums::FormattedText::FormattedText(text) =
+                    functions::translate_text(plain(&text), language, String::new(), client_id)
+                        .await
+                        .map_err(public_error)?;
+                text
+            }
+        };
+        Ok(Translation {
+            text: translated.text,
+        })
+    }
+
+    /// Whether the account shows as online, as an app in the foreground
+    /// does. TDLib starts offline.
+    pub async fn set_online(&self, id: &str, online: bool) -> Result<(), String> {
+        let client_id = self.ready_client(id)?;
+        functions::set_option(
+            "online".to_owned(),
+            Some(enums::OptionValue::Boolean(types::OptionValueBoolean {
+                value: online,
+            })),
+            client_id,
+        )
+        .await
+        .map_err(public_error)
+    }
+
+    /// Tells TDLib the device's network may have changed: it reopens every
+    /// connection at once. A phone's connection can die without a word (the
+    /// network changed, the carrier dropped it while idle, Android froze the
+    /// app in the background), and TDLib only notices when a read times
+    /// out: within seconds while the account is online, but after over two
+    /// minutes while it is offline (TDLib's start, and ghost mode). Uploads
+    /// go over their own connections, so a voice message waits for that
+    /// even when texts go out at once.
+    pub async fn network_changed(&self, id: &str) -> Result<(), String> {
+        let client_id = self.ready_client(id)?;
+        crate::diag!("network changed: client {client_id} reconnects");
+        functions::set_network_type(None, client_id)
+            .await
+            .map_err(public_error)
+    }
+
+    /// The chat's pinned message, the newest one when several are; None
+    /// when nothing is pinned.
+    pub async fn pinned_message(&self, id: &str, chat_id: &str) -> Result<Option<Message>, String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        // A forum topic or comment thread shows no bar: the chat's pinned
+        // message may be in another.
+        if crate::threads::Thread::of(chat_id).is_some() {
+            return Ok(None);
+        }
+        functions::get_chat(td_chat_id, client_id)
+            .await
+            .map_err(public_error)?;
+        match functions::get_chat_pinned_message(td_chat_id, client_id).await {
+            Ok(enums::Message::Message(message)) => {
+                let mut found = vec![message_from_td(message)];
+                enrich::enrich(&mut found, td_chat_id, client_id).await;
+                Ok(found.pop())
+            }
+            Err(error) if error.code == 404 => Ok(None),
+            Err(error) => Err(public_error(error)),
+        }
+    }
+
+    /// Pins a message in its chat for everyone (without a notification), or
+    /// unpins it.
+    pub async fn set_message_pinned(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        pinned: bool,
+    ) -> Result<(), String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let td_message_id = message_id(message)?;
+        if pinned {
+            functions::pin_chat_message(td_chat_id, td_message_id, true, false, client_id).await
+        } else {
+            functions::unpin_chat_message(td_chat_id, td_message_id, client_id).await
+        }
+        .map_err(public_error)
+    }
+
+    /// Pins or unpins a chat in the list it is in (the main list or the
+    /// Archive).
+    pub async fn set_pinned(
+        &self,
+        id: &str,
+        chat_id: &str,
+        pinned: bool,
+        archived: bool,
+    ) -> Result<(), String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let list = if archived {
+            ChatList::Archive
+        } else {
+            ChatList::Main
+        };
+        functions::toggle_chat_is_pinned(list, td_chat_id, pinned, client_id)
+            .await
+            .map_err(public_error)
+    }
+
+    /// Moves a chat to the Archive, or back to the main list.
+    pub async fn set_archived(
+        &self,
+        id: &str,
+        chat_id: &str,
+        archived: bool,
+    ) -> Result<(), String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let list = if archived {
+            ChatList::Archive
+        } else {
+            ChatList::Main
+        };
+        functions::add_chat_to_list(td_chat_id, list, client_id)
+            .await
+            .map_err(public_error)
+    }
+
+    /// Turns a chat's notifications off for good, or back on.
+    pub async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<(), String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let enums::Chat::Chat(chat) = functions::get_chat(td_chat_id, client_id)
+            .await
+            .map_err(public_error)?;
+        // Telegram's "forever" is any time past a year.
+        const FOREVER: i32 = 366 * 24 * 60 * 60;
+        let settings = types::ChatNotificationSettings {
+            use_default_mute_for: false,
+            mute_for: if muted { FOREVER } else { 0 },
+            ..chat.notification_settings
+        };
+        functions::set_chat_notification_settings(td_chat_id, settings, client_id)
+            .await
+            .map_err(public_error)
+    }
+
+    /// Marks a whole chat read (`read`), or marks it unread as Telegram's
+    /// "Mark as unread" does.
+    pub async fn set_chat_read(&self, id: &str, chat_id: &str, read: bool) -> Result<(), String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        if read {
+            let enums::Chat::Chat(chat) = functions::get_chat(td_chat_id, client_id)
+                .await
+                .map_err(public_error)?;
+            if let Some(last) = chat.last_message {
+                functions::view_messages(td_chat_id, vec![last.id], None, true, client_id)
+                    .await
+                    .map_err(public_error)?;
+            }
+        }
+        functions::toggle_chat_is_marked_as_unread(td_chat_id, !read, client_id)
+            .await
+            .map_err(public_error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{emoji_of, MessageActions};
+    use tdlib_rs::{enums, types};
+
+    #[test]
+    fn offered_reactions_are_free_emoji() {
+        let reaction = |emoji: &str, needs_premium: bool| types::AvailableReaction {
+            r#type: enums::ReactionType::Emoji(types::ReactionTypeEmoji {
+                emoji: emoji.into(),
+            }),
+            needs_premium,
+        };
+        let paid = types::AvailableReaction {
+            r#type: enums::ReactionType::Paid,
+            needs_premium: false,
+        };
+        let offered = [reaction("👍", false), reaction("🦄", true), paid];
+        assert_eq!(emoji_of(&offered).collect::<Vec<_>>(), ["👍"]);
+    }
+
+    #[test]
+    fn actions_serialize_for_the_page() {
+        let actions = MessageActions {
+            can_edit: true,
+            can_delete_for_all: false,
+            can_delete_for_self: true,
+            can_forward: true,
+            can_reply: true,
+            can_save: true,
+            can_translate: false,
+            can_pin: true,
+            reactions: vec!["👍".into()],
+        };
+        assert_eq!(
+            serde_json::to_value(&actions).unwrap(),
+            serde_json::json!({"canEdit": true, "canDeleteForAll": false,
+                "canDeleteForSelf": true, "canForward": true, "canReply": true,
+                "canSave": true, "canTranslate": false, "canPin": true,
+                "reactions": ["👍"]})
+        );
+    }
+}

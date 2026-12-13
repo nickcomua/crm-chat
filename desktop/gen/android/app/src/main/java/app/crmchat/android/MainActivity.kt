@@ -1,15 +1,33 @@
 package app.crmchat.android
 
+import android.content.ActivityNotFoundException
+import android.content.ContentValues
+import android.content.Intent
+import android.net.Uri
 import android.content.pm.ApplicationInfo
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.util.Log
 import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
+import java.io.File
+import org.json.JSONObject
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
 
 class MainActivity : TauriActivity() {
+  private var page: WebView? = null
+
   override fun onCreate(savedInstanceState: Bundle?) {
     // The test build (debug, app.crmchat.android.test) lets the integration
     // scenarios drive the page over the WebView's DevTools socket. The
@@ -43,6 +61,8 @@ class MainActivity : TauriActivity() {
    */
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    page = webView
+    webView.addJavascriptInterface(Bridge(), "CrmAndroid")
     onBackPressedDispatcher.addCallback(
       this,
       object : OnBackPressedCallback(true) {
@@ -57,9 +77,260 @@ class MainActivity : TauriActivity() {
         }
       },
     )
+    // wry sets its WebViewClient after this hook, in the same main-thread
+    // task: wrap it once that has run.
+    webView.post { guardRenderer(webView) }
+  }
+
+  /**
+   * A dead renderer must not take the app down. When a WebView's renderer
+   * crashes or Android kills it for memory, Chromium aborts the whole app
+   * unless the WebViewClient handles `onRenderProcessGone`, and wry's
+   * (RustWebViewClient) does not. So the app wraps wry's client in
+   * [RenderGuard], which passes every other callback to it unchanged. Before
+   * Android 8.0 the renderer runs in the app's own process: nothing to catch.
+   */
+  private fun guardRenderer(webView: WebView) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+      return
+    }
+    val client = webView.webViewClient
+    if (client !is RenderGuard) {
+      webView.webViewClient = RenderGuard(client, ::renderProcessGone)
+    }
+  }
+
+  /**
+   * The page's renderer is gone: the WebView cannot be used again, so it is
+   * taken out and destroyed, and the activity is recreated. wry treats that
+   * as a configuration change: it keeps its state and builds a new WebView
+   * that loads the page again, while the Telegram client (and an upload it
+   * was sending) runs on. The line goes to logcat with the page's own.
+   */
+  private fun renderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+    val cause = if (detail.didCrash()) "crashed" else "was killed for memory"
+    Log.e(LOG_TAG, "crm-chat: the page's renderer $cause; reloading the page")
+    (view.parent as? ViewGroup)?.removeView(view)
+    view.destroy()
+    if (view === page) {
+      page = null
+      reloadPage()
+    }
+    return true
+  }
+
+  // The renderer died while the app was away.
+  private var reloadOnStart = false
+
+  /**
+   * Brings the page back after its renderer died: at once while the app is
+   * on screen, else once it comes back (Android kills a background app's
+   * renderer for memory, and reloading there would only be killed again).
+   * A renderer that dies over and over is left dead after a few tries.
+   */
+  private fun reloadPage() {
+    if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+      reloadOnStart = true
+      return
+    }
+    val now = SystemClock.elapsedRealtime()
+    while (restarts.isNotEmpty() && now - restarts.first() > RESTART_WINDOW_MS) {
+      restarts.removeFirst()
+    }
+    if (restarts.size >= MAX_RESTARTS) {
+      Log.e(LOG_TAG, "crm-chat: the page's renderer keeps dying; not reloading it again")
+      return
+    }
+    restarts.addLast(now)
+    recreate()
+  }
+
+  /**
+   * The WebView keeps the page "visible" while the app is in the background
+   * (no `visibilitychange`), so the app tells the page when it goes and
+   * comes back (APP_EVENT in web/src/main.ts): the account's online status
+   * and the page's reconnecting after a while away follow it.
+   */
+  override fun onStart() {
+    super.onStart()
+    if (reloadOnStart) {
+      reloadOnStart = false
+      reloadPage()
+      return
+    }
+    tellPage(true)
+  }
+
+  override fun onStop() {
+    tellPage(false)
+    super.onStop()
+  }
+
+  private fun tellPage(visible: Boolean) {
+    page?.evaluateJavascript(
+      "document.dispatchEvent(new CustomEvent('crm:app', { detail: $visible }))",
+      null,
+    )
+  }
+
+  /**
+   * What the page asks of the app (`CrmAndroid` in web/src/telegram.ts).
+   * A WebView ignores a page's download links, so Save copies the file
+   * TDLib downloaded into Downloads itself.
+   */
+  inner class Bridge {
+    /**
+     * Copies a file from the app's own data (TDLib's directory) to
+     * Downloads under `name`, on a thread of its own: a call from the page
+     * holds up its script, and every call to the app, until it returns, so
+     * a big file would freeze the page. The page then gets a `crm:saved`
+     * event with `ticket` and where the file went ("" when it could not).
+     */
+    @JavascriptInterface
+    fun saveLater(path: String, name: String, mime: String, ticket: String) {
+      Thread {
+        val where = save(path, name, mime)
+        runOnUiThread { tellSaved(ticket, where) }
+      }.start()
+    }
+
+    /**
+     * A timing line from the page (`diag` in web/src/diag.ts), for the log
+     * beside the client's own: a release WebView keeps the page's console
+     * out of logcat.
+     */
+    @JavascriptInterface
+    fun log(line: String) {
+      Log.i(LOG_TAG, line.take(500))
+    }
+
+    /**
+     * Opens a link from a message in the phone's browser, mail or phone app
+     * (`openLink` in web/src/telegram.ts). Only web, mail and phone links.
+     */
+    @JavascriptInterface
+    fun openUrl(url: String) {
+      val uri = Uri.parse(url)
+      if (uri.scheme?.lowercase() !in setOf("http", "https", "mailto", "tel")) {
+        return
+      }
+      runOnUiThread {
+        try {
+          startActivity(Intent(Intent.ACTION_VIEW, uri))
+        } catch (error: ActivityNotFoundException) {
+          // Nothing on the phone opens it.
+        }
+      }
+    }
+
+    /** Streamer mode: hides the app from screenshots and screen capture. */
+    @JavascriptInterface
+    fun setSecure(secure: Boolean) {
+      runOnUiThread {
+        if (secure) {
+          window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+          window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+      }
+    }
+  }
+
+  /** Where `path` went in Downloads, or "" when it could not go. */
+  private fun save(path: String, name: String, mime: String): String =
+    try {
+      val source = File(path).canonicalFile
+      val data = File(applicationInfo.dataDir).canonicalPath + File.separator
+      // Only the app's own files, and none of TDLib's databases (its
+      // binlog holds the account's key): the page cannot name any other.
+      val database = source.name.endsWith(".binlog") || source.name.contains(".sqlite")
+      if (!source.path.startsWith(data) || !source.isFile || database) {
+        ""
+      } else {
+        saveToDownloads(source, safeName(name), mime)
+      }
+    } catch (error: Exception) {
+      Log.e(LOG_TAG, "crm-chat: could not save a file: ${error.javaClass.simpleName}")
+      ""
+    }
+
+  private fun tellSaved(ticket: String, where: String) {
+    val detail = JSONObject().put("ticket", ticket).put("where", where)
+    page?.evaluateJavascript(
+      "document.dispatchEvent(new CustomEvent('crm:saved', { detail: $detail }))",
+      null,
+    )
+  }
+
+  private fun safeName(name: String): String {
+    val cleaned = name.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "_").trim().take(120)
+    return if (cleaned.isEmpty() || cleaned.startsWith(".")) "file$cleaned" else cleaned
+  }
+
+  private fun saveToDownloads(source: File, name: String, mime: String): String {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val values = ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+        put(MediaStore.MediaColumns.MIME_TYPE, mime.ifEmpty { "application/octet-stream" })
+        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+        // Hidden from other apps until it is all there.
+        put(MediaStore.MediaColumns.IS_PENDING, 1)
+      }
+      val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return ""
+      try {
+        contentResolver.openOutputStream(uri)?.use { out ->
+          source.inputStream().use { it.copyTo(out) }
+        } ?: throw java.io.IOException("no output stream")
+        contentResolver.update(
+          uri,
+          ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+          null,
+          null,
+        )
+      } catch (error: Exception) {
+        // No half-copied file left in Downloads.
+        contentResolver.delete(uri, null, null)
+        throw error
+      }
+      return "${Environment.DIRECTORY_DOWNLOADS}/$name"
+    }
+    // Before Android 10 the shared Downloads needs a storage permission;
+    // the app's own Downloads folder does not. A file there already keeps
+    // its name: this one is numbered, "name (1).ext".
+    val dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return ""
+    dir.mkdirs()
+    val target = freeFile(dir, name)
+    try {
+      source.copyTo(target, overwrite = false)
+    } catch (error: Exception) {
+      target.delete()
+      throw error
+    }
+    return target.path
+  }
+
+  private fun freeFile(dir: File, name: String): File {
+    val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+    val stem = name.substring(0, dot)
+    val extension = name.substring(dot)
+    var candidate = File(dir, name)
+    var number = 1
+    while (candidate.exists()) {
+      candidate = File(dir, "$stem ($number)$extension")
+      number += 1
+    }
+    return candidate
   }
 
   private companion object {
+    const val LOG_TAG = "CrmChatPage"
+
+    // At most this many reloads of the page within the window. The times
+    // outlive the activity, which each reload makes anew.
+    const val MAX_RESTARTS = 3
+    const val RESTART_WINDOW_MS = 60_000L
+    val restarts = ArrayDeque<Long>()
+
     // BACK_EVENT in web/src/main.ts. Its result is "true" when the page
     // cancelled the event; before the page loads it is "false" or "null".
     const val ASK_PAGE =

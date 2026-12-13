@@ -3,7 +3,10 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
+import { ChatActivity } from './activity'
 import type { ChatKind } from './generated/core'
+import { Poll } from './poll'
+import { Schedule } from './sendOptions'
 
 export const MediaKind = Schema.Literals([
   'photo',
@@ -44,13 +47,100 @@ export const Media = Schema.Struct({
   destroyed: Schema.optional(Schema.Boolean),
   // A voice note's loudness over time, 0–31 per sample.
   waveform: Schema.optional(Schema.Array(Schema.Number)),
+  // A sticker's pack, to open it from the sticker.
+  setId: Schema.optional(Schema.String),
+  // A voice or round video message someone played: this account for an
+  // incoming one, the other side for one sent.
+  listened: Schema.optional(Schema.Boolean),
 })
 export type Media = typeof Media.Type
+
+/** One emoji reaction: how many reacted, and whether this account did. */
+export const Reaction = Schema.Struct({
+  emoji: Schema.String,
+  count: Schema.Number,
+  chosen: Schema.Boolean,
+  // A custom emoji reaction's id; `emoji` is then ''.
+  custom: Schema.optional(Schema.String),
+})
+
+/**
+ * A run of a message's text that Telegram marks (crates/telegram's
+ * `Entity`): offsets and lengths in UTF-16 code units, as strings index.
+ * `type`: bold, italic, underline, strike, spoiler, code, pre, quote, url,
+ * textUrl (with `url`), mention, mentionName, email, phone, customEmoji
+ * (with `id`).
+ */
+export const Entity = Schema.Struct({
+  offset: Schema.Number,
+  length: Schema.Number,
+  type: Schema.String,
+  url: Schema.optional(Schema.String),
+  id: Schema.optional(Schema.String),
+})
+export type Entity = typeof Entity.Type
+
+/** Telegram's animation of a message that is one emoji. */
+export const BigEmoji = Schema.Struct({
+  fileId: Schema.Number,
+  mime: Schema.String,
+  width: Schema.Number,
+  height: Schema.Number,
+})
+export type BigEmoji = typeof BigEmoji.Type
+
+/** A custom emoji's sticker (crates/telegram's `CustomEmoji`). */
+export const CustomEmoji = Schema.Struct({
+  id: Schema.String,
+  fileId: Schema.Number,
+  mime: Schema.String,
+  thumbFileId: Schema.optional(Schema.Number),
+  emoji: Schema.String,
+})
+export type CustomEmoji = typeof CustomEmoji.Type
+export type Reaction = typeof Reaction.Type
+
+/** A message's author: `user:<id>` or `chat:<id>`, and the name. */
+export const Sender = Schema.Struct({ id: Schema.String, name: Schema.String })
+export type Sender = typeof Sender.Type
+
+/** The message a reply answers, as Telegram quotes it above the reply. */
+export const Reply = Schema.Struct({
+  messageId: Schema.String,
+  // Set when the replied message is in another chat.
+  chatId: Schema.optional(Schema.String),
+  sender: Schema.String,
+  text: Schema.String,
+})
+export type Reply = typeof Reply.Type
+
+/**
+ * Who a forwarded message is from, and where a tap on "Forwarded from"
+ * goes (crates/telegram's `Forward`, TDLib's ids): the original message
+ * (`chatId`, `messageId`), the message a Saved Messages copy was forwarded
+ * from (`savedChatId`, `savedMessageId`), or the user in `source`.
+ */
+export const ForwardInfo = Schema.Struct({
+  from: Schema.String,
+  source: Schema.optional(Schema.String),
+  origin: Schema.optional(
+    Schema.Literals(['User', 'Hidden', 'Chat', 'Channel']),
+  ),
+  chatId: Schema.optional(Schema.String),
+  messageId: Schema.optional(Schema.String),
+  savedChatId: Schema.optional(Schema.String),
+  savedMessageId: Schema.optional(Schema.String),
+})
+export type ForwardInfo = typeof ForwardInfo.Type
 
 export const ChatLine = Schema.Struct({
   // Telegram message id; absent in fixtures. Keys the thread's virtual list.
   id: Schema.optional(Schema.String),
   text: Schema.String,
+  // Telegram's formatting and custom emoji in `text`.
+  entities: Schema.optional(Schema.Array(Entity)),
+  // Telegram's animation, when the message is one emoji.
+  bigEmoji: Schema.optional(BigEmoji),
   // Unix seconds; absent in fixtures. Draws day separators.
   date: Schema.optional(Schema.Number),
   mine: Schema.Boolean,
@@ -63,8 +153,122 @@ export const ChatLine = Schema.Struct({
   failed: Schema.optional(
     Schema.Struct({ error: Schema.String, retry: Schema.Boolean }),
   ),
+  sender: Schema.optional(Sender),
+  reply: Schema.optional(Reply),
+  // A forwarded message: who it is from, and where a tap goes.
+  forward: Schema.optional(ForwardInfo),
+  // Photos and videos sent together share an album id.
+  album: Schema.optional(Schema.String),
+  edited: Schema.optional(Schema.Boolean),
+  reactions: Schema.optional(Schema.Array(Reaction)),
+  // Texts this client saw before others edited it, oldest first.
+  earlier: Schema.optional(Schema.Array(Schema.String)),
+  // Deleted in Telegram; this client's copy of what it received.
+  deleted: Schema.optional(Schema.Boolean),
+  // Pinned in its chat.
+  pinned: Schema.optional(Schema.Boolean),
+  // The forum topic or comment thread it is in, as that thread's chat id
+  // ends: 't5', 'c1048576' (topics.ts).
+  thread: Schema.optional(Schema.String),
+  // A channel post's number of comments, when the channel has a
+  // discussion group.
+  comments: Schema.optional(Schema.Number),
+  // A poll or quiz (poll.ts); `text` is its question.
+  poll: Schema.optional(Poll),
+  // A scheduled message: when it goes out. Never in the thread.
+  scheduled: Schema.optional(Schedule),
 })
 export type ChatLine = typeof ChatLine.Type
+
+/** A tab of a chat's profile: Saved Messages' chats, or shared media. */
+export const SharedTab = Schema.Literals([
+  'chats',
+  'messages',
+  'media',
+  'files',
+  'links',
+  'music',
+  'voice',
+  'gifs',
+])
+export type SharedTab = typeof SharedTab.Type
+
+/** Who or what a chat is (crates/telegram's `ChatProfile`). */
+export const ProfileInfo = Schema.Struct({
+  username: Schema.String,
+  phone: Schema.String,
+  bio: Schema.String,
+  members: Schema.Number,
+})
+export type ProfileInfo = typeof ProfileInfo.Type
+
+/** A chat Saved Messages has messages from (a Saved Messages topic). */
+export const SavedTopic = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  kind: Schema.String,
+  photo: Schema.optional(Schema.Number),
+  text: Schema.String,
+  date: Schema.Number,
+  pinned: Schema.Boolean,
+  order: Schema.String,
+})
+export type SavedTopic = typeof SavedTopic.Type
+
+/** A chat's open profile: its tab, what it lists, and where more starts. */
+export const ProfileState = Schema.Struct({
+  chatId: Schema.String,
+  tab: SharedTab,
+  // A Saved Messages topic filtering it.
+  topic: Schema.optional(Schema.String),
+  info: Schema.optional(ProfileInfo),
+  // Telegram's count for each shared media tab.
+  counts: Schema.Record(Schema.String, Schema.Number),
+  topics: Schema.Array(SavedTopic),
+  items: Schema.Array(ChatLine),
+  status: Schema.Literals(['Loading', 'Loaded', 'Failed']),
+  next: Schema.optional(Schema.String),
+})
+export type ProfileState = typeof ProfileState.Type
+
+/** One of the account's Telegram folders. */
+export const Folder = Schema.Struct({
+  id: Schema.Number,
+  title: Schema.String,
+  icon: Schema.String,
+})
+export type Folder = typeof Folder.Type
+
+/** How a chat's history is: still loading, loaded, or failed to load. */
+export const HistoryState = Schema.Literals(['Loading', 'Loaded', 'Failed'])
+export type HistoryState = typeof HistoryState.Type
+
+/** The connection to Telegram, as its apps say it in their title. */
+export const Connection = Schema.Literals([
+  'WaitingForNetwork',
+  'ConnectingToProxy',
+  'Connecting',
+  'Updating',
+  'Ready',
+])
+export type Connection = typeof Connection.Type
+
+/** What the chat list's title says for a connection, '' once ready. */
+export const connectionLabel = (state: Connection | undefined): string => {
+  switch (state) {
+    case 'WaitingForNetwork':
+      return 'Waiting for network…'
+    case 'ConnectingToProxy':
+      return 'Connecting to proxy…'
+    case 'Connecting':
+    case undefined:
+      return 'Connecting…'
+    case 'Updating':
+      return 'Updating…'
+    case 'Ready':
+      return ''
+  }
+}
 
 export const StoredFace = Schema.Struct({
   id: Schema.String,
@@ -84,6 +288,40 @@ export const StoredFace = Schema.Struct({
   // The chat photo: its small file, and a tiny inline JPEG (base64).
   photo: Schema.optional(Schema.Number),
   mini: Schema.optional(Schema.String),
+  // The chat as Telegram lists it: title and kind (for a chat new to the
+  // page), pinned, in the Archive, its sort key (larger first; a decimal
+  // string, past a JavaScript number), and muted.
+  title: Schema.optional(Schema.String),
+  kind: Schema.optional(
+    Schema.Literals(['Dialog', 'Group', 'Channel', 'Saved']),
+  ),
+  pinned: Schema.optional(Schema.Boolean),
+  archived: Schema.optional(Schema.Boolean),
+  order: Schema.optional(Schema.String),
+  muted: Schema.optional(Schema.Boolean),
+  // The account's Telegram folders the chat is in.
+  folders: Schema.optional(Schema.Array(Schema.Number)),
+  // Marked unread by hand, whatever its count.
+  markedUnread: Schema.optional(Schema.Boolean),
+  // Seconds after which new messages are deleted (Telegram's auto-delete);
+  // 0 or absent when off.
+  autoDelete: Schema.optional(Schema.Number),
+  // "Delete chat" may delete it for the other side too.
+  canDeleteForAll: Schema.optional(Schema.Boolean),
+  // The chat has scheduled messages: the header shows their button.
+  scheduled: Schema.optional(Schema.Boolean),
+  // The newest of this account's messages the other side has read: the
+  // thread's double checks.
+  readOutbox: Schema.optional(Schema.String),
+  // The history: loading, loaded or failed. Absent before it was asked for.
+  history: Schema.optional(HistoryState),
+  // After a jump to an older message the newest ones are not loaded:
+  // 'Idle' or 'Loading' a page after `lines`' last. Absent when they are.
+  newer: Schema.optional(Schema.Literals(['Idle', 'Loading'])),
+  // A forum shown as topics: it opens to its topic list (topics.ts), and
+  // the topic of its last message.
+  forum: Schema.optional(Schema.Boolean),
+  thread: Schema.optional(Schema.String),
 })
 export type StoredFace = typeof StoredFace.Type
 
@@ -99,6 +337,22 @@ export type ChatFace = {
   readonly date?: number | undefined
   readonly photo?: number | undefined
   readonly mini?: string | undefined
+  readonly title?: string | undefined
+  readonly kind?: ChatKind | undefined
+  readonly pinned?: boolean | undefined
+  readonly archived?: boolean | undefined
+  readonly order?: string | undefined
+  readonly muted?: boolean | undefined
+  readonly folders?: ReadonlyArray<number> | undefined
+  readonly markedUnread?: boolean | undefined
+  readonly autoDelete?: number | undefined
+  readonly canDeleteForAll?: boolean | undefined
+  readonly scheduled?: boolean | undefined
+  readonly readOutbox?: string | undefined
+  readonly history?: HistoryState | undefined
+  readonly newer?: 'Idle' | 'Loading' | undefined
+  readonly forum?: boolean | undefined
+  readonly thread?: string | undefined
 }
 
 /** Whether older messages may exist before the loaded ones. */
@@ -196,6 +450,43 @@ export const sizeLabel = (bytes: number): string => {
   return `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`
 }
 
+/** Where an account's background download of every chat is. */
+export const BackfillStatus = Schema.Struct({
+  done: Schema.Number,
+  total: Schema.Number,
+  current: Schema.String,
+  wait: Schema.Number,
+  finished: Schema.Boolean,
+})
+export type BackfillStatus = typeof BackfillStatus.Type
+
+/** A forum topic's name, icon and state (crates/telegram's `TopicInfo`). */
+export const TopicInfo = Schema.Struct({
+  id: Schema.Number,
+  name: Schema.String,
+  // The icon's colour (RGB), and its custom emoji's id.
+  color: Schema.Number,
+  emoji: Schema.optional(Schema.String),
+  // The General topic every forum has; closed to all but admins; hidden
+  // (the General topic only).
+  general: Schema.optional(Schema.Boolean),
+  closed: Schema.optional(Schema.Boolean),
+  hidden: Schema.optional(Schema.Boolean),
+})
+export type TopicInfo = typeof TopicInfo.Type
+
+/**
+ * A forum topic's pinned, read and muted state (crates/telegram's
+ * `TopicState`): read up to `readInbox`, a message id.
+ */
+export const TopicState = Schema.Struct({
+  pinned: Schema.Boolean,
+  readInbox: Schema.String,
+  mentions: Schema.Number,
+  muted: Schema.Boolean,
+})
+export type TopicState = typeof TopicState.Type
+
 /** A real-time change from Telegram, in the page's shapes. */
 export const LiveEvent = UiSchema.TaggedEnum({
   NewLine: { chatId: Schema.String, line: ChatLine },
@@ -206,9 +497,40 @@ export const LiveEvent = UiSchema.TaggedEnum({
     chatId: Schema.String,
     messageId: Schema.String,
     text: Schema.String,
+    entities: Schema.optional(Schema.Array(Entity)),
     media: Schema.optional(Media),
+    // A poll's new counts, votes or closing.
+    poll: Schema.optional(Poll),
   },
-  Deleted: { chatId: Schema.String, messageIds: Schema.Array(Schema.String) },
+  // `kept`: of those, the ones this client keeps, marked deleted.
+  Deleted: {
+    chatId: Schema.String,
+    messageIds: Schema.Array(Schema.String),
+    kept: Schema.optional(Schema.Array(Schema.String)),
+  },
+  WasEdited: { chatId: Schema.String, messageId: Schema.String },
+  Reactions: {
+    chatId: Schema.String,
+    messageId: Schema.String,
+    reactions: Schema.Array(Reaction),
+    // A channel post's number of comments, when it changed too.
+    comments: Schema.optional(Schema.Number),
+  },
+  // A forum topic changed: its name, icon or state (`info`), or whether it
+  // is pinned, read or muted (`state`) (topics.ts).
+  Topic: {
+    chatId: Schema.String,
+    topicId: Schema.Number,
+    info: Schema.optional(TopicInfo),
+    state: Schema.optional(TopicState),
+  },
+  Connection: { state: Connection },
+  Folders: { folders: Schema.Array(Folder) },
+  Pinned: {
+    chatId: Schema.String,
+    messageId: Schema.String,
+    pinned: Schema.Boolean,
+  },
   // Secret media was opened, here or on another device: its timer runs.
   Opened: { chatId: Schema.String, messageId: Schema.String },
   // A download or upload moved: `done` of `total` bytes.
@@ -221,6 +543,21 @@ export const LiveEvent = UiSchema.TaggedEnum({
   },
   Preview: { face: StoredFace },
   Status: { chatId: Schema.String, presence: Presence },
+  // Someone's activity in a chat: "typing…", or `Cancel` (activity.ts).
+  Activity: ChatActivity.fields,
+  // "Go to the first message": `loaded` of the chat's messages are on this
+  // device, of about `total` (0: Telegram did not say); `wait` seconds
+  // Telegram asked to wait, 0 when not waiting.
+  HistoryProgress: {
+    chatId: Schema.String,
+    loaded: Schema.Number,
+    total: Schema.Number,
+    wait: Schema.Number,
+  },
+  // The background download of every chat: `done` of `total` chats, the
+  // one it is on ('' between chats), a flood wait, and whether this pass is
+  // through every chat.
+  Backfill: BackfillStatus.fields,
 })
 export type LiveEvent = typeof LiveEvent.Type
 

@@ -65,6 +65,11 @@ pub async fn retry(entry: Entry, failed_id: i64, client_id: i32) -> Option<crate
     if entry.retries >= MAX_RETRIES {
         return None;
     }
+    crate::diag!(
+        "send {} failed; sending its file again (try {})",
+        entry.message_id,
+        entry.retries + 2
+    );
     // The file at a new path: TDLib knows files by path, and at the old
     // one it still holds the half-finished upload it gave up on, which it
     // would try to continue (and stall) instead of starting over.
