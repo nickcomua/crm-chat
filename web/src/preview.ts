@@ -12,6 +12,7 @@ import {
   update,
   view,
 } from './main'
+import { topicsPreview } from './topicsPreview'
 
 const previewQrImage =
   'data:image/svg+xml,' +
@@ -264,6 +265,115 @@ const previewModel = (screen: string): Model => {
       ),
     })
   }
+  // `?screen=polls`: a poll to vote in, one voted, a quiz answered wrong
+  // and a closed one; `?screen=scheduled`: a chat's scheduled messages.
+  if (screen === 'polls' || screen === 'scheduled') {
+    const model = shell(base)
+    const now = Math.floor(Date.now() / 1000)
+    const option = (
+      id: number,
+      text: string,
+      voters = 0,
+      percent = 0,
+      chosen = false,
+    ) => ({ id, text, voters, percent, chosen })
+    const poll = (
+      id: string,
+      mine: boolean,
+      shown: NonNullable<ChatLine['poll']>,
+    ): ChatLine => ({
+      id,
+      text: shown.question,
+      mine,
+      time: '12:00',
+      date: now - 120,
+      poll: shown,
+    })
+    const polls: ReadonlyArray<ChatLine> = [
+      poll('1048576', false, {
+        id: '1',
+        question: 'Where do we meet on Friday?',
+        options: [option(0, 'The quay'), option(1, 'The old mill')],
+        total: 3,
+        anonymous: true,
+        multiple: false,
+        quiz: false,
+        closed: false,
+      }),
+      poll('2097152', true, {
+        id: '2',
+        question: 'Which builds should we keep?',
+        options: [
+          option(0, 'Nightly', 5, 63, true),
+          option(1, 'Weekly', 2, 25),
+          option(2, 'Release only', 1, 12),
+        ],
+        total: 8,
+        anonymous: false,
+        multiple: false,
+        quiz: false,
+        closed: false,
+        revocable: true,
+      }),
+      poll('3145728', false, {
+        id: '3',
+        question: 'Which planet is closest to the Sun?',
+        options: [option(0, 'Mercury', 4, 67), option(1, 'Venus', 2, 33, true)],
+        total: 6,
+        anonymous: true,
+        multiple: false,
+        quiz: true,
+        correct: [0],
+        explanation: 'Mercury orbits at about 0.39 AU.',
+        closed: false,
+      }),
+      poll('4194304', true, {
+        id: '4',
+        question: 'Lunch on Monday?',
+        options: [option(0, 'Pizza', 4, 80), option(1, 'Soup', 1, 20)],
+        total: 5,
+        anonymous: true,
+        multiple: true,
+        quiz: false,
+        closed: true,
+      }),
+    ]
+    const at = (id: string, text: string, hours: number): ChatLine => ({
+      id,
+      text,
+      mine: true,
+      time: '',
+      scheduled: { _tag: 'At', date: now + hours * 3600 },
+    })
+    return UiStruct.evolve(model, {
+      maybeOpenChatId: Option.some('ada'),
+      faces: model.faces.map(face =>
+        face.id !== 'ada'
+          ? face
+          : screen === 'polls'
+            ? { ...face, lines: polls }
+            : { ...face, scheduled: true },
+      ),
+      schedule: current =>
+        screen === 'polls'
+          ? current
+          : {
+              ...current,
+              list: Option.some({
+                chatId: 'ada',
+                status: 'Loaded' as const,
+                lines: [
+                  at('16777220', 'Happy birthday!', 20),
+                  at('33554436', 'The report is attached.', 50),
+                  {
+                    ...at('50331652', 'Call me when you are back.', 0),
+                    scheduled: { _tag: 'WhenOnline' as const },
+                  },
+                ],
+              }),
+            },
+    })
+  }
   if (screen === 'media' || screen === 'media-viewer') {
     const model = shell(base)
     return UiStruct.evolve(model, {
@@ -319,9 +429,14 @@ const previewModel = (screen: string): Model => {
       maybeOpenChatId: Option.some('ada'),
       recording: () =>
         Option.some({
+          kind: 'Voice' as const,
           send: false,
           elapsed: 4.2,
           levels: Array.from({ length: 40 }, (_, index) => (index % 7) / 7),
+          held: false,
+          cancelling: false,
+          front: true,
+          cameras: 0,
         }),
     })
   }
@@ -339,7 +454,6 @@ const previewModel = (screen: string): Model => {
   if (screen === 'menu') {
     return UiStruct.evolve(shell(base), {
       menuOpen: true,
-      moreOpen: true,
     })
   }
   if (screen === 'chat-menu') {
@@ -357,7 +471,8 @@ const previewModel = (screen: string): Model => {
       accounts: [{ id: 'preview', title: 'You', chats: [] }],
     })
   }
-  return base
+  // `?screen=topics`, `topic` and `comments` (topicsPreview.ts).
+  return topicsPreview(screen, shell(base)) ?? base
 }
 
 export const PreviewApp = AppDef.make({

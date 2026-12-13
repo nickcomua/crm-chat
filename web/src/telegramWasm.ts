@@ -7,6 +7,7 @@
 // there is nothing to save from the page.
 
 import type { Reply, Request } from './telegramProtocol'
+import workerScript from './telegramWorker.ts?worker&url'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -40,10 +41,19 @@ const telegramWorker = (): Worker => {
   if (worker !== undefined) {
     return worker
   }
-  const started = new Worker(new URL('./telegramWorker.ts', import.meta.url), {
-    type: 'module',
-    name: 'telegram',
-  })
+  // Started from a `blob:` URL that imports the worker's script, so the
+  // worker runs under the page's Content Security Policy: a worker from the
+  // site's own URL would have none, and could open a socket to any host.
+  // The policy lets it reach only Telegram's WebSocket hosts.
+  const script = new URL(workerScript, location.href).href
+  const started = new Worker(
+    URL.createObjectURL(
+      new Blob([`import ${JSON.stringify(script)}`], {
+        type: 'text/javascript',
+      }),
+    ),
+    { type: 'module', name: 'telegram' },
+  )
   started.addEventListener('message', (event: MessageEvent<unknown>) => {
     const reply = event.data
     if (!isReply(reply)) {

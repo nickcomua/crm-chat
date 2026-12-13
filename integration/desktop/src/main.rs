@@ -13,6 +13,12 @@ use std::path::{Path, PathBuf};
 
 use crm_chat_telegram::{database_root, AuthStep, Client};
 
+// `peer-do poll|poll-voters|poll-vote|poll-clean|scheduled|unschedule|has`.
+mod join_typing;
+mod polls_schedule;
+// `peer-do forum-fixture|forum-send|forum-has|comments-fixture|comments-post|comments-has`.
+mod threads;
+
 const LOGIN_PROBE: &str = "login-probe";
 
 struct RemovedOnDrop(PathBuf);
@@ -437,23 +443,27 @@ fn test_user_id(slot: u8) -> Result<i64, String> {
     std::env::var(format!("TG_USER_NUMERIC_ID_{slot}"))
         .ok()
         .and_then(|id| id.trim().parse::<i64>().ok())
-        .ok_or_else(|| {
-            format!("TG_USER_NUMERIC_ID_{slot} is unset")
-        })
+        .ok_or_else(|| format!("TG_USER_NUMERIC_ID_{slot} is unset"))
 }
 
 /// The saved account that is integration-test account `slot` (1 or 2).
 /// With `TG_USER_NUMERIC_ID_<slot>` set it is the account with that Telegram
 /// user id; otherwise every saved account counts as a test account and slot
 /// 1 is the first (the one that approves the web login), slot 2 the next.
-async fn test_account(client: &Client, saved: &[crm_chat_telegram::Account], slot: u8) -> Result<String, String> {
+async fn test_account(
+    client: &Client,
+    saved: &[crm_chat_telegram::Account],
+    slot: u8,
+) -> Result<String, String> {
     if let Ok(want) = test_user_id(slot) {
         for account in saved {
             if client.me(&account.id).await.map(|(user, _)| user) == Ok(want) {
                 return Ok(account.id.clone());
             }
         }
-        return Err(format!("integration-test account {slot} is not among the saved accounts"));
+        return Err(format!(
+            "integration-test account {slot} is not among the saved accounts"
+        ));
     }
     saved
         .get(usize::from(slot) - 1)
@@ -483,6 +493,47 @@ async fn two_accounts() -> Result<Pair, String> {
     })
 }
 
+/// The group both accounts are in, for steps that need two senders.
+const TEST_GROUP: &str = "crm-chat test group";
+
+/// B's chat id for the shared test group.
+async fn test_group(pair: &Pair) -> Result<String, String> {
+    let find = |account: &str| {
+        let account = account.to_owned();
+        async move {
+            pair.client
+                .search_chats(&account, TEST_GROUP)
+                .await
+                .map(|found| {
+                    found
+                        .into_iter()
+                        .find(|found| {
+                            found.row.title == TEST_GROUP
+                                && found.row.kind == crm_chat_telegram::ChatKind::Group
+                        })
+                        .map(|found| found.row.id)
+                })
+        }
+    };
+    if let Some(group) = find(&pair.b).await? {
+        return Ok(group);
+    }
+    // A's test group, without B yet: A adds B once (later runs find B in
+    // it), so a group has messages from both.
+    let a_group = find(&pair.a)
+        .await?
+        .ok_or_else(|| format!("neither account is in a group named {TEST_GROUP}"))?;
+    let (b_user, _) = pair.client.me(&pair.b).await?;
+    pair.client.add_member(&pair.a, &a_group, b_user).await?;
+    for _ in 0..30 {
+        if let Some(group) = find(&pair.b).await? {
+            return Ok(group);
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+    Err(format!("B was added to {TEST_GROUP} but does not see it"))
+}
+
 /// The chat between the two accounts: `(a's chat id, b's chat id)`.
 async fn pair_chats(pair: &Pair) -> Result<(String, String), String> {
     let (a_user, _) = pair.client.me(&pair.a).await?;
@@ -509,12 +560,22 @@ async fn peer() -> Result<(), String> {
 }
 
 /// B sends to A: `peer-send text <message>` or
-/// `peer-send <kind> <file> [self-destruct seconds]`.
-async fn peer_send(kind: &str, value: &str, destruct: Option<&str>) -> Result<(), String> {
+/// `peer-send <kind> <file> [self-destruct seconds, or - for none] [duration seconds]`.
+/// Prints the sent message's id in B's chat (`peer-send: id <id>`), which
+/// `peer-do played` takes.
+async fn peer_send(
+    kind: &str,
+    value: &str,
+    destruct: Option<&str>,
+    duration: Option<&str>,
+) -> Result<(), String> {
     let pair = two_accounts().await?;
     let (_, b_chat) = pair_chats(&pair).await?;
+    let sending = std::time::Instant::now();
     let sent = if kind == "text" {
-        pair.client.send_message(&pair.b, &b_chat, value).await?
+        pair.client
+            .send_message(&pair.b, &b_chat, value, None)
+            .await?
     } else {
         let bytes = std::fs::read(value).map_err(|_| "could not read the media file".to_owned())?;
         let upload: crm_chat_telegram::Upload = serde_json::from_value(serde_json::json!({
@@ -523,8 +584,10 @@ async fn peer_send(kind: &str, value: &str, destruct: Option<&str>) -> Result<()
             "data": base64(&bytes),
             "width": 320,
             "height": 320,
-            "duration": 3,
-            "selfDestruct": destruct.map(|s| s.parse::<i32>().unwrap_or(0)),
+            "duration": duration.and_then(|s| s.parse::<i32>().ok()).unwrap_or(3),
+            "selfDestruct": destruct
+                .filter(|s| !s.is_empty() && *s != "-")
+                .map(|s| s.parse::<i32>().unwrap_or(0)),
             // A rising and falling shape, so the voice note has a waveform.
             "waveform": if kind == "voice" {
                 crm_chat_telegram::encode_waveform(
@@ -537,23 +600,742 @@ async fn peer_send(kind: &str, value: &str, destruct: Option<&str>) -> Result<()
         .map_err(|_| "bad upload".to_owned())?;
         pair.client.send_media(&pair.b, &b_chat, upload).await?
     };
-    // Wait for TDLib's word that Telegram has the message: exiting earlier
-    // cancels the upload. (A message still uploading is not in the chat's
-    // history, so reading history cannot tell.)
+    let queued = sending.elapsed();
+    let ids = wait_sent(&pair, &[sent.id], kind).await?;
+    if let Some(id) = ids.first() {
+        println!("peer-send: id {id}");
+    }
+    println!(
+        "peer-send: pass ({kind}) queued in {} ms, sent in {} ms",
+        queued.as_millis(),
+        sending.elapsed().as_millis()
+    );
+    pair.client.close().await;
+    Ok(())
+}
+
+/// Times a voice message sent over connections that died without a word,
+/// as a phone's do when its network changes or a carrier drops them while
+/// idle. B sends one voice message, writes `<signals>/ready` and waits for
+/// `<signals>/dropped`: meanwhile the caller (in this process's own network
+/// namespace) silently drops every connection open by then. Then B sends
+/// another. `mode`: `offline` (TDLib's start), `online` (the account set
+/// online first), or `network` (offline, and TDLib told the network changed
+/// before the second send, as the page does on a phone).
+async fn peer_send_stale(file: &str, signals: &Path, mode: &str) -> Result<(), String> {
+    let pair = two_accounts().await?;
+    let (_, b_chat) = pair_chats(&pair).await?;
+    if mode == "online" {
+        pair.client.set_online(&pair.b, true).await?;
+    }
+    let bytes = std::fs::read(file).map_err(|_| "could not read the voice file".to_owned())?;
+    let upload = || -> Result<crm_chat_telegram::Upload, String> {
+        serde_json::from_value(serde_json::json!({
+            "kind": "voice",
+            "name": "voice.ogg",
+            "data": base64(&bytes),
+            "width": 0,
+            "height": 0,
+            "duration": 10,
+        }))
+        .map_err(|_| "bad upload".to_owned())
+    };
+    let sending = std::time::Instant::now();
+    let sent = pair.client.send_media(&pair.b, &b_chat, upload()?).await?;
+    wait_sent(&pair, &[sent.id], "first voice message").await?;
+    println!(
+        "peer-send-stale: first sent in {} ms",
+        sending.elapsed().as_millis()
+    );
+    std::fs::write(signals.join("ready"), "").map_err(|_| "could not signal".to_owned())?;
+    while !signals.join("dropped").exists() {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let sending = std::time::Instant::now();
+    if mode == "network" {
+        pair.client.network_changed(&pair.b).await?;
+    }
+    let sent = pair.client.send_media(&pair.b, &b_chat, upload()?).await?;
+    wait_sent(&pair, &[sent.id], "second voice message").await?;
+    println!(
+        "peer-send-stale: pass ({mode}) second sent over dropped connections in {} ms",
+        sending.elapsed().as_millis()
+    );
+    pair.client.close().await;
+    Ok(())
+}
+
+/// Waits for TDLib's word that Telegram has B's messages: exiting earlier
+/// cancels an upload. (A message still uploading is not in the chat's
+/// history, so reading history cannot tell.) Resolves to their ids once
+/// sent, in the order of `ids`.
+async fn wait_sent(pair: &Pair, ids: &[String], what: &str) -> Result<Vec<String>, String> {
+    Ok(wait_sent_by(pair, &pair.b, ids, what)
+        .await?
+        .into_iter()
+        .map(|message| message.id)
+        .collect())
+}
+
+/// `wait_sent` for either account's messages; resolves to the messages as
+/// Telegram has them, in the order of `ids`.
+async fn wait_sent_by(
+    pair: &Pair,
+    account: &str,
+    ids: &[String],
+    what: &str,
+) -> Result<Vec<crm_chat_telegram::Message>, String> {
+    let mut sent: std::collections::HashMap<String, crm_chat_telegram::Message> =
+        std::collections::HashMap::new();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
-    'sent: loop {
+    while ids.iter().any(|id| !sent.contains_key(id)) {
         if std::time::Instant::now() >= deadline {
-            return Err(format!("the {kind} did not finish sending in 300 s"));
+            return Err(format!("the {what} did not finish sending in 300 s"));
         }
-        for event in pair.client.updates(&pair.b).await? {
-            if let crm_chat_telegram::LiveEvent::Sent { old_id, .. } = event {
-                if old_id == sent.id {
-                    break 'sent;
+        for event in pair.client.updates(account, false).await? {
+            if let crm_chat_telegram::LiveEvent::Sent {
+                old_id, message, ..
+            } = event
+            {
+                if ids.contains(&old_id) {
+                    sent.insert(old_id, message);
                 }
             }
         }
     }
-    println!("peer-send: pass ({kind})");
+    Ok(ids.iter().filter_map(|id| sent.remove(id)).collect())
+}
+
+/// The newest message in B's chat with A that `pick` accepts, re-read for
+/// up to 60 s while B's copy of the database catches up.
+async fn find_message(
+    pair: &Pair,
+    b_chat: &str,
+    pick: impl Fn(&crm_chat_telegram::Message) -> bool,
+) -> Result<crm_chat_telegram::Message, String> {
+    find_in(pair, &pair.b, b_chat, pick).await
+}
+
+/// The newest message in `account`'s chat `chat` that `pick` accepts,
+/// re-read for up to 60 s while that copy of the database catches up.
+async fn find_in(
+    pair: &Pair,
+    account: &str,
+    chat: &str,
+    pick: impl Fn(&crm_chat_telegram::Message) -> bool,
+) -> Result<crm_chat_telegram::Message, String> {
+    let started = std::time::Instant::now();
+    loop {
+        if let Some(found) = pair
+            .client
+            .messages(account, chat, None)
+            .await?
+            .into_iter()
+            .rev()
+            .find(&pick)
+        {
+            return Ok(found);
+        }
+        if started.elapsed() > std::time::Duration::from_secs(60) {
+            return Err("the message is not in the peer chat".into());
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+}
+
+/// Waits up to 30 s for TDLib to say account `id` is connected and up to
+/// date (`Ready`): a database copy starts out of date, and what it says of a
+/// chat before then may be old.
+async fn wait_up_to_date(client: &Client, id: &str) -> Result<(), String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let ready = client.updates(id, true).await?.iter().any(|event| {
+            matches!(
+                event,
+                crm_chat_telegram::LiveEvent::Connection {
+                    state: crm_chat_telegram::Connection::Ready
+                }
+            )
+        });
+        if ready {
+            // A moment for the updates Telegram sent on the way to apply.
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            return Ok(());
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err("Telegram did not bring the account up to date in 30 s".into());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+}
+
+/// A chat's auto-delete timer in seconds as `id`'s TDLib has it (its
+/// `message_auto_delete_time`), or None when the chat is in no list.
+async fn auto_delete_of(client: &Client, id: &str, chat: &str) -> Result<Option<i32>, String> {
+    Ok(client
+        .chat_previews(id)
+        .await?
+        .iter()
+        .find(|preview| preview.id == chat)
+        .map(|preview| preview.auto_delete))
+}
+
+/// What B does to the chat besides sending one message:
+/// `peer-do album <file> <file>`, `reply <text>` (to A's newest message),
+/// `edit <marker> <text>` and `delete <marker>` (B's newest message with
+/// the marker), `react <marker> <emoji>` (A's newest message with the
+/// marker), `pack-sticker <pack name>` (a public pack's first sticker),
+/// `receipt` (whether A read B's newest message: none, sent or read),
+/// `played <id> [wait seconds]` (whether A played B's voice or round video
+/// message `id`, as `peer-send` printed it: `listened=true` once A listened
+/// to or watched it, waiting up to `wait` seconds for that), `auto-delete
+/// [seconds] [wait seconds]` (B's auto-delete timer for the chat, once B is
+/// up to date, waiting up to `wait` seconds for it to be `seconds`), `a-chat`
+/// (whether A's chat with B is pinned or archived in Telegram),
+/// `a-restore [packs]` (A's chat with B in the main list, not pinned, with
+/// no auto-delete timer; the sticker packs named not installed),
+/// `forward-post <channels>` (a public channel's post from a while back,
+/// forwarded to A), `a-save [marker]` (A saves B's newest message, with the
+/// marker when given, to Saved Messages), `a-forward <marker>` (A
+/// forwards B's newest message with the marker back into the chat with B)
+/// and `first-id [max seconds]` (A's chat with B paged back to its start:
+/// A's id for its first message). `delete-id <id>` deletes B's message
+/// `id` (as `peer-send` printed it) for both; `group-send <text>` (prints
+/// `peer-do: group-send id=…`) and `group-delete <marker>` are B's in the
+/// shared group "crm-chat test group".
+async fn peer_do(action: &str, first: &str, second: &str) -> Result<(), String> {
+    let pair = two_accounts().await?;
+    let (_, b_chat) = pair_chats(&pair).await?;
+    match action {
+        "album" => {
+            let upload = |path: &str| -> Result<crm_chat_telegram::Upload, String> {
+                let bytes =
+                    std::fs::read(path).map_err(|_| "could not read the media file".to_owned())?;
+                serde_json::from_value(serde_json::json!({
+                    "kind": "photo",
+                    "name": Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or("photo.jpg"),
+                    "data": base64(&bytes),
+                    "width": 800,
+                    "height": 600,
+                }))
+                .map_err(|_| "bad upload".to_owned())
+            };
+            let sent = pair
+                .client
+                .send_album(&pair.b, &b_chat, vec![upload(first)?, upload(second)?])
+                .await?;
+            let ids = sent
+                .into_iter()
+                .map(|message| message.id)
+                .collect::<Vec<_>>();
+            wait_sent(&pair, &ids, "album").await?;
+        }
+        "reply" => {
+            let target = find_message(&pair, &b_chat, |message| !message.outgoing).await?;
+            let sent = pair
+                .client
+                .send_message(&pair.b, &b_chat, first, Some(&target.id))
+                .await?;
+            wait_sent(&pair, &[sent.id], "reply").await?;
+        }
+        "edit" => {
+            let target = find_message(&pair, &b_chat, |message| {
+                message.outgoing && message.text.contains(first)
+            })
+            .await?;
+            pair.client
+                .edit_message(&pair.b, &b_chat, &target.id, second)
+                .await?;
+        }
+        "delete" => {
+            let target = find_message(&pair, &b_chat, |message| {
+                message.outgoing && message.text.contains(first)
+            })
+            .await?;
+            pair.client
+                .delete_messages(&pair.b, &b_chat, &[target.id], true)
+                .await?;
+        }
+        // B deletes its message `id` (as `peer-send` printed it) for both.
+        "delete-id" => {
+            pair.client
+                .delete_messages(&pair.b, &b_chat, &[first.to_owned()], true)
+                .await?;
+            println!("peer-do: delete-id done");
+        }
+        // B in the shared test group: sends a text, or deletes its newest
+        // message with the marker.
+        "group-send" => {
+            let group = test_group(&pair).await?;
+            let sent = pair
+                .client
+                .send_message(&pair.b, &group, first, None)
+                .await?;
+            let ids = wait_sent(&pair, &[sent.id], "group message").await?;
+            println!(
+                "peer-do: group-send id={}",
+                ids.first().map_or("", String::as_str)
+            );
+        }
+        "group-delete" => {
+            let group = test_group(&pair).await?;
+            let target = find_in(&pair, &pair.b, &group, |message| {
+                message.outgoing && message.text.contains(first)
+            })
+            .await?;
+            pair.client
+                .delete_messages(&pair.b, &group, &[target.id], true)
+                .await?;
+            println!("peer-do: group-delete done");
+        }
+        "react" => {
+            let target = find_message(&pair, &b_chat, |message| {
+                !message.outgoing && message.text.contains(first)
+            })
+            .await?;
+            pair.client
+                .react(&pair.b, &b_chat, &target.id, second, true)
+                .await?;
+        }
+        "pack-sticker" => {
+            let pack = pair.client.sticker_pack_named(&pair.b, first).await?;
+            let sticker = pack
+                .stickers
+                .first()
+                .cloned()
+                .ok_or("the pack has no stickers")?;
+            let sent = pair
+                .client
+                .send_sticker(&pair.b, &b_chat, sticker, None)
+                .await?;
+            wait_sent(&pair, &[sent.id], "sticker").await?;
+            println!("peer-do: pack {} stickers={}", pack.id, pack.stickers.len());
+        }
+        "custom-emoji" => {
+            // A public channel's post with custom emoji, forwarded to A:
+            // forwarding keeps them and needs no Premium. `first` lists the
+            // channels to look in (comma separated).
+            let has_custom = |message: &crm_chat_telegram::Message| {
+                message.entities.iter().any(|entity| {
+                    matches!(
+                        entity.kind,
+                        crm_chat_telegram::EntityKind::CustomEmoji { .. }
+                    )
+                })
+            };
+            let mut found = None;
+            'channels: for channel in first.split(',').filter(|name| !name.is_empty()) {
+                let chats = pair.client.search_chats(&pair.b, channel).await?;
+                let Some(chat) = chats.into_iter().find(|chat| chat.global) else {
+                    continue;
+                };
+                let mut before: Option<String> = None;
+                for _ in 0..10 {
+                    let page = pair
+                        .client
+                        .messages(&pair.b, &chat.row.id, before.as_deref())
+                        .await?;
+                    if let Some(message) = page.iter().rev().find(|message| has_custom(message)) {
+                        found = Some((chat.row.id.clone(), message.clone()));
+                        break 'channels;
+                    }
+                    let Some(oldest) = page.first() else { break };
+                    before = Some(oldest.id.clone());
+                }
+            }
+            let (channel, message) = found.ok_or("no channel post with custom emoji found")?;
+            let sent = pair
+                .client
+                .forward_messages(
+                    &pair.b,
+                    &channel,
+                    std::slice::from_ref(&message.id),
+                    &b_chat,
+                )
+                .await?;
+            let ids: Vec<String> = sent.into_iter().map(|message| message.id).collect();
+            wait_sent(&pair, &ids, "forward").await?;
+            let custom = message
+                .entities
+                .iter()
+                .filter(|entity| {
+                    matches!(
+                        entity.kind,
+                        crm_chat_telegram::EntityKind::CustomEmoji { .. }
+                    )
+                })
+                .count();
+            println!("peer-do: custom-emoji forwarded a post with {custom} custom emoji");
+        }
+        "read" => {
+            // B reads what A sent it: A's messages get their double checks.
+            let page = pair.client.messages(&pair.b, &b_chat, None).await?;
+            let ids: Vec<String> = page
+                .iter()
+                .filter(|message| !message.outgoing)
+                .map(|message| message.id.clone())
+                .collect();
+            pair.client.mark_read(&pair.b, &b_chat, &ids).await?;
+            println!("peer-do: read {} messages", ids.len());
+        }
+        "forward-post" => {
+            // A public channel's post from a while back (about the 20th
+            // newest with text), forwarded to A: its "Forwarded from" leads
+            // to the channel at that post, which A has to load. `first`
+            // lists the channels to look in (comma separated); one B has
+            // not joined is taken (Telegram's public search), and the next
+            // when it refuses forwards.
+            const DEPTH: usize = 20;
+            let raw = |id: &str| id.rsplit_once(':').map_or(id, |(_, raw)| raw).to_owned();
+            let mut forwarded = None;
+            for name in first.split(',').filter(|name| !name.is_empty()) {
+                let Ok(chats) = pair.client.search_chats(&pair.b, name).await else {
+                    continue;
+                };
+                let Some(channel) = chats.into_iter().find(|chat| {
+                    chat.global && chat.row.kind == crm_chat_telegram::ChatKind::Channel
+                }) else {
+                    continue;
+                };
+                let mut posts = Vec::new();
+                let mut before: Option<String> = None;
+                for _ in 0..5 {
+                    let Ok(page) = pair
+                        .client
+                        .messages(&pair.b, &channel.row.id, before.as_deref())
+                        .await
+                    else {
+                        break;
+                    };
+                    posts.extend(
+                        page.iter()
+                            .rev()
+                            .filter(|message| !message.text.is_empty())
+                            .cloned(),
+                    );
+                    let Some(oldest) = page.first() else { break };
+                    if posts.len() >= DEPTH {
+                        break;
+                    }
+                    before = Some(oldest.id.clone());
+                }
+                let Some(post) = posts.get(DEPTH - 1).or(posts.last()).cloned() else {
+                    continue;
+                };
+                let Ok(sent) = pair
+                    .client
+                    .forward_messages(
+                        &pair.b,
+                        &channel.row.id,
+                        std::slice::from_ref(&post.id),
+                        &b_chat,
+                    )
+                    .await
+                else {
+                    continue;
+                };
+                let ids: Vec<String> = sent.into_iter().map(|message| message.id).collect();
+                wait_sent(&pair, &ids, "forward").await?;
+                forwarded = Some((channel.row, post));
+                break;
+            }
+            let (channel, post) = forwarded.ok_or("no public channel post could be forwarded")?;
+            // Whether A is in that channel (then it opens as A's own chat).
+            let member = pair
+                .client
+                .chat_previews(&pair.a)
+                .await
+                .is_ok_and(|rows| rows.iter().any(|row| raw(&row.id) == raw(&channel.id)));
+            println!(
+                "peer-do: forward-post message={} a-member={member} title={}",
+                post.id, channel.title
+            );
+        }
+        "a-save" => {
+            // A forwards B's newest message (with the marker `first`, when
+            // given) to its own Saved Messages, so Saved Messages has
+            // messages saved from B. Prints A's id for B's message.
+            let (a_chat, _) = pair_chats(&pair).await?;
+            let newest = find_in(&pair, &pair.a, &a_chat, |message| {
+                !message.outgoing && message.text.contains(first)
+            })
+            .await
+            .map_err(|_| "A has no such message from B".to_owned())?;
+            let saved = pair.client.saved_messages(&pair.a).await?;
+            let sent = pair
+                .client
+                .forward_messages(
+                    &pair.a,
+                    &a_chat,
+                    std::slice::from_ref(&newest.id),
+                    &saved.id,
+                )
+                .await?;
+            let ids: Vec<String> = sent.into_iter().map(|message| message.id).collect();
+            wait_sent_by(&pair, &pair.a, &ids, "saved copy").await?;
+            println!("peer-do: a-save {}", newest.id);
+        }
+        "a-forward" => {
+            // A forwards B's newest message with the marker `first` back
+            // into the chat with B. Its origin is B, or a hidden account
+            // when B hides their account in forwards (Telegram's privacy
+            // setting): prints A's id for the copy and its origin.
+            let (a_chat, _) = pair_chats(&pair).await?;
+            let original = find_in(&pair, &pair.a, &a_chat, |message| {
+                !message.outgoing && message.text.contains(first)
+            })
+            .await
+            .map_err(|_| "A has no such message from B".to_owned())?;
+            let sent = pair
+                .client
+                .forward_messages(
+                    &pair.a,
+                    &a_chat,
+                    std::slice::from_ref(&original.id),
+                    &a_chat,
+                )
+                .await?;
+            let ids: Vec<String> = sent.into_iter().map(|message| message.id).collect();
+            let copy = wait_sent_by(&pair, &pair.a, &ids, "forward")
+                .await?
+                .into_iter()
+                .next()
+                .ok_or("the forward was not sent")?;
+            let origin = copy.forward.as_ref().map_or_else(
+                || "none".to_owned(),
+                |forward| format!("{:?}", forward.origin),
+            );
+            println!("peer-do: a-forward id={} origin={origin}", copy.id);
+        }
+        "a-chat" => {
+            // How A's chat with B stands in Telegram: pinned, archived.
+            let (a_chat, _) = pair_chats(&pair).await?;
+            let previews = pair.client.chat_previews(&pair.a).await?;
+            let row = previews.iter().find(|preview| preview.id == a_chat);
+            println!(
+                "peer-do: a-chat pinned={} archived={}",
+                row.is_some_and(|row| row.pinned),
+                row.is_some_and(|row| row.archived)
+            );
+        }
+        "a-restore" => {
+            // Puts A's chat with B back where a run found it: in the main
+            // list, not pinned.
+            let (a_chat, _) = pair_chats(&pair).await?;
+            pair.client.set_archived(&pair.a, &a_chat, false).await?;
+            let _ = pair.client.set_pinned(&pair.a, &a_chat, false, false).await;
+            // No auto-delete timer (a run that stopped half way may have
+            // left one). TDLib skips a timer it thinks is set already, so A
+            // is brought up to date first.
+            let _ = wait_up_to_date(&pair.client, &pair.a).await;
+            let timer = auto_delete_of(&pair.client, &pair.a, &a_chat).await;
+            if let Some(seconds) = timer.ok().flatten().filter(|seconds| *seconds != 0) {
+                pair.client.set_auto_delete(&pair.a, &a_chat, 0).await?;
+                println!("peer-do: a-restore turned off a {seconds} s auto-delete timer");
+            }
+            // And the test's sticker packs (comma separated), not installed.
+            for name in first.split(',').filter(|name| !name.is_empty()) {
+                if let Ok(pack) = pair.client.sticker_pack_named(&pair.a, name).await {
+                    if pack.installed {
+                        pair.client
+                            .set_sticker_pack_installed(&pair.a, &pack.id, false)
+                            .await?;
+                    }
+                }
+            }
+        }
+        "played" => {
+            // Telegram's `is_listened` (a voice message) or `is_viewed` (a
+            // round video message) on B's own message: set once A played it.
+            let wait = std::time::Duration::from_secs(second.parse::<u64>().unwrap_or(0));
+            let started = std::time::Instant::now();
+            loop {
+                let message = find_message(&pair, &b_chat, |message| {
+                    message.outgoing && message.id == first
+                })
+                .await?;
+                let listened = message.media.as_ref().is_some_and(|media| media.listened);
+                if listened || started.elapsed() >= wait {
+                    println!("peer-do: played listened={listened}");
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+        }
+        "auto-delete" => {
+            // B's side of the chat's auto-delete timer, which a private
+            // chat shares: what A set from the page.
+            wait_up_to_date(&pair.client, &pair.b).await?;
+            let want = first.parse::<i32>().ok();
+            let wait = std::time::Duration::from_secs(second.parse::<u64>().unwrap_or(0));
+            let started = std::time::Instant::now();
+            loop {
+                let seconds = auto_delete_of(&pair.client, &pair.b, &b_chat).await?;
+                let settled = seconds.is_some() && (want.is_none() || seconds == want);
+                if settled || started.elapsed() >= wait {
+                    println!(
+                        "peer-do: auto-delete seconds={}",
+                        seconds.map_or_else(|| "unknown".to_owned(), |seconds| seconds.to_string())
+                    );
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+        }
+        "b-newest" => {
+            // B's newest message from A, as Telegram gives it to B: its kind
+            // and, for media, the size and length (a round video message A
+            // recorded arrives as a VideoNote).
+            let message = find_message(&pair, &b_chat, |message| {
+                !message.outgoing
+                    && message.id.parse::<i64>().unwrap_or(0) > first.parse::<i64>().unwrap_or(0)
+            })
+            .await?;
+            match message.media.as_ref() {
+                Some(media) => println!(
+                    "peer-do: b-newest id={} kind={:?} width={} height={} duration={} mime={} size={}",
+                    message.id, media.kind, media.width, media.height, media.duration, media.mime, media.size
+                ),
+                None => println!("peer-do: b-newest id={} kind=Text", message.id),
+            }
+        }
+        "receipt" => {
+            let previews = pair.client.chat_previews(&pair.b).await?;
+            let receipt = previews
+                .iter()
+                .find(|preview| preview.id == b_chat)
+                .map(|preview| serde_json::to_value(preview.receipt).unwrap_or_default())
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .unwrap_or_else(|| "none".into());
+            println!("peer-do: receipt {receipt}");
+        }
+        "first-id" => {
+            // A's chat with B paged back to its start with getChatHistory,
+            // as the thread pages on scroll (`messages`, not backfill.rs,
+            // which the page's "Go to first message" uses): A's id for the
+            // chat's first message, and for the first one the page shows
+            // (one with text or media; a service message has neither).
+            // `first` bounds the time (900 s by default); a line every ten
+            // pages says how far it got.
+            let (a_chat, _) = pair_chats(&pair).await?;
+            let limit = std::time::Duration::from_secs(first.parse::<u64>().unwrap_or(900));
+            let started = std::time::Instant::now();
+            let mut before: Option<String> = None;
+            let mut oldest: Option<crm_chat_telegram::Message> = None;
+            let mut shown: Option<crm_chat_telegram::Message> = None;
+            let mut count = 0usize;
+            let mut pages = 0usize;
+            loop {
+                // Telegram may ask to wait (TDLib's 429 comes through as
+                // REQUEST_FAILED): a few tries a page, within the time.
+                let mut tries = 0;
+                let page = loop {
+                    match pair
+                        .client
+                        .messages(&pair.a, &a_chat, before.as_deref())
+                        .await
+                    {
+                        Ok(page) => break page,
+                        Err(error) if tries < 5 && started.elapsed() < limit => {
+                            tries += 1;
+                            let wait = error
+                                .strip_prefix("FLOOD_WAIT_")
+                                .and_then(|seconds| seconds.parse::<u64>().ok())
+                                .unwrap_or(10)
+                                .clamp(1, 120)
+                                + 1;
+                            println!("peer-do: first-id waiting {wait} s ({error})");
+                            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+                        }
+                        Err(error) => return Err(error),
+                    }
+                };
+                // Oldest first: the next page is from before its first.
+                let Some(next) = page.first().map(|message| message.id.clone()) else {
+                    break;
+                };
+                if before.as_deref() == Some(next.as_str()) {
+                    break;
+                }
+                // Kept copies of deleted messages are this client's, not
+                // Telegram's history.
+                let live: Vec<_> = page
+                    .into_iter()
+                    .filter(|message| !message.deleted)
+                    .collect();
+                count += live.len();
+                if let Some(message) = live
+                    .iter()
+                    .find(|message| !message.text.is_empty() || message.media.is_some())
+                {
+                    shown = Some(message.clone());
+                }
+                if let Some(message) = live.into_iter().next() {
+                    oldest = Some(message);
+                }
+                before = Some(next);
+                pages += 1;
+                if pages.is_multiple_of(10) {
+                    println!(
+                        "peer-do: first-id paged {count} messages ({pages} pages, {} s)",
+                        started.elapsed().as_secs()
+                    );
+                }
+                if started.elapsed() > limit {
+                    return Err(format!(
+                        "first-id: not at the first message after {} s ({count} messages)",
+                        limit.as_secs()
+                    ));
+                }
+            }
+            let kind = |message: &crm_chat_telegram::Message| {
+                message.media.as_ref().map_or_else(
+                    || "text".to_owned(),
+                    |media| {
+                        serde_json::to_value(media.kind)
+                            .ok()
+                            .and_then(|kind| kind.as_str().map(str::to_owned))
+                            .unwrap_or_else(|| "?".to_owned())
+                    },
+                )
+            };
+            let text = shown.as_ref().map_or_else(String::new, |message| {
+                if message.text.is_empty() {
+                    message
+                        .media
+                        .as_ref()
+                        .map_or_else(String::new, |media| media.caption.clone())
+                } else {
+                    message.text.clone()
+                }
+            });
+            println!(
+                "peer-do: first-id id={} shown={} kind={} date={} messages={count} pages={pages} seconds={} text={}",
+                oldest.as_ref().map_or("none", |message| message.id.as_str()),
+                shown.as_ref().map_or("none", |message| message.id.as_str()),
+                shown.as_ref().map_or_else(|| "none".to_owned(), kind),
+                shown.as_ref().map_or(0, |message| message.date),
+                started.elapsed().as_secs(),
+                serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_owned())
+            );
+        }
+        // Polls and scheduled messages (polls_schedule.rs).
+        _ if polls_schedule::handles(action) => {
+            polls_schedule::peer_do(&pair, &b_chat, action, first, second).await?;
+        }
+        // Typing status and joining chats (join_typing.rs).
+        _ if join_typing::handles(action) => {
+            join_typing::peer_do(&pair, &b_chat, action, first, second).await?;
+        }
+        // Forum topics and comments (threads.rs).
+        _ if threads::handles(action) => {
+            threads::peer_do(&pair, action, first, second).await?;
+        }
+        _ => return Err(format!("unknown peer action {action}")),
+    }
+    // Give TDLib a moment to hand the change to Telegram before exiting.
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    println!("peer-do: pass ({action})");
     pair.client.close().await;
     Ok(())
 }
@@ -583,14 +1365,49 @@ async fn peer_read(since: &str, expect: &str) -> Result<(), String> {
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     }
     for message in &page {
-        let direction = if message.outgoing { "outgoing" } else { "incoming" };
+        let direction = if message.outgoing {
+            "outgoing"
+        } else {
+            "incoming"
+        };
+        // What A did to it: replied, forwarded, reacted, edited.
+        let mut marks = String::new();
+        if let Some(reply) = &message.reply {
+            marks.push_str(&format!(" [reply-to {}]", reply.text));
+        }
+        if message.forward.is_some() {
+            marks.push_str(" [forwarded]");
+        }
+        if message.edited {
+            marks.push_str(" [edited]");
+        }
+        if message.media.as_ref().is_some_and(|media| media.listened) {
+            marks.push_str(" [listened]");
+        }
+        // Its formatting, as Telegram has it.
+        for entity in &message.entities {
+            let kind = serde_json::to_value(&entity.kind)
+                .ok()
+                .and_then(|kind| kind.get("type").and_then(|t| t.as_str()).map(str::to_owned))
+                .unwrap_or_default();
+            marks.push_str(&format!(" [{kind}]"));
+        }
+        for reaction in &message.reactions {
+            marks.push_str(&format!(
+                " [reaction {} {}]",
+                reaction.emoji, reaction.count
+            ));
+        }
         match &message.media {
             Some(media) => println!(
-                "peer-read: {direction} {} {}",
-                serde_json::to_value(media.kind).unwrap_or_default().as_str().unwrap_or("?"),
+                "peer-read: {direction} {} {}{marks}",
+                serde_json::to_value(media.kind)
+                    .unwrap_or_default()
+                    .as_str()
+                    .unwrap_or("?"),
                 media.caption
             ),
-            None => println!("peer-read: {direction} text {}", message.text),
+            None => println!("peer-read: {direction} text {}{marks}", message.text),
         }
     }
     pair.client.close().await;
@@ -601,7 +1418,11 @@ fn base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for chunk in bytes.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
         let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
         for (index, shift) in [18u32, 12, 6, 0].into_iter().enumerate() {
             out.push(if index <= chunk.len() {
@@ -630,11 +1451,23 @@ async fn main() {
             let kind = args.next().unwrap_or_default();
             let value = args.next().unwrap_or_default();
             let destruct = args.next();
-            peer_send(&kind, &value, destruct.as_deref()).await
+            let duration = args.next();
+            peer_send(&kind, &value, destruct.as_deref(), duration.as_deref()).await
+        }
+        "peer-send-stale" => {
+            let file = args.next().unwrap_or_default();
+            let signals = args.next().unwrap_or_default();
+            let mode = args.next().unwrap_or_default();
+            peer_send_stale(&file, Path::new(&signals), &mode).await
         }
         "peer-read" => {
             let since = args.next().unwrap_or_default();
             peer_read(&since, &args.next().unwrap_or_default()).await
+        }
+        "peer-do" => {
+            let action = args.next().unwrap_or_default();
+            let first = args.next().unwrap_or_default();
+            peer_do(&action, &first, &args.next().unwrap_or_default()).await
         }
         _ => Err(
             "usage: shape | credentials | account | approve | login <1|2> | history [title]".into(),

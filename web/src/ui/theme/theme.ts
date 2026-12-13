@@ -228,11 +228,7 @@ const applyCurrent = ($: Step) =>
     }),
   )
 
-const selectPreference = (
-  $: Step,
-  preference: Preference,
-  focus: boolean,
-) => {
+const selectPreference = ($: Step, preference: Preference, focus: boolean) => {
   if (preference === $.model.preference) {
     return focus ? $.run(focusThemeOption(preference)) : $
   }
@@ -247,12 +243,16 @@ const selectPreference = (
 // UPDATE
 
 const updateHandlers = {
-  SelectedPreference: ($: Step, { preference }: { readonly preference: Preference }) =>
-    selectPreference($, preference, false),
+  SelectedPreference: (
+    $: Step,
+    { preference }: { readonly preference: Preference },
+  ) => selectPreference($, preference, false),
   PressedThemeKey: ($: Step, { key }: { readonly key: ThemeKey }) =>
     selectPreference($, movePreference($.model.preference, key), true),
-  CompletedReadPreference: ($: Step, { preference }: { readonly preference: Preference }) =>
-    applyCurrent($.evolve({ preference })),
+  CompletedReadPreference: (
+    $: Step,
+    { preference }: { readonly preference: Preference },
+  ) => applyCurrent($.evolve({ preference })),
   UpdatedSystemScheme: ($: Step, { scheme }: { readonly scheme: Scheme }) => {
     const next = $.evolve({ maybeSystemScheme: Option.some(scheme) })
     if ($.model.preference !== 'System') {
@@ -366,17 +366,20 @@ const swatchView = (
   swatch: Swatch,
   h: Html.H<Message>,
 ): View.Content<Message> =>
-  h.div.key(swatch.id).class('ui-theme-swatch').children(
-    h.span
-      .class('ui-theme-swatch-chip')
-      .style({
-        backgroundColor: swatch.background,
-        color: swatch.foreground,
-      })
-      .attr('aria-hidden', 'true')
-      .children('Aa'),
-    h.span.children(swatch.label),
-  )
+  h.div
+    .key(swatch.id)
+    .class('ui-theme-swatch')
+    .children(
+      h.span
+        .class('ui-theme-swatch-chip')
+        .style({
+          backgroundColor: swatch.background,
+          color: swatch.foreground,
+        })
+        .attr('aria-hidden', 'true')
+        .children('Aa'),
+      h.span.children(swatch.label),
+    )
 
 const resolvedLabel = (model: Model): string => {
   const preference =
@@ -389,10 +392,7 @@ const resolvedLabel = (model: Model): string => {
   return `Preference ${preference}, resolved ${scheme}.`
 }
 
-export const view = (
-  h: Html.H<Message>,
-  model: Model,
-): View.Content<Message> =>
+export const view = (h: Html.H<Message>, model: Model): View.Content<Message> =>
   h.section
     .class('ui-theme-demo')
     .attr('aria-label', 'Theme demo')

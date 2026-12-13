@@ -9,17 +9,63 @@ use tdlib_rs::enums::{self, AuthorizationState, ChatType, MessageContent, Update
 use tdlib_rs::{functions, types};
 use tokio::sync::{mpsc, watch};
 
+/// A timing line for the app's log (logcat on Android, stderr on the
+/// desktop): what a send did and how long it took. Ids, sizes and times
+/// only, never message contents. Not in the browser, where stderr is the
+/// page's console.
+macro_rules! diag {
+    ($($arg:tt)*) => {{
+        #[cfg(not(any(target_os = "emscripten", test)))]
+        eprintln!("crm-chat: {}", format_args!($($arg)*));
+        // Elsewhere the values still count as used.
+        #[cfg(any(target_os = "emscripten", test))]
+        let _ = || {
+            let _ = format_args!($($arg)*);
+        };
+    }};
+}
+pub(crate) use diag;
+
+mod actions;
+mod backfill;
+mod chats;
+mod details;
+mod enrich;
+mod history;
+mod join;
 mod kept;
 mod live;
 mod media;
+mod origin;
 mod outbox;
+mod parts;
+mod polls;
+mod profile;
+mod rich;
 mod rt;
+mod schedule;
+mod search;
+mod stickers;
+mod threads;
+mod typing;
 
-pub use live::{LiveEvent, Presence};
+pub use actions::{MessageActions, Translation};
+pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
+pub use join::{parse_link, ChatLink, InviteInfo, Joined, LinkTarget, Membership};
+pub use live::{Connection, Folder, LiveEvent, Presence};
 pub use media::UPLOADS;
 pub use media::{
     decode_waveform, encode_waveform, Destruct, Media, MediaKind, Upload, UploadThumbnail,
 };
+pub use origin::{ForwardOrigin, ForwardTarget};
+pub use polls::{NewPoll, Poll, PollOption};
+pub use profile::{ChatProfile, SavedTopic, SharedCount, SharedKind, SharedPage};
+pub use rich::{BigEmoji, CustomEmoji, Entity, EntityKind};
+pub use schedule::{Schedule, SendOptions};
+pub use search::{FoundChat, FoundMessage};
+pub use stickers::{StickerItem, StickerPack};
+pub use threads::{CommentThread, ForumTopic, TopicInfo, TopicPage, TopicState};
+pub use typing::{Activity, ChatActivity};
 
 /// Browser only: runs a queued task that may suspend on the file system. The
 /// module's `crm_run_suspendable` export calls this; see `rt.rs`.
@@ -82,10 +128,16 @@ pub struct Account {
     pub chats: Vec<Chat>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct Message {
     pub id: String,
     pub text: String,
+    /// Telegram's formatting and custom emoji in `text`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entities: Vec<Entity>,
+    /// Telegram's animation, when the message is one emoji.
+    #[serde(default, rename = "bigEmoji", skip_serializing_if = "Option::is_none")]
+    pub big_emoji: Option<BigEmoji>,
     pub outgoing: bool,
     pub date: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -94,6 +146,107 @@ pub struct Message {
     /// when Telegram refused it (`Failed`); absent once sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sending: Option<Sending>,
+    /// Who wrote it: a user or a chat (a channel, an anonymous admin).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender: Option<Sender>,
+    /// The message it replies to, as Telegram shows it above the text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<Reply>,
+    /// Where a forwarded message came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forward: Option<Forward>,
+    /// Messages sent together as an album share this id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album: Option<String>,
+    /// Edited after it was sent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edited: bool,
+    /// Emoji reactions, as Telegram counts them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<Reaction>,
+    /// The texts this client saw before the message was edited, oldest
+    /// first: a local copy, not Telegram's (see `history.rs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<String>,
+    /// Telegram deleted it; this client kept what it had received.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+    /// Pinned in its chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    /// The forum topic or comment thread it is in, as that thread's chat
+    /// id ends (`threads.rs`): `t5`, `c1048576`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
+    /// A channel post's number of comments, when the channel has a
+    /// discussion group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comments: Option<i32>,
+    /// A poll or quiz message's poll (`polls.rs`); `text` is its question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<Poll>,
+    /// A scheduled message: when it goes out (`schedule.rs`). Such a
+    /// message is not in the chat's history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled: Option<Schedule>,
+}
+
+/// A message's author. `id` is `user:<id>` or `chat:<id>`; `name` is filled
+/// in by `enrich` (TDLib's update loop cannot look names up).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct Sender {
+    pub id: String,
+    pub name: String,
+}
+
+/// The message a reply answers: its id, chat, author and text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reply {
+    pub message_id: String,
+    /// The replied message's own chat, when it is in another one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub chat_id: String,
+    pub sender: String,
+    pub text: String,
+}
+
+/// Who a forwarded message is from. `source` is `user:<id>` or
+/// `chat:<id>` until `enrich` puts the name in `from`. The rest is where a
+/// tap on "Forwarded from" goes (`origin.rs`); ids are TDLib's, "" when
+/// Telegram does not say.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Forward {
+    pub from: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
+    #[serde(default)]
+    pub origin: ForwardOrigin,
+    /// The original message: a channel post's chat and id; for a message a
+    /// chat posted as itself, only the chat.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub chat_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub message_id: String,
+    /// For a copy in Saved Messages (or a channel's discussion group), the
+    /// message it was forwarded from last: TDLib's `forward_info.source`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub saved_chat_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub saved_message_id: String,
+}
+
+/// One emoji reaction on a message: how many reacted, and whether this
+/// account did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct Reaction {
+    pub emoji: String,
+    pub count: i32,
+    pub chosen: bool,
+    /// A custom emoji reaction's id; `emoji` is then empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom: Option<String>,
 }
 
 /// An outgoing message that Telegram does not have yet.
@@ -102,7 +255,10 @@ pub struct Message {
 pub enum Sending {
     Pending,
     /// `retry`: whether sending it again can work.
-    Failed { error: String, retry: bool },
+    Failed {
+        error: String,
+        retry: bool,
+    },
 }
 
 /// Whether the other side has read an outgoing message.
@@ -115,7 +271,9 @@ pub enum Receipt {
 }
 
 /// A chat-list row's last message: text, time, unread count, read receipt,
-/// and the chat's unsent draft text ("" when there is none).
+/// and the chat's unsent draft text ("" when there is none). With the chat's
+/// title and kind, so a chat new to the page can join its list, and where
+/// it sits: pinned, archived, and Telegram's order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChatPreview {
     pub id: String,
@@ -130,6 +288,43 @@ pub struct ChatPreview {
     /// A tiny inline JPEG (base64) of the chat photo, shown until it loads.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mini: Option<String>,
+    pub title: String,
+    pub kind: ChatKind,
+    /// Pinned to the top of its list.
+    pub pinned: bool,
+    /// In the Archive rather than the main list.
+    pub archived: bool,
+    /// Telegram's sort key in its list, larger first; a decimal string, as
+    /// it does not fit a JavaScript number. "0" when in no list.
+    pub order: String,
+    /// Notifications are off.
+    pub muted: bool,
+    /// The account's Telegram folders the chat is in.
+    pub folders: Vec<i32>,
+    /// Marked unread by hand ("Mark as unread"), whatever its count.
+    #[serde(rename = "markedUnread")]
+    pub marked_unread: bool,
+    /// The newest of this account's messages the other side has read
+    /// (TDLib's `last_read_outbox_message_id`): the thread's double checks.
+    #[serde(rename = "readOutbox")]
+    pub read_outbox: String,
+    /// Seconds after which new messages are deleted (TDLib's
+    /// `message_auto_delete_time`); 0 when off.
+    #[serde(rename = "autoDelete")]
+    pub auto_delete: i32,
+    /// "Delete chat" may delete it for the other side too.
+    #[serde(rename = "canDeleteForAll")]
+    pub can_delete_for_all: bool,
+    /// A forum shown as topics, as Telegram's apps open it (TDLib's
+    /// `view_as_topics`): it opens to its topic list (`threads.rs`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub forum: bool,
+    /// The forum topic of the last message (`Message::thread`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
+    /// The chat has scheduled messages (TDLib's `has_scheduled_messages`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub scheduled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -164,11 +359,33 @@ struct Slot {
     /// does not finish the wait.
     generation: u64,
     parameters_sent: bool,
+    /// TDLib said Closed: it is done with the account's folder (a log out
+    /// has destroyed its database by then). `Phase::Closed` comes earlier,
+    /// with LoggingOut and Closing.
+    closed: bool,
 }
 
 struct Shared {
     slots: Mutex<std::collections::HashMap<i32, Slot>>,
     ids: Mutex<std::collections::HashMap<String, i32>>,
+    /// Each logged-in client's own user id, for telling Saved Messages apart.
+    me: Mutex<std::collections::HashMap<i32, i64>>,
+    /// Each client's latest connection state (`live::Connection`).
+    connection: Mutex<std::collections::HashMap<i32, live::Connection>>,
+    /// Each client's Telegram folders, as TDLib last reported them.
+    folders: Mutex<std::collections::HashMap<i32, Vec<live::Folder>>>,
+    /// Saved Messages topics TDLib sent, per client (`profile.rs`).
+    saved_topics: Mutex<std::collections::HashMap<i32, profile::Topics>>,
+    /// Texts of messages this client has shown, to keep what an edit or a
+    /// delete replaces (see `history.rs`).
+    history: Mutex<history::Seen>,
+    /// Chats' histories downloading: "Go to the first message" and the
+    /// background download (`backfill.rs`).
+    backfill: Mutex<backfill::Registry>,
+    /// When each media message this client sent was handed to TDLib, and
+    /// when each upload started, by client and id: for the timing log.
+    sends: Mutex<std::collections::HashMap<(i32, i64), std::time::Instant>>,
+    uploads: Mutex<std::collections::HashMap<(i32, i32), std::time::Instant>>,
     /// Updates waiting for the page, per TDLib client.
     live: Mutex<live::Queues>,
     /// Bumped whenever `live` gains an update, to wake pollers.
@@ -180,6 +397,14 @@ impl Shared {
         Self {
             slots: Mutex::new(std::collections::HashMap::new()),
             ids: Mutex::new(std::collections::HashMap::new()),
+            me: Mutex::new(std::collections::HashMap::new()),
+            connection: Mutex::new(std::collections::HashMap::new()),
+            folders: Mutex::new(std::collections::HashMap::new()),
+            saved_topics: Mutex::new(std::collections::HashMap::new()),
+            history: Mutex::new(history::Seen::default()),
+            backfill: Mutex::new(backfill::Registry::default()),
+            sends: Mutex::new(std::collections::HashMap::new()),
+            uploads: Mutex::new(std::collections::HashMap::new()),
             live: Mutex::new(std::collections::HashMap::new()),
             live_tick: watch::Sender::new(0),
         }
@@ -595,6 +820,9 @@ impl Client {
         chat_id: &str,
         before: Option<&str>,
     ) -> Result<Vec<Message>, String> {
+        if let Some(thread) = threads::Thread::of(chat_id) {
+            return self.thread_messages(id, chat_id, thread, before).await;
+        }
         let client_id = self.client_id(id)?;
         let td_chat_id = chat_tdlib_id(id, chat_id)?;
         let (limit, mut from_message_id) = match before {
@@ -649,14 +877,45 @@ impl Client {
         // Keep every secret photo or video this client has not saved yet,
         // then show saved copies in place of (or for) what Telegram destroyed.
         for message in &parsed {
-            if message.media.as_ref().is_some_and(|media| media.secret && !media.kept) {
+            if message
+                .media
+                .as_ref()
+                .is_some_and(|media| media.secret && !media.kept)
+            {
                 if let Ok(message_id) = message.id.parse::<i64>() {
                     let _ = kept::keep(&self.root, id, td_chat_id, message_id, client_id).await;
                 }
             }
         }
         let saved = kept::all(&self.root, id, td_chat_id).await;
-        Ok(kept::merge(parsed, saved, before.is_none()))
+        let page = kept::merge(parsed, saved, before.is_none());
+        Ok(self
+            .finish_page(id, td_chat_id, client_id, page, before.is_none())
+            .await)
+    }
+
+    /// The last steps of every history page: names and reply previews,
+    /// incoming messages remembered for `history.rs`, and the kept copies
+    /// of edits and deletes put in.
+    async fn finish_page(
+        &self,
+        id: &str,
+        td_chat_id: i64,
+        client_id: i32,
+        mut page: Vec<Message>,
+        newest: bool,
+    ) -> Vec<Message> {
+        enrich::enrich(&mut page, td_chat_id, client_id).await;
+        let account_dir = self.root.join(id);
+        history::remember_page(
+            &self.shared.history,
+            &account_dir,
+            client_id,
+            td_chat_id,
+            &page,
+        )
+        .await;
+        history::merge(&account_dir, td_chat_id, page, newest).await
     }
 
     /// Sends a text message to a chat and returns it as TDLib first reports
@@ -667,6 +926,20 @@ impl Client {
         id: &str,
         chat_id: &str,
         text: &str,
+        reply_to: Option<&str>,
+    ) -> Result<Message, String> {
+        self.send_message_with(id, chat_id, text, reply_to, &SendOptions::default())
+            .await
+    }
+
+    /// `send_message` without sound, or scheduled (`schedule.rs`).
+    pub async fn send_message_with(
+        &self,
+        id: &str,
+        chat_id: &str,
+        text: &str,
+        reply_to: Option<&str>,
+        options: &SendOptions,
     ) -> Result<Message, String> {
         let client_id = self.client_id(id)?;
         if !matches!(self.phase(client_id), Phase::Ready) {
@@ -682,18 +955,23 @@ impl Client {
             .await
             .map_err(public_error)?;
         let content = enums::InputMessageContent::InputMessageText(types::InputMessageText {
-            text: types::FormattedText {
-                text: text.to_owned(),
-                entities: Vec::new(),
-            },
+            text: rich::typed(text, client_id).await,
             link_preview_options: None,
             clear_draft: true,
         });
-        let enums::Message::Message(sent) =
-            functions::send_message(td_chat_id, None, None, None, content, client_id)
-                .await
-                .map_err(public_error)?;
-        Ok(message_from_td(sent))
+        let enums::Message::Message(sent) = functions::send_message(
+            td_chat_id,
+            threads::topic_of(chat_id),
+            reply_target(reply_to)?,
+            options.td(),
+            content,
+            client_id,
+        )
+        .await
+        .map_err(public_error)?;
+        let mut sent = vec![message_from_td(sent)];
+        enrich::enrich(&mut sent, td_chat_id, client_id).await;
+        sent.pop().ok_or_else(|| "REQUEST_FAILED".to_owned())
     }
 
     /// Saves a chat's unsent text as its Telegram draft, which syncs to the
@@ -720,16 +998,18 @@ impl Client {
             effect_id: 0,
             suggested_post_info: None,
         });
-        functions::set_chat_draft_message(td_chat_id, None, draft, client_id)
+        functions::set_chat_draft_message(td_chat_id, threads::topic_of(chat_id), draft, client_id)
             .await
             .map_err(public_error)
     }
 
     /// Real-time updates for an account: waits up to 25 s for one, then
     /// returns every queued update. The page calls it in a loop.
-    pub async fn updates(&self, id: &str) -> Result<Vec<LiveEvent>, String> {
+    /// `first`: the page's first poll, answered at once with the connection
+    /// state.
+    pub async fn updates(&self, id: &str, first: bool) -> Result<Vec<LiveEvent>, String> {
         let client_id = self.ready_client(id)?;
-        Ok(live::poll(&self.shared, id, client_id, &self.root.join(id)).await)
+        Ok(live::poll(&self.shared, id, client_id, &self.root.join(id), first).await)
     }
 
     /// A file's bytes as base64, downloading it first if needed. Negative
@@ -766,8 +1046,7 @@ impl Client {
         let td_message_id = message_id
             .parse::<i64>()
             .map_err(|_| "message id is not a Telegram id".to_owned())?;
-        if let Some(kept) =
-            kept::keep(&self.root, id, td_chat_id, td_message_id, client_id).await?
+        if let Some(kept) = kept::keep(&self.root, id, td_chat_id, td_message_id, client_id).await?
         {
             return Ok(kept);
         }
@@ -776,6 +1055,25 @@ impl Client {
                 .await
                 .map_err(public_error)?;
         Ok(message_from_td(message))
+    }
+
+    /// Tells Telegram a voice or round video message was played
+    /// (`openMessageContent`): it is listened to, for its sender too. Not
+    /// in ghost mode (the page does not ask).
+    pub async fn open_content(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<(), String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let td_message_id = message_id
+            .parse::<i64>()
+            .map_err(|_| "bad message id".to_owned())?;
+        functions::open_message_content(td_chat_id, td_message_id, client_id)
+            .await
+            .map_err(public_error)
     }
 
     /// Opens secret media: Telegram starts its self-destruct timer. The copy
@@ -816,6 +1114,21 @@ impl Client {
         chat_id: &str,
         upload: Upload,
     ) -> Result<Message, String> {
+        let part = upload.part.clone();
+        let sent = self.send_staged_media(id, chat_id, upload).await;
+        if sent.is_err() {
+            // A part staging did not move is left over (see `parts.rs`).
+            self.drop_parts(id, part.as_slice()).await;
+        }
+        sent
+    }
+
+    async fn send_staged_media(
+        &self,
+        id: &str,
+        chat_id: &str,
+        upload: Upload,
+    ) -> Result<Message, String> {
         let client_id = self.ready_client(id)?;
         let td_chat_id = chat_tdlib_id(id, chat_id)?;
         functions::get_chat(td_chat_id, client_id)
@@ -824,17 +1137,43 @@ impl Client {
         // Staged in the account's own directory (OPFS in the browser), not a
         // temporary one, and noted in the outbox: after a reload the client
         // sends it again from there (see `outbox.rs`).
+        let reply = reply_target(upload.reply_to.as_deref())?;
+        let options = upload.options.td();
+        let started = std::time::Instant::now();
+        let kind = upload.kind;
         let staged = media::stage(upload, &self.root.join(id)).await?;
-        let enums::Message::Message(sent) = functions::send_message(
+        let bytes = media::staged_bytes(&staged).await;
+        diag!(
+            "send {kind:?}: {bytes} bytes staged in {} ms",
+            started.elapsed().as_millis()
+        );
+        let sent = functions::send_message(
             td_chat_id,
-            None,
-            None,
-            None,
+            threads::topic_of(chat_id),
+            reply,
+            options,
             media::content(&staged),
             client_id,
         )
-        .await
-        .map_err(public_error)?;
+        .await;
+        let enums::Message::Message(sent) = match sent {
+            Ok(sent) => sent,
+            Err(error) => {
+                // No message names the staged file.
+                outbox::forget(staged.dir).await;
+                return Err(public_error(error));
+            }
+        };
+        diag!(
+            "send {kind:?}: queued as {} in {} ms",
+            sent.id,
+            started.elapsed().as_millis()
+        );
+        self.shared
+            .sends
+            .lock()
+            .expect("sends")
+            .insert((client_id, sent.id), started);
         outbox::record(outbox::Entry {
             chat_id: td_chat_id,
             message_id: sent.id,
@@ -844,6 +1183,97 @@ impl Client {
         })
         .await;
         Ok(message_from_td(sent))
+    }
+
+    /// Sends photos and videos (or files, or audio) together as one album,
+    /// as Telegram groups them. The first upload's `reply_to` applies.
+    pub async fn send_album(
+        &self,
+        id: &str,
+        chat_id: &str,
+        uploads: Vec<Upload>,
+    ) -> Result<Vec<Message>, String> {
+        let parts = uploads
+            .iter()
+            .filter_map(|upload| upload.part.clone())
+            .collect::<Vec<_>>();
+        let sent = self.send_staged_album(id, chat_id, uploads).await;
+        if sent.is_err() {
+            self.drop_parts(id, &parts).await;
+        }
+        sent
+    }
+
+    async fn send_staged_album(
+        &self,
+        id: &str,
+        chat_id: &str,
+        uploads: Vec<Upload>,
+    ) -> Result<Vec<Message>, String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        functions::get_chat(td_chat_id, client_id)
+            .await
+            .map_err(public_error)?;
+        let reply = reply_target(
+            uploads
+                .first()
+                .and_then(|upload| upload.reply_to.as_deref()),
+        )?;
+        let options = uploads.first().and_then(|upload| upload.options.td());
+        let mut staged = Vec::with_capacity(uploads.len());
+        let mut failed = None;
+        for upload in uploads {
+            match media::stage(upload, &self.root.join(id)).await {
+                Ok(one) => staged.push(one),
+                Err(error) => {
+                    failed = Some(error);
+                    break;
+                }
+            }
+        }
+        let sent = match failed {
+            Some(error) => Err(error),
+            None => {
+                let contents = staged.iter().map(media::content).collect::<Vec<_>>();
+                functions::send_message_album(
+                    td_chat_id,
+                    threads::topic_of(chat_id),
+                    reply,
+                    options,
+                    contents,
+                    client_id,
+                )
+                .await
+                .map_err(public_error)
+            }
+        };
+        let enums::Messages::Messages(sent) = match sent {
+            Ok(sent) => sent,
+            Err(error) => {
+                // No message names the files staged so far.
+                for one in staged {
+                    outbox::forget(one.dir).await;
+                }
+                return Err(error);
+            }
+        };
+        let mut messages = Vec::new();
+        for (message, staged) in sent.messages.into_iter().zip(staged) {
+            let Some(message) = message else {
+                continue;
+            };
+            outbox::record(outbox::Entry {
+                chat_id: td_chat_id,
+                message_id: message.id,
+                staged,
+                retries: 0,
+                replaced: Vec::new(),
+            })
+            .await;
+            messages.push(message_from_td(message));
+        }
+        Ok(messages)
     }
 
     /// Last seen for a private chat's user; `Hidden` for groups and channels.
@@ -863,7 +1293,12 @@ impl Client {
     }
 
     /// Sends again messages Telegram refused (a failed upload, a flood wait).
-    pub async fn resend(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<(), String> {
+    pub async fn resend(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+    ) -> Result<(), String> {
         let client_id = self.ready_client(id)?;
         let td_chat_id = chat_tdlib_id(id, chat_id)?;
         let ids = message_ids
@@ -876,12 +1311,14 @@ impl Client {
             .map_err(public_error)
     }
 
-    /// Deletes this account's messages for everyone (a failed send given up).
+    /// Deletes messages: for everyone with `revoke`, else only for this
+    /// account (a failed send given up is deleted for everyone).
     pub async fn delete_messages(
         &self,
         id: &str,
         chat_id: &str,
         message_ids: &[String],
+        revoke: bool,
     ) -> Result<(), String> {
         let client_id = self.ready_client(id)?;
         let td_chat_id = chat_tdlib_id(id, chat_id)?;
@@ -889,7 +1326,7 @@ impl Client {
             .iter()
             .filter_map(|message| message.parse::<i64>().ok())
             .collect::<Vec<_>>();
-        functions::delete_messages(td_chat_id, ids, true, client_id)
+        functions::delete_messages(td_chat_id, ids, revoke, client_id)
             .await
             .map_err(public_error)
     }
@@ -910,9 +1347,15 @@ impl Client {
         if ids.is_empty() {
             return Ok(());
         }
-        functions::view_messages(td_chat_id, ids, None, true, client_id)
-            .await
-            .map_err(public_error)
+        functions::view_messages(
+            td_chat_id,
+            ids,
+            threads::source_of(chat_id),
+            true,
+            client_id,
+        )
+        .await
+        .map_err(public_error)
     }
 
     /// The logged-in user: their Telegram user id and display name.
@@ -978,23 +1421,63 @@ impl Client {
         if !matches!(self.phase(client_id), Phase::Ready) {
             return Err("account is not logged in".into());
         }
-        let enums::Chats::Chats(chats) =
-            functions::get_chats(Some(enums::ChatList::Main), CHAT_LIMIT, client_id)
-                .await
-                .map_err(public_error)?;
+        let me = self.me_id(client_id).await;
+        // TDLib places chats in a folder once the folder's list is loaded.
+        let folders = self
+            .shared
+            .folders
+            .lock()
+            .expect("folders")
+            .get(&client_id)
+            .cloned()
+            .unwrap_or_default();
+        for folder in &folders {
+            let list = enums::ChatList::Folder(types::ChatListFolder {
+                chat_folder_id: folder.id,
+            });
+            let _ = functions::load_chats(Some(list), CHAT_LIMIT, client_id).await;
+        }
         let mut previews = Vec::new();
-        for td_chat_id in chats.chat_ids {
-            if let Ok(enums::Chat::Chat(chat)) = functions::get_chat(td_chat_id, client_id).await {
-                previews.extend(chat_preview(id, chat));
+        for list in [enums::ChatList::Main, enums::ChatList::Archive] {
+            let Ok(enums::Chats::Chats(chats)) =
+                functions::get_chats(Some(list), CHAT_LIMIT, client_id).await
+            else {
+                continue;
+            };
+            for td_chat_id in chats.chat_ids {
+                if let Ok(enums::Chat::Chat(chat)) =
+                    functions::get_chat(td_chat_id, client_id).await
+                {
+                    previews.extend(chat_preview(id, chat, me));
+                }
             }
         }
         Ok(previews)
     }
 
+    /// The account's own user id, cached once read.
+    async fn me_id(&self, client_id: i32) -> i64 {
+        if let Some(me) = self.shared.me.lock().expect("me").get(&client_id).copied() {
+            return me;
+        }
+        match functions::get_me(client_id).await {
+            Ok(enums::User::User(me)) => {
+                self.shared.me.lock().expect("me").insert(client_id, me.id);
+                me.id
+            }
+            Err(_) => 0,
+        }
+    }
+
+    /// Logs the account out. Once TDLib has closed, the rest of the
+    /// account's folder goes too (TDLib removes only its own database):
+    /// kept secret media, history downloads, parts of uploads. Otherwise
+    /// every launch would open a client for it again, logged out.
     pub async fn logout(&self, id: &str) -> Result<(), String> {
         let Some(client_id) = self.ids().get(id).copied() else {
             return Ok(());
         };
+        backfill::stop_client(&self.shared, client_id);
         if let Err(error) = functions::log_out(client_id).await {
             let error = public_error(error);
             if error != "REQUEST_FAILED" {
@@ -1006,8 +1489,36 @@ impl Client {
                 matches!(phase, Phase::Closed | Phase::WaitPhone | Phase::Failed(_))
             })
             .await;
+        let closed = self.wait_closed(client_id, OPEN_TIMEOUT).await;
         self.ids().remove(id);
+        if closed {
+            valid_account_id(id)?;
+            let folder = self.root.join(id);
+            let _ = rt::blocking(move || std::fs::remove_dir_all(folder)).await;
+        }
         Ok(())
+    }
+
+    /// Waits until TDLib says a client is Closed. False when it does not in
+    /// time.
+    async fn wait_closed(&self, client_id: i32, timeout: Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            let closed = self
+                .shared
+                .slots
+                .lock()
+                .expect("slots")
+                .get(&client_id)
+                .is_some_and(|slot| slot.closed);
+            if closed {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            rt::sleep(Duration::from_millis(100)).await;
+        }
     }
 
     pub async fn restore(&self, api_id: i32, api_hash: &str) -> Result<Vec<Account>, String> {
@@ -1027,6 +1538,8 @@ impl Client {
         ids.sort();
         let mut accounts = Vec::new();
         for id in ids {
+            // Files a closed or reloaded page was still streaming.
+            parts::clear(&self.root.join(&id)).await;
             let client_id = self.ensure(&id, api_id, api_hash).await?;
             let phase = self
                 .wait_until(client_id, OPEN_TIMEOUT, |_, phase| {
@@ -1077,6 +1590,7 @@ impl Client {
                 phase,
                 generation: 0,
                 parameters_sent: false,
+                closed: false,
             },
         );
         self.ids().insert(id.to_owned(), client_id);
@@ -1218,36 +1732,33 @@ impl Client {
         } else {
             title
         };
-        // loadChats answers 404 once every chat is loaded, which is not a failure.
-        let _ = functions::load_chats(Some(enums::ChatList::Main), CHAT_LIMIT, client_id).await;
-        let Ok(enums::Chats::Chats(chats)) =
-            functions::get_chats(Some(enums::ChatList::Main), CHAT_LIMIT, client_id).await
-        else {
-            return Ok(Account {
-                id: id.to_owned(),
-                title,
-                chats: Vec::new(),
-            });
-        };
+        self.shared.me.lock().expect("me").insert(client_id, me.id);
+        // The main list, then the Archive. loadChats answers 404 once every
+        // chat is loaded, which is not a failure.
         let mut parsed = Vec::new();
-        for td_chat_id in chats.chat_ids {
-            let Ok(enums::Chat::Chat(chat)) = functions::get_chat(td_chat_id, client_id).await
+        let mut seen = std::collections::HashSet::new();
+        for list in [enums::ChatList::Main, enums::ChatList::Archive] {
+            let _ = functions::load_chats(Some(list.clone()), CHAT_LIMIT, client_id).await;
+            let Ok(enums::Chats::Chats(chats)) =
+                functions::get_chats(Some(list), CHAT_LIMIT, client_id).await
             else {
                 continue;
             };
-            let kind = chat_kind(&chat.r#type, me.id);
-            let chat_title = if kind == ChatKind::Saved {
-                SAVED_MESSAGES.to_owned()
-            } else if chat.title.is_empty() {
-                "Unnamed chat".to_owned()
-            } else {
-                chat.title
-            };
-            parsed.push(Chat {
-                id: format!("{id}:{td_chat_id}"),
-                title: chat_title,
-                kind,
-            });
+            for td_chat_id in chats.chat_ids {
+                if !seen.insert(td_chat_id) {
+                    continue;
+                }
+                let Ok(enums::Chat::Chat(chat)) = functions::get_chat(td_chat_id, client_id).await
+                else {
+                    continue;
+                };
+                let kind = chat_kind(&chat.r#type, me.id);
+                parsed.push(Chat {
+                    id: format!("{id}:{td_chat_id}"),
+                    title: chat_title(&chat, &kind),
+                    kind,
+                });
+            }
         }
         Ok(Account {
             id: id.to_owned(),
@@ -1323,13 +1834,36 @@ async fn apply_authorization(shared: &Shared, client_id: i32, state: Authorizati
         send_parameters(shared, client_id).await;
         return;
     }
+    let closed = matches!(state, AuthorizationState::Closed);
     let phase = phase_from_authorization(state);
     if let Some(slot) = shared.slots.lock().expect("slots").get_mut(&client_id) {
+        slot.closed |= closed;
         publish_authorization(slot, phase);
     }
 }
 
+/// A reply's target for `sendMessage`: a message id in the same chat.
+fn reply_target(reply_to: Option<&str>) -> Result<Option<enums::InputMessageReplyTo>, String> {
+    reply_to
+        .filter(|id| !id.is_empty())
+        .map(|id| {
+            id.parse::<i64>()
+                .map(|message_id| {
+                    enums::InputMessageReplyTo::Message(types::InputMessageReplyToMessage {
+                        message_id,
+                        quote: None,
+                        checklist_task_id: 0,
+                        poll_option_id: String::new(),
+                    })
+                })
+                .map_err(|_| "message id is not a Telegram id".to_owned())
+        })
+        .transpose()
+}
+
 fn chat_tdlib_id(account_id: &str, chat_id: &str) -> Result<i64, String> {
+    // A forum topic or comment thread is in its chat (`threads.rs`).
+    let chat_id = threads::base(chat_id);
     let raw = chat_id
         .strip_prefix(&format!("{account_id}:"))
         .unwrap_or(chat_id);
@@ -1348,7 +1882,57 @@ fn receipt(outgoing: bool, message_id: i64, read_up_to: i64) -> Receipt {
     }
 }
 
-fn chat_preview(account_id: &str, chat: types::Chat) -> Option<ChatPreview> {
+/// A chat's title as the list shows it.
+fn chat_title(chat: &types::Chat, kind: &ChatKind) -> String {
+    if *kind == ChatKind::Saved {
+        SAVED_MESSAGES.to_owned()
+    } else if chat.title.is_empty() {
+        "Unnamed chat".to_owned()
+    } else {
+        chat.title.clone()
+    }
+}
+
+/// The chat's place in the main list, or else in the Archive.
+fn list_position(chat: &types::Chat) -> Option<&types::ChatPosition> {
+    let in_list = |list: fn(&enums::ChatList) -> bool| {
+        chat.positions
+            .iter()
+            .find(|position| position.order != 0 && list(&position.list))
+    };
+    in_list(|list| matches!(list, enums::ChatList::Main))
+        .or_else(|| in_list(|list| matches!(list, enums::ChatList::Archive)))
+}
+
+/// `me` is the account's own user id, which tells Saved Messages apart.
+fn chat_preview(account_id: &str, chat: types::Chat, me: i64) -> Option<ChatPreview> {
+    let row = chat_row(account_id, chat, me);
+    // A chat with nothing to show and no place in a list (one left, or
+    // never opened) is not a row.
+    (!row.text.is_empty() || !row.draft.is_empty() || row.order != "0").then_some(row)
+}
+
+/// A chat as a list row, whatever it holds.
+fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
+    let kind = chat_kind(&chat.r#type, me);
+    let title = chat_title(&chat, &kind);
+    let position = list_position(&chat);
+    let (pinned, archived, order) = position.map_or((false, false, 0), |position| {
+        (
+            position.is_pinned,
+            matches!(position.list, enums::ChatList::Archive),
+            position.order,
+        )
+    });
+    let muted = chat.notification_settings.mute_for > 0;
+    let folders = chat
+        .positions
+        .iter()
+        .filter_map(|position| match &position.list {
+            enums::ChatList::Folder(folder) if position.order != 0 => Some(folder.chat_folder_id),
+            _ => None,
+        })
+        .collect();
     let (photo, mini) = chat.photo.map_or((None, None), |photo| {
         (
             Some(photo.small.id),
@@ -1356,18 +1940,28 @@ fn chat_preview(account_id: &str, chat: types::Chat) -> Option<ChatPreview> {
         )
     });
     let draft = chat.draft_message.map(draft_text).unwrap_or_default();
+    // A forum opens to its topics unless the account chose to see it as
+    // messages (Saved Messages' topics are the profile's).
+    let forum = chat.view_as_topics && kind == ChatKind::Group;
+    let thread = chat
+        .last_message
+        .as_ref()
+        .and_then(|last| threads::thread_name(last.topic_id.as_ref()))
+        .filter(|_| forum);
     let (text, date, receipt) = match chat.last_message {
         Some(last) => {
             let receipt = receipt(last.is_outgoing, last.id, chat.last_read_outbox_message_id);
             let message = message_from_td(last);
-            (message.text, message.date, receipt)
+            // Spoilers stay veiled in the list, as in Telegram.
+            (
+                rich::veiled(&message.text, &message.entities),
+                message.date,
+                receipt,
+            )
         }
         None => (String::new(), 0, Receipt::None),
     };
-    if text.is_empty() && draft.is_empty() {
-        return None;
-    }
-    Some(ChatPreview {
+    ChatPreview {
         id: format!("{account_id}:{}", chat.id),
         text,
         date,
@@ -1376,7 +1970,21 @@ fn chat_preview(account_id: &str, chat: types::Chat) -> Option<ChatPreview> {
         draft,
         photo,
         mini,
-    })
+        title,
+        kind,
+        pinned,
+        archived,
+        order: order.to_string(),
+        muted,
+        folders,
+        marked_unread: chat.is_marked_as_unread,
+        read_outbox: chat.last_read_outbox_message_id.to_string(),
+        auto_delete: chat.message_auto_delete_time,
+        can_delete_for_all: chat.can_be_deleted_for_all_users,
+        forum,
+        thread,
+        scheduled: chat.has_scheduled_messages,
+    }
 }
 
 /// The text of a draft. Drafts this client cannot edit (voice and video
@@ -1389,13 +1997,17 @@ fn draft_text(draft: types::DraftMessage) -> String {
 }
 
 fn message_from_td(message: types::Message) -> Message {
-    let destruct = message.self_destruct_type.as_ref().map(|kind| media::Destruct {
-        after: match kind {
-            enums::MessageSelfDestructType::Timer(timer) => timer.self_destruct_time,
-            enums::MessageSelfDestructType::Immediately => 0,
-        },
-        left: message.self_destruct_in.ceil() as i32,
-    });
+    let comments = comments_of(&message);
+    let destruct = message
+        .self_destruct_type
+        .as_ref()
+        .map(|kind| media::Destruct {
+            after: match kind {
+                enums::MessageSelfDestructType::Timer(timer) => timer.self_destruct_time,
+                enums::MessageSelfDestructType::Immediately => 0,
+            },
+            left: message.self_destruct_in.ceil() as i32,
+        });
     let media = media::media_from_content(&message.content).map(|media| match destruct {
         Some(destruct) => Media {
             secret: true,
@@ -1413,14 +2025,122 @@ fn message_from_td(message: types::Message) -> Message {
             error: failed.error.message.chars().take(160).collect(),
         },
     });
+    let reply = match &message.reply_to {
+        Some(enums::MessageReplyTo::Message(reply)) if reply.message_id != 0 => Some(Reply {
+            message_id: reply.message_id.to_string(),
+            chat_id: if reply.chat_id == message.chat_id {
+                String::new()
+            } else {
+                reply.chat_id.to_string()
+            },
+            sender: reply.origin.as_ref().map(origin_name).unwrap_or_default(),
+            // A reply to another chat carries that message's content.
+            text: reply
+                .quote
+                .as_ref()
+                .map(|quote| rich::veiled(&quote.text.text, &rich::entities(&quote.text)))
+                .filter(|text| !text.trim().is_empty())
+                .or_else(|| reply.content.clone().map(rich::preview_text))
+                .unwrap_or_default(),
+        }),
+        _ => None,
+    };
+    let forward = message.forward_info.as_ref().map(origin::forward_of);
+    let reactions = message
+        .interaction_info
+        .as_ref()
+        .map(reactions_of)
+        .unwrap_or_default();
     Message {
         id: message.id.to_string(),
         media,
         sending,
+        sender: Some(Sender {
+            id: sender_ref(&message.sender_id),
+            name: String::new(),
+        }),
+        reply,
+        forward,
+        album: (message.media_album_id != 0).then(|| message.media_album_id.to_string()),
+        edited: message.edit_date > 0,
+        reactions,
+        earlier: Vec::new(),
+        deleted: false,
+        pinned: message.is_pinned,
+        thread: threads::thread_name(message.topic_id.as_ref()),
+        comments,
+        poll: polls::poll_of(&message.content),
+        scheduled: schedule::scheduled_of(message.scheduling_state.as_ref()),
+        entities: rich::content_entities(&message.content),
+        big_emoji: rich::big_emoji(&message.content),
         text: content_text(message.content),
         outgoing: message.is_outgoing,
         date: message.date,
     }
+}
+
+/// A channel post's comments: TDLib gives a post its replies' count only
+/// when the channel has a discussion group.
+fn comments_of(message: &types::Message) -> Option<i32> {
+    message
+        .is_channel_post
+        .then(|| message.interaction_info.as_ref()?.reply_info.as_ref())
+        .flatten()
+        .map(|replies| replies.reply_count.max(0))
+}
+
+/// `user:<id>` or `chat:<id>`, as `Sender::id` names an author.
+fn sender_ref(sender: &enums::MessageSender) -> String {
+    match sender {
+        enums::MessageSender::User(user) => format!("user:{}", user.user_id),
+        enums::MessageSender::Chat(chat) => format!("chat:{}", chat.chat_id),
+    }
+}
+
+/// The name a message origin already carries: only a hidden user's.
+fn origin_name(origin: &enums::MessageOrigin) -> String {
+    match origin {
+        enums::MessageOrigin::HiddenUser(hidden) => hidden.sender_name.clone(),
+        _ => String::new(),
+    }
+}
+
+/// Whose name `enrich` looks up for an origin.
+fn origin_source(origin: &enums::MessageOrigin) -> String {
+    match origin {
+        enums::MessageOrigin::User(user) => format!("user:{}", user.sender_user_id),
+        enums::MessageOrigin::HiddenUser(_) => String::new(),
+        enums::MessageOrigin::Chat(chat) => format!("chat:{}", chat.sender_chat_id),
+        enums::MessageOrigin::Channel(channel) => format!("chat:{}", channel.chat_id),
+    }
+}
+
+/// A message's emoji and custom emoji reactions; paid ones are left out.
+fn reactions_of(info: &types::MessageInteractionInfo) -> Vec<Reaction> {
+    info.reactions
+        .as_ref()
+        .map(|reactions| {
+            reactions
+                .reactions
+                .iter()
+                .filter_map(|reaction| match &reaction.r#type {
+                    enums::ReactionType::Emoji(emoji) => Some(Reaction {
+                        emoji: emoji.emoji.clone(),
+                        count: reaction.total_count,
+                        chosen: reaction.is_chosen,
+                        custom: None,
+                    }),
+                    enums::ReactionType::CustomEmoji(custom) => Some(Reaction {
+                        emoji: String::new(),
+                        count: reaction.total_count,
+                        chosen: reaction.is_chosen,
+                        custom: Some(custom.custom_emoji_id.to_string()),
+                    }),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Text for a message body. Media without text is labelled by its kind, the
@@ -1443,6 +2163,7 @@ fn content_text(content: MessageContent) -> String {
     };
     match content {
         MessageContent::MessageText(text) => text.text.text,
+        MessageContent::MessageAnimatedEmoji(animated) => animated.emoji,
         MessageContent::MessagePhoto(photo) => labelled(photo.caption, "Photo"),
         MessageContent::MessageVideo(video) => labelled(video.caption, "Video"),
         MessageContent::MessageAnimation(gif) => labelled(gif.caption, "GIF"),
@@ -1510,6 +2231,7 @@ mod tests {
                 phase: tx,
                 generation: 0,
                 parameters_sent,
+                closed: false,
             },
         );
     }
@@ -1860,13 +2582,90 @@ mod tests {
             draft: "call me".into(),
             photo: None,
             mini: None,
+            title: "Ann".into(),
+            kind: ChatKind::Dialog,
+            pinned: true,
+            archived: false,
+            order: "9223372036854775807".into(),
+            muted: false,
+            folders: vec![3],
+            marked_unread: true,
+            read_outbox: "42".into(),
+            auto_delete: 86_400,
+            can_delete_for_all: true,
+            forum: false,
+            thread: None,
+            scheduled: false,
         };
         assert_eq!(
             serde_json::to_value(&preview).unwrap(),
             serde_json::json!({
                 "id": "acct:7", "text": "see you", "date": 1_700_000_000,
-                "unread": 2, "receipt": "read", "draft": "call me"
+                "unread": 2, "receipt": "read", "draft": "call me",
+                "title": "Ann", "kind": "Dialog", "pinned": true,
+                "archived": false, "order": "9223372036854775807", "muted": false,
+                "folders": [3], "markedUnread": true, "readOutbox": "42",
+                "autoDelete": 86_400, "canDeleteForAll": true
             })
+        );
+    }
+
+    #[test]
+    fn messages_carry_reply_forward_album_and_reactions() {
+        let message: types::Message = serde_json::from_value(serde_json::json!({
+            "@type": "message", "id": 3_145_728, "chat_id": 7,
+            "sender_id": {"@type": "messageSenderUser", "user_id": 42},
+            "is_outgoing": false, "is_pinned": false, "is_from_offline": false,
+            "can_be_saved": true, "has_timestamped_media": false,
+            "is_channel_post": false, "is_paid_star_suggested_post": false,
+            "is_paid_gram_suggested_post": false, "contains_unread_mention": false,
+            "contains_unread_poll_votes": false,
+            "date": 1_700_000_000, "edit_date": 1_700_000_100,
+            "forward_info": {"@type": "messageForwardInfo",
+                "origin": {"@type": "messageOriginHiddenUser", "sender_name": "Bob"},
+                "date": 1, "public_service_announcement_type": ""},
+            "interaction_info": {"@type": "messageInteractionInfo", "view_count": 0,
+                "forward_count": 0, "reactions": {"@type": "messageReactions",
+                "reactions": [{"@type": "messageReaction",
+                    "type": {"@type": "reactionTypeEmoji", "emoji": "👍"},
+                    "total_count": 2, "is_chosen": true, "recent_sender_ids": []}],
+                "are_tags": false, "paid_reactors": [], "can_get_added_reactions": false}},
+            "unread_reactions": [],
+            "reply_to": {"@type": "messageReplyToMessage", "chat_id": 7,
+                "message_id": 2_097_152, "checklist_task_id": 0, "poll_option_id": "",
+                "origin_send_date": 0},
+            "self_destruct_in": 0.0, "auto_delete_in": 0.0, "via_bot_user_id": 0,
+            "sender_business_bot_user_id": 0, "sender_boost_count": 0,
+            "sender_tag": "", "paid_message_star_count": 0, "author_signature": "",
+            "media_album_id": "99", "effect_id": "0", "summary_language_code": "",
+            "content": {"@type": "messageText",
+                "text": {"@type": "formattedText", "text": "hi", "entities": []}},
+            "ephemeral_message_id": 0, "chat_instance": "0"
+        }))
+        .expect("TDLib message");
+        let parsed = super::message_from_td(message);
+        assert_eq!(
+            parsed.sender.map(|sender| sender.id).as_deref(),
+            Some("user:42")
+        );
+        assert_eq!(
+            parsed.reply.map(|reply| (reply.message_id, reply.chat_id)),
+            Some(("2097152".to_owned(), String::new()))
+        );
+        assert_eq!(
+            parsed.forward.map(|forward| forward.from).as_deref(),
+            Some("Bob")
+        );
+        assert_eq!(parsed.album.as_deref(), Some("99"));
+        assert!(parsed.edited);
+        assert_eq!(
+            parsed.reactions,
+            [super::Reaction {
+                emoji: "👍".into(),
+                count: 2,
+                chosen: true,
+                custom: None,
+            }]
         );
     }
 

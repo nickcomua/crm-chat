@@ -1,5 +1,4 @@
 import './button.css'
-
 import * as Schema from 'effect/Schema'
 import { UiSchema, type View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -53,13 +52,19 @@ const graphicChildren = <Message>(
   const drawn = config.icon?.(h)
   if (drawn !== undefined && drawn !== null) {
     return [
-      h.span.class('ui-button-graphic').attr('aria-hidden', 'true').children(drawn),
+      h.span
+        .class('ui-button-graphic')
+        .attr('aria-hidden', 'true')
+        .children(drawn),
     ]
   }
   if (size === 'icon') {
     const mark = Array.from(config.label)[0] ?? '•'
     return [
-      h.span.class('ui-button-graphic').attr('aria-hidden', 'true').children(mark),
+      h.span
+        .class('ui-button-graphic')
+        .attr('aria-hidden', 'true')
+        .children(mark),
     ]
   }
   return []
@@ -144,64 +149,65 @@ const closeIcon = (h: Html.H<DemoMessage>): View.Content<DemoMessage> =>
 
 const press = (name: string): DemoMessage => DemoMessage.Pressed({ name })
 
-export const demo = (model: DemoModel, h: Html.H<DemoMessage>): View.Content<DemoMessage> =>
-  h.div
-    .class('ui-button-demo')
-    .children(
-      view({ label: 'Save', onPress: press('Save') }, h),
-      view(
-        { label: 'Archive', onPress: press('Archive'), variant: 'secondary' },
-        h,
-      ),
-      view({ label: 'More', onPress: press('More'), variant: 'ghost' }, h),
-      view(
-        {
-          label: 'Delete',
-          onPress: press('Delete'),
-          variant: 'destructive',
-        },
-        h,
-      ),
-      view(
-        { label: 'Learn more', onPress: press('Learn more'), variant: 'link' },
-        h,
-      ),
-      view({ label: 'Pin', onPress: press('Pin'), size: 'sm' }, h),
-      view({ label: 'Send', onPress: press('Send'), size: 'lg' }, h),
-      view(
-        {
-          label: 'Close',
-          onPress: press('Close'),
-          size: 'icon',
-          icon: closeIcon,
-        },
-        h,
-      ),
-      view({ label: 'Mute', onPress: press('Mute'), isDisabled: true }, h),
-      view(
-        { label: 'Publishing', onPress: press('Publishing'), isLoading: true },
-        h,
-      ),
-      view(
-        {
-          label: 'Publish',
-          onPress: press('Publish'),
-          isLoading: model.publish === 'Loading',
-        },
-        h,
-      ),
-      view(
-        {
-          label: 'Post',
-          onPress: press('Post'),
-          buttonType: 'submit',
-        },
-        h,
-      ),
-      h.span
-        .attrs({ role: 'status', 'aria-live': 'polite' })
-        .children(`${model.last}:${model.presses}`),
-    )
+export const demo = (
+  model: DemoModel,
+  h: Html.H<DemoMessage>,
+): View.Content<DemoMessage> =>
+  h.div.class('ui-button-demo').children(
+    view({ label: 'Save', onPress: press('Save') }, h),
+    view(
+      { label: 'Archive', onPress: press('Archive'), variant: 'secondary' },
+      h,
+    ),
+    view({ label: 'More', onPress: press('More'), variant: 'ghost' }, h),
+    view(
+      {
+        label: 'Delete',
+        onPress: press('Delete'),
+        variant: 'destructive',
+      },
+      h,
+    ),
+    view(
+      { label: 'Learn more', onPress: press('Learn more'), variant: 'link' },
+      h,
+    ),
+    view({ label: 'Pin', onPress: press('Pin'), size: 'sm' }, h),
+    view({ label: 'Send', onPress: press('Send'), size: 'lg' }, h),
+    view(
+      {
+        label: 'Close',
+        onPress: press('Close'),
+        size: 'icon',
+        icon: closeIcon,
+      },
+      h,
+    ),
+    view({ label: 'Mute', onPress: press('Mute'), isDisabled: true }, h),
+    view(
+      { label: 'Publishing', onPress: press('Publishing'), isLoading: true },
+      h,
+    ),
+    view(
+      {
+        label: 'Publish',
+        onPress: press('Publish'),
+        isLoading: model.publish === 'Loading',
+      },
+      h,
+    ),
+    view(
+      {
+        label: 'Post',
+        onPress: press('Post'),
+        buttonType: 'submit',
+      },
+      h,
+    ),
+    h.span
+      .attrs({ role: 'status', 'aria-live': 'polite' })
+      .children(`${model.last}:${model.presses}`),
+  )
 
 export const DemoComponent = Html.component({
   name: 'ButtonDemo',

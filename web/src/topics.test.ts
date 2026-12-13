@@ -1,0 +1,634 @@
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import { UiStruct } from 'effect/ui'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Story } from 'effect/ui/testing'
+import { expect, test } from 'vitest'
+
+import { type ChatLine, LiveEvent, type StoredFace } from './chatFace'
+import { EmojiField } from './emojiField'
+import { SwipeGestures } from './gestures'
+import {
+  App,
+  LoadHistory,
+  MarkRead,
+  Message,
+  type Model,
+  SendMessage,
+  initialModel,
+} from './main'
+import { RecordButton } from './recordButton'
+import type { ForumTopic } from './topicSchema'
+import {
+  LoadTopic,
+  LoadTopics,
+  OpenComments,
+  baseChatId,
+  inThread,
+  isThread,
+  isTopicList,
+  routeLive,
+  sortTopics,
+  threadRoot,
+  topicFrom,
+} from './topics'
+
+const quiet = Message.CompletedQuietly()
+
+const line = (
+  id: string,
+  text: string,
+  extra: Partial<ChatLine> = {},
+): ChatLine => ({
+  id,
+  text,
+  mine: false,
+  time: '12:00',
+  date: 1_700_000_000,
+  ...extra,
+})
+
+const face = (id: string, extra: Partial<StoredFace> = {}): StoredFace => ({
+  id,
+  time: '12:00',
+  preview: 'hi',
+  unread: 0,
+  receipt: 'none',
+  lines: [],
+  ...extra,
+})
+
+const topic = (
+  id: number,
+  name: string,
+  extra: Partial<ForumTopic> = {},
+): ForumTopic => ({
+  id,
+  name,
+  color: 0x6f_b9_f0,
+  pinned: false,
+  unread: 0,
+  mentions: 0,
+  order: String(id),
+  readOutbox: '0',
+  muted: false,
+  ...extra,
+})
+
+const account = {
+  id: 'a',
+  title: 'Me',
+  chats: [
+    { id: 'a:5', title: 'Makers', kind: 'Group' },
+    { id: 'a:6', title: 'News', kind: 'Channel' },
+  ],
+} satisfies typeof import('./telegram').Account.Type
+
+/** A forum (Makers, shown as topics) and a channel with comments (News). */
+const signedIn: Model = UiStruct.evolve(initialModel, {
+  login: { _tag: 'Closed' },
+  accounts: [account],
+  selectedAccountId: 'a',
+  connection: { a: 'Ready' },
+  faces: [
+    face('a:5', { order: '20', forum: true, thread: 't3', preview: 'soon' }),
+    face('a:6', { order: '10' }),
+  ],
+})
+
+const general = topic(1, 'General', { general: true, color: 0 })
+const plans = topic(3, 'Plans', {
+  unread: 2,
+  last: line('4194304', 'soon', {
+    thread: 't3',
+    date: 1_700_000_100,
+    sender: { id: 'user:9', name: 'Bob' },
+  }),
+})
+
+/** The forum's topic list, loaded and open. */
+const topicsOpen: Model = UiStruct.evolve(signedIn, {
+  maybeOpenChatId: Option.some('a:5~topics'),
+  topics: {
+    'a:5': {
+      status: 'Loaded',
+      topics: [plans, general],
+      total: 2,
+      more: 'Idle',
+    },
+  },
+  threads: {
+    'a:5~t1': { chatId: 'a:5', title: 'General', general: true, color: 0 },
+    'a:5~t3': { chatId: 'a:5', title: 'Plans', color: 0x6f_b9_f0 },
+  },
+})
+
+const pendingArgs = (
+  s: {
+    readonly pending: ReadonlyArray<{
+      readonly command: { readonly name: string; readonly args: unknown }
+    }>
+  },
+  name: string,
+) =>
+  s.pending
+    .filter(item => item.command.name === name)
+    .map(item => Object(item.command.args))
+
+const openId = (model: Model) => Option.getOrUndefined(model.maybeOpenChatId)
+
+test('a thread is its chat with a suffix', () => {
+  expect(baseChatId('a:5~t3')).toBe('a:5')
+  expect(baseChatId('a:5')).toBe('a:5')
+  expect(isTopicList('a:5~topics')).toBe(true)
+  expect(isThread('a:5~topics')).toBe(false)
+  expect(isThread('a:5~t3')).toBe(true)
+  expect(isThread('a:7~c3145728')).toBe(true)
+  expect(threadRoot('t3')).toBe('3145728')
+  expect(threadRoot('c3145728')).toBe('3145728')
+  // A reply to the thread's own first message quotes nothing.
+  const reply = line('5242880', 'yes', {
+    reply: { messageId: '3145728', sender: 'News', text: 'post' },
+  })
+  expect(inThread(reply, 'c3145728').reply).toBeUndefined()
+  expect(inThread(reply, 't4').reply).toBeDefined()
+})
+
+test('topics sort pinned first, then by their newest message', () => {
+  const sorted = sortTopics([
+    topic(1, 'old', { last: line('1', 'a', { date: 10 }) }),
+    topic(2, 'pinned', { pinned: true }),
+    topic(3, 'new', { last: line('2', 'b', { date: 20 }) }),
+  ])
+  expect(sorted.map(item => item.name)).toEqual(['pinned', 'new', 'old'])
+  const row = topicFrom({
+    id: 4,
+    name: 'Docs',
+    color: 1,
+    pinned: false,
+    unread: 1,
+    mentions: 0,
+    order: '4',
+    readOutbox: '0',
+    muted: false,
+    draft: '',
+    last: {
+      id: '4194305',
+      text: 'see',
+      outgoing: true,
+      date: 1,
+      thread: 't4',
+      reply: { messageId: '4194304', sender: '', text: '' },
+    },
+  })
+  // The topic's first message is no reply to quote; an empty draft is none.
+  expect(row.last?.reply).toBeUndefined()
+  expect(row.last?.mine).toBe(true)
+  expect(row.draft).toBeUndefined()
+})
+
+test('a forum opens to its topics; a topic opens its thread, and Back goes up', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(signedIn).send(Message.ClickedChat({ id: 'a:5' }))
+    expect(openId(s.model)).toBe('a:5~topics')
+    // Not the forum's merged messages: its topics.
+    expect(pendingArgs(s, 'LoadHistory')).toEqual([])
+    expect(pendingArgs(s, 'LoadTopics')).toEqual([
+      { accountId: 'a', chatId: 'a:5' },
+    ])
+    s.resolve(
+      LoadTopics,
+      Message.LoadedTopics({
+        chatId: 'a:5',
+        topics: [general, plans],
+        total: 2,
+        next: '1700000000:4194304:3',
+        more: false,
+      }),
+    )
+    expect(s.model.topics['a:5']?.topics.map(item => item.name)).toEqual([
+      'Plans',
+      'General',
+    ])
+    expect(s.model.threads['a:5~t3']?.title).toBe('Plans')
+    // The list's end loads the next page.
+    s.send(Message.ScrolledTopicsEnd({ chatId: 'a:5' }))
+    expect(pendingArgs(s, 'LoadTopics')).toEqual([
+      { accountId: 'a', chatId: 'a:5', next: '1700000000:4194304:3' },
+    ])
+    s.resolve(
+      LoadTopics,
+      Message.LoadedTopics({
+        chatId: 'a:5',
+        topics: [topic(9, 'Archive')],
+        total: 3,
+        more: true,
+      }),
+    )
+    expect(s.model.topics['a:5']?.topics).toHaveLength(3)
+    expect(s.model.topics['a:5']?.next).toBeUndefined()
+
+    s.send(Message.ClickedTopic({ chatId: 'a:5', topicId: 3 }))
+    expect(openId(s.model)).toBe('a:5~t3')
+    expect(pendingArgs(s, 'LoadHistory')).toEqual([
+      { accountId: 'a', chatId: 'a:5~t3' },
+    ])
+    // Read here, as Telegram counts it.
+    expect(
+      s.model.topics['a:5']?.topics.find(item => item.id === 3)?.unread,
+    ).toBe(0)
+    s.resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'a:5~t3',
+        lines: [line('3145728', 'kick-off'), line('4194304', 'soon')],
+      }),
+    )
+    expect(pendingArgs(s, 'MarkRead')).toEqual([
+      { accountId: 'a', chatId: 'a:5~t3', messageIds: ['3145728', '4194304'] },
+    ])
+    s.resolve(MarkRead, quiet)
+
+    // The composer sends into the topic.
+    s.send(Message.UpdatedDraft({ value: 'on it' })).send(Message.ClickedSend())
+    expect(pendingArgs(s, 'SendMessage')[0]).toMatchObject({
+      accountId: 'a',
+      chatId: 'a:5~t3',
+      text: 'on it',
+    })
+    s.resolve(
+      SendMessage,
+      Message.SentMessage({
+        id: 'a:5~t3',
+        line: line('5242881', 'on it', { mine: true, sending: true }),
+      }),
+    )
+
+    s.send(Message.ClickedBack())
+    expect(openId(s.model)).toBe('a:5~topics')
+    // The list is loaded: live updates keep it.
+    expect(pendingArgs(s, 'LoadTopics')).toEqual([])
+    s.send(Message.ClickedBack())
+    expect(openId(s.model)).toBeUndefined()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('in ghost mode a topic opens without read receipts', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(
+      UiStruct.evolve(topicsOpen, {
+        settings: { ghost: false, ghostChats: ['a:5'], streamer: false },
+      }),
+    ).send(Message.ClickedTopic({ chatId: 'a:5', topicId: 3 }))
+    s.resolve(
+      LoadHistory,
+      Message.LoadedHistory({ id: 'a:5~t3', lines: [line('4194304', 'soon')] }),
+    )
+    expect(pendingArgs(s, 'MarkRead')).toEqual([])
+    expect(
+      s.model.topics['a:5']?.topics.find(item => item.id === 3)?.unread,
+    ).toBe(2)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a live message reaches its open topic and its row in the list', () => {
+  const inTopic: Model = UiStruct.evolve(topicsOpen, {
+    maybeOpenChatId: Option.some('a:5~t3'),
+    faces: [
+      ...topicsOpen.faces,
+      face('a:5~t3', {
+        history: 'Loaded',
+        lines: [line('4194304', 'soon', { thread: 't3' })],
+      }),
+    ],
+  })
+  // Unit: a new message goes to its open thread too, without the quote of
+  // the topic's first message.
+  const routed = routeLive(inTopic, [
+    LiveEvent.NewLine({
+      chatId: 'a:5',
+      line: line('5242880', 'here', {
+        thread: 't3',
+        reply: { messageId: '3145728', sender: '', text: '' },
+      }),
+    }),
+    LiveEvent.Reactions({
+      chatId: 'a:5',
+      messageId: '4194304',
+      reactions: [{ emoji: '👍', count: 1, chosen: false }],
+    }),
+  ])
+  expect(
+    routed.map(
+      event => `${event._tag}:${'chatId' in event ? event.chatId : ''}`,
+    ),
+  ).toEqual([
+    'NewLine:a:5',
+    'NewLine:a:5~t3',
+    'Reactions:a:5',
+    'Reactions:a:5~t3',
+  ])
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(inTopic).send(
+      Message.ReceivedLive({
+        accountId: 'a',
+        events: [
+          LiveEvent.NewLine({
+            chatId: 'a:5',
+            line: line('5242880', 'here', {
+              thread: 't3',
+              sender: { id: 'user:9', name: 'Bob' },
+            }),
+          }),
+          LiveEvent.NewLine({
+            chatId: 'a:5',
+            line: line('6291456', 'hello all', {
+              thread: 't1',
+              date: 1_700_000_200,
+            }),
+          }),
+        ],
+      }),
+    )
+    // The open topic reads it at once.
+    expect(pendingArgs(s, 'MarkRead')).toEqual([
+      { accountId: 'a', chatId: 'a:5~t3', messageIds: ['5242880'] },
+    ])
+    s.resolve(MarkRead, quiet)
+    const thread = s.model.faces.find(item => item.id === 'a:5~t3')
+    expect(thread?.lines.map(item => item.text)).toEqual(['soon', 'here'])
+    const rows = s.model.topics['a:5']?.topics ?? []
+    // General's new message moves it up and counts unread; Plans is open.
+    expect(rows.map(item => item.name)).toEqual(['General', 'Plans'])
+    expect(rows.find(item => item.id === 1)?.unread).toBe(1)
+    expect(rows.find(item => item.id === 3)?.unread).toBe(2)
+    expect(rows.find(item => item.id === 3)?.last?.text).toBe('here')
+    // The forum's own (merged) history is not loaded, so not marked read.
+    expect(s.model.faces.find(item => item.id === 'a:5')?.lines).toEqual([])
+
+    // Read on another device; renamed; a topic new to the list is asked for.
+    s.send(
+      Message.ReceivedLive({
+        accountId: 'a',
+        events: [
+          LiveEvent.Topic({
+            chatId: 'a:5',
+            topicId: 1,
+            state: {
+              pinned: false,
+              readInbox: '6291456',
+              mentions: 0,
+              muted: false,
+            },
+          }),
+          LiveEvent.Topic({
+            chatId: 'a:5',
+            topicId: 3,
+            info: { id: 3, name: 'Roadmap', color: 0x6f_b9_f0 },
+          }),
+          LiveEvent.Topic({
+            chatId: 'a:5',
+            topicId: 7,
+            info: { id: 7, name: 'Fresh', color: 1 },
+          }),
+        ],
+      }),
+    )
+    const after = s.model.topics['a:5']?.topics ?? []
+    expect(after.find(item => item.id === 1)?.unread).toBe(0)
+    expect(after.find(item => item.id === 3)?.name).toBe('Roadmap')
+    expect(s.model.threads['a:5~t3']?.title).toBe('Roadmap')
+    expect(pendingArgs(s, 'LoadTopic')).toEqual([
+      { accountId: 'a', chatId: 'a:5', topicId: 7 },
+    ])
+    s.resolve(
+      LoadTopic,
+      Message.LoadedTopic({ chatId: 'a:5', topic: topic(7, 'Fresh') }),
+    )
+    expect(s.model.topics['a:5']?.topics).toHaveLength(3)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+/** The channel News open, with a post that has two comments. */
+const channelOpen: Model = UiStruct.evolve(signedIn, {
+  maybeOpenChatId: Option.some('a:6'),
+  faces: [
+    face('a:5', { forum: true }),
+    face('a:6', {
+      history: 'Loaded',
+      lines: [
+        line('1048576', 'Old news', { comments: 0 }),
+        line('2097152', 'Big news', { comments: 2 }),
+      ],
+    }),
+  ],
+})
+
+test("a post's comments open as a thread, and Back returns to the post", () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(channelOpen).send(
+      Message.ClickedComments({ chatId: 'a:6', messageId: '2097152' }),
+    )
+    expect(pendingArgs(s, 'OpenComments')).toEqual([
+      { accountId: 'a', chatId: 'a:6', messageId: '2097152' },
+    ])
+    s.resolve(
+      OpenComments,
+      Message.OpenedComments({
+        chatId: 'a:6',
+        messageId: '2097152',
+        thread: {
+          chatId: 'a:7~c3145728',
+          title: 'News chat',
+          count: 2,
+          unread: 1,
+        },
+      }),
+    )
+    expect(openId(s.model)).toBe('a:7~c3145728')
+    expect(s.model.threads['a:7~c3145728']).toEqual({
+      chatId: 'a:6',
+      title: 'Comments',
+      postId: '2097152',
+      count: 2,
+    })
+    expect(pendingArgs(s, 'LoadHistory')).toEqual([
+      { accountId: 'a', chatId: 'a:7~c3145728' },
+    ])
+    s.resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'a:7~c3145728',
+        lines: [
+          line('3145728', 'Big news', {
+            sender: { id: 'chat:-6', name: 'News' },
+          }),
+          line('4194304', 'Nice', { thread: 'c3145728' }),
+        ],
+        complete: true,
+      }),
+    ).resolve(MarkRead, quiet)
+    // Comments go to the discussion group's thread.
+    s.send(Message.UpdatedDraft({ value: 'Agreed' })).send(
+      Message.ClickedSend(),
+    )
+    expect(pendingArgs(s, 'SendMessage')[0]).toMatchObject({
+      chatId: 'a:7~c3145728',
+      text: 'Agreed',
+    })
+    s.resolve(
+      SendMessage,
+      Message.SentMessage({
+        id: 'a:7~c3145728',
+        line: line('4194305', 'Agreed', { mine: true, sending: true }),
+      }),
+    )
+    // A new comment counts on the post live.
+    s.send(
+      Message.ReceivedLive({
+        accountId: 'a',
+        events: [
+          LiveEvent.Reactions({
+            chatId: 'a:6',
+            messageId: '2097152',
+            reactions: [],
+            comments: 3,
+          }),
+        ],
+      }),
+    )
+    expect(
+      s.model.faces
+        .find(item => item.id === 'a:6')
+        ?.lines.find(item => item.id === '2097152')?.comments,
+    ).toBe(3)
+    expect(s.model.threads['a:7~c3145728']?.count).toBe(3)
+
+    s.send(Message.ClickedBack())
+    expect(openId(s.model)).toBe('a:6')
+    expect(Option.getOrUndefined(s.model.jump)?.messageId).toBe('2097152')
+    s.resolve(MarkRead, quiet)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the topic list shows its topics; a channel post shows its comments bar', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(topicsOpen)
+      .expectMount(SwipeGestures({ back: true, reply: false }))
+      .expect(HtmlLocator.role('button', { name: 'Topic Plans' }))
+      .toHaveText(/Bob: soon/)
+      .expect(HtmlLocator.role('button', { name: 'Topic General' }))
+      .toExist()
+      .expect(HtmlLocator.label('2 unread'))
+      .toExist()
+      .expect(HtmlLocator.role('region', { name: 'Open chat' }))
+      .toHaveText(/2 topics/)
+      // The forum's row says which topic its newest message is in.
+      .expect(HtmlLocator.role('region', { name: 'Telegram chats' }))
+      .toHaveText(/Plans · soon/)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a topic shows its name over the forum, and a post its comments bar', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(channelOpen)
+      .expectMount(SwipeGestures({ back: true, reply: false }))
+      .expect(HtmlLocator.role('button', { name: '2 comments' }))
+      .toExist()
+      .expect(HtmlLocator.role('button', { name: 'Leave a comment' }))
+      .toExist()
+      .click(HtmlLocator.role('button', { name: '2 comments' }))
+      .resolve(
+        OpenComments,
+        Message.FailedComments({ error: 'MSG_ID_INVALID' }),
+      )
+      .expect(HtmlLocator.role('region', { name: 'Open chat' }))
+      .toHaveText(/Big news/)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a post counts the comments its opened thread knows of, before Telegram resends the post', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(channelOpen, {
+        threads: {
+          'a:7~c3145728': {
+            chatId: 'a:6',
+            title: 'Comments',
+            postId: '1048576',
+            count: 1,
+          },
+        },
+      }),
+    )
+      .expectMount(SwipeGestures({ back: true, reply: false }))
+      .expect(HtmlLocator.role('button', { name: '1 comment' }))
+      .toExist()
+      .expect(HtmlLocator.role('button', { name: 'Leave a comment' }))
+      .toBeAbsent()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a post counts the comments its opened thread shows, the post at its top aside', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(channelOpen, {
+        threads: {
+          'a:7~c3145728': {
+            chatId: 'a:6',
+            title: 'Comments',
+            postId: '1048576',
+            count: 0,
+          },
+        },
+        faces: faces => [
+          ...faces,
+          face('a:7~c3145728', {
+            history: 'Loaded',
+            lines: [
+              line('3145728', 'Old news'),
+              line('4194304', 'first!'),
+              line('5242880', 'second', { mine: true }),
+            ],
+          }),
+        ],
+      }),
+    )
+      .expectMount(SwipeGestures({ back: true, reply: false }))
+      .expect(HtmlLocator.role('button', { name: '2 comments' }))
+      .toHaveCount(2)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test("a topic's header names it under its forum, with Back to the topics", () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(topicsOpen, {
+        maybeOpenChatId: Option.some('a:5~t3'),
+        faces: [
+          ...topicsOpen.faces,
+          face('a:5~t3', {
+            history: 'Loaded',
+            lines: [line('4194304', 'soon', { thread: 't3' })],
+          }),
+        ],
+      }),
+    )
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
+      .expect(HtmlLocator.role('button', { name: 'Chat info' }))
+      .toHaveText(/Plans\s*Makers/)
+      .expect(HtmlLocator.role('button', { name: 'Back' }))
+      .toExist()
+  }).pipe(Effect.scoped, Effect.runSync)
+})

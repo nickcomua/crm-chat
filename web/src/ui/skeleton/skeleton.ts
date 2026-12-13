@@ -1,5 +1,4 @@
 import './skeleton.css'
-
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 

@@ -42,18 +42,16 @@ export const DemoComponent = Html.component({
     UpdatedValue: ($, { value }) => $.evolve({ value }),
   },
   view: (h, model) =>
-    h.div
-      .class('ui-label-demo')
-      .children(
-        view({ htmlFor: 'ui-label-demo', text: 'Display name' }, h),
-        h.input
-          .class('ui-label-demo-input')
-          .attrs({
-            id: 'ui-label-demo',
-            type: 'text',
-            placeholder: 'Your name',
-          })
-          .prop('value', model.value)
-          .on('input', ({ value }) => Message.UpdatedValue({ value })),
-      ),
+    h.div.class('ui-label-demo').children(
+      view({ htmlFor: 'ui-label-demo', text: 'Display name' }, h),
+      h.input
+        .class('ui-label-demo-input')
+        .attrs({
+          id: 'ui-label-demo',
+          type: 'text',
+          placeholder: 'Your name',
+        })
+        .prop('value', model.value)
+        .on('input', ({ value }) => Message.UpdatedValue({ value })),
+    ),
 })

@@ -1,0 +1,1116 @@
+//! A local copy of what others edit or delete (KAM-50).
+//!
+//! When someone edits or deletes a message in a cloud chat, TDLib replaces
+//! or drops its own copy, and deletes the message's downloaded files. This
+//! client remembers the incoming messages it has shown (`Seen`, the newest
+//! 5,000 per account) and keeps that buffer under the account's
+//! `history/seen/` directory, so it outlasts a restart. When one is edited
+//! or deleted it saves what it had in the chat's record under `history/`.
+//! Everything stays on the device: on disk for the native shells, in the
+//! Origin Private File System for the browser.
+//!
+//! Files: once a remembered message's file is on the device (downloaded
+//! now, or before), the client links it under `history/files/` (a hard link
+//! where the file system has them, which costs no space; a copy of a small
+//! file where not). TDLib unlinks its own copy when Telegram deletes the
+//! message; the link keeps the bytes, and moves into the account's `kept/`
+//! directory under a negative file id, as kept secret media does
+//! (`kept.rs`). Nothing is downloaded for this. A message forgotten from
+//! the buffer loses its link.
+//!
+//! History pages then show earlier texts on an edited message, and a
+//! deleted message as a kept copy marked `deleted`. A chat's deleted
+//! messages are listed newest first (`deleted_messages`) and can be cleared
+//! with their files (`clear_deleted`).
+//!
+//! Only messages from others: what this account edits or deletes itself it
+//! already knows. Secret chats and self-destructing media are left alone.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use tdlib_rs::{enums, functions, types};
+
+use super::{chat_tdlib_id, enrich, valid_account_id, Client, Message};
+use crate::kept::{kept_file_id, kept_path};
+use crate::media::MediaKind;
+use crate::rt::blocking;
+
+/// Messages remembered per account; the oldest are forgotten.
+const SEEN_LIMIT: usize = 5_000;
+
+/// The buffer is written at most this often (a chat's file at a time).
+const SAVE_EVERY: Duration = Duration::from_secs(10);
+
+/// Where hard links are refused (the browser's file system), files up to
+/// this size are copied instead; larger ones are not kept.
+const COPY_LIMIT: u64 = 20 * 1024 * 1024;
+
+/// TDLib's secret chat ids lie in this range.
+const SECRET_CHATS: std::ops::RangeInclusive<i64> = -2_002_147_483_648..=-1_997_852_516_353;
+
+/// A remembered message, by chat and message id.
+type At = (i64, i64);
+
+/// A message's full file, or its preview image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Part {
+    File,
+    Thumb,
+}
+
+/// A remembered message's file to link once it is on the device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Wanted {
+    at: At,
+    part: Part,
+    file_id: i32,
+    /// Where TDLib has it, when it said so (`updateFile`); else asked.
+    path: Option<String>,
+}
+
+/// One TDLib client's remembered messages.
+#[derive(Default)]
+struct Buffer {
+    messages: HashMap<At, Message>,
+    /// Oldest first.
+    order: VecDeque<At>,
+    /// TDLib's file ids of this session's remembered messages (a sticker's
+    /// file may be several messages'). Ids from a saved buffer belong to an
+    /// earlier session and are not here.
+    files: HashMap<i32, Vec<(At, Part)>>,
+    /// Files to link.
+    wanted: Vec<Wanted>,
+    /// Messages forgotten: their links go.
+    forgotten: Vec<At>,
+    /// Chats whose saved buffer is out of date.
+    dirty: HashSet<i64>,
+    saved: Option<Instant>,
+    /// The saved buffer was read (or is being read).
+    opened: bool,
+}
+
+/// The incoming messages this client has shown, per TDLib client.
+#[derive(Default)]
+pub struct Seen {
+    buffers: HashMap<i32, Buffer>,
+}
+
+/// A change to keep: earlier text of an edited message, or a deleted one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    Edited {
+        chat_id: i64,
+        message_id: i64,
+        earlier: String,
+    },
+    Deleted {
+        chat_id: i64,
+        message: Box<Message>,
+    },
+}
+
+/// Whether a message is one this module keeps a copy of.
+fn keepable(chat_id: i64, message: &Message) -> bool {
+    !message.outgoing
+        && !SECRET_CHATS.contains(&chat_id)
+        && message.sending.is_none()
+        && !message.deleted
+        && message
+            .media
+            .as_ref()
+            .is_none_or(|media| !media.secret && media.destruct.is_none())
+}
+
+/// A message's files, as TDLib numbers them this session.
+fn parts(message: &Message) -> Vec<(Part, i32)> {
+    let Some(media) = message.media.as_ref() else {
+        return Vec::new();
+    };
+    std::iter::once((Part::File, media.file_id))
+        .chain(media.thumb_file_id.map(|thumb| (Part::Thumb, thumb)))
+        .filter(|(_, id)| *id > 0)
+        .collect()
+}
+
+impl Buffer {
+    fn index(&mut self, at: At, message: &Message) {
+        for (part, file_id) in parts(message) {
+            self.files.entry(file_id).or_default().push((at, part));
+            self.wanted.push(Wanted {
+                at,
+                part,
+                file_id,
+                path: None,
+            });
+        }
+    }
+
+    fn unindex(&mut self, at: At, message: &Message) {
+        for (part, file_id) in parts(message) {
+            if let Some(owners) = self.files.get_mut(&file_id) {
+                owners.retain(|owner| *owner != (at, part));
+                if owners.is_empty() {
+                    self.files.remove(&file_id);
+                }
+            }
+        }
+    }
+
+    /// Forgets the oldest messages past the limit.
+    fn trim(&mut self) {
+        while self.order.len() > SEEN_LIMIT {
+            let Some(old) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(message) = self.messages.remove(&old) {
+                self.unindex(old, &message);
+            }
+            self.forgotten.push(old);
+            self.dirty.insert(old.0);
+        }
+    }
+}
+
+impl Seen {
+    fn buffer(&mut self, client_id: i32) -> &mut Buffer {
+        self.buffers.entry(client_id).or_default()
+    }
+
+    /// Remembers an incoming message as shown.
+    pub fn remember(&mut self, client_id: i32, chat_id: i64, message: &Message) {
+        if !keepable(chat_id, message) {
+            return;
+        }
+        let Ok(id) = message.id.parse::<i64>() else {
+            return;
+        };
+        let at = (chat_id, id);
+        let buffer = self.buffer(client_id);
+        match buffer.messages.insert(at, message.clone()) {
+            Some(old) if &old == message => {}
+            Some(old) => {
+                buffer.unindex(at, &old);
+                buffer.index(at, message);
+                buffer.dirty.insert(chat_id);
+            }
+            None => {
+                buffer.order.push_back(at);
+                buffer.index(at, message);
+                buffer.dirty.insert(chat_id);
+                buffer.trim();
+            }
+        }
+    }
+
+    /// TDLib reports a file: one of a remembered message's, downloaded, is
+    /// linked at the next `flush`. Never touches files itself (it runs on
+    /// TDLib's update task).
+    pub fn downloaded(&mut self, client_id: i32, file: &types::File) {
+        if !file.local.is_downloading_completed || file.local.path.is_empty() {
+            return;
+        }
+        let Some(buffer) = self.buffers.get_mut(&client_id) else {
+            return;
+        };
+        for (at, part) in buffer.files.get(&file.id).into_iter().flatten() {
+            buffer.wanted.push(Wanted {
+                at: *at,
+                part: *part,
+                file_id: file.id,
+                path: Some(file.local.path.clone()),
+            });
+        }
+    }
+
+    /// A message's text changed: the text it had, if it was shown and differs.
+    pub fn edited(
+        &mut self,
+        client_id: i32,
+        chat_id: i64,
+        message_id: i64,
+        text: &str,
+    ) -> Option<Change> {
+        let buffer = self.buffers.get_mut(&client_id)?;
+        let message = buffer.messages.get_mut(&(chat_id, message_id))?;
+        let shown = message
+            .media
+            .as_ref()
+            .map_or(message.text.as_str(), |media| media.caption.as_str());
+        if shown == text || shown.trim().is_empty() {
+            return None;
+        }
+        let earlier = shown.to_owned();
+        if let Some(media) = message.media.as_mut() {
+            media.caption = text.to_owned();
+        }
+        // A media message's text is its caption, or a label without one.
+        if message.text == earlier || message.media.is_none() {
+            message.text = text.to_owned();
+        }
+        buffer.dirty.insert(chat_id);
+        Some(Change::Edited {
+            chat_id,
+            message_id,
+            earlier,
+        })
+    }
+
+    /// Messages deleted: the ones this client had shown.
+    pub fn deleted(&mut self, client_id: i32, chat_id: i64, ids: &[i64]) -> Vec<Change> {
+        let Some(buffer) = self.buffers.get_mut(&client_id) else {
+            return Vec::new();
+        };
+        let mut changes = Vec::new();
+        for id in ids {
+            let at = (chat_id, *id);
+            let Some(message) = buffer.messages.remove(&at) else {
+                continue;
+            };
+            buffer.unindex(at, &message);
+            buffer.order.retain(|known| *known != at);
+            buffer.dirty.insert(chat_id);
+            changes.push(Change::Deleted {
+                chat_id,
+                message: Box::new(Message {
+                    deleted: true,
+                    ..message
+                }),
+            });
+        }
+        changes
+    }
+
+    /// Puts messages read from the saved buffer behind the ones remembered
+    /// since; the oldest past the limit are forgotten.
+    fn restore(&mut self, client_id: i32, saved: Vec<(i64, Vec<Message>)>) {
+        let buffer = self.buffer(client_id);
+        let mut older: Vec<(i32, i64, At, Message)> = Vec::new();
+        for (chat_id, messages) in saved {
+            for message in messages {
+                let Ok(id) = message.id.parse::<i64>() else {
+                    continue;
+                };
+                let at = (chat_id, id);
+                if !buffer.messages.contains_key(&at) && keepable(chat_id, &message) {
+                    older.push((message.date, id, at, message));
+                }
+            }
+        }
+        older.sort_by_key(|(date, id, _, _)| (*date, *id));
+        older.dedup_by_key(|(_, _, at, _)| *at);
+        for (_, _, at, message) in older.into_iter().rev() {
+            buffer.order.push_front(at);
+            buffer.messages.insert(at, message);
+        }
+        buffer.trim();
+    }
+}
+
+fn seen_dir(account_dir: &Path) -> PathBuf {
+    account_dir.join("history").join("seen")
+}
+
+fn seen_path(account_dir: &Path, chat_id: i64) -> PathBuf {
+    seen_dir(account_dir).join(format!("{chat_id}.json"))
+}
+
+fn files_dir(account_dir: &Path) -> PathBuf {
+    account_dir.join("history").join("files")
+}
+
+fn link_path(account_dir: &Path, (chat_id, message_id): At, part: Part) -> PathBuf {
+    files_dir(account_dir).join(match part {
+        Part::File => format!("{chat_id}_{message_id}.bin"),
+        Part::Thumb => format!("{chat_id}_{message_id}_thumb.bin"),
+    })
+}
+
+/// The message a link file is for, from its name.
+fn link_owner(name: &str) -> Option<At> {
+    let stem = name.strip_suffix(".bin")?;
+    let stem = stem.strip_suffix("_thumb").unwrap_or(stem);
+    // Chat ids may be negative; the message id follows the last '_'.
+    let (chat, message) = stem.rsplit_once('_')?;
+    Some((chat.parse().ok()?, message.parse().ok()?))
+}
+
+/// The negative id a deleted message's file is kept under.
+fn kept_id((chat_id, message_id): At, part: Part) -> i32 {
+    match part {
+        Part::File => kept_file_id(chat_id, message_id),
+        // Any other number than the message's own id: it hashes apart.
+        Part::Thumb => kept_file_id(chat_id, -message_id),
+    }
+}
+
+/// A hard link where the file system allows one, else a copy of a file up
+/// to `COPY_LIMIT`.
+fn link_or_copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    // Gone already (TDLib deleted it): an earlier link stays.
+    let size = std::fs::metadata(from)?.len();
+    if let Some(dir) = to.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let _ = std::fs::remove_file(to);
+    if std::fs::hard_link(from, to).is_ok() {
+        return Ok(());
+    }
+    if size > COPY_LIMIT {
+        return Err(std::io::Error::other("too large to copy"));
+    }
+    std::fs::copy(from, to).map(|_| ())
+}
+
+/// Moves a file, copying it where the file system cannot rename across.
+fn move_file(from: &Path, to: &Path) -> bool {
+    if !from.exists() {
+        return false;
+    }
+    if let Some(dir) = to.parent() {
+        if std::fs::create_dir_all(dir).is_err() {
+            return false;
+        }
+    }
+    std::fs::rename(from, to).is_ok()
+        || (std::fs::copy(from, to).is_ok() && std::fs::remove_file(from).is_ok())
+}
+
+/// Reads an account's saved buffer once per TDLib client, and drops links
+/// of messages it no longer has. Called before the first page and poll.
+pub async fn open(seen: &Mutex<Seen>, account_dir: &Path, client_id: i32) {
+    {
+        let mut seen = seen.lock().expect("history");
+        let buffer = seen.buffer(client_id);
+        if buffer.opened {
+            return;
+        }
+        buffer.opened = true;
+    }
+    let dir = seen_dir(account_dir);
+    let saved = blocking(move || {
+        std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                let chat_id = name.strip_suffix(".json")?.parse::<i64>().ok()?;
+                let text = std::fs::read_to_string(entry.path()).ok()?;
+                Some((chat_id, serde_json::from_str::<Vec<Message>>(&text).ok()?))
+            })
+            .collect::<Vec<_>>()
+    })
+    .await;
+    seen.lock().expect("history").restore(client_id, saved);
+    let dir = files_dir(account_dir);
+    let names = blocking(move || {
+        std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect::<Vec<_>>()
+    })
+    .await;
+    let stale = {
+        let seen = seen.lock().expect("history");
+        let known = seen.buffers.get(&client_id).map(|buffer| &buffer.messages);
+        names
+            .into_iter()
+            .filter(|name| {
+                link_owner(name).is_none_or(|at| known.is_none_or(|known| !known.contains_key(&at)))
+            })
+            .collect::<Vec<_>>()
+    };
+    if !stale.is_empty() {
+        let dir = files_dir(account_dir);
+        blocking(move || {
+            for name in stale {
+                let _ = std::fs::remove_file(dir.join(name));
+            }
+        })
+        .await;
+    }
+}
+
+/// A page of history was shown: its incoming messages are remembered.
+pub async fn remember_page(
+    seen: &Mutex<Seen>,
+    account_dir: &Path,
+    client_id: i32,
+    chat_id: i64,
+    page: &[Message],
+) {
+    open(seen, account_dir, client_id).await;
+    let mut seen = seen.lock().expect("history");
+    for message in page {
+        seen.remember(client_id, chat_id, message);
+    }
+}
+
+/// What a flush has to do, taken from the buffer under its lock.
+struct Work {
+    wanted: Vec<Wanted>,
+    forgotten: Vec<At>,
+    save: Vec<(i64, Vec<Message>)>,
+}
+
+fn take_work(seen: &Mutex<Seen>, client_id: i32) -> Work {
+    let mut seen = seen.lock().expect("history");
+    let buffer = seen.buffer(client_id);
+    let due = buffer
+        .saved
+        .is_none_or(|saved| saved.elapsed() >= SAVE_EVERY);
+    let save = if due && !buffer.dirty.is_empty() {
+        buffer.saved = Some(Instant::now());
+        let dirty = std::mem::take(&mut buffer.dirty);
+        let mut by_chat: HashMap<i64, Vec<Message>> =
+            dirty.iter().map(|chat| (*chat, Vec::new())).collect();
+        for at in &buffer.order {
+            if let (Some(list), Some(message)) = (by_chat.get_mut(&at.0), buffer.messages.get(at)) {
+                list.push(message.clone());
+            }
+        }
+        by_chat.into_iter().collect()
+    } else {
+        Vec::new()
+    };
+    // One remembered again since it was forgotten keeps its link.
+    let mut forgotten = std::mem::take(&mut buffer.forgotten);
+    forgotten.retain(|at| !buffer.messages.contains_key(at));
+    // A forgotten message's file is not linked any more.
+    let mut wanted = std::mem::take(&mut buffer.wanted);
+    wanted.retain(|item| !forgotten.contains(&item.at));
+    Work {
+        wanted,
+        forgotten,
+        save,
+    }
+}
+
+/// The poll's turn: drops links of forgotten messages, links files now on
+/// the device, saves edits and deletes (moving a deleted message's files
+/// into `kept/`), and writes the parts of the buffer that changed.
+pub async fn flush(seen: &Mutex<Seen>, account_dir: &Path, client_id: i32, changes: Vec<Change>) {
+    let work = take_work(seen, client_id);
+    if !work.forgotten.is_empty() {
+        let paths = work
+            .forgotten
+            .iter()
+            .flat_map(|at| [Part::File, Part::Thumb].map(|part| link_path(account_dir, *at, part)))
+            .collect::<Vec<_>>();
+        blocking(move || {
+            for path in paths {
+                let _ = std::fs::remove_file(path);
+            }
+        })
+        .await;
+    }
+    link(account_dir, client_id, work.wanted).await;
+    if !changes.is_empty() {
+        persist(account_dir, client_id, changes).await;
+    }
+    if !work.save.is_empty() {
+        save(account_dir, work.save).await;
+    }
+}
+
+/// Writes chats' parts of the buffer; a chat with none left loses its file.
+async fn save(account_dir: &Path, chats: Vec<(i64, Vec<Message>)>) {
+    let writes = chats
+        .into_iter()
+        .map(|(chat_id, messages)| {
+            let json = (!messages.is_empty())
+                .then(|| serde_json::to_string(&messages).ok())
+                .flatten();
+            (seen_path(account_dir, chat_id), json)
+        })
+        .collect::<Vec<_>>();
+    let dir = seen_dir(account_dir);
+    blocking(move || {
+        let _ = std::fs::create_dir_all(dir);
+        for (path, json) in writes {
+            let _ = match json {
+                Some(json) => std::fs::write(path, json),
+                None => std::fs::remove_file(path),
+            };
+        }
+    })
+    .await;
+}
+
+/// Links remembered messages' files that are on the device. A file TDLib
+/// did not report is asked for (`getFile`), never downloaded.
+async fn link(account_dir: &Path, client_id: i32, wanted: Vec<Wanted>) {
+    if wanted.is_empty() {
+        return;
+    }
+    // Reported downloads replace what is there; an asked file only fills a
+    // gap.
+    let targets = wanted
+        .iter()
+        .map(|item| {
+            (
+                link_path(account_dir, item.at, item.part),
+                item.path.is_some(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let missing = blocking(move || {
+        targets
+            .into_iter()
+            .map(|(path, reported)| reported || !path.exists())
+            .collect::<Vec<_>>()
+    })
+    .await;
+    let mut jobs = Vec::new();
+    for (mut item, needed) in wanted.into_iter().zip(missing) {
+        if !needed {
+            continue;
+        }
+        if item.path.is_none() {
+            let Ok(enums::File::File(file)) = functions::get_file(item.file_id, client_id).await
+            else {
+                continue;
+            };
+            if !file.local.is_downloading_completed || file.local.path.is_empty() {
+                continue;
+            }
+            item.path = Some(file.local.path);
+        }
+        if let Some(path) = item.path {
+            jobs.push((
+                PathBuf::from(path),
+                link_path(account_dir, item.at, item.part),
+            ));
+        }
+    }
+    if jobs.is_empty() {
+        return;
+    }
+    blocking(move || {
+        for (from, to) in jobs {
+            let _ = link_or_copy(&from, &to);
+        }
+    })
+    .await;
+}
+
+/// One chat's kept changes, as saved.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Record {
+    /// Earlier texts of edited messages, oldest first, by message id.
+    #[serde(default)]
+    edits: HashMap<String, Vec<String>>,
+    /// Deleted messages as last received.
+    #[serde(default)]
+    deleted: Vec<Message>,
+}
+
+fn record_path(account_dir: &Path, chat_id: i64) -> PathBuf {
+    account_dir.join("history").join(format!("{chat_id}.json"))
+}
+
+async fn read(account_dir: &Path, chat_id: i64) -> Record {
+    let path = record_path(account_dir, chat_id);
+    blocking(move || std::fs::read_to_string(path).ok())
+        .await
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+async fn write(account_dir: &Path, chat_id: i64, record: &Record) {
+    let path = record_path(account_dir, chat_id);
+    if record.edits.is_empty() && record.deleted.is_empty() {
+        blocking(move || {
+            let _ = std::fs::remove_file(path);
+        })
+        .await;
+        return;
+    }
+    let Ok(json) = serde_json::to_string(record) else {
+        return;
+    };
+    let _ = blocking(move || -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, json)
+    })
+    .await;
+}
+
+/// A deleted message's files: its links move into `kept/` under negative
+/// ids, which the page loads as it loads kept secret media. A file that
+/// was not on the device is dropped (TDLib's id is this session's only):
+/// the bubble keeps its blurred preview. A photo whose full file is gone
+/// shows its preview size instead.
+async fn keep_files(account_dir: &Path, chat_id: i64, message: &mut Message) {
+    let Some(media) = message.media.as_mut() else {
+        return;
+    };
+    let Ok(message_id) = message.id.parse::<i64>() else {
+        return;
+    };
+    let at = (chat_id, message_id);
+    let moves = [Part::File, Part::Thumb].map(|part| {
+        (
+            link_path(account_dir, at, part),
+            kept_path(account_dir, kept_id(at, part)),
+        )
+    });
+    let [file, thumb] = blocking(move || moves.map(|(from, to)| move_file(&from, &to))).await;
+    let thumb = (thumb && media.thumb_file_id.is_some()).then(|| kept_id(at, Part::Thumb));
+    match (file, thumb) {
+        (true, thumb) => {
+            media.file_id = kept_id(at, Part::File);
+            media.thumb_file_id = thumb;
+        }
+        (false, Some(thumb)) if media.kind == MediaKind::Photo => {
+            media.file_id = thumb;
+            media.thumb_file_id = None;
+        }
+        (false, thumb) => {
+            media.file_id = 0;
+            media.thumb_file_id = thumb;
+        }
+    }
+}
+
+/// Saves kept changes in their chats' records.
+pub async fn persist(account_dir: &Path, client_id: i32, changes: Vec<Change>) {
+    let mut by_chat: HashMap<i64, Vec<Change>> = HashMap::new();
+    for change in changes {
+        let chat_id = match &change {
+            Change::Edited { chat_id, .. } | Change::Deleted { chat_id, .. } => *chat_id,
+        };
+        by_chat.entry(chat_id).or_default().push(change);
+    }
+    for (chat_id, changes) in by_chat {
+        let mut record = read(account_dir, chat_id).await;
+        let mut deleted = Vec::new();
+        for change in changes {
+            match change {
+                Change::Edited {
+                    message_id,
+                    earlier,
+                    ..
+                } => {
+                    let texts = record.edits.entry(message_id.to_string()).or_default();
+                    if texts.last() != Some(&earlier) {
+                        texts.push(earlier);
+                    }
+                }
+                Change::Deleted { message, .. } => {
+                    if !record.deleted.iter().any(|known| known.id == message.id) {
+                        let mut message = *message;
+                        keep_files(account_dir, chat_id, &mut message).await;
+                        deleted.push(message);
+                    }
+                }
+            }
+        }
+        // Names TDLib's update loop could not add (a live message's author).
+        if deleted.iter().any(|message| {
+            message
+                .sender
+                .as_ref()
+                .is_some_and(|sender| sender.name.is_empty())
+        }) {
+            enrich::enrich(&mut deleted, chat_id, client_id).await;
+        }
+        record.deleted.extend(deleted);
+        write(account_dir, chat_id, &record).await;
+    }
+}
+
+/// Puts a chat's kept changes into a page of history (oldest first):
+/// earlier texts on edited messages, and deleted messages in their place.
+/// `newest` says the page is the chat's newest, so deleted messages after
+/// its last one belong to it too.
+pub async fn merge(
+    account_dir: &Path,
+    chat_id: i64,
+    page: Vec<Message>,
+    newest: bool,
+) -> Vec<Message> {
+    let record = read(account_dir, chat_id).await;
+    apply(record, page, newest)
+}
+
+fn apply(record: Record, mut page: Vec<Message>, newest: bool) -> Vec<Message> {
+    if record.edits.is_empty() && record.deleted.is_empty() {
+        return page;
+    }
+    for message in &mut page {
+        if let Some(earlier) = record.edits.get(&message.id) {
+            message.earlier = earlier.clone();
+        }
+    }
+    let id = |message: &Message| message.id.parse::<i64>().unwrap_or(0);
+    let (Some(low), Some(high)) = (page.first().map(id), page.last().map(id)) else {
+        return page;
+    };
+    let known: HashSet<String> = page.iter().map(|message| message.id.clone()).collect();
+    page.extend(record.deleted.into_iter().filter(|message| {
+        let at = id(message);
+        !known.contains(&message.id) && at > low && (newest || at < high)
+    }));
+    page.sort_by_key(id);
+    page
+}
+
+/// A chat's deleted messages this client kept, newest first.
+fn newest_first(mut deleted: Vec<Message>) -> Vec<Message> {
+    deleted.sort_by_key(|message| std::cmp::Reverse(message.id.parse::<i64>().unwrap_or(0)));
+    deleted
+}
+
+/// The kept files a record's deleted messages point at.
+fn kept_files(deleted: &[Message]) -> Vec<i32> {
+    deleted
+        .iter()
+        .filter_map(|message| message.media.as_ref())
+        .flat_map(|media| [Some(media.file_id), media.thumb_file_id])
+        .flatten()
+        .filter(|id| *id < 0)
+        .collect()
+}
+
+impl Client {
+    /// The messages Telegram deleted in a chat that this client kept,
+    /// newest first, with their authors' names.
+    pub async fn deleted_messages(&self, id: &str, chat_id: &str) -> Result<Vec<Message>, String> {
+        let client_id = self.ready_client(id)?;
+        valid_account_id(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let mut deleted = read(&self.root.join(id), td_chat_id).await.deleted;
+        enrich::enrich(&mut deleted, td_chat_id, client_id).await;
+        Ok(newest_first(deleted))
+    }
+
+    /// Forgets a chat's kept deleted messages and their files. Earlier
+    /// texts of edited messages stay. Returns how many went.
+    pub async fn clear_deleted(&self, id: &str, chat_id: &str) -> Result<usize, String> {
+        self.ready_client(id)?;
+        valid_account_id(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let account_dir = self.root.join(id);
+        let mut record = read(&account_dir, td_chat_id).await;
+        let deleted = std::mem::take(&mut record.deleted);
+        let files = kept_files(&deleted)
+            .into_iter()
+            .map(|file_id| kept_path(&account_dir, file_id))
+            .collect::<Vec<_>>();
+        write(&account_dir, td_chat_id, &record).await;
+        blocking(move || {
+            for path in files {
+                let _ = std::fs::remove_file(path);
+            }
+        })
+        .await;
+        Ok(deleted.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::media::Media;
+
+    fn message(id: &str, text: &str, outgoing: bool) -> Message {
+        Message {
+            id: id.into(),
+            text: text.into(),
+            outgoing,
+            date: 1,
+            ..Message::default()
+        }
+    }
+
+    fn photo(id: &str, file_id: i32, thumb: Option<i32>) -> Message {
+        Message {
+            media: Some(Media {
+                kind: MediaKind::Photo,
+                file_id,
+                thumb_file_id: thumb,
+                mini: Some("mini".into()),
+                width: 800,
+                height: 600,
+                duration: 0,
+                name: String::new(),
+                mime: "image/jpeg".into(),
+                size: 4,
+                caption: String::new(),
+                secret: false,
+                spoiler: false,
+                destruct: None,
+                kept: false,
+                destroyed: false,
+                waveform: Vec::new(),
+                set_id: None,
+                listened: false,
+            }),
+            ..message(id, "Photo", false)
+        }
+    }
+
+    /// A fresh account directory under the system's temporary one.
+    fn account_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("crm-chat-history-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("account dir");
+        dir
+    }
+
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime")
+            .block_on(future)
+    }
+
+    #[test]
+    fn an_edit_of_a_shown_message_keeps_its_earlier_text() {
+        let mut seen = Seen::default();
+        seen.remember(1, 7, &message("10", "first", false));
+        assert_eq!(
+            seen.edited(1, 7, 10, "second"),
+            Some(Change::Edited {
+                chat_id: 7,
+                message_id: 10,
+                earlier: "first".into()
+            })
+        );
+        // The next edit keeps the second text.
+        assert!(matches!(
+            seen.edited(1, 7, 10, "third"),
+            Some(Change::Edited { earlier, .. }) if earlier == "second"
+        ));
+        assert_eq!(seen.edited(1, 7, 10, "third"), None);
+    }
+
+    #[test]
+    fn own_messages_and_secret_chats_are_not_kept() {
+        let mut seen = Seen::default();
+        seen.remember(1, 7, &message("10", "mine", true));
+        seen.remember(1, -2_000_000_000_001, &message("11", "secret", false));
+        assert_eq!(seen.edited(1, 7, 10, "changed"), None);
+        assert!(seen.deleted(1, -2_000_000_000_001, &[11]).is_empty());
+    }
+
+    #[test]
+    fn a_deleted_message_returns_to_its_place_marked_deleted() {
+        let mut seen = Seen::default();
+        seen.remember(1, 7, &message("20", "gone", false));
+        let changes = seen.deleted(1, 7, &[20]);
+        let Some(Change::Deleted { message: kept, .. }) = changes.into_iter().next() else {
+            panic!("expected a deleted message");
+        };
+        assert!(kept.deleted);
+        let record = Record {
+            edits: [("10".to_owned(), vec!["before".to_owned()])].into(),
+            deleted: vec![*kept],
+        };
+        let page = apply(
+            record,
+            vec![message("10", "after", false), message("30", "later", false)],
+            false,
+        );
+        let ids = page.iter().map(|m| m.id.as_str()).collect::<Vec<_>>();
+        assert_eq!(ids, ["10", "20", "30"]);
+        assert_eq!(page[0].earlier, ["before"]);
+        assert!(page[1].deleted);
+    }
+
+    #[test]
+    fn each_account_forgets_its_own_oldest_messages() {
+        let mut seen = Seen::default();
+        for id in 0..=SEEN_LIMIT {
+            seen.remember(1, 7, &message(&id.to_string(), "text", false));
+        }
+        seen.remember(2, 7, &message("0", "other account", false));
+        assert!(seen.deleted(1, 7, &[0]).is_empty(), "the oldest went");
+        assert_eq!(seen.deleted(1, 7, &[1]).len(), 1);
+        assert_eq!(seen.deleted(2, 7, &[0]).len(), 1);
+        let buffer = seen.buffers.get(&1).expect("buffer");
+        assert_eq!(buffer.forgotten, [(7, 0)]);
+    }
+
+    #[test]
+    fn the_seen_buffer_outlasts_a_restart() {
+        let dir = account_dir("restart");
+        block_on(async {
+            let seen = Mutex::new(Seen::default());
+            open(&seen, &dir, 1).await;
+            remember_page(
+                &seen,
+                &dir,
+                1,
+                -100,
+                &[
+                    message("1048576", "kept", false),
+                    message("2097152", "mine", true),
+                ],
+            )
+            .await;
+            seen.lock().expect("history").remember(
+                1,
+                42,
+                &message("3145728", "in another chat", false),
+            );
+            flush(&seen, &dir, 1, Vec::new()).await;
+
+            // A new process: another TDLib client id, the same directory.
+            let after = Mutex::new(Seen::default());
+            open(&after, &dir, 5).await;
+            // Remembered again since the restart: this copy is newer.
+            after
+                .lock()
+                .expect("history")
+                .remember(5, 42, &message("3145728", "fresher", false));
+            let mut deleted =
+                after
+                    .lock()
+                    .expect("history")
+                    .deleted(5, -100, &[1_048_576, 2_097_152]);
+            assert_eq!(deleted.len(), 1, "only the other side's message is kept");
+            let Some(Change::Deleted { message, .. }) = deleted.pop() else {
+                panic!("expected a deleted message");
+            };
+            assert_eq!(message.text, "kept");
+            assert!(message.deleted);
+            let changes = after.lock().expect("history").deleted(5, 42, &[3_145_728]);
+            assert!(matches!(
+                changes.as_slice(),
+                [Change::Deleted { message, .. }] if message.text == "fresher"
+            ));
+        });
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_deleted_messages_file_moves_into_kept() {
+        let dir = account_dir("files");
+        let tdlib_file = dir.join("files").join("photo_1.jpg");
+        std::fs::create_dir_all(tdlib_file.parent().expect("parent")).expect("files dir");
+        std::fs::write(&tdlib_file, b"jpeg").expect("photo");
+        block_on(async {
+            let seen = Mutex::new(Seen::default());
+            remember_page(&seen, &dir, 1, 7, &[photo("1048576", 31, Some(30))]).await;
+            // TDLib reports the photo downloaded; its preview never was.
+            let reported = types::File {
+                id: 31,
+                size: 4,
+                expected_size: 4,
+                local: types::LocalFile {
+                    path: tdlib_file.to_string_lossy().into_owned(),
+                    can_be_downloaded: true,
+                    can_be_deleted: true,
+                    is_downloading_active: false,
+                    is_downloading_completed: true,
+                    download_offset: 0,
+                    downloaded_prefix_size: 4,
+                    downloaded_size: 4,
+                },
+                remote: types::RemoteFile::default(),
+            };
+            {
+                let mut seen = seen.lock().expect("history");
+                seen.downloaded(1, &reported);
+                // A file no remembered message has is not linked.
+                seen.downloaded(
+                    1,
+                    &types::File {
+                        id: 99,
+                        ..reported.clone()
+                    },
+                );
+                // Drop the asks for files TDLib never reported: getFile
+                // needs a TDLib client, which a test does not have.
+                for buffer in seen.buffers.values_mut() {
+                    buffer.wanted.retain(|wanted| wanted.path.is_some());
+                }
+            }
+            flush(&seen, &dir, 1, Vec::new()).await;
+            let linked = link_path(&dir, (7, 1_048_576), Part::File);
+            assert_eq!(std::fs::read(&linked).expect("linked"), b"jpeg");
+
+            // Telegram deletes the message, and TDLib its file.
+            std::fs::remove_file(&tdlib_file).expect("TDLib's copy");
+            let changes = seen.lock().expect("history").deleted(1, 7, &[1_048_576]);
+            persist(&dir, 1, changes).await;
+            assert!(!linked.exists());
+            let record = read(&dir, 7).await;
+            let media = record.deleted[0].media.as_ref().expect("media");
+            assert_eq!(media.file_id, kept_file_id(7, 1_048_576));
+            assert_eq!(
+                media.thumb_file_id, None,
+                "the preview was never on the device"
+            );
+            assert_eq!(
+                std::fs::read(kept_path(&dir, media.file_id)).expect("kept"),
+                b"jpeg"
+            );
+            assert_eq!(kept_files(&record.deleted), [media.file_id]);
+        });
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_deleted_file_that_was_not_on_the_device_is_dropped() {
+        let dir = account_dir("not-downloaded");
+        block_on(async {
+            let mut message = Message {
+                deleted: true,
+                ..photo("1048576", 31, Some(30))
+            };
+            keep_files(&dir, 7, &mut message).await;
+            let media = message.media.expect("media");
+            assert_eq!((media.file_id, media.thumb_file_id), (0, None));
+            assert_eq!(media.mini.as_deref(), Some("mini"));
+        });
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn links_of_forgotten_messages_go_at_the_next_start() {
+        let dir = account_dir("stale-links");
+        let stale = link_path(&dir, (7, 1_048_576), Part::File);
+        std::fs::create_dir_all(stale.parent().expect("parent")).expect("files dir");
+        std::fs::write(&stale, b"old").expect("stale link");
+        block_on(open(&Mutex::new(Seen::default()), &dir, 1));
+        assert!(!stale.exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn link_names_say_whose_file_they_are() {
+        assert_eq!(
+            link_owner("-1001234_1048576.bin"),
+            Some((-1_001_234, 1_048_576))
+        );
+        assert_eq!(link_owner("7_2097152_thumb.bin"), Some((7, 2_097_152)));
+        assert_eq!(link_owner("notes.txt"), None);
+        assert_ne!(
+            kept_id((7, 1_048_576), Part::File),
+            kept_id((7, 1_048_576), Part::Thumb)
+        );
+    }
+
+    #[test]
+    fn deleted_messages_list_newest_first() {
+        let listed = newest_first(vec![
+            message("1048576", "a", false),
+            message("3145728", "c", false),
+            message("2097152", "b", false),
+        ]);
+        let texts = listed.iter().map(|m| m.text.as_str()).collect::<Vec<_>>();
+        assert_eq!(texts, ["c", "b", "a"]);
+    }
+}

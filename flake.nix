@@ -201,6 +201,17 @@
           };
           npmDeps = pkgs.importNpmLock {npmRoot = ./web;};
           npmConfigHook = pkgs.importNpmLock.npmConfigHook;
+          # cwebp: the build writes the emoji images as WebP (vite.config.ts).
+          nativeBuildInputs = [pkgs.libwebp];
+          # What the menu says this build is: the version, the commit (with
+          # "-dirty" for uncommitted changes) and its date.
+          env.CRM_CHAT_BUILD = let
+            date = self.lastModifiedDate or "";
+            day =
+              if date == ""
+              then ""
+              else " · ${builtins.substring 0 4 date}-${builtins.substring 4 2 date}-${builtins.substring 6 2 date}";
+          in "0.1.0 · ${self.shortRev or self.dirtyShortRev or "dev"}${day}";
           npmFlags = [
             "--include=dev"
             "--legacy-peer-deps"
@@ -272,7 +283,12 @@
               # WebKitGTK plays audio and video through GStreamer. Without its
               # plugins the web process crashes as soon as a chat shows a
               # player (no appsink or autoaudiosink); libav decodes H.264/AAC.
+              # WebKitGTK 2.54's accelerated compositing crashed its web
+              # process pushing video frames (CoordinatedPlatformLayerBufferVideo)
+              # once a chat had many videos and GIFs; without it, video is
+              # painted the plain way. A default the user can override.
               makeWrapper $out/bin/.crm-chat-desktop-unwrapped $out/bin/crm-chat-desktop \
+                --set-default WEBKIT_DISABLE_COMPOSITING_MODE 1 \
                 --prefix XDG_DATA_DIRS : "${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}" \
                 --prefix GIO_EXTRA_MODULES : "${pkgs.glib-networking}/lib/gio/modules" \
                 --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${
@@ -584,6 +600,31 @@
             exit "$status"
           ''}
         '';
+        # Messaging features against real Telegram, in each shell: replies,
+        # edits, deletes and their kept copies, reactions, forwarding,
+        # selection, albums, search, pins and the Archive, sticker packs,
+        # ghost mode, swipes and saving (integration/features.mjs).
+        integrationTestFeatures = pkgs.writeShellScript "crm-chat-integration-test-features" ''
+          set -euo pipefail
+          set -- integration-test-features
+          ${scenarioSetup}
+          export CRM_CHAT_SHOTS_ROOT=$cache/shots/features
+          export CHROMIUM=$CRM_CHAT_SYSTEM_CHROMIUM
+          exec secretspec run -f "$CRM_CHAT_SECRETS" --provider bws --scope integration -- \
+            ${pkgs.bash}/bin/bash -c ${pkgs.lib.escapeShellArg ''
+            set -uo pipefail
+            status=0
+            for shell in $CRM_CHAT_SHELLS; do
+              echo "integration-test-features: $shell"
+              if ! CRM_CHAT_SHELL=$shell CRM_CHAT_SHOTS="$CRM_CHAT_SHOTS_ROOT/$shell" \
+                ${pkgs.nodejs}/bin/node ${scenarios}/features.mjs; then
+                echo "integration-test-features: $shell failed"
+                status=1
+              fi
+            done
+            exit "$status"
+          ''}
+        '';
         loginTestAccount = pkgs.writeShellScript "crm-chat-login-test-account" ''
           set -euo pipefail
           export PATH=${
@@ -743,18 +784,26 @@
             fi
             touch $out
           '';
-          # Same fetch for native and wasm, and the vendored scheme is that
-          # commit's td_api.tl. This does not build either library.
+          # Same patched source for native, wasm and Android, and the vendored
+          # scheme is that commit's td_api.tl. This builds no library.
           tdlib-pin =
             pkgs.runCommand "tdlib-pin" {
               nativeSrc = tdlib.src;
               wasmSrc = tdlibWasm.src;
+              androidSrc = (tdlibAndroidFor "x86_64").src;
               bindings = ./third_party/tdlib-rs/tdlib-rs/tl/api.tl;
             } ''
               if [ "$nativeSrc" != "$wasmSrc" ]; then
                 echo "native TDLib source $nativeSrc does not match wasm source $wasmSrc" >&2
                 exit 1
               fi
+              if [ "$nativeSrc" != "$androidSrc" ]; then
+                echo "native TDLib source $nativeSrc does not match Android source $androidSrc" >&2
+                exit 1
+              fi
+              # The source carries the Telegram-only network patch
+              # (docs/plans/tdlib-network.md).
+              grep -q 'crm-chat: no name resolution' "$nativeSrc/tdnet/td/net/GetHostByNameActor.cpp"
               cmp "$nativeSrc/td/generate/scheme/td_api.tl" "$bindings"
               touch $out
             '';
@@ -916,6 +965,10 @@
             integration-test-media = {
               type = "app";
               program = "${integrationTestMedia}";
+            };
+            integration-test-features = {
+              type = "app";
+              program = "${integrationTestFeatures}";
             };
             login-test-account = {
               type = "app";

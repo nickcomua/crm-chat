@@ -1,0 +1,937 @@
+/**
+ * Commands for what a person does to messages and chats beyond sending:
+ * reply, edit, delete, react, forward, translate, search, the chat list's
+ * pins and archive, stickers, and the account's online status (typing
+ * status is `typing.ts`).
+ * Each calls the Telegram client (`telegram.ts`) and reports a Message.
+ */
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
+import { Command } from 'effect/ui'
+
+import { ForwardInfo, MediaKind, Reaction, SharedTab } from './chatFace'
+import { Message } from './message'
+import {
+  ForwardTarget,
+  StickerItem,
+  cancelFirstMessage,
+  chatProfile,
+  customEmoji,
+  deleteChat,
+  deleteMessages,
+  desktopFailure,
+  editMessage,
+  firstMessage,
+  forwardMessages,
+  forwardTarget,
+  kindForFile,
+  lineFrom,
+  loadAround,
+  loadNewer,
+  messageActions,
+  networkChanged,
+  openContent,
+  openLink,
+  pinnedMessage,
+  react,
+  recentStickers,
+  removeConnection,
+  saveToDevice,
+  savedTopicMessages,
+  savedTopics,
+  searchChatMessages,
+  searchChats,
+  searchMessages,
+  sendAlbum,
+  sendSticker,
+  setArchived,
+  setAutoDelete,
+  setChatRead,
+  setMessagePinned,
+  setMuted,
+  setOnline,
+  setPinned,
+  setStickerPackInstalled,
+  sharedCounts,
+  sharedMedia,
+  showable,
+  stickerPack,
+  stickerPacks,
+  translateMessage,
+} from './telegram'
+
+const quietly = {
+  onSuccess: () => Message.CompletedQuietly(),
+  onFailure: () => Message.CompletedQuietly(),
+}
+
+/** A failure the person should see, as the page's error line. */
+const failure = (error: { readonly cause?: unknown }) =>
+  Message.FailedAction({ error: desktopFailure(error.cause) })
+
+export const LoadAround = Command.make(
+  'LoadAround',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      messageId: Schema.String,
+    },
+  },
+  ({ accountId, chatId, messageId }) =>
+    Effect.tryPromise(() => loadAround(accountId, chatId, messageId)).pipe(
+      Effect.match({
+        onSuccess: messages =>
+          Message.LoadedAround({
+            id: chatId,
+            messageId,
+            lines: messages.map(lineFrom).filter(showable),
+            oldestId: messages[0]?.id,
+            // Whether newer messages follow is learnt by paging on: the
+            // first empty page joins the thread to the newest again.
+            newest: false,
+          }),
+        onFailure: () => Message.FailedHistory({ id: chatId }),
+      }),
+    ),
+)
+
+/**
+ * Downloads a chat's whole history to this device (TDLib's database) and
+ * finds its first message. A cancelled load ("CANCELLED") fails too; the
+ * page has already let it go.
+ */
+export const FirstMessage = Command.make(
+  'FirstMessage',
+  { args: { accountId: Schema.String, chatId: Schema.String } },
+  ({ accountId, chatId }) =>
+    Effect.tryPromise(() => firstMessage(accountId, chatId)).pipe(
+      Effect.match({
+        onSuccess: messageId =>
+          Message.FoundFirstMessage({
+            chatId,
+            ...(messageId === undefined ? {} : { messageId }),
+          }),
+        onFailure: error =>
+          Message.FailedFirstMessage({
+            chatId,
+            error: desktopFailure(error.cause),
+          }),
+      }),
+    ),
+)
+
+export const CancelFirstMessage = Command.make(
+  'CancelFirstMessage',
+  { args: { accountId: Schema.String, chatId: Schema.String } },
+  ({ accountId, chatId }) =>
+    Effect.tryPromise(() => cancelFirstMessage(accountId, chatId)).pipe(
+      Effect.match(quietly),
+    ),
+)
+
+/**
+ * The thread from a chat's first message on: the history after it, from
+ * this device, with nothing older to page to.
+ */
+export const LoadStart = Command.make(
+  'LoadStart',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      messageId: Schema.String,
+    },
+  },
+  ({ accountId, chatId, messageId }) =>
+    Effect.tryPromise(() => loadAround(accountId, chatId, messageId)).pipe(
+      Effect.match({
+        onSuccess: messages =>
+          Message.LoadedAround({
+            id: chatId,
+            messageId,
+            lines: messages.map(lineFrom).filter(showable),
+            oldestId: messages[0]?.id,
+            newest: false,
+            start: true,
+          }),
+        onFailure: () => Message.FailedHistory({ id: chatId }),
+      }),
+    ),
+)
+
+export const LoadNewer = Command.make(
+  'LoadNewer',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      after: Schema.String,
+    },
+  },
+  ({ accountId, chatId, after }) =>
+    Effect.tryPromise(() => loadNewer(accountId, chatId, after)).pipe(
+      Effect.match({
+        onSuccess: messages =>
+          Message.LoadedNewer({
+            id: chatId,
+            lines: messages.map(lineFrom).filter(showable),
+            complete: messages.length === 0,
+          }),
+        onFailure: () =>
+          Message.LoadedNewer({ id: chatId, lines: [], complete: false }),
+      }),
+    ),
+)
+
+/**
+ * Where a tap on "Forwarded from" goes. A failure (the account is gone,
+ * Telegram refused) reads as the original being unavailable.
+ */
+export const FollowForward = Command.make(
+  'FollowForward',
+  { args: { accountId: Schema.String, forward: ForwardInfo } },
+  ({ accountId, forward }) =>
+    Effect.tryPromise(() => forwardTarget(accountId, forward)).pipe(
+      Effect.match({
+        onSuccess: target => Message.FoundForwardTarget({ accountId, target }),
+        onFailure: () =>
+          Message.FoundForwardTarget({
+            accountId,
+            target: ForwardTarget.Notice({
+              reason: 'The original message is not available',
+            }),
+          }),
+      }),
+    ),
+)
+
+export const LoadMessageActions = Command.make(
+  'LoadMessageActions',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      messageId: Schema.String,
+    },
+  },
+  ({ accountId, chatId, messageId }) =>
+    Effect.tryPromise(() => messageActions(accountId, chatId, messageId)).pipe(
+      Effect.match({
+        onSuccess: actions =>
+          Message.LoadedMessageActions({ chatId, messageId, actions }),
+        onFailure: () => Message.CompletedQuietly(),
+      }),
+    ),
+)
+
+export const EditMessage = Command.make(
+  'EditMessage',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      messageId: Schema.String,
+      text: Schema.String,
+    },
+  },
+  ({ accountId, chatId, messageId, text }) =>
+    Effect.tryPromise(() =>
+      editMessage(accountId, chatId, messageId, text),
+    ).pipe(
+      Effect.match({
+        onSuccess: message =>
+          Message.EditedMessage({ chatId, line: lineFrom(message) }),
+        onFailure: failure,
+      }),
+    ),
+)
+
+export const DeleteChosen = Command.make(
+  'DeleteChosen',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      messageIds: Schema.Array(Schema.String),
+      revoke: Schema.Boolean,
+    },
+  },
+  ({ accountId, chatId, messageIds, revoke }) =>
+    Effect.tryPromise(() =>
+      deleteMessages(accountId, chatId, messageIds, revoke),
+    ).pipe(
+      Effect.match({
+        onSuccess: () => Message.CompletedQuietly(),
+        onFailure: failure,
+      }),
+    ),
+)
+
+export const React = Command.make(
+  'React',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      messageId: Schema.String,
+      emoji: Schema.String,
+      add: Schema.Boolean,
+      // The reactions before, put back if Telegram refuses.
+      before: Schema.Array(Reaction),
+    },
+  },
+  ({ accountId, chatId, messageId, emoji, add, before }) =>
+    Effect.tryPromise(() =>
+      react(accountId, chatId, messageId, emoji, add),
+    ).pipe(
+      Effect.match({
+        onSuccess: () => Message.CompletedQuietly(),
+        onFailure: error =>
+          Message.FailedReaction({
+            chatId,
+            messageId,
+            reactions: before,
+            error: desktopFailure(error.cause),
+          }),
+      }),
+    ),
+)
+
+export const Translate = Command.make(
+  'Translate',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      messageId: Schema.String,
+      key: Schema.String,
+    },
+  },
+  ({ accountId, chatId, messageId, key }) =>
+    Effect.tryPromise(() =>
+      // Into the language the browser is set to, as Telegram's apps do.
+      translateMessage(
+        accountId,
+        chatId,
+        messageId,
+        navigator.language.split('-')[0] || 'en',
+      ),
+    ).pipe(
+      Effect.match({
+        onSuccess: text => Message.Translated({ key, text }),
+        onFailure: () => Message.Translated({ key, text: 'failed' }),
+      }),
+    ),
+)
+
+export const Forward = Command.make(
+  'Forward',
+  {
+    args: {
+      accountId: Schema.String,
+      fromChatId: Schema.String,
+      messageIds: Schema.Array(Schema.String),
+      toChatId: Schema.String,
+    },
+  },
+  ({ accountId, fromChatId, messageIds, toChatId }) =>
+    Effect.tryPromise(() =>
+      forwardMessages(accountId, fromChatId, messageIds, toChatId),
+    ).pipe(
+      Effect.match({
+        onSuccess: messages =>
+          Message.Forwarded({
+            chatId: toChatId,
+            lines: messages
+              .map(lineFrom)
+              .filter(showable)
+              .map(line => ({ ...line, sending: true })),
+          }),
+        onFailure: failure,
+      }),
+    ),
+)
+
+/** Saves a file to the device's Downloads (the desktop and Android apps). */
+export const SaveToDevice = Command.make(
+  'SaveToDevice',
+  {
+    args: {
+      accountId: Schema.String,
+      fileId: Schema.Number,
+      name: Schema.String,
+      mime: Schema.String,
+    },
+  },
+  ({ accountId, fileId, name, mime }) =>
+    Effect.tryPromise(() => saveToDevice(accountId, fileId, name, mime)).pipe(
+      Effect.match({
+        onSuccess: where => Message.SavedToDevice({ where }),
+        onFailure: failure,
+      }),
+    ),
+)
+
+export const CopyText = Command.make(
+  'CopyText',
+  { args: { text: Schema.String } },
+  ({ text }) =>
+    Effect.tryPromise(() => navigator.clipboard.writeText(text)).pipe(
+      Effect.match({
+        onSuccess: () => Message.SavedToDevice({ where: 'clipboard' }),
+        onFailure: () => Message.CompletedQuietly(),
+      }),
+    ),
+)
+
+/** A chat-list change: pin, archive, mute, or mark read or unread. */
+export const ChangeChat = Command.make(
+  'ChangeChat',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      change: Schema.Literals([
+        'Pin',
+        'Unpin',
+        'Archive',
+        'Unarchive',
+        'Mute',
+        'Unmute',
+        'Read',
+        'Unread',
+      ]),
+      // The list the chat is in, for a pin.
+      archived: Schema.Boolean,
+    },
+  },
+  ({ accountId, chatId, change, archived }) =>
+    Effect.tryPromise(() => {
+      switch (change) {
+        case 'Pin':
+        case 'Unpin':
+          return setPinned(accountId, chatId, change === 'Pin', archived)
+        case 'Archive':
+        case 'Unarchive':
+          return setArchived(accountId, chatId, change === 'Archive')
+        case 'Mute':
+        case 'Unmute':
+          return setMuted(accountId, chatId, change === 'Mute')
+        case 'Read':
+        case 'Unread':
+          return setChatRead(accountId, chatId, change === 'Read')
+      }
+    }).pipe(
+      Effect.match({
+        onSuccess: () => Message.CompletedQuietly(),
+        onFailure: failure,
+      }),
+    ),
+)
+
+/**
+ * Telegram's "Delete chat" for the open chat: deletes a private or secret
+ * chat (for the other side too with `revoke`), or leaves a group or
+ * channel. The chat leaves the list once Telegram has done it.
+ */
+export const DeleteChat = Command.make(
+  'DeleteChat',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      revoke: Schema.Boolean,
+    },
+  },
+  ({ accountId, chatId, revoke }) =>
+    Effect.tryPromise(() => deleteChat(accountId, chatId, revoke)).pipe(
+      Effect.match({
+        onSuccess: () => Message.DeletedChat({ accountId, chatId }),
+        onFailure: error =>
+          Message.FailedDeleteChat({
+            error: `Could not delete the chat: ${desktopFailure(error.cause)}`,
+          }),
+      }),
+    ),
+)
+
+/** The open chat's auto-delete timer; `before` comes back if refused. */
+export const SetAutoDelete = Command.make(
+  'SetAutoDelete',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      seconds: Schema.Number,
+      before: Schema.Number,
+    },
+  },
+  ({ accountId, chatId, seconds, before }) =>
+    Effect.tryPromise(() => setAutoDelete(accountId, chatId, seconds)).pipe(
+      Effect.match({
+        onSuccess: () => Message.CompletedQuietly(),
+        onFailure: error =>
+          Message.FailedAutoDelete({
+            chatId,
+            seconds: before,
+            error: `Could not change auto-delete: ${desktopFailure(error.cause)}`,
+          }),
+      }),
+    ),
+)
+
+/**
+ * Logs an account out of Telegram (`logOut`), which also deletes its
+ * local TDLib data.
+ */
+export const LogOut = Command.make(
+  'LogOut',
+  { args: { accountId: Schema.String } },
+  ({ accountId }) =>
+    Effect.tryPromise(() => removeConnection(accountId)).pipe(
+      Effect.match({
+        onSuccess: () => Message.LoggedOut({ accountId }),
+        onFailure: error =>
+          Message.FailedLogOut({
+            error: `Could not log out: ${desktopFailure(error.cause)}`,
+          }),
+      }),
+    ),
+)
+
+/** Telegram's search for chats and messages matching the list's query. */
+export const SearchTelegram = Command.make(
+  'SearchTelegram',
+  { args: { accountId: Schema.String, query: Schema.String } },
+  ({ accountId, query }) =>
+    Effect.tryPromise(async () => {
+      const [chats, messages] = await Promise.all([
+        searchChats(accountId, query).catch(() => []),
+        searchMessages(accountId, query).catch(() => []),
+      ])
+      return { chats, messages }
+    }).pipe(
+      Effect.match({
+        onSuccess: ({ chats, messages }) =>
+          Message.FoundChats({
+            query,
+            chats,
+            messages: messages.filter(found => showable(found.line)),
+          }),
+        onFailure: () => Message.FoundChats({ query, chats: [], messages: [] }),
+      }),
+    ),
+)
+
+export const SearchInChat = Command.make(
+  'SearchInChat',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      query: Schema.String,
+      // "from:": only this member's messages.
+      sender: Schema.optional(Schema.String),
+    },
+  },
+  ({ accountId, chatId, query, sender }) =>
+    Effect.tryPromise(() =>
+      searchChatMessages(accountId, chatId, query, sender),
+    ).pipe(
+      Effect.match({
+        onSuccess: messages =>
+          Message.FoundInChat({
+            chatId,
+            query,
+            lines: messages.map(lineFrom).filter(showable),
+            ...(sender === undefined ? {} : { sender }),
+          }),
+        onFailure: () =>
+          Message.FoundInChat({
+            chatId,
+            query,
+            lines: [],
+            ...(sender === undefined ? {} : { sender }),
+          }),
+      }),
+    ),
+)
+
+export const LoadStickers = Command.make(
+  'LoadStickers',
+  { args: { accountId: Schema.String } },
+  ({ accountId }) =>
+    Effect.tryPromise(() =>
+      Promise.all([stickerPacks(accountId), recentStickers(accountId)]),
+    ).pipe(
+      Effect.match({
+        onSuccess: ([packs, recent]) =>
+          Message.LoadedStickers({ accountId, packs, recent }),
+        onFailure: () => Message.FailedStickers(),
+      }),
+    ),
+)
+
+/**
+ * Tells Telegram a voice or round video message was played
+ * (`openMessageContent`): it shows as listened, to its sender too. Never in
+ * ghost mode.
+ */
+export const OpenContent = Command.make(
+  'OpenContent',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      messageId: Schema.String,
+    },
+  },
+  ({ accountId, chatId, messageId }) =>
+    Effect.tryPromise(() => openContent(accountId, chatId, messageId)).pipe(
+      Effect.match(quietly),
+    ),
+)
+
+/** A page of a chat's shared media (`searchChatMessages` by kind). */
+export const LoadSharedMedia = Command.make(
+  'LoadSharedMedia',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      tab: SharedTab,
+      from: Schema.optional(Schema.String),
+      topic: Schema.optional(Schema.String),
+    },
+  },
+  ({ accountId, chatId, tab, from, topic }) =>
+    Effect.tryPromise(() =>
+      // Saved Messages' Chats tab is its topics, not a search; Messages
+      // lists what was saved from one of them.
+      tab === 'chats'
+        ? Promise.resolve({ lines: [], next: undefined })
+        : tab === 'messages'
+          ? savedTopicMessages(accountId, topic ?? '', from)
+          : sharedMedia(accountId, chatId, tab, from, topic),
+    ).pipe(
+      Effect.match({
+        onSuccess: ({ lines, next }) =>
+          Message.LoadedSharedMedia({
+            chatId,
+            tab,
+            lines,
+            more: from !== undefined,
+            ...(topic === undefined ? {} : { topic }),
+            ...(next === undefined ? {} : { next }),
+          }),
+        onFailure: () => Message.FailedSharedMedia({ chatId, tab }),
+      }),
+    ),
+)
+
+/** How many messages each shared media tab has (`getChatMessageCount`). */
+export const LoadSharedCounts = Command.make(
+  'LoadSharedCounts',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      topic: Schema.optional(Schema.String),
+    },
+  },
+  ({ accountId, chatId, topic }) =>
+    Effect.tryPromise(() => sharedCounts(accountId, chatId, topic)).pipe(
+      Effect.match({
+        onSuccess: counts =>
+          Message.LoadedSharedCounts({
+            chatId,
+            counts,
+            ...(topic === undefined ? {} : { topic }),
+          }),
+        onFailure: () => Message.CompletedQuietly(),
+      }),
+    ),
+)
+
+/** The chats Saved Messages has messages from. */
+export const LoadSavedTopics = Command.make(
+  'LoadSavedTopics',
+  { args: { accountId: Schema.String } },
+  ({ accountId }) =>
+    Effect.tryPromise(() => savedTopics(accountId)).pipe(
+      Effect.match({
+        onSuccess: topics => Message.LoadedSavedTopics({ topics }),
+        onFailure: () => Message.LoadedSavedTopics({ topics: [] }),
+      }),
+    ),
+)
+
+/** Who or what a chat is, for its profile. */
+export const LoadChatProfile = Command.make(
+  'LoadChatProfile',
+  { args: { accountId: Schema.String, chatId: Schema.String } },
+  ({ accountId, chatId }) =>
+    Effect.tryPromise(() => chatProfile(accountId, chatId)).pipe(
+      Effect.match({
+        onSuccess: info => Message.LoadedChatProfile({ chatId, info }),
+        onFailure: () => Message.CompletedQuietly(),
+      }),
+    ),
+)
+
+/** Asks Telegram for custom emoji stickers (`getCustomEmojiStickers`). */
+export const LoadCustomEmoji = Command.make(
+  'LoadCustomEmoji',
+  {
+    args: { accountId: Schema.String, ids: Schema.Array(Schema.String) },
+  },
+  ({ accountId, ids }) =>
+    Effect.tryPromise(() => customEmoji(accountId, ids)).pipe(
+      Effect.match({
+        onSuccess: emoji =>
+          Message.LoadedCustomEmoji({ accountId, ids, emoji }),
+        // Asked for and not found: the ordinary emoji keeps showing.
+        onFailure: () =>
+          Message.LoadedCustomEmoji({ accountId, ids, emoji: [] }),
+      }),
+    ),
+)
+
+/** Opens a message's link outside the page (`openLink`). */
+export const OpenLink = Command.make(
+  'OpenLink',
+  { args: { url: Schema.String } },
+  ({ url }) =>
+    Effect.tryPromise(() => openLink(url)).pipe(Effect.match(quietly)),
+)
+
+export const LoadPack = Command.make(
+  'LoadPack',
+  { args: { accountId: Schema.String, setId: Schema.String } },
+  ({ accountId, setId }) =>
+    Effect.tryPromise(() => stickerPack(accountId, setId)).pipe(
+      Effect.match({
+        onSuccess: pack => Message.LoadedPack({ pack }),
+        onFailure: error =>
+          Message.FailedPack({ error: desktopFailure(error.cause) }),
+      }),
+    ),
+)
+
+export const InstallPack = Command.make(
+  'InstallPack',
+  {
+    args: {
+      accountId: Schema.String,
+      setId: Schema.String,
+      installed: Schema.Boolean,
+    },
+  },
+  ({ accountId, setId, installed }) =>
+    Effect.tryPromise(() =>
+      setStickerPackInstalled(accountId, setId, installed),
+    ).pipe(
+      Effect.match({
+        onSuccess: () => Message.ChangedPack({ setId, installed }),
+        onFailure: error =>
+          Message.FailedPack({ error: desktopFailure(error.cause) }),
+      }),
+    ),
+)
+
+export const SendSticker = Command.make(
+  'SendSticker',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      sticker: StickerItem,
+      replyTo: Schema.optional(Schema.String),
+    },
+  },
+  ({ accountId, chatId, sticker, replyTo }) =>
+    Effect.tryPromise(() =>
+      sendSticker(accountId, chatId, sticker, replyTo),
+    ).pipe(
+      Effect.match({
+        onSuccess: message =>
+          Message.SentMessage({
+            id: chatId,
+            line: { ...lineFrom(message), sending: true },
+          }),
+        onFailure: error =>
+          Message.FailedSend({
+            id: chatId,
+            text: '',
+            error: desktopFailure(error.cause),
+          }),
+      }),
+    ),
+)
+
+/**
+ * Photos and videos picked together, sent as one album, as Telegram groups
+ * them. What was picked shows at once while it uploads.
+ */
+export const SendAlbum = Command.make(
+  'SendAlbum',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      files: Schema.Array(Schema.instanceOf(File)),
+      caption: Schema.String,
+      replyTo: Schema.optional(Schema.String),
+    },
+  },
+  ({ accountId, chatId, files, caption, replyTo }) =>
+    Effect.tryPromise(() =>
+      sendAlbum(accountId, chatId, files, caption, replyTo),
+    ).pipe(
+      Effect.match({
+        onSuccess: messages =>
+          Message.SentAlbum({
+            id: chatId,
+            lines: messages.map(message => ({
+              ...lineFrom(message),
+              sending: true,
+            })),
+            localUrls: files.map(file =>
+              isVisual(kindForFile(file)) ? URL.createObjectURL(file) : '',
+            ),
+          }),
+        onFailure: error =>
+          Message.FailedSend({
+            id: chatId,
+            text: caption,
+            error: desktopFailure(error.cause),
+          }),
+      }),
+    ),
+)
+
+/** Kinds shown as a picture: what was picked shows while it uploads. */
+export const isVisual = (kind: MediaKind): boolean =>
+  kind === 'photo' ||
+  kind === 'video' ||
+  kind === 'animation' ||
+  kind === 'sticker' ||
+  kind === 'videoNote'
+
+export const SetOnline = Command.make(
+  'SetOnline',
+  { args: { accountId: Schema.String, online: Schema.Boolean } },
+  ({ accountId, online }) =>
+    Effect.tryPromise(() => setOnline(accountId, online)).pipe(
+      Effect.match(quietly),
+    ),
+)
+
+/**
+ * Tells an account's TDLib the device's network may have changed, so it
+ * reopens its connections at once. A phone's connections die without a
+ * word in the background or on another network, and TDLib waits over two
+ * minutes for a dead one while the account is offline: a voice message
+ * sent then waited that long.
+ */
+export const NetworkChanged = Command.make(
+  'NetworkChanged',
+  { args: { accountId: Schema.String } },
+  ({ accountId }) =>
+    Effect.tryPromise(() => networkChanged(accountId)).pipe(
+      Effect.match(quietly),
+    ),
+)
+
+/**
+ * Streamer mode where the shell can: the Android app hides itself from
+ * screenshots and screen capture.
+ */
+export const SetSecure = Command.make(
+  'SetSecure',
+  { args: { secure: Schema.Boolean } },
+  ({ secure }) =>
+    Effect.sync(() => {
+      const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
+      if (typeof bridge === 'object' && bridge !== null) {
+        const set: unknown = Reflect.get(bridge, 'setSecure')
+        if (typeof set === 'function') {
+          Reflect.apply(set, bridge, [secure])
+        }
+      }
+      return Message.CompletedQuietly()
+    }),
+)
+
+/** Keeps the per-device settings in localStorage. */
+export const StoreSettings = Command.make(
+  'StoreSettings',
+  { args: { json: Schema.String } },
+  ({ json }) =>
+    Effect.sync(() => {
+      try {
+        localStorage.setItem('crm-chat.settings', json)
+      } catch {
+        // The settings still apply to this tab when storage is blocked.
+      }
+      return Message.CompletedQuietly()
+    }),
+)
+
+/** Where this device keeps the emoji used last. */
+export const RECENT_EMOJI_KEY = 'crm-chat.recent-emoji'
+
+/** Keeps the emoji used last in localStorage, for the panel's Recent. */
+export const StoreRecentEmoji = Command.make(
+  'StoreRecentEmoji',
+  { args: { json: Schema.String } },
+  ({ json }) =>
+    Effect.sync(() => {
+      try {
+        localStorage.setItem(RECENT_EMOJI_KEY, json)
+      } catch {
+        // Still shown in this tab when storage is blocked.
+      }
+      return Message.CompletedQuietly()
+    }),
+)
+
+/** The chat's pinned message, for its bar. */
+export const LoadPinned = Command.make(
+  'LoadPinned',
+  { args: { accountId: Schema.String, chatId: Schema.String } },
+  ({ accountId, chatId }) =>
+    Effect.tryPromise(() => pinnedMessage(accountId, chatId)).pipe(
+      Effect.match({
+        onSuccess: message =>
+          Message.LoadedPinned({
+            chatId,
+            ...(message === undefined ? {} : { line: lineFrom(message) }),
+          }),
+        onFailure: () => Message.CompletedQuietly(),
+      }),
+    ),
+)
+
+/** Pins a message in its chat for everyone, or unpins it. */
+export const SetMessagePinned = Command.make(
+  'SetMessagePinned',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      messageId: Schema.String,
+      pinned: Schema.Boolean,
+    },
+  },
+  ({ accountId, chatId, messageId, pinned }) =>
+    Effect.tryPromise(() =>
+      setMessagePinned(accountId, chatId, messageId, pinned),
+    ).pipe(
+      Effect.match({
+        onSuccess: () => Message.CompletedQuietly(),
+        onFailure: failure,
+      }),
+    ),
+)

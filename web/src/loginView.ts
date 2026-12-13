@@ -4,7 +4,12 @@ import * as Redacted from 'effect/Redacted'
 import type { Html } from 'effect/ui/html'
 import { Button, Input } from 'effect/ui/kit'
 
-import { countries, countryByIso, defaultCountryIso, dialFor } from './countries'
+import {
+  countries,
+  countryByIso,
+  defaultCountryIso,
+  dialFor,
+} from './countries'
 import { countryFlag } from './flag'
 import { Login } from './login'
 import type { Model } from './main'
@@ -99,49 +104,49 @@ const selectedCountry = (model: Model) =>
 
 const countryPicker = (model: Model, h: Html.H<Message>) => {
   const country = selectedCountry(model)
-  return h.div
-    .class('relative w-full')
-    .children(
-      h.button
-        .class(
-          'flex w-full items-center gap-3 rounded-xl border border-tg-border p-3 text-left text-[16px]',
-        )
-        .attrs({
-          type: 'button',
-          'aria-label': 'Country',
-          'aria-expanded': `${model.countryOpen}`,
-        })
-        .disabled(model.status === 'Busy')
-        .on('click', Message.ClickedCountry())
-        .children(
-          countryFlag(h, country),
-          h.span.class('min-w-0 flex-1 truncate text-left').children(country.name),
-          h.span.class('text-tg-muted').attr('aria-hidden', 'true').children('▾'),
-        ),
-      model.countryOpen
-        ? h.div
-            .class(
-              'absolute left-0 right-0 top-full z-20 mt-1 max-h-64 overflow-y-auto rounded-xl bg-tg-menu px-0 py-1 text-tg-text shadow-[0_0.25rem_1rem_rgba(0,0,0,0.35)] backdrop-blur-[12px]',
-            )
-            .attrs({ role: 'listbox', 'aria-label': 'Country' })
-            .children(
-              countries.map(item =>
-                h.button
-                  .key(item.iso)
-                  .class(
-                    'mx-[0.3rem] flex w-[calc(100%-0.6rem)] items-center gap-[1.1rem] rounded-lg px-3 py-[0.45rem] text-left text-[14px] font-medium [&:hover]:bg-tg-hover disabled:opacity-50',
-                  )
-                  .attrs({ type: 'button', 'aria-label': item.name })
-                  .on('click', Message.SelectedCountry({ iso: item.iso }))
-                  .children(
-                    countryFlag(h, item),
-                    h.span.class('min-w-0 flex-1 truncate').children(item.name),
-                    h.span.class('text-tg-muted').children(item.dial),
-                  ),
-              ),
-            )
-        : null,
-    )
+  return h.div.class('relative w-full').children(
+    h.button
+      .class(
+        'flex w-full items-center gap-3 rounded-xl border border-tg-border p-3 text-left text-[16px]',
+      )
+      .attrs({
+        type: 'button',
+        'aria-label': 'Country',
+        'aria-expanded': `${model.countryOpen}`,
+      })
+      .disabled(model.status === 'Busy')
+      .on('click', Message.ClickedCountry())
+      .children(
+        countryFlag(h, country),
+        h.span
+          .class('min-w-0 flex-1 truncate text-left')
+          .children(country.name),
+        h.span.class('text-tg-muted').attr('aria-hidden', 'true').children('▾'),
+      ),
+    model.countryOpen
+      ? h.div
+          .class(
+            'absolute left-0 right-0 top-full z-20 mt-1 max-h-64 overflow-y-auto rounded-xl bg-tg-menu px-0 py-1 text-tg-text shadow-[0_0.25rem_1rem_rgba(0,0,0,0.35)] backdrop-blur-[12px]',
+          )
+          .attrs({ role: 'listbox', 'aria-label': 'Country' })
+          .children(
+            countries.map(item =>
+              h.button
+                .key(item.iso)
+                .class(
+                  'mx-[0.3rem] flex w-[calc(100%-0.6rem)] items-center gap-[1.1rem] rounded-lg px-3 py-[0.45rem] text-left text-[14px] font-medium [&:hover]:bg-tg-hover disabled:opacity-50',
+                )
+                .attrs({ type: 'button', 'aria-label': item.name })
+                .on('click', Message.SelectedCountry({ iso: item.iso }))
+                .children(
+                  countryFlag(h, item),
+                  h.span.class('min-w-0 flex-1 truncate').children(item.name),
+                  h.span.class('text-tg-muted').children(item.dial),
+                ),
+            ),
+          )
+      : null,
+  )
 }
 
 const passkeyNote = (model: Model, h: Html.H<Message>) =>
@@ -190,44 +195,44 @@ const qrSteps = (h: Html.H<Message>) =>
     )
 
 const credentialsView = (model: Model, h: Html.H<Message>) =>
-  h.div
-    .class('flex w-full flex-col gap-4')
-    .children(
-      h.p
-        .class('text-tg-muted text-center text-[15px] leading-6')
-        .children('Please confirm your country code and enter your phone number.'),
-      countryPicker(model, h),
-      h.div
-        .class(
-          'flex w-full items-center gap-2 rounded-xl border border-tg-primary px-3 py-0',
-        )
-        .children(
-          h.span
-            .class('shrink-0 text-[16px] text-tg-primary')
-            .attr('aria-hidden', 'true')
-            .children(dialFor(model.countryIso)),
-          textField(model, h, {
-            id: 'telegram-phone',
-            label: 'Phone number',
-            value: Redacted.value(model.phone),
-            placeholder: 'Phone number',
-            type: 'tel',
-            className: inlineFieldClass,
-            onInput: value =>
-              Message.UpdatedPhone({ value: Redacted.make(value) }),
-          }),
-        ),
-      action(
-        'Next',
-        Message.ClickedPhoneLogin(),
-        model.status === 'Busy',
-        primaryClass,
-        h,
+  h.div.class('flex w-full flex-col gap-4').children(
+    h.p
+      .class('text-tg-muted text-center text-[15px] leading-6')
+      .children(
+        'Please confirm your country code and enter your phone number.',
       ),
-      qrLink(model.status === 'Busy', h),
-      passkeyLink(model.status === 'Busy', h),
-      passkeyNote(model, h),
-    )
+    countryPicker(model, h),
+    h.div
+      .class(
+        'flex w-full items-center gap-2 rounded-xl border border-tg-primary px-3 py-0',
+      )
+      .children(
+        h.span
+          .class('shrink-0 text-[16px] text-tg-primary')
+          .attr('aria-hidden', 'true')
+          .children(dialFor(model.countryIso)),
+        textField(model, h, {
+          id: 'telegram-phone',
+          label: 'Phone number',
+          value: Redacted.value(model.phone),
+          placeholder: 'Phone number',
+          type: 'tel',
+          className: inlineFieldClass,
+          onInput: value =>
+            Message.UpdatedPhone({ value: Redacted.make(value) }),
+        }),
+      ),
+    action(
+      'Next',
+      Message.ClickedPhoneLogin(),
+      model.status === 'Busy',
+      primaryClass,
+      h,
+    ),
+    qrLink(model.status === 'Busy', h),
+    passkeyLink(model.status === 'Busy', h),
+    passkeyNote(model, h),
+  )
 
 const qrEntry = (model: Model, h: Html.H<Message>) =>
   h.div
@@ -250,33 +255,30 @@ const qrEntry = (model: Model, h: Html.H<Message>) =>
     )
 
 const answerView = (model: Model, password: boolean, h: Html.H<Message>) =>
-  h.div
-    .class('flex w-full flex-col gap-4')
-    .children(
-      h.p
-        .class('text-tg-muted text-center text-[15px] leading-6')
-        .children(
-          password
-            ? 'Enter your Telegram two-step verification password.'
-            : 'Enter the login code Telegram sent to your app or phone.',
-        ),
-      textField(model, h, {
-        id: 'telegram-answer',
-        label: password ? '2FA password' : 'Login code',
-        value: Redacted.value(model.answer),
-        placeholder: password ? 'Password' : 'Code',
-        type: 'password',
-        onInput: value =>
-          Message.UpdatedAnswer({ value: Redacted.make(value) }),
-      }),
-      action(
-        'Continue',
-        Message.SubmittedAnswer(),
-        model.status === 'Busy',
-        primaryClass,
-        h,
+  h.div.class('flex w-full flex-col gap-4').children(
+    h.p
+      .class('text-tg-muted text-center text-[15px] leading-6')
+      .children(
+        password
+          ? 'Enter your Telegram two-step verification password.'
+          : 'Enter the login code Telegram sent to your app or phone.',
       ),
-    )
+    textField(model, h, {
+      id: 'telegram-answer',
+      label: password ? '2FA password' : 'Login code',
+      value: Redacted.value(model.answer),
+      placeholder: password ? 'Password' : 'Code',
+      type: 'password',
+      onInput: value => Message.UpdatedAnswer({ value: Redacted.make(value) }),
+    }),
+    action(
+      'Continue',
+      Message.SubmittedAnswer(),
+      model.status === 'Busy',
+      primaryClass,
+      h,
+    ),
+  )
 
 const headingFor = (model: Model): string => {
   if (model.login._tag === 'Code') {
@@ -345,7 +347,7 @@ export const loginScreen = (model: Model, h: Html.H<Message>) => {
                 ),
           }),
           model.login._tag !== 'Editing' ||
-          Array.isReadonlyArrayNonEmpty(model.accounts)
+            Array.isReadonlyArrayNonEmpty(model.accounts)
             ? action('Cancel', Message.ClickedCancel(), disabled, linkClass, h)
             : null,
           disabled

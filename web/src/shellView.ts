@@ -4,20 +4,19 @@ import { Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
-import { bubbleClass, tailClass } from './bubble'
+import { activityLabel } from './activity'
 import {
-  type ChatLine,
   Presence,
-  dayLabel,
-  dayOf,
   durationLabel,
   faceFor,
-  hasOlder,
   kindStatus,
   markFor,
   presenceLabel,
 } from './chatFace'
+import { deletedMenuItem } from './deletedView'
+import { EmojiField } from './emojiField'
 import type { Chat } from './generated/core'
+import { type SwipeEvent, SwipeGestures } from './gestures'
 import {
   archiveIcon,
   attachIcon,
@@ -28,27 +27,104 @@ import {
   checkIcon,
   checksIcon,
   emojiIcon,
+  ghostIcon,
   hamburgerIcon,
-  infoIcon,
+  lockIcon,
+  logOutIcon,
   moonIcon,
   moreIcon,
   phoneIcon,
+  pinIcon,
   refreshIcon,
   searchIcon,
   sendIcon,
   settingsIcon,
   sunIcon,
+  switchCameraIcon,
   timerIcon,
   trashIcon,
+  upIcon,
   userPlusIcon,
+  videoMessageIcon,
   voiceIcon,
 } from './icons'
+import { joinBar, joinable } from './join'
 import type { Model } from './main'
-import { avatar, mediaBubble, mediaLayout } from './mediaView'
+import { avatar } from './mediaView'
 import { Message } from './message'
+import {
+  byOrder,
+  chatSearchBar,
+  composerBar,
+  composerPanel,
+  connectionStatus,
+  pinnedBar,
+  previewText,
+  selectionHeader,
+} from './overlays'
+import { playerSlot } from './player'
+import { canCreatePoll, pollIcon } from './pollView'
+import { profilePanel } from './profileView'
+import { RecordButton, type RecordGesture, recordHint } from './recordButton'
+import { emojiText } from './richText'
+import { scheduledIcon } from './schedule'
+import { SIDE_SCROLL } from './sideScroll'
+import { threadView } from './threadView'
+import {
+  baseChatId,
+  isThread,
+  isTopicList,
+  openChatOf,
+  threadStatus,
+} from './topics'
+import { rowPreview, topicListPane } from './topicsView'
+import { RecordVideo, VIDEO_NOTE_LIMIT_S } from './videoRecorder'
 import { type RecordEvent, RecordVoice } from './voiceRecorder'
 
-const folders = ['All', 'Personal', 'Groups', 'Channels'] as const
+const kindFolders = ['All', 'Personal', 'Groups', 'Channels'] as const
+
+/**
+ * The folder tabs: All and the account's Telegram folders, as Telegram's
+ * apps show them; an account with no folders gets tabs by chat kind.
+ */
+export const folderTabs = (
+  model: Model,
+): ReadonlyArray<{ readonly key: string; readonly title: string }> => {
+  const telegram = model.folders[model.selectedAccountId] ?? []
+  return telegram.length === 0
+    ? kindFolders.map(key => ({ key, title: key }))
+    : [
+        { key: 'All', title: 'All' },
+        ...telegram.map(folder => ({
+          key: `f${folder.id}`,
+          title: folder.title || 'Folder',
+        })),
+      ]
+}
+
+/** Whether a chat is in a folder tab. */
+const inFolder = (model: Model, chat: Chat, folder: string): boolean => {
+  if (folder === 'All') {
+    return true
+  }
+  if (folder.startsWith('f')) {
+    const id = Number(folder.slice(1))
+    return faceFor(model.faces, chat.id).folders?.includes(id) === true
+  }
+  return folderFor(chat.kind) === folder
+}
+
+/** Chats in a folder with unread messages, not muted, as its tab counts. */
+const unreadIn = (model: Model, folder: string): number =>
+  accountChats(model).filter(chat => {
+    const face = faceFor(model.faces, chat.id)
+    return (
+      (face.unread > 0 || face.markedUnread === true) &&
+      face.muted !== true &&
+      inFolder(model, chat, folder) &&
+      (folder.startsWith('f') || face.archived !== true)
+    )
+  }).length
 
 const folderFor = (kind: Chat['kind']): 'Personal' | 'Groups' | 'Channels' =>
   kind === 'Group' ? 'Groups' : kind === 'Channel' ? 'Channels' : 'Personal'
@@ -56,21 +132,6 @@ const folderFor = (kind: Chat['kind']): 'Personal' | 'Groups' | 'Channels' =>
 const listHidden = (open: boolean): string => (open ? 'hidden md:flex' : 'flex')
 
 const paneHidden = (open: boolean): string => (open ? 'flex' : 'hidden md:flex')
-
-const isLastInGroup = (
-  lines: ReadonlyArray<{ readonly mine: boolean }>,
-  index: number,
-): boolean => {
-  const line = lines[index]
-  const next = lines[index + 1]
-  if (line === undefined) {
-    return false
-  }
-  return next === undefined || next.mine !== line.mine
-}
-
-const messageTail = <Message>(mine: boolean, h: Html.H<Message>) =>
-  h.span.attr('aria-hidden', 'true').class(tailClass(mine))
 
 // Thin scrollbars in the theme's muted colour. `tg-scroll` marks scroll
 // areas for tests. Overscroll stays inside, so pulling at the top of a list
@@ -130,7 +191,11 @@ const skeletonClass =
 // A chat row. `chat-row` and `chat-row-selected` mark rows for tests and
 // for the `group/row` variants of what is inside.
 const chatRowBase =
-  'chat-row group/row flex items-center gap-3 rounded-xl px-3 py-[0.5625rem]'
+  'chat-row group/row flex items-center gap-3 rounded-xl px-3 py-[0.5625rem] pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]'
+
+// A search result row: laid out as a chat row, but not one (no `chat-row`).
+const resultRowBase =
+  'group/row flex items-center gap-3 rounded-xl px-3 py-[0.5625rem]'
 
 const chatRowClass = (selected: boolean): string =>
   selected
@@ -152,28 +217,32 @@ const accountChats = (model: Model): ReadonlyArray<Chat> =>
     onSome: account => account.chats,
   })
 
+/** Whether a chat is in the Archive, as its preview says. */
+const isArchived = (model: Model, chatId: string): boolean =>
+  faceFor(model.faces, chatId).archived === true
+
 const shownChats = (model: Model): ReadonlyArray<Chat> => {
   const needle = model.query.trim().toLowerCase()
-  const dates = new Map(model.faces.map(face => [face.id, face.date ?? 0]))
-  // Newest message first, as Telegram orders the list; a stable sort keeps
-  // Telegram's order for chats without a known date.
+  // Telegram's order: pinned first, then its sort key (newest activity).
+  // A search looks in both lists; otherwise one list shows.
   return [
-    ...Array.filter(
-      accountChats(model),
-      chat =>
-        !model.hiddenChatIds.includes(chat.id) &&
-        (model.folder === 'All' || folderFor(chat.kind) === model.folder) &&
-        (needle === '' || chat.title.toLowerCase().includes(needle)),
+    ...Array.filter(accountChats(model), chat =>
+      needle === ''
+        ? model.archiveOpen
+          ? isArchived(model, chat.id)
+          : // A Telegram folder holds what it holds, archived or not.
+            model.folder.startsWith('f')
+            ? inFolder(model, chat, model.folder)
+            : !isArchived(model, chat.id) && inFolder(model, chat, model.folder)
+        : chat.title.toLowerCase().includes(needle),
     ),
-  ].sort((a, b) => (dates.get(b.id) ?? 0) - (dates.get(a.id) ?? 0))
+  ].sort(byOrder(model))
 }
 
+// A forum's topic list, a topic or a post's comments too (topics.ts).
 const openChat = (model: Model): Option.Option<Chat> =>
   Option.flatMap(model.maybeOpenChatId, id =>
-    Array.findFirst(
-      accountChats(model),
-      chat => chat.id === id && !model.hiddenChatIds.includes(chat.id),
-    ),
+    openChatOf(model, accountChats(model), id),
   )
 
 const receipt = (
@@ -209,25 +278,40 @@ const receipt = (
   return null
 }
 
-const photoArt = (h: Html.H<Message>) =>
-  h.svg
-    .class('absolute inset-0 size-full')
-    .attrs({
-      viewBox: '0 0 240 144',
-      preserveAspectRatio: 'xMidYMid slice',
-      'aria-hidden': 'true',
-    })
-    .children(
-      h.circle.attrs({ cx: '184', cy: '38', r: '14', fill: '#ffe7a3' }),
-      h.path.attrs({
-        d: 'M0 112 52 64l34 30 44-46 58 56 52-30v70H0z',
-        fill: 'rgba(255,255,255,0.22)',
-      }),
-      h.path.attrs({
-        d: 'M0 128 64 92l40 22 50-34 86 48v16H0z',
-        fill: 'rgba(0,0,0,0.22)',
-      }),
-    )
+/** Telegram's auto-delete choices, in seconds: off, a day, a week, a month. */
+const AUTO_DELETE_CHOICES = [0, 86_400, 604_800, 2_678_400]
+
+const TIME_UNITS: ReadonlyArray<readonly [number, string]> = [
+  [365 * 86_400, 'year'],
+  [31 * 86_400, 'month'],
+  [30 * 86_400, 'month'],
+  [7 * 86_400, 'week'],
+  [86_400, 'day'],
+  [3_600, 'hour'],
+  [60, 'minute'],
+  [1, 'second'],
+]
+
+/** An auto-delete timer as Telegram's menu says it: "Off", "1 week". */
+const autoDeleteLabel = (seconds: number): string => {
+  if (seconds <= 0) {
+    return 'Off'
+  }
+  const [size, unit] = TIME_UNITS.find(([size]) => seconds % size === 0) ?? [
+    1,
+    'second',
+  ]
+  const count = seconds / size
+  return `${count} ${unit}${count === 1 ? '' : 's'}`
+}
+
+/** What the open chat's menu calls Delete chat for each kind, as Telegram. */
+const deleteChatLabel = (kind: Chat['kind']): string =>
+  kind === 'Group'
+    ? 'Leave group'
+    : kind === 'Channel'
+      ? 'Leave channel'
+      : 'Delete chat'
 
 const menuLabel = (
   icon: View.Input<Message>,
@@ -252,58 +336,29 @@ const menuButton = (
     .on('click', message)
     .children(...menuLabel(icon, label, h))
 
-const failedActionClass =
-  'cursor-pointer border-0 bg-transparent font-semibold text-tg-primary'
-
-/**
- * Under a message Telegram refused, as in Telegram: why, and Retry (when
- * sending again can work) or Delete.
- */
-const failedRow = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
-  const messageId = line.id ?? ''
-  return h.div
-    .class('tg-failed mt-1 flex items-center gap-2 text-[13px] text-tg-danger')
-    .attr('role', 'alert')
-    .children(
-      h.span
-        .class(
-          'inline-flex size-[18px] items-center justify-center rounded-full bg-tg-danger text-[12px] font-bold text-white',
-        )
-        .attr('aria-hidden', 'true')
-        .children('!'),
-      h.span.children('Not sent'),
-      line.failed?.retry === true
-        ? h.button
-            .class(failedActionClass)
-            .attrs({ type: 'button', 'aria-label': 'Retry sending' })
-            .on('click', Message.ClickedRetrySend({ chatId, messageId }))
-            .children('Retry')
-        : null,
-      h.button
-        .class(failedActionClass)
-        .attrs({ type: 'button', 'aria-label': 'Delete unsent message' })
-        .on('click', Message.ClickedDeleteFailed({ chatId, messageId }))
-        .children('Delete'),
-    )
-}
-
 // Live level bars while recording, newest on the right.
 const RECORDING_BARS = 40
 
+type Recording = {
+  readonly kind: 'Voice' | 'Video'
+  readonly send: boolean
+  readonly elapsed: number
+  readonly levels: ReadonlyArray<number>
+  readonly held: boolean
+  readonly cancelling: boolean
+}
+
 /**
- * The composer while a voice message records, as in Telegram: a pulsing red
- * dot, the time, the microphone's level as bars, and Cancel. The recorder
- * runs on this element: removing it (Cancel, another chat) discards the
+ * The composer while a voice or round video message records, as in
+ * Telegram: a pulsing red dot and the time; for a voice message the
+ * microphone's level as bars. While the button is held: "Slide to cancel"
+ * (let go far to the left, it is cancelled); once locked: Cancel. A voice
+ * message's recorder runs on this element (a round video's on its circle,
+ * `roundRecorder`): removing it (Cancel, another chat) discards the
  * recording; Send asks it for the file.
  */
-const recordingBar = (
-  recording: {
-    readonly send: boolean
-    readonly elapsed: number
-    readonly levels: ReadonlyArray<number>
-  },
-  h: Html.H<Message>,
-) => {
+const recordingBar = (recording: Recording, h: Html.H<Message>) => {
+  const voice = recording.kind === 'Voice'
   const levels = [
     ...Array.makeBy(
       Math.max(0, RECORDING_BARS - recording.levels.length),
@@ -312,27 +367,15 @@ const recordingBar = (
     ...recording.levels,
   ]
   const tenths = Math.floor((recording.elapsed * 10) % 10)
-  return h.div
-    .key('recording')
+  const bar = h.div
+    .key(voice ? 'recording' : 'recording-video')
     .class(`${composerClass} flex h-12 min-w-0 flex-1 items-center gap-3 px-3`)
-    .attrs({ role: 'status', 'aria-label': 'Recording voice message' })
-    .onMount(
-      RecordVoice({ send: recording.send }).pipe(
-        Mount.map((event: RecordEvent) =>
-          event.kind === 'level'
-            ? Message.RecordingTicked({
-                elapsed: event.elapsed,
-                level: event.level,
-              })
-            : event.kind === 'done'
-              ? Message.RecordedVoice({
-                  file: event.file,
-                  duration: event.duration,
-                })
-              : Message.RecordingFailed({ error: event.error }),
-        ),
-      ),
-    )
+    .attrs({
+      role: 'status',
+      'aria-label': voice
+        ? 'Recording voice message'
+        : 'Recording video message',
+    })
     .children(
       h.span
         .class(
@@ -341,28 +384,225 @@ const recordingBar = (
         .attr('aria-hidden', 'true'),
       h.span
         .class('min-w-14 text-[15px] tabular-nums')
-        .children(`${durationLabel(recording.elapsed)},${tenths}`),
-      h.div
-        .class('flex h-6 min-w-0 flex-1 items-center gap-0.5 overflow-hidden')
-        .attr('aria-hidden', 'true')
-        .children(
-          ...levels.map(level =>
-            h.span
-              .class(
-                'tg-recording-level w-[3px] shrink-0 rounded-[2px] bg-tg-primary transition-[height] duration-100 ease-[ease]',
-              )
-              .style({
-                height: `${Math.round(3 + Math.min(1, level * 2.5) * 19)}px`,
-              }),
+        .children(`${durationLabel(Math.floor(recording.elapsed))},${tenths}`),
+      voice
+        ? h.div
+            .class(
+              'flex h-6 min-w-0 flex-1 items-center gap-0.5 overflow-hidden',
+            )
+            .attr('aria-hidden', 'true')
+            .children(
+              ...levels.map(level =>
+                h.span
+                  .class(
+                    'tg-recording-level w-[3px] shrink-0 rounded-[2px] bg-tg-primary transition-[height] duration-100 ease-[ease]',
+                  )
+                  .style({
+                    height: `${Math.round(3 + Math.min(1, level * 2.5) * 19)}px`,
+                  }),
+              ),
+            )
+        : h.span.class('min-w-0 flex-1'),
+      recording.held
+        ? h.span
+            .class(
+              `tg-recording-hint shrink-0 text-[14px] ${recording.cancelling ? 'font-semibold text-tg-danger' : 'text-tg-muted'}`,
+            )
+            .children(
+              recording.cancelling ? 'Release to cancel' : '‹ Slide to cancel',
+            )
+        : h.button
+            .class(
+              'cursor-pointer border-0 bg-transparent text-[15px] font-semibold text-tg-primary',
+            )
+            .attrs({ type: 'button' })
+            .on('click', Message.ClickedCancelRecording())
+            .children('Cancel'),
+    )
+  return voice
+    ? bar.onMount(
+        RecordVoice({ send: recording.send }).pipe(
+          Mount.map((event: RecordEvent) =>
+            event.kind === 'level'
+              ? Message.RecordingTicked({
+                  elapsed: event.elapsed,
+                  level: event.level,
+                })
+              : event.kind === 'done'
+                ? Message.RecordedVoice({
+                    file: event.file,
+                    duration: event.duration,
+                    waveform: event.waveform,
+                  })
+                : Message.RecordingFailed({ error: event.error }),
           ),
         ),
-      h.button
-        .class(
-          'cursor-pointer border-0 bg-transparent text-[15px] font-semibold text-tg-primary',
-        )
-        .attrs({ type: 'button' })
-        .on('click', Message.ClickedCancelRecording())
-        .children('Cancel'),
+      )
+    : bar
+}
+
+// The ring round the camera's circle: a 48-unit radius in a 100-unit box.
+const ROUND_RING = 2 * Math.PI * 48
+
+/**
+ * The circle a round video message records in, over the thread, as in
+ * Telegram: the camera (mirrored, as a mirror shows a face) and a ring
+ * that fills to the minute. Its recorder runs on it (`RecordVideo`):
+ * removing it discards the recording; Send asks it for the file.
+ */
+const roundRecorder = (model: Model, h: Html.H<Message>) => {
+  const recording = Option.getOrUndefined(model.recording)
+  if (recording === undefined || recording.kind !== 'Video') {
+    return null
+  }
+  const filled = Math.min(1, recording.elapsed / VIDEO_NOTE_LIMIT_S)
+  // The circle and, at its foot, Telegram's camera flip, outside its clip.
+  return h.div.class('relative z-20 h-0').children(
+    h.div
+      .class(
+        'absolute bottom-3 left-1/2 size-[min(72vw,46dvh,22rem)] -translate-x-1/2',
+      )
+      .children(
+        h.div
+          .class(
+            'tg-round-recorder relative size-full rounded-full bg-black shadow-[0_2px_16px_rgba(0,0,0,0.35)] [clip-path:circle(50%)]',
+          )
+          .attrs({ role: 'img', 'aria-label': 'Camera' })
+          .onMount(
+            RecordVideo({ send: recording.send, front: recording.front }).pipe(
+              Mount.map(event =>
+                event.kind === 'tick'
+                  ? Message.VideoTicked({ elapsed: event.elapsed })
+                  : event.kind === 'done'
+                    ? Message.RecordedVideo({
+                        file: event.file,
+                        duration: event.duration,
+                        side: event.side,
+                        ...(event.still === undefined
+                          ? {}
+                          : { still: event.still }),
+                      })
+                    : event.kind === 'cameras'
+                      ? Message.FoundCameras({ count: event.count })
+                      : event.kind === 'facing'
+                        ? Message.FacedCamera({ front: event.front })
+                        : Message.RecordingFailed({ error: event.error }),
+              ),
+            ),
+          )
+          .children(
+            h.video
+              // The front camera as a mirror shows a face; the back one as
+              // it is.
+              .class(
+                `size-full object-cover ${recording.front ? '-scale-x-100' : ''}`,
+              )
+              .attrs({ playsinline: '', autoplay: '' })
+              .prop('muted', true),
+            h.svg
+              .attrs({
+                class:
+                  'pointer-events-none absolute inset-0 size-full -rotate-90',
+                viewBox: '0 0 100 100',
+                'aria-hidden': 'true',
+              })
+              .children(
+                h.circle.attrs({
+                  cx: '50',
+                  cy: '50',
+                  r: '48',
+                  class:
+                    'fill-none stroke-white stroke-[1.5] [transition:stroke-dashoffset_0.1s_linear]',
+                  'stroke-dasharray': ROUND_RING.toFixed(1),
+                  'stroke-dashoffset': (ROUND_RING * (1 - filled)).toFixed(1),
+                }),
+              ),
+          ),
+        recording.cameras > 1
+          ? h.button
+              .key('flip')
+              .class(
+                'absolute bottom-1 left-1 flex size-11 cursor-pointer items-center justify-center rounded-full border-0 bg-[rgba(0,0,0,0.55)] text-white backdrop-blur-[6px] hover:bg-[rgba(0,0,0,0.7)]',
+              )
+              .attrs({
+                type: 'button',
+                'aria-label': 'Switch camera',
+                title: 'Switch camera',
+                // A tap here is not the chat's swipe.
+                'data-no-swipe': '',
+              })
+              .on('click', Message.ClickedFlipCamera())
+              .children(switchCameraIcon(h))
+          : null,
+      ),
+  )
+}
+
+/**
+ * The record button, as Telegram's: a microphone or a camera (a click
+ * switches), held to record; while a recording goes on, Send. Its gestures
+ * (`RecordButton`) stay on it while a recording is held, so it hears the
+ * button let go, and they alone judge a click: the one that ends a hold or
+ * a lock does not send. While held, a lock above it shows where to drag.
+ */
+const recordButton = (model: Model, h: Html.H<Message>) => {
+  const recording = Option.getOrUndefined(model.recording)
+  const mode = recording?.kind ?? model.recordMode
+  const label =
+    recording === undefined
+      ? mode === 'Voice'
+        ? 'Record voice message'
+        : 'Record video message'
+      : recording.kind === 'Voice'
+        ? 'Send voice message'
+        : 'Send video message'
+  const button = h.button
+    .class(`${sendButtonClass} touch-none select-none`)
+    .attrs({
+      type: 'button',
+      'aria-label': label,
+      // A hold drags: not the chat's swipe back or reply.
+      'data-no-swipe': '',
+      ...(recording === undefined ? { title: recordHint(mode) } : {}),
+    })
+    .onMount(
+      RecordButton({}).pipe(
+        Mount.map((gesture: RecordGesture) =>
+          gesture.kind === 'tap'
+            ? Message.TappedRecordButton()
+            : gesture.kind === 'start'
+              ? Message.HeldRecord()
+              : gesture.kind === 'lock'
+                ? Message.LockedRecording()
+                : gesture.kind === 'release'
+                  ? Message.ReleasedRecording({ cancel: gesture.cancel })
+                  : gesture.kind === 'drag'
+                    ? Message.DraggedRecording({
+                        cancelling: gesture.cancelling,
+                      })
+                    : Message.PressedRecordKey(),
+        ),
+      ),
+    )
+    .children(
+      recording !== undefined && !recording.held
+        ? sendIcon(h)
+        : mode === 'Voice'
+          ? voiceIcon(h)
+          : videoMessageIcon(h),
+    )
+  return h.span
+    .class('relative flex shrink-0')
+    .children(
+      recording?.held === true
+        ? h.span
+            .class(
+              'tg-record-lock pointer-events-none absolute bottom-[calc(100%+0.75rem)] left-1/2 flex -translate-x-1/2 flex-col items-center gap-1 rounded-full bg-tg-panel px-2 py-2 text-tg-muted shadow-[0_1px_3px_rgba(0,0,0,0.18)]',
+            )
+            .attr('aria-hidden', 'true')
+            .children(lockIcon(h), h.span.class('text-[11px]').children('▲'))
+        : null,
+      button,
     )
 }
 
@@ -382,6 +622,10 @@ const iconButton = (
     .on('click', message)
     .children(icon)
 
+/** Who is doing what in a chat ("typing…"), '' when nobody is (activity.ts). */
+const doingIn = (model: Model, chat: Chat): string =>
+  activityLabel(model.activity, chat.id, chat.kind === 'Group')
+
 const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
   const face = faceFor(model.faces, chat.id)
   const preview = face.preview === '' ? kindStatus[chat.kind] : face.preview
@@ -392,47 +636,205 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
     Option.contains(model.maybeOpenChatId, chat.id)
       ? undefined
       : face.draft
+  // "typing…" replaces both while it lasts, in the accent colour.
+  const doing = doingIn(model, chat)
   return [
     avatar(model, chat, 'size-[3.375rem] text-[1.25rem]', h),
-    h.div
-      .class('min-w-0 flex-1')
-      .children(
+    h.div.class('min-w-0 flex-1').children(
+      h.div
+        .class('flex items-baseline justify-between gap-3')
+        .children(
+          h.div
+            .class('truncate text-[16px] font-medium')
+            .children(...emojiText(chat.title, h)),
+          h.div
+            .class(`${rowMetaClass} shrink-0 text-xs`)
+            .children(face.muted === true ? 'Muted' : face.time),
+        ),
+      h.div.class('flex items-center justify-between gap-3').children(
         h.div
-          .class('flex items-baseline justify-between gap-3')
+          .class(`${rowMetaClass} truncate text-[15px]`)
           .children(
-            h.div
-              .class('truncate text-[16px] font-medium')
-              .children(chat.title),
-            h.div
-              .class(`${rowMetaClass} shrink-0 text-xs`)
-              .children(
-                model.mutedChatIds.includes(chat.id) ? 'Muted' : face.time,
-              ),
+            ...(doing !== ''
+              ? [
+                  h.span
+                    .class(
+                      'tg-activity text-tg-primary group-[.chat-row-selected]/row:text-tg-selected-text',
+                    )
+                    .children(doing),
+                ]
+              : draft === undefined
+                ? rowPreview(model, chat.id, face, preview, h)
+                : [
+                    h.span
+                      .class('font-medium text-tg-danger')
+                      .children('Draft: '),
+                    ...emojiText(draft, h),
+                  ]),
           ),
-        h.div
-          .class('flex items-center justify-between gap-3')
-          .children(
-            h.div
-              .class(`${rowMetaClass} truncate text-[15px]`)
-              .children(
-                ...(draft === undefined
-                  ? [preview]
-                  : [
-                      h.span
-                        .class('font-medium text-tg-danger')
-                        .children('Draft: '),
-                      draft,
-                    ]),
-              ),
-            receipt(
-              face.unread,
-              face.receipt,
-              model.mutedChatIds.includes(chat.id),
-              h,
+        h.span.class('flex shrink-0 items-center gap-1').children(
+          face.unread === 0 && face.markedUnread === true
+            ? // Marked unread by hand: Telegram's badge without a count.
+              h.span
+                .class(
+                  `size-5 shrink-0 rounded-full ${face.muted === true ? 'bg-tg-badge-muted' : 'bg-tg-primary'} group-[.chat-row-selected]/row:bg-tg-selected-text`,
+                )
+                .attrs({ role: 'img', 'aria-label': 'Marked unread' })
+            : receipt(face.unread, face.receipt, face.muted === true, h),
+          face.unread === 0 && face.pinned === true
+            ? h.span
+                .class(`${rowMetaClass} flex shrink-0`)
+                .attrs({ role: 'img', 'aria-label': 'Pinned' })
+                .children(pinIcon(h))
+            : null,
+        ),
+      ),
+    ),
+  ] as const
+}
+
+/** Telegram's search results under the list's own: chats, then messages. */
+const searchResults = (
+  model: Model,
+  listed: ReadonlyArray<Chat>,
+  h: Html.H<Message>,
+) => {
+  const query = model.query.trim()
+  if (query === '') {
+    return null
+  }
+  const { search } = model
+  const current = search.query === query
+  const known = new Set(listed.map(chat => chat.id))
+  const chats = current
+    ? search.chats.filter(found => !known.has(found.face.id))
+    : []
+  const sectionTitle = (title: string) =>
+    h.div
+      .class('px-4 pt-3 pb-1 text-[14px] font-semibold text-tg-muted')
+      .children(title)
+  return h.div
+    .class('tg-search-results')
+    .attrs({ role: 'region', 'aria-label': 'Search results' })
+    .children(
+      !current || search.status === 'Loading'
+        ? h.p
+            .class('m-0 px-4 py-2 text-[14px] text-tg-muted')
+            .attr('role', 'status')
+            .children('Searching Telegram…')
+        : null,
+      chats.length === 0
+        ? null
+        : h.div.children(
+            sectionTitle('Global search'),
+            ...chats.map(found =>
+              h.button
+                .key(found.face.id)
+                .class(
+                  `${resultRowBase} tg-found-chat mx-2 w-[calc(100%-1rem)] cursor-pointer border-0 bg-transparent text-left text-tg-text hover:bg-tg-hover`,
+                )
+                .attrs({
+                  type: 'button',
+                  'aria-label': `Open ${found.face.title ?? 'chat'}`,
+                })
+                .on('click', Message.ClickedFoundChat({ face: found.face }))
+                .children(
+                  avatar(
+                    model,
+                    {
+                      id: found.face.id,
+                      title: found.face.title ?? 'Chat',
+                      kind: found.face.kind ?? 'Dialog',
+                    },
+                    'size-[3rem] text-[1.1rem]',
+                    h,
+                  ),
+                  h.div
+                    .class('min-w-0 flex-1')
+                    .children(
+                      h.div
+                        .class('truncate text-[15px] font-medium')
+                        .children(found.face.title ?? 'Chat'),
+                      h.div
+                        .class(`${rowMetaClass} truncate text-[14px]`)
+                        .children(
+                          found.global
+                            ? 'Public chat'
+                            : kindStatus[found.face.kind ?? 'Dialog'] || 'Chat',
+                        ),
+                    ),
+                ),
             ),
           ),
-      ),
-  ] as const
+      current && search.messages.length > 0
+        ? h.div.children(
+            sectionTitle('Messages'),
+            ...search.messages.map(found => {
+              const chat = accountChats(model).find(
+                known => known.id === found.chatId,
+              )
+              const title = chat?.title ?? 'Chat'
+              return h.button
+                .key(`${found.chatId}/${found.line.id ?? ''}`)
+                .class(
+                  `${resultRowBase} tg-found-message mx-2 w-[calc(100%-1rem)] cursor-pointer border-0 bg-transparent text-left text-tg-text hover:bg-tg-hover`,
+                )
+                .attrs({
+                  type: 'button',
+                  'aria-label': `Message in ${title}: ${previewText(found.line)}`,
+                })
+                .on(
+                  'click',
+                  Message.ClickedFoundMessage({
+                    chatId: found.chatId,
+                    messageId: found.line.id ?? '',
+                  }),
+                )
+                .children(
+                  chat === undefined
+                    ? h.div.class(
+                        'size-[3rem] shrink-0 rounded-full bg-tg-hover',
+                      )
+                    : avatar(model, chat, 'size-[3rem] text-[1.1rem]', h),
+                  h.div
+                    .class('min-w-0 flex-1')
+                    .children(
+                      h.div
+                        .class('flex items-baseline justify-between gap-3')
+                        .children(
+                          h.div
+                            .class('truncate text-[15px] font-medium')
+                            .children(...emojiText(title, h)),
+                          h.div
+                            .class(`${rowMetaClass} shrink-0 text-xs`)
+                            .children(found.line.time),
+                        ),
+                      h.div
+                        .class(`${rowMetaClass} truncate text-[14px]`)
+                        .children(
+                          found.line.mine
+                            ? 'You: '
+                            : found.line.sender === undefined ||
+                                chat?.kind === 'Dialog'
+                              ? ''
+                              : `${found.line.sender.name}: `,
+                          ...emojiText(previewText(found.line), h),
+                        ),
+                    ),
+                )
+            }),
+          )
+        : null,
+      current &&
+        search.status === 'Done' &&
+        chats.length === 0 &&
+        search.messages.length === 0 &&
+        listed.length === 0
+        ? h.p
+            .class('m-0 px-4 py-6 text-center text-sm text-tg-muted')
+            .children('Nothing found')
+        : null,
+    )
 }
 
 export const chatShell = (model: Model, h: Html.H<Message>) => {
@@ -450,171 +852,209 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
           `${listHidden(isOpen)} ${listClass} w-full shrink-0 flex-col md:w-[24.375rem]`,
         )
         .children(
-          h.div.class('flex items-center gap-2 px-3 pb-1 pt-3').children(
-            h.div.class('relative').children(
-              h.button
-                .class(
-                  'flex size-10 shrink-0 items-center justify-center rounded-full text-tg-muted hover:bg-tg-hover',
-                )
-                .attr('aria-label', 'Menu')
-                .on('click', Message.ClickedMenu())
-                .children(hamburgerIcon(h)),
-              model.menuOpen
-                ? h.div
-                    .class(`${menuClass} absolute left-0 top-12 z-40 w-64 py-2`)
-                    .attrs({ role: 'menu', 'aria-label': 'Menu' })
-                    .children(
-                      h.div.class('flex items-center gap-3 px-3 py-2').children(
-                        h.div
-                          .class(
-                            'flex size-10 shrink-0 items-center justify-center rounded-full bg-tg-primary text-[15px] font-semibold text-tg-primary-text',
-                          )
-                          .children(
-                            Option.match(account, {
-                              onNone: () => 'Y',
-                              onSome: current => markFor(current.title),
-                            }),
-                          ),
-                        h.div
-                          .class('min-w-0 truncate text-[15px] font-medium')
-                          .children(
-                            Option.match(account, {
-                              onNone: () => 'You',
-                              onSome: current => current.title,
-                            }),
-                          ),
-                      ),
-                      ...model.accounts
-                        .filter(
-                          current => current.id !== model.selectedAccountId,
-                        )
-                        .map(current =>
-                          h.button
-                            .key(current.id)
-                            .class(menuItemClass)
-                            .on(
-                              'click',
-                              Message.SelectedAccount({ id: current.id }),
-                            )
-                            .children(current.title),
-                        ),
-                      h.div.class(menuDividerClass),
-                      menuButton(
-                        bookmarkIcon(h),
-                        'Saved messages',
-                        Message.ClickedSavedMessages(),
-                        h,
-                      ),
-                      menuButton(
-                        archiveIcon(h),
-                        'Archived chats',
-                        Message.ClickedDismissMenu(),
-                        h,
-                      ),
-                      menuButton(
-                        settingsIcon(h),
-                        'Settings',
-                        Message.ClickedDismissMenu(),
-                        h,
-                      ),
-                      menuButton(
-                        model.theme === 'Night' ? sunIcon(h) : moonIcon(h),
-                        model.theme === 'Night' ? 'Day mode' : 'Night mode',
-                        Message.ClickedTheme(),
-                        h,
-                      ),
-                      h.div.class(menuDividerClass),
-                      h.button
-                        .class(menuItemClass)
-                        .attr('aria-label', 'Add account')
-                        .disabled(model.status === 'Busy')
-                        .on('click', Message.ClickedAddAccount())
-                        .children(
-                          ...menuLabel(userPlusIcon(h), 'Add account', h),
-                        ),
-                      h.button
-                        .class(menuItemClass)
-                        .attr('aria-label', 'Refresh chats')
-                        .disabled(
-                          model.status === 'Busy' ||
-                            model.selectedAccountId === '',
-                        )
-                        .on('click', Message.ClickedRefresh())
-                        .children(
-                          ...menuLabel(refreshIcon(h), 'Refresh chats', h),
-                        ),
-                      h.div.class('relative').children(
-                        h.button
-                          .class(`${menuItemClass} justify-between`)
-                          .attr('aria-label', 'More')
-                          .on('click', Message.ClickedMore())
-                          .children(
-                            ...menuLabel(infoIcon(h), 'More', h),
-                            h.span
-                              .class('ml-auto text-[#9a9aa8]')
-                              .children('›'),
-                          ),
-                        model.moreOpen
-                          ? h.div
-                              .class(
-                                `${menuClass} absolute left-full top-0 z-40 ml-2 w-52 py-2 ${subMenuBelow}`,
-                              )
-                              .attrs({
-                                role: 'menu',
-                                'aria-label': 'More menu',
-                              })
-                              .children(
-                                h.div
-                                  .class('px-3 py-2 text-[15px]')
-                                  .children('About this build'),
-                              )
-                          : null,
-                      ),
+          // The player bar, over the list while no chat is open.
+          isOpen ? null : playerSlot(model, h),
+          model.archiveOpen
+            ? h.div
+                .class('flex items-center gap-2 px-3 pb-1 pt-3')
+                .children(
+                  h.button
+                    .class(
+                      'flex size-10 shrink-0 items-center justify-center rounded-full text-tg-muted hover:bg-tg-hover',
                     )
-                : null,
-            ),
-            h.label.class('relative flex min-w-0 flex-1 items-center').children(
-              h.span
-                .class(
-                  'pointer-events-none absolute left-[0.8rem] flex text-tg-muted',
+                    .attr('aria-label', 'Back to chats')
+                    .on('click', Message.ClickedArchive())
+                    .children(backIcon(h)),
+                  h.h2
+                    .class('m-0 flex-1 text-[18px] font-semibold')
+                    .children('Archived chats'),
                 )
-                .children(searchIcon(h)),
-              h.input
-                .class(
-                  `w-full rounded-full border-2 border-transparent bg-tg-hover py-[0.45rem] pr-4 pl-[2.6rem] ${inputTextClass} text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary focus:bg-transparent`,
-                )
-                .attrs({
-                  type: 'search',
-                  placeholder: 'Search',
-                  'aria-label': 'Search chats',
-                })
-                .value(model.query)
-                .on('input', ({ value }) => Message.UpdatedQuery({ value })),
-            ),
-          ),
+            : null,
           h.div
             .class(
-              'flex gap-[0.4rem] overflow-x-auto px-3 pt-[0.15rem] pb-[0.55rem]',
+              `flex items-center gap-2 px-3 pb-1 pt-3${model.archiveOpen ? ' hidden' : ''}`,
+            )
+            .children(
+              h.div.class('relative').children(
+                h.button
+                  .class(
+                    'flex size-10 shrink-0 items-center justify-center rounded-full text-tg-muted hover:bg-tg-hover',
+                  )
+                  .attr('aria-label', 'Menu')
+                  .on('click', Message.ClickedMenu())
+                  .children(hamburgerIcon(h)),
+                model.menuOpen
+                  ? h.div
+                      .class(
+                        `${menuClass} absolute left-0 top-12 z-40 w-64 py-2`,
+                      )
+                      .attrs({ role: 'menu', 'aria-label': 'Menu' })
+                      .children(
+                        h.div
+                          .class('flex items-center gap-3 px-3 py-2')
+                          .children(
+                            h.div
+                              .class(
+                                'flex size-10 shrink-0 items-center justify-center rounded-full bg-tg-primary text-[15px] font-semibold text-tg-primary-text',
+                              )
+                              .children(
+                                Option.match(account, {
+                                  onNone: () => 'Y',
+                                  onSome: current => markFor(current.title),
+                                }),
+                              ),
+                            h.div
+                              .class('min-w-0 truncate text-[15px] font-medium')
+                              .children(
+                                Option.match(account, {
+                                  onNone: () => 'You',
+                                  onSome: current => current.title,
+                                }),
+                              ),
+                          ),
+                        ...model.accounts
+                          .filter(
+                            current => current.id !== model.selectedAccountId,
+                          )
+                          .map(current =>
+                            h.button
+                              .key(current.id)
+                              .class(menuItemClass)
+                              .on(
+                                'click',
+                                Message.SelectedAccount({ id: current.id }),
+                              )
+                              .children(current.title),
+                          ),
+                        h.div.class(menuDividerClass),
+                        menuButton(
+                          bookmarkIcon(h),
+                          'Saved messages',
+                          Message.ClickedSavedMessages(),
+                          h,
+                        ),
+                        menuButton(
+                          archiveIcon(h),
+                          model.archiveOpen ? 'All chats' : 'Archived chats',
+                          Message.ClickedArchive(),
+                          h,
+                        ),
+                        menuButton(
+                          settingsIcon(h),
+                          'Settings',
+                          Message.ClickedSettings(),
+                          h,
+                        ),
+                        menuButton(
+                          model.theme === 'Night' ? sunIcon(h) : moonIcon(h),
+                          model.theme === 'Night' ? 'Day mode' : 'Night mode',
+                          Message.ClickedTheme(),
+                          h,
+                        ),
+                        h.div.class(menuDividerClass),
+                        h.button
+                          .class(menuItemClass)
+                          .attr('aria-label', 'Add account')
+                          .disabled(model.status === 'Busy')
+                          .on('click', Message.ClickedAddAccount())
+                          .children(
+                            ...menuLabel(userPlusIcon(h), 'Add account', h),
+                          ),
+                        h.button
+                          .class(`${menuItemClass} text-tg-danger`)
+                          .attr('aria-label', 'Log out')
+                          .disabled(model.selectedAccountId === '')
+                          .on('click', Message.ClickedLogOut())
+                          .children(
+                            ...menuLabel(logOutIcon(h), 'Log out', h, true),
+                          ),
+                        h.button
+                          .class(menuItemClass)
+                          .attr('aria-label', 'Refresh chats')
+                          .disabled(
+                            model.status === 'Busy' ||
+                              model.selectedAccountId === '',
+                          )
+                          .on('click', Message.ClickedRefresh())
+                          .children(
+                            ...menuLabel(refreshIcon(h), 'Refresh chats', h),
+                          ),
+                        // Which build this is, as the menu's last line.
+                        h.div
+                          .class(
+                            'tg-build mt-1 border-t border-tg-border px-4 pt-2 pb-1 text-[12.5px] text-tg-muted select-text',
+                          )
+                          .attr('aria-label', 'Build')
+                          .children(`crm-chat ${__CRM_CHAT_BUILD__}`),
+                      )
+                  : null,
+              ),
+              h.label
+                .class('relative flex min-w-0 flex-1 items-center')
+                .children(
+                  h.span
+                    .class(
+                      'pointer-events-none absolute left-[0.8rem] flex text-tg-muted',
+                    )
+                    .children(searchIcon(h)),
+                  h.input
+                    .class(
+                      `w-full rounded-full border-2 border-transparent bg-tg-hover py-[0.45rem] pr-4 pl-[2.6rem] ${inputTextClass} text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary focus:bg-transparent`,
+                    )
+                    .attrs({
+                      type: 'search',
+                      placeholder: 'Search',
+                      'aria-label': 'Search chats',
+                    })
+                    .value(model.query)
+                    .on('input', ({ value }) =>
+                      Message.UpdatedQuery({ value }),
+                    ),
+                ),
+            ),
+          connectionStatus(model, h),
+          h.div
+            .class(
+              `flex gap-[0.4rem] overflow-x-auto px-3 pt-[0.15rem] pb-[0.55rem] ${SIDE_SCROLL}${model.archiveOpen ? ' hidden' : ''}`,
             )
             .attrs({ role: 'tablist', 'aria-label': 'Chat folders' })
             .children(
-              folders.map(folder =>
-                h.button
-                  .key(folder)
+              folderTabs(model).map(({ key, title }) => {
+                const unread = unreadIn(model, key)
+                return h.button
+                  .key(key)
                   .class(
-                    `shrink-0 rounded-full px-[0.8rem] py-[0.3rem] text-[14px] font-medium ${
-                      model.folder === folder
+                    `flex shrink-0 items-center gap-1.5 rounded-full px-[0.8rem] py-[0.3rem] text-[14px] font-medium ${
+                      model.folder === key
                         ? 'bg-tg-primary text-tg-primary-text'
                         : 'text-tg-muted'
                     }`,
                   )
                   .attrs({
                     role: 'tab',
-                    'aria-selected': model.folder === folder ? 'true' : 'false',
+                    'aria-label': title,
+                    'aria-selected': model.folder === key ? 'true' : 'false',
+                    ...(unread === 0
+                      ? {}
+                      : { title: `${title}: ${unread} unread` }),
                   })
-                  .on('click', Message.ClickedFolder({ folder }))
-                  .children(folder),
-              ),
+                  .on('click', Message.ClickedFolder({ folder: key }))
+                  .children(
+                    title,
+                    unread === 0 || key === 'All'
+                      ? null
+                      : h.span
+                          .class(
+                            `min-w-[1.1rem] rounded-full px-1 text-center text-[11px] leading-[1.1rem] ${
+                              model.folder === key
+                                ? 'bg-tg-primary-text text-tg-primary'
+                                : 'bg-tg-badge-muted text-white'
+                            }`,
+                          )
+                          .attr('aria-hidden', 'true')
+                          .children(String(unread)),
+                  )
+              }),
             ),
           model.status === 'Busy'
             ? h.p
@@ -624,9 +1064,27 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
             : null,
           Array.match(chats, {
             onEmpty: () =>
-              h.p
-                .class('px-4 py-6 text-sm text-[#9a9aa8]')
-                .children('No chats'),
+              model.query.trim() !== ''
+                ? h.div
+                    .class(`${scrollClass} min-h-0 flex-1 overflow-y-auto`)
+                    .children(searchResults(model, chats, h))
+                : h.p
+                    .class('px-4 py-6 text-sm text-[#9a9aa8]')
+                    .attr('role', 'status')
+                    .children(
+                      // Telegram may still be sending the list.
+                      model.connection[model.selectedAccountId] ===
+                        'Updating' ||
+                        model.connection[model.selectedAccountId] ===
+                          'Connecting' ||
+                        model.connection[model.selectedAccountId] === undefined
+                        ? model.fixturePreview
+                          ? 'No chats'
+                          : 'Loading chats…'
+                        : model.archiveOpen
+                          ? 'No archived chats'
+                          : 'No chats',
+                    ),
             onNonEmpty: items =>
               VirtualList(h, {
                 key: 'chat-list',
@@ -653,16 +1111,36 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                               model.maybeOpenChatId,
                               {
                                 onNone: () => false,
-                                onSome: id => id === chat.id,
+                                // A forum's topics and topics too.
+                                onSome: id => baseChatId(id) === chat.id,
                               },
                             )
-                            return virtualList
-                              .item({ element: h.li.key(chat.id), index })
-                              .class(chatRowClass(selected))
-                              .on('click', Message.ClickedChat({ id: chat.id }))
-                              .children(...chatRowContent(model, chat, h))
+                            return (
+                              virtualList
+                                .item({ element: h.li.key(chat.id), index })
+                                .class(chatRowClass(selected))
+                                .on(
+                                  'click',
+                                  Message.ClickedChat({ id: chat.id }),
+                                )
+                                // A right click or a long press: pin, archive,
+                                // mute, read.
+                                .on(
+                                  'contextmenu',
+                                  ({ x, y }) =>
+                                    Message.OpenedChatMenu({
+                                      chatId: chat.id,
+                                      x,
+                                      y,
+                                    }),
+                                  { preventDefault: true },
+                                )
+                                .children(...chatRowContent(model, chat, h))
+                            )
                           }),
                         ),
+                      // Telegram's own results follow the list's matches.
+                      searchResults(model, items, h),
                     ),
               }),
           }),
@@ -683,425 +1161,463 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                     .children('Select a chat to start messaging'),
                 ),
             onSome: chat => {
+              if (isTopicList(chat.id)) {
+                return topicListPane(model, chat, h)
+              }
               const face = faceFor(model.faces, chat.id)
-              const muted = model.mutedChatIds.includes(chat.id)
-              return h.div.class('flex h-full w-full flex-col').children(
-                // A full-width bar on a phone, as in Telegram's apps; a
-                // floating card over the wallpaper from `md` up.
-                h.header
-                  .class(
-                    'relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-[0_1px_3px_rgba(0,0,0,0.18)] md:mx-auto md:mt-2 md:w-[calc(100%-2rem)] md:max-w-(--tg-column) md:rounded-xl',
-                  )
-                  .children(
-                    h.button
-                      .class(`${iconButtonClass} md:hidden`)
-                      .attr('aria-label', 'Back')
-                      .on('click', Message.ClickedBack())
-                      .children(backIcon(h)),
-                    avatar(model, chat, 'size-10 text-sm', h),
-                    h.div.class('min-w-0 flex-1').children(
-                      h.div
-                        .class('truncate text-[15px] font-semibold')
-                        .children(chat.title),
-                      // Saved Messages has no status line, as in Telegram.
-                      chat.kind === 'Saved' && !muted
-                        ? null
-                        : h.div
-                            .class(
-                              'truncate text-[13px] text-[var(--tg-muted)]',
-                            )
-                            .children(
-                              muted
-                                ? 'muted'
-                                : chat.kind === 'Dialog'
-                                  ? presenceLabel(
-                                      model.presence[chat.id] ??
-                                        Presence.Recently(),
-                                    )
-                                  : kindStatus[chat.kind],
-                            ),
-                    ),
-                    h.span
-                      .class('flex shrink-0 items-center gap-0.5')
-                      .children(
-                        iconButton(
-                          'Search',
-                          model.headerTool === 'Search',
-                          Message.ClickedHeaderSearch(),
-                          searchIcon(h),
-                          h,
-                        ),
-                        iconButton(
-                          'Call',
-                          model.headerTool === 'Call',
-                          Message.ClickedCall(),
-                          phoneIcon(h),
-                          h,
-                        ),
+              const muted = face.muted === true
+              const selecting = selectionHeader(model, chat, h)
+              return (
+                h.div
+                  .class('tg-open-chat flex h-full w-full touch-pan-y flex-col')
+                  // Swipe right for the chat list, a message left to reply.
+                  .onMount(
+                    SwipeGestures({
+                      back: true,
+                      reply: chat.kind !== 'Channel',
+                    }).pipe(
+                      Mount.map((event: SwipeEvent) =>
+                        event.kind === 'back'
+                          ? Message.SwipedBack()
+                          : Message.SwipedReply({ messageId: event.messageId }),
                       ),
-                    h.button
-                      .class(`${iconButtonClass} relative`)
-                      .attr('aria-label', 'Chat menu')
-                      .on('click', Message.ClickedHeaderMenu())
-                      .children(moreIcon(h)),
-                    model.headerMenuOpen
-                      ? h.div
+                    ),
+                  )
+                  // Each child keeps its key: unkeyed siblings pair up by
+                  // place, so a bar that came or went (a reply, search, the
+                  // older-page pill) rebuilt the ones after it, the message
+                  // field with its focus (the phone's keyboard closed) and
+                  // the thread with its scroll.
+                  .children(
+                    slot('selecting', selecting),
+                    // A full-width bar on a phone, as in Telegram's apps; a
+                    // floating card over the wallpaper from `md` up.
+                    selecting !== null
+                      ? null
+                      : h.header
+                          .key('header')
                           .class(
-                            `${menuClass} absolute right-2 top-12 z-40 w-52 py-1.5`,
+                            'relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-[0_1px_3px_rgba(0,0,0,0.18)] md:mx-auto md:mt-2 md:w-[calc(100%-2rem)] md:max-w-(--tg-column) md:rounded-xl',
                           )
-                          .attrs({ role: 'menu', 'aria-label': 'Chat menu' })
                           .children(
-                            h.div.class('relative').children(
-                              h.button
-                                .class(`${menuItemClass} justify-between`)
-                                .attr('aria-label', 'Auto-delete')
-                                .on('click', Message.ClickedAutoDelete())
-                                .children(
-                                  ...menuLabel(timerIcon(h), 'Auto-delete', h),
-                                  h.span
-                                    .class('ml-auto text-[13px] text-[#9a9aa8]')
-                                    .children(model.autoDelete),
+                            // In a topic or comments Back goes to the topic
+                            // list or the post, on a wide screen too.
+                            h.button
+                              .class(
+                                isThread(chat.id)
+                                  ? iconButtonClass
+                                  : `${iconButtonClass} md:hidden`,
+                              )
+                              .attr('aria-label', 'Back')
+                              .on('click', Message.ClickedBack())
+                              .children(backIcon(h)),
+                            // The avatar and name open the chat's profile,
+                            // as in Telegram.
+                            h.button
+                              .class(
+                                'tg-chat-info flex min-w-0 flex-1 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left text-inherit',
+                              )
+                              .attrs({
+                                type: 'button',
+                                'aria-label': 'Chat info',
+                              })
+                              .on(
+                                'click',
+                                // A topic's or comments' chat's profile.
+                                Message.ClickedChatInfo({
+                                  chatId: baseChatId(chat.id),
+                                }),
+                              )
+                              .children(
+                                avatar(model, chat, 'size-10 text-sm', h),
+                                h.div.class('min-w-0 flex-1').children(
+                                  h.div
+                                    .class('truncate text-[15px] font-semibold')
+                                    .children(...emojiText(chat.title, h)),
+                                  // Saved Messages has no status line, as in Telegram.
+                                  chat.kind === 'Saved' && !muted
+                                    ? null
+                                    : h.div
+                                        .class(
+                                          doingIn(model, chat) === ''
+                                            ? 'truncate text-[13px] text-[var(--tg-muted)]'
+                                            : 'tg-activity truncate text-[13px] text-tg-primary',
+                                        )
+                                        .children(
+                                          // "typing…" while someone is, as in Telegram.
+                                          doingIn(model, chat) !== ''
+                                            ? doingIn(model, chat)
+                                            : muted
+                                              ? 'muted'
+                                              : chat.kind === 'Dialog'
+                                                ? presenceLabel(
+                                                    model.presence[chat.id] ??
+                                                      Presence.Recently(),
+                                                  )
+                                                : // A topic's forum, or how many comments.
+                                                  (threadStatus(
+                                                    model,
+                                                    accountChats(model),
+                                                    chat.id,
+                                                  ) ?? kindStatus[chat.kind]),
+                                        ),
                                 ),
-                              model.autoDeleteOpen
-                                ? h.div
-                                    .class(
-                                      `${menuClass} absolute right-full -top-1.5 z-40 mr-1 w-40 py-1.5 ${subMenuBelow}`,
+                              ),
+                            h.span
+                              .class('flex shrink-0 items-center gap-0.5')
+                              .children(
+                                iconButton(
+                                  'Search',
+                                  model.headerTool === 'Search',
+                                  Message.ClickedHeaderSearch(),
+                                  searchIcon(h),
+                                  h,
+                                ),
+                                iconButton(
+                                  'Call',
+                                  false,
+                                  Message.ClickedCall(),
+                                  phoneIcon(h),
+                                  h,
+                                ),
+                                // Last, so it coming and going moves no
+                                // other button.
+                                face.scheduled === true
+                                  ? iconButton(
+                                      'Scheduled messages',
+                                      Option.isSome(model.schedule.list),
+                                      Message.ClickedScheduledMessages(),
+                                      scheduledIcon(h),
+                                      h,
                                     )
-                                    .attrs({
-                                      role: 'menu',
-                                      'aria-label': 'Auto-delete menu',
-                                    })
-                                    .children(
-                                      [
-                                        'Never',
-                                        '1 day',
-                                        '1 week',
-                                        '1 month',
-                                        'Other',
-                                      ].map(label =>
-                                        h.button
-                                          .key(label)
+                                  : null,
+                              ),
+                            h.button
+                              .class(`${iconButtonClass} relative`)
+                              .attr('aria-label', 'Chat menu')
+                              .on('click', Message.ClickedHeaderMenu())
+                              .children(moreIcon(h)),
+                            model.headerMenuOpen
+                              ? h.div
+                                  .class(
+                                    `${menuClass} absolute right-2 top-12 z-40 w-52 py-1.5`,
+                                  )
+                                  .attrs({
+                                    role: 'menu',
+                                    'aria-label': 'Chat menu',
+                                  })
+                                  .children(
+                                    h.div.class('relative').children(
+                                      h.button
+                                        .class(
+                                          `${menuItemClass} justify-between`,
+                                        )
+                                        .attr('aria-label', 'Auto-delete')
+                                        .on(
+                                          'click',
+                                          Message.ClickedAutoDelete(),
+                                        )
+                                        .children(
+                                          ...menuLabel(
+                                            timerIcon(h),
+                                            'Auto-delete',
+                                            h,
+                                          ),
+                                          h.span
+                                            .class(
+                                              'ml-auto text-[13px] text-[#9a9aa8]',
+                                            )
+                                            .children(
+                                              autoDeleteLabel(
+                                                face.autoDelete ?? 0,
+                                              ),
+                                            ),
+                                        ),
+                                      model.autoDeleteOpen
+                                        ? h.div
+                                            .class(
+                                              `${menuClass} absolute right-full -top-1.5 z-40 mr-1 w-40 py-1.5 ${subMenuBelow}`,
+                                            )
+                                            .attrs({
+                                              role: 'menu',
+                                              'aria-label': 'Auto-delete menu',
+                                            })
+                                            .children(
+                                              AUTO_DELETE_CHOICES.map(seconds =>
+                                                h.button
+                                                  .key(String(seconds))
+                                                  .class(menuItemClass)
+                                                  .attrs({
+                                                    role: 'menuitemradio',
+                                                    'aria-checked':
+                                                      (face.autoDelete ?? 0) ===
+                                                      seconds
+                                                        ? 'true'
+                                                        : 'false',
+                                                  })
+                                                  .on(
+                                                    'click',
+                                                    Message.ClickedAutoDeleteChoice(
+                                                      { seconds },
+                                                    ),
+                                                  )
+                                                  .children(
+                                                    autoDeleteLabel(seconds),
+                                                  ),
+                                              ),
+                                            )
+                                        : null,
+                                    ),
+                                    h.button
+                                      .class(menuItemClass)
+                                      .on('click', Message.ClickedMute())
+                                      .children(
+                                        ...menuLabel(
+                                          muted ? bellIcon(h) : bellOffIcon(h),
+                                          muted ? 'Unmute' : 'Mute',
+                                          h,
+                                        ),
+                                      ),
+                                    h.button
+                                      .class(menuItemClass)
+                                      .on(
+                                        'click',
+                                        Message.ClickedFirstMessage(),
+                                      )
+                                      .children(
+                                        ...menuLabel(
+                                          upIcon(h),
+                                          'Go to first message',
+                                          h,
+                                        ),
+                                      ),
+                                    // What Telegram deleted, kept here
+                                    // (deletedView.ts).
+                                    deletedMenuItem(chat.id, menuItemClass, h),
+                                    // Telegram takes polls in groups and
+                                    // Saved Messages (pollView.ts).
+                                    canCreatePoll(chat.kind)
+                                      ? h.button
+                                          .key('create-poll')
                                           .class(menuItemClass)
                                           .on(
                                             'click',
-                                            Message.ClickedAutoDeleteChoice({
-                                              value: label,
-                                            }),
+                                            Message.ClickedCreatePoll(),
                                           )
-                                          .children(label),
+                                          .children(
+                                            ...menuLabel(
+                                              pollIcon(h),
+                                              'Create poll',
+                                              h,
+                                            ),
+                                          )
+                                      : null,
+                                    h.button
+                                      .class(menuItemClass)
+                                      .attrs({
+                                        role: 'switch',
+                                        'aria-checked':
+                                          model.settings.ghostChats.includes(
+                                            chat.id,
+                                          )
+                                            ? 'true'
+                                            : 'false',
+                                      })
+                                      .disabled(model.settings.ghost)
+                                      .on(
+                                        'click',
+                                        Message.ToggledGhostChat({
+                                          chatId: chat.id,
+                                        }),
+                                      )
+                                      .children(
+                                        ...menuLabel(
+                                          ghostIcon(h),
+                                          model.settings.ghost
+                                            ? 'Ghost mode is on everywhere'
+                                            : model.settings.ghostChats.includes(
+                                                  chat.id,
+                                                )
+                                              ? 'Ghost mode: on here'
+                                              : 'Ghost mode here',
+                                          h,
+                                        ),
                                       ),
-                                    )
-                                : null,
-                            ),
-                            h.button
-                              .class(menuItemClass)
-                              .on('click', Message.ClickedMute())
-                              .children(
-                                ...menuLabel(
-                                  muted ? bellIcon(h) : bellOffIcon(h),
-                                  muted ? 'Unmute' : 'Mute',
-                                  h,
-                                ),
-                              ),
-                            h.button
-                              .class(`${menuItemClass} text-tg-danger`)
-                              .on('click', Message.ClickedDeleteChat())
-                              .children(
-                                ...menuLabel(
-                                  trashIcon(h),
-                                  'Delete chat',
-                                  h,
-                                  true,
-                                ),
-                              ),
+                                    h.button
+                                      .class(`${menuItemClass} text-tg-danger`)
+                                      .on('click', Message.ClickedDeleteChat())
+                                      .children(
+                                        ...menuLabel(
+                                          trashIcon(h),
+                                          deleteChatLabel(chat.kind),
+                                          h,
+                                          true,
+                                        ),
+                                      ),
+                                  )
+                              : null,
+                          ),
+                    face.older === 'Loading'
+                      ? h.div
+                          .key('older')
+                          .class(
+                            'pointer-events-none absolute top-[4.25rem] left-1/2 z-5 -translate-x-1/2 rounded-full bg-black/45 px-3 py-1 text-[0.8125rem] text-white',
                           )
+                          .attr('role', 'status')
+                          .children('Loading older messages…')
                       : null,
-                  ),
-                face.older === 'Loading'
-                  ? h.div
-                      .class(
-                        'pointer-events-none absolute top-[4.25rem] left-1/2 z-5 -translate-x-1/2 rounded-full bg-black/45 px-3 py-1 text-[0.8125rem] text-white',
-                      )
-                      .attr('role', 'status')
-                      .children('Loading older messages…')
-                  : null,
-                Array.match(face.lines, {
-                  onEmpty: () =>
-                    h.div
-                      .class(
-                        'flex min-h-0 flex-1 items-center justify-center text-sm text-[#9a9aa8]',
-                      )
-                      .children('No messages yet'),
-                  onNonEmpty: lines =>
-                    VirtualList(h, {
-                      key: `thread:${chat.id}`,
-                      props: {
-                        // Keyed by message id: an older page added before the
-                        // loaded lines leaves the rows on screen in place.
-                        keys: lines.map(
-                          (line, index) => line.id ?? `#${index}`,
-                        ),
-                        itemSize: 48,
-                        dataset: chat.id,
-                        initialCount: 30,
-                        contentAlignment: 'end',
-                        followEnd: true,
-                        // Space for the next older page while one may exist.
-                        reserveStart: hasOlder(face) ? 240 : 0,
-                        scrollTo: { target: { _tag: 'End' }, id: chat.id },
-                      },
-                      onEmit: {
-                        Scrolled: ({ first }) =>
-                          Message.ScrolledThread({ id: chat.id, first }),
-                      },
-                      view: virtualList =>
-                        virtualList
-                          .viewport(
-                            h.div.class(
-                              `${scrollClass} min-h-0 flex-1 overflow-y-auto px-3 py-3 md:px-4`,
-                            ),
-                          )
-                          .children(
-                            virtualList
-                              .list(
-                                h.div.class(
-                                  'mx-auto w-full max-w-(--tg-column)',
-                                ),
-                              )
-                              .children(
-                                virtualList.items.map(index => {
-                                  const line = lines[index]!
-                                  const tail = isLastInGroup(lines, index)
-                                  const time = h.span
+                    slot('player', playerSlot(model, h)),
+                    slot('pinned', pinnedBar(model, chat, h)),
+                    slot('search', chatSearchBar(model, chat, h)),
+                    slot('thread', threadView(model, chat, face, h)),
+                    slot('round-recorder', roundRecorder(model, h)),
+                    chat.kind === 'Channel' || joinable(model, chat.id)
+                      ? null
+                      : slot('composer-bar', composerBar(model, chat, h)),
+                    // A group or channel the account is not in: Join takes
+                    // the composer's place (join.ts).
+                    joinBar(model, chat, h) ??
+                      (chat.kind === 'Channel'
+                        ? h.div
+                            .key('composer')
+                            .class(composerRowClass)
+                            .children(
+                              h.div
+                                .class(
+                                  `${composerClass} flex flex-1 items-center justify-center text-sm text-tg-muted`,
+                                )
+                                .children('Replies are off'),
+                            )
+                        : h.div
+                            .key('composer')
+                            .class(
+                              `${composerRowClass} items-end justify-center`,
+                            )
+                            .children(
+                              Option.match(model.recording, {
+                                onNone: () =>
+                                  h.div
                                     .class(
-                                      'bubble-time float-right -mr-1 -mb-[0.35rem] mt-[0.45rem] ml-[0.6rem] text-[11px] leading-none text-tg-bubble-meta',
-                                    )
-                                    .children(line.time)
-                                  // A day pill above the first message of each day.
-                                  const previous = lines[index - 1]
-                                  const newDay =
-                                    line.date !== undefined &&
-                                    (previous?.date === undefined ||
-                                      dayOf(previous.date) !== dayOf(line.date))
-                                  return virtualList
-                                    .item({
-                                      element: h.div.key(
-                                        line.id ?? `${chat.id}:${index}`,
-                                      ),
-                                      index,
-                                    })
-                                    .class(
-                                      index === lines.length - 1
-                                        ? ''
-                                        : tail
-                                          ? 'pb-2'
-                                          : 'pb-1',
+                                      `${composerClass} flex min-w-0 flex-1 items-center gap-0.5 px-1.5`,
                                     )
                                     .children(
-                                      newDay && line.date !== undefined
-                                        ? h.div
-                                            .class(
-                                              'mx-auto mt-2 mb-[0.625rem] w-fit rounded-full bg-tg-pill px-[0.625rem] py-1 text-[14px] font-medium text-white',
-                                            )
-                                            .children(dayLabel(line.date))
-                                        : null,
+                                      // The paper clip opens the browser's own file
+                                      // picker: a label around a hidden file input.
+                                      h.label
+                                        .class(
+                                          `${iconButtonClass} tg-attach cursor-pointer`,
+                                        )
+                                        .attrs({
+                                          title:
+                                            'Attach photos, videos or files',
+                                        })
+                                        .children(
+                                          attachIcon(h),
+                                          h.input
+                                            .class('sr-only')
+                                            .attrs({
+                                              type: 'file',
+                                              multiple: '',
+                                              'aria-label': 'Attach',
+                                            })
+                                            .value('')
+                                            .on('change', ({ files }) =>
+                                              Message.ChoseAttachment({
+                                                files,
+                                              }),
+                                            ),
+                                        ),
+                                      // Editable rather than a text input,
+                                      // so emoji show as Apple's images
+                                      // while they are typed (emojiField.ts).
                                       h.div
                                         .class(
-                                          `flex ${line.mine ? 'justify-end' : 'justify-start'}${line.failed === undefined ? '' : ' flex-col items-end'}`,
+                                          `tg-composer-field max-h-[9rem] min-w-0 flex-1 cursor-text overflow-y-auto bg-transparent px-2 py-[0.6rem] whitespace-pre-wrap ${inputTextClass} text-tg-text outline-none [overflow-wrap:anywhere] empty:before:pointer-events-none empty:before:text-tg-muted empty:before:content-[attr(data-placeholder)]`,
                                         )
-                                        .children(
-                                          h.div
-                                            .class(
-                                              bubbleClass(
-                                                line.mine,
-                                                tail,
-                                                line.media !== undefined
-                                                  ? mediaLayout(line)
-                                                  : 'text',
-                                              ),
-                                            )
-                                            .children(
-                                              ...(line.media !== undefined
-                                                ? mediaBubble(
-                                                    model,
-                                                    chat.id,
-                                                    line,
-                                                    time,
-                                                    tail
-                                                      ? messageTail(
-                                                          line.mine,
-                                                          h,
-                                                        )
-                                                      : null,
-                                                    h,
-                                                  )
-                                                : line.caption === undefined
-                                                  ? [
-                                                      line.text,
-                                                      time,
-                                                      tail
-                                                        ? messageTail(
-                                                            line.mine,
-                                                            h,
-                                                          )
-                                                        : null,
-                                                    ]
-                                                  : [
-                                                      h.div
-                                                        .class(
-                                                          '-mx-2 -mt-1 mb-[0.4rem] overflow-hidden rounded-[0.8rem]',
-                                                        )
-                                                        .children(
-                                                          h.div
-                                                            .class(
-                                                              'relative h-[9.5rem] min-w-[15rem] bg-[linear-gradient(160deg,#6aa7d8_0%,#8f7fd8_55%,#3d4a7a_100%)]',
-                                                            )
-                                                            .children(
-                                                              photoArt(h),
-                                                              h.span
-                                                                .class(
-                                                                  'absolute bottom-2 left-2 rounded-full bg-black/35 px-2 py-[0.1rem] text-[12px] text-white',
-                                                                )
-                                                                .children(
-                                                                  line.caption,
-                                                                ),
-                                                            ),
-                                                        ),
-                                                      h.div
-                                                        .class('px-0.5')
-                                                        .children(
-                                                          line.text,
-                                                          time,
-                                                        ),
-                                                      tail
-                                                        ? messageTail(
-                                                            line.mine,
-                                                            h,
-                                                          )
-                                                        : null,
-                                                    ]),
+                                        .attrs({
+                                          role: 'textbox',
+                                          contenteditable: 'plaintext-only',
+                                          tabindex: '0',
+                                          'aria-label': 'Message',
+                                          'aria-multiline': 'true',
+                                          'data-placeholder': 'Message',
+                                          enterkeyhint: 'send',
+                                        })
+                                        .onMount(
+                                          EmojiField({
+                                            text: model.draft,
+                                          }).pipe(
+                                            Mount.map(event =>
+                                              event.kind === 'send'
+                                                ? Message.SubmittedDraft({
+                                                    value: event.text,
+                                                  })
+                                                : Message.UpdatedDraft({
+                                                    value: event.text,
+                                                  }),
                                             ),
-                                          line.failed === undefined
-                                            ? null
-                                            : failedRow(chat.id, line, h),
+                                          ),
                                         ),
-                                    )
-                                }),
-                              ),
-                          ),
-                    }),
-                }),
-                chat.kind === 'Channel'
-                  ? h.div
-                      .class(composerRowClass)
-                      .children(
-                        h.div
-                          .class(
-                            `${composerClass} flex flex-1 items-center justify-center text-sm text-tg-muted`,
-                          )
-                          .children('Replies are off'),
-                      )
-                  : h.div
-                      .class(`${composerRowClass} items-end justify-center`)
-                      .children(
-                        Option.match(model.recording, {
-                          onNone: () =>
-                            h.div
-                              .class(
-                                `${composerClass} flex min-w-0 flex-1 items-center gap-0.5 px-1.5`,
-                              )
-                              .children(
-                                // The paper clip opens the browser's own file
-                                // picker: a label around a hidden file input.
-                                h.label
-                                  .class(
-                                    `${iconButtonClass} tg-attach cursor-pointer`,
-                                  )
-                                  .attrs({
-                                    title: 'Attach photos, videos or files',
-                                  })
-                                  .children(
-                                    attachIcon(h),
-                                    h.input
-                                      .class('sr-only')
-                                      .attrs({
-                                        type: 'file',
-                                        multiple: '',
-                                        'aria-label': 'Attach',
-                                      })
-                                      .value('')
-                                      .on('change', ({ files }) =>
-                                        Message.ChoseAttachment({ files }),
+                                      iconButton(
+                                        'Emoji',
+                                        model.composerTool === 'Emoji',
+                                        Message.ClickedEmoji(),
+                                        emojiIcon(h),
+                                        h,
                                       ),
+                                    ),
+                                onSome: recording => recordingBar(recording, h),
+                              }),
+                              Option.isSome(model.recording) ||
+                                model.draft.trim() === ''
+                                ? recordButton(model, h)
+                                : h.span.class('flex shrink-0').children(
+                                    h.button
+                                      .class(sendButtonClass)
+                                      .attrs({
+                                        type: 'button',
+                                        'aria-label': 'Send',
+                                      })
+                                      // The message field keeps the focus,
+                                      // so a phone's keyboard stays open
+                                      // from one message to the next, as in
+                                      // Telegram (the press would move the
+                                      // focus to this button).
+                                      .on(
+                                        'mousedown',
+                                        Message.CompletedQuietly(),
+                                        { preventDefault: true },
+                                      )
+                                      .on('click', Message.ClickedSend())
+                                      // A right click or a long press: send
+                                      // without sound, schedule (schedule.ts).
+                                      .on(
+                                        'contextmenu',
+                                        ({ x, y }) =>
+                                          Message.OpenedSendMenu({ x, y }),
+                                        { preventDefault: true },
+                                      )
+                                      .children(sendIcon(h)),
                                   ),
-                                h.input
-                                  .class(
-                                    `min-w-0 flex-1 bg-transparent px-2 py-[0.6rem] ${inputTextClass} text-tg-text outline-none placeholder:text-tg-muted`,
-                                  )
-                                  .attrs({
-                                    type: 'text',
-                                    placeholder: 'Message',
-                                    'aria-label': 'Message',
-                                  })
-                                  .value(model.draft)
-                                  .on('input', ({ value }) =>
-                                    Message.UpdatedDraft({ value }),
-                                  )
-                                  // Enter sends, like Telegram; Shift+Enter is left alone.
-                                  .on(
-                                    'keydown',
-                                    ({ key, shift, composing }) =>
-                                      key === 'Enter' && !shift && !composing
-                                        ? Message.ClickedSend()
-                                        : undefined,
-                                    { preventDefault: true },
-                                  ),
-                                iconButton(
-                                  'Emoji',
-                                  model.composerTool === 'Emoji',
-                                  Message.ClickedEmoji(),
-                                  emojiIcon(h),
-                                  h,
-                                ),
-                              ),
-                          onSome: recording => recordingBar(recording, h),
-                        }),
-                        h.span.class('flex shrink-0').children(
-                          Option.isSome(model.recording)
-                            ? h.button
-                                .class(sendButtonClass)
-                                .attrs({
-                                  type: 'button',
-                                  'aria-label': 'Send voice message',
-                                })
-                                .on('click', Message.ClickedSendRecording())
-                                .children(sendIcon(h))
-                            : model.draft.trim() === ''
-                              ? h.button
-                                  .class(sendButtonClass)
-                                  .attrs({
-                                    type: 'button',
-                                    'aria-label': 'Record voice message',
-                                    title: 'Record a voice message',
-                                  })
-                                  .on('click', Message.ClickedRecordVoice())
-                                  .children(voiceIcon(h))
-                              : h.button
-                                  .class(sendButtonClass)
-                                  .attrs({
-                                    type: 'button',
-                                    'aria-label': 'Send',
-                                  })
-                                  .on('click', Message.ClickedSend())
-                                  .children(sendIcon(h)),
-                        ),
-                      ),
+                            )),
+                    chat.kind === 'Channel' || joinable(model, chat.id)
+                      ? null
+                      : slot('composer-panel', composerPanel(model, h)),
+                  )
               )
             },
           }),
         ),
+      // The open chat's profile, beside it (over it on a phone).
+      isOpen ? profilePanel(model, h) : null,
     )
 }
+
+/** A child that keeps its node by key, or nothing. */
+const slot = <T extends { key: (key: string) => T } | null>(
+  key: string,
+  child: T,
+): T => (child === null ? child : child.key(key))
 
 // Placeholder rows while the saved session loads: varying title and preview
 // widths so the list does not read as one repeated bar.

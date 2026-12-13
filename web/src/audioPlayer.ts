@@ -27,6 +27,8 @@ export const PlayAudio = Mount.makeStream(
       playing: Schema.Boolean,
       seekAt: Schema.Number,
       seekNonce: Schema.Number,
+      // The player bar's speed (1, 1.5 or 2).
+      rate: Schema.Number,
     },
   },
   (_node: HTMLElement, first, changes) =>
@@ -66,6 +68,9 @@ export const PlayAudio = Mount.makeStream(
             nonce = args.seekNonce
             audio.currentTime = args.seekAt
             report()
+          }
+          if (audio.playbackRate !== args.rate) {
+            audio.playbackRate = args.rate
           }
           if (args.playing && args.src !== '' && audio.paused) {
             audio.play().catch(() => report())

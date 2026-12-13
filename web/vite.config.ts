@@ -1,6 +1,12 @@
-import { createReadStream } from 'node:fs'
-import { basename, join } from 'node:path'
-
+import { spawnSync } from 'node:child_process'
+import {
+  copyFileSync,
+  createReadStream,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+} from 'node:fs'
+import { basename, join, resolve } from 'node:path'
 import { defineConfig, type Plugin } from 'vite'
 
 import tailwindcss from '@tailwindcss/vite'
@@ -41,12 +47,130 @@ const devTdlibPlugin = (): Plugin => ({
   },
 })
 
+// Emoji are drawn as Apple's images, as Telegram's apps draw them (its web
+// app copies the same set from emoji-data-ios). The images come from the
+// emoji-datasource-apple package; Apple's artwork is not licensed for this,
+// which the project accepts, as Telegram does. `virtual:apple-emoji` lists
+// the images there are (names are code points, as src/emoji.ts makes
+// them); a build writes them to emoji/ as WebP (with cwebp, from libwebp,
+// when it is on PATH), and the dev server serves them from the package.
+const EMOJI_IMAGES = 'node_modules/emoji-datasource-apple/img/apple/64'
+const EMOJI_DATA = 'node_modules/emoji-datasource-apple/emoji.json'
+const EMOJI_MODULE = 'virtual:apple-emoji'
+
+// The emoji panel's sections, as Telegram groups Unicode's categories.
+const EMOJI_GROUPS: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
+  ['Smileys & People', ['Smileys & Emotion', 'People & Body']],
+  ['Animals & Nature', ['Animals & Nature']],
+  ['Food & Drink', ['Food & Drink']],
+  ['Activity', ['Activities']],
+  ['Travel & Places', ['Travel & Places']],
+  ['Objects', ['Objects']],
+  ['Symbols', ['Symbols']],
+  ['Flags', ['Flags']],
+]
+
+type EmojiData = {
+  readonly unified: string
+  readonly category: string
+  readonly sort_order: number
+  readonly has_img_apple: boolean
+}
+
+/** Each panel section's emoji, in Unicode's order, space separated. */
+const emojiCategories = (root: string): Array<readonly [string, string]> => {
+  const all: ReadonlyArray<EmojiData> = JSON.parse(
+    readFileSync(join(root, EMOJI_DATA), 'utf8'),
+  )
+  return EMOJI_GROUPS.map(([name, categories]) => [
+    name,
+    all
+      .filter(
+        emoji => emoji.has_img_apple && categories.includes(emoji.category),
+      )
+      .sort(
+        (a, b) =>
+          categories.indexOf(a.category) - categories.indexOf(b.category) ||
+          a.sort_order - b.sort_order,
+      )
+      .map(emoji =>
+        String.fromCodePoint(
+          ...emoji.unified.split('-').map(point => parseInt(point, 16)),
+        ),
+      )
+      .join(' '),
+  ])
+}
+
+const emojiNames = (root: string): Array<string> =>
+  readdirSync(join(root, EMOJI_IMAGES))
+    .filter(file => file.endsWith('.png'))
+    .map(file => file.slice(0, -'.png'.length))
+
+export const appleEmoji = (): Plugin => {
+  let root = process.cwd()
+  let outDir = 'dist'
+  return {
+    name: 'apple-emoji',
+    configResolved(config) {
+      root = config.root
+      outDir = resolve(config.root, config.build.outDir)
+    },
+    resolveId: id => (id === EMOJI_MODULE ? `\0${EMOJI_MODULE}` : undefined),
+    load: id =>
+      id === `\0${EMOJI_MODULE}`
+        ? `export default ${JSON.stringify(emojiNames(root).join(' '))}\nexport const categories = ${JSON.stringify(emojiCategories(root))}`
+        : undefined,
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        const name = /\/emoji\/([0-9a-f-]+)\.webp$/.exec(
+          request.url?.split('?')[0] ?? '',
+        )?.[1]
+        if (name === undefined) {
+          next()
+          return
+        }
+        // The PNG itself: browsers go by an image's bytes, not its name.
+        response.setHeader('Content-Type', 'image/png')
+        createReadStream(join(root, EMOJI_IMAGES, `${name}.png`))
+          .on('error', () => {
+            response.statusCode = 404
+            response.end()
+          })
+          .pipe(response)
+      })
+    },
+    writeBundle() {
+      const target = join(outDir, 'emoji')
+      mkdirSync(target, { recursive: true })
+      const webp =
+        spawnSync('cwebp', ['-version'], { stdio: 'ignore' }).status === 0
+      for (const name of emojiNames(root)) {
+        const from = join(root, EMOJI_IMAGES, `${name}.png`)
+        const to = join(target, `${name}.webp`)
+        if (
+          !webp ||
+          spawnSync('cwebp', ['-quiet', '-q', '90', from, '-o', to]).status !==
+            0
+        ) {
+          copyFileSync(from, to)
+        }
+      }
+    },
+  }
+}
+
 export default defineConfig({
   // `nix build .#website-pages` sets CRM_CHAT_BASE to the GitHub Pages path
   // (/crm-chat/). The desktop shell, `vite dev` and `vite preview` serve the
   // site at the root.
   base: process.env.CRM_CHAT_BASE ?? '/',
-  plugins: [devTdlibPlugin(), tailwindcss()],
+  // What the menu says this build is (the Nix build sets it: version,
+  // commit, date); `vite dev` is a development build.
+  define: {
+    __CRM_CHAT_BUILD__: JSON.stringify(process.env.CRM_CHAT_BUILD ?? 'dev'),
+  },
+  plugins: [devTdlibPlugin(), appleEmoji(), tailwindcss()],
   optimizeDeps: {
     entries: ['src/entry.ts'],
   },

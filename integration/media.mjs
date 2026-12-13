@@ -14,7 +14,11 @@
 //     timer, and the photo stays (marked deleted) after Telegram destroys it,
 //     also after a reload;
 //   - sending: text and every media kind through the paper clip, confirmed
-//     by what B receives.
+//     by what B receives;
+//   - saving: in the desktop app a document (also one past the page's
+//     64 MB byte limit, with its Downloading ring) and the viewer's photo go
+//     straight into Downloads, whole, and a notice says where; in the
+//     Android app likewise; in the browser through the page's download.
 // Screenshots go to CRM_CHAT_SHOTS. Never prints secrets or names.
 //
 // On the web, CRM_CHAT_WEB_URL tests an already running page (a dev server)
@@ -26,7 +30,7 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { shellFromEnv } from './driver.mjs'
+import { holdAndLock, shellFromEnv } from './driver.mjs'
 
 const shots = process.env.CRM_CHAT_SHOTS ?? join(tmpdir(), 'crm-chat-media')
 const helper = process.env.CRM_CHAT_QR_APPROVER ?? ''
@@ -238,6 +242,15 @@ try {
       .filter(event => event.kind !== 'console' || event.type === 'error')
       .map(event => redact(event.text).slice(0, 300))
   const shot = name => page.screenshot(join(shots, name)).catch(() => undefined)
+  // The Android app saves a file straight to Downloads (MainActivity.kt's
+  // bridge): it says where, and the file is there.
+  const savedToDownloads = async (name, timeout = 60_000) => {
+    const notice = page.locator('button[role=status]').filter({ hasText: 'Saved to' })
+    const shown = await waitFor('saved notice', async () => /Saved to/.test((await notice.textContent().catch(() => '')) ?? ''), timeout)
+    const where = shown ? ((await notice.textContent()) ?? '').replace('Saved to ', '').split('/').pop() : ''
+    const listed = shown ? await page.adb('shell', 'ls', '/sdcard/Download/').catch(() => '') : ''
+    return shown && listed.includes(name ?? where ?? '?')
+  }
 
   // 1. Log in by QR as account A, unless the kept profile is signed in.
   const qr = page.locator('img[alt="Telegram login QR code"]')
@@ -348,6 +361,39 @@ try {
     check(`receive ${label}`, ok)
     return ok
   }
+  // The desktop app saves a file itself (desktop/src/files.rs): TDLib
+  // fetches it, the app copies it into Downloads and says where. Watches,
+  // until the "Saved to" notice matches `pattern`, whether the newest row
+  // showed its Downloading ring meanwhile. Started inside `page.download`'s
+  // action, so it runs while the driver watches the Downloads folder.
+  const watchSave = (pattern, timeout) => {
+    const seen = { notice: '', ring: false }
+    const notice = page.locator('button[role=status]').filter({ hasText: 'Saved to' })
+    return waitFor('saved notice', async () => {
+      if (!seen.ring && (await newestRow().getByRole('progressbar', { name: 'Downloading' }).count()) > 0) {
+        seen.ring = true
+      }
+      if ((await notice.count()) === 0) return false
+      seen.notice = (await notice.first().textContent({ timeout: 1_000 })) ?? ''
+      return pattern.test(seen.notice)
+    }, timeout).then(ok => ({ ...seen, ok }))
+  }
+  // Saves through the desktop app: `click` starts it; resolves to the saved
+  // file's size (-1 if none came) and what `watchSave` saw.
+  const desktopSave = async (click, pattern, timeout) => {
+    let watched
+    const size = await page
+      .download(async () => {
+        await click()
+        watched = watchSave(pattern, timeout)
+      }, timeout)
+      .catch(error => {
+        note(`desktop save: ${error.message}`)
+        return -1
+      })
+    const seen = await (watched ?? Promise.resolve({ ok: false, notice: '', ring: false }))
+    return { size, ...seen }
+  }
 
   // CRM_CHAT_ONLY=send skips receiving, to iterate on sending.
   const only = process.env.CRM_CHAT_ONLY ?? ''
@@ -366,6 +412,25 @@ try {
       (await imagesLoaded(viewer.locator('img.tg-viewer-media'))) > 0,
     )
     check('photo opens fullscreen', viewerOpen)
+    if (!viewerOpen) {
+      await shot('04-viewer-failed.png')
+      note(`page errors: ${(await faults()).slice(-5).join(' | ') || 'none'}`)
+    }
+    if (viewerOpen && page.target === 'android') {
+      // The viewer's Save, which a WebView would ignore as a download.
+      await viewer.getByRole('button', { name: 'Save' }).click()
+      check("the viewer's Save puts the photo in Downloads", await savedToDownloads())
+    }
+    if (viewerOpen && page.target === 'desktop') {
+      // The viewer's Save: the desktop app copies the photo into Downloads.
+      const saved = await desktopSave(
+        () => viewer.getByRole('button', { name: 'Save', exact: true }).click(),
+        /Saved to \S+\/\S+/,
+        60_000,
+      )
+      check("the viewer's Save puts the photo in Downloads in the desktop app", saved.size > 0, `${saved.size} bytes`)
+      check('the desktop app says where it saved the photo', saved.ok, saved.notice)
+    }
     if (viewerOpen) {
       // Large: the photo at its own size, made smaller only as far as the
       // viewer's box (most of the window) needs, whatever the window's
@@ -490,6 +555,17 @@ try {
       (await player.getAttribute('data-playing')) === 'true' && (await time()) > 0.3,
     )
     check('voice message plays', playing, playing ? '' : `playing=${await player.getAttribute('data-playing')} time=${await time()}`)
+    // The player bar shows it over the chat, as Telegram's.
+    const bar = page.getByRole('region', { name: 'Player' })
+    check(
+      'the player bar shows the voice message',
+      await waitFor('player bar', async () => /Voice message/.test((await bar.textContent().catch(() => '')) ?? ''), 10_000),
+    )
+    await bar.getByRole('button', { name: /^Playback speed/ }).click()
+    check(
+      'the bar speeds it up',
+      await waitFor('speed', async () => (await bar.getByRole('button', { name: 'Playback speed 1.5×' }).count()) > 0, 5_000),
+    )
     const played = await player.locator('.tg-wave-played').count()
     check('waveform fills as it plays', played > 0, `${played} bars played`)
     await shot('07b-voice-playing.png')
@@ -501,26 +577,43 @@ try {
       'pause stops it',
       await waitFor('paused', async () => (await player.getAttribute('data-playing')) === 'false', 10_000),
     )
+    // Back to normal speed, and the bar closed.
+    await bar.getByRole('button', { name: /^Playback speed/ }).click()
+    await bar.getByRole('button', { name: /^Playback speed/ }).click()
+    await bar.getByRole('button', { name: 'Close player' }).click()
+    check('closing the bar stops the player', await waitFor('bar closed', async () => (await bar.count()) === 0, 5_000))
   }
 
   // A document shows its own name and downloads.
   if (await receive('document', ['document', files.document], row => row.getByText('notes.txt'))) {
-    await newestRow().getByRole('button', { name: /Download notes.txt/ }).click()
-    const downloaded = await waitFor('doc', async () => (await newestRow().getByText('tap to save').count()) > 0)
-    check(
-      'document downloads',
-      downloaded,
-      downloaded
-        ? ''
-        : await thread
-            .evaluate(el => {
-              const rows = [...el.querySelectorAll('[data-key]')]
-              const last = rows.at(-1)
-              return `rows=${rows.length} newest=${last?.getAttribute('data-key')?.slice(-6)} text=${JSON.stringify((last?.textContent ?? '').replace(/\s+/g, ' ').slice(0, 120))} anywhere=${el.textContent?.includes('tap to save')}`
-            })
-            .then(async detail => `${detail} engine=${await newestRow().getByText('tap to save').count().catch(error => error.message)}`)
-            .catch(error => `no detail: ${error.message}`),
-    )
+    const download = newestRow().getByRole('button', { name: /Download notes.txt/ })
+    if (page.target === 'desktop') {
+      // Straight to Downloads, as in Telegram Desktop: no "tap to save".
+      const saved = await desktopSave(() => download.click(), /Saved to .*notes( \(\d+\))?\.txt/, 60_000)
+      const want = (await stat(files.document)).size
+      check('a document saves to Downloads in the desktop app', saved.size === want, `${saved.size} of ${want} bytes`)
+      check('the desktop app says where it saved the document', saved.ok, saved.notice)
+    } else if (page.target === 'android') {
+      await download.click()
+      check('a document downloads to Downloads in the Android app', await savedToDownloads('notes.txt'))
+    } else {
+      await download.click()
+      const downloaded = await waitFor('doc', async () => (await newestRow().getByText('tap to save').count()) > 0)
+      check(
+        'document downloads',
+        downloaded,
+        downloaded
+          ? ''
+          : await thread
+              .evaluate(el => {
+                const rows = [...el.querySelectorAll('[data-key]')]
+                const last = rows.at(-1)
+                return `rows=${rows.length} newest=${last?.getAttribute('data-key')?.slice(-6)} text=${JSON.stringify((last?.textContent ?? '').replace(/\s+/g, ' ').slice(0, 120))} anywhere=${el.textContent?.includes('tap to save')}`
+              })
+              .then(async detail => `${detail} engine=${await newestRow().getByText('tap to save').count().catch(error => error.message)}`)
+              .catch(error => `no detail: ${error.message}`),
+      )
+    }
     await shot('08-document.png')
   }
 
@@ -623,7 +716,22 @@ try {
   // the page reads it from OPFS itself, with progress, and saves it whole.
   if (only === '' || only === 'bigdoc') {
     if (await receive('big document', ['document', files.bigFile], row => row.getByText('archive.bin'))) {
-      await newestRow().getByRole('button', { name: /Download archive.bin/ }).click()
+      const download = newestRow().getByRole('button', { name: /Download archive.bin/ })
+      if (page.target === 'desktop') {
+        // Past the client's byte limit too: TDLib fetches it to disk, with
+        // the ring, and the app copies it into Downloads whole.
+        const saved = await desktopSave(() => download.click(), /Saved to .*archive( \(\d+\))?\.bin/, 180_000)
+        const want = (await stat(files.bigFile)).size
+        check('a big document shows download progress', saved.ring)
+        check('a big document saves whole to Downloads in the desktop app', saved.size === want, `${saved.size} of ${want} bytes`)
+        check('the desktop app says where it saved the big document', saved.ok, saved.notice)
+        await shot('08b-big-document.png')
+      } else if (page.target === 'android') {
+        await download.click()
+        // Past the client's byte limit too: TDLib fetches it to disk.
+        check('a big document downloads to Downloads in the Android app', await savedToDownloads('archive.bin', 180_000))
+      } else {
+      await download.click()
       check(
         'a big document shows download progress',
         await waitFor('big doc ring', async () =>
@@ -642,6 +750,7 @@ try {
           .catch(() => -1)
         const want = (await stat(files.bigFile)).size
         check('the saved big document is complete', size === want, `${size} of ${want} bytes`)
+      }
       }
     }
   }
@@ -859,8 +968,10 @@ try {
       await progressWatch
       const values = [...seen].sort((a, b) => a - b)
       // Native TDLib can finish this upload in under a second, before the
-      // page shows any progress; a slower upload must show it climbing.
-      if (kind === 'big photo' && uploaded && uploadMs < 3_000 && values.length < 2) {
+      // page shows any progress, or hold it a few seconds behind the
+      // uploads before it (a new upload connection) and then send it in
+      // one go; a slower upload must show it climbing.
+      if (kind === 'big photo' && uploaded && uploadMs < 5_000 && values.length < 2) {
         note(`  ${kind} uploaded in ${(uploadMs / 1000).toFixed(1)}s, too quickly to watch its progress`)
       } else if (kind === 'big photo') {
         check(
@@ -904,7 +1015,8 @@ try {
     note('skip recording: on Android it needs CRM_CHAT_ANDROID_MIC=1 (it records the real microphone)')
   } else {
     const before = await lastKey()
-    await page.getByRole('button', { name: 'Record voice message' }).click()
+    // Held, dragged up to lock, let go: it records on until Send.
+    await holdAndLock(page, page.getByRole('button', { name: 'Record voice message' }))
     const bar = page.getByRole('status', { name: 'Recording voice message' })
     await bar.waitFor({ timeout: 10_000 })
     // The fake microphone beeps now and then: watch the bars for a while.
@@ -971,9 +1083,20 @@ try {
   failed = true
   note(`FAIL ${error instanceof Error ? error.message : String(error)}`)
   await opened?.shell.screenshot(join(shots, 'failure.png')).catch(() => undefined)
+  const events = (await opened?.shell.problems().catch(() => [])) ?? []
+  const errors = events
+    .filter(event => event.kind !== 'console' || event.type === 'error')
+    .map(event => redact(event.text).slice(0, 300))
+  if (errors.length > 0) {
+    note(`page errors: ${errors.slice(-5).join(' | ')}`)
+  }
 } finally {
   await opened?.close().catch(() => undefined)
-  await rm(work, { recursive: true, force: true })
+  // The desktop app may still be writing its data as it exits: retry, and
+  // never let the cleanup fail a run.
+  await rm(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }).catch(error =>
+    note(`could not remove ${work}: ${error.code ?? error}`),
+  )
 }
 
 const passed = results.filter(result => result.ok).length

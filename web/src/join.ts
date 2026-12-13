@@ -1,0 +1,464 @@
+/**
+ * Joining chats, and Telegram's links to them, as Telegram's apps have
+ * them (the client's side: `joinLink.ts`, crates/telegram's `join.rs`).
+ *
+ * - A group or channel opened without being in it (from search, a
+ *   forward's "Forwarded from", a link) has Join in place of the composer
+ *   ("Request to join" where its admins approve who joins). Joined, the
+ *   composer (or a channel's "Replies are off") is back, and the chat is in
+ *   the list.
+ * - A Telegram link opens in the app: an invite link shows a dialog of what
+ *   it leads to, with Join, Request to join, or Open when the account is in
+ *   the chat already; a public username opens its chat; a post opens its
+ *   chat at the post. A link that leads nowhere says why; any other link
+ *   opens outside, as before.
+ */
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import { Command, type Component } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+
+import { type StoredFace, fileKey, markFor, tintFor } from './chatFace'
+import { OpenLink } from './commands'
+import type { Chat } from './generated/core'
+import {
+  type InviteDialog,
+  JoinResult,
+  LinkTarget,
+  type Membership,
+  chatMembership,
+  isTelegramLink,
+  joinByInvite,
+  joinChat,
+  openTelegramLink,
+} from './joinLink'
+import type { Model } from './main'
+import { Message } from './message'
+import { emojiText } from './richText'
+import { desktopFailure } from './telegram'
+
+type Step = Component.Step<Model, Message, never>
+type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
+
+/** What opening a chat does, from main.ts. */
+export type JoinSteps = {
+  // Opens a chat not in the list (a public one as a preview), at the
+  // message when there is one: main.ts's `openForwardTarget`.
+  readonly openChat: (
+    step: Step,
+    face: StoredFace,
+    messageId: string | undefined,
+  ) => Step
+  readonly loadFiles: (
+    step: Step,
+    accountId: string,
+    files: ReadonlyArray<{ readonly fileId: number; readonly mime: string }>,
+  ) => Step
+}
+
+/** What Telegram's apps say once a join request has gone. */
+export const REQUEST_SENT = 'Request sent'
+
+/** What a Telegram link opens, as the client says. */
+export const OpenTelegramLink = Command.make(
+  'OpenTelegramLink',
+  { args: { accountId: Schema.String, url: Schema.String } },
+  ({ accountId, url }) =>
+    Effect.tryPromise(() => openTelegramLink(accountId, url)).pipe(
+      Effect.match({
+        onSuccess: target =>
+          Message.FoundLinkTarget({ accountId, url, target }),
+        // The client could not say: the link opens outside, as before.
+        onFailure: () =>
+          Message.FoundLinkTarget({
+            accountId,
+            url,
+            target: LinkTarget.External(),
+          }),
+      }),
+    ),
+)
+
+/** Whether the account is in a chat it opened outside its list. */
+export const LoadMembership = Command.make(
+  'LoadMembership',
+  { args: { accountId: Schema.String, chatId: Schema.String } },
+  ({ accountId, chatId }) =>
+    Effect.tryPromise(() => chatMembership(accountId, chatId)).pipe(
+      Effect.match({
+        onSuccess: membership =>
+          Message.LoadedMembership({ accountId, chatId, membership }),
+        onFailure: () => Message.CompletedQuietly(),
+      }),
+    ),
+)
+
+const failedJoin = (error: { readonly cause?: unknown }) =>
+  JoinResult.Failed({ error: desktopFailure(error.cause) })
+
+/** Join, in place of the composer (`joinChat`). */
+export const JoinChat = Command.make(
+  'JoinChat',
+  { args: { accountId: Schema.String, chatId: Schema.String } },
+  ({ accountId, chatId }) =>
+    Effect.tryPromise(() => joinChat(accountId, chatId)).pipe(
+      Effect.match({
+        onSuccess: result => Message.JoinedChat({ accountId, chatId, result }),
+        onFailure: error =>
+          Message.JoinedChat({ accountId, chatId, result: failedJoin(error) }),
+      }),
+    ),
+)
+
+/** The invite link's Join (`joinChatByInviteLink`). */
+export const JoinByInvite = Command.make(
+  'JoinByInvite',
+  { args: { accountId: Schema.String, link: Schema.String } },
+  ({ accountId, link }) =>
+    Effect.tryPromise(() => joinByInvite(accountId, link)).pipe(
+      Effect.match({
+        onSuccess: result => Message.JoinedChat({ accountId, result }),
+        onFailure: error =>
+          Message.JoinedChat({ accountId, result: failedJoin(error) }),
+      }),
+    ),
+)
+
+/**
+ * A tapped link: Telegram's open in the app (the client says what each
+ * leads to), any other outside.
+ */
+export const clickedLink = ($: Step, url: string): Step => {
+  const { model } = $
+  return isTelegramLink(url) &&
+    !model.fixturePreview &&
+    model.selectedAccountId !== ''
+    ? $.run(OpenTelegramLink.make({ accountId: model.selectedAccountId, url }))
+    : $.run(OpenLink.make({ url }))
+}
+
+/**
+ * A chat opened from search or a forward: when it is in no list of the
+ * account's, a group or channel the account may not be in, so the client
+ * is asked.
+ */
+export const checkMembership = (step: Step, face: StoredFace): Step => {
+  const { model } = step
+  const listed = face.order !== undefined && face.order !== '0'
+  return model.fixturePreview ||
+    model.selectedAccountId === '' ||
+    listed ||
+    (face.kind !== 'Group' && face.kind !== 'Channel')
+    ? step
+    : step.run(
+        LoadMembership.make({
+          accountId: model.selectedAccountId,
+          chatId: face.id,
+        }),
+      )
+}
+
+const withMembership = (
+  step: Step,
+  chatId: string,
+  membership: Membership,
+): Step =>
+  step.evolve({ membership: known => ({ ...known, [chatId]: membership }) })
+
+/** In the chat now. */
+const joined = (before: Membership | undefined): Membership => ({
+  member: true,
+  canJoin: false,
+  request: false,
+  joinToSend: before?.joinToSend ?? true,
+})
+
+/** The update's handlers for joining and links, given main.ts's steps. */
+export const joinHandlers = (steps: JoinSteps) => ({
+  FoundLinkTarget: (
+    $: Step,
+    { accountId, url, target }: Of<'FoundLinkTarget'>,
+  ): Step => {
+    if (accountId !== $.model.selectedAccountId) {
+      return $
+    }
+    switch (target._tag) {
+      case 'External':
+        return $.run(OpenLink.make({ url }))
+      case 'Notice':
+        return $.evolve({ notice: target.reason })
+      case 'Invite':
+        return steps.loadFiles(
+          $.evolve({
+            invite: Option.some({
+              info: target.info,
+              ...(target.face === undefined ? {} : { face: target.face }),
+              busy: false,
+            }),
+          }),
+          accountId,
+          target.info.photo === undefined
+            ? []
+            : [{ fileId: target.info.photo, mime: 'image/jpeg' }],
+        )
+      case 'Chat':
+        return withMembership(
+          steps.openChat($, target.face, undefined),
+          target.face.id,
+          target.membership,
+        )
+      case 'Message':
+        return withMembership(
+          steps.openChat($, target.face, target.messageId),
+          target.face.id,
+          target.membership,
+        )
+    }
+  },
+  LoadedMembership: (
+    $: Step,
+    { accountId, chatId, membership }: Of<'LoadedMembership'>,
+  ): Step =>
+    accountId === $.model.selectedAccountId
+      ? withMembership($, chatId, membership)
+      : $,
+  ClickedJoin: ($: Step, { chatId }: Of<'ClickedJoin'>): Step => {
+    const { model } = $
+    const current = model.membership[chatId]
+    return model.fixturePreview ||
+      model.selectedAccountId === '' ||
+      current === undefined ||
+      current.busy === true
+      ? $
+      : withMembership($, chatId, { ...current, busy: true }).run(
+          JoinChat.make({ accountId: model.selectedAccountId, chatId }),
+        )
+  },
+  JoinedChat: (
+    $: Step,
+    { accountId, chatId, result }: Of<'JoinedChat'>,
+  ): Step => {
+    if (accountId !== $.model.selectedAccountId) {
+      return $
+    }
+    if (chatId === undefined) {
+      // From the invite link's dialog, which closes.
+      const closed = $.evolve({ invite: Option.none() })
+      switch (result._tag) {
+        case 'Joined':
+          return withMembership(
+            steps.openChat(closed, result.face, undefined),
+            result.face.id,
+            joined(undefined),
+          )
+        case 'Requested':
+          return closed.evolve({ notice: REQUEST_SENT })
+        case 'Failed':
+          return closed.evolve({ notice: result.error })
+      }
+    }
+    const before = $.model.membership[chatId]
+    const idle: Membership = {
+      ...(before ?? joined(undefined)),
+      busy: false,
+    }
+    switch (result._tag) {
+      case 'Joined':
+        // The chat joins the list (it is open already).
+        return withMembership(
+          steps.openChat($, result.face, undefined),
+          chatId,
+          joined(before),
+        )
+      case 'Requested':
+        return withMembership($, chatId, idle).evolve({ notice: REQUEST_SENT })
+      case 'Failed':
+        return withMembership($, chatId, idle).evolve({ notice: result.error })
+    }
+  },
+  ClickedInviteJoin: ($: Step): Step => {
+    const { model } = $
+    return Option.match(model.invite, {
+      onNone: () => $,
+      onSome: invite =>
+        invite.busy || model.fixturePreview || model.selectedAccountId === ''
+          ? $
+          : $.evolve({ invite: Option.some({ ...invite, busy: true }) }).run(
+              JoinByInvite.make({
+                accountId: model.selectedAccountId,
+                link: invite.info.link,
+              }),
+            ),
+    })
+  },
+  ClickedInviteOpen: ($: Step): Step =>
+    Option.match($.model.invite, {
+      onNone: () => $,
+      onSome: invite => {
+        const closed = $.evolve({ invite: Option.none() })
+        return invite.face === undefined
+          ? closed
+          : steps.openChat(closed, invite.face, undefined)
+      },
+    }),
+  ClosedInvite: ($: Step): Step => $.evolve({ invite: Option.none() }),
+})
+
+/**
+ * A group or channel the account is not in and may join, where only
+ * members write: Join takes the composer's place. A chat with a place in
+ * one of the account's lists is the account's (joined on another device,
+ * say), whatever was known before.
+ */
+export const joinable = (model: Model, chatId: string): boolean => {
+  const membership = model.membership[chatId]
+  const order = model.faces.find(face => face.id === chatId)?.order
+  return (
+    membership !== undefined &&
+    !membership.member &&
+    membership.canJoin &&
+    membership.joinToSend &&
+    (order === undefined || order === '0')
+  )
+}
+
+// The composer's row and its card (shellView.ts's).
+const rowClass =
+  'mx-auto flex w-full max-w-[calc(var(--tg-column)+2rem)] shrink-0 gap-2 px-3 pt-1 pb-3 md:px-4 md:pb-4'
+const cardClass =
+  'min-h-[3.375rem] rounded-xl bg-tg-panel text-tg-text shadow-[0_1px_3px_rgba(0,0,0,0.18)]'
+
+const joinLabel = (kind: string, request: boolean): string =>
+  request
+    ? 'Request to join'
+    : kind === 'Channel'
+      ? 'Join channel'
+      : 'Join group'
+
+/** Join in place of the composer, for a chat the account may join. */
+export const joinBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
+  const membership = model.membership[chat.id]
+  if (membership === undefined || !joinable(model, chat.id)) {
+    return null
+  }
+  return h.div
+    .key('join')
+    .class(rowClass)
+    .children(
+      h.button
+        .class(
+          `${cardClass} tg-join flex flex-1 cursor-pointer items-center justify-center border-0 text-[15px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-60`,
+        )
+        .attrs({ type: 'button' })
+        .disabled(membership.busy === true)
+        .on('click', Message.ClickedJoin({ chatId: chat.id }))
+        .children(joinLabel(chat.kind, membership.request)),
+    )
+}
+
+const dialogBackdrop =
+  'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
+const dialogClass =
+  'animate-menu-in w-full max-w-[24rem] rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]'
+const primaryButton =
+  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+
+/** "12 subscribers", "1 member". */
+export const memberCount = (members: number, channel: boolean): string =>
+  `${members} ${channel ? 'subscriber' : 'member'}${members === 1 ? '' : 's'}`
+
+const photoOf = (model: Model, invite: InviteDialog): string | undefined => {
+  const { photo, mini } = invite.info
+  const url =
+    photo === undefined
+      ? undefined
+      : model.files[fileKey(model.selectedAccountId, photo)]
+  return url !== undefined && url !== '' && url !== 'failed'
+    ? url
+    : mini === undefined
+      ? undefined
+      : `data:image/jpeg;base64,${mini}`
+}
+
+/**
+ * What an invite link leads to, as Telegram's apps show it: the chat's
+ * photo, title, kind and size, its description, and Join, Request to join,
+ * or Open when the account is in it already.
+ */
+export const inviteDialog = (model: Model, h: Html.H<Message>) =>
+  Option.match(model.invite, {
+    onNone: () => null,
+    onSome: invite => {
+      const { info, busy } = invite
+      const channel = info.kind === 'Channel'
+      const image = photoOf(model, invite)
+      return h.div.class(dialogBackdrop).children(
+        h.div
+          .class(`${dialogClass} flex flex-col items-center text-center`)
+          .attrs({
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-label': 'Invite link',
+          })
+          .children(
+            h.div
+              .class(
+                `tg-avatar flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-full text-[2rem] font-medium text-white ${tintFor(info.kind)}`,
+              )
+              .children(
+                image === undefined
+                  ? markFor(info.title)
+                  : h.img
+                      .class('block size-full object-cover')
+                      .attrs({ src: image, alt: '', draggable: 'false' }),
+              ),
+            h.h2
+              .class('m-0 mt-3 text-[18px] font-semibold')
+              .children(...emojiText(info.title, h)),
+            h.p
+              .class('m-0 mt-1 text-[14px] text-tg-muted')
+              .children(
+                `${channel ? 'Channel' : 'Group'} · ${memberCount(info.members, channel)}`,
+              ),
+            info.description === ''
+              ? null
+              : h.p
+                  .class('m-0 mt-3 text-[15px] whitespace-pre-wrap')
+                  .children(...emojiText(info.description, h)),
+            info.request && !info.member
+              ? h.p
+                  .class('m-0 mt-3 text-[14px] text-tg-muted')
+                  .children(
+                    `The ${channel ? 'channel' : 'group'}'s admins must approve your request.`,
+                  )
+              : null,
+            h.div.class('mt-4 flex w-full justify-end gap-1').children(
+              h.button
+                .class(primaryButton)
+                .attrs({ type: 'button' })
+                .disabled(busy)
+                .on('click', Message.ClosedInvite())
+                .children('Cancel'),
+              h.button
+                .class(primaryButton)
+                .attrs({ type: 'button' })
+                .disabled(busy)
+                .on(
+                  'click',
+                  info.member
+                    ? Message.ClickedInviteOpen()
+                    : Message.ClickedInviteJoin(),
+                )
+                .children(
+                  info.member
+                    ? 'Open'
+                    : busy
+                      ? 'Joining…'
+                      : joinLabel(info.kind, info.request),
+                ),
+            ),
+          ),
+      )
+    },
+  })

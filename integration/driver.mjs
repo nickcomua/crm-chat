@@ -413,6 +413,11 @@ export class Locator {
     return this.driver.act(this.chain, 'click', undefined, options.timeout ?? DEFAULT_TIMEOUT)
   }
 
+  /** A right click: the page's context menu (a long press on a phone). */
+  rightClick(options = {}) {
+    return this.driver.act(this.chain, 'rightClick', undefined, options.timeout ?? DEFAULT_TIMEOUT)
+  }
+
   fill(text, options = {}) {
     return this.driver.act(this.chain, 'fill', text, options.timeout ?? DEFAULT_TIMEOUT)
   }
@@ -532,14 +537,24 @@ class WebShell extends Driver {
   }
 
   async act(chain, action, value, timeout) {
-    const handle = await this.element(chain, action, timeout)
-    try {
-      if (action === 'click') await handle.click({ timeout })
-      else if (action === 'fill') await handle.fill(value, { timeout })
-      else if (action === 'files') await handle.setInputFiles(value, { timeout })
-      else if (action === 'screenshot') await handle.screenshot({ path: value, timeout })
-    } finally {
-      await handle.dispose()
+    const deadline = Date.now() + timeout
+    for (;;) {
+      const left = () => Math.max(1, deadline - Date.now())
+      const handle = await this.element(chain, action, left())
+      try {
+        if (action === 'click') await handle.click({ timeout: left() })
+        else if (action === 'rightClick') await handle.click({ button: 'right', timeout: left() })
+        else if (action === 'fill') await handle.fill(value, { timeout: left() })
+        else if (action === 'files') await handle.setInputFiles(value, { timeout: left() })
+        else if (action === 'screenshot') await handle.screenshot({ path: value, timeout: left() })
+        return
+      } catch (error) {
+        // The page put a new element in its place (a sent message that got
+        // its server id, say): find it again, as a Playwright locator does.
+        if (!/not attached to the DOM/.test(String(error?.message)) || Date.now() >= deadline) throw error
+      } finally {
+        await handle.dispose().catch(() => undefined)
+      }
     }
   }
 
@@ -549,6 +564,127 @@ class WebShell extends Driver {
 
   async clickAt(x, y) {
     await this.page.mouse.click(x, y)
+  }
+
+  /**
+   * A one-finger swipe from (x1, y1) to (x2, y2), in page pixels, as touch
+   * events through DevTools: what a phone sends.
+   */
+  async swipe(x1, y1, x2, y2, steps = 10) {
+    const cdp = await this.page.context().newCDPSession(this.page)
+    try {
+      const touch = (type, x, y) =>
+        cdp.send('Input.dispatchTouchEvent', {
+          type,
+          touchPoints: type === 'touchEnd' ? [] : [{ x: Math.round(x), y: Math.round(y) }],
+        })
+      await touch('touchStart', x1, y1)
+      for (let step = 1; step <= steps; step += 1) {
+        await touch('touchMove', x1 + ((x2 - x1) * step) / steps, y1 + ((y2 - y1) * step) / steps)
+        await delay(16)
+      }
+      await touch('touchEnd', x2, y2)
+    } finally {
+      await cdp.detach().catch(() => undefined)
+    }
+  }
+
+  /**
+   * A pointer pressed, moved and lifted step by step, in page pixels, so a
+   * scenario can look at the page while it is held: the mouse ("mouse"), or
+   * one finger as touch events through DevTools ("touch"). `move` without
+   * `down` hovers the mouse. `close` lets go of anything still held.
+   */
+  async pointer(kind = 'mouse') {
+    if (kind === 'mouse') {
+      const mouse = this.page.mouse
+      let held = false
+      return {
+        down: async (x, y) => {
+          await mouse.move(x, y)
+          await mouse.down()
+          held = true
+        },
+        move: (x, y, steps = 1) => mouse.move(x, y, { steps }),
+        up: async () => {
+          held = false
+          await mouse.up()
+        },
+        close: async () => {
+          if (held) await mouse.up().catch(() => undefined)
+        },
+      }
+    }
+    if (kind !== 'touch') {
+      throw new Error(`no pointer of kind ${kind}`)
+    }
+    const cdp = await this.page.context().newCDPSession(this.page)
+    const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points })
+    const finger = (x, y) => [{ x: Math.round(x), y: Math.round(y), id: 0 }]
+    let at
+    return {
+      down: async (x, y) => {
+        await touch('touchStart', finger(x, y))
+        at = { x, y }
+      },
+      move: async (x, y, steps = 1) => {
+        const from = at ?? { x, y }
+        for (let step = 1; step <= steps; step += 1) {
+          await touch('touchMove', finger(from.x + ((x - from.x) * step) / steps, from.y + ((y - from.y) * step) / steps))
+          await delay(16)
+        }
+        at = { x, y }
+      },
+      up: async () => {
+        at = undefined
+        await touch('touchEnd', [])
+      },
+      close: async () => {
+        if (at !== undefined) await touch('touchEnd', []).catch(() => undefined)
+        await cdp.detach().catch(() => undefined)
+      },
+    }
+  }
+
+  /**
+   * A two-finger pinch around (x, y), as touch events through DevTools: the
+   * fingers go down side by side `from` pixels apart and move until they are
+   * `to` apart, in `steps` moves. `hold` runs while they are still down.
+   */
+  async pinch(x, y, from, to, { steps = 12, hold } = {}) {
+    const cdp = await this.page.context().newCDPSession(this.page)
+    const fingers = apart => [
+      { x: Math.round(x - apart / 2), y: Math.round(y), id: 0 },
+      { x: Math.round(x + apart / 2), y: Math.round(y), id: 1 },
+    ]
+    const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints })
+    try {
+      await touch('touchStart', fingers(from))
+      for (let step = 1; step <= steps; step += 1) {
+        await touch('touchMove', fingers(from + ((to - from) * step) / steps))
+        await delay(16)
+      }
+      if (hold !== undefined) await hold()
+    } finally {
+      await touch('touchEnd', []).catch(() => undefined)
+      await cdp.detach().catch(() => undefined)
+    }
+  }
+
+  /** The mouse wheel turned at (x, y) by `deltaY` pixels (negative is up), with Ctrl held when `ctrl`. */
+  async wheelAt(x, y, deltaY, { ctrl = false } = {}) {
+    await this.page.mouse.move(x, y)
+    if (ctrl) await this.page.keyboard.down('Control')
+    try {
+      await this.page.mouse.wheel(0, deltaY)
+    } finally {
+      if (ctrl) await this.page.keyboard.up('Control')
+    }
+  }
+
+  /** A double click at (x, y). */
+  async dblclickAt(x, y) {
+    await this.page.mouse.dblclick(x, y)
   }
 
   async screenshot(path) {
@@ -592,6 +728,33 @@ class WebShell extends Driver {
       }
       const databases = await indexedDB.databases()
       return { accounts, legacy: databases.some(database => database.name === '/tdlib') }
+    })
+  }
+
+  /**
+   * What the client keeps of each chat's history download ("Go to first
+   * message", the background download): every account's
+   * `backfill/<chat>.json` in the Origin Private File System, as
+   * [{ name, text }]. A file being written reads as "?".
+   */
+  backfillRecords() {
+    return this.page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory()
+      const records = []
+      for await (const [account, handle] of root.entries()) {
+        if (handle.kind !== 'directory') continue
+        const dir = await handle.getDirectoryHandle('backfill').catch(() => null)
+        if (dir === null) continue
+        for await (const [file, entry] of dir.entries()) {
+          if (entry.kind !== 'file') continue
+          const text = await entry.getFile().then(
+            blob => blob.text(),
+            () => '?',
+          )
+          records.push({ name: `${account}/${file}`, text })
+        }
+      }
+      return records
     })
   }
 
@@ -838,6 +1001,38 @@ class AndroidShell extends WebShell {
     return { accounts, legacy: false }
   }
 
+  /**
+   * The client's history download records (tdlib/<account>/backfill/), read
+   * with run-as, as [{ name, text }]; null where run-as is refused
+   * (Waydroid).
+   */
+  async backfillRecords() {
+    let listing
+    try {
+      listing = await this.adb(
+        'shell',
+        'run-as',
+        this.options.package,
+        'sh',
+        '-c',
+        "'for f in tdlib/*/backfill/*.json; do [ -f \"$f\" ] && echo \"$f $(cat \"$f\" 2>/dev/null || echo ?)\"; done; true'",
+      )
+    } catch (error) {
+      if (/run-as: .*(not permitted|Permission denied)/.test(String(error.message))) {
+        return null
+      }
+      throw error
+    }
+    return listing
+      .split('\n')
+      .map(line => line.trim())
+      .filter(line => line.includes(' '))
+      .map(line => {
+        const space = line.indexOf(' ')
+        return { name: line.slice(0, space).split('/').slice(1).join('/'), text: line.slice(space + 1) }
+      })
+  }
+
   async close() {
     await this.disconnect()
     await this.adb('shell', 'am', 'force-stop', this.options.package).catch(() => undefined)
@@ -974,7 +1169,10 @@ class DesktopShell extends Driver {
         XDG_CONFIG_HOME: this.dirs.config,
         XDG_RUNTIME_DIR: this.dirs.runtime,
         PULSE_SERVER: `unix:${socket}`,
-        GST_PLUGIN_FEATURE_RANK: 'alsadeviceprovider:NONE,pipewiredeviceprovider:NONE',
+        // No real microphone or camera: ALSA's, PipeWire's and V4L2's
+        // device providers are off (the microphone is PulseAudio's sine).
+        GST_PLUGIN_FEATURE_RANK:
+          'alsadeviceprovider:NONE,pipewiredeviceprovider:NONE,v4l2deviceprovider:NONE,libcameraprovider:NONE',
       },
       stdio: ['ignore', 'ignore', process.env.CRM_CHAT_WEBDRIVER_LOG === '1' ? 'inherit' : 'ignore'],
     })
@@ -1066,7 +1264,7 @@ class DesktopShell extends Driver {
    * the hit before scrolling the element to the bottom edge, so a list that
    * moves in between sends the click to whatever is there instead.
    */
-  async click(chain, timeout) {
+  async click(chain, timeout, button = 0) {
     const result = await until(timeout, () =>
       this.run(
         `(async () => { ${ENGINE};
@@ -1094,12 +1292,12 @@ class DesktopShell extends Driver {
         })()`,
       ),
     )
-    await this.clickAt(result.x, result.y)
+    await this.clickAt(result.x, result.y, button)
   }
 
   async act(chain, action, value, timeout) {
-    if (action === 'click') {
-      return this.click(chain, timeout)
+    if (action === 'click' || action === 'rightClick') {
+      return this.click(chain, timeout, action === 'rightClick' ? 2 : 0)
     }
     const deadline = Date.now() + timeout
     for (;;) {
@@ -1116,8 +1314,33 @@ class DesktopShell extends Driver {
         const id = found.el[ELEMENT]
         try {
           if (action === 'fill') {
-            await this.call('POST', `/element/${id}/clear`, {})
-            await this.call('POST', `/element/${id}/value`, { text: value })
+            // An editable element (the composer) is filled as Playwright
+            // fills one: its text selected, then replaced through the
+            // editing commands, with the input events typing fires.
+            // WebKitWebDriver's keys there drop Shift (`*` comes out `8`).
+            // An <input> or <textarea> gets its value set with the input
+            // event typing fires, for the same reason.
+            const edited = await this.call('POST', '/execute/sync', {
+              script: `const [field, text] = arguments
+                if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+                  field.focus()
+                  const proto = field instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype
+                  Object.getOwnPropertyDescriptor(proto, 'value').set.call(field, text)
+                  field.dispatchEvent(new Event('input', { bubbles: true }))
+                  field.dispatchEvent(new Event('change', { bubbles: true }))
+                  return true
+                }
+                if (!field.isContentEditable) return false
+                field.focus()
+                getSelection().selectAllChildren(field)
+                document.execCommand(text === '' ? 'delete' : 'insertText', false, text)
+                return true`,
+              args: [{ [ELEMENT]: id }, value],
+            })
+            if (edited !== true) {
+              await this.call('POST', `/element/${id}/clear`, {})
+              await this.call('POST', `/element/${id}/value`, { text: value })
+            }
           } else if (action === 'files') {
             await this.call('POST', `/element/${id}/value`, { text: value })
           } else if (action === 'screenshot') {
@@ -1145,7 +1368,7 @@ class DesktopShell extends Driver {
     await this.call('DELETE', '/actions').catch(() => undefined)
   }
 
-  async clickAt(x, y) {
+  async clickAt(x, y, button = 0) {
     await this.call('POST', '/actions', {
       actions: [
         {
@@ -1154,6 +1377,110 @@ class DesktopShell extends Driver {
           parameters: { pointerType: 'mouse' },
           actions: [
             { type: 'pointerMove', x: Math.round(x), y: Math.round(y), origin: 'viewport', duration: 0 },
+            { type: 'pointerDown', button },
+            { type: 'pointerUp', button },
+          ],
+        },
+      ],
+    })
+    await this.call('DELETE', '/actions').catch(() => undefined)
+  }
+
+  /**
+   * The mouse pressed, moved and lifted step by step (WebDriver keeps the
+   * button down between calls), so a scenario can look at the page while
+   * it is held. `move` without `down` hovers. The desktop shell has no
+   * touch input.
+   */
+  async pointer(kind = 'mouse') {
+    if (kind !== 'mouse') {
+      throw new Error('the desktop shell has no touch input')
+    }
+    const perform = actions =>
+      this.call('POST', '/actions', {
+        actions: [{ type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions }],
+      })
+    const to = (x, y, duration = 0) => ({
+      type: 'pointerMove',
+      x: Math.round(x),
+      y: Math.round(y),
+      origin: 'viewport',
+      duration,
+    })
+    let at
+    let held = false
+    return {
+      down: async (x, y) => {
+        await perform([to(x, y), { type: 'pointerDown', button: 0 }])
+        at = { x, y }
+        held = true
+      },
+      move: async (x, y, steps = 1) => {
+        const from = at ?? { x, y }
+        const moves = []
+        for (let step = 1; step <= steps; step += 1) {
+          moves.push(to(from.x + ((x - from.x) * step) / steps, from.y + ((y - from.y) * step) / steps, 16))
+        }
+        await perform(moves)
+        at = { x, y }
+      },
+      up: async () => {
+        held = false
+        await perform([{ type: 'pointerUp', button: 0 }])
+        await this.call('DELETE', '/actions').catch(() => undefined)
+      },
+      close: async () => {
+        if (held) await perform([{ type: 'pointerUp', button: 0 }]).catch(() => undefined)
+        await this.call('DELETE', '/actions').catch(() => undefined)
+      },
+    }
+  }
+
+  /**
+   * The mouse wheel turned at (x, y) by `deltaY` pixels (negative is up),
+   * with Ctrl held when `ctrl`: WebDriver's key and wheel sources in one
+   * action, Ctrl going down a tick before the wheel turns.
+   */
+  async wheelAt(x, y, deltaY, { ctrl = false } = {}) {
+    const control = '\uE009'
+    try {
+      await this.call('POST', '/actions', {
+        actions: [
+          {
+            type: 'key',
+            id: 'keyboard',
+            actions: ctrl
+              ? [{ type: 'keyDown', value: control }, { type: 'pause' }, { type: 'keyUp', value: control }]
+              : [{ type: 'pause' }, { type: 'pause' }, { type: 'pause' }],
+          },
+          {
+            type: 'wheel',
+            id: 'wheel',
+            actions: [
+              { type: 'pause' },
+              { type: 'scroll', x: Math.round(x), y: Math.round(y), deltaX: 0, deltaY: Math.round(deltaY), origin: 'viewport', duration: 0 },
+              { type: 'pause' },
+            ],
+          },
+        ],
+      })
+    } finally {
+      await this.call('DELETE', '/actions').catch(() => undefined)
+    }
+  }
+
+  /** A double click at (x, y): two presses in one WebDriver action. */
+  async dblclickAt(x, y) {
+    await this.call('POST', '/actions', {
+      actions: [
+        {
+          type: 'pointer',
+          id: 'mouse',
+          parameters: { pointerType: 'mouse' },
+          actions: [
+            { type: 'pointerMove', x: Math.round(x), y: Math.round(y), origin: 'viewport', duration: 0 },
+            { type: 'pointerDown', button: 0 },
+            { type: 'pointerUp', button: 0 },
             { type: 'pointerDown', button: 0 },
             { type: 'pointerUp', button: 0 },
           ],
@@ -1213,6 +1540,22 @@ class DesktopShell extends Driver {
       }
     }
     return { accounts, legacy: false }
+  }
+
+  /**
+   * The client's history download records (each account's backfill/ in the
+   * app's TDLib root), as [{ name, text }].
+   */
+  async backfillRecords() {
+    const root = join(this.dirs.data, this.options.identifier, 'tdlib')
+    const records = []
+    for (const account of existsSync(root) ? await readdir(root) : []) {
+      const dir = join(root, account, 'backfill')
+      for (const file of await readdir(dir).catch(() => [])) {
+        records.push({ name: `${account}/${file}`, text: await readFile(join(dir, file), 'utf8').catch(() => '?') })
+      }
+    }
+    return records
   }
 
   async problems() {
@@ -1275,6 +1618,31 @@ const need = name => {
     throw new Error(`${name} is missing`)
   }
   return value
+}
+
+/**
+ * Records with the composer's record button as Telegram's is used: held
+ * (past its hold time) until it records, then dragged up to lock it
+ * hands-free and let go, so the recording goes on until its Send. A finger
+ * on Android, the mouse elsewhere. `button` is the record button's locator.
+ */
+export const holdAndLock = async (page, button) => {
+  const box = await button.boundingBox()
+  if (box === null) throw new Error('the record button is not on screen')
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  const pointer = await page.pointer(page.target === 'android' ? 'touch' : 'mouse')
+  try {
+    await pointer.down(x, y)
+    // Recording: the lock shows above the button while it is held. Input
+    // runs ahead of a page's overdue timer, so a fixed wait could drag
+    // before the hold had begun.
+    await page.locator('.tg-record-lock').waitFor({ timeout: 10_000 })
+    await pointer.move(x, y - 140, 8)
+    await pointer.up()
+  } finally {
+    await pointer.close()
+  }
 }
 
 /**

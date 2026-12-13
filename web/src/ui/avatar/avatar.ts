@@ -1,5 +1,4 @@
 import './avatar.css'
-
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { UiSchema, type View } from 'effect/ui'
@@ -159,38 +158,36 @@ export const DemoComponent = Html.component({
       $.evolve({ image: Image.Failed({ source }) }),
   },
   view: (h, model) =>
-    h.div
-      .class('ui-avatar-demo')
-      .children(
-        view(
-          model,
-          {
-            name: 'Nick Korniichuk',
-            peerId: '42',
-            source: Option.some(demoSource),
-            size: 'lg',
-          },
-          h,
-        ),
-        view(
-          model,
-          {
-            name: 'Ada Lovelace',
-            peerId: 'Ada Lovelace',
-            source: Option.none(),
-            size: 'default',
-          },
-          h,
-        ),
-        view(
-          model,
-          {
-            name: 'Book club',
-            peerId: '3',
-            source: Option.none(),
-            size: 'sm',
-          },
-          h,
-        ),
+    h.div.class('ui-avatar-demo').children(
+      view(
+        model,
+        {
+          name: 'Nick Korniichuk',
+          peerId: '42',
+          source: Option.some(demoSource),
+          size: 'lg',
+        },
+        h,
       ),
+      view(
+        model,
+        {
+          name: 'Ada Lovelace',
+          peerId: 'Ada Lovelace',
+          source: Option.none(),
+          size: 'default',
+        },
+        h,
+      ),
+      view(
+        model,
+        {
+          name: 'Book club',
+          peerId: '3',
+          source: Option.none(),
+          size: 'sm',
+        },
+        h,
+      ),
+    ),
 })

@@ -4,6 +4,8 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Mount } from 'effect/ui'
 
+import { diag, since } from './diag'
+
 /*
  * Voice messages, recorded the way Telegram stores them: Opus in an Ogg
  * file, mono, 48 kHz. Firefox records that natively (MediaRecorder);
@@ -127,12 +129,56 @@ export const oggOpus = (
 /** What the recorder reports while it records, and at the end. */
 export type RecordEvent =
   | { readonly kind: 'level'; readonly elapsed: number; readonly level: number }
-  | { readonly kind: 'done'; readonly file: File; readonly duration: number }
+  | {
+      readonly kind: 'done'
+      readonly file: File
+      readonly duration: number
+      // Telegram's waveform: 100 loudness samples, 0–31.
+      readonly waveform: ReadonlyArray<number>
+    }
   | { readonly kind: 'failed'; readonly error: string }
 
 type Recording = {
   readonly finish: () => Promise<{ file: Blob; duration: number }>
   readonly stop: () => void
+}
+
+/**
+ * Waits for `work` at most `ms`. Stopping a phone's microphone can take
+ * its time to end the stream; what was recorded by then is the recording.
+ */
+const within = (ms: number, work: Promise<unknown>): Promise<unknown> =>
+  Promise.race([work, new Promise(resolve => setTimeout(resolve, ms))])
+
+// Telegram clients send 100 samples for a voice note's waveform.
+const WAVEFORM_SAMPLES = 100
+
+/**
+ * A voice note's waveform from the loudness peaks measured while it
+ * recorded: the peak of each of 100 slices, scaled so the loudest is 31.
+ */
+export const waveformOf = (peaks: ReadonlyArray<number>): Array<number> => {
+  if (peaks.length === 0) {
+    return []
+  }
+  const slice = peaks.length / WAVEFORM_SAMPLES
+  const slices = Array.from({ length: WAVEFORM_SAMPLES }, (_, index) => {
+    let peak = 0
+    const end = Math.max(
+      Math.floor((index + 1) * slice),
+      Math.floor(index * slice) + 1,
+    )
+    for (
+      let at = Math.floor(index * slice);
+      at < Math.min(end, peaks.length);
+      at += 1
+    ) {
+      peak = Math.max(peak, peaks[at] ?? 0)
+    }
+    return peak
+  })
+  const loudest = Math.max(...slices, 1e-6)
+  return slices.map(peak => Math.round((peak / loudest) * 31))
 }
 
 /** Chromium: WebCodecs' Opus encoder, written into Ogg here. */
@@ -142,13 +188,17 @@ const encodeWithWebCodecs = (
 ): Recording => {
   const packets: Array<Uint8Array> = []
   let samples = 0
+  const settings = track.getSettings()
+  diag(
+    `voice: recording with WebCodecs, microphone ${settings.sampleRate ?? '?'} Hz, ${settings.channelCount ?? '?'} ch`,
+  )
   const encoder = new AudioEncoder({
     output: chunk => {
       const packet = new Uint8Array(chunk.byteLength)
       chunk.copyTo(packet)
       packets.push(packet)
     },
-    error: () => undefined,
+    error: error => diag(`voice: the encoder failed: ${error.name}`),
   })
   encoder.configure({
     codec: 'opus',
@@ -182,13 +232,30 @@ const encodeWithWebCodecs = (
   })()
   return {
     finish: async () => {
+      const start = performance.now()
       running = false
       track.stop()
-      await reader.cancel().catch(() => undefined)
-      await pump.catch(() => undefined)
-      await encoder.flush()
-      encoder.close()
+      await within(
+        300,
+        reader.cancel().catch(() => undefined),
+      )
+      const cancelled = since(start)
+      await within(
+        300,
+        pump.catch(() => undefined),
+      )
+      const drained = since(start)
+      await within(
+        1_000,
+        encoder.flush().catch(() => undefined),
+      )
+      if (encoder.state !== 'closed') {
+        encoder.close()
+      }
       const bytes = oggOpus(packets, samples)
+      diag(
+        `voice: stopped in ${since(start)} ms (cancel ${cancelled}, reader ${drained}), ${packets.length} packets, ${bytes.length} bytes`,
+      )
       return {
         file: new Blob([bytes], { type: 'audio/ogg' }),
         duration: samples / SAMPLE_RATE,
@@ -226,6 +293,7 @@ const recordOgg = (
     )
   }, 100)
   const started = performance.now()
+  diag('voice: recording with MediaRecorder')
   recorder.start(250)
   const end = () => {
     clearInterval(timer)
@@ -237,14 +305,24 @@ const recordOgg = (
   return {
     finish: () =>
       new Promise(resolve => {
-        recorder.onstop = () => {
+        let ended = false
+        const stopping = performance.now()
+        const done = () => {
+          if (ended) {
+            return
+          }
+          ended = true
+          diag(`voice: stopped in ${since(stopping)} ms`)
           end()
           resolve({
             file: new Blob(chunks, { type: 'audio/ogg' }),
             duration: (performance.now() - started) / 1000,
           })
         }
+        recorder.onstop = done
         recorder.stop()
+        // The last chunk comes with `stop`; don't wait long for it.
+        setTimeout(done, 1_500)
       }),
     stop: () => {
       if (recorder.state !== 'inactive') {
@@ -269,6 +347,8 @@ export const RecordVoice = Mount.makeStream(
       Effect.fnUntraced(function* (queue) {
         const started = performance.now()
         let level = 0
+        // Every block's peak, for the waveform sent with the message.
+        const peaks: Array<number> = []
         let recording: Recording | undefined
         let finished = false
         // The loudest the microphone was since the last report, so a short
@@ -286,6 +366,7 @@ export const RecordVoice = Mount.makeStream(
             return
           }
           finished = true
+          diag(`voice: send tapped after ${since(started)} ms of recording`)
           const current = recording
           current
             .finish()
@@ -296,6 +377,7 @@ export const RecordVoice = Mount.makeStream(
                   type: 'audio/ogg',
                 }),
                 duration,
+                waveform: waveformOf(peaks),
               }),
             )
             .catch(() =>
@@ -317,6 +399,7 @@ export const RecordVoice = Mount.makeStream(
               }
               const onLevel = (peak: number) => {
                 level = Math.max(level, peak)
+                peaks.push(peak)
               }
               recording =
                 typeof MediaRecorder !== 'undefined' &&

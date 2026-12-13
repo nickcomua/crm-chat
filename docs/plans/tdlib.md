@@ -3,7 +3,11 @@
 Telegram goes through TDLib 1.8.71, pinned in `nix/tdlib.nix`. The latest git
 tag is v1.8.0 from 2021-12-29. That client cannot talk to current Telegram.
 The flake pins the commit that set the CMake version to 1.8.71
-(`f10611ee1f03f91ddae8185483a1ccfd3d664668`, 2026-11-21).
+(`f10611ee1f03f91ddae8185483a1ccfd3d664668`, 2026-11-21). Every build of it
+(native, Android, wasm) is patched so TDLib connects only to Telegram's data
+centers by IP: no DNS, no DNS-over-HTTPS, no Azure or Firebase config
+fetches (`docs/plans/tdlib-network.md`). What the app as a whole may contact
+is in `docs/plans/network-access.md`.
 
 `third_party/tdlib-rs` is FedericoBruzzone/tdlib-rs v1.4.0, with `tl/api.tl`
 replaced by that commit's `td_api.tl`. The crate generates Rust bindings from

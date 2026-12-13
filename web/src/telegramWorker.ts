@@ -13,7 +13,12 @@
 import type { Reply, Request } from './telegramProtocol'
 
 // Under the site's base path: / in the shells, /crm-chat/ on GitHub Pages.
-const TDLIB_DIR = `${import.meta.env.BASE_URL}tdlib/`
+// Absolute: this worker starts from a `blob:` URL (telegramWasm.ts), which
+// a root-relative path cannot be resolved against.
+const TDLIB_DIR = new URL(
+  `${import.meta.env.BASE_URL}tdlib/`,
+  self.location.origin,
+).href
 const WASM_JS = `${TDLIB_DIR}crm-chat-telegram-web.js`
 
 // One tab owns TDLib's files. A reloading page releases the lock when its

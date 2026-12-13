@@ -123,7 +123,10 @@ export const footer = <Message>(
     })
     .children(...children)
 
-const demoBody = (model: DemoModel, h: Html.H<DemoMessage>): View.Content<DemoMessage> =>
+const demoBody = (
+  model: DemoModel,
+  h: Html.H<DemoMessage>,
+): View.Content<DemoMessage> =>
   view(
     { label: 'Billing question' },
     [

@@ -1,0 +1,1035 @@
+/**
+ * The open chat's messages: their states (loading, failed, empty), rows
+ * (an album of photos and videos is one row), and what a bubble carries
+ * besides its text or media: the author in a group, "Forwarded from", the
+ * replied message, edited and deleted marks, earlier texts, a translation,
+ * and reactions. A message's context menu opens on a right click or a long
+ * press; in selection mode a tap picks it.
+ */
+import * as Option from 'effect/Option'
+import type { View } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+import { VirtualList } from 'effect/ui/kit'
+
+import { bubbleClass, tailClass } from './bubble'
+import {
+  type ChatFace,
+  type ChatLine,
+  countdownKey,
+  dayLabel,
+  dayOf,
+  faceFor,
+  hasOlder,
+} from './chatFace'
+import { onlyEmoji } from './emoji'
+import type { Chat } from './generated/core'
+import {
+  checkIcon,
+  checksIcon,
+  downIcon,
+  firstIcon,
+  forwardIcon,
+  pinIcon,
+} from './icons'
+import { type Model, customEmojiShown, isServerId, loadedFile } from './main'
+import { albumCell, mediaBubble, mediaLayout } from './mediaView'
+import { Message } from './message'
+import type { Poll } from './poll'
+import { pollView } from './pollView'
+import { customEmojiView, emojiText, richText } from './richText'
+import { commentsBar } from './topicsView'
+
+/** One row of the thread: a message, or an album sent together. */
+export type Row = {
+  readonly key: string
+  readonly lines: ReadonlyArray<ChatLine>
+}
+
+const inAlbum = (line: ChatLine): boolean =>
+  line.album !== undefined &&
+  (line.media?.kind === 'photo' || line.media?.kind === 'video')
+
+/** Lines as rows: consecutive photos and videos of one album share one. */
+export const rowsOf = (lines: ReadonlyArray<ChatLine>): Array<Row> => {
+  const rows: Array<{ key: string; lines: Array<ChatLine> }> = []
+  lines.forEach((line, index) => {
+    const last = rows.at(-1)
+    const previous = last?.lines.at(-1)
+    if (
+      last !== undefined &&
+      previous !== undefined &&
+      inAlbum(line) &&
+      inAlbum(previous) &&
+      previous.album === line.album &&
+      previous.mine === line.mine
+    ) {
+      last.lines.push(line)
+      return
+    }
+    rows.push({ key: line.id ?? `#${index}`, lines: [line] })
+  })
+  return rows
+}
+
+/**
+ * How many photos each row of an album holds, as Telegram lays them out:
+ * one wide on top of three, two side by side, rows of two and three.
+ */
+export const albumLayout = (count: number): Array<number> => {
+  if (count <= 2) {
+    return [count]
+  }
+  if (count === 3) {
+    return [1, 2]
+  }
+  if (count === 4) {
+    return [2, 2]
+  }
+  const rows: Array<number> = []
+  let left = count
+  while (left > 0) {
+    // Threes, ending with two twos rather than a lone one.
+    const take = left === 4 ? 2 : Math.min(3, left)
+    rows.push(take)
+    left -= take
+  }
+  return rows
+}
+
+/** A photo's shape in an album row, kept within sane bounds. */
+const ratioOf = (line: ChatLine): number => {
+  const media = line.media
+  const ratio =
+    media === undefined || media.width <= 0 || media.height <= 0
+      ? 1
+      : media.width / media.height
+  return Math.min(2.4, Math.max(0.55, ratio))
+}
+
+/** A colour per author, as Telegram tints names in groups. */
+const SENDER_COLORS = [
+  'text-[#e17076]',
+  'text-[#7bc862]',
+  'text-[#e5ca77]',
+  'text-[#65aadd]',
+  'text-[#a695e7]',
+  'text-[#ee7aae]',
+  'text-[#6ec9cb]',
+  'text-[#faa774]',
+] as const
+
+const senderColor = (id: string): string => {
+  let hash = 0
+  for (const character of id) {
+    hash = (hash * 31 + character.charCodeAt(0)) | 0
+  }
+  return (
+    SENDER_COLORS[Math.abs(hash) % SENDER_COLORS.length] ?? 'text-tg-primary'
+  )
+}
+
+const isLastInGroup = (rows: ReadonlyArray<Row>, index: number): boolean => {
+  const line = rows[index]?.lines[0]
+  const next = rows[index + 1]?.lines[0]
+  return line !== undefined && (next === undefined || next.mine !== line.mine)
+}
+
+const isFirstInGroup = (rows: ReadonlyArray<Row>, index: number): boolean => {
+  const line = rows[index]?.lines[0]
+  const previous = rows[index - 1]?.lines[0]
+  return (
+    line !== undefined &&
+    (previous === undefined ||
+      previous.mine !== line.mine ||
+      previous.sender?.id !== line.sender?.id)
+  )
+}
+
+const messageTail = (mine: boolean, h: Html.H<Message>) =>
+  h.span.attr('aria-hidden', 'true').class(tailClass(mine))
+
+/** The bubble's time, with "edited" before it as Telegram writes it. */
+/**
+ * How far a message this account sent has got, as Telegram marks it by its
+ * time: a spinner while it is on its way, one check once Telegram has it,
+ * two once the other side has read it.
+ */
+const deliveryMark = (
+  model: Model,
+  chatId: string,
+  line: ChatLine,
+  h: Html.H<Message>,
+) => {
+  if (!line.mine || line.failed !== undefined || line.deleted === true) {
+    return null
+  }
+  if (line.sending === true || line.id === undefined || !isServerId(line.id)) {
+    return h.span
+      .class(
+        'tg-delivery ml-1 inline-block size-[11px] animate-spin rounded-full border-[1.5px] border-current border-t-transparent align-[-1px]',
+      )
+      .attrs({ role: 'img', 'aria-label': 'Sending' })
+  }
+  const readOutbox = faceFor(model.faces, chatId).readOutbox
+  const read =
+    readOutbox !== undefined &&
+    /^\d+$/.test(readOutbox) &&
+    BigInt(line.id) <= BigInt(readOutbox)
+  return h.span
+    .class('tg-delivery ml-0.5 inline-flex align-[-3px] [&_svg]:size-[15px]')
+    .attrs({ role: 'img', 'aria-label': read ? 'Read' : 'Sent' })
+    .children(read ? checksIcon(h) : checkIcon(h))
+}
+
+const timeOf = (
+  model: Model,
+  chatId: string,
+  line: ChatLine,
+  h: Html.H<Message>,
+) =>
+  h.span
+    .class(
+      'bubble-time float-right -mr-1 -mb-[0.35rem] mt-[0.45rem] ml-[0.6rem] text-[11px] leading-none text-tg-bubble-meta',
+    )
+    .children(
+      line.deleted === true
+        ? h.span
+            .class('tg-deleted-mark mr-1 text-tg-danger')
+            .children('deleted')
+        : null,
+      line.pinned === true
+        ? h.span
+            .class(
+              'tg-pinned-mark mr-1 inline-flex align-[-2px] [&_svg]:size-3',
+            )
+            .attrs({ role: 'img', 'aria-label': 'Pinned' })
+            .children(pinIcon(h))
+        : null,
+      line.edited === true
+        ? h.span.class('tg-edited-mark mr-1').children('edited')
+        : null,
+      line.time,
+      deliveryMark(model, chatId, line, h),
+    )
+
+/** A group's message names its author, coloured, at the top of a run. */
+const senderName = (line: ChatLine, h: Html.H<Message>) =>
+  line.sender === undefined || line.sender.name === ''
+    ? null
+    : h.div
+        .class(
+          `tg-sender truncate px-0.5 pb-0.5 text-[14px] font-semibold leading-[1.2] ${senderColor(line.sender.id)} group-[.tg-bubble-visual]/bubble:px-[0.625rem] group-[.tg-bubble-visual]/bubble:pt-[0.375rem]`,
+        )
+        .children(line.sender.name)
+
+/**
+ * "Forwarded from", as Telegram shows it; a tap goes to the original
+ * message, or the sender's chat, or says why it cannot.
+ */
+const forwardedFrom = (line: ChatLine, h: Html.H<Message>) => {
+  const forward = line.forward
+  if (forward === undefined) {
+    return null
+  }
+  const name = forward.from || 'a hidden user'
+  return h.button
+    .class(
+      'tg-forwarded flex w-full min-w-0 cursor-pointer items-center gap-1 border-0 bg-transparent px-0.5 pb-1 text-left text-[13.5px] leading-[1.2] text-tg-primary group-[.bubble-out]/bubble:text-tg-bubble-meta group-[.tg-bubble-visual]/bubble:px-[0.625rem] group-[.tg-bubble-visual]/bubble:pt-[0.375rem]',
+    )
+    .attrs({
+      type: 'button',
+      'aria-label': `Go to the original message from ${name}`,
+    })
+    .on('click', Message.ClickedForwardedFrom({ forward }))
+    .children(
+      forwardIcon(h),
+      h.span.class('truncate').children(`Forwarded from ${name}`),
+    )
+}
+
+/** The replied message, as Telegram quotes it; a tap goes there. */
+const replyQuote = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
+  const reply = line.reply
+  if (reply === undefined) {
+    return null
+  }
+  const here = reply.chatId === undefined || reply.chatId === ''
+  return h.button
+    .class(
+      'tg-reply-quote mb-1 flex w-full min-w-[9rem] cursor-pointer flex-col overflow-hidden rounded-[6px] border-0 border-l-[3px] border-l-tg-primary bg-[color-mix(in_srgb,var(--tg-primary)_10%,transparent)] px-2 py-[3px] text-left group-[.bubble-out]/bubble:border-l-tg-bubble-meta group-[.bubble-out]/bubble:bg-[color-mix(in_srgb,var(--tg-bubble-meta)_14%,transparent)] group-[.tg-bubble-visual]/bubble:mx-[0.375rem] group-[.tg-bubble-visual]/bubble:mt-[0.375rem] group-[.tg-bubble-visual]/bubble:w-[calc(100%-0.75rem)]',
+    )
+    .attrs({
+      type: 'button',
+      'aria-label': `Reply to ${reply.sender || 'a message'}: ${reply.text}`,
+    })
+    .on(
+      'click',
+      here
+        ? Message.ClickedQuote({ chatId, messageId: reply.messageId })
+        : Message.CompletedQuietly(),
+    )
+    .children(
+      h.span
+        .class(
+          'truncate text-[13.5px] font-semibold leading-[1.25] text-tg-primary group-[.bubble-out]/bubble:text-tg-bubble-meta',
+        )
+        .children(reply.sender || 'Message'),
+      h.span
+        .class('truncate text-[13.5px] leading-[1.25] text-tg-bubble-text')
+        .children(...emojiText(reply.text || 'Message', h)),
+    )
+}
+
+/** Texts it had before someone edited it (this client's copy). */
+const earlierTexts = (
+  model: Model,
+  chatId: string,
+  line: ChatLine,
+  h: Html.H<Message>,
+) => {
+  const earlier = line.earlier ?? []
+  if (earlier.length === 0 || line.id === undefined) {
+    return null
+  }
+  const key = countdownKey(chatId, line.id)
+  const shown = model.shownEarlier.includes(key)
+  return h.div
+    .class('tg-earlier mt-1 text-[13px] leading-[1.3] text-tg-bubble-meta')
+    .children(
+      h.button
+        .class(
+          'cursor-pointer border-0 bg-transparent p-0 text-[13px] underline-offset-2 hover:underline text-tg-bubble-meta',
+        )
+        .attrs({ type: 'button', 'aria-expanded': shown ? 'true' : 'false' })
+        .on('click', Message.ClickedShowEarlier({ key }))
+        .children(
+          shown
+            ? 'Hide earlier versions'
+            : `Edited · show ${earlier.length === 1 ? 'the original' : `${earlier.length} earlier versions`}`,
+        ),
+      shown
+        ? h.ol
+            .class('m-0 mt-0.5 list-none p-0')
+            .attrs({ 'aria-label': 'Earlier versions' })
+            .children(
+              ...earlier.map(text =>
+                h.li
+                  .class('whitespace-pre-wrap line-through decoration-[1px]')
+                  .children(...emojiText(text, h)),
+              ),
+            )
+        : null,
+    )
+}
+
+/** A translation under the text, the original kept above it. */
+const translation = (
+  model: Model,
+  chatId: string,
+  line: ChatLine,
+  h: Html.H<Message>,
+) => {
+  if (line.id === undefined) {
+    return null
+  }
+  const text = model.translations[countdownKey(chatId, line.id)]
+  if (text === undefined) {
+    return null
+  }
+  return h.div
+    .class(
+      'tg-translation mt-1 border-t border-[color-mix(in_srgb,var(--tg-bubble-meta)_35%,transparent)] pt-1 text-[15px] italic whitespace-pre-wrap group-[.tg-bubble-visual]/bubble:px-[0.625rem]',
+    )
+    .attrs({ role: 'note', 'aria-label': 'Translation' })
+    .children(
+      ...(text === ''
+        ? ['Translating…']
+        : text === 'failed'
+          ? ['Telegram could not translate this message.']
+          : emojiText(text, h)),
+    )
+}
+
+// A reaction's emoji in its chip.
+const REACTION_EMOJI = 'inline-block size-[18px] object-contain'
+
+/**
+ * Reactions under the message; a tap adds or takes back one's own. Custom
+ * emoji reactions (Premium's) show, but only Premium can add them.
+ */
+const reactionsRow = (
+  model: Model,
+  chatId: string,
+  line: ChatLine,
+  h: Html.H<Message>,
+) => {
+  const reactions = line.reactions ?? []
+  if (reactions.length === 0 || line.id === undefined) {
+    return null
+  }
+  const messageId = line.id
+  return h.div
+    .class(
+      'tg-reactions mt-1 flex flex-wrap gap-1 group-[.tg-bubble-visual]/bubble:px-[0.5rem] group-[.tg-bubble-visual]/bubble:pb-[0.375rem] group-[.tg-bare]/bubble:mt-1',
+    )
+    .attrs({ role: 'group', 'aria-label': 'Reactions' })
+    .children(
+      ...reactions.map(reaction =>
+        h.button
+          .key(reaction.custom ?? reaction.emoji)
+          .class(
+            `tg-reaction flex h-[1.75rem] cursor-pointer items-center gap-1 rounded-full border-0 px-2 text-[13px] font-semibold ${
+              reaction.chosen
+                ? 'bg-tg-primary text-tg-primary-text group-[.bubble-out]/bubble:bg-tg-bubble-meta'
+                : 'bg-[color-mix(in_srgb,var(--tg-primary)_14%,transparent)] text-tg-primary group-[.bubble-out]/bubble:bg-[color-mix(in_srgb,var(--tg-bubble-meta)_18%,transparent)] group-[.bubble-out]/bubble:text-tg-bubble-meta'
+            }`,
+          )
+          .attrs({
+            type: 'button',
+            'aria-pressed': reaction.chosen ? 'true' : 'false',
+            'aria-label': `${reaction.custom === undefined ? reaction.emoji : 'Custom emoji'} ${reaction.count}`,
+          })
+          .on(
+            'click',
+            reaction.custom === undefined
+              ? Message.ClickedReaction({
+                  chatId,
+                  messageId,
+                  emoji: reaction.emoji,
+                })
+              : Message.CompletedQuietly(),
+          )
+          .children(
+            h.span
+              .class('flex text-[15px] leading-none')
+              .children(...reactionEmoji(model, reaction, h)),
+            String(reaction.count),
+          ),
+      ),
+    )
+}
+
+/** What sits above a bubble's text or media. */
+const headerOf = (
+  chat: Chat,
+  line: ChatLine,
+  first: boolean,
+  h: Html.H<Message>,
+): ReadonlyArray<View.Input<Message>> => [
+  // Groups name the author at the top of each run; channels and private
+  // chats do not.
+  chat.kind === 'Group' && !line.mine && first ? senderName(line, h) : null,
+  forwardedFrom(line, h),
+  replyQuote(chat.id, line, h),
+]
+
+/** The fixture preview's stand-in picture over a caption. */
+const photoArt = (h: Html.H<Message>) =>
+  h.svg
+    .class('absolute inset-0 size-full')
+    .attrs({
+      viewBox: '0 0 240 144',
+      preserveAspectRatio: 'xMidYMid slice',
+      'aria-hidden': 'true',
+    })
+    .children(
+      h.circle.attrs({ cx: '184', cy: '38', r: '14', fill: '#ffe7a3' }),
+      h.path.attrs({
+        d: 'M0 112 52 64l34 30 44-46 58 56 52-30v70H0z',
+        fill: 'rgba(255,255,255,0.22)',
+      }),
+      h.path.attrs({
+        d: 'M0 128 64 92l40 22 50-34 86 48v16H0z',
+        fill: 'rgba(0,0,0,0.22)',
+      }),
+    )
+
+/** A fixture line's captioned picture (the preview has no real media). */
+const fixtureCaption = (caption: string, h: Html.H<Message>) =>
+  h.div
+    .class('-mx-2 -mt-1 mb-[0.4rem] overflow-hidden rounded-[0.8rem]')
+    .children(
+      h.div
+        .class(
+          'relative h-[9.5rem] min-w-[15rem] bg-[linear-gradient(160deg,#6aa7d8_0%,#8f7fd8_55%,#3d4a7a_100%)]',
+        )
+        .children(
+          photoArt(h),
+          h.span
+            .class(
+              'absolute bottom-2 left-2 rounded-full bg-black/35 px-2 py-[0.1rem] text-[12px] text-white',
+            )
+            .children(caption),
+        ),
+    )
+
+/** A reaction's emoji: Apple's image, or a custom emoji's sticker. */
+const reactionEmoji = (
+  model: Model,
+  reaction: { readonly emoji: string; readonly custom?: string | undefined },
+  h: Html.H<Message>,
+): Array<View.Input<Message>> => {
+  if (reaction.custom === undefined) {
+    return emojiText(reaction.emoji, h, REACTION_EMOJI)
+  }
+  const shown = customEmojiShown(model)(reaction.custom)
+  return shown === undefined
+    ? [h.span.class(`${REACTION_EMOJI} rounded-full bg-current/20`)]
+    : [customEmojiView(shown, 'Custom emoji', h, REACTION_EMOJI)]
+}
+
+/**
+ * Whether a text message shows big and without a bubble, as Telegram shows
+ * it: one emoji with Telegram's animation, or up to three emoji and
+ * nothing else. A reply or a forward keeps its bubble.
+ */
+const bigEmoji = (line: ChatLine): boolean =>
+  line.media === undefined &&
+  line.reply === undefined &&
+  line.forward === undefined &&
+  line.deleted !== true &&
+  (line.entities ?? []).every(entity => entity.type === 'customEmoji') &&
+  (line.bigEmoji !== undefined || onlyEmoji(line.text) > 0)
+
+// Emoji sizes for a message of one, two or three emoji.
+const BIG_SIZES = ['size-[5rem]', 'size-[3.75rem]', 'size-[3.25rem]']
+
+/** A big emoji message: Telegram's animation, or the emoji themselves. */
+const bigEmojiBubble = (
+  model: Model,
+  chat: Chat,
+  line: ChatLine,
+  h: Html.H<Message>,
+): ReadonlyArray<View.Input<Message>> => {
+  const animation = line.bigEmoji
+  const src =
+    animation === undefined ? undefined : loadedFile(model, animation.fileId)
+  const content =
+    animation !== undefined
+      ? h.div
+          .class('tg-big-emoji relative size-[8.5rem]')
+          .attrs({ role: 'img', 'aria-label': line.text })
+          .children(
+            src === undefined
+              ? h.div
+                  .class('flex size-full items-center justify-center')
+                  .children(
+                    ...emojiText(line.text, h, 'size-[5rem] object-contain'),
+                  )
+              : customEmojiView(
+                  { src, mime: animation.mime },
+                  line.text,
+                  h,
+                  'block size-full object-contain',
+                ),
+          )
+      : h.div
+          .class('tg-big-emoji flex items-center gap-1 leading-none')
+          .attrs({ role: 'img', 'aria-label': line.text })
+          .children(
+            ...richText(
+              line.text.trim(),
+              line.entities,
+              customEmojiShown(model),
+              h,
+              `inline-block object-contain ${BIG_SIZES[onlyEmoji(line.text) - 1] ?? BIG_SIZES[0]}`,
+            ),
+          )
+  return [
+    content,
+    h.span
+      .class(
+        'tg-big-emoji-time pointer-events-none absolute right-0 bottom-0 z-2 rounded-full bg-[rgba(0,0,0,0.42)] px-[7px] py-[2px] [&_.bubble-time]:float-none [&_.bubble-time]:m-0 [&_.bubble-time]:text-white',
+      )
+      .children(timeOf(model, chat.id, line, h)),
+    earlierTexts(model, chat.id, line, h),
+    reactionsRow(model, chat.id, line, h),
+  ]
+}
+
+/** A poll's bubble content: the poll (pollView.ts), then the time. */
+const pollBubble = (
+  model: Model,
+  chat: Chat,
+  line: ChatLine,
+  poll: Poll,
+  first: boolean,
+  tail: boolean,
+  h: Html.H<Message>,
+): ReadonlyArray<View.Input<Message>> => [
+  ...headerOf(chat, line, first, h),
+  pollView(model, chat.id, line, poll, h),
+  timeOf(model, chat.id, line, h),
+  reactionsRow(model, chat.id, line, h),
+  tail ? messageTail(line.mine, h) : null,
+]
+
+/** A text message's bubble content. */
+const textBubble = (
+  model: Model,
+  chat: Chat,
+  line: ChatLine,
+  first: boolean,
+  tail: boolean,
+  h: Html.H<Message>,
+): ReadonlyArray<View.Input<Message>> => [
+  ...headerOf(chat, line, first, h),
+  line.caption === undefined ? null : fixtureCaption(line.caption, h),
+  h.span
+    .class(
+      line.deleted === true
+        ? 'tg-text whitespace-pre-wrap opacity-70'
+        : 'tg-text whitespace-pre-wrap',
+    )
+    .children(
+      ...richText(line.text, line.entities, customEmojiShown(model), h),
+    ),
+  timeOf(model, chat.id, line, h),
+  earlierTexts(model, chat.id, line, h),
+  translation(model, chat.id, line, h),
+  reactionsRow(model, chat.id, line, h),
+  tail ? messageTail(line.mine, h) : null,
+]
+
+/** An album: its photos and videos in rows, the caption and time below. */
+const albumBubble = (
+  model: Model,
+  chat: Chat,
+  lines: ReadonlyArray<ChatLine>,
+  first: boolean,
+  h: Html.H<Message>,
+): ReadonlyArray<View.Input<Message>> => {
+  const head = lines[0]
+  const last = lines.at(-1)
+  if (head === undefined || last === undefined) {
+    return []
+  }
+  const caption = lines.find(line => line.text !== '')
+  let at = 0
+  const grid = albumLayout(lines.length).map((count, row) => {
+    const cells = lines.slice(at, at + count)
+    at += count
+    return h.div
+      .key(`row${row}`)
+      .class('flex gap-[2px]')
+      .children(
+        ...cells.map(line => {
+          const cell = h.div.key(line.id ?? `${row}`).class('contents')
+          // Each photo has its own menu: Save and Reply act on it.
+          return (
+            line.id !== undefined && isServerId(line.id)
+              ? cell.on(
+                  'contextmenu',
+                  ({ x, y }) =>
+                    Message.OpenedMessageMenu({
+                      chatId: chat.id,
+                      messageId: line.id ?? '',
+                      x,
+                      y,
+                    }),
+                  { preventDefault: true },
+                )
+              : cell
+          ).children(albumCell(model, chat.id, line, ratioOf(line), h))
+        }),
+      )
+  })
+  const reactions = lines.find(line => (line.reactions ?? []).length > 0)
+  return [
+    ...headerOf(chat, head, first, h),
+    h.div
+      .class('tg-album flex w-[min(22.5rem,75vw)] flex-col gap-[2px]')
+      .attrs({ role: 'group', 'aria-label': `Album of ${lines.length}` })
+      .children(...grid),
+    caption === undefined
+      ? h.span
+          .class(
+            'pointer-events-none absolute right-[6px] bottom-[6px] z-2 rounded-full bg-[rgba(0,0,0,0.42)] px-[7px] py-[2px] [&_.bubble-time]:float-none [&_.bubble-time]:m-0 [&_.bubble-time]:text-white',
+          )
+          .children(timeOf(model, chat.id, last, h))
+      : h.div
+          .class(
+            'px-[0.625rem] py-[0.375rem] whitespace-pre-wrap [overflow-wrap:anywhere]',
+          )
+          .children(
+            ...richText(
+              caption.text,
+              caption.entities,
+              customEmojiShown(model),
+              h,
+            ),
+            timeOf(model, chat.id, last, h),
+          ),
+    reactions === undefined ? null : reactionsRow(model, chat.id, reactions, h),
+  ]
+}
+
+/** A selection mark beside a message in selection mode. */
+const selectMark = (selected: boolean, h: Html.H<Message>) =>
+  h.span
+    .class(
+      `flex size-[1.375rem] shrink-0 items-center justify-center self-center rounded-full border-2 ${
+        selected
+          ? 'border-tg-primary bg-tg-primary text-tg-primary-text'
+          : 'border-white/80 bg-black/10'
+      }`,
+    )
+    .attrs({ 'aria-hidden': 'true' })
+    .children(selected ? checkIcon(h) : null)
+
+const failedActionClass =
+  'cursor-pointer border-0 bg-transparent font-semibold text-tg-primary'
+
+/** Under a message Telegram refused: why, and Retry or Delete. */
+const failedRow = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
+  const messageId = line.id ?? ''
+  return h.div
+    .class('tg-failed mt-1 flex items-center gap-2 text-[13px] text-tg-danger')
+    .attr('role', 'alert')
+    .children(
+      h.span
+        .class(
+          'inline-flex size-[18px] items-center justify-center rounded-full bg-tg-danger text-[12px] font-bold text-white',
+        )
+        .attr('aria-hidden', 'true')
+        .children('!'),
+      h.span.children('Not sent'),
+      line.failed?.retry === true
+        ? h.button
+            .class(failedActionClass)
+            .attrs({ type: 'button', 'aria-label': 'Retry sending' })
+            .on('click', Message.ClickedRetrySend({ chatId, messageId }))
+            .children('Retry')
+        : null,
+      h.button
+        .class(failedActionClass)
+        .attrs({ type: 'button', 'aria-label': 'Delete unsent message' })
+        .on('click', Message.ClickedDeleteFailed({ chatId, messageId }))
+        .children('Delete'),
+    )
+}
+
+/** One row of the thread: a day pill when the day changes, then the bubble. */
+const rowView = (
+  model: Model,
+  chat: Chat,
+  rows: ReadonlyArray<Row>,
+  index: number,
+  h: Html.H<Message>,
+) => {
+  const row = rows[index]
+  const line = row?.lines[0]
+  if (row === undefined || line === undefined) {
+    return []
+  }
+  const tail = isLastInGroup(rows, index)
+  const first = isFirstInGroup(rows, index)
+  const previous = rows[index - 1]?.lines.at(-1)
+  const newDay =
+    line.date !== undefined &&
+    (previous?.date === undefined || dayOf(previous.date) !== dayOf(line.date))
+  const album = row.lines.length > 1
+  const messageId = line.id
+  const selection = Option.getOrUndefined(
+    Option.filter(model.selection, current => current.chatId === chat.id),
+  )
+  const selected =
+    selection !== undefined &&
+    row.lines.some(
+      item => item.id !== undefined && selection.ids.includes(item.id),
+    )
+  const jumped = Option.exists(
+    model.jump,
+    jump =>
+      jump.chatId === chat.id &&
+      row.lines.some(item => item.id === jump.messageId),
+  )
+  const content = album
+    ? albumBubble(model, chat, row.lines, first, h)
+    : line.media !== undefined
+      ? [
+          ...headerOf(chat, line, first, h),
+          ...mediaBubble(
+            model,
+            chat.id,
+            line,
+            timeOf(model, chat.id, line, h),
+            tail ? messageTail(line.mine, h) : null,
+            h,
+          ),
+          earlierTexts(model, chat.id, line, h),
+          translation(model, chat.id, line, h),
+          reactionsRow(model, chat.id, line, h),
+        ]
+      : line.poll !== undefined
+        ? pollBubble(model, chat, line, line.poll, first, tail, h)
+        : bigEmoji(line)
+          ? bigEmojiBubble(model, chat, line, h)
+          : textBubble(model, chat, line, first, tail, h)
+  const bubble = h.div
+    .class(
+      bubbleClass(
+        line.mine,
+        tail && !album,
+        album
+          ? line.text === '' && row.lines.every(item => item.text === '')
+            ? 'visual-only'
+            : 'visual'
+          : line.media !== undefined
+            ? mediaLayout(line)
+            : bigEmoji(line)
+              ? 'bare'
+              : 'text',
+      ),
+    )
+    // A channel post's comments bar, at the bubble's foot (topicsView.ts).
+    .children(...content, commentsBar(model, chat, row.lines, h))
+  // Sent messages have a menu and can be swiped to reply to.
+  const actionable = messageId !== undefined && isServerId(messageId)
+  const holder = h.div.class(
+    `tg-message relative flex gap-2 pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] ${line.mine ? 'justify-end' : 'justify-start'}${line.failed === undefined ? '' : ' flex-col items-end'}${jumped ? ' tg-jumped animate-jump-highlight rounded-xl' : ''}${selection === undefined ? '' : ' cursor-pointer'}${line.deleted === true ? ' tg-deleted' : ''}`,
+  )
+  const withAttrs = actionable
+    ? holder.attrs({
+        'data-message-id': messageId,
+        ...(selection === undefined
+          ? {}
+          : { 'aria-selected': selected ? 'true' : 'false' }),
+      })
+    : holder
+  // In selection mode a tap picks or drops the message; otherwise a right
+  // click or a long press opens its menu.
+  const interactive = !actionable
+    ? withAttrs
+    : selection !== undefined
+      ? withAttrs
+      : withAttrs.on(
+          'contextmenu',
+          ({ x, y }) =>
+            Message.OpenedMessageMenu({ chatId: chat.id, messageId, x, y }),
+          { preventDefault: true },
+        )
+  return [
+    newDay && line.date !== undefined
+      ? h.div
+          .class(
+            'mx-auto mt-2 mb-[0.625rem] w-fit rounded-full bg-tg-pill px-[0.625rem] py-1 text-[14px] font-medium text-white',
+          )
+          .children(dayLabel(line.date))
+      : null,
+    interactive.children(
+      selection === undefined ? null : selectMark(selected, h),
+      // While selecting, a tap anywhere on the message picks it, not what
+      // is inside it (a photo, a player).
+      selection === undefined || !actionable
+        ? null
+        : h.button
+            .class(
+              'absolute inset-0 z-10 cursor-pointer rounded-xl border-0 bg-transparent',
+            )
+            .attrs({
+              type: 'button',
+              'aria-label': selected ? 'Deselect message' : 'Select message',
+            })
+            .on('click', Message.ToggledSelected({ messageId })),
+      bubble,
+      line.failed === undefined ? null : failedRow(chat.id, line, h),
+    ),
+  ]
+}
+
+const scrollClass =
+  'tg-scroll overscroll-contain [scrollbar-color:color-mix(in_srgb,var(--tg-muted)_45%,transparent)_transparent] [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-[3px] [&::-webkit-scrollbar-thumb]:bg-[color-mix(in_srgb,var(--tg-muted)_45%,transparent)]'
+
+const statePill =
+  'rounded-full bg-black/35 px-[0.9rem] py-[0.45rem] text-[14px] text-white'
+
+/** Placeholder bubbles while a chat's history loads. */
+const loadingBubbles = (h: Html.H<Message>) =>
+  h.div
+    .class(
+      'flex min-h-0 flex-1 flex-col justify-end gap-2 overflow-hidden px-3 py-3 md:px-4',
+    )
+    .attrs({ role: 'status', 'aria-label': 'Loading messages' })
+    .children(
+      ...[
+        [false, 58],
+        [true, 42],
+        [false, 70],
+        [false, 36],
+        [true, 52],
+      ].map(([mine, width], index) =>
+        h.div
+          .key(`skeleton${index}`)
+          .class(
+            `mx-auto flex w-full max-w-(--tg-column) ${mine === true ? 'justify-end' : 'justify-start'}`,
+          )
+          .children(
+            h.div
+              .class(
+                'h-9 animate-skeleton-pulse rounded-[0.9375rem] bg-[color-mix(in_srgb,var(--tg-panel)_70%,transparent)] motion-reduce:animate-none',
+              )
+              .style({
+                width: `${String(width)}%`,
+                animationDelay: `${index * 120}ms`,
+              }),
+          ),
+      ),
+      h.p
+        .class(`${statePill} mx-auto mt-2 w-fit`)
+        .children('Loading messages…'),
+    )
+
+/**
+ * The thread: messages, or what is happening instead (loading, failed,
+ * none yet). Scrolls to the newest, or to a message the page jumped to.
+ */
+const FLOAT_BUTTON =
+  'flex size-12 cursor-pointer items-center justify-center rounded-full border-0 bg-tg-panel text-tg-muted shadow-[0_1px_4px_rgba(0,0,0,0.25)]'
+
+export const threadView = (
+  model: Model,
+  chat: Chat,
+  face: ChatFace,
+  h: Html.H<Message>,
+) => {
+  if (face.lines.length === 0) {
+    if (face.history === 'Loading') {
+      return loadingBubbles(h)
+    }
+    if (face.history === 'Failed') {
+      return h.div
+        .class('flex min-h-0 flex-1 flex-col items-center justify-center gap-3')
+        .attr('role', 'alert')
+        .children(
+          h.p.class(statePill).children('Could not load messages'),
+          h.button
+            .class(
+              'cursor-pointer rounded-full border-0 bg-tg-primary px-4 py-2 text-[14px] font-semibold text-tg-primary-text',
+            )
+            .attrs({ type: 'button' })
+            .on('click', Message.ClickedRetryHistory({ id: chat.id }))
+            .children('Retry'),
+        )
+    }
+    return h.div
+      .class('flex min-h-0 flex-1 items-center justify-center')
+      .children(
+        h.p
+          .class(statePill)
+          .attr('role', 'status')
+          .children(
+            face.history === 'Loaded'
+              ? 'No messages here yet'
+              : 'No messages yet',
+          ),
+      )
+  }
+  const rows = rowsOf(face.lines)
+  const jump = Option.getOrUndefined(
+    Option.filter(model.jump, current => current.chatId === chat.id),
+  )
+  const jumpRow =
+    jump === undefined
+      ? undefined
+      : rows.find(row => row.lines.some(line => line.id === jump.messageId))
+  const detached = face.newer !== undefined
+  return h.div.class('relative flex min-h-0 flex-1 flex-col').children(
+    VirtualList(h, {
+      key: `thread:${chat.id}`,
+      props: {
+        // Keyed by message id: an older page added before the loaded rows
+        // leaves the rows on screen in place.
+        keys: rows.map(row => row.key),
+        itemSize: 48,
+        dataset: chat.id,
+        initialCount: 30,
+        contentAlignment: 'end',
+        // Newer messages are not loaded after a jump: no following the end.
+        followEnd: !detached,
+        // Space for the next older page while one may exist.
+        reserveStart: hasOlder(face) ? 240 : 0,
+        scrollTo:
+          jump === undefined || jumpRow === undefined
+            ? {
+                target: { _tag: 'End' },
+                id: `${chat.id}:end:${model.endNonce}`,
+              }
+            : {
+                target: { _tag: 'Key', key: jumpRow.key },
+                align: 'center',
+                id: `${chat.id}:${jump.nonce}`,
+              },
+      },
+      onEmit: {
+        Scrolled: ({ first, last, atEnd }) =>
+          detached && last >= rows.length - 3
+            ? Message.ScrolledThreadEnd({ id: chat.id })
+            : Message.ScrolledThread({ id: chat.id, first, atEnd }),
+      },
+      view: virtualList =>
+        virtualList
+          .viewport(
+            h.div.class(
+              `${scrollClass} min-h-0 flex-1 overflow-y-auto px-3 py-3 md:px-4`,
+            ),
+          )
+          .children(
+            virtualList
+              .list(h.div.class('mx-auto w-full max-w-(--tg-column)'))
+              .children(
+                virtualList.items.map(index =>
+                  virtualList
+                    .item({
+                      element: h.div.key(
+                        rows[index]?.key ?? `${chat.id}:${index}`,
+                      ),
+                      index,
+                    })
+                    .class(
+                      index === rows.length - 1
+                        ? ''
+                        : isLastInGroup(rows, index)
+                          ? 'pb-2'
+                          : 'pb-1',
+                    )
+                    .children(...rowView(model, chat, rows, index, h)),
+                ),
+              ),
+          ),
+    }),
+    // Scrolled up (or after a jump): round buttons over the thread's
+    // corner, to its first message and to its newest.
+    detached || !model.threadAtEnd
+      ? h.div
+          .class('absolute right-4 bottom-3 z-10 flex flex-col gap-2')
+          .children(
+            h.button
+              .class(FLOAT_BUTTON)
+              .attrs({
+                type: 'button',
+                'aria-label': 'Go to first message',
+                title: 'Go to first message',
+              })
+              .on('click', Message.ClickedFirstMessage())
+              .children(firstIcon(h)),
+            h.button
+              .class(FLOAT_BUTTON)
+              .attrs({
+                type: 'button',
+                'aria-label': 'Scroll to newest messages',
+              })
+              .on('click', Message.ClickedScrollDown())
+              .children(downIcon(h)),
+          )
+      : null,
+    face.newer === 'Loading'
+      ? h.div
+          .class(
+            'pointer-events-none absolute bottom-3 left-1/2 z-5 -translate-x-1/2 rounded-full bg-black/45 px-3 py-1 text-[0.8125rem] text-white',
+          )
+          .attr('role', 'status')
+          .children('Loading newer messages…')
+      : null,
+  )
+}

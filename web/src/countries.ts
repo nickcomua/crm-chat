@@ -47,13 +47,21 @@ export const countries: ReadonlyArray<Country> = [
     iso: 'AT',
     name: 'Austria',
     dial: '+43',
-    flag: { kind: 'bands', axis: 'y', colors: ['#ED2939', '#FFFFFF', '#ED2939'] },
+    flag: {
+      kind: 'bands',
+      axis: 'y',
+      colors: ['#ED2939', '#FFFFFF', '#ED2939'],
+    },
   },
   {
     iso: 'BE',
     name: 'Belgium',
     dial: '+32',
-    flag: { kind: 'bands', axis: 'x', colors: ['#000000', '#FAE042', '#ED2939'] },
+    flag: {
+      kind: 'bands',
+      axis: 'x',
+      colors: ['#000000', '#FAE042', '#ED2939'],
+    },
   },
   {
     iso: 'DK',
@@ -71,37 +79,61 @@ export const countries: ReadonlyArray<Country> = [
     iso: 'FR',
     name: 'France',
     dial: '+33',
-    flag: { kind: 'bands', axis: 'x', colors: ['#0055A4', '#FFFFFF', '#EF4135'] },
+    flag: {
+      kind: 'bands',
+      axis: 'x',
+      colors: ['#0055A4', '#FFFFFF', '#EF4135'],
+    },
   },
   {
     iso: 'DE',
     name: 'Germany',
     dial: '+49',
-    flag: { kind: 'bands', axis: 'y', colors: ['#000000', '#DD0000', '#FFCE00'] },
+    flag: {
+      kind: 'bands',
+      axis: 'y',
+      colors: ['#000000', '#DD0000', '#FFCE00'],
+    },
   },
   {
     iso: 'GR',
     name: 'Greece',
     dial: '+30',
-    flag: { kind: 'bands', axis: 'y', colors: ['#0D5EAF', '#FFFFFF', '#0D5EAF'] },
+    flag: {
+      kind: 'bands',
+      axis: 'y',
+      colors: ['#0D5EAF', '#FFFFFF', '#0D5EAF'],
+    },
   },
   {
     iso: 'HU',
     name: 'Hungary',
     dial: '+36',
-    flag: { kind: 'bands', axis: 'y', colors: ['#CE2939', '#FFFFFF', '#477050'] },
+    flag: {
+      kind: 'bands',
+      axis: 'y',
+      colors: ['#CE2939', '#FFFFFF', '#477050'],
+    },
   },
   {
     iso: 'IE',
     name: 'Ireland',
     dial: '+353',
-    flag: { kind: 'bands', axis: 'x', colors: ['#169B62', '#FFFFFF', '#FF883E'] },
+    flag: {
+      kind: 'bands',
+      axis: 'x',
+      colors: ['#169B62', '#FFFFFF', '#FF883E'],
+    },
   },
   {
     iso: 'IT',
     name: 'Italy',
     dial: '+39',
-    flag: { kind: 'bands', axis: 'x', colors: ['#009246', '#FFFFFF', '#CE2B37'] },
+    flag: {
+      kind: 'bands',
+      axis: 'x',
+      colors: ['#009246', '#FFFFFF', '#CE2B37'],
+    },
   },
   {
     iso: 'JP',
@@ -113,7 +145,11 @@ export const countries: ReadonlyArray<Country> = [
     iso: 'NL',
     name: 'Netherlands',
     dial: '+31',
-    flag: { kind: 'bands', axis: 'y', colors: ['#AE1C28', '#FFFFFF', '#21468B'] },
+    flag: {
+      kind: 'bands',
+      axis: 'y',
+      colors: ['#AE1C28', '#FFFFFF', '#21468B'],
+    },
   },
   {
     iso: 'NO',
@@ -142,7 +178,11 @@ export const countries: ReadonlyArray<Country> = [
     iso: 'ES',
     name: 'Spain',
     dial: '+34',
-    flag: { kind: 'bands', axis: 'y', colors: ['#AA151B', '#F1BF00', '#AA151B'] },
+    flag: {
+      kind: 'bands',
+      axis: 'y',
+      colors: ['#AA151B', '#F1BF00', '#AA151B'],
+    },
   },
   {
     iso: 'SE',
@@ -172,7 +212,12 @@ export const countries: ReadonlyArray<Country> = [
     iso: 'US',
     name: 'United States',
     dial: '+1',
-    flag: { kind: 'canton', stripe: '#B22234', gap: '#FFFFFF', canton: '#3C3B6E' },
+    flag: {
+      kind: 'canton',
+      stripe: '#B22234',
+      gap: '#FFFFFF',
+      canton: '#3C3B6E',
+    },
   },
 ]
 

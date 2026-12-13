@@ -71,7 +71,9 @@ const optionDescriptionId = (id: string, index: number): string =>
 const wrapIndex = (index: number, length: number): number =>
   ((index % length) + length) % length
 
-const orientationName = (orientation: Orientation): 'horizontal' | 'vertical' =>
+const orientationName = (
+  orientation: Orientation,
+): 'horizontal' | 'vertical' =>
   orientation === 'Horizontal' ? 'horizontal' : 'vertical'
 
 export const view = (
@@ -229,9 +231,7 @@ export const view = (
   const hidden = model.selectedValue.pipe(
     Option.flatMap(value =>
       inputs.name.pipe(
-        Option.map(name =>
-          h.input.attrs({ type: 'hidden', name, value }),
-        ),
+        Option.map(name => h.input.attrs({ type: 'hidden', name, value })),
       ),
     ),
     Option.getOrNull,

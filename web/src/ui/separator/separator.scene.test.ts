@@ -59,7 +59,10 @@ const HorizontalHarness = Html.component({
     PressedAfter: $ => $.evolve({ last: 'after' }),
   },
   view: (h, model) =>
-    h.div.children(separatorView({ isDecorative: false }, h), ...after(h, model)),
+    h.div.children(
+      separatorView({ isDecorative: false }, h),
+      ...after(h, model),
+    ),
 })
 
 test('decorative separators are hidden and semantic ones expose orientation', () => {

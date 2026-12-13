@@ -82,9 +82,7 @@ export const view = <Message>(
     })
     .disabled(isDisabled)
     .on('keydown', onKeyDown, { preventDefault: true })
-    .children(
-      h.span.class('ui-checkbox-indicator').attr('aria-hidden', 'true'),
-    )
+    .children(h.span.class('ui-checkbox-indicator').attr('aria-hidden', 'true'))
   const control = isInteractive
     ? baseControl.on('click', config.onToggle(toggled))
     : baseControl
