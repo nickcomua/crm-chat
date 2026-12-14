@@ -678,7 +678,6 @@
         # password is no protection; the file's permissions are.
         androidInstall = pkgs.writeShellScript "crm-chat-android-install" ''
           set -euo pipefail
-          tools=${android.home}/build-tools/${android.buildToolsVersion}
           export PATH=${pkgs.lib.makeBinPath [pkgs.jdk21]}:$PATH
           dir=''${XDG_DATA_HOME:-$HOME/.local/share}/crm-chat
           keystore=$dir/android-signing.p12
@@ -691,10 +690,25 @@
           fi
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
-          "$tools/zipalign" -P 16 -f 4 "''${1:-${androidApp}/crm-chat-unsigned.apk}" "$work/aligned.apk"
-          "$tools/apksigner" sign --ks "$keystore" --ks-pass pass:crm-chat \
-            --out "$work/crm-chat.apk" "$work/aligned.apk"
+          ${androidSign} "$keystore" "''${1:-${androidApp}/crm-chat-unsigned.apk}" "$work/crm-chat.apk"
           ${android.home}/platform-tools/adb install -r --no-incremental "$work/crm-chat.apk"
+        '';
+        # Aligns and signs an APK with the key in a PKCS12 keystore (password
+        # crm-chat, as android-install makes it), then prints the signing
+        # certificate's digests. The release job signs .#android with it.
+        androidSign = pkgs.writeShellScript "crm-chat-android-sign" ''
+          set -euo pipefail
+          if [ "$#" -ne 3 ]; then
+            echo "usage: android-sign KEYSTORE UNSIGNED-APK SIGNED-APK" >&2
+            exit 1
+          fi
+          export PATH=${pkgs.lib.makeBinPath [pkgs.jdk21]}:$PATH
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          ${android.buildTools}/zipalign -P 16 -f 4 "$2" "$work/aligned.apk"
+          ${android.buildTools}/apksigner sign --ks "$1" --ks-pass pass:crm-chat \
+            --out "$3" "$work/aligned.apk"
+          ${android.buildTools}/apksigner verify --print-certs "$3"
         '';
         regenerateTdlibBindings = pkgs.writeShellScript "regenerate-tdlib-bindings" ''
           set -euo pipefail
@@ -951,6 +965,10 @@
             android-install = {
               type = "app";
               program = "${androidInstall}";
+            };
+            android-sign = {
+              type = "app";
+              program = "${androidSign}";
             };
           }
           // {

@@ -48,6 +48,20 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           path: pages
+      # `nix flake check` already built the APK (unsigned); the release job
+      # signs and publishes it.
+      - name: Keep the APK for the release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          nix build .#android --accept-flake-config --print-build-logs --out-link android
+          cp android/crm-chat-unsigned.apk "$RUNNER_TEMP/"
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: android-unsigned
+          path: ${{ runner.temp }}/crm-chat-unsigned.apk
+          if-no-files-found: error
+          retention-days: 7
 
   pages:
     needs: check
@@ -65,3 +79,94 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v5
+
+  # Every push to main is a GitHub release with the Android app, signed with
+  # the key in the release environment's ANDROID_SIGNING_P12 secret: the
+  # keystore `nix run .#android-install` made, in base64. Only main may deploy
+  # to that environment, so a workflow on another branch cannot read the key.
+  # Android installs an update only over an app signed with the same key.
+  release:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    environment:
+      name: release
+      url: ${{ steps.publish.outputs.url }}
+    # One at a time, so the newest push is the latest release.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # All of main's history, to number the build.
+          fetch-depth: 0
+      - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://nix-community.cachix.org ${{ env.ATTIC_CACHE }}
+            extra-trusted-public-keys = nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs= ${{ env.ATTIC_PUBLIC_KEY }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-unsigned
+          path: ${{ runner.temp }}/unsigned
+      - name: Sign the APK
+        id: sign
+        env:
+          ANDROID_SIGNING_P12: ${{ secrets.ANDROID_SIGNING_P12 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ANDROID_SIGNING_P12" ]; then
+            echo "::error::The release environment has no ANDROID_SIGNING_P12 secret."
+            exit 1
+          fi
+          keystore=$RUNNER_TEMP/android-signing.p12
+          trap 'rm -f "$keystore"' EXIT
+          (umask 077 && printenv ANDROID_SIGNING_P12 | base64 -d > "$keystore")
+          # Main's own pushes and merges, one per release.
+          build=$(git rev-list --count --first-parent HEAD)
+          apk=$RUNNER_TEMP/crm-chat-build-$build.apk
+          nix run .#android-sign --accept-flake-config -- \
+            "$keystore" "$RUNNER_TEMP/unsigned/crm-chat-unsigned.apk" "$apk" |
+            tee "$RUNNER_TEMP/certificates"
+          cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/certificates")
+          {
+            echo "build=$build"
+            echo "apk=$apk"
+            echo "cert=$cert"
+          } >> "$GITHUB_OUTPUT"
+      - name: Publish the release
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ steps.sign.outputs.build }}
+          APK: ${{ steps.sign.outputs.apk }}
+          CERT: ${{ steps.sign.outputs.cert }}
+        run: |
+          set -euo pipefail
+          tag=build-$BUILD
+          # What the app's menu shows as its build (CRM_CHAT_BUILD in
+          # flake.nix): the version, the commit and its date in UTC.
+          version=$(jq -r .version desktop/tauri.conf.json)
+          commit=$(git rev-parse --short=7 HEAD)
+          day=$(TZ=UTC git log -1 --format=%cd --date=format-local:%F)
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            # A re-run of this workflow.
+            gh release upload "$tag" "$APK" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            notes=$(cat <<EOF
+          The Android app for phones and tablets with Android 7.0 or later (arm64 and x86_64). Its menu shows this build as \`$version · $commit · $day\`.
+
+          It installs as an update over earlier builds from these releases. An app signed with another key has to be uninstalled first, which deletes its data and Telegram logins.
+
+          - APK SHA-256: \`$(sha256sum "$APK" | cut -d' ' -f1)\`
+          - Signing certificate SHA-256: \`$CERT\`
+          EOF
+            )
+            gh release create "$tag" "$APK" --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "Build $BUILD · $version · $commit · $day" \
+              --notes "$notes" --generate-notes --latest
+          fi
+          echo "url=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url --jq .url)" >> "$GITHUB_OUTPUT"
