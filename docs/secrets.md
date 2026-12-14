@@ -118,6 +118,15 @@ the website built with the base path `/crm-chat/` (`CRM_CHAT_BASE` in
 `nix run .#integration-test-login` logs in to that build too, served under
 `/crm-chat/` by a static server (`integration/static-serve.mjs`).
 
+## The Android signing key
+
+The `release` job signs the APK it publishes from `main` with the release
+environment's `ANDROID_SIGNING_P12` secret, the keystore that
+`nix run .#android-install` keeps at
+`~/.local/share/crm-chat/android-signing.p12`, in base64. Only `main` may
+deploy to that environment. Anyone holding the key can sign an update that
+replaces the app and reads its Telegram sessions. See `docs/plans/android.md`.
+
 ## Providing values
 
 Store values in the BWS project selected by the user-local `bws` alias. From

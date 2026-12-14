@@ -32,6 +32,9 @@ in {
   # changing the SDK's platforms does not rebuild TDLib.
   ndk = "${composition.ndk-bundle}/libexec/android-sdk/ndk/${ndkVersion}";
   cmake = "${builtins.head composition.cmake}/libexec/android-sdk/cmake/${cmakeVersion}/bin";
+  # zipalign and apksigner on their own, so that signing an APK (the release
+  # job) does not download the whole SDK and NDK.
+  buildTools = "${builtins.head composition.build-tools}/libexec/android-sdk/build-tools/${buildToolsVersion}";
   # The oldest Android the app runs on (Tauri's default, Android 7.0).
   minSdk = 24;
 }

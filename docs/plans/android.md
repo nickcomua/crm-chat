@@ -61,7 +61,34 @@ a key it creates on first use at
 (`ANDROID_SERIAL` picks the device). Android accepts an update only from the
 same key, so keep that file; anyone holding it can sign an update that
 replaces the app and reads its Telegram session. The key is not in the
-repository or the Nix store. A release key is a later decision.
+repository or the Nix store.
+
+`nix run .#android-sign -- KEYSTORE UNSIGNED-APK SIGNED-APK` does the signing
+alone and prints the certificate's digests. It needs only the SDK build tools,
+not the whole SDK.
+
+## Releases
+
+Every push to `main` is a GitHub release, `build-N`, where N counts `main`'s
+own pushes and merges (`git rev-list --count --first-parent`). The `check`
+job keeps the unsigned APK it built; the `release` job signs it with
+`android-sign` and publishes `crm-chat-build-N.apk`. The release title
+matches the app menu's Build line (version, commit, date), and the notes give
+the APK's and the signing certificate's SHA-256 above GitHub's list of merged
+pull requests.
+
+The key is the release environment's `ANDROID_SIGNING_P12` secret: the
+keystore above in base64. Only `main` may deploy to that environment, so a
+workflow on another branch cannot read it. The releases and the user's own
+`android-install` builds share this key, so either installs over the other.
+To replace the secret:
+
+    base64 -w0 ~/.local/share/crm-chat/android-signing.p12 |
+      gh secret set ANDROID_SIGNING_P12 --env release --repo nickcomua/crm-chat
+
+Every release has the version code of version 0.1.0 (1000). Android
+installs a build with the same version code as an update, so builds can also
+go back to an older one.
 
 ## Data
 
