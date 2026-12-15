@@ -274,7 +274,7 @@ pub enum Update {
     Connection(Connection),
     /// A new message: incoming, sent from another device, or sent here.
     Message {
-        message: Message,
+        message: Box<Message>,
     },
     /// A message's text or caption changed.
     Edited {

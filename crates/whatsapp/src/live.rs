@@ -404,7 +404,7 @@ fn on_message(
             }
             match effect {
                 Effect::Inserted(row) => updates.push(Update::Message {
-                    message: view::message(db, &row, kind)?,
+                    message: Box::new(view::message(db, &row, kind)?),
                 }),
                 Effect::Reacted(message_id) => updates.push(Update::Reactions {
                     reactions: view::reactions(db, &chat_id, &message_id)?,

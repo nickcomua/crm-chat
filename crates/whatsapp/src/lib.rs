@@ -538,7 +538,7 @@ impl WhatsApp {
             })
             .map_err(store_error)?;
         self.inner.emit(Update::Message {
-            message: message.clone(),
+            message: Box::new(message.clone()),
         });
         if let Some(chat) = chat {
             self.inner.emit(Update::Chat { chat });
