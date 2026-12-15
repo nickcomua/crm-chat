@@ -13,6 +13,8 @@ use whatsapp_rust::pair_code::PairCodeOptions;
 use whatsapp_rust::prelude::{
     Bot, BotHandle, Client, Event, EventHandler, EventInterest, EventKind, Jid, SqliteStore,
 };
+use whatsapp_rust::wacore::store::DevicePropsOverride;
+use whatsapp_rust::waproto::whatsapp::device_props::PlatformType;
 
 use crate::model::{Account, Connection, LoginStep, Update};
 use crate::store::Store;
@@ -25,6 +27,17 @@ pub const SESSION_DB: &str = "session.db";
 pub const MESSAGES_DB: &str = "messages.db";
 /// The current login QR code.
 pub const QR_PNG: &str = "qr.png";
+
+/// What the phone lists this device as (Settings → Linked devices). It is
+/// what WhatsApp Web in Chrome on Linux registers, so the session looks
+/// like the official web client; whatsapp-rust's own default is an
+/// `os` of "rust" on an unknown platform. It is sent when linking, so a
+/// change here shows only on devices linked after it.
+fn device_props() -> DevicePropsOverride {
+    DevicePropsOverride::new()
+        .with_os("Linux")
+        .with_platform_type(PlatformType::CHROME)
+}
 
 /// The account's own JIDs and name.
 #[derive(Debug, Clone, Default)]
@@ -143,6 +156,7 @@ impl Inner {
         let (events, receiver) = mpsc::unbounded_channel();
         let mut builder = Bot::builder()
             .with_backend(backend)
+            .with_device_props(device_props())
             .with_event_handler(Forward(events));
         let linked = self
             .store
