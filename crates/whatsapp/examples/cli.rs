@@ -11,7 +11,8 @@
 //! update, and runs commands: the one on the command line (then exits), or
 //! one per line from standard input. Commands:
 //!
-//! - `chats`: the chat list, numbered; a number stands for its chat below.
+//! - `chats`: the chat list, numbered; a number stands for its chat below,
+//!   and so does `+PHONE` for a dialog (to write first to someone new).
 //! - `history CHAT [COUNT]`: the newest messages kept, oldest first.
 //! - `older CHAT`: asks the phone for older messages of the chat.
 //! - `send CHAT TEXT…`, `reply CHAT MESSAGE TEXT…`, `react CHAT MESSAGE EMOJI`
@@ -167,6 +168,10 @@ async fn run(args: Args) -> Result<(), String> {
 impl Cli {
     fn chat_id(&self, word: Option<&String>) -> Result<String, String> {
         let word = word.ok_or("which chat?")?;
+        if word.starts_with('+') {
+            return crm_chat_whatsapp::dialog_id(word)
+                .ok_or_else(|| format!("not a phone number: {word}"));
+        }
         match word.parse::<usize>() {
             Ok(number) if number >= 1 && number <= self.numbered.len() => {
                 Ok(self.numbered[number - 1].clone())

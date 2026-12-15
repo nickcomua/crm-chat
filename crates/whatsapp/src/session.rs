@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::Duration;
 
@@ -64,6 +65,8 @@ pub struct Inner {
     own: RwLock<Own>,
     /// Groups whose subject was asked for in this session.
     asked: Mutex<HashSet<String>>,
+    /// Group subjects and channel names were fetched since the last start.
+    titles_fetched: AtomicBool,
 }
 
 pub fn store_error(error: rusqlite::Error) -> Error {
@@ -91,6 +94,7 @@ impl Inner {
             client: RwLock::new(None),
             own: RwLock::new(Own::default()),
             asked: Mutex::new(HashSet::new()),
+            titles_fetched: AtomicBool::new(false),
         })
     }
 
@@ -130,6 +134,7 @@ impl Inner {
         if running.is_some() {
             return Ok(());
         }
+        self.titles_fetched.store(false, Ordering::Relaxed);
         let path = self.dir.join(SESSION_DB);
         let path = path
             .to_str()
@@ -258,7 +263,10 @@ impl Inner {
                 self.emit(Update::Connection(Connection::LoggedOut {
                     reason: format!("{:?}", logged_out.reason),
                 }));
-                Ok(())
+                // The session is dead: the next start links anew.
+                self.store
+                    .write(|db| db.set_meta("linked", ""))
+                    .map_err(store_error)
             }
             Event::StreamReplaced(_) => {
                 self.emit(Update::Connection(Connection::Replaced));
@@ -369,6 +377,9 @@ impl Inner {
         self.remember_account(&own)?;
         self.set_own(own);
         self.emit(Update::Connection(Connection::Ready));
+        if self.titles_fetched.swap(true, Ordering::Relaxed) {
+            return Ok(());
+        }
         // Group subjects and channel names: one request each, as WhatsApp
         // Web makes after connecting.
         let inner = self.clone();

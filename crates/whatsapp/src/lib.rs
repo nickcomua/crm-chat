@@ -504,8 +504,15 @@ impl WhatsApp {
     /// Sends a message and keeps it as sent.
     async fn send(&self, chat_id: &str, message: wa::Message) -> Result<Message, Error> {
         let client = self.inner.client()?;
-        let kind = self.chat(chat_id)?.kind;
         let jid = parse_chat(chat_id)?;
+        let own = self.inner.own();
+        let kind =
+            ids::chat_kind(&jid, &own.jids()).ok_or_else(|| Error::NoChat(chat_id.to_owned()))?;
+        // A first message to a person makes the dialog.
+        self.inner
+            .store
+            .write(|db| db.ensure_chat(chat_id, kind))
+            .map_err(store_error)?;
         let sent = client.send_message(jid, message).await.map_err(wa_error)?;
         let row = MessageRow {
             chat: chat_id.to_owned(),
@@ -545,6 +552,14 @@ impl WhatsApp {
         }
         Ok(message)
     }
+}
+
+/// The dialog id of a phone number (`+1 555 222 3333` →
+/// `15552223333@s.whatsapp.net`), to write to someone not in the chat list
+/// yet. `None` when there are no digits.
+pub fn dialog_id(phone: &str) -> Option<String> {
+    let digits: String = phone.chars().filter(char::is_ascii_digit).collect();
+    (!digits.is_empty()).then(|| format!("{digits}@s.whatsapp.net"))
 }
 
 fn parse_chat(chat_id: &str) -> Result<Jid, Error> {
@@ -654,6 +669,11 @@ mod tests {
             "ABC-_.._etc_passwd"
         );
         assert_eq!(mime_of("Report.PDF"), "application/pdf");
+        assert_eq!(
+            dialog_id("+1 555 222-3333").as_deref(),
+            Some("15552223333@s.whatsapp.net")
+        );
+        assert_eq!(dialog_id("none"), None);
         assert_eq!(mime_of("noext"), "application/octet-stream");
     }
 }
