@@ -1,15 +1,30 @@
 # Network access
 
-The app talks to Telegram's servers and nothing else. The one exception is a
-link the person taps: it opens in their own browser, mail or phone app
-(`open_link` in `desktop/src/lib.rs`, `openUrl` in `MainActivity.kt`, a new tab
-with `noopener,noreferrer` in the browser). The page never loads a link's
-target itself. It draws no link previews, and every picture, video, sticker
-and custom emoji comes from TDLib.
+A shell talks to the servers of the networks its accounts are on, and to
+nothing else. Telegram's servers are reached from every shell. WhatsApp,
+Instagram, Messenger, Discord and TikTok are reached from the desktop and
+Android shells only: their servers refuse a page on another origin, so the
+web shell offers Telegram alone and says the others are "Available in the
+desktop and Android apps" ([ADR 0003](../adr/0003-several-networks-one-chat-list.md)).
+No server of ours sits between a shell and a network, and none holds an
+account's login.
+
+Two exceptions, both started by the person:
+
+- **A link they tap** opens in their own browser, mail or phone app
+  (`open_link` in `desktop/src/lib.rs`, `openUrl` in `MainActivity.kt`, a new
+  tab with `noopener,noreferrer` in the browser). The page never loads a
+  link's target itself. A link preview's pictures and media are Telegram's
+  files and come from TDLib like any message file.
+- **Link media.** In the desktop and Android shells, `crates/linkmedia`
+  fetches the video, music or photos behind a TikTok, Instagram, YouTube
+  Shorts or YouTube Music link only when the person presses play or download
+  on it. A link arriving in a chat contacts no one. The web shell has no
+  link media: it shows Telegram's link preview, and a tap opens the link.
 
 ## What each shell contacts
 
-- **Website.** The page's own files come from the host that serves it (GitHub
+- **Web shell.** The page's own files come from the host that serves it (GitHub
   Pages, or `vite dev`): the bundle, the emoji images (`vite.config.ts` copies
   them from `emoji-datasource-apple`, so there is no emoji CDN) and TDLib's wasm
   module (`public/tdlib`). Telegram is reached only by TDLib in the `telegram`
@@ -18,27 +33,57 @@ and custom emoji comes from TDLib.
   `ConnectionCreator.cpp` (`get_default_dc_options`, the `TD_EMSCRIPTEN`
   branch). The browser build ignores DC addresses that the server sends, and
   TDLib compiles out its CDN downloads and its "simple config" fetchers
-  (`ConfigManager.cpp`, `FileDownloader.cpp`).
-- **Desktop and Android.** Native TDLib connects to Telegram's DCs over TCP.
-  The page talks only to the app (`ipc:`, `tdfile:`). TDLib's own fallbacks
+  (`ConfigManager.cpp`, `FileDownloader.cpp`). No other network is reached:
+  the page asks the browser for no network but Telegram (`shellNetworks` in
+  `web/src/telegram.ts`).
+- **Desktop and Android shells.** Native TDLib connects to Telegram's DCs over
+  TCP. Each other network's client is a Rust crate (`crates/whatsapp`,
+  `crates/instagram`, `crates/messenger`, `crates/discord`,
+  `crates/tiktok`) that runs in the shell's own process and connects to that
+  network's hosts, listed below. The shell routes an account's commands to
+  its network's client (`desktop/src/networks.rs`). The page talks only to
+  the app (`ipc:`, `tdfile:`), whatever the network. TDLib's own fallbacks
   (DNS over HTTPS, the config fetched through Google and Firebase when
   Telegram is blocked) are TDLib's code, not ours. They are dealt with in
   TDLib's build (`docs/plans/tdlib.md`).
 
+## Hosts by network
+
+**To fill in.** Each network's hosts are listed here when its client lands,
+by the worker who writes it, with where in the crate they are named. A
+network with no entry contacts nothing.
+
+- **Telegram:** TDLib's DCs, as above.
+- **WhatsApp** (`crates/whatsapp`): _to be listed._
+- **Instagram** (`crates/instagram`): _to be listed._ Its login is
+  Instagram's own page in an in-app window.
+- **Messenger** (`crates/messenger`): _to be listed._ Its login is the
+  network's own page in an in-app window.
+- **Discord** (`crates/discord`): _to be listed._
+- **TikTok** (`crates/tiktok`): _to be listed._
+- **Link media** (`crates/linkmedia`): _to be listed_, per site: TikTok,
+  Instagram, YouTube Shorts, YouTube Music. Contacted only on play or
+  download.
+
 ## What holds the app to that
 
-- **Our code makes no other requests.** `crates/telegram` has no HTTP client
-  (serde, tdlib-rs, tokio). The only files it hands TDLib are
+- **Our code makes no other requests.** `crates/core` is the page model and
+  has no sockets (a test reads its sources). `crates/telegram` has no HTTP
+  client (serde, tdlib-rs, tokio). The only files it hands TDLib are
   `InputFile::Local` and `InputFile::Id`. It never sends `inputFileRemote`,
   `inputFileGenerated`, `getRemoteFile` or anything else that makes TDLib
-  fetch a URL. In the page, `fetch` reads only `blob:` URLs: a sticker's
-  Lottie data (`lottie.ts`) and a file the browser saves (`SaveFile` in
-  `main.ts`). The page has no service worker, analytics, error reporting,
-  update check, web font or CDN. Scanning the built bundle for
-  `(https?|wss?)://` finds only XML namespaces and a licence comment.
+  fetch a URL. A network's crate reaches only its network's hosts, and
+  `crates/linkmedia` only the site of the link pressed. In the page, `fetch`
+  reads only `blob:` URLs: a sticker's Lottie data (`lottie.ts`) and a file
+  the browser saves (`SaveFile` in `main.ts`). The page has no service
+  worker, analytics, error reporting, update check, web font or CDN. Scanning
+  the built bundle for `(https?|wss?)://` finds only XML namespaces and a
+  licence comment.
 - **The page's Content Security Policy**, in `web/index.html`. All three
   shells load it, and the apps also send their own (`desktop/tauri.conf.json`).
-  A resource loads only when every policy allows it.
+  A resource loads only when every policy allows it. The other networks'
+  clients run in the shell's process, not in the page, so neither policy
+  names their hosts.
   - `connect-src`: the page itself (`'self'`; in `vite dev`, its reload
     socket), `blob:`, the apps' IPC (`ipc:`, `http://ipc.localhost`) and
     the five TDLib WebSocket hosts. The apps' policy leaves out the Telegram
@@ -69,9 +114,11 @@ and custom emoji comes from TDLib.
   address nowhere.
 - **Desktop.** No Tauri plugins (no updater, http, shell or opener). The
   capability (`desktop/capabilities/default.json`) allows only the app's own
-  commands and `core:event:default`. Devtools are off. WebKitGTK has no Safe
-  Browsing or telemetry, and its DNS prefetching is off by default (wry
-  leaves it alone).
+  commands, each network's included, and `core:event:default`, in the main
+  window only. The main window refuses to navigate away from the app's own
+  pages (`stays_local` in `desktop/src/lib.rs`). Devtools are off. WebKitGTK
+  has no Safe Browsing or telemetry, and its DNS prefetching is off by
+  default (wry leaves it alone).
 - **Android** (`desktop/gen/android/app/src/main/AndroidManifest.xml`):
   - `android.webkit.WebView.EnableSafeBrowsing` is false. The WebView would
     otherwise check the URLs it loads with Google.
@@ -79,7 +126,8 @@ and custom emoji comes from TDLib.
     otherwise send usage metrics to Google when the user has agreed to that.
   - `allowBackup` is false and `res/xml/data_extraction_rules.xml` excludes
     everything. Auto Backup would otherwise upload the app's data to Google
-    Drive or copy it to another phone, TDLib's database and login key among it.
+    Drive or copy it to another phone, TDLib's database and login key among it,
+    and each network's session with them.
   - There is no network security config. At this targetSdk, Android already
     refuses cleartext (`usesCleartextTraffic` is false in release; the debug
     build allows it for `tauri android dev`) and user-installed CAs. TDLib does
@@ -90,12 +138,15 @@ and custom emoji comes from TDLib.
 ## Not enforced yet
 
 - The browser's Telegram worker is not under the page's policy (above).
-- The apps' webview does not refuse navigation away from the app's own
-  pages. Nothing in the page navigates, but a guard (`on_navigation`) would
-  make sure of it.
 - Lottie data is played as received. The policy blocks the URLs it may name;
   removing `fonts` and the URL-loaded `assets` before playing would also stop
   the attempts.
+- Nothing checks yet that a network's crate reaches only its listed hosts,
+  or that link media fetches only on a press. Each lands with its client.
+- The in-app login window for Instagram and Messenger loads the network's
+  own pages. It is a second window without the page's commands (the
+  capability names the main window only); its rules are written when those
+  logins land.
 
 `integration/` fetches what its tests need (BWS secrets, browsers). The app
 does not depend on it.
