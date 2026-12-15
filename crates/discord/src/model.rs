@@ -750,6 +750,9 @@ impl ClientStateCache {
     fn build_forum(&self, guild: &ReadyGuild) -> ChatPreview {
         let mut categories: HashMap<String, (i32, String)> = HashMap::new();
         for ch in &guild.channels {
+            if is_hidden_channel(ch.name.as_deref()) {
+                continue;
+            }
             if ch.kind == ChannelType::GuildCategory {
                 categories.insert(
                     ch.id.clone(),
@@ -761,6 +764,9 @@ impl ClientStateCache {
         let forum_muted = self.muted_forums.contains(&guild.id);
         let mut topics = Vec::new();
         for ch in guild.channels.iter().chain(guild.threads.iter()) {
+            if is_hidden_channel(ch.name.as_deref()) {
+                continue;
+            }
             let Some(kind) = topic_kind_of(ch.kind) else {
                 continue;
             };
@@ -916,6 +922,9 @@ impl ClientStateCache {
 
     /// Upserts a newly created/updated guild topic in local cache.
     pub fn upsert_guild_topic(&mut self, ch: &WireGuildChannel) {
+        if is_hidden_channel(ch.name.as_deref()) {
+            return;
+        }
         let Some(forum_id) = ch.guild_id.as_deref() else {
             return;
         };
@@ -975,6 +984,12 @@ impl ClientStateCache {
             .map(|f| f.topics.clone())
             .unwrap_or_default()
     }
+}
+
+/// Discord replaces inaccessible guild channel names with `"___hidden___"` in
+/// `READY` payloads when the user lacks `VIEW_CHANNEL`.
+fn is_hidden_channel(name: Option<&str>) -> bool {
+    name == Some("___hidden___")
 }
 
 fn topic_kind_of(kind: ChannelType) -> Option<TopicKind> {
@@ -1251,5 +1266,50 @@ mod tests {
         });
         assert_eq!(cache.forum_topics("200").len(), 2);
         assert_eq!(cache.resolve_route("205", None), ("200".into(), Some("205".into())));
+    }
+
+    #[test]
+    fn hides_inaccessible_hidden_channels() {
+        let ready: ReadyPayload = serde_json::from_str(
+            r#"{
+              "v": 9,
+              "session_id": "s3",
+              "user": { "id": "10", "username": "me", "discriminator": "0", "avatar": null },
+              "users": [],
+              "private_channels": [],
+              "guilds": [
+                {
+                  "id": "300",
+                  "properties": { "id": "300", "name": "Server", "icon": null },
+                  "channels": [
+                    { "id": "301", "type": 4, "name": "___hidden___", "position": 0 },
+                    { "id": "302", "type": 0, "name": "___hidden___", "position": 1, "parent_id": "301" },
+                    { "id": "303", "type": 0, "name": "general", "position": 2 }
+                  ]
+                }
+              ]
+            }"#,
+        )
+        .unwrap();
+
+        let mut cache = ClientStateCache::default();
+        cache.apply_ready(&ready);
+        let topics = cache.forum_topics("300");
+        assert_eq!(topics.len(), 1);
+        assert_eq!(topics[0].id, "303");
+        assert_eq!(topics[0].name, "general");
+        assert!(!cache.topic_to_forum.contains_key("302"));
+
+        cache.upsert_guild_topic(&WireGuildChannel {
+            id: "304".into(),
+            kind: ChannelType::GuildText,
+            guild_id: Some("300".into()),
+            name: Some("___hidden___".into()),
+            topic: None,
+            position: 3,
+            parent_id: None,
+            last_message_id: None,
+        });
+        assert_eq!(cache.forum_topics("300").len(), 1);
     }
 }

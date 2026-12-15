@@ -33,4 +33,5 @@ pub use model::{
 pub use properties::ClientProperties;
 pub use proto::remote_auth::ScannedUser;
 pub use qr::{render_qr_terminal, write_qr_png};
+pub use remote_auth::{PendingQrLogin, QrPollState};
 pub use session::{Session, SessionStore};

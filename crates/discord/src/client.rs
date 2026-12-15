@@ -428,6 +428,16 @@ impl Client {
         Ok(gw.events.subscribe())
     }
 
+    /// Returns the directory where this account's session is persisted.
+    pub fn session_dir(&self) -> &Path {
+        self.store.dir()
+    }
+
+    /// Returns the logged-in user's snowflake ID (from cache or session).
+    pub async fn current_user_id(&self) -> String {
+        self.self_user_id().await
+    }
+
     /// Cleanly disconnects the Gateway background task.
     pub fn disconnect(mut self) {
         if let Some(gw) = self.gateway.take() {

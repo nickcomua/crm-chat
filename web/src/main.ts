@@ -59,6 +59,7 @@ import {
   chatSearchKey,
   senderSearchFields,
 } from './messageInfo'
+import { canBeginNetworkLogin } from './networkLogin'
 import { Network, accountOfChat, canHere } from './networks'
 import * as Overlays from './overlays'
 import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
@@ -77,6 +78,7 @@ import {
   StickerPack,
   accountFaces,
   beginLogin,
+  beginNetworkLogin,
   desktopFailure,
   fileUrl,
   inApp,
@@ -582,6 +584,32 @@ export const BeginLogin = Command.make(
           qr,
         ),
       )
+    }).pipe(
+      Effect.provide(BrowserCrypto.layerSecureRandom),
+      Effect.map(result =>
+        Message.SucceededAuthenticate({ result, sourceId: '' }),
+      ),
+      Effect.catch(error =>
+        Effect.succeed(
+          Message.FailedAuthenticate({
+            error: loginError(error.cause),
+            sourceId: '',
+          }),
+        ),
+      ),
+    ),
+)
+export const BeginNetworkLogin = Command.make(
+  'BeginNetworkLogin',
+  { args: { network: Network } },
+  ({ network }) =>
+    Effect.gen(function* () {
+      if (network === 'telegram') {
+        return yield* Effect.fail(new Error('Telegram uses BeginLogin'))
+      }
+      const random = yield* SecureRandom.SecureRandom
+      const id = yield* random.uuidV4()
+      return yield* Effect.tryPromise(() => beginNetworkLogin(network, id))
     }).pipe(
       Effect.provide(BrowserCrypto.layerSecureRandom),
       Effect.map(result =>
@@ -2695,18 +2723,40 @@ export const update = AppDef.update({
     )
   },
   // Add account (and Back from a network's login): which network.
-  ClickedAddAccount: $ =>
-    $.model.status === 'Busy'
-      ? $
-      : $.evolve({ login: Login.Choosing(), error: '', ...closedMenus }),
+  ClickedAddAccount: $ => {
+    const { model } = $
+    if (model.status === 'Busy') {
+      return $
+    }
+    const next = $.evolve({ login: Login.Choosing(), error: '', ...closedMenus })
+    if (
+      !model.fixturePreview &&
+      model.login._tag === 'Network' &&
+      model.login.id !== undefined
+    ) {
+      return next.run(Disconnect.make({ id: model.login.id }))
+    }
+    return next
+  },
   // Telegram's login as before; another network's view (networkLogin.ts).
   ClickedNetwork: ($, { network }) => {
     const { model } = $
-    if (model.status === 'Busy' || model.login._tag !== 'Choosing') {
+    const retrying =
+      model.login._tag === 'Network' && model.login.network === network
+    if (
+      model.status === 'Busy' ||
+      (model.login._tag !== 'Choosing' && !retrying)
+    ) {
       return $
     }
     if (network !== 'telegram') {
-      return $.evolve({ login: Login.Network({ network }), error: '' })
+      const next = $.evolve({ login: Login.Network({ network }), error: '' })
+      if (!model.fixturePreview && canBeginNetworkLogin(model, network)) {
+        return next
+          .evolve({ status: 'Busy' })
+          .run(BeginNetworkLogin.make({ network }))
+      }
+      return next
     }
     const next = $.evolve({
       login: Login.Editing(),
@@ -2732,13 +2782,17 @@ export const update = AppDef.update({
       error: '',
       ...closedMenus,
     })
-    if (
-      !model.fixturePreview &&
-      (model.login._tag === 'Code' ||
+    if (!model.fixturePreview) {
+      if (
+        model.login._tag === 'Code' ||
         model.login._tag === 'Password' ||
-        model.login._tag === 'Qr')
-    ) {
-      return next.run(Disconnect.make({ id: model.login.id }))
+        model.login._tag === 'Qr'
+      ) {
+        return next.run(Disconnect.make({ id: model.login.id }))
+      }
+      if (model.login._tag === 'Network' && model.login.id !== undefined) {
+        return next.run(Disconnect.make({ id: model.login.id }))
+      }
     }
     return next
   },
@@ -3713,6 +3767,17 @@ export const update = AppDef.update({
     if (result._tag === 'Qr') {
       if (model.login._tag === 'Closed') {
         return $
+      }
+      if (model.login._tag === 'Network') {
+        return $.evolve({
+          login: Login.Network({
+            network: model.login.network,
+            id: result.id,
+            image: result.image,
+          }),
+          status: 'Ready',
+          error: '',
+        })
       }
       return $.evolve({
         login: Login.Qr(result),
@@ -5640,13 +5705,15 @@ const noticeSubscription = (model: Model) =>
       ]
 
 export const subscriptions = ({ model }: { readonly model: Model }) => {
-  const id =
-    model.fixturePreview ||
-    (model.login._tag !== 'Qr' &&
-      model.login._tag !== 'Code' &&
-      model.login._tag !== 'Password')
-      ? ''
-      : model.login.id
+  const id = model.fixturePreview
+    ? ''
+    : model.login._tag === 'Qr' ||
+        model.login._tag === 'Code' ||
+        model.login._tag === 'Password'
+      ? model.login.id
+      : model.login._tag === 'Network'
+        ? (model.login.id ?? '')
+        : ''
   const typing = [
     ...typingSubscription(model),
     ...liveSubscriptions(model),

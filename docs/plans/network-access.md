@@ -59,7 +59,22 @@ network with no entry contacts nothing.
   Instagram's own page in an in-app window.
 - **Messenger** (`crates/messenger`): _to be listed._ Its login is the
   network's own page in an in-app window.
-- **Discord** (`crates/discord`): _to be listed._
+- **Discord** (`crates/discord`):
+  - `https://discord.com`: `/login` and `/assets/*.js` to read the current web
+    `client_build_number` (`crates/discord/src/properties.rs`), and `/api/v9/*`
+    REST endpoints (`API_BASE` in `crates/discord/src/rest.rs`).
+  - `wss://gateway.discord.gg` and the regional `resume_gateway_url`
+    (`wss://gateway-*.discord.gg`) returned by `READY`
+    (`DEFAULT_GATEWAY_URL` in `crates/discord/src/gateway.rs`).
+  - `wss://remote-auth-gateway.discord.gg` for QR Remote Auth v2 login
+    (`REMOTE_AUTH_GATEWAY_URL` in `crates/discord/src/remote_auth.rs`).
+  - `https://cdn.discordapp.com` and `https://media.discordapp.net` for
+    avatars, icons, stickers, and attachment downloads
+    (`crates/discord/src/model.rs`, `crates/discord/src/rest.rs`).
+  - `https://discord-attachments-uploads-prd.storage.googleapis.com` (the
+    pre-signed Google Cloud Storage URL returned by Discord's
+    `POST /api/v9/channels/{id}/attachments` endpoint for two-step media
+    uploads, in `crates/discord/src/rest.rs`).
 - **TikTok** (`crates/tiktok`): _to be listed._
 - **Link media** (`crates/linkmedia`): _to be listed_, per site: TikTok,
   Instagram, YouTube Shorts, YouTube Music. Contacted only on play or

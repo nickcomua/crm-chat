@@ -2,6 +2,7 @@ use std::future::Future;
 use std::pin::Pin;
 use tauri::Manager;
 
+mod discord;
 mod files;
 mod networks;
 
@@ -14,7 +15,7 @@ mod networks;
 /// overflowed it at startup. Boxed, a command's own future holds only its
 /// arguments and a pointer; the work is built when the task first runs, on
 /// the async runtime.
-fn on_heap<F: Future>(work: F) -> Pin<Box<F>> {
+pub(crate) fn on_heap<F: Future>(work: F) -> Pin<Box<F>> {
     Box::pin(work)
 }
 
@@ -239,7 +240,7 @@ async fn telegram_file_path(
 
 /// The Downloads folder: the desktop's own (XDG's user-dirs on Linux), or
 /// `~/Downloads` where none is set.
-fn downloads(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+pub(crate) fn downloads(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     let path = app.path();
     path.download_dir()
         .or_else(|_| path.home_dir().map(|home| home.join("Downloads")))
@@ -281,9 +282,15 @@ async fn file_response(
     let Some(wanted) = files::wanted(request.uri().path()) else {
         return files::status(tauri::http::StatusCode::BAD_REQUEST);
     };
-    let path = match client(&app) {
-        Ok(client) => client.file_path(&wanted.account, wanted.file_id).await,
-        Err(error) => Err(error),
+    let path = if let Some(discord_path) =
+        discord::file_path_if_owned(&app, &wanted.account, wanted.file_id).await
+    {
+        discord_path
+    } else {
+        match client(&app) {
+            Ok(client) => client.file_path(&wanted.account, wanted.file_id).await,
+            Err(error) => Err(error),
+        }
     };
     let Ok(path) = path else {
         return files::status(tauri::http::StatusCode::NOT_FOUND);
@@ -1053,6 +1060,7 @@ pub fn run() {
         .manage(TelegramState {
             client: std::sync::Mutex::new(None),
         })
+        .manage(discord::DiscordState::new())
         .register_asynchronous_uri_scheme_protocol(files::SCHEME, |context, request, responder| {
             let app = context.app_handle().clone();
             tauri::async_runtime::spawn(async move {

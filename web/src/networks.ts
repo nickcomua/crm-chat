@@ -91,8 +91,8 @@ const featuresOf: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   instagram: [],
   // TODO(messenger): voice; then mute, markUnread, archive, polls, stickers.
   messenger: [],
-  // TODO(discord): voice; then mute, markUnread, pinChats, stickers, polls.
-  discord: [],
+  // TODO(discord): mute, markUnread, pinChats, stickers, polls.
+  discord: ['voice'],
   // TODO(tiktok): voice; then mute, pinChats, stickers.
   tiktok: [],
 }

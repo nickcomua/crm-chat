@@ -320,6 +320,117 @@ where
     Ok(session)
 }
 
+/// Non-blocking poll result for an in-progress QR Remote Auth v2 login.
+#[derive(Debug, Clone)]
+pub enum QrPollState {
+    Pending { url: String },
+    Authorized(Session),
+    Failed(String),
+}
+
+#[derive(Debug, Clone)]
+enum InternalQrState {
+    Starting,
+    Pending { url: String },
+    Authorized(Session),
+    Failed(String),
+}
+
+/// An in-progress QR Remote Auth v2 login driven by a background task.
+///
+/// Dropping this handle aborts the background Remote Auth WebSocket cleanly.
+pub struct PendingQrLogin {
+    qr_url: String,
+    rx: tokio::sync::watch::Receiver<InternalQrState>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl PendingQrLogin {
+    /// Connects to Discord's Remote Auth v2 gateway, completes the RSA-OAEP handshake,
+    /// and resolves once the QR link (`https://discord.com/ra/<fingerprint>`) is ready.
+    pub async fn start() -> Result<Self> {
+        let (tx, mut rx) = tokio::sync::watch::channel(InternalQrState::Starting);
+        let task = tokio::spawn(async move {
+            let tx_events = tx.clone();
+            let outcome = run_qr_login(|event| {
+                if let QrLoginEvent::Qr { url, .. } = event {
+                    let _ = tx_events.send(InternalQrState::Pending { url });
+                }
+            })
+            .await;
+            match outcome {
+                Ok(session) => {
+                    let _ = tx.send(InternalQrState::Authorized(session));
+                }
+                Err(err) => {
+                    let _ = tx.send(InternalQrState::Failed(err.to_string()));
+                }
+            }
+        });
+
+        let wait = tokio::time::timeout(Duration::from_secs(25), async {
+            loop {
+                {
+                    let state = rx.borrow();
+                    match &*state {
+                        InternalQrState::Starting => {}
+                        InternalQrState::Pending { url } => return Ok(url.clone()),
+                        InternalQrState::Authorized(_) => {
+                            return Err(Error::RemoteAuth(
+                                "remote auth finished before QR init".into(),
+                            ));
+                        }
+                        InternalQrState::Failed(msg) => return Err(Error::RemoteAuth(msg.clone())),
+                    }
+                }
+                if rx.changed().await.is_err() {
+                    return Err(Error::RemoteAuth("remote auth task ended early".into()));
+                }
+            }
+        })
+        .await;
+
+        match wait {
+            Ok(Ok(qr_url)) => Ok(Self { qr_url, rx, task }),
+            Ok(Err(err)) => {
+                task.abort();
+                Err(err)
+            }
+            Err(_) => {
+                task.abort();
+                Err(Error::RemoteAuth(
+                    "timed out waiting for Discord QR code".into(),
+                ))
+            }
+        }
+    }
+
+    pub fn qr_url(&self) -> &str {
+        &self.qr_url
+    }
+
+    pub fn poll(&self) -> QrPollState {
+        match &*self.rx.borrow() {
+            InternalQrState::Starting => QrPollState::Pending {
+                url: self.qr_url.clone(),
+            },
+            InternalQrState::Pending { url } => QrPollState::Pending { url: url.clone() },
+            InternalQrState::Authorized(session) => QrPollState::Authorized(session.clone()),
+            InternalQrState::Failed(msg) => QrPollState::Failed(msg.clone()),
+        }
+    }
+
+    pub fn cancel(self) {
+        self.task.abort();
+    }
+}
+
+impl Drop for PendingQrLogin {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
 async fn send_client_msg(
     ws: &mut tokio_tungstenite::WebSocketStream<
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,

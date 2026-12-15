@@ -19,8 +19,72 @@ type OtherNetwork = Exclude<Network, 'telegram'>
 
 type LoginView = (model: Model, h: Html.H<Message>) => View.Input<Message>
 
-/** Each network's login, by its worker; none has landed yet. */
-const loginViews: { readonly [N in OtherNetwork]?: LoginView } = {}
+const stepClass =
+  'flex gap-3 [counter-increment:step] before:flex before:size-[1.4rem] before:shrink-0 before:items-center before:justify-center before:rounded-[999px] before:bg-[color-mix(in_srgb,var(--tg-primary)_16%,transparent)] before:text-[12px] before:font-semibold before:text-tg-primary before:content-[counter(step)]'
+
+const primaryClass =
+  'w-full rounded-xl bg-tg-primary px-4 py-[0.8rem] text-[15px] font-semibold uppercase tracking-[0.04em] text-tg-primary-text disabled:opacity-50'
+
+const discordQrSteps = (h: Html.H<Message>) =>
+  h.ol
+    .class(
+      'm-0 flex w-full list-none flex-col gap-[0.55rem] p-0 text-[15px] leading-[1.35] text-tg-text [counter-reset:step]',
+    )
+    .children(
+      h.li.class(stepClass).children('Open Discord on your phone'),
+      h.li.class(stepClass).children('Go to Settings → Scan QR Code'),
+      h.li
+        .class(stepClass)
+        .children('Point your phone at this screen to confirm login'),
+    )
+
+const discordLogin: LoginView = (model, h) => {
+  const image = model.login._tag === 'Network' ? model.login.image : undefined
+  return h.div.class('flex w-full flex-col items-center gap-4').children(
+    image !== undefined
+      ? h.img
+          .class('w-64 rounded-2xl bg-[#f4f8fb] p-3')
+          .attrs({ src: image, alt: 'Discord login QR code' })
+      : null,
+    h.p
+      .class(noteClass)
+      .children(
+        image === undefined
+          ? 'Scan a QR code with the Discord app on your phone.'
+          : 'Scan with the Discord app on your phone',
+      ),
+    discordQrSteps(h),
+    image === undefined && model.status === 'Busy'
+      ? h.p
+          .attr('role', 'status')
+          .class('text-sm text-tg-muted')
+          .children('Connecting to Discord…')
+      : null,
+    model.error !== ''
+      ? h.button
+          .class(primaryClass)
+          .attrs({ type: 'button' })
+          .disabled(model.status === 'Busy')
+          .on('click', Message.ClickedNetwork({ network: 'discord' }))
+          .children('Try again')
+      : null,
+  )
+}
+
+/** Each network's login, by its worker. */
+const loginViews: { readonly [N in OtherNetwork]?: LoginView } = {
+  discord: discordLogin,
+}
+
+/** Whether a network has an active login view in this shell. */
+export const canBeginNetworkLogin = (
+  model: Model,
+  network: Network,
+): boolean =>
+  network !== 'telegram' &&
+  model.inApp &&
+  model.networks.includes(network) &&
+  loginViews[network] !== undefined
 
 /** What the web shell says of every network but Telegram. */
 export const IN_THE_APPS = 'Available in the desktop and Android apps'
@@ -92,10 +156,14 @@ export const networkLogin = (
 ) => {
   const view = loginViews[network]
   const note = unavailable(model, network)
+  const hasQr =
+    model.login._tag === 'Network' && model.login.image !== undefined
   return h.div.class('flex w-full flex-col items-center gap-4').children(
-    h.span
-      .class(`${markClass} size-[6.5rem]`)
-      .children(networkIcon(h, network, 'size-[3.25rem]')),
+    hasQr
+      ? null
+      : h.span
+          .class(`${markClass} size-[6.5rem]`)
+          .children(networkIcon(h, network, 'size-[3.25rem]')),
     h.h1.class(titleClass).children(networkName[network]),
     note === undefined && view !== undefined
       ? view(model, h)
