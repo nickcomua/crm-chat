@@ -6,6 +6,11 @@
 //! ```
 //!
 //! Downloads go to `LINKMEDIA_LIVE_DIR` (default: a temporary directory).
+//! Every post is an official account's (TikTok, NASA, Instagram, YouTube
+//! channels of public figures). The TikTok share-link test takes its link
+//! from `LINKMEDIA_TIKTOK_SHORT_LINK`: share links are made only by the
+//! TikTok app, and none of an official account's could be found published;
+//! make one with Share → Copy link on an official post.
 
 use std::path::PathBuf;
 
@@ -60,7 +65,7 @@ fn check_magic(item: &Item, mime: &str, bytes: &[u8]) {
 #[tokio::test]
 #[ignore = "network: TikTok"]
 async fn tiktok_video() {
-    let (client, media) = resolve("https://www.tiktok.com/@hankgreen1/video/7047596209028074758").await;
+    let (client, media) = resolve("https://www.tiktok.com/@nasa/video/7719178386123312398").await;
     assert_eq!((media.site, media.kind), (Site::TikTok, Kind::Video));
     assert_eq!(media.items.len(), 1);
     assert!(media.thumbnail.is_some());
@@ -70,17 +75,24 @@ async fn tiktok_video() {
 #[tokio::test]
 #[ignore = "network: TikTok"]
 async fn tiktok_photo_post() {
-    let (client, media) = resolve("https://www.tiktok.com/@_/photo/7498924643227536645").await;
+    // @tiktok's own photo post. Its music is licensed, so TikTok gives the web
+    // no play URL and there is no music item; the music path is covered by
+    // the photo-post fixture.
+    let (client, media) = resolve("https://www.tiktok.com/@tiktok/photo/7715589198731939103").await;
     assert_eq!((media.site, media.kind), (Site::TikTok, Kind::Photos));
     assert!(media.items.iter().filter(|i| i.kind == ItemKind::Photo).count() >= 2);
-    assert_eq!(media.items.last().map(|i| i.kind), Some(ItemKind::Audio));
+    let audio = media.items.iter().position(|i| i.kind == ItemKind::Audio);
+    assert!(audio.is_none_or(|at| at == media.items.len() - 1), "music comes last");
     download_all(&client, &media, "tiktok-photo").await;
 }
 
 #[tokio::test]
 #[ignore = "network: TikTok"]
 async fn tiktok_short_link() {
-    let (_, media) = resolve("https://vt.tiktok.com/ZSffquwF2/").await;
+    let link = std::env::var("LINKMEDIA_TIKTOK_SHORT_LINK").expect(
+        "set LINKMEDIA_TIKTOK_SHORT_LINK to a vm.tiktok.com or vt.tiktok.com share link of an official account's post",
+    );
+    let (_, media) = resolve(&link).await;
     assert_eq!(media.site, Site::TikTok);
     assert!(!media.items.is_empty());
 }
