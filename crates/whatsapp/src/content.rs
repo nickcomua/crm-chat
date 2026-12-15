@@ -394,6 +394,17 @@ mod tests {
             other => panic!("{other:?}"),
         }
 
+        // Phones send an edit inside an `editedMessage` wrapper.
+        let mut wrapped = wa::Message::default();
+        wrapped.edited_message = MessageField::some({
+            let mut wrapper = wa::message::FutureProofMessage::default();
+            wrapper.message = MessageField::some(edit.clone());
+            wrapper
+        });
+        assert!(
+            matches!(classify(&wrapped), Content::Edit { key, message } if key.id.as_deref() == Some("M3") && text_of(message) == "fixed")
+        );
+
         let mut skdm = wa::Message::default();
         skdm.sender_key_distribution_message =
             MessageField::some(wa::message::SenderKeyDistributionMessage::default());
