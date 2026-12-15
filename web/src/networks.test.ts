@@ -8,13 +8,18 @@ import { describe, expect, test } from 'vitest'
 import type { StoredFace } from './chatFace'
 import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
+import { Login } from './login'
 import {
   App,
   BeginLogin,
+  BeginNetworkLogin,
+  Disconnect,
   LoadPresence,
   MarkRead,
   Message,
+  comesAfter,
   initialModel,
+  isServerId,
 } from './main'
 import {
   NETWORKS,
@@ -27,6 +32,7 @@ import {
 } from './networks'
 import { RecordButton } from './recordButton'
 import type { Account } from './telegram'
+import { isRead } from './threadView'
 
 const nth = (locator: Locator.Locator, index: number): Locator.Locator =>
   Locator.make(`${locator.description}[${index}]`, root => {
@@ -190,12 +196,11 @@ describe('one chat list for every network', () => {
         .click(nth(rows, 2))
         .expectMount(SwipeGestures({ back: true, reply: true }))
         .expectMount(EmojiField({ text: '' }))
+        // WhatsApp has voice messages: the record button is there.
+        .expectMount(RecordButton({}))
         .resolve(MarkRead, Message.CompletedQuietly())
         .expect(HtmlLocator.role('region', { name: 'Open chat' }))
         .toHaveText(/Dinner at eight/)
-        // No voice messages yet: Send, not the record button.
-        .expect(HtmlLocator.role('button', { name: 'Record voice message' }))
-        .toBeAbsent()
         .click(HtmlLocator.role('button', { name: 'Chat menu' }))
         .expect(HtmlLocator.role('menu', { name: 'Chat menu' }))
         .toExist()
@@ -275,6 +280,83 @@ describe('Add account', () => {
     }).pipe(Effect.scoped, Effect.runSync)
   })
 
+  // The app's shell has WhatsApp's client (desktop/src/whatsapp.rs).
+  const withWhatsApp = UiStruct.evolve(adding(true), {
+    networks: () => ['telegram', 'whatsapp'] as const,
+  })
+
+  test('WhatsApp begins its login, turns codes over, and gives it up', () => {
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(UiStruct.evolve(withWhatsApp, { login: () => Login.Choosing() }))
+        .send(Message.ClickedNetwork({ network: 'whatsapp' }))
+        .resolve(
+          BeginNetworkLogin,
+          Message.SucceededAuthenticate({
+            result: {
+              _tag: 'Qr',
+              id: 'wa-new',
+              image: 'data:image/png;base64,AA',
+            },
+            sourceId: '',
+          }),
+        )
+      expect(s.model.login).toEqual(
+        Login.Network({
+          network: 'whatsapp',
+          id: 'wa-new',
+          image: 'data:image/png;base64,AA',
+        }),
+      )
+      // A new code (WhatsApp turns them over) replaces the old one.
+      s.send(
+        Message.SucceededAuthenticate({
+          result: {
+            _tag: 'Qr',
+            id: 'wa-new',
+            image: 'data:image/png;base64,BB',
+          },
+          sourceId: 'wa-new',
+        }),
+      )
+      expect(s.model.login).toEqual(
+        Login.Network({
+          network: 'whatsapp',
+          id: 'wa-new',
+          image: 'data:image/png;base64,BB',
+        }),
+      )
+      // Other networks: the account the login began goes.
+      s.send(Message.ClickedAddAccount()).resolve(
+        Disconnect,
+        Message.CompletedDisconnect(),
+      )
+      expect(s.model.login).toEqual(Login.Choosing())
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('WhatsApp’s login view draws the QR code', () => {
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(
+        UiStruct.evolve(withWhatsApp, {
+          login: () =>
+            Login.Network({
+              network: 'whatsapp',
+              id: 'wa-new',
+              image: 'data:image/png;base64,AA',
+            }),
+        }),
+      )
+        .expect(HtmlLocator.role('region', { name: 'WhatsApp login' }))
+        .toExist()
+        .expect(HtmlLocator.role('img', { name: 'WhatsApp login QR code' }))
+        .toHaveAttribute('src', 'data:image/png;base64,AA')
+        .expect(HtmlLocator.role('region', { name: 'WhatsApp login' }))
+        .toHaveText(/Linked devices/)
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
   test('Telegram goes to its login', () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(App, {})
@@ -289,5 +371,38 @@ describe('Add account', () => {
         .expect(HtmlLocator.role('region', { name: 'Telegram login' }))
         .toExist()
     }).pipe(Effect.scoped, Effect.runSync)
+  })
+})
+
+describe('message ids that are not numbers', () => {
+  const line = (id: string, date: number) => ({
+    id,
+    date,
+    text: '',
+    mine: true,
+    time: '',
+  })
+
+  test('another network’s ids are its server’s', () => {
+    expect(isServerId('3EB0D6039928C032B141B5')).toBe(true)
+    expect(isServerId('1048576')).toBe(true)
+    // Telegram's temporary id for a message on its way.
+    expect(isServerId('1048577')).toBe(false)
+    expect(isServerId('')).toBe(false)
+  })
+
+  test('read ticks follow the time WhatsApp gives', () => {
+    expect(isRead('1700000100', line('3EB0AA', 1_700_000_000))).toBe(true)
+    expect(isRead('1700000100', line('3EB0BB', 1_700_000_200))).toBe(false)
+    expect(isRead('0', line('3EB0CC', 1_700_000_000))).toBe(false)
+    expect(isRead('2097152', line('1048576', 0))).toBe(true)
+    expect(isRead(undefined, line('3EB0DD', 1))).toBe(false)
+  })
+
+  test('order in a thread is by time', () => {
+    expect(comesAfter(line('3EB0BB', 20), line('3EB0AA', 10))).toBe(true)
+    expect(comesAfter(line('3EB0AA', 10), line('3EB0BB', 20))).toBe(false)
+    expect(comesAfter(line('2097152', 1), line('1048576', 9))).toBe(true)
+    expect(comesAfter(line('3EB0AA', 10), undefined)).toBe(true)
   })
 })

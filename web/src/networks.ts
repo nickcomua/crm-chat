@@ -84,9 +84,10 @@ const every: ReadonlyArray<Feature> = FEATURES
  */
 const featuresOf: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   telegram: every,
-  // TODO(whatsapp): voice; then polls, stickers, archive, pinChats, mute,
-  // markUnread, autoDelete (disappearing messages), ghost (read receipts).
-  whatsapp: [],
+  // WhatsApp: voice messages (Opus in Ogg, as the page records them). Next:
+  // polls, stickers, archive, pinChats, mute, markUnread, savedMessages,
+  // autoDelete (disappearing messages), ghost (read receipts).
+  whatsapp: ['voice'],
   // TODO(instagram): voice; then mute, markUnread, stickers, ghost.
   instagram: [],
   // TODO(messenger): voice; then mute, markUnread, archive, polls, stickers.

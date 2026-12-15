@@ -11,7 +11,13 @@ export const Login = UiSchema.TaggedEnum({
   Qr: { id: Schema.String, image: Schema.String },
   // Add account: which network the new account is on.
   Choosing: {},
-  // Logging in to a network other than Telegram (networkLogin.ts).
-  Network: { network: Network },
+  // Logging in to a network other than Telegram (networkLogin.ts): once
+  // begun, the new account's id and the QR code to scan, if the network
+  // shows one.
+  Network: {
+    network: Network,
+    id: Schema.optional(Schema.String),
+    image: Schema.optional(Schema.String),
+  },
 })
 export type Login = typeof Login.Type

@@ -59,6 +59,7 @@ import {
   chatSearchKey,
   senderSearchFields,
 } from './messageInfo'
+import { canLogIn } from './networkLogin'
 import { Network, accountOfChat, canHere } from './networks'
 import * as Overlays from './overlays'
 import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
@@ -77,6 +78,7 @@ import {
   StickerPack,
   accountFaces,
   beginLogin,
+  beginNetworkLogin,
   desktopFailure,
   fileUrl,
   inApp,
@@ -581,6 +583,39 @@ export const BeginLogin = Command.make(
           Redacted.value(phone),
           qr,
         ),
+      )
+    }).pipe(
+      Effect.provide(BrowserCrypto.layerSecureRandom),
+      Effect.map(result =>
+        Message.SucceededAuthenticate({ result, sourceId: '' }),
+      ),
+      Effect.catch(error =>
+        Effect.succeed(
+          Message.FailedAuthenticate({
+            error: loginError(error.cause),
+            sourceId: '',
+          }),
+        ),
+      ),
+    ),
+)
+/**
+ * Begins logging in to a network other than Telegram as a new account: its
+ * first QR code (networkLogin.ts).
+ */
+export const BeginNetworkLogin = Command.make(
+  'BeginNetworkLogin',
+  {
+    args: { network: Network },
+  },
+  ({ network }) =>
+    Effect.gen(function* () {
+      const random = yield* SecureRandom.SecureRandom
+      const id = yield* random.uuidV4()
+      return yield* Effect.tryPromise(() =>
+        network === 'telegram'
+          ? Promise.reject(new Error('Telegram has its own login'))
+          : beginNetworkLogin(network, id),
       )
     }).pipe(
       Effect.provide(BrowserCrypto.layerSecureRandom),
@@ -2156,9 +2191,39 @@ const startLogin = (
     BeginLogin.make({ phone: phoneForLogin(model), qr }),
   )
 }
-/** Telegram's ids of messages it has; a message on its way has another. */
+const isNumberId = (id: string): boolean => /^\d+$/.test(id)
+
+/** The account a network's login view began, once it has one. */
+const networkLoginId = (login: Login): string | undefined =>
+  login._tag === 'Network' ? login.id : undefined
+
+/**
+ * Whether `line` comes after `other` in its thread: by id where ids are
+ * numbers (Telegram), else by time (other networks' ids are their own
+ * strings). Anything comes after nothing.
+ */
+export const comesAfter = (
+  line: ChatLine,
+  other: ChatLine | undefined,
+): boolean => {
+  if (other === undefined) {
+    return true
+  }
+  return line.id !== undefined &&
+    other.id !== undefined &&
+    isNumberId(line.id) &&
+    isNumberId(other.id)
+    ? Number(line.id) > Number(other.id)
+    : (line.date ?? 0) > (other.date ?? 0)
+}
+
+/**
+ * The network's ids of messages it has; a message on its way has another.
+ * Telegram's are numbers (multiples of 2^20); other networks' are their own
+ * strings (WhatsApp's `3EB0…`), which a message gets only once it is sent.
+ */
 export const isServerId = (id: string): boolean =>
-  /^\d+$/.test(id) && Number(id) % 1_048_576 === 0
+  /^\d+$/.test(id) ? Number(id) % 1_048_576 === 0 : id !== ''
 
 /** A loaded message in a chat. */
 export const lineIn = (
@@ -2695,10 +2760,22 @@ export const update = AppDef.update({
     )
   },
   // Add account (and Back from a network's login): which network.
-  ClickedAddAccount: $ =>
-    $.model.status === 'Busy'
-      ? $
-      : $.evolve({ login: Login.Choosing(), error: '', ...closedMenus }),
+  ClickedAddAccount: $ => {
+    const { model } = $
+    if (model.status === 'Busy') {
+      return $
+    }
+    const next = $.evolve({
+      login: Login.Choosing(),
+      error: '',
+      ...closedMenus,
+    })
+    // A network's login given up: the account it began goes.
+    const begun = networkLoginId(model.login)
+    return begun === undefined || model.fixturePreview
+      ? next
+      : next.run(Disconnect.make({ id: begun }))
+  },
   // Telegram's login as before; another network's view (networkLogin.ts).
   ClickedNetwork: ($, { network }) => {
     const { model } = $
@@ -2706,7 +2783,12 @@ export const update = AppDef.update({
       return $
     }
     if (network !== 'telegram') {
-      return $.evolve({ login: Login.Network({ network }), error: '' })
+      const next = $.evolve({ login: Login.Network({ network }), error: '' })
+      return model.fixturePreview || !canLogIn(model, network)
+        ? next
+        : next
+            .evolve({ status: 'Busy' })
+            .run(BeginNetworkLogin.make({ network }))
     }
     const next = $.evolve({
       login: Login.Editing(),
@@ -2739,6 +2821,10 @@ export const update = AppDef.update({
         model.login._tag === 'Qr')
     ) {
       return next.run(Disconnect.make({ id: model.login.id }))
+    }
+    const begun = networkLoginId(model.login)
+    if (!model.fixturePreview && begun !== undefined) {
+      return next.run(Disconnect.make({ id: begun }))
     }
     return next
   },
@@ -3714,6 +3800,19 @@ export const update = AppDef.update({
       if (model.login._tag === 'Closed') {
         return $
       }
+      // Another network's code stays in its own view, refreshed as the
+      // network turns its codes over.
+      if (model.login._tag === 'Network') {
+        return $.evolve({
+          login: Login.Network({
+            network: model.login.network,
+            id: result.id,
+            image: result.image,
+          }),
+          status: 'Ready',
+          error: '',
+        })
+      }
       return $.evolve({
         login: Login.Qr(result),
         status: 'Ready',
@@ -3788,13 +3887,13 @@ export const update = AppDef.update({
           if (older !== true) {
             // Live messages that arrived while this page loaded, and are
             // newer than it, stay after it.
-            const newest = Number(lines.at(-1)?.id ?? 0)
+            const newest = lines.at(-1)
             const pageIds = new Set(lines.map(line => line.id))
             const arrived = face.lines.filter(
               line =>
                 line.id !== undefined &&
                 !pageIds.has(line.id) &&
-                Number(line.id) > newest,
+                comesAfter(line, newest),
             )
             return {
               ...face,
@@ -3807,11 +3906,16 @@ export const update = AppDef.update({
           // An older page must move the cursor back. One that doesn't (an
           // empty page, or the same messages again) ends paging, so a client
           // that ignores `before` cannot make the thread request forever.
+          const known = new Set(face.lines.map(line => line.id))
           const moved =
             oldestId !== undefined &&
             face.oldestId !== undefined &&
-            Number(oldestId) < Number(face.oldestId)
-          const known = new Set(face.lines.map(line => line.id))
+            (isNumberId(oldestId) && isNumberId(face.oldestId)
+              ? Number(oldestId) < Number(face.oldestId)
+              : // Other networks' ids are not numbers: the page moved when
+                // it brought messages this thread does not have yet.
+                oldestId !== face.oldestId &&
+                lines.some(line => !known.has(line.id)))
           return {
             ...face,
             lines: moved
@@ -5640,13 +5744,13 @@ const noticeSubscription = (model: Model) =>
       ]
 
 export const subscriptions = ({ model }: { readonly model: Model }) => {
-  const id =
-    model.fixturePreview ||
-    (model.login._tag !== 'Qr' &&
-      model.login._tag !== 'Code' &&
-      model.login._tag !== 'Password')
-      ? ''
-      : model.login.id
+  const id = model.fixturePreview
+    ? ''
+    : model.login._tag === 'Qr' ||
+        model.login._tag === 'Code' ||
+        model.login._tag === 'Password'
+      ? model.login.id
+      : (networkLoginId(model.login) ?? '')
   const typing = [
     ...typingSubscription(model),
     ...liveSubscriptions(model),

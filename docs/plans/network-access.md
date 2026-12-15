@@ -54,7 +54,23 @@ by the worker who writes it, with where in the crate they are named. A
 network with no entry contacts nothing.
 
 - **Telegram:** TDLib's DCs, as above.
-- **WhatsApp** (`crates/whatsapp`): _to be listed._
+- **WhatsApp** (`crates/whatsapp`, on the `whatsapp-rust` 0.8 library):
+  - `wss://web.whatsapp.com/ws/chat`: the encrypted socket every message,
+    receipt, login and history request goes over (`WHATSAPP_WEB_WS_URL` in
+    `wacore`'s `net.rs`).
+  - `https://web.whatsapp.com/sw.js`: WhatsApp Web's current version, read
+    at each connect so the client says the version WhatsApp Web says
+    (`version.rs` in `whatsapp-rust`).
+  - Media: the hosts WhatsApp names in its media-connection answer, usually
+    `mmg.whatsapp.net`, else `mmg.whatsapp.net` and
+    `mmg-fallback.whatsapp.net` (`DEFAULT_MEDIA_HOSTS` in `wacore`'s
+    `download.rs`). Photos, voice messages and files are uploaded there
+    encrypted, received media is downloaded from there when the person opens
+    it, and the history the phone sends after linking comes from there too.
+    A channel post's media may come from the static URL the post names.
+  The account is linked as a device of the person's phone by a QR code that
+  the page draws from the link the socket hands out; nothing else is
+  fetched to log in.
 - **Instagram** (`crates/instagram`): _to be listed._ Its login is
   Instagram's own page in an in-app window.
 - **Messenger** (`crates/messenger`): _to be listed._ Its login is the

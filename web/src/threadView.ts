@@ -154,6 +154,28 @@ const messageTail = (mine: boolean, h: Html.H<Message>) =>
  * time: a spinner while it is on its way, one check once Telegram has it,
  * two once the other side has read it.
  */
+/**
+ * Whether the other side has read one of this account's messages.
+ * Telegram's `readOutbox` is the newest read message's id. A network whose
+ * message ids are not numbers (WhatsApp's `3EB0…`) gives the time instead,
+ * in Unix seconds, up to which the other side has read.
+ */
+export const isRead = (
+  readOutbox: string | undefined,
+  line: ChatLine,
+): boolean => {
+  if (
+    readOutbox === undefined ||
+    !/^\d+$/.test(readOutbox) ||
+    line.id === undefined
+  ) {
+    return false
+  }
+  return /^\d+$/.test(line.id)
+    ? BigInt(line.id) <= BigInt(readOutbox)
+    : line.date !== undefined && line.date <= Number(readOutbox)
+}
+
 const deliveryMark = (
   model: Model,
   chatId: string,
@@ -170,11 +192,7 @@ const deliveryMark = (
       )
       .attrs({ role: 'img', 'aria-label': 'Sending' })
   }
-  const readOutbox = faceFor(model.faces, chatId).readOutbox
-  const read =
-    readOutbox !== undefined &&
-    /^\d+$/.test(readOutbox) &&
-    BigInt(line.id) <= BigInt(readOutbox)
+  const read = isRead(faceFor(model.faces, chatId).readOutbox, line)
   return h.span
     .class('tg-delivery ml-0.5 inline-flex align-[-3px] [&_svg]:size-[15px]')
     .attrs({ role: 'img', 'aria-label': read ? 'Read' : 'Sent' })
