@@ -560,7 +560,7 @@ mod tests {
     #[test]
     fn reads_a_reaction_the_web_client_sent() {
         // ConsumerApplication of a ❤ on message 7538663366584199488.
-        let consumer = hex("0a400a3e82013b0a2d0a14313030303131333137313830373639406d73677210001a13373533383636333336363538343139393438381203e29da4209ecfc3d7a734");
+        let consumer = hex("0a400a3e82013b0a2d0a14313030303030303030303030303031406d73677210001a13373533383636333336363538343139393438381203e29da4209ecfc3d7a734");
         assert_eq!(
             consumer_content(&consumer).unwrap(),
             Content::Reaction {

@@ -244,10 +244,10 @@ mod tests {
     fn wacore_decodes_what_this_encodes() {
         let stanza = Stanza::new("message")
             .attr("id", "7538669164152587166")
-            .attr("to", Jid::device("100011317180769", 0))
+            .attr("to", Jid::device("100000000000001", 0))
             .attr("type", "text")
             .children([Stanza::new("participants").children([Stanza::new("to")
-                .attr("jid", Jid::device("61597672918382", 1))
+                .attr("jid", Jid::device("61500000000002", 1))
                 .children([Stanza::new("enc")
                     .attr("v", "3")
                     .attr("type", "pkmsg")
@@ -259,7 +259,7 @@ mod tests {
         // wacore renders device 0 without it.
         assert_eq!(
             node.attrs.get("to").map(|v| v.to_string()).as_deref(),
-            Some("100011317180769@msgr")
+            Some("100000000000001@msgr")
         );
         let Some(wacore_binary::NodeContent::Nodes(children)) = &node.content else {
             panic!("no children");
@@ -269,7 +269,7 @@ mod tests {
         };
         assert_eq!(
             to[0].attrs.get("jid").map(|v| v.to_string()).as_deref(),
-            Some("61597672918382:1@msgr")
+            Some("61500000000002:1@msgr")
         );
         let server = Stanza::new("iq").attr("to", Jid::server()).encode();
         let node = wacore_binary::marshal::unmarshal_ref(&server[1..])
@@ -284,8 +284,8 @@ mod tests {
     #[test]
     fn parses_jids() {
         assert_eq!(
-            Jid::parse("61597672918382:1@msgr"),
-            Some(Jid::device("61597672918382", 1))
+            Jid::parse("61500000000002:1@msgr"),
+            Some(Jid::device("61500000000002", 1))
         );
         assert_eq!(Jid::parse("5@msgr").unwrap().to_string(), "5@msgr");
         assert_eq!(Jid::server().to_string(), "s.whatsapp.net");
