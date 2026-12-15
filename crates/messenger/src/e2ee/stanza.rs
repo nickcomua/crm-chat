@@ -272,7 +272,9 @@ mod tests {
             Some("61597672918382:1@msgr")
         );
         let server = Stanza::new("iq").attr("to", Jid::server()).encode();
-        let node = wacore_binary::marshal::unmarshal_ref(&server[1..]).unwrap().to_owned();
+        let node = wacore_binary::marshal::unmarshal_ref(&server[1..])
+            .unwrap()
+            .to_owned();
         assert_eq!(
             node.attrs.get("to").map(|v| v.to_string()).as_deref(),
             Some("s.whatsapp.net")

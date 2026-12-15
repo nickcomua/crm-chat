@@ -253,23 +253,18 @@ impl Dgw {
                 request.headers_mut().insert(name, value);
             }
         }
-        let connector = tokio_tungstenite::Connector::Rustls(Arc::new(
-            super::http::tls_config_http1(),
-        ));
-        let (socket, response) = tokio_tungstenite::connect_async_tls_with_config(
-            request,
-            None,
-            true,
-            Some(connector),
-        )
-        .await
-        .map_err(|e| match e {
-            tokio_tungstenite::tungstenite::Error::Http(response) => Error::Http(format!(
-                "gateway refused the socket: HTTP {}",
-                response.status()
-            )),
-            other => Error::Http(format!("gateway: {other}")),
-        })?;
+        let connector =
+            tokio_tungstenite::Connector::Rustls(Arc::new(super::http::tls_config_http1()));
+        let (socket, response) =
+            tokio_tungstenite::connect_async_tls_with_config(request, None, true, Some(connector))
+                .await
+                .map_err(|e| match e {
+                    tokio_tungstenite::tungstenite::Error::Http(response) => Error::Http(format!(
+                        "gateway refused the socket: HTTP {}",
+                        response.status()
+                    )),
+                    other => Error::Http(format!("gateway: {other}")),
+                })?;
         tracing::debug!(status = %response.status(), "gateway socket open");
         let (commands, receiver) = mpsc::unbounded_channel();
         let (events, events_receiver) = mpsc::unbounded_channel();
@@ -483,7 +478,13 @@ mod tests {
             data: vec![],
         }
         .encode(&mut data);
-        assert_eq!(data, hex("0d0000020000" ).into_iter().chain([0x00, 0x80]).collect::<Vec<_>>());
+        assert_eq!(
+            data,
+            hex("0d0000020000")
+                .into_iter()
+                .chain([0x00, 0x80])
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]

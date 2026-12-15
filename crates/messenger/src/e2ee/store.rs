@@ -143,10 +143,9 @@ impl DeviceState {
     }
 
     pub fn identity_pair(&self) -> SignalResult<IdentityKeyPair> {
-        let stored = self
-            .identity
-            .as_ref()
-            .ok_or_else(|| SignalProtocolError::InvalidState("identity", "no identity key".into()))?;
+        let stored = self.identity.as_ref().ok_or_else(|| {
+            SignalProtocolError::InvalidState("identity", "no identity key".into())
+        })?;
         let pair = stored.pair()?;
         Ok(IdentityKeyPair::new(
             IdentityKey::new(pair.public_key),
@@ -379,5 +378,30 @@ mod hex_map {
             .into_iter()
             .map(|(k, v)| Ok((k, hex::decode(v).map_err(serde::de::Error::custom)?)))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_device_survives_a_restart() {
+        let dir =
+            std::env::temp_dir().join(format!("crm-chat-messenger-test-{}", uuid::Uuid::new_v4()));
+        let mut state = DeviceState::new("100").unwrap();
+        state.device = Some(13);
+        assert_eq!(state.generate_pre_keys(3).len(), 3);
+        state.save(&dir).unwrap();
+        let loaded = DeviceState::load(&dir).unwrap().unwrap();
+        assert_eq!(loaded, state);
+        // The signed pre-key verifies under the identity key.
+        let identity = loaded.identity_pair().unwrap();
+        let signed = loaded.signed_pre_key.unwrap();
+        let public = signed.key.pair().unwrap().public_key;
+        assert!(identity
+            .public_key()
+            .verify_signature(&public.serialize(), &signed.signature));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

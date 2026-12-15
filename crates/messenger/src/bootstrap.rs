@@ -89,7 +89,9 @@ impl PageConfig {
         let user: CurrentUser =
             page::define(html, "CurrentUserInitialData").ok_or_else(|| missing("user"))?;
         if user.USER_ID == "0" {
-            return Err(Error::LoggedOut("facebook.com shows the login page".to_owned()));
+            return Err(Error::LoggedOut(
+                "facebook.com shows the login page".to_owned(),
+            ));
         }
         let dtsg: Token =
             page::define(html, "DTSGInitialData").ok_or_else(|| missing("fb_dtsg"))?;
@@ -129,7 +131,9 @@ impl PageConfig {
             .join("/messages/")
             .expect("a fixed path joins");
         let response = http.get(url, Fetch::Document).await?;
-        if response.url.path().starts_with("/login") || response.url.path().starts_with("/checkpoint") {
+        if response.url.path().starts_with("/login")
+            || response.url.path().starts_with("/checkpoint")
+        {
             return Err(Error::LoggedOut(format!(
                 "facebook.com sent the login to {}",
                 response.url

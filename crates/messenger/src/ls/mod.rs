@@ -190,11 +190,14 @@ mod tests {
 
     #[test]
     fn builds_requests_like_the_web_client() {
-        let mut requests = Requests::new("2220391788200892".into(), 29441062292203199, "en_US".into());
+        let mut requests =
+            Requests::new("2220391788200892".into(), 29441062292203199, "en_US".into());
         let (id, bytes) = requests.sync(DB_MAILBOX, Some("HCwR"));
         assert_eq!(id, 1);
         let text = String::from_utf8(bytes).unwrap();
-        assert!(text.starts_with(r#"{"app_id":"2220391788200892","payload":"{\"database\":1,\"epoch_id\":"#));
+        assert!(text.starts_with(
+            r#"{"app_id":"2220391788200892","payload":"{\"database\":1,\"epoch_id\":"#
+        ));
         assert!(text.ends_with(r#"\"failure_count\":null,\"last_applied_cursor\":\"HCwR\",\"sync_params\":null,\"version\":29441062292203199}","request_id":1,"type":2}"#));
         let (_, bytes) = requests.sync(95, None);
         let text = String::from_utf8(bytes).unwrap();

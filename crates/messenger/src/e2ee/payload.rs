@@ -27,12 +27,23 @@ use crate::Error;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Content {
     Text(String),
-    Media { media: Media, caption: String },
+    Media {
+        media: Media,
+        caption: String,
+    },
     /// A reaction to `target`; `None` takes it back.
-    Reaction { target: String, emoji: Option<String> },
+    Reaction {
+        target: String,
+        emoji: Option<String>,
+    },
     /// The sender unsent `target`.
-    Revoke { target: String },
-    Edit { target: String, text: String },
+    Revoke {
+        target: String,
+    },
+    Edit {
+        target: String,
+        text: String,
+    },
     /// A payload this client does not show.
     Unsupported(String),
 }
@@ -86,9 +97,10 @@ pub fn parse_transport(bytes: &[u8]) -> Result<Transport, Error> {
         .integral
         .and_then(|i| i.dsm)
         .and_then(|d| d.destination_jid);
-    let sender_key = protocol.ancillary.and_then(|a| a.skdm).and_then(|s| {
-        Some((s.group_id?, s.axolotl_sender_key_distribution_message?))
-    });
+    let sender_key = protocol
+        .ancillary
+        .and_then(|a| a.skdm)
+        .and_then(|s| Some((s.group_id?, s.axolotl_sender_key_distribution_message?)));
     Ok(Transport {
         application,
         dsm_destination,
@@ -151,12 +163,8 @@ fn consumer_content(bytes: &[u8]) -> Result<Content, Error> {
         Some(C::ExtendedTextMessage(t)) => {
             Content::Text(t.text.and_then(|t| t.text).unwrap_or_default())
         }
-        Some(C::ImageMessage(m)) => media_content(
-            MediaKind::Photo,
-            m.image,
-            text(m.caption),
-            None,
-            |b| {
+        Some(C::ImageMessage(m)) => {
+            media_content(MediaKind::Photo, m.image, text(m.caption), None, |b| {
                 let t: mt::ImageTransport = decode(b, "ImageTransport")?;
                 let ancillary = t.ancillary.unwrap_or_default();
                 Ok((
@@ -165,14 +173,10 @@ fn consumer_content(bytes: &[u8]) -> Result<Content, Error> {
                     ancillary.height.unwrap_or(0) as i64,
                     0,
                 ))
-            },
-        )?,
-        Some(C::VideoMessage(m)) => media_content(
-            MediaKind::Video,
-            m.video,
-            text(m.caption),
-            None,
-            |b| {
+            })?
+        }
+        Some(C::VideoMessage(m)) => {
+            media_content(MediaKind::Video, m.video, text(m.caption), None, |b| {
                 let t: mt::VideoTransport = decode(b, "VideoTransport")?;
                 let ancillary = t.ancillary.unwrap_or_default();
                 Ok((
@@ -181,8 +185,8 @@ fn consumer_content(bytes: &[u8]) -> Result<Content, Error> {
                     ancillary.height.unwrap_or(0) as i64,
                     ancillary.seconds.unwrap_or(0) as i64 * 1000,
                 ))
-            },
-        )?,
+            })?
+        }
         Some(C::AudioMessage(m)) => media_content(
             if m.ptt.unwrap_or(false) {
                 MediaKind::Voice
@@ -213,12 +217,8 @@ fn consumer_content(bytes: &[u8]) -> Result<Content, Error> {
                 Ok((t.integral.and_then(|i| i.transport), 0, 0, 0))
             },
         )?,
-        Some(C::StickerMessage(m)) => media_content(
-            MediaKind::Sticker,
-            m.sticker,
-            String::new(),
-            None,
-            |b| {
+        Some(C::StickerMessage(m)) => {
+            media_content(MediaKind::Sticker, m.sticker, String::new(), None, |b| {
                 let t: mt::StickerTransport = decode(b, "StickerTransport")?;
                 let ancillary = t.ancillary.unwrap_or_default();
                 Ok((
@@ -227,8 +227,8 @@ fn consumer_content(bytes: &[u8]) -> Result<Content, Error> {
                     ancillary.height.unwrap_or(0) as i64,
                     0,
                 ))
-            },
-        )?,
+            })?
+        }
         Some(C::ReactionMessage(r)) => match r.key.and_then(|k| k.id) {
             Some(target) => Content::Reaction {
                 target,
@@ -455,10 +455,7 @@ pub fn consumer_bytes(outgoing: &Outgoing<'_>) -> Vec<u8> {
 }
 
 /// The MessageApplication bytes and their franking tag.
-pub fn application_bytes(
-    consumer: Vec<u8>,
-    reply_to: Option<(&str, &str)>,
-) -> (Vec<u8>, [u8; 32]) {
+pub fn application_bytes(consumer: Vec<u8>, reply_to: Option<(&str, &str)>) -> (Vec<u8>, [u8; 32]) {
     let franking_key: [u8; 32] = rand::random();
     let application = ma::MessageApplication {
         payload: Some(ma::MessageApplicationPayload {
@@ -508,10 +505,12 @@ pub fn transport_bytes(application: &[u8], dsm: Option<&str>) -> Vec<u8> {
         protocol: Some(tr::MessageTransportProtocol {
             integral: Some(tr::MessageTransportProtocolIntegral {
                 padding: Some(vec![pad; pad as usize]),
-                dsm: dsm.map(|jid| tr::MessageTransportProtocolIntegralDeviceSentMessage {
-                    destination_jid: Some(jid.to_owned()),
-                    phash: None,
-                }),
+                dsm: dsm.map(
+                    |jid| tr::MessageTransportProtocolIntegralDeviceSentMessage {
+                        destination_jid: Some(jid.to_owned()),
+                        phash: None,
+                    },
+                ),
             }),
             ancillary: Some(tr::MessageTransportProtocolAncillary::default()),
         }),

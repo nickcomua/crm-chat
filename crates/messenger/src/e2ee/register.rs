@@ -77,7 +77,10 @@ pub async fn register(
         ("e_skey_id", b64(&signed.id.to_be_bytes()[1..])),
         ("e_skey_val", b64(&signed.key.public)),
         ("e_skey_sig", b64(&signed.signature)),
-        ("debug_info", format!("appVersion:{}", app_version(revision))),
+        (
+            "debug_info",
+            format!("appVersion:{}", app_version(revision)),
+        ),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v))

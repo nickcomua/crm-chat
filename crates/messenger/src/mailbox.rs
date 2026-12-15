@@ -121,7 +121,9 @@ impl Mailbox {
                 break;
             }
             if mailbox.dgw.is_closed() {
-                return Err(Error::Http("the gateway closed before the mailbox synced".to_owned()));
+                return Err(Error::Http(
+                    "the gateway closed before the mailbox synced".to_owned(),
+                ));
             }
             if tokio::time::timeout_at(deadline, notified).await.is_err() {
                 return Err(Error::Http("the mailbox did not sync in 30 s".to_owned()));
@@ -183,7 +185,11 @@ impl Mailbox {
             let (page, more_on_server, oldest) = {
                 let inner = self.lock();
                 let (page, oldest) = inner.page(thread_key, before, limit);
-                let more = inner.has_more_before.get(&thread_key).copied().unwrap_or(true);
+                let more = inner
+                    .has_more_before
+                    .get(&thread_key)
+                    .copied()
+                    .unwrap_or(true);
                 (page, more, oldest)
             };
             if page.messages.len() >= limit || !more_on_server || attempt == 2 {
@@ -250,7 +256,10 @@ impl Mailbox {
 /// Threads the page lists: the inbox and the archive, not message
 /// requests or spam.
 fn shown(thread: &Thread) -> bool {
-    matches!(thread.folder.as_deref(), Some("inbox") | Some("archived") | None)
+    matches!(
+        thread.folder.as_deref(),
+        Some("inbox") | Some("archived") | None
+    )
 }
 
 impl Inner {
@@ -361,7 +370,11 @@ impl Inner {
         });
         let rows: Vec<&MessageRow> = older.take(limit).map(|(_, m)| m).collect();
         let more = rows.len() == limit
-            || self.has_more_before.get(&thread_key).copied().unwrap_or(true);
+            || self
+                .has_more_before
+                .get(&thread_key)
+                .copied()
+                .unwrap_or(true);
         let before = rows.last().filter(|_| more).map(|m| HistoryCursor {
             timestamp_ms: m.timestamp_ms,
             message_id: m.message_id.clone(),
@@ -568,7 +581,10 @@ impl Inner {
 }
 
 fn media(attachment: &Attachment) -> Option<Media> {
-    let url = attachment.url.clone().or_else(|| attachment.preview_url.clone())?;
+    let url = attachment
+        .url
+        .clone()
+        .or_else(|| attachment.preview_url.clone())?;
     let voice = attachment
         .filename
         .as_deref()
@@ -648,7 +664,11 @@ async fn pump(
             }
             DgwEvent::Opened { stream, params } => {
                 if params != br#"{"code":200}"# {
-                    tracing::warn!(stream, "gateway refused a stream: {}", String::from_utf8_lossy(&params));
+                    tracing::warn!(
+                        stream,
+                        "gateway refused a stream: {}",
+                        String::from_utf8_lossy(&params)
+                    );
                 }
             }
             DgwEvent::Ended { .. } => {}

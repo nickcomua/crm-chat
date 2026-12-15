@@ -120,22 +120,49 @@ pub struct ReactionRow {
 pub enum Row {
     Thread(Thread),
     Contact(Contact),
-    Participant { thread_key: i64, contact_id: i64 },
+    Participant {
+        thread_key: i64,
+        contact_id: i64,
+    },
     Message(MessageRow),
     Attachment(Attachment),
     Reaction(ReactionRow),
-    ReactionRemoved { thread_key: i64, message_id: String, actor_id: i64 },
-    MessageDeleted { thread_key: i64, message_id: String },
-    MessageEdited { message_id: String, text: String, edit_count: i64 },
+    ReactionRemoved {
+        thread_key: i64,
+        message_id: String,
+        actor_id: i64,
+    },
+    MessageDeleted {
+        thread_key: i64,
+        message_id: String,
+    },
+    MessageEdited {
+        message_id: String,
+        text: String,
+        edit_count: i64,
+    },
     /// Someone in the thread read up to a time.
-    ReadReceipt { thread_key: i64, contact_id: i64, watermark_ms: i64 },
+    ReadReceipt {
+        thread_key: i64,
+        contact_id: i64,
+        watermark_ms: i64,
+    },
     /// This account read the thread up to a time (on any device).
-    ThreadRead { thread_key: i64, watermark_ms: i64 },
+    ThreadRead {
+        thread_key: i64,
+        watermark_ms: i64,
+    },
     /// A sync transaction's start: the database's new cursor.
-    SyncCursor { database: i64, cursor: String },
+    SyncCursor {
+        database: i64,
+        cursor: String,
+    },
     /// A range of the thread's history is present; `has_more_before` says
     /// whether older messages exist.
-    MessageRange { thread_key: i64, has_more_before: bool },
+    MessageRange {
+        thread_key: i64,
+        has_more_before: bool,
+    },
 }
 
 /// The rows of the calls this client understands, in order.
@@ -299,4 +326,71 @@ fn row(call: &Call) -> Option<Row> {
         },
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ls::program::parse;
+
+    fn args(len: usize, set: &[(usize, &str)]) -> String {
+        let mut out = vec!["[9]".to_owned(); len];
+        for (index, value) in set {
+            out[*index] = (*value).to_owned();
+        }
+        out.join(",")
+    }
+
+    /// Calls shaped like the server's (argument positions from the web
+    /// client's procedures), with made-up values.
+    #[test]
+    fn reads_threads_messages_and_reactions() {
+        let thread = args(
+            90,
+            &[
+                (0, r#"[19,"1700000000000"]"#),
+                (2, r#""hi""#),
+                (3, r#""Group name""#),
+                (7, r#"[19,"42"]"#),
+                (9, r#"[19,"2"]"#),
+                (10, r#""inbox""#),
+            ],
+        );
+        let message = args(
+            70,
+            &[
+                (0, r#""hello""#),
+                (3, r#"[19,"42"]"#),
+                (5, r#"[19,"1700000000001"]"#),
+                (8, r#""mid.$a""#),
+                (10, r#"[19,"7"]"#),
+                (23, r#""mid.$b""#),
+            ],
+        );
+        let program = format!(
+            r#"{{"name":null,"step":[1,[5,"deleteThenInsertThread",{thread}],[5,"upsertMessage",{message}],[5,"upsertReaction",[19,"42"],[19,"1"],"mid.$a",[19,"7"],"👍"],[5,"executeFirstBlockForSyncTransactionV4",[19,"1"],[19,"5"],[9],"CURSOR"]]}}"#
+        );
+        let rows = rows(&parse(&program).unwrap());
+        let Row::Thread(t) = &rows[0] else {
+            panic!("{rows:?}")
+        };
+        assert_eq!(
+            (t.thread_key, t.thread_type, t.name.as_deref()),
+            (42, 2, Some("Group name"))
+        );
+        let Row::Message(m) = &rows[1] else {
+            panic!("{rows:?}")
+        };
+        assert_eq!(m.text.as_deref(), Some("hello"));
+        assert_eq!(m.sender_id, 7);
+        assert_eq!(m.reply_source_id.as_deref(), Some("mid.$b"));
+        assert!(matches!(&rows[2], Row::Reaction(r) if r.reaction == "👍" && r.actor_id == 7));
+        assert_eq!(
+            rows[3],
+            Row::SyncCursor {
+                database: 1,
+                cursor: "CURSOR".into()
+            }
+        );
+    }
 }

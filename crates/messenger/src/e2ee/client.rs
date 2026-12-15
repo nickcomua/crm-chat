@@ -80,6 +80,8 @@ struct Inner {
     options: E2eeOptions,
     /// Messages seen this session, per chat, by id.
     history: Mutex<HashMap<ChatId, BTreeMap<String, Message>>>,
+    /// The device each received message came from: receipts go there.
+    senders: Mutex<HashMap<String, Jid>>,
 }
 
 fn attr(node: &Node, key: &str) -> Option<String> {
@@ -109,7 +111,10 @@ fn be_uint(bytes: &[u8]) -> u32 {
 }
 
 fn address(jid: &Jid) -> ProtocolAddress {
-    ProtocolAddress::new(&jid.user, DeviceId::from(u32::from(jid.device.unwrap_or(0))))
+    ProtocolAddress::new(
+        &jid.user,
+        DeviceId::from(u32::from(jid.device.unwrap_or(0))),
+    )
 }
 
 fn signal_error(e: impl std::fmt::Display) -> Error {
@@ -117,7 +122,13 @@ fn signal_error(e: impl std::fmt::Display) -> Error {
 }
 
 /// The login payload Messenger web sends (`MAWClientPayload`).
-fn client_payload(user_id: &str, device: u32, cat: &str, user_agent: &str, revision: i64) -> Vec<u8> {
+fn client_payload(
+    user_id: &str,
+    device: u32,
+    cat: &str,
+    user_agent: &str,
+    revision: i64,
+) -> Vec<u8> {
     wa_wa5::ClientPayload {
         username: user_id.parse().ok(),
         passive: Some(false),
@@ -166,7 +177,9 @@ impl E2ee {
             _ => DeviceState::new(&page.user_id)?,
         };
         let cat = match &page.cat {
-            Some(cat) if cat.expiration_time_in_seconds > crate::meta::cookies::unix_now() + 3600 => {
+            Some(cat)
+                if cat.expiration_time_in_seconds > crate::meta::cookies::unix_now() + 3600 =>
+            {
                 cat.clone()
             }
             _ => super::register::fetch_cat(graphql).await?,
@@ -236,6 +249,7 @@ impl E2ee {
                 events,
                 options,
                 history: Mutex::new(HashMap::new()),
+                senders: Mutex::new(HashMap::new()),
             }),
         };
         tokio::spawn(pump(client.clone(), socket_events));
@@ -284,7 +298,13 @@ impl E2ee {
             .map_err(|_| Error::Http("the encrypted-chat socket closed".to_owned()))?;
         if attr(&answer, "type").as_deref() == Some("error") {
             let error = child(&answer, "error")
-                .map(|e| format!("{} {}", attr(e, "code").unwrap_or_default(), attr(e, "text").unwrap_or_default()))
+                .map(|e| {
+                    format!(
+                        "{} {}",
+                        attr(e, "code").unwrap_or_default(),
+                        attr(e, "text").unwrap_or_default()
+                    )
+                })
                 .unwrap_or_default();
             return Err(Error::Protocol(format!("{xmlns} iq failed: {error}")));
         }
@@ -350,7 +370,11 @@ impl E2ee {
             .iter()
             .map(|user| Stanza::new("user").attr("jid", Jid::user(user)));
         let answer = self
-            .iq("fbid:devices", "get", vec![Stanza::new("users").children(list)])
+            .iq(
+                "fbid:devices",
+                "get",
+                vec![Stanza::new("users").children(list)],
+            )
             .await?;
         let mut out = HashMap::new();
         let users = child(&answer, "users").map(children).unwrap_or_default();
@@ -461,7 +485,14 @@ impl E2ee {
             let plain = payload::transport_bytes(&application, own.then_some(dsm.as_str()));
             let mut sessions = self.inner.store.clone();
             let mut identities = self.inner.store.clone();
-            let encrypted = match message_encrypt(&plain, &address(jid), &mut sessions, &mut identities).await {
+            let encrypted = match message_encrypt(
+                &plain,
+                &address(jid),
+                &mut sessions,
+                &mut identities,
+            )
+            .await
+            {
                 Ok(encrypted) => encrypted,
                 Err(e) => {
                     tracing::warn!(%jid, "could not encrypt for a device: {e}");
@@ -492,7 +523,9 @@ impl E2ee {
         if matches!(outgoing, Outgoing::Reaction { .. }) {
             content.push(Stanza::new("meta").attr("decrypt-fail", "hide"));
         }
-        content.push(Stanza::new("franking").children([Stanza::new("franking_tag").bytes(tag.to_vec())]));
+        content.push(
+            Stanza::new("franking").children([Stanza::new("franking_tag").bytes(tag.to_vec())]),
+        );
         content.push(Stanza::new("participants").children(participants));
         let stanza = Stanza::new("message")
             .attr("id", id.as_str())
@@ -511,7 +544,9 @@ impl E2ee {
             .map_err(|_| Error::Http("Messenger did not acknowledge the message".to_owned()))?
             .map_err(|_| Error::Http("the encrypted-chat socket closed".to_owned()))?;
         if let Some(error) = attr(&ack, "error") {
-            return Err(Error::Protocol(format!("Messenger refused the message: {error}")));
+            return Err(Error::Protocol(format!(
+                "Messenger refused the message: {error}"
+            )));
         }
         let timestamp_ms = attr(&ack, "t")
             .and_then(|t| t.parse::<i64>().ok())
@@ -547,13 +582,23 @@ impl E2ee {
         let Some((first, rest)) = message_ids.split_first() else {
             return;
         };
+        let to = self
+            .inner
+            .senders
+            .lock()
+            .expect("senders lock")
+            .get(first)
+            .cloned()
+            .unwrap_or_else(|| Jid::device(peer, 0));
         let mut receipt = Stanza::new("receipt")
             .attr("id", first.as_str())
-            .attr("to", Jid::user(peer))
+            .attr("to", to)
             .attr("type", "read");
         if !rest.is_empty() {
-            receipt = receipt.children([Stanza::new("list")
-                .children(rest.iter().map(|id| Stanza::new("item").attr("id", id.as_str())))]);
+            receipt = receipt.children([Stanza::new("list").children(
+                rest.iter()
+                    .map(|id| Stanza::new("item").attr("id", id.as_str())),
+            )]);
         }
         self.inner.socket.send(receipt);
     }
@@ -584,7 +629,12 @@ impl E2ee {
 
     /// A page of what this device saw of a chat, newest first. Older
     /// encrypted history needs the backup PIN (not implemented).
-    pub fn history(&self, chat: &ChatId, before: Option<&HistoryCursor>, limit: usize) -> HistoryPage {
+    pub fn history(
+        &self,
+        chat: &ChatId,
+        before: Option<&HistoryCursor>,
+        limit: usize,
+    ) -> HistoryPage {
         let history = self.inner.history.lock().expect("history lock");
         let mut messages: Vec<Message> = history
             .get(chat)
@@ -594,7 +644,9 @@ impl E2ee {
         let messages: Vec<Message> = messages
             .into_iter()
             .filter(|m| {
-                before.is_none_or(|b| (m.timestamp_ms, m.id.as_str()) < (b.timestamp_ms, b.message_id.as_str()))
+                before.is_none_or(|b| {
+                    (m.timestamp_ms, m.id.as_str()) < (b.timestamp_ms, b.message_id.as_str())
+                })
             })
             .take(limit)
             .collect();
@@ -645,9 +697,9 @@ impl E2ee {
             Some("pkmsg") => CiphertextMessage::PreKeySignalMessage(
                 PreKeySignalMessage::try_from(data).map_err(signal_error)?,
             ),
-            Some("msg") => {
-                CiphertextMessage::SignalMessage(SignalMessage::try_from(data).map_err(signal_error)?)
-            }
+            Some("msg") => CiphertextMessage::SignalMessage(
+                SignalMessage::try_from(data).map_err(signal_error)?,
+            ),
             other => {
                 return Err(Error::Protocol(format!(
                     "unsupported encryption {other:?} (group messages are not read yet)"
@@ -724,18 +776,21 @@ impl E2ee {
             return;
         };
         let chat_id = ChatId::encrypted_dialog(&peer);
+        // Receipts go to the sending device, as the web client sends them.
         if !from_me && self.inner.options.receipts.allows(&from.user) {
             self.inner.socket.send(
                 Stanza::new("receipt")
                     .attr("id", id.as_str())
-                    .attr("to", Jid::user(&from.user)),
+                    .attr("to", from.clone()),
             );
         }
+        self.inner
+            .senders
+            .lock()
+            .expect("senders lock")
+            .insert(id.clone(), from.clone());
         let reply_to = parsed.reply_to.map(|(message_id, participant)| {
-            let sender_id = participant
-                .as_deref()
-                .and_then(Jid::parse)
-                .map(|j| j.user);
+            let sender_id = participant.as_deref().and_then(Jid::parse).map(|j| j.user);
             let text = self
                 .message(&chat_id, &message_id)
                 .map(|m| m.text)
@@ -947,7 +1002,7 @@ async fn keep_alive(client: E2ee) {
 async fn pump(client: E2ee, mut events: mpsc::UnboundedReceiver<SocketEvent>) {
     while let Some(event) = events.recv().await {
         let node = match event {
-            SocketEvent::Stanza(node) => node,
+            SocketEvent::Stanza(node) => *node,
             SocketEvent::Closed(reason) => {
                 client.emit(Event::Connection {
                     state: ConnectionState::Disconnected { reason },
@@ -961,7 +1016,13 @@ async fn pump(client: E2ee, mut events: mpsc::UnboundedReceiver<SocketEvent>) {
                 let id = attr(&node, "id").unwrap_or_default();
                 match attr(&node, "type").as_deref() {
                     Some("result") | Some("error") => {
-                        if let Some(tx) = client.inner.pending.lock().expect("pending lock").remove(&id) {
+                        if let Some(tx) = client
+                            .inner
+                            .pending
+                            .lock()
+                            .expect("pending lock")
+                            .remove(&id)
+                        {
                             let _ = tx.send(node);
                         }
                     }
@@ -978,7 +1039,13 @@ async fn pump(client: E2ee, mut events: mpsc::UnboundedReceiver<SocketEvent>) {
             }
             "ack" => {
                 let id = attr(&node, "id").unwrap_or_default();
-                if let Some(tx) = client.inner.pending.lock().expect("pending lock").remove(&id) {
+                if let Some(tx) = client
+                    .inner
+                    .pending
+                    .lock()
+                    .expect("pending lock")
+                    .remove(&id)
+                {
                     let _ = tx.send(node);
                 }
             }
@@ -986,7 +1053,9 @@ async fn pump(client: E2ee, mut events: mpsc::UnboundedReceiver<SocketEvent>) {
             "receipt" => client.on_receipt(&node),
             "notification" => {
                 client.ack(&node);
-                if attr(&node, "type").as_deref() == Some("encrypt") && child(&node, "count").is_some() {
+                if attr(&node, "type").as_deref() == Some("encrypt")
+                    && child(&node, "count").is_some()
+                {
                     let client = client.clone();
                     tokio::spawn(async move {
                         if let Err(e) = client.stock_pre_keys().await {

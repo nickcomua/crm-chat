@@ -57,8 +57,7 @@ fn parse_args() -> Args {
             _ => command.push(arg),
         }
     }
-    let dir =
-        dir.unwrap_or_else(|| data_home().join("crm-chat-dev/messenger").join(&account));
+    let dir = dir.unwrap_or_else(|| data_home().join("crm-chat-dev/messenger").join(&account));
     Args { dir, command }
 }
 
@@ -146,7 +145,10 @@ async fn whoami(args: &Args) -> Result<(), String> {
     Ok(())
 }
 
-async fn open(args: &Args, receipts: ReceiptPolicy) -> Result<(Client, tokio::sync::mpsc::UnboundedReceiver<Event>), String> {
+async fn open(
+    args: &Args,
+    receipts: ReceiptPolicy,
+) -> Result<(Client, tokio::sync::mpsc::UnboundedReceiver<Event>), String> {
     let (client, events) = Client::open(&args.dir, ClientOptions { receipts })
         .await
         .map_err(|e| e.to_string())?;
@@ -178,7 +180,12 @@ fn print_message(message: &Message) {
     let media: Vec<String> = message
         .media
         .iter()
-        .map(|m| format!("{:?} {} {} bytes {}x{}", m.kind, m.mime, m.size, m.width, m.height))
+        .map(|m| {
+            format!(
+                "{:?} {} {} bytes {}x{}",
+                m.kind, m.mime, m.size, m.width, m.height
+            )
+        })
         .collect();
     println!(
         "  {} {} from {}{}: {:?}{}{}{}",
@@ -187,7 +194,11 @@ fn print_message(message: &Message) {
         message.sender_id,
         if message.outgoing { " (me)" } else { "" },
         message.text,
-        if media.is_empty() { String::new() } else { format!(" media=[{}]", media.join("; ")) },
+        if media.is_empty() {
+            String::new()
+        } else {
+            format!(" media=[{}]", media.join("; "))
+        },
         message
             .reply_to
             .as_ref()
@@ -224,13 +235,22 @@ async fn history(args: &Args) -> Result<(), String> {
         print_message(message);
     }
     if let Some(before) = page.before {
-        println!("older: --before {}:{}", before.timestamp_ms, before.message_id);
+        println!(
+            "older: --before {}:{}",
+            before.timestamp_ms, before.message_id
+        );
     }
     client.close().map_err(|e| e.to_string())
 }
 
 fn guess_mime(path: &str) -> &'static str {
-    match path.rsplit('.').next().unwrap_or_default().to_ascii_lowercase().as_str() {
+    match path
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "jpg" | "jpeg" => "image/jpeg",
         "png" => "image/png",
         "mp4" => "video/mp4",
@@ -269,7 +289,8 @@ fn image_size(bytes: &[u8]) -> (u32, u32) {
 async fn run(args: &Args) -> Result<(), String> {
     let peer = option(&args.command, "--peer").ok_or("run --peer FACEBOOK_ID")?;
     let chat = ChatId::encrypted_dialog(&peer);
-    let (client, mut events) = open(args, ReceiptPolicy::Only(HashSet::from([peer.clone()]))).await?;
+    let (client, mut events) =
+        open(args, ReceiptPolicy::Only(HashSet::from([peer.clone()]))).await?;
     println!("ready: commands go to {chat} only");
     let mut seen: HashMap<String, Message> = HashMap::new();
     let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
@@ -325,7 +346,10 @@ async fn command(
         }
         "reply" => {
             let (target, text) = rest.split_once(' ').ok_or("reply MSG TEXT")?;
-            let m = client.send_text(chat, text, Some(target)).await.map_err(err)?;
+            let m = client
+                .send_text(chat, text, Some(target))
+                .await
+                .map_err(err)?;
             print_message(&m);
             seen.insert(m.id.clone(), m);
         }
@@ -342,7 +366,11 @@ async fn command(
                 "video" => MediaKind::Video,
                 _ => MediaKind::Document,
             };
-            let (width, height) = if kind == MediaKind::Photo { image_size(&bytes) } else { (0, 0) };
+            let (width, height) = if kind == MediaKind::Photo {
+                image_size(&bytes)
+            } else {
+                (0, 0)
+            };
             let name = std::path::Path::new(rest)
                 .file_name()
                 .and_then(|n| n.to_str())
@@ -371,7 +399,11 @@ async fn command(
             let message = seen.get(id).ok_or("no such message in this dialog")?;
             for (i, media) in message.media.iter().enumerate() {
                 let bytes = client.download(media).await.map_err(err)?;
-                let name = if media.name.is_empty() { format!("{id}-{i}") } else { media.name.clone() };
+                let name = if media.name.is_empty() {
+                    format!("{id}-{i}")
+                } else {
+                    media.name.clone()
+                };
                 let path = std::path::Path::new(dir).join(name);
                 std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
                 println!("  saved {} ({} bytes)", path.display(), bytes.len());

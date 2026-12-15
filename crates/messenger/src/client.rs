@@ -254,7 +254,9 @@ impl Client {
     ) -> Result<Message, Error> {
         let peer = Self::peer(chat)?;
         let reply = reply_to.map(|id| self.reply_ref(chat, id));
-        self.e2ee.send(peer, Outgoing::Text(text), reply.as_ref()).await
+        self.e2ee
+            .send(peer, Outgoing::Text(text), reply.as_ref())
+            .await
     }
 
     /// Puts `emoji` on a message, or takes this account's reaction back.

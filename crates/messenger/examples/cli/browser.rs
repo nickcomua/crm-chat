@@ -102,9 +102,8 @@ pub struct BrowserLogin {
     pub identity: BrowserIdentity,
 }
 
-type Socket = tokio_tungstenite::WebSocketStream<
-    tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
->;
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 struct Cdp {
     socket: Socket,
@@ -239,8 +238,7 @@ pub async fn login(
     let mut announced = false;
     loop {
         for (method, params) in std::mem::take(&mut cdp.events) {
-            if method != "Network.requestWillBeSentExtraInfo" || !identity.client_hints.is_empty()
-            {
+            if method != "Network.requestWillBeSentExtraInfo" || !identity.client_hints.is_empty() {
                 continue;
             }
             let Ok(extra) = serde_json::from_value::<ExtraInfo>(params) else {

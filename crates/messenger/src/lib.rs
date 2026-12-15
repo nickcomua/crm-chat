@@ -13,9 +13,9 @@ pub mod session;
 mod store;
 pub mod types;
 
+pub use client::{Client, ClientOptions, ReceiptPolicy, Upload};
 pub use meta::cookies::{Cookie, CookieJar};
 pub use meta::http::BrowserIdentity;
-pub use client::{Client, ClientOptions, ReceiptPolicy, Upload};
 pub use session::Session;
 pub use types::*;
 

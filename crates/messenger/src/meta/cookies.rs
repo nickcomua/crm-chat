@@ -410,6 +410,9 @@ mod tests {
     #[test]
     fn parses_http_dates() {
         assert_eq!(http_date("Thu, 01 Jan 1970 00:00:01 GMT"), Some(1));
-        assert_eq!(http_date("Tue, 15-Mar-2033 10:00:00 GMT"), Some(1_994_493_600));
+        assert_eq!(
+            http_date("Tue, 15-Mar-2033 10:00:00 GMT"),
+            Some(1_994_493_600)
+        );
     }
 }

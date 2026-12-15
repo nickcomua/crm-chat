@@ -23,7 +23,7 @@ pub const ENDPOINT: &str = "wss://web-chat-e2ee.facebook.com/ws/chat";
 /// What the socket reports.
 #[derive(Debug)]
 pub enum SocketEvent {
-    Stanza(Node),
+    Stanza(Box<Node>),
     Closed(String),
 }
 
@@ -44,7 +44,9 @@ async fn next_frame(ws: &mut Ws, decoder: &mut FrameDecoder) -> Result<Vec<u8>, 
         match ws.next().await {
             Some(Ok(WsMessage::Binary(bytes))) => decoder.feed(&bytes),
             Some(Ok(WsMessage::Close(close))) => {
-                return Err(Error::Http(format!("the encrypted-chat socket closed: {close:?}")))
+                return Err(Error::Http(format!(
+                    "the encrypted-chat socket closed: {close:?}"
+                )))
             }
             Some(Ok(_)) => {}
             Some(Err(e)) => return Err(Error::Http(format!("encrypted-chat socket: {e}"))),
@@ -72,9 +74,8 @@ impl Socket {
                 request.headers_mut().insert(name, value);
             }
         }
-        let connector = tokio_tungstenite::Connector::Rustls(Arc::new(
-            crate::meta::http::tls_config_http1(),
-        ));
+        let connector =
+            tokio_tungstenite::Connector::Rustls(Arc::new(crate::meta::http::tls_config_http1()));
         let (mut ws, _) =
             tokio_tungstenite::connect_async_tls_with_config(request, None, true, Some(connector))
                 .await
@@ -147,7 +148,7 @@ async fn run(
             match decode_stanza(&buffer) {
                 Ok(node) => {
                     tracing::trace!(stanza = %node_summary(&node), "e2ee in");
-                    let _ = events.send(SocketEvent::Stanza(node));
+                    let _ = events.send(SocketEvent::Stanza(Box::new(node)));
                 }
                 Err(e) => tracing::warn!("undecodable stanza: {e}"),
             }
@@ -186,8 +187,8 @@ async fn run(
 }
 
 fn decode_stanza(plain: &[u8]) -> Result<Node, Error> {
-    let unpacked = wacore_binary::util::unpack(plain)
-        .map_err(|e| Error::Protocol(format!("stanza: {e}")))?;
+    let unpacked =
+        wacore_binary::util::unpack(plain).map_err(|e| Error::Protocol(format!("stanza: {e}")))?;
     let node = wacore_binary::marshal::unmarshal_ref(&unpacked)
         .map_err(|e| Error::Protocol(format!("stanza: {e}")))?;
     Ok(node.to_owned())
@@ -195,11 +196,7 @@ fn decode_stanza(plain: &[u8]) -> Result<Node, Error> {
 
 /// A stanza's tag and attributes, for logs (no contents).
 pub fn node_summary(node: &Node) -> String {
-    let attrs: Vec<String> = node
-        .attrs
-        .iter()
-        .map(|(k, v)| format!("{k}={v}"))
-        .collect();
+    let attrs: Vec<String> = node.attrs.iter().map(|(k, v)| format!("{k}={v}")).collect();
     let children: Vec<String> = match &node.content {
         Some(wacore_binary::NodeContent::Nodes(nodes)) => {
             nodes.iter().map(|n| n.tag.to_string()).collect()
@@ -208,5 +205,10 @@ pub fn node_summary(node: &Node) -> String {
         Some(wacore_binary::NodeContent::String(s)) => vec![format!("{:?}", s.as_str())],
         None => Vec::new(),
     };
-    format!("<{} {}> [{}]", node.tag, attrs.join(" "), children.join(", "))
+    format!(
+        "<{} {}> [{}]",
+        node.tag,
+        attrs.join(" "),
+        children.join(", ")
+    )
 }

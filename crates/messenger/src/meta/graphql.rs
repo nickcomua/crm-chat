@@ -140,9 +140,8 @@ impl GraphQl {
         // query's result.
         let text = response.text();
         let first = text.lines().next().unwrap_or_default();
-        let envelope: Envelope<T> = serde_json::from_str(first).map_err(|e| {
-            Error::Protocol(format!("{}: {e}: {}", operation.name, short(first)))
-        })?;
+        let envelope: Envelope<T> = serde_json::from_str(first)
+            .map_err(|e| Error::Protocol(format!("{}: {e}: {}", operation.name, short(first))))?;
         match envelope.data {
             Some(data) => Ok(data),
             None => Err(Error::Protocol(format!(

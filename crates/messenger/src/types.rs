@@ -66,7 +66,9 @@ impl std::str::FromStr for ChatId {
         if text.starts_with("m:") || text.starts_with("e:") || text.starts_with("eg:") {
             Ok(Self(text.to_owned()))
         } else {
-            Err(crate::Error::Protocol(format!("not a Messenger chat id: {text}")))
+            Err(crate::Error::Protocol(format!(
+                "not a Messenger chat id: {text}"
+            )))
         }
     }
 }
@@ -181,13 +183,18 @@ pub struct HistoryCursor {
 #[serde(tag = "_tag")]
 pub enum Event {
     /// A new message, incoming or sent from any device.
-    Message { message: Message },
+    Message {
+        message: Message,
+    },
     Edited {
         chat_id: ChatId,
         message_id: String,
         text: String,
     },
-    Deleted { chat_id: ChatId, message_id: String },
+    Deleted {
+        chat_id: ChatId,
+        message_id: String,
+    },
     /// `emoji` is `None` when the reaction was taken back.
     Reaction {
         chat_id: ChatId,
@@ -202,9 +209,13 @@ pub enum Event {
         up_to_ms: i64,
     },
     /// A chat appeared or its row changed.
-    Chat { chat: Chat },
+    Chat {
+        chat: Chat,
+    },
     /// The connection to Messenger.
-    Connection { state: ConnectionState },
+    Connection {
+        state: ConnectionState,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -213,6 +224,10 @@ pub enum ConnectionState {
     Connecting,
     Connected,
     /// Facebook no longer accepts the login.
-    LoggedOut { reason: String },
-    Disconnected { reason: String },
+    LoggedOut {
+        reason: String,
+    },
+    Disconnected {
+        reason: String,
+    },
 }

@@ -96,12 +96,13 @@ pub fn tls_config() -> rustls::ClientConfig {
 pub fn tls_config_http1() -> rustls::ClientConfig {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let mut config =
-        rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .expect("ring supports the default TLS versions")
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+    let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .expect("ring supports the default TLS versions")
+    .with_root_certificates(roots)
+    .with_no_client_auth();
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     config
 }
@@ -193,7 +194,11 @@ impl Http {
                 put("sec-fetch-mode", "cors");
                 put(
                     "sec-fetch-site",
-                    if same_site { "same-origin" } else { "same-site" },
+                    if same_site {
+                        "same-origin"
+                    } else {
+                        "same-site"
+                    },
                 );
             }
             Fetch::CrossOrigin => {
@@ -316,9 +321,6 @@ impl Http {
 /// A request body.
 pub enum Body {
     Form(Vec<(String, String)>),
-    Bytes {
-        content_type: String,
-        data: Vec<u8>,
-    },
+    Bytes { content_type: String, data: Vec<u8> },
     Multipart(reqwest::multipart::Form),
 }
