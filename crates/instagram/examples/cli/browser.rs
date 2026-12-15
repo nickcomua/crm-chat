@@ -365,7 +365,15 @@ pub async fn login(
                     Err(_) => break,
                 },
                 _ = tokio::signal::ctrl_c() => {
-                    let _ = child.kill().await;
+                    // Close, not kill: a killed Chromium loses the cookies it
+                    // has not written to its profile yet, and the window's
+                    // profile is logged out next time.
+                    let closed: Result<serde_json::Value, String> =
+                        cdp.call("Browser.close", NoParams {}, None).await;
+                    let exited = tokio::time::timeout(Duration::from_secs(10), child.wait()).await;
+                    if closed.is_err() || exited.is_err() {
+                        let _ = child.kill().await;
+                    }
                     return Ok(BrowserLogin { cookies: jar, identity });
                 }
             }
