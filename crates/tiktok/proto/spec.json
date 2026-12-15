@@ -1,0 +1,57 @@
+{
+  "source": "tiktok.com messages module @tiktok-vmok/messages 1.0.0.410, chunk 8929.a0b256d9.js (December 2026)",
+  "roots": [
+    "im_proto.Frame",
+    "im_proto.Request",
+    "im_proto.Response",
+    "im_proto.MessageContent",
+    "im_proto.StatusMessage"
+  ],
+  "trim": {
+    "im_proto.RequestBody": [
+      "send_message_body",
+      "messages_per_user_init_v2_body",
+      "messages_per_user_combo_body",
+      "messages_in_conversation_body",
+      "send_input_status_body",
+      "mark_conversation_read_body",
+      "get_conversation_info_list_v2_body",
+      "delete_message_body",
+      "recall_message_body",
+      "modify_message_property_body",
+      "participants_read_index_body",
+      "get_media_urls_body",
+      "get_ticket_body",
+      "media_upload_config_request_body",
+      "get_messages_body"
+    ],
+    "im_proto.ResponseBody": [
+      "send_message_body",
+      "messages_per_user_init_v2_body",
+      "messages_per_user_combo_body",
+      "messages_in_conversation_body",
+      "has_new_message_notify",
+      "mark_conversation_read_notify",
+      "input_status_notify",
+      "get_conversation_info_list_v2_body",
+      "modify_message_property_body",
+      "participants_read_index_body",
+      "get_media_urls_body",
+      "get_ticket_body",
+      "media_upload_config_response_body",
+      "get_messages_body"
+    ]
+  },
+  "enums": [
+    "im_proto.IMCMD",
+    "im_proto.ConversationType",
+    "im_proto.MessageType",
+    "im_proto.StatusCode",
+    "im_proto.SendMessageStatus",
+    "im_proto.MediaType",
+    "im_proto.InputStatus",
+    "im_proto.StatusMessageType",
+    "im_proto.MessageStatus",
+    "im_proto.OPERATION_TYPE"
+  ]
+}

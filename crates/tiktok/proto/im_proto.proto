@@ -1,0 +1,1300 @@
+// TikTok's web IM protocol, rebuilt from the protobufjs code in TikTok's web client
+// by crates/tiktok/proto/extract.mjs. Source: tiktok.com messages module @tiktok-vmok/messages 1.0.0.410, chunk 8929.a0b256d9.js (December 2026).
+// Do not edit by hand: change spec.json and rerun the script.
+// Only what the client uses is kept; RequestBody and ResponseBody list only the
+// commands it sends or receives (other fields are skipped when decoding).
+syntax = "proto2";
+
+package im_proto;
+
+message Attachment {
+  optional int32 type = 1;
+  optional string id = 2;
+  optional int64 uid = 3;
+  optional .im_proto.UrlStruct cover = 4;
+  optional int32 aweme_type = 20;
+  optional bool is_story = 21;
+}
+
+message AudioCard {
+  optional .im_proto.AudioCardWaveformInfo audio_wave = 1;
+  optional .im_proto.FallbackInfo fallback_info = 101;
+  optional .im_proto.PreviewHint preview_hint = 102;
+  optional .im_proto.BaseReq req_base = 200;
+  optional .im_proto.BaseResp resp_base = 201;
+}
+
+message AudioCardWaveformInfo {
+  repeated float volume_levels = 1;
+  optional float sample_rate = 2;
+}
+
+message AudioOption {
+  optional string vid = 1;
+  repeated string urls = 100;
+}
+
+message BaseImage {
+  optional string image_id = 1;
+  repeated string url_list = 2;
+  optional string display_name = 4;
+  optional .im_proto.Resolution resolution = 5;
+  optional string decrypt_key = 6;
+  optional int32 fallback_icon_type = 7;
+}
+
+message BaseReq {
+  optional .im_proto.QueryData query_data = 1;
+}
+
+message BaseResp {
+  optional .im_proto.TTL ttl = 1;
+  repeated string context_menu = 2;
+  optional int64 min_version = 3;
+  map<string, string> extra = 4;
+}
+
+message BaseText {
+  optional string text = 1;
+}
+
+message BaseUser {
+  optional int64 user_id = 1;
+  optional .im_proto.BaseText nickname = 2;
+  optional .im_proto.BaseText description = 3;
+  optional .im_proto.BaseImage avatar = 4;
+  optional .im_proto.LinkInfo link_info = 5;
+  optional .im_proto.BaseText username = 6;
+  optional int32 follower_count = 7;
+  optional bool is_verify = 8;
+}
+
+message BaseVideo {
+  optional string video_id = 1;
+  optional int32 video_type = 2;
+  optional .im_proto.BaseImage cover = 3;
+  optional string video_model = 4;
+  optional .im_proto.LinkInfo linkInfo = 5;
+  optional .im_proto.Resolution resolution = 6;
+}
+
+message BizConvCorePersistentExt {
+  repeated .im_proto.ExtField fields = 1;
+}
+
+message BizConvSettingPersistentExt {
+  repeated .im_proto.SettingExtField fields = 1;
+}
+
+message Button {
+  optional .im_proto.BaseText text = 1;
+  optional .im_proto.ButtonStyle style = 2;
+  optional .im_proto.LinkInfo link_info = 4;
+}
+
+message ButtonStyle {
+  optional int32 height = 1;
+  optional int32 width = 2;
+}
+
+message CommonMsgCard {
+  map<string, .im_proto.BaseText> text_map = 1;
+  map<string, .im_proto.BaseImage> image_map = 2;
+  map<string, .im_proto.LinkInfo> link_map = 3;
+  map<string, .im_proto.Button> button_map = 4;
+  map<string, .im_proto.BaseVideo> video_map = 5;
+  map<string, .im_proto.BaseUser> user_map = 6;
+  optional .im_proto.FallbackInfo fallback_info = 7;
+  optional .im_proto.PreviewHint preview_hint = 8;
+  map<string, .im_proto.BaseImage> business_image_map = 100;
+  map<string, .im_proto.BaseVideo> business_video_map = 101;
+  map<string, .im_proto.BaseUser> business_user_map = 102;
+  optional bytes extra_content = 200;
+  optional .im_proto.BaseReq req_base = 201;
+  optional .im_proto.BaseResp resp_base = 202;
+}
+
+message ConversationBadgeCountInfo {
+  required int64 conversation_short_id = 1;
+  required int32 badge_count = 2;
+  required int64 conversation_index_v2 = 3;
+  required string conversation_id = 4;
+}
+
+message ConversationCoreInfo {
+  optional string conversation_id = 1;
+  optional int64 conversation_short_id = 2;
+  optional int32 conversation_type = 3;
+  optional int64 info_version = 4;
+  optional string name = 5;
+  optional string desc = 6;
+  optional string icon = 7;
+  optional int32 inbox_type = 8;
+  optional string notice = 9;
+  map<string, string> ext = 11;
+  optional int64 owner = 12;
+  optional string sec_owner = 13;
+  optional int32 block_status = 14;
+  optional bool block_normal_only = 15;
+  optional int32 mode = 16;
+  optional int64 creator_uid = 17;
+  optional string conv_model_scene = 19;
+  optional int64 first_message_timestamp = 20;
+  optional .im_proto.BizConvCorePersistentExt biz_core_persistent_extra = 21;
+}
+
+message ConversationInfoV2 {
+  optional string conversation_id = 1;
+  optional int64 conversation_short_id = 2;
+  optional int32 conversation_type = 3;
+  optional string ticket = 4;
+  optional .im_proto.ParticipantsPage first_page_participants = 6;
+  optional int32 participants_count = 7;
+  optional bool is_participant = 8;
+  optional int32 inbox_type = 9;
+  optional int32 badge_count = 10;
+  optional int32 badge_count_v2 = 11;
+  optional int64 conversation_rank_version = 12;
+  optional .im_proto.Participant user_info = 20;
+  optional .im_proto.ConversationCoreInfo conversation_core_info = 50;
+  optional .im_proto.ConversationSettingInfo conversation_setting_info = 51;
+  optional bytes biz_ext = 100;
+}
+
+message ConversationSettingInfo {
+  optional string conversation_id = 1;
+  optional int64 conversation_short_id = 2;
+  optional int32 conversation_type = 3;
+  optional int64 min_index = 4;
+  optional int64 read_index = 5;
+  optional int32 mute = 6;
+  optional int32 stick_on_top = 7;
+  optional int32 inbox_type = 8;
+  map<string, string> ext = 9;
+  optional int64 setting_version = 10;
+  optional int32 favorite = 11;
+  optional int64 set_top_time = 12;
+  optional int64 set_favorite_time = 13;
+  optional int64 read_index_v2 = 14;
+  optional int64 min_index_v2 = 15;
+  optional int32 read_badge_count = 16;
+  optional int32 read_badge_count_v2 = 17;
+  optional .im_proto.BizConvSettingPersistentExt biz_setting_persistent_extra = 21;
+}
+
+enum ConversationType {
+  ConversationType_ONE_TO_ONE_CHAT = 1;
+  ConversationType_GROUP_CHAT = 2;
+  ConversationType_LIVE_CHAT = 3;
+  ConversationType_BROADCAST_CHAT = 4;
+}
+
+message DeleteMessageRequestBody {
+  optional string conversation_id = 1;
+  optional int64 conversation_short_id = 2;
+  optional int32 conversation_type = 3;
+  optional int64 message_id = 4;
+}
+
+message DynamicCard {
+  optional .im_proto.DynamicInfo dynamic_info = 1;
+  optional .im_proto.FallbackInfo fallback_info = 10;
+  optional .im_proto.PreviewHint preview_hint = 11;
+  optional .im_proto.BaseReq req_base = 201;
+  optional .im_proto.BaseResp resp_base = 202;
+}
+
+message DynamicInfo {
+  optional string card_key = 1;
+  optional string schema = 2;
+  optional string card_template = 3;
+  optional string business_type = 4;
+  optional string business_id = 5;
+  optional int32 default_height = 6;
+  optional int32 default_width = 7;
+  optional int32 ui_location_type = 8;
+  optional string raw_data = 9;
+  optional string ab_key = 20;
+  map<string, .im_proto.DynamicInfo> ab_dynamic_infos = 21;
+}
+
+message ExtField {
+  optional uint32 field_id = 1;
+  optional bytes conv_ext = 2;
+  optional int64 version = 3;
+}
+
+message FallbackInfo {
+  optional .im_proto.BaseImage image = 1;
+  optional .im_proto.BaseText text = 2;
+  optional .im_proto.LinkInfo link_info = 3;
+}
+
+message FileOption {
+  repeated string urls = 100;
+}
+
+message Frame {
+  required uint64 seqid = 1;
+  required uint64 logid = 2;
+  required int32 service = 3;
+  required int32 method = 4;
+  repeated .im_proto.Frame.ExtendedEntry headers = 5;
+  optional string payload_encoding = 6;
+  optional string payload_type = 7;
+  optional bytes payload = 8;
+  message ExtendedEntry {
+    required string key = 1;
+    required string value = 2;
+  }
+}
+
+message GetConversationInfoListV2RequestBody {
+  repeated .im_proto.GetConversationInfoV2RequestBody conversation_info_list = 1;
+}
+
+message GetConversationInfoListV2ResponseBody {
+  repeated .im_proto.ConversationInfoV2 conversation_info_list = 1;
+}
+
+message GetConversationInfoV2RequestBody {
+  optional string conversation_id = 1;
+  optional int64 conversation_short_id = 2;
+  optional int32 conversation_type = 3;
+  map<string, string> ext = 4;
+}
+
+message GetConversationParticipantsReadIndexV3RequestBody {
+  optional int64 conversation_short_id = 1;
+  optional int32 conversation_type = 2;
+  optional string conversation_id = 3;
+}
+
+message GetConversationParticipantsReadIndexV3ResponseBody {
+  repeated .im_proto.ParticipantReadIndex indexes = 1;
+}
+
+message GetMediaUploadConfigRequestBody {
+}
+
+message GetMediaUploadConfigResponseBody {
+  repeated .im_proto.MediaUploadConfig configs = 1;
+}
+
+message GetMediaUrlsRequestBody {
+  optional int32 source_appid = 1;
+  optional string uri = 2;
+  optional int32 media_type = 3;
+  optional bool encrypted = 4;
+  repeated .im_proto.ImgOption img_options = 5;
+  repeated .im_proto.VideoOption video_options = 6;
+  repeated .im_proto.AudioOption audio_options = 7;
+  repeated .im_proto.FileOption file_options = 8;
+  optional string encrypted_uri = 9;
+  optional int32 read_url_from = 10;
+}
+
+message GetMediaUrlsResponseBody {
+  optional string uri = 1;
+  optional int32 media_type = 2;
+  repeated .im_proto.ImgOption img_options = 3;
+  repeated .im_proto.VideoOption video_options = 4;
+  repeated .im_proto.AudioOption audio_options = 5;
+  repeated .im_proto.FileOption file_options = 6;
+  repeated string encrypted_urls = 7;
+}
+
+message GetMessagesRequestBody {
+  required string conversation_id = 1;
+  required int32 conversation_type = 2;
+  required int64 conversation_short_id = 3;
+  repeated .im_proto.MessageIDIndexEntry entries = 4;
+}
+
+message GetMessagesResponseBody {
+  repeated .im_proto.MessageBody messages = 1;
+}
+
+message GetTicketRequestBody {
+  optional int32 ticket_type = 1;
+  optional int32 conversation_type = 2;
+  optional int64 to_id = 4;
+  optional int64 conversation_short_id = 5;
+  map<string, string> ext = 10;
+  optional int32 customed_conversation_type = 6;
+}
+
+message GetTicketResponseBody {
+  optional string ticket = 1;
+}
+
+enum IMCMD {
+  IMCMD_IMCMD_NOT_USED = 0;
+  IMCMD_SEND_MESSAGE = 100;
+  IMCMD_GET_MESSAGES_BY_USER = 200;
+  IMCMD_GET_MESSAGES_BY_USER_INIT = 201;
+  IMCMD_REPORT_GET_MESSAGES_CURSOR = 202;
+  IMCMD_GET_MESSAGES_BY_USER_INIT_V2 = 203;
+  IMCMD_GET_MESSAGES_BY_USER_COMBO = 204;
+  IMCMD_GET_MESSAGES_BY_CONVERSATION_SEARCH = 206;
+  IMCMD_CHECK_MESSAGES_BY_USER = 210;
+  IMCMD_GET_MESSAGE_INFO_BY_SERVER_ID = 211;
+  IMCMD_GET_CONVERSATION_LIST = 300;
+  IMCMD_GET_MESSAGES_BY_CONVERSATION = 301;
+  IMCMD_GET_MESSAGES_CHECKINFO_IN_CONVERSATION = 302;
+  IMCMD_GET_MESSAGES_CHECK_INFO_V2 = 303;
+  IMCMD_GET_MESSAGES_BY_CONVERSATION_WITH_RANGE = 304;
+  IMCMD_SEND_ONLINE = 400;
+  IMCMD_SEND_OFFLINE = 401;
+  IMCMD_SEND_CLIENT_FOREGROUND = 402;
+  IMCMD_SEND_CLIENT_BACKGROUND = 403;
+  IMCMD_SEND_USER_ACTION = 410;
+  IMCMD_SEND_INPUT_STATUS = 411;
+  IMCMD_NEW_MSG_NOTIFY = 500;
+  IMCMD_MARK_READ_NOTIFY = 501;
+  IMCMD_CONVERSATION_INFO_UPDATED_NOTIFY = 502;
+  IMCMD_NEW_DIRECT_PUSH_NOTIFY = 504;
+  IMCMD_NEW_INPUT_STATUS_NOTIFY = 510;
+  IMCMD_NEW_BROADCAST_MSG_NOTIFY = 505;
+  IMCMD_NEW_BROADCAST_CMD_MSG_NOTIFY = 506;
+  IMCMD_NEW_PREVIEW_MSG_NOTIFY = 507;
+  IMCMD_NEW_FRIEND_MSG_NOTIFY = 508;
+  IMCMD_BIZ_DIRECT_PUSH_NOTIFY = 511;
+  IMCMD_GET_CONVERSATION_INFO = 600;
+  IMCMD_SET_CONVERSATION_INFO = 601;
+  IMCMD_CREATE_CONVERSATION = 602;
+  IMCMD_MARK_CONVERSATION_DELETE = 603;
+  IMCMD_MARK_CONVERSATION_READ = 604;
+  IMCMD_GET_CONVERSATION_INFO_LIST = 607;
+  IMCMD_GET_CONVERSATION_INFO_V2 = 608;
+  IMCMD_CREATE_CONVERSATION_V2 = 609;
+  IMCMD_GET_CONVERSATION_INFO_LIST_V2 = 610;
+  IMCMD_GET_CONVERSATION_INFO_LIST_BY_FAVORITE_V2 = 611;
+  IMCMD_GET_CONVERSATION_INFO_LIST_BY_TOP_V2 = 612;
+  IMCMD_BATCH_MARK_CONVERSATION_READ = 613;
+  IMCMD_DISSOLVE_CONVERSATION = 614;
+  IMCMD_GET_CONVERSATIONS_CHECKINFO = 615;
+  IMCMD_GET_CONVERSATIONS_CHECK_INFO_V2 = 616;
+  IMCMD_BATCH_DELETE_CONVERSATIONS = 617;
+  IMCMD_CONVERSATION_PARTICIPANTS_LIST = 605;
+  IMCMD_ADD_CONVERSATION_PARTICIPANTS = 650;
+  IMCMD_REMOVE_CONVERSATION_PARTICIPANTS = 651;
+  IMCMD_LEAVE_CONVERSATION = 652;
+  IMCMD_CONVERSATION_SET_ROLE = 653;
+  IMCMD_MGET_CONVERSATION_PARTICIPANTS = 654;
+  IMCMD_UPDATE_CONVERSATION_PARTICIPANT = 655;
+  IMCMD_BATCH_UPDATE_CONVERSATION_PARTICIPANT = 656;
+  IMCMD_GET_CONVERSATION_GROUP_LIST = 690;
+  IMCMD_DELETE_MESSAGE = 701;
+  IMCMD_RECALL_MESSAGE = 702;
+  IMCMD_REACTION_MESSAGE = 703;
+  IMCMD_SYNC_MESSAGE = 704;
+  IMCMD_SET_MESSAGE_PROPERTY = 705;
+  IMCMD_ACK_MESSAGE = 706;
+  IMCMD_GET_GROUP_INFO = 801;
+  IMCMD_SET_GROUP_INFO = 802;
+  IMCMD_GET_GROUP_INFO_LIST = 803;
+  IMCMD_GET_CONVERSATION_CORE_INFO = 901;
+  IMCMD_SET_CONVERSATION_CORE_INFO = 902;
+  IMCMD_GET_CONVERSATION_CORE_INFO_LIST = 903;
+  IMCMD_UPSERT_CONVERSATION_CORE_EXT_INFO = 904;
+  IMCMD_GET_CONVERSATION_SETTING_INFO = 920;
+  IMCMD_SET_CONVERSATION_SETTING_INFO = 921;
+  IMCMD_UPSERT_CONVERSATION_SETTING_EXT_INFO = 922;
+  IMCMD_GET_STRANGER_CONVERSATION_LIST = 1001;
+  IMCMD_GET_STRANGER_MESSAGES_IN_CONVERSATION = 1002;
+  IMCMD_DELETE_STRANGER_MESSAGE = 1003;
+  IMCMD_DELETE_STRANGER_CONVERSATION = 1004;
+  IMCMD_DELETE_ALL_STRANGER_CONVERSATIONS = 1005;
+  IMCMD_MARK_STRANGER_CONVERSATION_READ = 1006;
+  IMCMD_MARK_ALL_STRANGER_CONVERSATIONS_READ = 1007;
+  IMCMD_GET_STRANGER_UNREAD_COUNT = 1008;
+  IMCMD_STRANGER_NEW_MSG_NOTIFY = 1099;
+  IMCMD_GET_CONVERSATION_PARTICIPANTS_READ_INDEX_V3 = 2000;
+  IMCMD_GET_CONVERSATION_PARTICIPANTS_MIN_INDEX_V3 = 2001;
+  IMCMD_MARK_CONVERSATION_READ_V3 = 2002;
+  IMCMD_GET_MEDIA_UPLOAD_TOKEN = 2003;
+  IMCMD_GET_MEDIA_URLS = 2004;
+  IMCMD_GET_TICKET = 2005;
+  IMCMD_GET_USER_CONVERSATION_LIST = 2006;
+  IMCMD_BROADCAST_SEND_MESSAGE = 2007;
+  IMCMD_BROADCAST_RECV_MESSAGE = 2008;
+  IMCMD_BROADCAST_USER_COUNTER = 2009;
+  IMCMD_CLIENT_ACK = 2010;
+  IMCMD_CREATE_VOIP = 2011;
+  IMCMD_CALL_VOIP = 2012;
+  IMCMD_UPDATE_VOIP = 2013;
+  IMCMD_HEARTBEAT_CHANNEL = 2014;
+  IMCMD_PROFILE_GET_INFO = 2015;
+  IMCMD_REPORT_CLIENT_METRICS = 2016;
+  IMCMD_GET_CONFIGS = 2017;
+  IMCMD_UNREAD_COUNT_REPORT = 2018;
+  IMCMD_BLOCK_MEMBERS = 2019;
+  IMCMD_BLOCK_CONVERSATION = 2020;
+  IMCMD_MODIFY_MESSAGE_EXT = 2021;
+  IMCMD_GET_CONVERSATION_AUDIT_SWITCH = 2022;
+  IMCMD_UPDATE_CONVERSATION_AUDIT_SWITCH = 2023;
+  IMCMD_SEND_CONVERSATION_APPLY = 2024;
+  IMCMD_ACK_CONVERSATION_APPLY = 2025;
+  IMCMD_GET_CONVERSATION_APPLY = 2026;
+  IMCMD_GET_CONVERSATION_AUDIT_LIST = 2027;
+  IMCMD_GET_CONVERSATION_AUDIT_UNREAD = 2028;
+  IMCMD_CLEAR_CONVERSATION_AUDIT_UNREAD = 2029;
+  IMCMD_GET_UNREAD_COUNT = 2030;
+  IMCMD_SEND_MESSAGE_P2P = 2031;
+  IMCMD_GET_BLOCKLIST = 2032;
+  IMCMD_SET_BLOCKLIST = 2033;
+  IMCMD_CHECK_IN_BLOCKLIST = 2034;
+  IMCMD_GET_MESSAGE_INFO_BY_INDEX_V2 = 2035;
+  IMCMD_MARK_MESSAGE = 2036;
+  IMCMD_PULL_MARK_MESSAGE = 2037;
+  IMCMD_BATCH_GAT_CONVERSATION_PARTICIPANTS_READINDEX = 2038;
+  IMCMD_GET_RECENT_MESSAGE = 2039;
+  IMCMD_GET_CMD_MESSAGE = 2040;
+  IMCMD_GET_MESSAGE_INFO_BY_INDEX_V2_RANGE = 2041;
+  IMCMD_BATCH_GET_CONVERSATION_AUDIT_UNREAD = 2042;
+  IMCMD_GET_MESSAGE_BY_INIT = 2043;
+  IMCMD_PREVIEWER_GET_MESSAGES_BY_CONVERSATION = 2044;
+  IMCMD_PREVIEWER_GET_CONVERSATION_INFO_LIST = 2045;
+  IMCMD_SEND_FRIEND_APPLY = 2046;
+  IMCMD_GET_FRIEND_APPLY_LIST = 2047;
+  IMCMD_GET_FRIEND_RECEIVE_APPLY_LIST = 2048;
+  IMCMD_REPLY_FRIEND_APPLY = 2049;
+  IMCMD_GET_FRIEND_LIST = 2050;
+  IMCMD_DELETE_FRIEND = 2051;
+  IMCMD_PROFILE_BATCH_GET_INFO = 2052;
+  IMCMD_PROFILE_SEARCH_INFO = 2053;
+  IMCMD_MARK_MSG_UNREAD_COUNT_REPORT = 2054;
+  IMCMD_MARK_MSG_GET_UNREAD_COUNT = 2055;
+  IMCMD_BATCH_UNMARK_MESSAGE = 2056;
+  IMCMD_CLIENT_BATCH_ACK = 2057;
+  IMCMD_JOIN_VOIP = 2058;
+  IMCMD_GET_MEDIA_UPLOAD_CONFIG = 2059;
+  IMCMD_GET_MEDIA_STATUS = 2060;
+  IMCMD_GLOBAL_MESSAGE_SEARCH = 2100;
+  IMCMD_GLOBAL_GROUP_SEARCH = 2101;
+  IMCMD_CONVERSATION_MESSAGE_SEARCH = 2102;
+  IMCMD_CONVERSATION_MESSAGE_PRE_VIEW = 2103;
+  IMCMD_GET_MESSAGES = 2200;
+  IMCMD_VCD_CLEAN = 9999;
+}
+
+message ImageCard {
+  optional .im_proto.ImageCardTitle title = 1;
+  repeated .im_proto.BaseVideo videos = 2;
+  optional .im_proto.LinkInfo link_info = 3;
+  optional .im_proto.PreviewHint preview_hint = 4;
+  optional .im_proto.BaseReq req_base = 200;
+  optional .im_proto.BaseResp resp_base = 201;
+}
+
+message ImageCardTitle {
+  optional .im_proto.BaseImage image = 1;
+  optional .im_proto.BaseText title = 2;
+  optional .im_proto.BaseText subtitle = 3;
+  optional .im_proto.Button button = 4;
+}
+
+message ImgOption {
+  optional string tplv = 1;
+  repeated string params = 2;
+  optional string format = 3;
+  repeated string urls = 100;
+}
+
+message InfoCard {
+  optional .im_proto.InfoCardTitle title = 1;
+  optional .im_proto.InfoCardContent content = 2;
+  optional .im_proto.BaseVideo video = 3;
+  repeated .im_proto.InfoCardButton buttons = 4;
+  optional .im_proto.LinkInfo link_info = 6;
+  optional .im_proto.BaseReq req_base = 200;
+  optional .im_proto.BaseResp resp_base = 201;
+}
+
+message InfoCardButton {
+  optional .im_proto.BaseText text = 1;
+  optional .im_proto.BaseText hint = 2;
+  optional .im_proto.LinkInfo link = 3;
+  optional int32 type = 4;
+}
+
+message InfoCardContent {
+  optional .im_proto.BaseText description = 1;
+  repeated .im_proto.BaseText contents = 2;
+}
+
+message InfoCardTitle {
+  optional .im_proto.BaseText title = 1;
+  optional .im_proto.BaseImage image = 2;
+}
+
+enum InputStatus {
+  InputStatus_TYPING = 3;
+  InputStatus_CLEAR_INPUT = 4;
+}
+
+message InputStatusNotify {
+  optional int64 sender = 1;
+  optional string conversation_id = 2;
+  optional int64 conversation_short_id = 3;
+  optional int32 conversation_type = 4;
+  required int32 input_status = 5;
+  required int64 create_time = 10;
+}
+
+message LinkInfo {
+  repeated string url_list = 1;
+  optional int32 action_type = 2;
+}
+
+message MarkConversationReadNotify {
+  optional string conversation_id = 1;
+  optional int32 conversation_type = 2;
+  optional int64 read_index = 3;
+  optional int64 read_index_v2 = 4;
+  optional int64 user_id = 5;
+  optional int64 message_id = 6;
+}
+
+message MarkConversationReadRequestBody {
+  optional string conversation_id = 1;
+  optional int64 conversation_short_id = 2;
+  optional int32 conversation_type = 3;
+  optional int64 read_message_index = 4;
+  optional int64 conv_unread_count = 5;
+  optional int64 total_unread_count = 6;
+  optional int64 read_message_index_v2 = 7;
+  optional int32 read_badge_count = 8;
+  optional string ticket = 9;
+  optional int64 server_message_id = 10;
+  optional int32 read_badge_count_v2 = 11;
+}
+
+message MediaInfo {
+  optional string id = 1;
+  optional int32 type = 2;
+  optional string decrypt_key = 3;
+  repeated .im_proto.MediaURLStruct url_info_list = 20;
+}
+
+message MediaMeta {
+  optional int32 width = 1;
+  optional int32 height = 2;
+  optional int64 duration = 3;
+  optional int64 size = 4;
+  optional string name = 5;
+  optional string codec = 6;
+}
+
+enum MediaType {
+  MediaType_IMG = 1;
+  MediaType_VIDEO = 2;
+  MediaType_AUDIO = 3;
+  MediaType_FILE = 4;
+  MediaType_OTHER = 10;
+}
+
+message MediaURLStruct {
+  optional string display_type = 1;
+  repeated string url_list = 2;
+  optional string video_model = 3;
+  optional int32 width = 20;
+  optional int32 height = 21;
+  optional int64 duration = 22;
+  optional int64 size = 23;
+  optional string name = 24;
+  optional string codec = 25;
+}
+
+message MediaUploadConfig {
+  optional int32 type = 1;
+  optional string resource_space = 2;
+  optional string host = 3;
+  optional int64 expiry_time = 4;
+  optional int64 current_time = 5;
+  optional string access_key = 6;
+  optional string session_token = 7;
+  optional string secret_access_key = 8;
+}
+
+message MessageBody {
+  optional string conversation_id = 1;
+  optional int32 conversation_type = 2;
+  optional int64 server_message_id = 3;
+  optional int64 index_in_conversation = 4;
+  optional int64 conversation_short_id = 5;
+  optional int32 message_type = 6;
+  optional int64 sender = 7;
+  optional string content = 8;
+  map<string, string> ext = 9;
+  optional int64 create_time = 10;
+  optional int64 version = 11;
+  optional int32 status = 12;
+  optional int64 order_in_conversation = 13;
+  optional string sec_sender = 14;
+  map<string, .im_proto.PropertyItemList> property_list = 15;
+  map<string, string> user_profile = 16;
+  optional int64 index_in_conversation_v2 = 17;
+  optional .im_proto.ReferenceInfo reference_info = 18;
+  optional int64 index_in_conversation_v1 = 19;
+  optional bytes content_pb = 20;
+  optional string scene = 21;
+  optional int32 conv_rank_update_rule = 22;
+  optional int64 ttl = 23;
+  repeated .im_proto.MediaInfo media_info_list = 24;
+  optional int64 pre_conversation_index = 25;
+  optional bytes biz_persistent_extra = 26;
+}
+
+message MessageContent {
+  optional .im_proto.ImageCard image_card = 2;
+  optional .im_proto.PictureCard picture_card = 4;
+  optional .im_proto.VideoCard video_card = 5;
+  optional .im_proto.InfoCard info_card = 6;
+  optional .im_proto.StickerCard sticker_card = 7;
+  optional .im_proto.AudioCard audio_card = 14;
+  optional .im_proto.CommonMsgCard common_msg_card = 100;
+  optional .im_proto.DynamicCard dynamic_card = 101;
+  optional .im_proto.StreakCommandMessage streak_cmd = 200;
+}
+
+message MessageIDIndexEntry {
+  required int64 server_message_id = 1;
+  required int64 index_in_conversation = 2;
+}
+
+message MessagePerUserInboxResponse {
+  optional int32 inbox_type = 1;
+  repeated .im_proto.MessageBody messages = 2;
+  repeated bytes messages_pb = 3;
+  optional bool has_more = 4;
+  optional int64 next_cursor = 5;
+  optional int64 next_interval = 6;
+  optional int32 status_code = 7;
+  optional string error_desc = 8;
+  repeated .im_proto.ConversationBadgeCountInfo conversation_badge_count = 9;
+  optional int32 cursor_type = 10;
+}
+
+enum MessageStatus {
+  MessageStatus_AVAILABLE = 0;
+  MessageStatus_NOT_EXIST = 1;
+  MessageStatus_INVISIBLE = 2;
+  MessageStatus_RECALLED = 3;
+  MessageStatus_DELETED = 4;
+}
+
+enum MessageType {
+  MessageType_MESSAGE_TYPE_NOT_USED = 0;
+  MessageType_LEGACY_MESSAGE_TYPE_SYSTEM = 1;
+  MessageType_LEGACY_MESSAGE_TYPE_EMOJI = 5;
+  MessageType_LEGACY_MESSAGE_TYPE_TEXT = 7;
+  MessageType_LEGACY_MESSAGE_TYPE_USER_CARD = 8;
+  MessageType_MsgTypeShareSubOnlyVideo = 11;
+  MessageType_MsgTypeHelloSticker = 15;
+  MessageType_MsgTypeForwardComment = 16;
+  MessageType_MsgTypeShareChallenge = 19;
+  MessageType_MsgTypeShareLiveMsg = 21;
+  MessageType_MsgTypeShareVideoBGM = 22;
+  MessageType_MsgTypeShareProfile = 25;
+  MessageType_MsgTypeH5Card = 26;
+  MessageType_MsgTypeShareQnA = 33;
+  MessageType_MsgTypeShareComment = 40;
+  MessageType_MsgTypeShareProduct = 43;
+  MessageType_MsgTypeShareMixVideo = 71;
+  MessageType_MsgTypeShareEffect = 72;
+  MessageType_MsgTypeFile = 101;
+  MessageType_MsgTypeSystemNotice = 1006;
+  MessageType_MsgTypeStrongSystemNotice = 1007;
+  MessageType_MsgTypeShareLive = 1021;
+  MessageType_MsgTypeShareStory = 1025;
+  MessageType_MsgTypeGroupWelcomeAvatar = 1030;
+  MessageType_MsgTypeGroupNotice = 1031;
+  MessageType_MsgTypeSystemCardMsg = 1032;
+  MessageType_MsgTypeShareGroupInvite = 1033;
+  MessageType_MsgTypeShareLiveEvent = 1034;
+  MessageType_MsgTypeSharedSearch = 1036;
+  MessageType_MsgTypeSmallSystemCardMsg = 1037;
+  MessageType_MsgTypeShareSubscribeInvite = 1038;
+  MessageType_MsgTypeTemplateImageCard = 1801;
+  MessageType_MsgTypeTemplatePictureCard = 1802;
+  MessageType_MsgTypeTemplateVideoCard = 1803;
+  MessageType_MsgTypeTemplateInfoCard = 1804;
+  MessageType_MsgTypeTemplateStickerCard = 1805;
+  MessageType_MsgTypeTemplatePortraitCard = 1806;
+  MessageType_MsgTypeTemplateBotAnswerCard = 1807;
+  MessageType_MsgTypeTemplateInteractiveNoticeCard = 1808;
+  MessageType_MsgTypeTemplateShareVideo = 1809;
+  MessageType_MsgTypeTemplateBubbleCard = 1810;
+  MessageType_MsgTypeTemplateShareCommentCard = 1811;
+  MessageType_MsgTypeTemplateAIGroupShotCard = 1812;
+  MessageType_MsgTypeTemplateAudioCard = 1813;
+  MessageType_MsgTypeTemplateInteractionCard = 1814;
+  MessageType_MsgTypeTemplateCommonCard = 1900;
+  MessageType_MsgTypeTemplateDynamicCard = 2000;
+  MessageType_MsgTypeTemplatePlaylistImageCard = 3001;
+  MessageType_LEGACY_MESSAGE_TYPE_IMAGE = 2;
+  MessageType_LEGACY_MESSAGE_TYPE_AUDIO = 3;
+  MessageType_LEGACY_MESSAGE_TYPE_VIDEO = 4;
+  MessageType_LEGACY_MESSAGE_TYPE_FILE = 6;
+  MessageType_LEGACY_MESSAGE_TYPE_TOAST = 9;
+  MessageType_LEGACY_MESSAGE_TYPE_GROUP_CARD = 10;
+  MessageType_LEGACY_MESSAGE_TYPE_SHARE_PLAYLIST = 81;
+  MessageType_MESSAGE_TYPE_TEXT = 10001;
+  MessageType_MESSAGE_TYPE_STICKER = 10002;
+  MessageType_MESSAGE_TYPE_IMAGE = 10003;
+  MessageType_MESSAGE_TYPE_VIDEO = 10004;
+  MessageType_MESSAGE_TYPE_FILE = 10005;
+  MessageType_MESSAGE_TYPE_AUDIO = 10006;
+  MessageType_MESSAGE_TYPE_LOCATION = 10007;
+  MessageType_MESSAGE_TYPE_SYSTEM = 10008;
+  MessageType_MESSAGE_TYPE_LINK = 10009;
+  MessageType_MESSAGE_TYPE_GSDK_AUDIO = 10011;
+  MessageType_MESSAGE_TYPE_STATUS = 50000;
+  MessageType_MESSAGE_TYPE_COMMAND = 50001;
+  MessageType_MESSAGE_TYPE_UPDATE_MESSAGE_EXT = 50002;
+  MessageType_MESSAGE_TYPE_CONVERSATION_DESTROY = 50005;
+  MessageType_MESSAGE_TYPE_MODE_CHANGE = 50010;
+  MessageType_MESSAGE_TYPE_READ_COMMAND = 50013;
+  MessageType_MESSAGE_TYPE_REFRESH_MESSAGE = 50020;
+  MessageType_MESSAGE_TYPE_RECALL_MESSAGE = 50021;
+  MessageType_MESSAGE_TYPE_HIDE_VIOLATIVE_MESSAGE = 50022;
+  MessageType_MESSAGE_TYPE_RE_FETCH_MESSAGE = 50023;
+  MessageType_MESSAGE_TYPE_RESET_ALL_MESSAGES = 50024;
+  MessageType_MESSAGE_TYPE_UPDATE_MESSAGE_PROPERTY = 70002;
+  MessageType_MESSAGE_TYPE_UPDATE_MIN_INDEX = 50003;
+  MessageType_MESSAGE_TYPE_USER_ACTION = 50004;
+  MessageType_MESSAGE_TYPE_BLOCK_COMMAND = 50011;
+  MessageType_MESSAGE_TYPE_MARK_COMMAND = 50012;
+  MessageType_MESSAGE_TYPE_SEND_FAILED_RESP = 50014;
+  MessageType_MESSAGE_TYPE_NOTIFY_STRANGER = 50015;
+  MessageType_MESSAGE_TYPE_BATCH_UNMARK_COMMAND = 50016;
+  MessageType_MESSAGE_TYPE_VISIBLE_MESSAGE_COMMAND = 50017;
+  MessageType_MESSAGE_TYPE_NOTIFY_COMMAND = 60001;
+  MessageType_MESSAGE_TYPE_MESSAGE_PROPERTY = 70001;
+  MessageType_MESSAGE_TYPE_VOIP_COMMAND = 80001;
+  MessageType_MESSAGE_TYPE_VOIP_CARD_COMMAND = 80002;
+  MessageType_MESSAGE_TYPE_VOIP_SINGLE_CHAT_STATUS_COMMAND = 80003;
+  MessageType_MESSAGE_TYPE_VOIP_CALLEE_LIST_UPDATE_NOTIFY = 80004;
+  MessageType_MESSAGE_TYPE_VOIP_ROOM_DISMISS_NOTIFY = 80005;
+  MessageType_MESSAGE_TYPE_CONVERSATION_APPLY_NOTIFY = 90001;
+  MessageType_MESSAGE_TYPE_CONVERSATION_AUDIT_ACK_NOTIFY = 90002;
+  MessageType_MsgTypeStreakCommandMessage = 100001;
+  MessageType_MsgTypeStreakPetCommandMessage = 100002;
+  MessageType_MsgTypeB2CActionBarRefresh = 100003;
+}
+
+message MessagesInConversationRequestBody {
+  optional string conversation_id = 1;
+  optional int32 conversation_type = 2;
+  optional int64 conversation_short_id = 3;
+  optional int32 direction = 4;
+  optional int64 anchor_index = 5;
+  optional int32 limit = 6;
+  map<string, string> ext = 7;
+}
+
+message MessagesInConversationResponseBody {
+  repeated .im_proto.MessageBody messages = 1;
+  optional int64 next_cursor = 2;
+  optional bool has_more = 3;
+  repeated bytes messages_pb = 4;
+}
+
+message MessagesPerUserComboRequestBody {
+  repeated .im_proto.MessagesPerUserInboxRequest inboxes = 1;
+  optional int64 status_adapter_map = 2;
+  optional int64 last_pull_time = 3;
+}
+
+message MessagesPerUserComboResponseBody {
+  repeated .im_proto.MessagePerUserInboxResponse inboxes = 1;
+  optional bool need_reset = 2;
+}
+
+message MessagesPerUserInboxRequest {
+  optional int32 inbox_type = 1;
+  optional int64 cursor = 2;
+  optional int32 limit = 3;
+  optional int32 scene = 4;
+  optional int32 cursor_type = 5;
+}
+
+message MessagesPerUserInitV2RequestBody {
+  optional int64 cursor = 1;
+  optional int32 new_user = 2;
+  optional int32 init_sub_type = 3;
+  optional bool with_empty_conv = 4;
+  repeated string siderank_keys = 5;
+}
+
+message MessagesPerUserInitV2ResponseBody {
+  repeated .im_proto.MessageBody messages = 1;
+  repeated .im_proto.ConversationInfoV2 conversations = 2;
+  optional int64 per_user_cursor = 3;
+  optional int64 next_cursor = 4;
+  optional bool has_more = 5;
+  optional int32 init_type = 6;
+  optional int64 cmd_start_index = 7;
+  optional int64 next_conversation_version = 8;
+  repeated bytes messages_pb = 9;
+  map<int64, bool> conv_has_more = 10;
+}
+
+message ModifyMessagePropertyRequestBody {
+  optional .im_proto.ModifyPropertyBody property_list = 1;
+  optional string ticket = 2;
+}
+
+message ModifyMessagePropertyResponseBody {
+  optional int32 status = 1;
+  optional int64 version = 2;
+}
+
+message ModifyPropertyBody {
+  optional string conversation_id = 1;
+  optional int32 conversation_type = 2;
+  optional int64 conversation_short_id = 3;
+  optional int64 server_message_id = 4;
+  optional string client_message_id = 5;
+  repeated .im_proto.ModifyPropertyContent modify_property_content = 6;
+}
+
+message ModifyPropertyContent {
+  optional int32 operation = 1;
+  optional string key = 2;
+  optional string value = 3;
+  optional string idempotent_id = 4;
+}
+
+message MsgTrace {
+  map<int32, int64> metrics = 1;
+  optional int32 path = 2;
+}
+
+message MuteBadgeCountInfo {
+  required int32 message_type = 1;
+  required int32 badge_count = 2;
+}
+
+message NewMessageNotify {
+  optional string conversation_id = 2;
+  optional int32 conversation_type = 3;
+  optional int32 notify_type = 4;
+  optional .im_proto.MessageBody message = 5;
+  optional int64 previous_cursor = 6;
+  optional int64 next_cursor = 7;
+  optional int64 index_in_conversation = 8;
+  optional int64 index_in_conversation_v2 = 9;
+  optional int64 conversation_version = 10;
+  optional int64 previous_conversation_version = 11;
+  optional int64 cmd_message_index = 12;
+  optional int32 badge_count = 13;
+  optional .im_proto.MsgTrace trace = 14;
+  optional .im_proto.ReferenceInfo ref_msg_info = 15;
+  optional int64 previous_msg_index_in_conv = 16;
+  optional int64 readconv_version = 17;
+  optional int64 pre_readconv_version = 18;
+  optional .im_proto.MuteBadgeCountInfo mute_badge_count_info = 19;
+  optional string push_preview = 20;
+  optional int32 badge_count_v2 = 21;
+  optional int64 badge_version = 22;
+  optional int32 cursor_type = 23;
+}
+
+enum OPERATION_TYPE {
+  OPERATION_TYPE_ADD_PROPERTY_ITEM = 0;
+  OPERATION_TYPE_REMOVE_PROPERTY_ITEM = 1;
+  OPERATION_TYPE_SET_PROPERTY = 2;
+  OPERATION_TYPE_DEL_PROPERTY = 3;
+  OPERATION_TYPE_XSET_PROPERTY = 4;
+  OPERATION_TYPE_MODIFY_PROPERTY = 5;
+}
+
+message Participant {
+  optional int64 user_id = 1;
+  optional int64 sort_order = 2;
+  optional int32 role = 3;
+  optional string alias = 4;
+  optional string sec_uid = 5;
+  optional int32 blocked = 6;
+  optional int64 left_block_time = 7;
+  map<string, string> ext = 8;
+}
+
+message ParticipantReadIndex {
+  optional int64 user_id = 1;
+  optional string sec_uid = 2;
+  optional int64 index = 3;
+  optional int64 index_v2 = 4;
+  optional int64 index_min = 5;
+}
+
+message ParticipantsPage {
+  repeated .im_proto.Participant participants = 1;
+  optional bool has_more = 2;
+  optional int64 cursor = 3;
+}
+
+message PictureCard {
+  optional .im_proto.BaseImage image = 1;
+  optional .im_proto.BaseImage thumbnail = 2;
+  optional .im_proto.PreviewHint preview_hint = 3;
+  optional .im_proto.LinkInfo link_info = 4;
+  optional .im_proto.PictureCardFallbackInfo fallback = 5;
+  optional .im_proto.BaseImage image_mint = 6;
+  optional .im_proto.BaseImage thumbnail_mint = 7;
+  optional .im_proto.BaseReq req_base = 200;
+  optional .im_proto.BaseResp resp_base = 201;
+}
+
+message PictureCardFallbackInfo {
+  optional .im_proto.BaseImage image = 1;
+  optional .im_proto.BaseText text = 2;
+  optional .im_proto.LinkInfo link_info = 3;
+}
+
+message PreviewHint {
+  optional .im_proto.BaseText sender_preview_text = 1;
+  optional .im_proto.BaseText receiver_preview_text = 2;
+  optional .im_proto.BaseText quote_preview_text = 3;
+}
+
+message PropertyItem {
+  optional int64 uid = 1;
+  optional string sec_uid = 2;
+  optional int64 create_time = 3;
+  optional string idempotent_id = 4;
+  optional string value = 5;
+  optional int64 create_time_micro = 6;
+}
+
+message PropertyItemList {
+  repeated .im_proto.PropertyItem Items = 1;
+}
+
+message QueryData {
+  optional string resource_id = 1;
+  map<string, string> extra = 2;
+}
+
+message RecallMessageRequestBody {
+  optional string conversation_id = 1;
+  optional int64 conversation_short_id = 2;
+  optional int32 conversation_type = 3;
+  optional int64 server_message_id = 4;
+}
+
+message ReferenceInfo {
+  required int64 referenced_message_id = 1;
+  required string hint = 2;
+  required int64 ref_message_type = 3;
+  required int32 referenced_message_status = 4;
+  optional int64 root_message_id = 5;
+  optional int64 root_message_conv_index = 6;
+  optional int64 sender = 7;
+}
+
+message ReferencedMessageInfo {
+  required int64 referenced_message_id = 1;
+  required string hint = 2;
+  optional int64 root_message_id = 3;
+  optional int64 root_message_conv_index = 4;
+}
+
+message Request {
+  optional int32 cmd = 1;
+  optional int64 sequence_id = 2;
+  optional string sdk_version = 3;
+  optional string token = 4;
+  optional int32 refer = 5;
+  optional int32 inbox_type = 6;
+  optional string build_number = 7;
+  optional .im_proto.RequestBody body = 8;
+  optional string device_id = 9;
+  optional string channel = 10;
+  optional string device_platform = 11;
+  optional string device_type = 12;
+  optional string os_version = 13;
+  optional string version_code = 14;
+  map<string, string> headers = 15;
+  optional int32 config_id = 16;
+  optional .im_proto.TokenInfo token_info = 17;
+  optional int32 auth_type = 18;
+  optional .im_proto.MsgTrace msg_trace = 19;
+  optional int32 retry_count = 20;
+}
+
+message RequestBody {
+  optional .im_proto.SendMessageRequestBody send_message_body = 100;
+  optional .im_proto.MessagesPerUserInitV2RequestBody messages_per_user_init_v2_body = 203;
+  optional .im_proto.MessagesPerUserComboRequestBody messages_per_user_combo_body = 204;
+  optional .im_proto.MessagesInConversationRequestBody messages_in_conversation_body = 301;
+  optional .im_proto.SendInputStatusRequestBody send_input_status_body = 411;
+  optional .im_proto.MarkConversationReadRequestBody mark_conversation_read_body = 604;
+  optional .im_proto.GetConversationInfoListV2RequestBody get_conversation_info_list_v2_body = 610;
+  optional .im_proto.DeleteMessageRequestBody delete_message_body = 701;
+  optional .im_proto.RecallMessageRequestBody recall_message_body = 702;
+  optional .im_proto.ModifyMessagePropertyRequestBody modify_message_property_body = 705;
+  optional .im_proto.GetConversationParticipantsReadIndexV3RequestBody participants_read_index_body = 2000;
+  optional .im_proto.GetMediaUrlsRequestBody get_media_urls_body = 2004;
+  optional .im_proto.GetTicketRequestBody get_ticket_body = 2005;
+  optional .im_proto.GetMediaUploadConfigRequestBody media_upload_config_request_body = 2059;
+  optional .im_proto.GetMessagesRequestBody get_messages_body = 2200;
+}
+
+message Resolution {
+  optional int32 width = 1;
+  optional int32 height = 2;
+}
+
+message Response {
+  optional int32 cmd = 1;
+  optional int64 sequence_id = 2;
+  optional int32 status_code = 3;
+  optional string error_desc = 4;
+  optional int32 inbox_type = 5;
+  optional .im_proto.ResponseBody body = 6;
+  optional string log_id = 7;
+  map<string, string> headers = 8;
+  optional int64 start_time_stamp = 9;
+  optional int64 request_arrived_time = 10;
+  optional int64 server_execution_end_time = 11;
+  optional int32 retry_count = 12;
+  optional int64 server_start_time = 13;
+  optional string region = 14;
+}
+
+message ResponseBody {
+  optional .im_proto.SendMessageResponseBody send_message_body = 100;
+  optional .im_proto.MessagesPerUserInitV2ResponseBody messages_per_user_init_v2_body = 203;
+  optional .im_proto.MessagesPerUserComboResponseBody messages_per_user_combo_body = 204;
+  optional .im_proto.MessagesInConversationResponseBody messages_in_conversation_body = 301;
+  optional .im_proto.NewMessageNotify has_new_message_notify = 500;
+  optional .im_proto.MarkConversationReadNotify mark_conversation_read_notify = 501;
+  optional .im_proto.InputStatusNotify input_status_notify = 510;
+  optional .im_proto.GetConversationInfoListV2ResponseBody get_conversation_info_list_v2_body = 610;
+  optional .im_proto.ModifyMessagePropertyResponseBody modify_message_property_body = 705;
+  optional .im_proto.GetConversationParticipantsReadIndexV3ResponseBody participants_read_index_body = 2000;
+  optional .im_proto.GetMediaUrlsResponseBody get_media_urls_body = 2004;
+  optional .im_proto.GetTicketResponseBody get_ticket_body = 2005;
+  optional .im_proto.GetMediaUploadConfigResponseBody media_upload_config_response_body = 2059;
+  optional .im_proto.GetMessagesResponseBody get_messages_body = 2200;
+}
+
+message SendInputStatusRequestBody {
+  optional string conversation_id = 1;
+  optional int32 conversation_type = 2;
+  optional int64 conversation_short_id = 3;
+  optional int32 status = 4;
+  map<string, string> extra = 5;
+}
+
+message SendMediaRequest {
+  optional int32 type = 1;
+  optional string id = 2;
+  optional string decrypt_key = 3;
+  optional .im_proto.MediaMeta metadata = 10;
+}
+
+message SendMessageRequestBody {
+  optional string conversation_id = 1;
+  optional int32 conversation_type = 2;
+  optional int64 conversation_short_id = 3;
+  optional string content = 4;
+  map<string, string> ext = 5;
+  optional int32 message_type = 6;
+  optional string ticket = 7;
+  optional string client_message_id = 8;
+  repeated int64 mentioned_users = 9;
+  optional bool ignore_badge_count = 10;
+  optional .im_proto.ReferencedMessageInfo ref_msg_info = 11;
+  map<string, string> client_ext = 12;
+  optional .im_proto.MessageContent content_pb = 13;
+  optional string scene = 14;
+  repeated int64 VisibleUsers = 15;
+  repeated int64 InvisibleUsers = 16;
+  repeated .im_proto.SendMediaRequest send_media_list = 17;
+  optional bytes biz_transient_extra = 18;
+  optional bytes biz_persistent_extra = 19;
+}
+
+message SendMessageResponseBody {
+  optional int64 server_message_id = 1;
+  optional string extra_info = 2;
+  optional int32 status = 3;
+  optional string client_message_id = 4;
+  optional int64 check_code = 5;
+  optional string check_message = 6;
+  optional string filtered_content = 7;
+  optional bool is_async_send = 8;
+  optional string new_ticket = 9;
+  optional .im_proto.ConversationInfoV2 conversation = 10;
+  optional int32 inboxPageCategory = 12;
+  optional int32 filter_reason = 13;
+}
+
+enum SendMessageStatus {
+  SendMessageStatus_SEND_SUCCEED = 0;
+  SendMessageStatus_USER_NOT_IN_CONVERSATION = 1;
+  SendMessageStatus_CHECK_CONV_NOT_PASS = 2;
+  SendMessageStatus_CHECK_MSG_NOT_PASS = 3;
+  SendMessageStatus_CHECK_MSG_NOT_PASS_BUT_SELF_VISIBLE = 4;
+  SendMessageStatus_USER_HAS_BEEN_BLOCKED = 5;
+}
+
+message SettingExtField {
+  optional uint32 field_id = 1;
+  optional bytes conv_ext = 2;
+  optional int64 version = 3;
+}
+
+enum StatusCode {
+  StatusCode_OK = 0;
+  StatusCode_DEPRECATED_INVALID_TOKEN = 1;
+  StatusCode_EXPIRED_TOKEN = 100;
+  StatusCode_INVALID_TICKET = 2;
+  StatusCode_CONVERSATION_NOT_FOUND = 3;
+  StatusCode_INVALID_REQUEST = 4;
+  StatusCode_INVALID_CMD = 5;
+  StatusCode_SERVER_ERR = 6;
+  StatusCode_USER_FORBIDDEN = 11;
+  StatusCode_DEVICE_NOT_BIND = 7;
+  StatusCode_MESSAGE_ILLEGAL = 8;
+  StatusCode_USER_ILLEGAL = 9;
+  StatusCode_USER_NOT_FRIENDS = 10;
+  StatusCode_USER_SILENCE = 12;
+  StatusCode_USER_NOT_IN_GROUP = 13;
+  StatusCode_USER_BANNED_TO_POST = 14;
+  StatusCode_INTERNAL_ERROR = 500;
+  StatusCode_MESSAGE_TARGET_CONVERSATION_NOT_EXIST = 15;
+  StatusCode_DEGRADATION_ERROR = 16;
+  StatusCode_RECALL_TIMEOUT = 17;
+  StatusCode_TOUCH_LIMIT = 18;
+  StatusCode_CALLBACK_DENY = 19;
+  StatusCode_CONV_NOT_FOUND = 100017;
+  StatusCode_INVALID_TOKEN = 200005;
+}
+
+message StatusMessage {
+  optional int32 type = 1;
+  optional bytes entity = 2;
+  optional bytes value = 3;
+  optional int64 version = 4;
+}
+
+enum StatusMessageType {
+  StatusMessageType_NotUsed = 0;
+  StatusMessageType_MarkConversationRead = 1;
+  StatusMessageType_DeleteMessage = 2;
+  StatusMessageType_DeleteConversation = 3;
+  StatusMessageType_UpdateConversationSetting = 4;
+  StatusMessageType_UpdateConversationCoreInfo = 5;
+  StatusMessageType_UpdateConversationParticipant = 6;
+  StatusMessageType_UpdateMessageExt = 7;
+  StatusMessageType_DissolveConversation = 8;
+  StatusMessageType_ModeChange = 9;
+  StatusMessageType_RefreshMessage = 10;
+  StatusMessageType_RecallMessage = 11;
+  StatusMessageType_HideViolativeMessage = 12;
+  StatusMessageType_ReFetchMessage = 13;
+  StatusMessageType_UpdateMessageProperty = 14;
+  StatusMessageType_RefreshAllMessage = 15;
+  StatusMessageType_FirstMessage = 16;
+  StatusMessageType_MultiPushModeChange = 17;
+}
+
+message StickerCard {
+  optional .im_proto.BaseImage sticker = 1;
+  optional .im_proto.PreviewHint preview_hint = 2;
+  optional .im_proto.StickerCardFallbackInfo fallback = 3;
+  optional .im_proto.UserInfo sticker_creator_user_info = 4;
+  optional .im_proto.Attachment attachment = 10;
+  optional string sticker_biz_type = 11;
+  optional .im_proto.BaseReq req_base = 200;
+  optional .im_proto.BaseResp resp_base = 201;
+}
+
+message StickerCardFallbackInfo {
+  optional .im_proto.BaseImage placeholder = 1;
+}
+
+message StreakCommandMessage {
+  optional int32 cmd_type = 1;
+  optional .im_proto.StreakValue streak_value = 2;
+  optional int32 streak_action = 3;
+}
+
+message StreakUser {
+  optional int64 uid = 1;
+  optional int64 timestamp = 2;
+}
+
+message StreakValue {
+  repeated .im_proto.StreakUser users = 1;
+  optional int64 streak_start = 2;
+  optional int32 streak_counter = 3;
+  optional string streak_timezone = 4;
+  optional int64 restorable_before = 5;
+  optional int32 remain_restore_cnt = 6;
+  optional int32 streak_level = 7;
+  optional int64 streak_start_original = 8;
+  optional int32 streak_timezone_offset = 9;
+  optional int32 total_restore_cnt_this_window = 10;
+  optional int32 conversation_type = 100;
+  optional string conversation_id = 101;
+  optional int64 restore_refresh_window_start_ts = 200;
+  optional int64 restore_refresh_day_cnt = 201;
+}
+
+message TTL {
+  optional int64 expired_at = 1;
+}
+
+message TokenInfo {
+  optional int32 mark_id = 1;
+  optional int32 type = 2;
+  optional int32 app_id = 3;
+  optional int64 user_id = 4;
+  optional int64 timestamp = 5;
+  optional int32 app_id_without_hook = 6;
+  optional int64 user_id_without_hook = 7;
+}
+
+message UrlStruct {
+  optional string uri = 1;
+  repeated string url_list = 2;
+}
+
+message UserInfo {
+  optional int64 user_id = 1;
+  optional string nick_name = 2;
+  optional .im_proto.BaseImage avatar_thumb = 3;
+}
+
+message VideoCard {
+  optional .im_proto.BaseVideo video = 1;
+  optional .im_proto.PreviewHint preview_hint = 2;
+  optional .im_proto.LinkInfo link_info = 3;
+  optional .im_proto.VideoCardFallbackInfo fallback = 4;
+  optional .im_proto.BaseUser user_info = 5;
+  optional .im_proto.BaseText top_inline_text = 6;
+  optional bytes extra_content = 199;
+  optional .im_proto.BaseReq req_base = 200;
+  optional .im_proto.BaseResp resp_base = 201;
+}
+
+message VideoCardFallbackInfo {
+  optional .im_proto.BaseImage image = 1;
+  optional .im_proto.BaseText text = 2;
+  optional .im_proto.LinkInfo link_info = 3;
+  optional int32 status = 4;
+}
+
+message VideoOption {
+  optional string vid = 1;
+  optional string cover_uri = 2;
+  repeated string urls = 100;
+  repeated string cover_urls = 101;
+}
