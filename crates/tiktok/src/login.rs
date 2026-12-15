@@ -339,7 +339,11 @@ impl QrLogin {
 pub async fn whoami(web: &Web) -> Result<(Me, Domains)> {
     let html = web.page("https://www.tiktok.com/messages?lang=en").await?;
     let context = PageContext::parse(&html);
-    let user_id = context.user_id.filter(|id| !id.is_empty() && id != "0").ok_or(Error::LoggedOut)?;
+    let user_id = context
+        .user_id
+        .filter(|id| !id.is_empty() && id != "0")
+        .or_else(|| odin_id(&html))
+        .ok_or(Error::LoggedOut)?;
     if let Some(wid) = context.wid {
         let mut browser = web.browser.lock().expect("browser");
         if browser.device_id.is_empty() {
@@ -358,6 +362,14 @@ pub async fn whoami(web: &Web) -> Result<(Me, Domains)> {
         im_frontier: context.im_frontier.unwrap_or(defaults.im_frontier),
     };
     Ok((me, domains))
+}
+
+/// The user id from anywhere in the page's HTML (`"odinId":"<digits>"`), when
+/// it is not in the parsed app-context.
+fn odin_id(html: &str) -> Option<String> {
+    let at = html.find("\"odinId\":\"")? + "\"odinId\":\"".len();
+    let digits: String = html[at..].chars().take_while(char::is_ascii_digit).collect();
+    (digits.len() > 1).then_some(digits)
 }
 
 /// Takes the cookies of a browser already signed in to TikTok and saves them
@@ -439,5 +451,12 @@ mod tests {
         want(parse_cookies("sessionid=abc; ttwid=1|xyz; ").unwrap());
         want(parse_cookies(r#"{"sessionid":"abc","ttwid":"1|xyz"}"#).unwrap());
         want(parse_cookies(r#"[{"name":"sessionid","value":"abc","domain":".tiktok.com"},{"name":"ttwid","value":"1|xyz"}]"#).unwrap());
+    }
+
+    #[test]
+    fn finds_odin_id_anywhere_in_the_html() {
+        assert_eq!(odin_id(r#"<script>var x={"odinId":"6900000000000000001","a":1}</script>"#).as_deref(), Some("6900000000000000001"));
+        assert_eq!(odin_id(r#"{"odinId":"0"}"#), None);
+        assert_eq!(odin_id("no id here"), None);
     }
 }
