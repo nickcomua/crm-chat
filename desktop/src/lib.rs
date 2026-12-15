@@ -3,6 +3,7 @@ use std::pin::Pin;
 use tauri::Manager;
 
 mod files;
+mod networks;
 
 /// A command's work as a heap future.
 ///
@@ -1058,7 +1059,10 @@ pub fn run() {
                 responder.respond(file_response(app, request).await);
             });
         })
-        .invoke_handler(tauri::generate_handler![
+        // Each network's commands go to its client (networks.rs); these are
+        // Telegram's and the shell's own.
+        .invoke_handler(networks::handler(Box::new(tauri::generate_handler![
+            networks::networks,
             telegram_begin_login,
             telegram_submit_code,
             telegram_submit_password,
@@ -1139,7 +1143,7 @@ pub fn run() {
             telegram_recent_stickers,
             telegram_set_sticker_pack_installed,
             telegram_send_sticker
-        ])
+        ])))
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
@@ -1159,14 +1163,16 @@ mod tests {
         assert!(!allowed("http://tauri.localhost.example.com/"));
         assert!(!allowed("file:///etc/passwd"));
     }
-    /// The names of the Tauri commands this crate defines.
+    /// The names of the Tauri commands this crate defines, in every module
+    /// that has some (`networks::COMMAND_SOURCES`).
     fn defined() -> Vec<String> {
-        let source = include_str!("lib.rs");
-        source
-            .split("#[tauri::command]")
-            .skip(1)
+        super::networks::COMMAND_SOURCES
+            .iter()
+            .flat_map(|source| source.split("#[tauri::command]").skip(1))
             .filter_map(|after| {
-                let after = after.trim_start().strip_prefix("async fn ")?;
+                let after = after.trim_start();
+                let after = after.strip_prefix("pub(crate) ").unwrap_or(after);
+                let after = after.strip_prefix("async fn ")?;
                 Some(after.split('(').next()?.trim().to_owned())
             })
             .collect()
