@@ -14,6 +14,10 @@
 //!                         session is saved once signed in; close the window
 //!                         or press Ctrl-C to finish. `CHROMIUM` picks the
 //!                         browser; `--headless` only tests the window.
+//!                         Two phases: a plain window (Google sign-in works),
+//!                         read headless after you close it.
+//!   login --watch         the old mode: the window is followed live over
+//!                         DevTools (Google refuses its sign-in there)
 //!   import-cookies [file] sign in with the cookies of a browser already
 //!                         logged in to TikTok (reads the file, or stdin)
 //!   whoami                the logged-in user, from tiktok.com
@@ -101,9 +105,41 @@ fn browser_identity(identity: &browser::Identity) -> Browser {
     b
 }
 
-/// Opens the login window and saves the session once TikTok has signed the
-/// owner in; finishes when the window closes or on Ctrl-C.
+/// Two-phase login: a plain Chromium window with nothing attached (so
+/// "Continue with Google" works), then the same profile reopened headless
+/// to read the session, which is saved if TikTok signed the owner in.
 async fn browser_login(dir: &Path, headless: bool) -> Result<(), Error> {
+    let chromium = std::env::var("CHROMIUM").unwrap_or_else(|_| CHROMIUM.to_owned());
+    let profile = browser::profile_dir(dir);
+    println!("A Chromium window is open on tiktok.com/login. Log in there any way");
+    println!("(Continue with Google works); TikTok may ask you to verify it is you.");
+    println!("When you are logged in, CLOSE THE WINDOW; the session is read after that.");
+    browser::run_plain(&chromium, &profile, "https://www.tiktok.com/login", headless)
+        .await
+        .map_err(Error::Protocol)?;
+    println!("Window closed; reading the session.");
+    let mut window = browser::Window::open(&chromium, &profile, "about:blank", true)
+        .await
+        .map_err(Error::Protocol)?;
+    let read = window.read_profile().await;
+    let identity = window.identity.clone();
+    window.close().await;
+    browser::wait_released(&profile).await.map_err(Error::Protocol)?;
+    let jar = read.map_err(Error::Protocol)?;
+    println!("User agent: {}", identity.user_agent);
+    for (name, value) in &identity.client_hints {
+        println!("{name}: {value}");
+    }
+    let me = login::import_browser(dir, browser_identity(&identity), jar).await?;
+    println!("Logged in as {} (@{}, id {}); session saved.", me.nickname, me.unique_id, me.user_id);
+    println!("Session: {}", crm_chat_tiktok::session::path(dir).display());
+    Ok(())
+}
+
+/// Follows a visible window over DevTools and saves the session once TikTok
+/// has signed the owner in; finishes when the window closes or on Ctrl-C.
+/// Google refuses its sign-in in this mode.
+async fn watch_login(dir: &Path, headless: bool) -> Result<(), Error> {
     let chromium = std::env::var("CHROMIUM").unwrap_or_else(|_| CHROMIUM.to_owned());
     let mut window = browser::Window::open(&chromium, &browser::profile_dir(dir), "https://www.tiktok.com/login", headless)
         .await
@@ -193,6 +229,7 @@ async fn main() {
     };
     let dir = account_dir(account);
     let result = match command.as_str() {
+        "login" if args.iter().any(|a| a == "--watch") => watch_login(&dir, args.iter().any(|a| a == "--headless")).await,
         "login" if args.iter().any(|a| a == "--browser") => browser_login(&dir, args.iter().any(|a| a == "--headless")).await,
         "login" => login(dir).await,
         "import-cookies" => import_cookies(dir, args.get(2)).await,

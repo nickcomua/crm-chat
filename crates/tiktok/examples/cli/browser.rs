@@ -1,8 +1,13 @@
-//! Development login window: a Chromium window with its own profile, driven
-//! over the DevTools protocol, stands in for the in-app login window. The
-//! owner logs into TikTok in it (TikTok runs its own identity check there);
-//! this reads the `.tiktok.com` cookies TikTok set and the headers the
-//! browser sent, which become the account's session.
+//! Development login window: a Chromium window with its own profile stands
+//! in for the in-app login window. The owner logs into TikTok in it (TikTok
+//! runs its own identity check there); the `.tiktok.com` cookies TikTok set
+//! and the browser's identity become the account's session.
+//!
+//! Two phases, because Google refuses "Continue with Google" in a browser
+//! with DevTools attached: [`run_plain`] opens the window with nothing
+//! attached and waits for it to close; then [`Window::open`] reopens the same
+//! profile headless over the DevTools protocol to read it. [`Window`] can also
+//! follow a visible window live (`--watch`).
 //!
 //! Adapted from the Messenger worker's window (crates/messenger, same repo).
 
@@ -126,6 +131,9 @@ pub struct Window {
     /// Ctrl-C, listened for from the start so none is missed between looks.
     interrupt: std::pin::Pin<Box<dyn std::future::Future<Output = std::io::Result<()>> + Send>>,
     pub identity: Identity,
+    /// The browser's DevTools port and the first page's DevTools session.
+    port: u16,
+    page_session: Option<String>,
 }
 
 async fn read(socket: &mut Socket) -> Result<Incoming, String> {
@@ -150,6 +158,64 @@ fn devtools_port(profile: &Path) -> Option<(u16, String)> {
 /// The login window's profile directory for an account directory.
 pub fn profile_dir(account_dir: &Path) -> PathBuf {
     account_dir.join("browser")
+}
+
+/// Process ids whose command line has `--user-data-dir=<profile>`.
+fn profile_processes(profile: &Path) -> Vec<u32> {
+    let wanted = format!("--user-data-dir={}", profile.display());
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(|e| e.ok())
+        .filter_map(|e| e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()))
+        .filter(|pid| {
+            std::fs::read(format!("/proc/{pid}/cmdline"))
+                .map(|cmd| cmd.split(|b| *b == 0).any(|arg| arg == wanted.as_bytes()))
+                .unwrap_or(false)
+        })
+        .collect()
+}
+
+/// Waits until no browser process uses `profile`, so its singleton lock is
+/// released and the profile can be opened again.
+pub async fn wait_released(profile: &Path) -> Result<(), String> {
+    for _ in 0..100 {
+        if profile_processes(profile).is_empty() {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    Err(format!("the browser on {} did not exit", profile.display()))
+}
+
+/// Phase 1: opens `url` in a plain Chromium window on `profile`, with nothing
+/// attached and no automation flags, and waits until the window is closed
+/// and the browser has fully exited. `headless` only serves to test it.
+pub async fn run_plain(chromium: &str, profile: &Path, url: &str, headless: bool) -> Result<(), String> {
+    std::fs::create_dir_all(profile).map_err(|e| e.to_string())?;
+    wait_released(profile).await?;
+    let mut command = tokio::process::Command::new(chromium);
+    command
+        .arg(format!("--user-data-dir={}", profile.display()))
+        .arg("--no-first-run")
+        .arg("--no-default-browser-check");
+    if headless {
+        command.arg("--headless=new");
+    }
+    let mut child = command
+        .arg(url)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("could not start {chromium}: {e}"))?;
+    child.wait().await.map_err(|e| e.to_string())?;
+    wait_released(profile).await
+}
+
+/// `HeadlessChrome` as the visible browser says it.
+pub fn unheadless(text: &str) -> String {
+    text.replace("HeadlessChrome", "Chrome")
 }
 
 impl Window {
@@ -194,6 +260,8 @@ impl Window {
             events: Vec::new(),
             interrupt: Box::pin(tokio::signal::ctrl_c()),
             identity: Identity::default(),
+            port,
+            page_session: None,
         };
         let version: Version = window.call("Browser.getVersion", NoParams {}, None).await?;
         window.identity.user_agent = version.user_agent;
@@ -204,8 +272,53 @@ impl Window {
                 .call("Target.attachToTarget", AttachToTarget { target_id: &page.target_id, flatten: true }, None)
                 .await?;
             let _: serde_json::Value = window.call("Network.enable", NoParams {}, Some(&attached.session_id)).await?;
+            window.page_session = Some(attached.session_id);
         }
         Ok(window)
+    }
+
+    /// Phase 2 of the login: reads the `.tiktok.com` cookies and the
+    /// browser's identity from a window opened headless on `about:blank`,
+    /// without sending anything to TikTok. The client hints come from a
+    /// request to the browser's own DevTools endpoint on 127.0.0.1, a secure
+    /// context, so Chromium sends them there as it would to tiktok.com.
+    /// `HeadlessChrome` is replaced by `Chrome` throughout.
+    pub async fn read_profile(&mut self) -> Result<Jar, String> {
+        let session = self.page_session.clone().ok_or("the headless browser has no page")?;
+        let url = format!("http://127.0.0.1:{}/json/version", self.port);
+        let _: serde_json::Value =
+            self.call("Page.navigate", serde_json::json!({ "url": url }), Some(&session)).await?;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            self.note_headers(|host| host.starts_with("127.0.0.1"));
+            if !self.identity.client_hints.is_empty() {
+                break;
+            }
+            match tokio::time::timeout_at(deadline, read(&mut self.socket)).await {
+                Ok(Ok(incoming)) => {
+                    if let (Some(method), Some(params)) = (incoming.method, incoming.params) {
+                        self.events.push((method, params));
+                    }
+                }
+                Ok(Err(e)) => return Err(e),
+                Err(_) => return Err("the headless browser sent no client hints".to_owned()),
+            }
+        }
+        self.identity.user_agent = unheadless(&self.identity.user_agent);
+        for (_, value) in &mut self.identity.client_hints {
+            *value = unheadless(value);
+        }
+        self.cookies().await
+    }
+
+    /// The window's `.tiktok.com` cookies now.
+    async fn cookies(&mut self) -> Result<Jar, String> {
+        let cookies: Cookies = self.call("Storage.getCookies", NoParams {}, None).await?;
+        let mut jar = Jar::default();
+        for c in cookies.cookies.into_iter().filter(|c| c.domain.trim_start_matches('.').ends_with("tiktok.com")) {
+            jar.insert(&c.domain, &c.name, &c.value, (c.expires > 0.0).then_some(c.expires as i64));
+        }
+        Ok(jar)
     }
 
     async fn call<P: Serialize, R: for<'de> Deserialize<'de>>(
@@ -236,8 +349,9 @@ impl Window {
         read(&mut self.socket).await
     }
 
-    /// Takes client hints from requests the page sent to tiktok.com.
-    fn note_headers(&mut self) {
+    /// Takes client hints from requests the page sent to a host `wanted`
+    /// accepts.
+    fn note_headers(&mut self, wanted: impl Fn(&str) -> bool) {
         for (method, params) in std::mem::take(&mut self.events) {
             if method != "Network.requestWillBeSentExtraInfo" || !self.identity.client_hints.is_empty() {
                 continue;
@@ -247,8 +361,8 @@ impl Window {
             };
             let header =
                 |name: &str| extra.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.clone());
-            let on_tiktok = header(":authority").or_else(|| header("host")).is_some_and(|host| host.ends_with("tiktok.com"));
-            if !on_tiktok {
+            let on_host = header(":authority").or_else(|| header("host")).is_some_and(|host| wanted(&host));
+            if !on_host {
                 continue;
             }
             for name in ["sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform"] {
@@ -266,15 +380,10 @@ impl Window {
     /// (reading the page's requests meanwhile) for the window to close or
     /// for Ctrl-C.
     pub async fn tick(&mut self) -> Tick {
-        self.note_headers();
-        let cookies: Cookies = match self.call("Storage.getCookies", NoParams {}, None).await {
-            Ok(c) => c,
-            Err(_) => return Tick::Closed,
+        self.note_headers(|host| host.ends_with("tiktok.com"));
+        let Ok(jar) = self.cookies().await else {
+            return Tick::Closed;
         };
-        let mut jar = Jar::default();
-        for c in cookies.cookies.into_iter().filter(|c| c.domain.trim_start_matches('.').ends_with("tiktok.com")) {
-            jar.insert(&c.domain, &c.name, &c.value, (c.expires > 0.0).then_some(c.expires as i64));
-        }
         let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
         loop {
             tokio::select! {
@@ -294,7 +403,10 @@ impl Window {
 
     /// Closes the browser if it is still open.
     pub async fn close(mut self) {
-        let _ = self.child.kill().await;
-        let _ = self.child.wait().await;
+        let _: Result<serde_json::Value, _> = self.call("Browser.close", NoParams {}, None).await;
+        if tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await.is_err() {
+            let _ = self.child.kill().await;
+            let _ = self.child.wait().await;
+        }
     }
 }
