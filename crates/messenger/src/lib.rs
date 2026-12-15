@@ -3,13 +3,19 @@
 //!
 //! Design: `docs/plans/networks.md`.
 
+pub mod bootstrap;
+pub mod e2ee;
+pub mod ls;
+pub mod mailbox;
 pub mod meta;
 pub mod session;
 mod store;
+pub mod types;
 
 pub use meta::cookies::{Cookie, CookieJar};
 pub use meta::http::BrowserIdentity;
 pub use session::Session;
+pub use types::*;
 
 /// What went wrong, by where.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
