@@ -3,5 +3,9 @@ name = "crm-chat-tiktok"
 version = "0.1.0"
 edition = "2021"
 publish = false
+description = "TikTok accounts over TikTok's web IM protocol: QR login, chats, messages, media"
 
 [dependencies]
+base64 = "0.23"
+getrandom = "0.3"
+md-5 = "0.10"
