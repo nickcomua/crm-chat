@@ -2,7 +2,9 @@
 //! lazy guild subscriptions `op: 37` / `op: 14`, and live dispatch events).
 
 use std::collections::BTreeMap;
+use std::fmt;
 
+use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use twilight_model::channel::message::EmojiReactionType;
 use twilight_model::channel::{Attachment, ChannelType};
@@ -217,7 +219,7 @@ pub struct WirePrivateChannel {
     pub name: Option<String>,
     #[serde(default)]
     pub icon: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_string_or_int")]
     pub last_message_id: Option<String>,
     #[serde(default)]
     pub owner_id: Option<String>,
@@ -285,24 +287,20 @@ pub struct WireGuildChannel {
     pub name: Option<String>,
     #[serde(default)]
     pub topic: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_i32_or_default")]
     pub position: i32,
     #[serde(default)]
     pub parent_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_string_or_int")]
     pub last_message_id: Option<String>,
 }
 
 /// Versioned (`VERSIONED_READ_STATES`) or flat read state container in `READY`.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(untagged)]
+#[derive(Debug, Clone)]
 pub enum ReadStateField {
     Versioned {
-        #[serde(default)]
         version: i64,
-        #[serde(default)]
         partial: bool,
-        #[serde(default)]
         entries: Vec<ReadStateEntry>,
     },
     Flat(Vec<ReadStateEntry>),
@@ -316,27 +314,88 @@ impl ReadStateField {
     }
 }
 
+impl<'de> Deserialize<'de> for ReadStateField {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct ReadStateVisitor;
+
+        impl<'de> Visitor<'de> for ReadStateVisitor {
+            type Value = ReadStateField;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a read_state object or array")
+            }
+
+            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                let mut entries = Vec::new();
+                while let Some(item) = seq.next_element()? {
+                    entries.push(item);
+                }
+                Ok(ReadStateField::Flat(entries))
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let mut version = 0i64;
+                let mut partial = false;
+                let mut entries = Vec::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "version" => {
+                            version = map.next_value::<Option<i64>>()?.unwrap_or(0);
+                        }
+                        "partial" => {
+                            partial = map.next_value::<Option<bool>>()?.unwrap_or(false);
+                        }
+                        "entries" => {
+                            entries = map
+                                .next_value::<Option<Vec<ReadStateEntry>>>()?
+                                .unwrap_or_default();
+                        }
+                        _ => {
+                            let _ = map.next_value::<de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(ReadStateField::Versioned {
+                    version,
+                    partial,
+                    entries,
+                })
+            }
+        }
+
+        deserializer.deserialize_any(ReadStateVisitor)
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct ReadStateEntry {
+    #[serde(deserialize_with = "de_string_or_int")]
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_string_or_int")]
     pub last_message_id: Option<String>,
+    #[serde(default, deserialize_with = "de_opt_string_or_int")]
+    pub last_acked_id: Option<String>,
     #[serde(default)]
-    pub mention_count: Option<u32>,
+    pub mention_count: Option<i64>,
     #[serde(default)]
-    pub read_state_type: Option<u8>,
+    pub read_state_type: Option<i64>,
 }
 
 /// Versioned (`VERSIONED_USER_GUILD_SETTINGS`) or flat guild mute/notification settings.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(untagged)]
+#[derive(Debug, Clone)]
 pub enum UserGuildSettingsField {
     Versioned {
-        #[serde(default)]
         version: i64,
-        #[serde(default)]
         partial: bool,
-        #[serde(default)]
         entries: Vec<UserGuildSettingsEntry>,
     },
     Flat(Vec<UserGuildSettingsEntry>),
@@ -350,9 +409,71 @@ impl UserGuildSettingsField {
     }
 }
 
+impl<'de> Deserialize<'de> for UserGuildSettingsField {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct SettingsVisitor;
+
+        impl<'de> Visitor<'de> for SettingsVisitor {
+            type Value = UserGuildSettingsField;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a user_guild_settings object or array")
+            }
+
+            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                let mut entries = Vec::new();
+                while let Some(item) = seq.next_element()? {
+                    entries.push(item);
+                }
+                Ok(UserGuildSettingsField::Flat(entries))
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let mut version = 0i64;
+                let mut partial = false;
+                let mut entries = Vec::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "version" => {
+                            version = map.next_value::<Option<i64>>()?.unwrap_or(0);
+                        }
+                        "partial" => {
+                            partial = map.next_value::<Option<bool>>()?.unwrap_or(false);
+                        }
+                        "entries" => {
+                            entries = map
+                                .next_value::<Option<Vec<UserGuildSettingsEntry>>>()?
+                                .unwrap_or_default();
+                        }
+                        _ => {
+                            let _ = map.next_value::<de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(UserGuildSettingsField::Versioned {
+                    version,
+                    partial,
+                    entries,
+                })
+            }
+        }
+
+        deserializer.deserialize_any(SettingsVisitor)
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct UserGuildSettingsEntry {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_string_or_int")]
     pub guild_id: Option<String>,
     #[serde(default)]
     pub muted: bool,
@@ -362,9 +483,78 @@ pub struct UserGuildSettingsEntry {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ChannelMuteOverride {
+    #[serde(deserialize_with = "de_string_or_int")]
     pub channel_id: String,
     #[serde(default)]
     pub muted: bool,
+}
+
+fn de_string_or_int<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct StringOrInt;
+    impl Visitor<'_> for StringOrInt {
+        type Value = String;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a string or integer id")
+        }
+        fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(v.to_owned())
+        }
+        fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+            Ok(v)
+        }
+        fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+            Ok(v.to_string())
+        }
+        fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+            Ok(v.to_string())
+        }
+    }
+    deserializer.deserialize_any(StringOrInt)
+}
+
+fn de_opt_string_or_int<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct OptStringOrInt;
+    impl<'de> Visitor<'de> for OptStringOrInt {
+        type Value = Option<String>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("an optional string or integer id")
+        }
+        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_some<D2: Deserializer<'de>>(self, d: D2) -> Result<Self::Value, D2::Error> {
+            de_string_or_int(d).map(Some)
+        }
+        fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(Some(v.to_owned()))
+        }
+        fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+            Ok(Some(v))
+        }
+        fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+            Ok(Some(v.to_string()))
+        }
+        fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+            Ok(Some(v.to_string()))
+        }
+    }
+    deserializer.deserialize_option(OptStringOrInt)
+}
+
+fn de_i32_or_default<'de, D>(deserializer: D) -> Result<i32, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::<i32>::deserialize(deserializer)?.unwrap_or(0))
 }
 
 /// `MESSAGE_UPDATE` dispatch payload (may be partial when Discord unfurls embeds).
@@ -605,5 +795,13 @@ mod tests {
             },
         };
         assert!(serde_json::to_string(&legacy).unwrap().contains(r#""op":14"#));
+
+        // Discord READY sends integer `0` for unset last_message_id in read_state entries.
+        let rs: ReadStateField = serde_json::from_str(
+            r#"{"version": 7, "partial": false, "entries": [{"id": "123", "last_message_id": 0, "mention_count": 0}]}"#,
+        )
+        .unwrap();
+        assert_eq!(rs.entries().len(), 1);
+        assert_eq!(rs.entries()[0].last_message_id.as_deref(), Some("0"));
     }
 }

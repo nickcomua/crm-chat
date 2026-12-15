@@ -592,8 +592,12 @@ impl ClientStateCache {
                 self.read_states.insert(
                     entry.id.clone(),
                     CachedReadState {
-                        last_read_message_id: entry.last_message_id.clone(),
-                        mention_count: entry.mention_count.unwrap_or(0),
+                        last_read_message_id: entry
+                            .last_message_id
+                            .clone()
+                            .or_else(|| entry.last_acked_id.clone()),
+                        mention_count: u32::try_from(entry.mention_count.unwrap_or(0).max(0))
+                            .unwrap_or(u32::MAX),
                     },
                 );
             }
