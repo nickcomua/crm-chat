@@ -95,6 +95,14 @@ pub struct SprinkleConfig {
     pub version: u32,
 }
 
+/// `WmiMessagingRegion`: where the account's messaging lives.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessagingRegion {
+    #[serde(default)]
+    pub region_nullable: Option<String>,
+}
+
 /// `WebConnectionClassServerGuess`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -124,6 +132,9 @@ pub struct PageConfig {
     /// The account's id outside Facebook (`NON_FACEBOOK_USER_ID`): on
     /// Instagram, the `17841…` id Direct knows the account by.
     pub non_facebook_user_id: Option<String>,
+    /// The messaging region the gateway should route to
+    /// (`WmiMessagingRegion.regionNullable`, `x-dgw-regionhint`).
+    pub messaging_region: Option<String>,
     pub connection_class: String,
     pub jazoest_param: String,
 }
@@ -171,6 +182,8 @@ impl PageConfig {
             non_facebook_user_id: user
                 .and_then(|u| u.non_facebook_user_id)
                 .filter(|id| !id.is_empty() && id != "0"),
+            messaging_region: define::<MessagingRegion>(html, "WmiMessagingRegion")
+                .and_then(|r| r.region_nullable),
             connection_class: connection,
             jazoest_param: sprinkle,
         })
