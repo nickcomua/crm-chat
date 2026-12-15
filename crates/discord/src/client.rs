@@ -1,0 +1,495 @@
+//! High-level asynchronous Discord account client combining QR Remote Auth,
+//! persisted sessions, REST API v9, and Gateway v9 live updates.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::{broadcast, RwLock};
+
+use crate::error::{Error, Result};
+use crate::gateway::{self, GatewayCommand, GatewayHandle};
+use crate::model::{
+    account_from_wire, guess_mime, message_from_wire, Account, ChatPreview, ClientStateCache,
+    HistoryPage, LiveEvent, Media, Message, QrLoginEvent, Topic, UploadMedia,
+};
+use crate::qr;
+use crate::remote_auth;
+use crate::rest::RestClient;
+use crate::session::SessionStore;
+use crate::snowflake;
+
+const DEFAULT_READY_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// One logged-in Discord account connected via REST v9 and optionally Gateway v9.
+pub struct Client {
+    store: SessionStore,
+    rest: RestClient,
+    state: Arc<RwLock<ClientStateCache>>,
+    gateway: Option<GatewayHandle>,
+}
+
+impl Client {
+    /// Runs interactive QR Remote Auth v2 login, writes the QR PNG to `qr_png_path`
+    /// (if provided), saves the resulting session in `session_dir`, and returns the logged-in
+    /// [`Account`].
+    pub async fn login_qr<F>(
+        session_dir: impl Into<PathBuf>,
+        qr_png_path: Option<&Path>,
+        mut on_event: F,
+    ) -> Result<Account>
+    where
+        F: FnMut(QrLoginEvent),
+    {
+        let store = SessionStore::new(session_dir);
+        let qr_path = qr_png_path.map(Path::to_path_buf);
+        let mut qr_write_error: Option<Error> = None;
+
+        let session = remote_auth::run_qr_login(|event| {
+            if let QrLoginEvent::Qr { ref url, .. } = event {
+                if let Some(ref path) = qr_path {
+                    if let Err(err) = qr::write_qr_png(url, path) {
+                        qr_write_error = Some(err);
+                    }
+                }
+            }
+            on_event(event);
+        })
+        .await?;
+
+        if let Some(err) = qr_write_error {
+            return Err(err);
+        }
+
+        store.save(&session).await?;
+        let display_name = session
+            .display_name
+            .clone()
+            .unwrap_or_else(|| session.username.clone());
+        Ok(Account {
+            avatar_url: crate::model::user_avatar_url(
+                &session.user_id,
+                session.avatar_hash.as_deref(),
+            ),
+            id: session.user_id,
+            username: session.username,
+            display_name,
+        })
+    }
+
+    /// Opens an existing logged-in account from `session_dir`, connects Gateway v9,
+    /// waits for `READY` (populating Dialogs, Groups, Forums, Topics, and read states),
+    /// and returns a live [`Client`].
+    pub async fn open(session_dir: impl Into<PathBuf>) -> Result<Self> {
+        let store = SessionStore::new(session_dir);
+        let mut session = store.load().await?.ok_or_else(|| {
+            Error::Unauthorized(format!(
+                "no saved Discord session in {} (run login first)",
+                store.dir().display()
+            ))
+        })?;
+
+        let rest = RestClient::with_session(session.clone())?;
+        if session.needs_build_number_refresh() {
+            if let Ok(build) = rest.refresh_client_build_number().await {
+                session.client_build_number = build;
+                session.build_number_fetched_at = crate::session::now_unix_secs();
+                let _ = store.save(&session).await;
+            }
+        }
+
+        let state = Arc::new(RwLock::new(ClientStateCache::default()));
+        let gateway = gateway::spawn_gateway(
+            session.clone(),
+            store.clone(),
+            Arc::clone(&state),
+            DEFAULT_READY_TIMEOUT,
+        )
+        .await?;
+
+        // Sync any rotated token or refreshed metadata saved by READY back into RestClient.
+        if let Ok(Some(updated)) = store.load().await {
+            rest.set_session(updated).await;
+        }
+
+        Ok(Self {
+            store,
+            rest,
+            state,
+            gateway: Some(gateway),
+        })
+    }
+
+    /// Opens an existing logged-in account from `session_dir` using REST v9 only
+    /// (without connecting the Gateway WebSocket).
+    ///
+    /// Useful for one-shot commands (`whoami`, `send`, `reply`, `react`, `history`,
+    /// `download`, `ack`, `typing`). For the full chat list including Forums (servers)
+    /// and Topics or live updates, use [`Client::open`].
+    pub async fn open_rest(session_dir: impl Into<PathBuf>) -> Result<Self> {
+        let store = SessionStore::new(session_dir);
+        let mut session = store.load().await?.ok_or_else(|| {
+            Error::Unauthorized(format!(
+                "no saved Discord session in {} (run login first)",
+                store.dir().display()
+            ))
+        })?;
+
+        let rest = RestClient::with_session(session.clone())?;
+        if session.needs_build_number_refresh() {
+            if let Ok(build) = rest.refresh_client_build_number().await {
+                session.client_build_number = build;
+                session.build_number_fetched_at = crate::session::now_unix_secs();
+                let _ = store.save(&session).await;
+            }
+        }
+
+        let wire_user = rest.current_user().await?;
+        let account = account_from_wire(&wire_user);
+        let state = Arc::new(RwLock::new(ClientStateCache::default()));
+        {
+            let mut cache = state.write().await;
+            cache.account = Some(account);
+            cache.users.insert(
+                wire_user.id.get().to_string(),
+                crate::model::sender_from_wire(&wire_user),
+            );
+        }
+        if let Some(updated) = rest.session_snapshot().await {
+            let _ = store.save(&updated).await;
+        }
+
+        Ok(Self {
+            store,
+            rest,
+            state,
+            gateway: None,
+        })
+    }
+
+    /// Returns the logged-in account profile.
+    pub async fn account(&self) -> Result<Account> {
+        if let Some(account) = self.state.read().await.account.clone() {
+            return Ok(account);
+        }
+        let wire = self.rest.current_user().await?;
+        Ok(account_from_wire(&wire))
+    }
+
+    /// Returns the chat list (Dialogs, Groups, and Forums with their Topics), newest activity first.
+    ///
+    /// If opened via [`Client::open_rest`], fetches Dialogs and Groups via REST.
+    pub async fn chats(&self) -> Result<Vec<ChatPreview>> {
+        if self.gateway.is_none() {
+            let channels = self.rest.private_channels().await?;
+            self.state.write().await.merge_private_channels(&channels);
+        }
+        Ok(self.state.read().await.all_chats())
+    }
+
+    /// Returns all readable text/announcement/thread Topics inside a Forum (Discord server).
+    pub async fn topics(&self, forum_id: &str) -> Vec<Topic> {
+        self.state.read().await.forum_topics(forum_id)
+    }
+
+    /// Sends a lazy subscription (`op: 37` `GUILD_SUBSCRIPTIONS_BULK`) for a Forum and optional Topic.
+    ///
+    /// Official Discord clients send this when opening a server topic to receive typing
+    /// and thread/member events without scraping every server on login.
+    pub fn subscribe_topic(&self, forum_id: &str, topic_id: Option<&str>) -> Result<()> {
+        let Some(gw) = &self.gateway else {
+            return Err(Error::Gateway("client opened in REST-only mode".to_owned()));
+        };
+        gw.commands
+            .send(GatewayCommand::SubscribeForum {
+                forum_id: forum_id.to_owned(),
+                topic_id: topic_id.map(ToOwned::to_owned),
+            })
+            .map_err(|_| Error::Gateway("gateway command channel closed".to_owned()))
+    }
+
+    /// Fetches one page of message history for a Dialog, Group, or Forum Topic (newest first).
+    ///
+    /// `target_id` accepts either a plain snowflake id or `<forum_id>~t<topic_id>`.
+    pub async fn history(
+        &self,
+        target_id: &str,
+        before: Option<&str>,
+        limit: u8,
+    ) -> Result<HistoryPage> {
+        let (parsed_forum, raw_id) = snowflake::parse_target_id(target_id)?;
+        let raw_id_str = raw_id.to_string();
+        let forum_override = {
+            let cache = self.state.read().await;
+            parsed_forum
+                .map(|f| f.to_string())
+                .or_else(|| cache.topic_to_forum.get(&raw_id_str).cloned())
+        };
+        let self_id = self.self_user_id().await;
+
+        let wire_messages = self.rest.messages(target_id, before, None, limit).await?;
+        let messages: Vec<Message> = wire_messages
+            .iter()
+            .map(|m| message_from_wire(m, &self_id, forum_override.as_deref()))
+            .collect();
+        let next_before = messages.last().map(|m| m.id.clone());
+        Ok(HistoryPage {
+            messages,
+            next_before,
+        })
+    }
+
+    /// Sends a text message to a Dialog, Group, or Forum Topic.
+    pub async fn send_text(&self, target_id: &str, text: &str) -> Result<Message> {
+        let forum_id = self.resolve_forum_id(target_id).await?;
+        let wire = self
+            .rest
+            .send_text(target_id, text, None, forum_id.as_deref())
+            .await?;
+        let self_id = self.self_user_id().await;
+        Ok(message_from_wire(&wire, &self_id, forum_id.as_deref()))
+    }
+
+    /// Sends a text reply quoting `reply_to_message_id`.
+    pub async fn reply_text(
+        &self,
+        target_id: &str,
+        reply_to_message_id: &str,
+        text: &str,
+    ) -> Result<Message> {
+        let forum_id = self.resolve_forum_id(target_id).await?;
+        let wire = self
+            .rest
+            .send_text(
+                target_id,
+                text,
+                Some(reply_to_message_id),
+                forum_id.as_deref(),
+            )
+            .await?;
+        let self_id = self.self_user_id().await;
+        Ok(message_from_wire(&wire, &self_id, forum_id.as_deref()))
+    }
+
+    /// Edits one of this account's messages.
+    pub async fn edit_message(
+        &self,
+        target_id: &str,
+        message_id: &str,
+        new_text: &str,
+    ) -> Result<Message> {
+        let forum_id = self.resolve_forum_id(target_id).await?;
+        let wire = self
+            .rest
+            .edit_message(target_id, message_id, new_text)
+            .await?;
+        let self_id = self.self_user_id().await;
+        Ok(message_from_wire(&wire, &self_id, forum_id.as_deref()))
+    }
+
+    /// Deletes a message.
+    pub async fn delete_message(&self, target_id: &str, message_id: &str) -> Result<()> {
+        self.rest.delete_message(target_id, message_id).await
+    }
+
+    /// Adds an emoji reaction (`"🔥"` or `"custom_name:id"`).
+    pub async fn react(&self, target_id: &str, message_id: &str, emoji: &str) -> Result<()> {
+        self.rest.add_reaction(target_id, message_id, emoji).await
+    }
+
+    /// Removes this account's emoji reaction.
+    pub async fn unreact(&self, target_id: &str, message_id: &str, emoji: &str) -> Result<()> {
+        self.rest
+            .remove_reaction(target_id, message_id, emoji)
+            .await
+    }
+
+    /// Uploads and sends a media attachment (photo, video, document) via Discord's 2-step flow.
+    pub async fn send_media(
+        &self,
+        target_id: &str,
+        upload: &UploadMedia,
+        caption: Option<&str>,
+        reply_to_message_id: Option<&str>,
+    ) -> Result<Message> {
+        let forum_id = self.resolve_forum_id(target_id).await?;
+        let wire = self
+            .rest
+            .send_media(
+                target_id,
+                upload,
+                caption,
+                reply_to_message_id,
+                forum_id.as_deref(),
+            )
+            .await?;
+        let self_id = self.self_user_id().await;
+        Ok(message_from_wire(&wire, &self_id, forum_id.as_deref()))
+    }
+
+    /// Reads a local file from disk and sends it as a photo or file attachment.
+    pub async fn send_file_path(
+        &self,
+        target_id: &str,
+        path: &Path,
+        caption: Option<&str>,
+        reply_to_message_id: Option<&str>,
+    ) -> Result<Message> {
+        let bytes = tokio::fs::read(path)
+            .await
+            .map_err(|err| Error::Media(format!("read {}: {err}", path.display())))?;
+        let filename = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("attachment.bin")
+            .to_owned();
+        let mime = guess_mime(&filename).to_owned();
+        let upload = UploadMedia {
+            filename,
+            mime,
+            bytes,
+            description: None,
+        };
+        self.send_media(target_id, &upload, caption, reply_to_message_id)
+            .await
+    }
+
+    /// Sends an OGG/Opus voice message (`IS_VOICE_MESSAGE` flag, duration, and waveform).
+    ///
+    /// If `duration_secs` or `waveform` are `None`, they are derived automatically from the
+    /// OGG/Opus bitstream.
+    pub async fn send_voice(
+        &self,
+        target_id: &str,
+        ogg_opus_bytes: &[u8],
+        duration_secs: Option<f64>,
+        waveform: Option<&[u8]>,
+        reply_to_message_id: Option<&str>,
+    ) -> Result<Message> {
+        let forum_id = self.resolve_forum_id(target_id).await?;
+        let wire = self
+            .rest
+            .send_voice_message(
+                target_id,
+                ogg_opus_bytes,
+                duration_secs,
+                waveform,
+                reply_to_message_id,
+                forum_id.as_deref(),
+            )
+            .await?;
+        let self_id = self.self_user_id().await;
+        Ok(message_from_wire(&wire, &self_id, forum_id.as_deref()))
+    }
+
+    /// Reads an OGG/Opus file from disk and sends it as a Discord voice message.
+    pub async fn send_voice_path(
+        &self,
+        target_id: &str,
+        path: &Path,
+        reply_to_message_id: Option<&str>,
+    ) -> Result<Message> {
+        let bytes = tokio::fs::read(path)
+            .await
+            .map_err(|err| Error::Media(format!("read {}: {err}", path.display())))?;
+        self.send_voice(target_id, &bytes, None, None, reply_to_message_id)
+            .await
+    }
+
+    /// Downloads a received [`Media`] attachment, refreshing expired CDN URLs automatically.
+    pub async fn download_media(&self, media: &Media) -> Result<Vec<u8>> {
+        self.rest.download_media_url(&media.url).await
+    }
+
+    /// Downloads any Discord CDN attachment URL, refreshing expired links automatically.
+    pub async fn download_url(&self, url: &str) -> Result<Vec<u8>> {
+        self.rest.download_media_url(url).await
+    }
+
+    /// Marks messages up to `message_id` as read (`ack`) and persists the updated ack token.
+    pub async fn ack(&self, target_id: &str, message_id: &str) -> Result<()> {
+        let _ = self.rest.ack(target_id, message_id).await?;
+        if let Some(updated) = self.rest.session_snapshot().await {
+            let _ = self.store.save(&updated).await;
+        }
+        Ok(())
+    }
+
+    /// Sends a typing indicator to a Dialog, Group, or Forum Topic.
+    pub async fn send_typing(&self, target_id: &str) -> Result<()> {
+        self.rest.trigger_typing(target_id).await
+    }
+
+    /// Subscribes to the live [`LiveEvent`] broadcast stream from Gateway v9.
+    pub fn events(&self) -> Result<broadcast::Receiver<LiveEvent>> {
+        let Some(gw) = &self.gateway else {
+            return Err(Error::Gateway("client opened in REST-only mode".to_owned()));
+        };
+        Ok(gw.events.subscribe())
+    }
+
+    /// Cleanly disconnects the Gateway background task.
+    pub fn disconnect(mut self) {
+        if let Some(gw) = self.gateway.take() {
+            gw.shutdown();
+        }
+    }
+
+    async fn self_user_id(&self) -> String {
+        if let Some(acc) = &self.state.read().await.account {
+            return acc.id.clone();
+        }
+        self.rest
+            .session_snapshot()
+            .await
+            .map(|s| s.user_id)
+            .unwrap_or_default()
+    }
+
+    async fn resolve_forum_id(&self, target_id: &str) -> Result<Option<String>> {
+        let (parsed_forum, raw_id) = snowflake::parse_target_id(target_id)?;
+        if let Some(fid) = parsed_forum {
+            return Ok(Some(fid.to_string()));
+        }
+        Ok(self
+            .state
+            .read()
+            .await
+            .topic_to_forum
+            .get(&raw_id.to_string())
+            .cloned())
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        if let Some(gw) = self.gateway.take() {
+            gw.shutdown();
+        }
+    }
+}
+
+/// Runs unauthenticated connectivity checks against Discord using `rustls` (`ring`):
+/// 1. Discovers current `client_build_number` from `https://discord.com/login` assets.
+/// 2. Calls `GET https://discord.com/api/v9/experiments` with official web headers.
+/// 3. Runs the anonymous Remote Auth v2 handshake (`hello -> init -> nonce_proof -> pending_remote_init`).
+///
+/// Touches no user account and stores no credentials.
+#[derive(Debug, Clone)]
+pub struct ProbeReport {
+    pub client_build_number: u64,
+    pub experiments_fingerprint: Option<String>,
+    pub remote_auth_qr_url: String,
+}
+
+pub async fn probe_unauthenticated() -> Result<ProbeReport> {
+    let rest = RestClient::unauthenticated()?;
+    let client_build_number = rest.refresh_client_build_number().await?;
+    let experiments = rest.fetch_experiments().await?;
+    let remote_auth_qr_url = remote_auth::probe_remote_auth_handshake().await?;
+    Ok(ProbeReport {
+        client_build_number,
+        experiments_fingerprint: experiments.fingerprint,
+        remote_auth_qr_url,
+    })
+}
