@@ -1,0 +1,603 @@
+// Representative page-model values and their JSON, shared by the shape test.
+// Written against crate-root names so the same code built these values in
+// crates/telegram before the model moved here.
+
+fn sample_message() -> crate::Message {
+    crate::Message {
+        id: "1048576".to_owned(),
+        text: "Hi **there**".to_owned(),
+        entities: vec![
+            crate::Entity {
+                offset: 0,
+                length: 2,
+                kind: crate::EntityKind::Bold,
+            },
+            crate::Entity {
+                offset: 3,
+                length: 5,
+                kind: crate::EntityKind::TextUrl {
+                    url: "https://example.org".to_owned(),
+                },
+            },
+            crate::Entity {
+                offset: 9,
+                length: 2,
+                kind: crate::EntityKind::CustomEmoji {
+                    id: "5368324170671202286".to_owned(),
+                },
+            },
+            crate::Entity {
+                offset: 11,
+                length: 1,
+                kind: crate::EntityKind::MentionName {
+                    user_id: "42".to_owned(),
+                },
+            },
+        ],
+        big_emoji: Some(crate::BigEmoji {
+            file_id: 7,
+            mime: "application/x-tgsticker".to_owned(),
+            width: 512,
+            height: 512,
+        }),
+        outgoing: true,
+        date: 1_700_000_000,
+        media: Some(crate::Media {
+            kind: crate::MediaKind::VideoNote,
+            file_id: 11,
+            thumb_file_id: Some(12),
+            mini: Some("AAAA".to_owned()),
+            width: 240,
+            height: 240,
+            duration: 9,
+            name: "round.mp4".to_owned(),
+            mime: "video/mp4".to_owned(),
+            size: 123_456,
+            caption: "a caption".to_owned(),
+            secret: true,
+            spoiler: false,
+            destruct: Some(crate::Destruct { after: 0, left: 5 }),
+            kept: true,
+            waveform: vec![1, 2, 31],
+            destroyed: false,
+            set_id: Some("99".to_owned()),
+            listened: true,
+        }),
+        sending: Some(crate::Sending::Failed {
+            error: "FLOOD_WAIT".to_owned(),
+            retry: true,
+        }),
+        sender: Some(crate::Sender {
+            id: "user:42".to_owned(),
+            name: "Ann".to_owned(),
+        }),
+        reply: Some(crate::Reply {
+            message_id: "2097152".to_owned(),
+            chat_id: "-1001".to_owned(),
+            sender: "Bob".to_owned(),
+            text: "earlier".to_owned(),
+        }),
+        forward: Some(crate::Forward {
+            from: "News".to_owned(),
+            source: "chat:-1002".to_owned(),
+            origin: crate::ForwardOrigin::Channel,
+            chat_id: "-1002".to_owned(),
+            message_id: "3145728".to_owned(),
+            saved_chat_id: String::new(),
+            saved_message_id: "4194304".to_owned(),
+        }),
+        album: Some("777".to_owned()),
+        edited: true,
+        reactions: vec![
+            crate::Reaction {
+                emoji: "👍".to_owned(),
+                count: 3,
+                chosen: true,
+                custom: None,
+            },
+            crate::Reaction {
+                emoji: String::new(),
+                count: 1,
+                chosen: false,
+                custom: Some("5368".to_owned()),
+            },
+        ],
+        earlier: vec!["Hi".to_owned()],
+        deleted: true,
+        pinned: true,
+        thread: Some("t5".to_owned()),
+        comments: Some(4),
+        poll: Some(sample_poll()),
+        scheduled: Some(crate::Schedule::At {
+            date: 1_800_000_000,
+        }),
+    }
+}
+
+fn sample_poll() -> crate::Poll {
+    crate::Poll {
+        id: "55".to_owned(),
+        question: "Lunch?".to_owned(),
+        question_entities: vec![],
+        options: vec![
+            crate::PollOption {
+                id: 0,
+                text: "Yes".to_owned(),
+                entities: vec![],
+                voters: 2,
+                percent: 67,
+                chosen: true,
+                pending: false,
+            },
+            crate::PollOption {
+                id: 1,
+                text: "No".to_owned(),
+                entities: vec![],
+                voters: 1,
+                percent: 33,
+                chosen: false,
+                pending: true,
+            },
+        ],
+        total: 3,
+        anonymous: false,
+        multiple: false,
+        quiz: true,
+        correct: vec![0],
+        explanation: "Always".to_owned(),
+        explanation_entities: vec![],
+        closed: false,
+        revocable: true,
+        hidden_results: false,
+        restricted: String::new(),
+        close_date: 1_900_000_000,
+    }
+}
+
+fn sample_preview() -> crate::ChatPreview {
+    crate::ChatPreview {
+        id: "-1001".to_owned(),
+        text: "hello".to_owned(),
+        date: 1_700_000_001,
+        unread: 2,
+        receipt: crate::Receipt::Read,
+        draft: String::new(),
+        photo: Some(31),
+        mini: None,
+        title: "Team".to_owned(),
+        kind: crate::ChatKind::Group,
+        pinned: true,
+        archived: false,
+        order: "9223372036854775807".to_owned(),
+        muted: false,
+        folders: vec![2, 3],
+        marked_unread: false,
+        read_outbox: "1048576".to_owned(),
+        auto_delete: 86_400,
+        can_delete_for_all: true,
+        forum: true,
+        thread: Some("t1".to_owned()),
+        scheduled: false,
+    }
+}
+
+fn sample_topic_info() -> crate::TopicInfo {
+    crate::TopicInfo {
+        id: 5,
+        name: "Plans".to_owned(),
+        color: 0x6F_B9_F0,
+        emoji: String::new(),
+        general: false,
+        closed: true,
+        hidden: false,
+    }
+}
+
+fn sample_membership() -> crate::Membership {
+    crate::Membership {
+        can_join: true,
+        member: false,
+        ..crate::Membership::default()
+    }
+}
+
+fn json<T: serde::Serialize>(value: &T) -> String {
+    serde_json::to_string(value).expect("serialises")
+}
+
+/// Every sample, by name, as JSON (or, for what the page sends, as what it
+/// decodes to).
+pub(crate) fn samples() -> Vec<(&'static str, String)> {
+    let message = sample_message();
+    let preview = sample_preview();
+    let account = crate::Account {
+        id: "a1".to_owned(),
+        title: "Ann".to_owned(),
+        network: crate::Network::Telegram,
+        chats: vec![crate::Chat {
+            id: "-1001".to_owned(),
+            title: "Team".to_owned(),
+            kind: crate::ChatKind::Group,
+        }],
+    };
+    let upload: crate::Upload = serde_json::from_str(
+        r#"{"kind":"voice","name":"v.ogg","part":"p1","caption":"c","width":0,"height":0,"duration":3,"selfDestruct":5,"waveform":"AAA","thumbnail":{"data":"jpg","width":90,"height":90},"replyTo":"1048576","options":{"silent":true,"schedule":{"_tag":"WhenOnline"}}}"#,
+    )
+    .expect("upload decodes");
+    let new_poll: crate::NewPoll = serde_json::from_str(
+        r#"{"question":"Q","options":["a","b"],"quiz":true,"correct":1,"explanation":"e"}"#,
+    )
+    .expect("poll decodes");
+    let options: crate::SendOptions =
+        serde_json::from_str(r#"{"schedule":{"_tag":"At","date":5}}"#).expect("options decode");
+    let activity: crate::Activity = serde_json::from_str(r#""RecordingVoice""#).expect("activity");
+    let shared: crate::SharedKind = serde_json::from_str(r#""gifs""#).expect("shared kind");
+    vec![
+        ("message", json(&message)),
+        ("message_default", json(&crate::Message::default())),
+        ("sending_pending", json(&crate::Sending::Pending)),
+        ("preview", json(&preview)),
+        (
+            "receipts",
+            json(&[crate::Receipt::None, crate::Receipt::Sent]),
+        ),
+        ("account", json(&account)),
+        (
+            "auth_steps",
+            json(&[
+                crate::AuthStep::Code {
+                    id: "a1".to_owned(),
+                },
+                crate::AuthStep::Password {
+                    id: "a1".to_owned(),
+                },
+                crate::AuthStep::Qr {
+                    id: "a1".to_owned(),
+                    link: "tg://login?token=x".to_owned(),
+                },
+            ]),
+        ),
+        (
+            "live",
+            json(&vec![
+                crate::LiveEvent::Message {
+                    chat_id: "-1001".to_owned(),
+                    message: message.clone(),
+                },
+                crate::LiveEvent::SendFailed {
+                    chat_id: "1".to_owned(),
+                    old_id: "2".to_owned(),
+                    message: crate::Message::default(),
+                },
+                crate::LiveEvent::Sent {
+                    chat_id: "1".to_owned(),
+                    old_id: "2".to_owned(),
+                    message: crate::Message::default(),
+                },
+                crate::LiveEvent::Edited {
+                    chat_id: "1".to_owned(),
+                    message_id: "2".to_owned(),
+                    text: "new".to_owned(),
+                    entities: vec![crate::Entity {
+                        offset: 0,
+                        length: 3,
+                        kind: crate::EntityKind::Spoiler,
+                    }],
+                    media: None,
+                    poll: Some(sample_poll()),
+                },
+                crate::LiveEvent::Deleted {
+                    chat_id: "1".to_owned(),
+                    message_ids: vec!["2".to_owned(), "3".to_owned()],
+                    kept: vec!["3".to_owned()],
+                },
+                crate::LiveEvent::WasEdited {
+                    chat_id: "1".to_owned(),
+                    message_id: "2".to_owned(),
+                },
+                crate::LiveEvent::Reactions {
+                    chat_id: "1".to_owned(),
+                    message_id: "2".to_owned(),
+                    reactions: vec![],
+                    comments: Some(7),
+                },
+                crate::LiveEvent::Topic {
+                    chat_id: "1".to_owned(),
+                    topic_id: 5,
+                    info: Some(sample_topic_info()),
+                    state: Some(crate::TopicState {
+                        pinned: true,
+                        read_inbox: "5242880".to_owned(),
+                        mentions: 1,
+                        muted: false,
+                    }),
+                },
+                crate::LiveEvent::Connection {
+                    state: crate::Connection::WaitingForNetwork,
+                },
+                crate::LiveEvent::Folders {
+                    folders: vec![crate::Folder {
+                        id: 2,
+                        title: "Work".to_owned(),
+                        icon: "Custom".to_owned(),
+                    }],
+                },
+                crate::LiveEvent::Pinned {
+                    chat_id: "1".to_owned(),
+                    message_id: "2".to_owned(),
+                    pinned: true,
+                },
+                crate::LiveEvent::Opened {
+                    chat_id: "1".to_owned(),
+                    message_id: "2".to_owned(),
+                },
+                crate::LiveEvent::Preview {
+                    preview: preview.clone(),
+                },
+                crate::LiveEvent::Status {
+                    chat_id: "1".to_owned(),
+                    status: crate::Presence::Offline {
+                        was_online: 1_700_000_002,
+                    },
+                },
+                crate::LiveEvent::Status {
+                    chat_id: "1".to_owned(),
+                    status: crate::Presence::LastWeek,
+                },
+                crate::LiveEvent::Activity(crate::ChatActivity {
+                    chat_id: "1".to_owned(),
+                    sender_id: "user:42".to_owned(),
+                    name: "Ann".to_owned(),
+                    action: crate::Activity::ChoosingSticker,
+                }),
+                crate::LiveEvent::Progress {
+                    file_id: 11,
+                    done: 10,
+                    total: 100,
+                    upload: false,
+                    complete: false,
+                },
+                crate::LiveEvent::HistoryProgress {
+                    chat_id: "1".to_owned(),
+                    loaded: 40,
+                    total: 400,
+                    wait: 0,
+                },
+                crate::LiveEvent::Backfill {
+                    done: 1,
+                    total: 9,
+                    current: "1".to_owned(),
+                    wait: 3,
+                    finished: false,
+                },
+            ]),
+        ),
+        (
+            "actions",
+            json(&crate::MessageActions {
+                can_edit: true,
+                can_delete_for_all: false,
+                can_delete_for_self: true,
+                can_forward: true,
+                can_reply: true,
+                can_save: false,
+                can_translate: true,
+                can_pin: false,
+                reactions: vec!["👍".to_owned()],
+            }),
+        ),
+        (
+            "translation",
+            json(&crate::Translation {
+                text: "Hallo".to_owned(),
+            }),
+        ),
+        (
+            "details",
+            json(&crate::MessageDetails {
+                id: "1048576".to_owned(),
+                message_id: "1".to_owned(),
+                chat_id: "-1001".to_owned(),
+                date: 1,
+                edit_date: 2,
+                sender: Some(crate::DetailsPeer {
+                    id: "user:42".to_owned(),
+                    number: "42".to_owned(),
+                    name: "Ann".to_owned(),
+                    username: "ann".to_owned(),
+                }),
+                signature: String::new(),
+                forward: Some(crate::DetailsForward {
+                    from: None,
+                    name: "Hidden".to_owned(),
+                    date: 3,
+                }),
+                views: 4,
+                forwards: 5,
+                replies: 6,
+                self_destruct: Some(0),
+                auto_delete_in: 7,
+                file: Some(crate::DetailsFile {
+                    name: "f.pdf".to_owned(),
+                    size: 8,
+                    mime: "application/pdf".to_owned(),
+                    width: 0,
+                    height: 0,
+                    duration: 0,
+                    downloaded: true,
+                }),
+                link: "https://t.me/c/1/1".to_owned(),
+                link_public: false,
+            }),
+        ),
+        (
+            "link_targets",
+            json(&vec![
+                crate::LinkTarget::Invite {
+                    invite: crate::InviteInfo {
+                        link: "https://t.me/+abc".to_owned(),
+                        title: "Club".to_owned(),
+                        kind: crate::ChatKind::Channel,
+                        description: "d".to_owned(),
+                        members: 10,
+                        photo: None,
+                        mini: Some("BBB".to_owned()),
+                        request: true,
+                        member: false,
+                    },
+                    chat: None,
+                },
+                crate::LinkTarget::Chat {
+                    chat: preview.clone(),
+                    membership: sample_membership(),
+                },
+                crate::LinkTarget::Message {
+                    chat: preview.clone(),
+                    membership: crate::Membership::default(),
+                    message_id: "2".to_owned(),
+                },
+                crate::LinkTarget::External,
+                crate::LinkTarget::Notice {
+                    reason: "no".to_owned(),
+                },
+            ]),
+        ),
+        (
+            "joined",
+            json(&vec![
+                crate::Joined::Joined {
+                    chat: Box::new(preview.clone()),
+                },
+                crate::Joined::Requested,
+            ]),
+        ),
+        (
+            "forward_targets",
+            json(&vec![
+                crate::ForwardTarget::Message {
+                    chat: preview.clone(),
+                    message_id: "2".to_owned(),
+                },
+                crate::ForwardTarget::Chat {
+                    chat: preview.clone(),
+                },
+                crate::ForwardTarget::Notice {
+                    reason: "gone".to_owned(),
+                },
+            ]),
+        ),
+        (
+            "found",
+            json(&(
+                crate::FoundChat {
+                    row: preview.clone(),
+                    global: true,
+                },
+                crate::FoundMessage {
+                    chat_id: "1".to_owned(),
+                    message: crate::Message::default(),
+                },
+            )),
+        ),
+        (
+            "topics",
+            json(&(
+                crate::TopicPage {
+                    topics: vec![crate::ForumTopic {
+                        info: sample_topic_info(),
+                        pinned: false,
+                        unread: 3,
+                        mentions: 0,
+                        order: "5".to_owned(),
+                        last: Some(crate::Message::default()),
+                        read_outbox: "0".to_owned(),
+                        draft: "d".to_owned(),
+                        muted: true,
+                    }],
+                    total: 1,
+                    next: Some("1:2:3".to_owned()),
+                },
+                crate::CommentThread {
+                    chat_id: "-1001c1048576".to_owned(),
+                    title: "Talk".to_owned(),
+                    count: 2,
+                    unread: 1,
+                },
+            )),
+        ),
+        (
+            "stickers",
+            json(&crate::StickerPack {
+                id: "99".to_owned(),
+                title: "Cats".to_owned(),
+                name: "cats".to_owned(),
+                installed: true,
+                archived: false,
+                official: false,
+                count: 1,
+                cover: None,
+                stickers: vec![crate::StickerItem {
+                    file_id: 1,
+                    thumb_file_id: Some(2),
+                    emoji: "🐱".to_owned(),
+                    mime: "image/webp".to_owned(),
+                    width: 512,
+                    height: 512,
+                    set_id: "99".to_owned(),
+                }],
+            }),
+        ),
+        (
+            "profile",
+            json(&(
+                crate::SharedPage {
+                    messages: vec![crate::Message::default()],
+                    next: None,
+                },
+                vec![crate::SharedCount {
+                    kind: crate::SharedKind::Voice,
+                    count: 2,
+                }],
+                crate::SavedTopic {
+                    id: "1".to_owned(),
+                    title: "Ann".to_owned(),
+                    kind: "chat".to_owned(),
+                    photo: Some(3),
+                    text: "t".to_owned(),
+                    date: 4,
+                    pinned: false,
+                    order: "5".to_owned(),
+                },
+                crate::ChatProfile {
+                    username: "ann".to_owned(),
+                    phone: String::new(),
+                    bio: "b".to_owned(),
+                    members: 0,
+                },
+                crate::SharedKind::ALL,
+            )),
+        ),
+        (
+            "custom_emoji",
+            json(&crate::CustomEmoji {
+                id: "1".to_owned(),
+                file_id: 2,
+                mime: "video/webm".to_owned(),
+                thumb_file_id: None,
+                emoji: "😀".to_owned(),
+            }),
+        ),
+        (
+            "send_options",
+            json(&crate::SendOptions {
+                silent: true,
+                schedule: Some(crate::Schedule::WhenOnline),
+            }),
+        ),
+        ("decoded_upload", format!("{upload:?}")),
+        ("decoded_new_poll", format!("{new_poll:?}")),
+        ("decoded_options", format!("{options:?}")),
+        ("decoded_activity", format!("{activity:?}")),
+        ("decoded_shared", format!("{shared:?}")),
+    ]
+}

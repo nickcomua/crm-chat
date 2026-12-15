@@ -42,6 +42,7 @@ const signedIn: Model = UiStruct.evolve(initialModel, {
     {
       id: 'a',
       title: 'Me',
+      network: 'telegram',
       chats: [{ id: 'a:1', title: 'Ann', kind: 'Dialog' }],
     },
   ],
@@ -178,6 +179,7 @@ test('a channel not joined has Join in place of "Replies are off"; joined, it is
           {
             id: 'a',
             title: 'Me',
+            network: 'telegram',
             chats: [
               { id: 'a:1', title: 'Ann', kind: 'Dialog' },
               { id: 'a:-100', title: 'News', kind: 'Channel' },

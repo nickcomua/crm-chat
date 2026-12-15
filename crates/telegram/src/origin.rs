@@ -3,12 +3,13 @@
 //! post, or the message a Saved Messages copy was forwarded from), else the
 //! chat of whoever sent it, else says why it cannot, as Telegram's apps do.
 
-use serde::{Deserialize, Serialize};
 use tdlib_rs::enums::{self, ChatMemberStatus, ChatType};
 use tdlib_rs::{functions, types};
 
+pub use crm_chat_core::{ForwardOrigin, ForwardTarget};
+
 use super::chats::is_member;
-use super::{chat_row, origin_name, origin_source, ChatPreview, Client, Forward};
+use super::{chat_row, origin_name, origin_source, Client, Forward};
 
 /// Telegram's words for a forward from someone who hides their account.
 pub const HIDDEN_ACCOUNT: &str = "The account was hidden by the user";
@@ -16,37 +17,6 @@ pub const HIDDEN_ACCOUNT: &str = "The account was hidden by the user";
 pub const UNAVAILABLE: &str = "The original message is not available";
 const PRIVATE_CHANNEL: &str = "This channel is private";
 const PRIVATE_GROUP: &str = "This group is private";
-
-/// What a forwarded message's origin is.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ForwardOrigin {
-    /// A user Telegram names.
-    #[default]
-    User,
-    /// A user who hides their account in forwards: only a name.
-    Hidden,
-    /// A chat that posted as itself (a group's anonymous admin).
-    Chat,
-    /// A channel's post.
-    Channel,
-}
-
-/// Where a tap on "Forwarded from" goes. `chat` is a list row, so a chat the
-/// account is not in (a public channel) can open too.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "_tag")]
-pub enum ForwardTarget {
-    /// The chat, on the history around this message.
-    Message {
-        chat: ChatPreview,
-        #[serde(rename = "messageId")]
-        message_id: String,
-    },
-    /// The chat at its newest: a user's chat, or the message is gone.
-    Chat { chat: ChatPreview },
-    /// Nothing to open, and why.
-    Notice { reason: String },
-}
 
 /// A forward as the page shows and follows it.
 pub(crate) fn forward_of(info: &types::MessageForwardInfo) -> Forward {

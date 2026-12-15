@@ -2,46 +2,15 @@
 //! packs and recent stickers for the composer's sticker panel, a pack
 //! opened from a sticker in a chat (with Add or Remove), and sending one.
 
-use serde::{Deserialize, Serialize};
 use tdlib_rs::enums::{self, StickerType};
 use tdlib_rs::{functions, types};
+
+pub use crm_chat_core::{StickerItem, StickerPack};
 
 use super::{chat_tdlib_id, enrich, message_from_td, public_error, reply_target, Client, Message};
 
 /// Recent stickers shown at most.
 const RECENT: usize = 30;
-
-/// One sticker: its file (WebP, WebM or Lottie TGS), a still thumbnail
-/// when Telegram has one, and its emoji.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StickerItem {
-    pub file_id: i32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thumb_file_id: Option<i32>,
-    pub emoji: String,
-    pub mime: String,
-    pub width: i32,
-    pub height: i32,
-    pub set_id: String,
-}
-
-/// A sticker pack. `stickers` is empty in the list of installed packs,
-/// which shows `cover` only; an opened pack has them all.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StickerPack {
-    pub id: String,
-    pub title: String,
-    pub name: String,
-    pub installed: bool,
-    pub archived: bool,
-    pub official: bool,
-    pub count: i32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cover: Option<StickerItem>,
-    pub stickers: Vec<StickerItem>,
-}
 
 /// The media type of a sticker file.
 pub fn sticker_mime(format: &enums::StickerFormat) -> &'static str {

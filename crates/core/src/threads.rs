@@ -1,0 +1,86 @@
+//! Forum topics and a channel post's comments.
+
+use serde::Serialize;
+
+use crate::Message;
+
+/// A forum topic's name, icon and state (TDLib's `forumTopicInfo`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TopicInfo {
+    pub id: i32,
+    pub name: String,
+    /// The icon's colour, RGB.
+    pub color: i32,
+    /// The icon's custom emoji, "" for none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub emoji: String,
+    /// The General topic, which every forum has.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub general: bool,
+    /// Only admins and its creator may post.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub closed: bool,
+    /// The General topic, hidden from the list.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+}
+
+/// What `updateForumTopic` says of a topic: pinned, read up to which
+/// message, unread mentions, muted. Its unread count is not in it: the page
+/// counts new messages, and a topic read up to its newest has none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicState {
+    pub pinned: bool,
+    pub read_inbox: String,
+    pub mentions: i32,
+    pub muted: bool,
+}
+
+/// A row of a forum's topic list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForumTopic {
+    #[serde(flatten)]
+    pub info: TopicInfo,
+    pub pinned: bool,
+    pub unread: i32,
+    /// Unread messages that mention this account or reply to it.
+    pub mentions: i32,
+    /// Telegram's sort key, larger first; a decimal string, as it does not
+    /// fit a JavaScript number.
+    pub order: String,
+    /// The topic's newest message.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last: Option<Message>,
+    /// The newest of this account's messages someone has read.
+    pub read_outbox: String,
+    /// The topic's unsent draft, "" for none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub draft: String,
+    pub muted: bool,
+}
+
+/// A page of a forum's topics.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TopicPage {
+    pub topics: Vec<ForumTopic>,
+    /// About how many topics the forum has.
+    pub total: i32,
+    /// Where the next page starts (`forum_topics`'s `next`); absent after
+    /// the last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+/// A channel post's comments, opened: the thread's chat id (the
+/// discussion group's, with the thread), the group's title, how many
+/// comments there are and how many this account has not read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentThread {
+    pub chat_id: String,
+    pub title: String,
+    pub count: i32,
+    pub unread: i32,
+}

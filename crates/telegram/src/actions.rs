@@ -3,33 +3,12 @@
 //! online status, which ghost mode keeps quiet (the page decides; typing
 //! status is `typing.rs`).
 
-use serde::Serialize;
 use tdlib_rs::enums::{self, ChatList};
 use tdlib_rs::{functions, types};
 
+pub use crm_chat_core::{MessageActions, Translation};
+
 use super::{chat_tdlib_id, enrich, message_from_td, public_error, Client, Message};
-
-/// What can be done to one message, as Telegram allows it, and the emoji
-/// reactions the chat takes (most used first).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MessageActions {
-    pub can_edit: bool,
-    pub can_delete_for_all: bool,
-    pub can_delete_for_self: bool,
-    pub can_forward: bool,
-    pub can_reply: bool,
-    pub can_save: bool,
-    pub can_translate: bool,
-    pub can_pin: bool,
-    pub reactions: Vec<String>,
-}
-
-/// A message's text in another language.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Translation {
-    pub text: String,
-}
 
 /// Reactions offered at most, as one row in Telegram's menu.
 const REACTION_ROW: usize = 8;

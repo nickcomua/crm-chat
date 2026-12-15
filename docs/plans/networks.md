@@ -90,8 +90,17 @@ Reports: kept outside the repository (agent scratchpad), one per network.
   librespot (Rust, MIT) can download Spotify's own audio with a Premium
   account; a YouTube Music match is the alternative.
 
-## Still to do in the docs
+## Foundation (landed)
 
-- `docs/plans/network-access.md` says the app talks to Telegram and nothing
-  else. It is rewritten to list each network's hosts and the link-media
-  rule above.
+- The page model is in `crates/core`, with `Network` and `Account.network`;
+  `crates/telegram` re-exports it.
+- The page routes an account's commands to `<network>_<command>`
+  (`web/src/telegram.ts`); `desktop/src/networks.rs` documents the contract
+  and is where a network's commands are registered.
+- `web/src/networks.ts` holds what each network has; `web/src/networkLogin.ts`
+  is where a network's login view goes. Add account chooses the network.
+- Every account's chats share the chat list; once the accounts are on more
+  than one network, rows carry their network's mark and the folder tabs list
+  the networks.
+- `docs/plans/network-access.md` is rewritten for several networks, with a
+  list of each network's hosts to fill as the clients land.

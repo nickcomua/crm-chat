@@ -33,11 +33,13 @@ const quiet = Message.CompletedQuietly()
 const first = {
   id: 'first',
   title: 'First',
+  network: 'telegram',
   chats: [{ id: 'first:1', title: 'Private', kind: 'Dialog' }],
 } satisfies typeof import('./telegram').Account.Type
 const second = {
   id: 'second',
   title: 'Second',
+  network: 'telegram',
   chats: [{ id: 'second:1', title: 'Broadcast', kind: 'Channel' }],
 } satisfies typeof import('./telegram').Account.Type
 const signedIn: Model = UiStruct.evolve(initialModel, {
@@ -51,6 +53,7 @@ test('attaching another account preserves the first account and switching select
     const s = yield* Story.make(App, {})
     s.given(signedIn)
       .send(Message.ClickedAddAccount())
+      .send(Message.ClickedNetwork({ network: 'telegram' }))
       .resolve(
         BeginLogin,
         Message.SucceededAuthenticate({
@@ -77,6 +80,7 @@ test('cancelled QR authentication cannot reattach itself or overwrite a new logi
       .send(Message.ClickedCancel())
       .resolve(Disconnect, Message.CompletedDisconnect())
       .send(Message.ClickedAddAccount())
+      .send(Message.ClickedNetwork({ network: 'telegram' }))
       .resolve(
         BeginLogin,
         Message.SucceededAuthenticate({

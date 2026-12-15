@@ -13,8 +13,9 @@
 
 use std::collections::HashSet;
 
-use serde::Serialize;
 use tdlib_rs::{enums, functions, types};
+
+pub use crm_chat_core::{CommentThread, ForumTopic, TopicInfo, TopicPage, TopicState};
 
 use super::{
     chat_tdlib_id, draft_text, enrich, history, message_from_td, public_error, Client, Message,
@@ -120,114 +121,31 @@ pub(crate) fn thread_name(topic: Option<&enums::MessageTopic>) -> Option<String>
     }
 }
 
-/// A forum topic's name, icon and state (TDLib's `forumTopicInfo`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct TopicInfo {
-    pub id: i32,
-    pub name: String,
-    /// The icon's colour, RGB.
-    pub color: i32,
-    /// The icon's custom emoji, "" for none.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub emoji: String,
-    /// The General topic, which every forum has.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub general: bool,
-    /// Only admins and its creator may post.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub closed: bool,
-    /// The General topic, hidden from the list.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub hidden: bool,
-}
-
-impl From<&types::ForumTopicInfo> for TopicInfo {
-    fn from(info: &types::ForumTopicInfo) -> Self {
-        Self {
-            id: info.forum_topic_id,
-            name: info.name.clone(),
-            color: info.icon.color,
-            emoji: if info.icon.custom_emoji_id == 0 {
-                String::new()
-            } else {
-                info.icon.custom_emoji_id.to_string()
-            },
-            general: info.is_general,
-            closed: info.is_closed,
-            hidden: info.is_hidden,
-        }
+/// TDLib's `forumTopicInfo` as the page shows a topic.
+pub(crate) fn topic_info_of(info: &types::ForumTopicInfo) -> TopicInfo {
+    TopicInfo {
+        id: info.forum_topic_id,
+        name: info.name.clone(),
+        color: info.icon.color,
+        emoji: if info.icon.custom_emoji_id == 0 {
+            String::new()
+        } else {
+            info.icon.custom_emoji_id.to_string()
+        },
+        general: info.is_general,
+        closed: info.is_closed,
+        hidden: info.is_hidden,
     }
 }
 
-/// What `updateForumTopic` says of a topic: pinned, read up to which
-/// message, unread mentions, muted. Its unread count is not in it: the page
-/// counts new messages, and a topic read up to its newest has none.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TopicState {
-    pub pinned: bool,
-    pub read_inbox: String,
-    pub mentions: i32,
-    pub muted: bool,
-}
-
-impl From<&types::UpdateForumTopic> for TopicState {
-    fn from(update: &types::UpdateForumTopic) -> Self {
-        Self {
-            pinned: update.is_pinned,
-            read_inbox: update.last_read_inbox_message_id.to_string(),
-            mentions: update.unread_mention_count.max(0),
-            muted: update.notification_settings.mute_for > 0,
-        }
+/// What `updateForumTopic` says of a topic, as the page keeps it.
+pub(crate) fn topic_state_of(update: &types::UpdateForumTopic) -> TopicState {
+    TopicState {
+        pinned: update.is_pinned,
+        read_inbox: update.last_read_inbox_message_id.to_string(),
+        mentions: update.unread_mention_count.max(0),
+        muted: update.notification_settings.mute_for > 0,
     }
-}
-
-/// A row of a forum's topic list.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ForumTopic {
-    #[serde(flatten)]
-    pub info: TopicInfo,
-    pub pinned: bool,
-    pub unread: i32,
-    /// Unread messages that mention this account or reply to it.
-    pub mentions: i32,
-    /// Telegram's sort key, larger first; a decimal string, as it does not
-    /// fit a JavaScript number.
-    pub order: String,
-    /// The topic's newest message.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub last: Option<Message>,
-    /// The newest of this account's messages someone has read.
-    pub read_outbox: String,
-    /// The topic's unsent draft, "" for none.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub draft: String,
-    pub muted: bool,
-}
-
-/// A page of a forum's topics.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct TopicPage {
-    pub topics: Vec<ForumTopic>,
-    /// About how many topics the forum has.
-    pub total: i32,
-    /// Where the next page starts (`forum_topics`'s `next`); absent after
-    /// the last.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next: Option<String>,
-}
-
-/// A channel post's comments, opened: the thread's chat id (the
-/// discussion group's, with the thread), the group's title, how many
-/// comments there are and how many this account has not read.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CommentThread {
-    pub chat_id: String,
-    pub title: String,
-    pub count: i32,
-    pub unread: i32,
 }
 
 /// getForumTopics' offsets, as the page carries them: `date:message:topic`.
@@ -360,7 +278,7 @@ async fn roots(chat: i64, root: i64, client_id: i32) -> Vec<Message> {
 fn topic_from_td(topic: types::ForumTopic) -> ForumTopic {
     let thread = Thread::Topic(topic.info.forum_topic_id);
     ForumTopic {
-        info: TopicInfo::from(&topic.info),
+        info: topic_info_of(&topic.info),
         pinned: topic.is_pinned,
         unread: topic.unread_count.max(0),
         mentions: topic.unread_mention_count.max(0),
@@ -767,7 +685,7 @@ impl Client {
         )
         .await
         .map_err(public_error)?;
-        Ok(TopicInfo::from(&info))
+        Ok(topic_info_of(&info))
     }
 
     /// A channel's discussion group (its chat id), if it has one.
