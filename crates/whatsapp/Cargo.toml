@@ -3,5 +3,30 @@ name = "crm-chat-whatsapp"
 version = "0.1.0"
 edition = "2021"
 publish = false
+description = "WhatsApp accounts: a linked device on the multi-device protocol"
 
 [dependencies]
+# The protocol: Noise socket, Signal, app state, history sync and media
+# crypto. SQLite is compiled in (bundled), so Linux and Android need no
+# system library; TLS is rustls with ring.
+whatsapp-rust = { version = "0.8", default-features = false, features = [
+    "sqlite-storage",
+    "sqlite-storage-bundled",
+    "tokio-transport",
+    "tokio-runtime",
+    "tokio-native",
+    "ureq-client",
+] }
+# This client's own chats and messages, in the same bundled SQLite the
+# session store links (libsqlite3-sys 0.40).
+rusqlite = { version = "0.43", features = ["bundled"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "fs"] }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+log = "0.4"
+qrcode = { version = "0.15", default-features = false }
+png = "0.18"
+imagesize = "0.15"
+
+[dev-dependencies]
+env_logger = { version = "0.11", default-features = false }

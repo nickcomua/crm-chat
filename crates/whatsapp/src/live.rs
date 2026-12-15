@@ -1,0 +1,640 @@
+//! Live traffic: messages, receipts and the chat-list changes other devices
+//! make (pin, mute, archive, read, delete), applied to the store and passed
+//! on as [`Update`]s.
+
+use std::sync::Arc;
+
+use whatsapp_rust::prelude::{Client, Event, InboundMessage, Jid};
+use whatsapp_rust::types::presence::ReceiptType;
+use whatsapp_rust::wacore::stanza::groups::GroupNotificationAction;
+use whatsapp_rust::waproto::codec;
+use whatsapp_rust::waproto::whatsapp as wa;
+use whatsapp_rust::GroupHierarchy;
+
+use crate::content::{self, Content};
+use crate::ids;
+use crate::model::{ChatKind, Receipt, Update};
+use crate::session::{store_error, Inner};
+use crate::store::{ChatRow, Db, MessageRow};
+use crate::view::{self, ME};
+use crate::Error;
+
+/// Where one message came from, as the store keeps it.
+pub struct Incoming<'a> {
+    pub id: &'a str,
+    /// A group message's author (as WhatsApp addressed them); "" otherwise.
+    pub sender: &'a str,
+    pub from_me: bool,
+    pub ts: i64,
+    pub receipt: Receipt,
+    pub server_id: Option<i64>,
+}
+
+/// What one message did to the store.
+pub enum Effect {
+    /// A new message to show.
+    Inserted(MessageRow),
+    /// The reactions of the message with this id changed.
+    Reacted(String),
+    /// The message with this id got this text.
+    Edited(String, String),
+    /// These messages were deleted for everyone.
+    Deleted(Vec<String>),
+    Nothing,
+}
+
+/// Stores what a message is: a new message, or a reaction, edit or deletion
+/// of one already here.
+pub fn apply_content(
+    db: &Db<'_>,
+    chat_id: &str,
+    kind: ChatKind,
+    incoming: &Incoming<'_>,
+    message: &wa::Message,
+) -> rusqlite::Result<Effect> {
+    Ok(match content::classify(message) {
+        Content::Shown => {
+            let row = MessageRow {
+                chat: chat_id.to_owned(),
+                id: incoming.id.to_owned(),
+                sender: incoming.sender.to_owned(),
+                from_me: incoming.from_me,
+                ts: incoming.ts,
+                receipt: incoming.receipt,
+                edited_text: None,
+                deleted: false,
+                server_id: incoming.server_id,
+                body: codec::message_to_vec(message),
+            };
+            if db.insert_message(&row)? {
+                Effect::Inserted(row)
+            } else {
+                Effect::Nothing
+            }
+        }
+        Content::Reaction { key, emoji } => {
+            let Some(target) = key.id.as_deref() else {
+                return Ok(Effect::Nothing);
+            };
+            let reactor = if incoming.from_me {
+                ME.to_owned()
+            } else if kind == ChatKind::Group {
+                view::person_key(db, incoming.sender)?
+            } else {
+                chat_id.to_owned()
+            };
+            db.set_reaction(chat_id, target, &reactor, emoji, incoming.ts)?;
+            Effect::Reacted(target.to_owned())
+        }
+        Content::Edit { key, message } => {
+            let Some(target) = key.id.as_deref() else {
+                return Ok(Effect::Nothing);
+            };
+            let text = content::text_of(message);
+            if db.edit_message(chat_id, target, &text)? {
+                Effect::Edited(target.to_owned(), text)
+            } else {
+                Effect::Nothing
+            }
+        }
+        Content::Revoke { key } => {
+            let Some(target) = key.id.as_deref() else {
+                return Ok(Effect::Nothing);
+            };
+            let found = db.mark_deleted(chat_id, &[target.to_owned()])?;
+            if found.is_empty() {
+                Effect::Nothing
+            } else {
+                Effect::Deleted(found)
+            }
+        }
+        Content::Nothing => Effect::Nothing,
+    })
+}
+
+/// Learns that two JIDs are one person's LID and phone number (in either
+/// order). A chat kept under the LID moves to the phone number; its id is
+/// returned so the page can drop it.
+pub fn learn_alias(db: &Db<'_>, a: &Jid, b: &Jid) -> rusqlite::Result<Option<String>> {
+    let (lid, pn) = match (a.server.is_lid_family(), b.server.is_pn_family()) {
+        (true, true) => (a, b),
+        _ if b.server.is_lid_family() && a.server.is_pn_family() => (b, a),
+        _ => return Ok(None),
+    };
+    if !db.set_alias(&lid.user, &pn.user)? {
+        return Ok(None);
+    }
+    let lid_chat = ids::bare(lid).to_string();
+    if db.chat(&lid_chat)?.is_none() {
+        return Ok(None);
+    }
+    db.merge_chat(&lid_chat, &ids::bare(pn).to_string())?;
+    Ok(Some(lid_chat))
+}
+
+fn chat_update(db: &Db<'_>, id: &str) -> rusqlite::Result<Option<Update>> {
+    Ok(match db.chat(id)? {
+        Some(row) => Some(Update::Chat {
+            chat: view::chat(db, &row)?,
+        }),
+        None => None,
+    })
+}
+
+/// Applies one event that is not about logging in or the connection.
+pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<(), Error> {
+    match event {
+        Event::Messages(batch) => {
+            for inbound in batch.iter() {
+                on_message(inner, client, inbound)?;
+            }
+            Ok(())
+        }
+        Event::Receipt(receipt) => {
+            let state = match receipt.r#type {
+                ReceiptType::Delivered => Receipt::Delivered,
+                ReceiptType::Read => Receipt::Read,
+                ReceiptType::Played => Receipt::Played,
+                ReceiptType::ReadSelf => {
+                    return change_chat(inner, &receipt.source.chat, |chat| {
+                        chat.unread = 0;
+                        chat.marked_unread = false;
+                    });
+                }
+                _ => return Ok(()),
+            };
+            let ids: Vec<String> = receipt
+                .message_ids
+                .iter()
+                .map(|id| id.as_str().to_owned())
+                .collect();
+            let update = inner
+                .store
+                .write(|db| {
+                    let chat_id = view::chat_key(db, &receipt.source.chat)?;
+                    let changed = db.raise_receipt(&chat_id, &ids, state)?;
+                    Ok((!changed.is_empty()).then_some(Update::Receipt {
+                        chat_id,
+                        message_ids: changed,
+                        receipt: state,
+                    }))
+                })
+                .map_err(store_error)?;
+            if let Some(update) = update {
+                inner.emit(update);
+            }
+            Ok(())
+        }
+        Event::GroupUpdate(update) => match &*update.action {
+            GroupNotificationAction::Subject { subject, .. } => {
+                let subject = subject.clone();
+                let updates = inner
+                    .store
+                    .write(|db| {
+                        let id = ids::bare(&update.group_jid).to_string();
+                        let (mut chat, _) = db.ensure_chat(&id, ChatKind::Group)?;
+                        chat.title = subject;
+                        db.put_chat(&chat)?;
+                        chat_update(db, &id)
+                    })
+                    .map_err(store_error)?;
+                if let Some(update) = updates {
+                    inner.emit(update);
+                }
+                Ok(())
+            }
+            GroupNotificationAction::Create { .. } => {
+                ask_group_title(inner, client, &update.group_jid);
+                Ok(())
+            }
+            _ => Ok(()),
+        },
+        Event::ContactUpdate(contact) => {
+            let name = contact
+                .action
+                .full_name
+                .clone()
+                .filter(|name| !name.is_empty())
+                .or_else(|| contact.action.first_name.clone())
+                .unwrap_or_default();
+            let alias = contact
+                .action
+                .lid_jid
+                .as_deref()
+                .or(contact.action.pn_jid.as_deref())
+                .and_then(ids::parse);
+            let updates = inner
+                .store
+                .write(|db| {
+                    let mut updates = Vec::new();
+                    if let Some(alias) = alias {
+                        if let Some(removed) = learn_alias(db, &contact.jid, &alias)? {
+                            updates.push(Update::ChatRemoved { chat_id: removed });
+                        }
+                    }
+                    if !name.is_empty() {
+                        db.set_contact_name(&ids::bare(&contact.jid).to_string(), &name)?;
+                    }
+                    let chat_id = view::chat_key(db, &contact.jid)?;
+                    updates.extend(chat_update(db, &chat_id)?);
+                    Ok(updates)
+                })
+                .map_err(store_error)?;
+            for update in updates {
+                inner.emit(update);
+            }
+            Ok(())
+        }
+        Event::PinUpdate(pin) => {
+            let at = pin.timestamp.as_secs().max(1);
+            let pinned = pin.action.pinned.unwrap_or(false);
+            change_chat(inner, &pin.jid, |chat| {
+                chat.pinned = if pinned { at } else { 0 }
+            })
+        }
+        Event::MuteUpdate(mute) => {
+            let until = if mute.action.muted.unwrap_or(false) {
+                mute_until(mute.action.mute_end_timestamp.unwrap_or(-1))
+            } else {
+                0
+            };
+            change_chat(inner, &mute.jid, |chat| chat.muted_until = until)
+        }
+        Event::ArchiveUpdate(archive) => {
+            let archived = archive.action.archived.unwrap_or(false);
+            change_chat(inner, &archive.jid, |chat| chat.archived = archived)
+        }
+        Event::MarkChatAsReadUpdate(update) => {
+            let read = update.action.read.unwrap_or(true);
+            change_chat(inner, &update.jid, |chat| {
+                if read {
+                    chat.unread = 0;
+                    chat.marked_unread = false;
+                } else {
+                    chat.marked_unread = true;
+                }
+            })
+        }
+        Event::DeleteChatUpdate(delete) => {
+            let removed = inner
+                .store
+                .write(|db| {
+                    let chat_id = view::chat_key(db, &delete.jid)?;
+                    if db.chat(&chat_id)?.is_none() {
+                        return Ok(None);
+                    }
+                    db.delete_chat(&chat_id)?;
+                    Ok(Some(chat_id))
+                })
+                .map_err(store_error)?;
+            if let Some(chat_id) = removed {
+                inner.emit(Update::ChatRemoved { chat_id });
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// A mute's end as WhatsApp's app state gives it (milliseconds, -1 for
+/// ever) in Unix seconds, -1 for ever.
+pub fn mute_until(end: i64) -> i64 {
+    match end {
+        end if end < 0 => -1,
+        // Seconds would be before 1973 at this size: these are milliseconds.
+        end if end > 100_000_000_000 => end / 1000,
+        end => end,
+    }
+}
+
+/// Changes a chat row that is already here and passes the new row on.
+fn change_chat(inner: &Inner, jid: &Jid, change: impl FnOnce(&mut ChatRow)) -> Result<(), Error> {
+    let update = inner
+        .store
+        .write(|db| {
+            let chat_id = view::chat_key(db, jid)?;
+            let Some(mut chat) = db.chat(&chat_id)? else {
+                return Ok(None);
+            };
+            change(&mut chat);
+            db.put_chat(&chat)?;
+            chat_update(db, &chat_id)
+        })
+        .map_err(store_error)?;
+    if let Some(update) = update {
+        inner.emit(update);
+    }
+    Ok(())
+}
+
+fn on_message(
+    inner: &Arc<Inner>,
+    client: &Arc<Client>,
+    inbound: &InboundMessage,
+) -> Result<(), Error> {
+    let info = &inbound.info;
+    let own = inner.own();
+    let chat_jid = ids::bare(&info.source.chat);
+    let Some(kind) = ids::chat_kind(&chat_jid, &own.jids()) else {
+        return Ok(());
+    };
+    let from_me = info.source.is_from_me;
+    let (updates, ask_title) = inner
+        .store
+        .write(|db| {
+            let mut updates = Vec::new();
+            if let Some(alt) = &info.source.sender_alt {
+                updates.extend(
+                    learn_alias(db, &info.source.sender, alt)?
+                        .map(|chat_id| Update::ChatRemoved { chat_id }),
+                );
+            }
+            if let (Some(alt), ChatKind::Dialog | ChatKind::Saved) =
+                (&info.source.recipient_alt, kind)
+            {
+                updates.extend(
+                    learn_alias(db, &chat_jid, alt)?.map(|chat_id| Update::ChatRemoved { chat_id }),
+                );
+            }
+            let chat_id = view::chat_key(db, &chat_jid)?;
+            let (mut chat, new) = db.ensure_chat(&chat_id, kind)?;
+            let sender = if kind == ChatKind::Group && !from_me {
+                ids::bare(&info.source.sender).to_string()
+            } else {
+                String::new()
+            };
+            if !from_me && !info.push_name.is_empty() && kind != ChatKind::Channel {
+                let who = if kind == ChatKind::Group {
+                    &sender
+                } else {
+                    &chat_id
+                };
+                db.set_push_name(who, &info.push_name)?;
+            }
+            let id = match (kind, info.newsletter_server_id) {
+                (ChatKind::Channel, Some(server_id)) => server_id.to_string(),
+                _ => info.id.as_str().to_owned(),
+            };
+            let ts = info.timestamp.as_secs();
+            let incoming = Incoming {
+                id: &id,
+                sender: &sender,
+                from_me,
+                ts,
+                receipt: if from_me {
+                    Receipt::Sent
+                } else {
+                    Receipt::None
+                },
+                server_id: info
+                    .newsletter_server_id
+                    .and_then(|server_id| i64::try_from(server_id).ok()),
+            };
+            let effect = apply_content(db, &chat_id, kind, &incoming, &inbound.message)?;
+            let inserted = matches!(effect, Effect::Inserted(_));
+            if inserted {
+                if from_me {
+                    chat.unread = 0;
+                    chat.marked_unread = false;
+                } else {
+                    chat.unread += 1;
+                }
+                chat.last_ts = chat.last_ts.max(ts);
+                db.put_chat(&chat)?;
+            }
+            match effect {
+                Effect::Inserted(row) => updates.push(Update::Message {
+                    message: view::message(db, &row, kind)?,
+                }),
+                Effect::Reacted(message_id) => updates.push(Update::Reactions {
+                    reactions: view::reactions(db, &chat_id, &message_id)?,
+                    chat_id: chat_id.clone(),
+                    message_id,
+                }),
+                Effect::Edited(message_id, text) => updates.push(Update::Edited {
+                    chat_id: chat_id.clone(),
+                    message_id,
+                    text,
+                }),
+                Effect::Deleted(message_ids) => updates.push(Update::Deleted {
+                    chat_id: chat_id.clone(),
+                    message_ids,
+                }),
+                Effect::Nothing => {}
+            }
+            if inserted || new {
+                updates.extend(chat_update(db, &chat_id)?);
+            }
+            Ok((updates, kind == ChatKind::Group && chat.title.is_empty()))
+        })
+        .map_err(store_error)?;
+    for update in updates {
+        inner.emit(update);
+    }
+    if ask_title {
+        ask_group_title(inner, client, &chat_jid);
+    }
+    Ok(())
+}
+
+/// Asks WhatsApp for a group's subject, once per session.
+fn ask_group_title(inner: &Arc<Inner>, client: &Arc<Client>, group: &Jid) {
+    let group = ids::bare(group);
+    if !inner.first_ask(&group.to_string()) {
+        return;
+    }
+    let inner = inner.clone();
+    let client = client.clone();
+    tokio::spawn(async move {
+        let metadata = match client.groups().fetch_metadata(&group).await {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                log::warn!("whatsapp: group subject: {error}");
+                return;
+            }
+        };
+        let Some(subject) = metadata.subject.filter(|subject| !subject.is_empty()) else {
+            return;
+        };
+        let update = inner.store.write(|db| {
+            let id = group.to_string();
+            let (mut chat, _) = db.ensure_chat(&id, ChatKind::Group)?;
+            chat.title = subject;
+            db.put_chat(&chat)?;
+            chat_update(db, &id)
+        });
+        match update {
+            Ok(Some(update)) => inner.emit(update),
+            Ok(None) => {}
+            Err(error) => log::warn!("whatsapp: group subject: {error}"),
+        }
+    });
+}
+
+/// Group subjects, communities and channel names, after connecting.
+pub async fn refresh_titles(inner: &Arc<Inner>, client: &Arc<Client>) -> Result<(), Error> {
+    let groups = client
+        .groups()
+        .list_participating()
+        .await
+        .map_err(|error| Error::WhatsApp(error.to_string()))?;
+    let channels = client
+        .newsletter()
+        .list_subscribed()
+        .await
+        .map_err(|error| Error::WhatsApp(error.to_string()))?;
+    let updates = inner
+        .store
+        .write(|db| {
+            let mut updates = Vec::new();
+            for group in &groups {
+                let id = ids::bare(&group.id).to_string();
+                let (mut chat, new) = db.ensure_chat(&id, ChatKind::Group)?;
+                let before = chat.clone();
+                if let Some(subject) = group.subject.as_ref().filter(|subject| !subject.is_empty())
+                {
+                    chat.title = subject.clone();
+                }
+                match &group.hierarchy {
+                    GroupHierarchy::Community => chat.is_community = true,
+                    GroupHierarchy::Subgroup { parent, .. } => {
+                        chat.community = Some(ids::bare(parent).to_string());
+                    }
+                    _ => {}
+                }
+                if new || chat != before {
+                    db.put_chat(&chat)?;
+                    updates.extend(chat_update(db, &id)?);
+                }
+            }
+            for channel in &channels {
+                let id = ids::bare(&channel.jid).to_string();
+                let (mut chat, new) = db.ensure_chat(&id, ChatKind::Channel)?;
+                let before = chat.clone();
+                chat.title = channel.name.clone();
+                if let Some(muted) = channel.muted {
+                    chat.muted_until = if muted { -1 } else { 0 };
+                }
+                if new || chat != before {
+                    db.put_chat(&chat)?;
+                    updates.extend(chat_update(db, &id)?);
+                }
+            }
+            Ok(updates)
+        })
+        .map_err(store_error)?;
+    for update in updates {
+        inner.emit(update);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Store;
+    use whatsapp_rust::proto_helpers::MessageBuilderExt;
+    use whatsapp_rust::waproto::protobuf::MessageField;
+
+    fn incoming<'a>(id: &'a str, sender: &'a str, from_me: bool, ts: i64) -> Incoming<'a> {
+        Incoming {
+            id,
+            sender,
+            from_me,
+            ts,
+            receipt: Receipt::None,
+            server_id: None,
+        }
+    }
+
+    fn key(id: &str) -> MessageField<wa::MessageKey> {
+        let mut key = wa::MessageKey::default();
+        key.id = Some(id.into());
+        MessageField::some(key)
+    }
+
+    #[test]
+    fn a_dialog_message_its_reaction_edit_and_deletion() {
+        let store = Store::memory();
+        let chat = "15552223333@s.whatsapp.net";
+        store
+            .write(|db| {
+                db.ensure_chat(chat, ChatKind::Dialog)?;
+                let first = apply_content(db, chat, ChatKind::Dialog, &incoming("A1", "", false, 10), &wa::Message::text("hi"))?;
+                assert!(matches!(first, Effect::Inserted(_)));
+                let again = apply_content(db, chat, ChatKind::Dialog, &incoming("A1", "", false, 10), &wa::Message::text("hi"))?;
+                assert!(matches!(again, Effect::Nothing));
+
+                let mut reaction = wa::Message::default();
+                reaction.reaction_message = MessageField::some({
+                    let mut r = wa::message::ReactionMessage::default();
+                    r.key = key("A1");
+                    r.text = Some("❤️".into());
+                    r
+                });
+                assert!(matches!(
+                    apply_content(db, chat, ChatKind::Dialog, &incoming("R1", "", true, 11), &reaction)?,
+                    Effect::Reacted(target) if target == "A1"
+                ));
+                assert_eq!(db.reactions(chat, "A1")?, [(ME.to_owned(), "❤️".to_owned())]);
+
+                let mut edit = wa::Message::default();
+                edit.protocol_message = MessageField::some({
+                    let mut p = wa::message::ProtocolMessage::default();
+                    p.key = key("A1");
+                    p.r#type = Some(wa::message::protocol_message::Type::MESSAGE_EDIT);
+                    p.edited_message = MessageField::some(wa::Message::text("hi!"));
+                    p
+                });
+                assert!(matches!(
+                    apply_content(db, chat, ChatKind::Dialog, &incoming("E1", "", false, 12), &edit)?,
+                    Effect::Edited(target, text) if target == "A1" && text == "hi!"
+                ));
+
+                let mut revoke = wa::Message::default();
+                revoke.protocol_message = MessageField::some({
+                    let mut p = wa::message::ProtocolMessage::default();
+                    p.key = key("A1");
+                    p.r#type = Some(wa::message::protocol_message::Type::REVOKE);
+                    p
+                });
+                assert!(matches!(
+                    apply_content(db, chat, ChatKind::Dialog, &incoming("D1", "", false, 13), &revoke)?,
+                    Effect::Deleted(ids) if ids == ["A1"]
+                ));
+                let row = db.message(chat, "A1")?.unwrap();
+                assert!(row.deleted);
+                assert_eq!(row.edited_text.as_deref(), Some("hi!"));
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn a_lid_chat_moves_to_the_phone_number() {
+        let store = Store::memory();
+        store
+            .write(|db| {
+                db.ensure_chat("777@lid", ChatKind::Dialog)?;
+                let lid = Jid::lid("777");
+                let pn = Jid::pn("15552223333");
+                assert_eq!(learn_alias(db, &pn, &lid)?.as_deref(), Some("777@lid"));
+                assert!(db.chat("15552223333@s.whatsapp.net")?.is_some());
+                assert_eq!(learn_alias(db, &lid, &pn)?, None);
+                assert_eq!(
+                    view::chat_key(db, &Jid::lid_device("777", 3))?,
+                    "15552223333@s.whatsapp.net"
+                );
+                assert_eq!(learn_alias(db, &pn, &Jid::pn("1"))?, None);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn mute_ends() {
+        assert_eq!(mute_until(-1), -1);
+        assert_eq!(mute_until(1_800_000_000_000), 1_800_000_000);
+        assert_eq!(mute_until(1_800_000_000), 1_800_000_000);
+    }
+}

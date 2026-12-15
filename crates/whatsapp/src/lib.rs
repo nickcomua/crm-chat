@@ -1,3 +1,659 @@
 //! WhatsApp accounts: a linked device on the multi-device protocol, mapped into the page model in `crm-chat-core`.
 //!
 //! Design: `docs/plans/networks.md`.
+//!
+//! The protocol is `whatsapp-rust` (Noise socket, Signal sessions, app
+//! state, history sync, media crypto). This crate is the account as the
+//! page sees it: [`WhatsApp::open`] starts a linked device on a session in
+//! a directory the caller gives, [`Update`]s stream in, and the chats and
+//! messages it has seen are kept in that directory (`messages.db`), since
+//! WhatsApp's servers keep no history for a linked device.
+//!
+//! The directory holds `session.db` (whatsapp-rust's keys and device),
+//! `messages.db` (this crate's chats and messages) and, while linking,
+//! `qr.png`. Both databases are SQLite, compiled in.
+
+mod content;
+mod history;
+mod ids;
+mod live;
+pub mod model;
+mod ogg;
+pub mod qr;
+mod session;
+mod store;
+mod view;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use tokio::sync::mpsc;
+use whatsapp_rust::download::DownloadLimits;
+use whatsapp_rust::media::{self, AudioOptions, DocumentOptions, ImageOptions};
+use whatsapp_rust::prelude::{Jid, MessageId, MessageRef};
+use whatsapp_rust::proto_helpers::{build_quote_context, MessageBuilderExt, MessageExt};
+use whatsapp_rust::wacore::download::{Downloadable, MediaType};
+use whatsapp_rust::waproto::codec;
+use whatsapp_rust::waproto::whatsapp as wa;
+
+pub use model::*;
+
+use session::{store_error, Inner};
+use store::MessageRow;
+
+/// What went wrong.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Error {
+    /// No account is linked, or the client is closed.
+    #[error("not logged in")]
+    NotLoggedIn,
+    #[error("no such chat: {0}")]
+    NoChat(String),
+    #[error("no such message: {0}")]
+    NoMessage(String),
+    /// The message carries no media to download.
+    #[error("the message has no media")]
+    NoMedia,
+    /// The request does not fit WhatsApp (a voice message that is not Ogg
+    /// Opus, a photo that is not JPEG or PNG…).
+    #[error("{0}")]
+    Unsupported(String),
+    #[error("store: {0}")]
+    Store(String),
+    #[error("io: {0}")]
+    Io(String),
+    /// WhatsApp or the protocol library refused or failed.
+    #[error("whatsapp: {0}")]
+    WhatsApp(String),
+}
+
+fn io_error(path: &Path, error: std::io::Error) -> Error {
+    Error::Io(format!("{}: {error}", path.display()))
+}
+
+fn wa_error(error: impl std::fmt::Display) -> Error {
+    Error::WhatsApp(error.to_string())
+}
+
+/// How to log in when the directory holds no linked session.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Options {
+    /// The account's phone number (digits, country code first) to link with
+    /// an 8-character code typed on the phone, alongside the QR code.
+    pub pair_phone: Option<String>,
+}
+
+/// One WhatsApp account, linked as a companion device.
+#[derive(Clone)]
+pub struct WhatsApp {
+    inner: Arc<Inner>,
+}
+
+/// Most messages [`WhatsApp::load_older`] asks the phone for at once
+/// (WhatsApp Web asks for 50).
+pub const OLDER_PAGE: u32 = 50;
+
+impl WhatsApp {
+    /// Opens the account in `dir` and connects. A linked session connects
+    /// and catches up; otherwise [`Update::Login`] steps follow (QR codes,
+    /// and a pairing code when [`Options::pair_phone`] is set). Updates
+    /// arrive on the returned receiver until [`WhatsApp::close`].
+    pub async fn open(
+        dir: impl Into<PathBuf>,
+        options: Options,
+    ) -> Result<(Self, mpsc::UnboundedReceiver<Update>), Error> {
+        let (updates, receiver) = mpsc::unbounded_channel();
+        let inner = Arc::new(Inner::new(dir.into(), options, updates)?);
+        inner.start().await?;
+        Ok((Self { inner }, receiver))
+    }
+
+    /// The linked account, once known.
+    pub fn account(&self) -> Option<Account> {
+        self.inner.own().account()
+    }
+
+    /// New QR codes after they ran out ([`LoginStep::QrExpired`]):
+    /// reconnects, as WhatsApp Web's "Click to reload the QR code" does.
+    pub async fn login_again(&self) -> Result<(), Error> {
+        self.inner.stop().await;
+        self.inner.start().await
+    }
+
+    /// Forgets a session WhatsApp logged out ([`Connection::LoggedOut`]) and
+    /// starts linking again.
+    pub async fn relink(&self) -> Result<(), Error> {
+        self.inner.stop().await;
+        self.inner.forget_session()?;
+        self.inner.start().await
+    }
+
+    /// Unlinks this device from the phone. The chats kept here stay until
+    /// another account is linked in this directory.
+    pub async fn logout(&self) -> Result<(), Error> {
+        self.inner.logout().await
+    }
+
+    /// Disconnects; the session stays for the next [`WhatsApp::open`].
+    pub async fn close(&self) {
+        self.inner.stop().await;
+    }
+
+    /// Every chat kept here: pinned first, then by last activity.
+    pub fn chats(&self) -> Result<Vec<Chat>, Error> {
+        self.inner
+            .store
+            .read(|db| db.chats()?.iter().map(|row| view::chat(db, row)).collect())
+            .map_err(store_error)
+    }
+
+    pub fn chat(&self, chat_id: &str) -> Result<Chat, Error> {
+        self.inner
+            .store
+            .read(|db| {
+                db.chat(chat_id)?
+                    .map(|row| view::chat(db, &row))
+                    .transpose()
+            })
+            .map_err(store_error)?
+            .ok_or_else(|| Error::NoChat(chat_id.to_owned()))
+    }
+
+    /// Up to `limit` messages of a chat older than `before` (or the newest
+    /// ones), newest first. Only what this client has: when the page runs
+    /// out, [`WhatsApp::load_older`] asks for more.
+    pub fn history(
+        &self,
+        chat_id: &str,
+        before: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<Message>, Error> {
+        self.inner
+            .store
+            .read(|db| {
+                let Some(chat) = db.chat(chat_id)? else {
+                    return Ok(None);
+                };
+                db.page(chat_id, before, limit)?
+                    .iter()
+                    .map(|row| view::message(db, row, chat.kind))
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .map(Some)
+            })
+            .map_err(store_error)?
+            .ok_or_else(|| Error::NoChat(chat_id.to_owned()))
+    }
+
+    /// Asks for messages older than the oldest one kept: from the phone
+    /// (they arrive later as [`Update::History`]), or from the server for
+    /// a channel (stored before this returns, also announced as
+    /// [`Update::History`]). False when there is nothing older.
+    pub async fn load_older(&self, chat_id: &str) -> Result<bool, Error> {
+        let client = self.inner.client()?;
+        let (chat, oldest) = self
+            .inner
+            .store
+            .read(|db| Ok((db.chat(chat_id)?, db.oldest_message(chat_id)?)))
+            .map_err(store_error)?;
+        let chat = chat.ok_or_else(|| Error::NoChat(chat_id.to_owned()))?;
+        let jid = parse_chat(chat_id)?;
+        if chat.kind == ChatKind::Channel {
+            let before = oldest
+                .and_then(|row| row.server_id)
+                .and_then(|id| u64::try_from(id).ok());
+            let posts = client
+                .newsletter()
+                .get_messages(jid, OLDER_PAGE, before)
+                .await
+                .map_err(wa_error)?;
+            let stored = self
+                .inner
+                .store
+                .write(|db| {
+                    let mut stored = 0;
+                    for post in &posts {
+                        let Some(message) = &post.message else {
+                            continue;
+                        };
+                        let id = post.server_id.to_string();
+                        let incoming = live::Incoming {
+                            id: &id,
+                            sender: "",
+                            from_me: post.is_sender,
+                            ts: i64::try_from(post.timestamp).unwrap_or(0),
+                            receipt: Receipt::None,
+                            server_id: i64::try_from(post.server_id).ok(),
+                        };
+                        if let live::Effect::Inserted(_) =
+                            live::apply_content(db, chat_id, ChatKind::Channel, &incoming, message)?
+                        {
+                            stored += 1;
+                        }
+                    }
+                    if posts.is_empty() {
+                        let mut chat = chat.clone();
+                        chat.history_complete = true;
+                        db.put_chat(&chat)?;
+                    }
+                    Ok(stored)
+                })
+                .map_err(store_error)?;
+            self.inner.emit(Update::History {
+                chats: 1,
+                messages: stored,
+                progress: None,
+            });
+            return Ok(!posts.is_empty());
+        }
+        if chat.history_complete {
+            return Ok(false);
+        }
+        // The phone answers relative to a message it has.
+        let Some(oldest) = oldest else {
+            return Ok(false);
+        };
+        client
+            .fetch_message_history(
+                &jid,
+                &oldest.id,
+                oldest.from_me,
+                oldest.ts.saturating_mul(1000),
+                OLDER_PAGE as i32,
+            )
+            .await
+            .map_err(wa_error)?;
+        Ok(true)
+    }
+
+    /// Sends a text, as a reply when `reply_to` names a message.
+    pub async fn send_text(
+        &self,
+        chat_id: &str,
+        text: &str,
+        reply_to: Option<&str>,
+    ) -> Result<Message, Error> {
+        let message = match self.quote(chat_id, reply_to)? {
+            Some(context) => wa::Message::text_with_context(text, context),
+            None => wa::Message::text(text),
+        };
+        self.send(chat_id, message).await
+    }
+
+    /// Sends a photo (JPEG or PNG) with an optional caption.
+    pub async fn send_photo(
+        &self,
+        chat_id: &str,
+        path: &Path,
+        caption: &str,
+        reply_to: Option<&str>,
+    ) -> Result<Message, Error> {
+        let data = tokio::fs::read(path)
+            .await
+            .map_err(|error| io_error(path, error))?;
+        let mime = match imagesize::image_type(&data) {
+            Ok(imagesize::ImageType::Jpeg) => "image/jpeg",
+            Ok(imagesize::ImageType::Png) => "image/png",
+            _ => {
+                return Err(Error::Unsupported(
+                    "a photo must be JPEG or PNG; send it as a file".into(),
+                ))
+            }
+        };
+        let size =
+            imagesize::blob_size(&data).map_err(|error| Error::Unsupported(error.to_string()))?;
+        let mut options = ImageOptions::default().with_mimetype(mime);
+        if !caption.is_empty() {
+            options = options.with_caption(caption);
+        }
+        if let Some(context) = self.quote(chat_id, reply_to)? {
+            options = options.with_context_info(Box::new(context));
+        }
+        let client = self.inner.client()?;
+        let upload = client
+            .upload(data, MediaType::Image, Default::default())
+            .await
+            .map_err(wa_error)?;
+        let mut message = media::image_message(upload, options);
+        if let Some(image) = message.image_message.as_option_mut() {
+            image.width = u32::try_from(size.width).ok();
+            image.height = u32::try_from(size.height).ok();
+        }
+        self.send(chat_id, message).await
+    }
+
+    /// Sends any file as a document, under its own file name.
+    pub async fn send_file(
+        &self,
+        chat_id: &str,
+        path: &Path,
+        caption: &str,
+        reply_to: Option<&str>,
+    ) -> Result<Message, Error> {
+        let data = tokio::fs::read(path)
+            .await
+            .map_err(|error| io_error(path, error))?;
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".into());
+        let mut options = DocumentOptions::default()
+            .with_mimetype(mime_of(&name))
+            .with_file_name(name.clone())
+            .with_title(name);
+        if !caption.is_empty() {
+            options = options.with_caption(caption);
+        }
+        if let Some(context) = self.quote(chat_id, reply_to)? {
+            options = options.with_context_info(Box::new(context));
+        }
+        let client = self.inner.client()?;
+        let upload = client
+            .upload(data, MediaType::Document, Default::default())
+            .await
+            .map_err(wa_error)?;
+        self.send(chat_id, media::document_message(upload, options))
+            .await
+    }
+
+    /// Sends a voice message: an Ogg Opus file, as the phone records them.
+    pub async fn send_voice(
+        &self,
+        chat_id: &str,
+        path: &Path,
+        reply_to: Option<&str>,
+    ) -> Result<Message, Error> {
+        let data = tokio::fs::read(path)
+            .await
+            .map_err(|error| io_error(path, error))?;
+        let seconds = ogg::opus_seconds(&data).ok_or_else(|| {
+            Error::Unsupported("a voice message must be Opus in an Ogg file".into())
+        })?;
+        let mut options = AudioOptions::default()
+            .with_mimetype("audio/ogg; codecs=opus")
+            .with_ptt(true)
+            .with_duration_seconds(seconds);
+        if let Some(context) = self.quote(chat_id, reply_to)? {
+            options = options.with_context_info(Box::new(context));
+        }
+        let client = self.inner.client()?;
+        let upload = client
+            .upload(data, MediaType::Audio, Default::default())
+            .await
+            .map_err(wa_error)?;
+        self.send(chat_id, media::audio_message(upload, options))
+            .await
+    }
+
+    /// Puts this account's reaction on a message; "" takes it back.
+    pub async fn react(&self, chat_id: &str, message_id: &str, emoji: &str) -> Result<(), Error> {
+        let client = self.inner.client()?;
+        let row = self.message_row(chat_id, message_id)?;
+        let chat = parse_chat(chat_id)?;
+        let sender = match row.sender.as_str() {
+            "" => None,
+            sender => {
+                Some(ids::parse(sender).ok_or_else(|| Error::NoMessage(message_id.to_owned()))?)
+            }
+        };
+        let reference = MessageRef::new(
+            &chat,
+            MessageId::new(message_id).map_err(wa_error)?,
+            sender.as_ref(),
+            row.from_me,
+        )
+        .map_err(wa_error)?;
+        client
+            .send_reaction(&reference, emoji)
+            .await
+            .map_err(wa_error)?;
+        let reactions = self
+            .inner
+            .store
+            .write(|db| {
+                db.set_reaction(chat_id, message_id, view::ME, emoji, view::now())?;
+                view::reactions(db, chat_id, message_id)
+            })
+            .map_err(store_error)?;
+        self.inner.emit(Update::Reactions {
+            chat_id: chat_id.to_owned(),
+            message_id: message_id.to_owned(),
+            reactions,
+        });
+        Ok(())
+    }
+
+    /// Downloads and decrypts a message's photo, video, voice message,
+    /// sticker or file into `dir`, and returns the file's path. A file
+    /// already downloaded there is not fetched again.
+    pub async fn download(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+        dir: &Path,
+    ) -> Result<PathBuf, Error> {
+        let client = self.inner.client()?;
+        let row = self.message_row(chat_id, message_id)?;
+        let message = codec::message_decode(&row.body).map_err(wa_error)?;
+        let base = message.get_base_message();
+        let media = content::media_of(&message).ok_or(Error::NoMedia)?;
+        let downloadable: &dyn Downloadable = if let Some(image) = base.image_message.as_option() {
+            image
+        } else if let Some(video) = base.video_message.as_option() {
+            video
+        } else if let Some(video) = base.ptv_message.as_option() {
+            video
+        } else if let Some(audio) = base.audio_message.as_option() {
+            audio
+        } else if let Some(document) = base.document_message.as_option() {
+            document
+        } else if let Some(sticker) = base.sticker_message.as_option() {
+            sticker
+        } else {
+            return Err(Error::NoMedia);
+        };
+        let path = dir.join(file_name(message_id, &media));
+        if let Ok(existing) = std::fs::metadata(&path) {
+            if media.size == 0 || existing.len() == media.size {
+                return Ok(path);
+            }
+        }
+        std::fs::create_dir_all(dir).map_err(|error| io_error(dir, error))?;
+        let partial = path.with_extension("part");
+        let file = std::fs::File::create(&partial).map_err(|error| io_error(&partial, error))?;
+        let result = client
+            .download_to_writer(downloadable, file, DownloadLimits::default())
+            .await;
+        if let Err(error) = result {
+            let _ = std::fs::remove_file(&partial);
+            return Err(wa_error(error));
+        }
+        std::fs::rename(&partial, &path).map_err(|error| io_error(&path, error))?;
+        Ok(path)
+    }
+
+    fn message_row(&self, chat_id: &str, message_id: &str) -> Result<MessageRow, Error> {
+        self.inner
+            .store
+            .read(|db| db.message(chat_id, message_id))
+            .map_err(store_error)?
+            .ok_or_else(|| Error::NoMessage(message_id.to_owned()))
+    }
+
+    /// The quote a reply carries: the replied message's id, author and
+    /// content.
+    fn quote(
+        &self,
+        chat_id: &str,
+        reply_to: Option<&str>,
+    ) -> Result<Option<wa::ContextInfo>, Error> {
+        let Some(reply_to) = reply_to else {
+            return Ok(None);
+        };
+        let row = self.message_row(chat_id, reply_to)?;
+        let quoted = codec::message_decode(&row.body).map_err(wa_error)?;
+        let author = if row.from_me {
+            self.account().ok_or(Error::NotLoggedIn)?.id
+        } else if row.sender.is_empty() {
+            chat_id.to_owned()
+        } else {
+            row.sender.clone()
+        };
+        Ok(Some(build_quote_context(reply_to, &author, &quoted)))
+    }
+
+    /// Sends a message and keeps it as sent.
+    async fn send(&self, chat_id: &str, message: wa::Message) -> Result<Message, Error> {
+        let client = self.inner.client()?;
+        let kind = self.chat(chat_id)?.kind;
+        let jid = parse_chat(chat_id)?;
+        let sent = client.send_message(jid, message).await.map_err(wa_error)?;
+        let row = MessageRow {
+            chat: chat_id.to_owned(),
+            id: sent.message_id.as_str().to_owned(),
+            sender: String::new(),
+            from_me: true,
+            ts: view::now(),
+            receipt: Receipt::Sent,
+            edited_text: None,
+            deleted: false,
+            server_id: None,
+            body: codec::message_to_vec(&sent.message),
+        };
+        let (message, chat) = self
+            .inner
+            .store
+            .write(|db| {
+                db.insert_message(&row)?;
+                if let Some(mut chat) = db.chat(chat_id)? {
+                    chat.unread = 0;
+                    chat.marked_unread = false;
+                    chat.last_ts = chat.last_ts.max(row.ts);
+                    db.put_chat(&chat)?;
+                }
+                let chat = db
+                    .chat(chat_id)?
+                    .map(|chat| view::chat(db, &chat))
+                    .transpose()?;
+                Ok((view::message(db, &row, kind)?, chat))
+            })
+            .map_err(store_error)?;
+        self.inner.emit(Update::Message {
+            message: message.clone(),
+        });
+        if let Some(chat) = chat {
+            self.inner.emit(Update::Chat { chat });
+        }
+        Ok(message)
+    }
+}
+
+fn parse_chat(chat_id: &str) -> Result<Jid, Error> {
+    ids::parse(chat_id).ok_or_else(|| Error::NoChat(chat_id.to_owned()))
+}
+
+/// A file name for downloaded media: a document's own name (made safe),
+/// else the message id with the type's extension.
+fn file_name(message_id: &str, media: &Media) -> String {
+    let safe = |name: &str| -> String {
+        name.chars()
+            .map(|c| {
+                if c == '/' || c == '\\' || c.is_control() {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect::<String>()
+            .trim_start_matches('.')
+            .to_owned()
+    };
+    let id = safe(message_id);
+    if !media.name.is_empty() {
+        let name = safe(&media.name);
+        if !name.is_empty() {
+            return format!("{id}-{name}");
+        }
+    }
+    let extension = match media.mime.split(';').next().unwrap_or("").trim() {
+        "image/jpeg" => "jpg",
+        "image/png" => "png",
+        "image/webp" => "webp",
+        "video/mp4" => "mp4",
+        "audio/ogg" => "ogg",
+        "audio/mpeg" => "mp3",
+        "audio/mp4" | "audio/aac" => "m4a",
+        "application/pdf" => "pdf",
+        _ => "bin",
+    };
+    format!("{id}.{extension}")
+}
+
+/// A document's MIME type from its file name; WhatsApp shows the type.
+fn mime_of(name: &str) -> &'static str {
+    let extension = name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase());
+    match extension.as_deref() {
+        Some("pdf") => "application/pdf",
+        Some("txt") | Some("md") => "text/plain",
+        Some("csv") => "text/csv",
+        Some("json") => "application/json",
+        Some("zip") => "application/zip",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("png") => "image/png",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("mp4") => "video/mp4",
+        Some("mp3") => "audio/mpeg",
+        Some("ogg") | Some("opus") => "audio/ogg",
+        Some("doc") => "application/msword",
+        Some("docx") => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        Some("xlsx") => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        Some("pptx") => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn media(kind: MediaKind, mime: &str, name: &str) -> Media {
+        Media {
+            kind,
+            mime: mime.into(),
+            size: 0,
+            width: 0,
+            height: 0,
+            duration: 0,
+            name: name.into(),
+            thumbnail: None,
+            waveform: Vec::new(),
+            view_once: false,
+        }
+    }
+
+    #[test]
+    fn download_names() {
+        assert_eq!(
+            file_name("ABC", &media(MediaKind::Photo, "image/jpeg", "")),
+            "ABC.jpg"
+        );
+        assert_eq!(
+            file_name(
+                "ABC",
+                &media(MediaKind::Voice, "audio/ogg; codecs=opus", "")
+            ),
+            "ABC.ogg"
+        );
+        assert_eq!(
+            file_name(
+                "ABC",
+                &media(MediaKind::Document, "application/pdf", "../../etc/passwd")
+            ),
+            "ABC-_.._etc_passwd"
+        );
+        assert_eq!(mime_of("Report.PDF"), "application/pdf");
+        assert_eq!(mime_of("noext"), "application/octet-stream");
+    }
+}
