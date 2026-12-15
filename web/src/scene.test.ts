@@ -28,6 +28,7 @@ const nth = (locator: Locator.Locator, index: number): Locator.Locator =>
 const account = {
   id: 'one',
   title: 'Ada',
+  network: 'telegram',
   chats: [
     { id: 'one:1', title: 'Saved Messages', kind: 'Dialog' },
     { id: 'one:2', title: 'Book club', kind: 'Group' },

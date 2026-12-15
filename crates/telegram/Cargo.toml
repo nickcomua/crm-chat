@@ -6,7 +6,8 @@ publish = false
 description = "Telegram accounts, login, chats, and messages through TDLib"
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
+crm-chat-core = { path = "../core" }
+serde ={ version = "1", features = ["derive"] }
 serde_json = "1"
 tdlib-rs = { path = "../../third_party/tdlib-rs/tdlib-rs", default-features = false, features = ["pkg-config"] }
 

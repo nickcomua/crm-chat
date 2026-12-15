@@ -6,47 +6,23 @@
 //! (`updateDeleteMessages`) as the sent one arrives (`updateNewMessage`).
 //! "Send now" is `editMessageSchedulingState` with no state.
 
-use serde::{Deserialize, Serialize};
 use tdlib_rs::enums;
 use tdlib_rs::{functions, types};
 
+pub use crm_chat_core::{Schedule, SendOptions};
+
 use crate::{chat_tdlib_id, enrich, message_from_td, public_error, Client, Message};
 
-/// How a message is sent: without a notification, and when.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SendOptions {
-    /// Recipients get no sound or vibration ("Send without sound").
-    #[serde(default)]
-    pub silent: bool,
-    /// When Telegram sends it; at once when absent.
-    #[serde(default)]
-    pub schedule: Option<Schedule>,
-}
-
-/// When a scheduled message goes out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "_tag")]
-pub enum Schedule {
-    /// At this time (Unix seconds), at most 367 days ahead.
-    At { date: i32 },
-    /// Once the other user is online: private chats whose user's last
-    /// seen is shared.
-    WhenOnline,
-}
-
-impl SendOptions {
-    /// TDLib's send options; none when the message goes at once with sound.
-    pub(crate) fn td(&self) -> Option<types::MessageSendOptions> {
-        if !self.silent && self.schedule.is_none() {
-            return None;
-        }
-        Some(types::MessageSendOptions {
-            disable_notification: self.silent,
-            scheduling_state: self.schedule.map(scheduling_state),
-            ..types::MessageSendOptions::default()
-        })
+/// TDLib's send options; none when the message goes at once with sound.
+pub(crate) fn send_options(options: &SendOptions) -> Option<types::MessageSendOptions> {
+    if !options.silent && options.schedule.is_none() {
+        return None;
     }
+    Some(types::MessageSendOptions {
+        disable_notification: options.silent,
+        scheduling_state: options.schedule.map(scheduling_state),
+        ..types::MessageSendOptions::default()
+    })
 }
 
 /// TDLib's scheduling state for a time.
@@ -146,22 +122,23 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
-    use super::{by_send_time, scheduled_of, scheduling_state, Schedule, SendOptions};
+    use super::{
+        by_send_time, scheduled_of, scheduling_state, send_options, Schedule, SendOptions,
+    };
     use crate::Message;
     use tdlib_rs::{enums, types};
 
     #[test]
     fn plain_sends_have_no_options() {
-        assert_eq!(SendOptions::default().td(), None);
+        assert_eq!(send_options(&SendOptions::default()), None);
     }
 
     #[test]
     fn a_silent_send_disables_the_notification_only() {
-        let options = SendOptions {
+        let options = send_options(&SendOptions {
             silent: true,
             schedule: None,
-        }
-        .td()
+        })
         .expect("options");
         assert!(options.disable_notification);
         assert_eq!(options.scheduling_state, None);
@@ -169,13 +146,12 @@ mod tests {
 
     #[test]
     fn a_scheduled_send_carries_its_time_or_when_online() {
-        let at = SendOptions {
+        let at = send_options(&SendOptions {
             silent: false,
             schedule: Some(Schedule::At {
                 date: 1_800_000_000,
             }),
-        }
-        .td()
+        })
         .expect("options");
         assert!(!at.disable_notification);
         assert_eq!(

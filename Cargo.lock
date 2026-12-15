@@ -519,6 +519,8 @@ dependencies = [
 name = "crm-chat-core"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "ts-rs",
 ]
 
@@ -526,6 +528,7 @@ dependencies = [
 name = "crm-chat-desktop"
 version = "0.1.0"
 dependencies = [
+ "crm-chat-core",
  "crm-chat-telegram",
  "serde_json",
  "tauri",
@@ -574,6 +577,7 @@ version = "0.1.0"
 name = "crm-chat-telegram"
 version = "0.1.0"
 dependencies = [
+ "crm-chat-core",
  "js-sys",
  "log",
  "serde",

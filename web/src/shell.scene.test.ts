@@ -29,7 +29,14 @@ const nth = (locator: Locator.Locator, index: number): Locator.Locator =>
 
 const signedIn = UiStruct.evolve(initialModel, {
   login: { _tag: 'Closed' },
-  accounts: [{ id: 'preview', title: 'You', chats: [...fixtureChats] }],
+  accounts: [
+    {
+      id: 'preview',
+      title: 'You',
+      network: 'telegram',
+      chats: [...fixtureChats],
+    },
+  ],
   selectedAccountId: 'preview',
   faces: fixtureFaces(),
 })

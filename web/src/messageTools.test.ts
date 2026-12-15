@@ -62,6 +62,7 @@ const cid = { id: 'user:10', name: 'Cid' }
 const account = {
   id: 'a',
   title: 'Me',
+  network: 'telegram',
   chats: [
     { id: 'a:1', title: 'Ann', kind: 'Dialog' },
     { id: 'a:2', title: 'Team', kind: 'Group' },

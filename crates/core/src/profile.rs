@@ -1,0 +1,78 @@
+//! A chat's profile: who or what it is, and what was shared in it.
+
+use serde::{Deserialize, Serialize};
+
+use crate::Message;
+
+/// A tab of shared media, as Telegram's profile has them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SharedKind {
+    /// Photos and videos.
+    Media,
+    Files,
+    Links,
+    Music,
+    /// Voice and round video messages.
+    Voice,
+    Gifs,
+}
+
+impl SharedKind {
+    pub const ALL: [SharedKind; 6] = [
+        SharedKind::Media,
+        SharedKind::Files,
+        SharedKind::Links,
+        SharedKind::Music,
+        SharedKind::Voice,
+        SharedKind::Gifs,
+    ];
+}
+
+/// A page of a shared media tab, newest first, and where the next starts.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedPage {
+    pub messages: Vec<Message>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+/// How many messages a tab has.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedCount {
+    pub kind: SharedKind,
+    pub count: i32,
+}
+
+/// A chat Saved Messages has messages from (a Saved Messages topic).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedTopic {
+    pub id: String,
+    pub title: String,
+    /// `notes` (one's own), `hidden` (from someone who hides their
+    /// account when forwarded) or `chat`.
+    pub kind: String,
+    /// The small photo of the chat it is from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub photo: Option<i32>,
+    pub text: String,
+    pub date: i32,
+    pub pinned: bool,
+    /// Telegram's sort key, a decimal string.
+    pub order: String,
+}
+
+/// Who or what a chat is, beyond its title.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatProfile {
+    pub username: String,
+    pub phone: String,
+    /// A user's bio or a group's or channel's description.
+    pub bio: String,
+    /// Members of a group or subscribers of a channel; 0 for a person.
+    pub members: i32,
+}

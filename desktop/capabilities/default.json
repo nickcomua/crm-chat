@@ -86,6 +86,7 @@
     "allow-telegram-mark-read",
     "allow-telegram-chat-previews",
     "allow-telegram-logout",
-    "allow-telegram-restore"
+    "allow-telegram-restore",
+    "allow-networks"
   ]
 }
