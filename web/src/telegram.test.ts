@@ -674,6 +674,26 @@ describe('commands go to the account’s network', () => {
     ])
   })
 
+  test('a network login routes the new account to its network', async () => {
+    const calls: Array<Call> = []
+    Reflect.set(globalThis, '__TAURI_INTERNALS__', {
+      invoke: (command: string, args?: Record<string, unknown>) => {
+        calls.push({ command, args })
+        return Promise.resolve({ _tag: 'Code', id: 'dc-1' })
+      },
+    })
+    const { beginNetworkLogin, pollAccount, removeConnection } =
+      await import('./telegram')
+    await beginNetworkLogin('discord', 'dc-1')
+    await pollAccount('dc-1')
+    await removeConnection('dc-1')
+    expect(calls.map(call => call.command)).toEqual([
+      'discord_begin_login',
+      'discord_poll',
+      'discord_logout',
+    ])
+  })
+
   test('the browser has Telegram only', async () => {
     const { inApp, shellNetworks } = await import('./telegram')
     expect(inApp()).toBe(false)

@@ -1918,6 +1918,20 @@ export const submitPassword = async (
 export const pollAccount = async (id: string): Promise<AuthResult> =>
   decodeAuth(await accountCall(id, 'poll'))
 
+/**
+ * Starts logging in to a network other than Telegram as a new account `id`
+ * (`<network>_begin_login`). From here on the id's commands go to that
+ * network, `pollAccount` and `removeConnection` included. For a network's
+ * login view (networkLogin.ts).
+ */
+export const beginNetworkLogin = async (
+  network: Exclude<Network, 'telegram'>,
+  id: string,
+): Promise<AuthResult> => {
+  accountNetworks.set(id, network)
+  return decodeAuth(await accountCall(id, 'begin_login'))
+}
+
 export const pollQr = pollAccount
 
 export const removeConnection = async (id: string): Promise<void> => {
