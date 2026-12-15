@@ -84,8 +84,8 @@ pub struct Media {
     pub name: String,
     pub mime: String,
     pub size: u64,
-    /// A voice message's loudness over time, 0–1 per sample.
-    pub waveform: Vec<f32>,
+    /// A voice message's loudness over time, 0–255 per sample.
+    pub waveform: Vec<u8>,
 }
 
 /// The message a reply answers.

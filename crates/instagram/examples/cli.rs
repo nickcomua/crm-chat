@@ -13,6 +13,7 @@
 //! (`NAME` defaults to `default`): `session.json` holds the cookies and the
 //! browser's identity; `browser/` is the login window's profile.
 
+#[path = "cli/browser.rs"]
 mod browser;
 
 use std::path::{Path, PathBuf};
