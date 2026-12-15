@@ -9,6 +9,7 @@
 //! `photo.png`, `notes.txt` and `voice.ogg` (Ogg Opus) to send. Steps, in
 //! this order when none is given: `state`, `text`, `reply`, `react`,
 //! `photo`, `file`, `voice`, `saved`, `history`, `older`, `receipts`; also
+//! `older-b` (B's phone instead of A's) and
 //! `watch SECONDS` (print the pair's updates while someone edits or deletes
 //! on a phone).
 //!
@@ -326,7 +327,8 @@ async fn run(
             "voice" => pair.voice().await,
             "saved" => pair.saved().await,
             "history" => pair.history(),
-            "older" => pair.older().await,
+            "older" => pair.older(true).await,
+            "older-b" => pair.older(false).await,
             "receipts" => pair.receipts().await,
             "watch" => {
                 pair.watch(Duration::from_secs(watch_seconds)).await;
@@ -651,26 +653,40 @@ impl Pair {
         Ok(())
     }
 
-    async fn older(&mut self) -> Result<(), String> {
-        let chat = self.a.guard(&self.a.peer.clone());
-        let asked = self
-            .a
+    /// Asks one side's phone for the pair's older messages and checks they
+    /// arrive.
+    async fn older(&mut self, on_a: bool) -> Result<(), String> {
+        let side = if on_a { &mut self.a } else { &mut self.b };
+        let chat = side.guard(&side.peer.clone());
+        let before = side
+            .whatsapp
+            .history(&chat, None, 1000)
+            .map_err(|e| e.to_string())?
+            .len();
+        let asked = side
             .whatsapp
             .load_older(&chat)
             .await
             .map_err(|e| e.to_string())?;
-        println!("  A asked the phone for older messages: {asked}");
-        if asked {
-            match self
-                .a
-                .wait_for("an on-demand history chunk", |u| {
-                    matches!(u, Update::History { .. })
-                })
-                .await
-            {
-                Ok(_) => {}
-                Err(error) => println!("  (no answer: {error}; the phone may have nothing older)"),
-            }
+        println!(
+            "  {} asked its phone for older messages ({before} kept): {asked}",
+            side.name
+        );
+        if !asked {
+            return Ok(());
+        }
+        side.wait_for("an on-demand history chunk", |u| {
+            matches!(u, Update::History { .. })
+        })
+        .await?;
+        let after = side
+            .whatsapp
+            .history(&chat, None, 1000)
+            .map_err(|e| e.to_string())?
+            .len();
+        println!("  {} now keeps {after}", side.name);
+        if after <= before {
+            return Err("the phone's answer brought nothing older".into());
         }
         Ok(())
     }

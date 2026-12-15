@@ -252,9 +252,26 @@ impl WhatsApp {
         let Some(oldest) = oldest else {
             return Ok(false);
         };
+        // The phone keys a dialog by the person's LID once the account has
+        // moved to LIDs (as WhatsApp Web does), and finds nothing under the
+        // phone number then.
+        let mut target = jid.clone();
+        if chat.kind == ChatKind::Dialog
+            && jid.server.is_pn_family()
+            && client.is_lid_migrated().await
+        {
+            let lid = self
+                .inner
+                .store
+                .read(|db| db.lid_for_pn(&jid.user))
+                .map_err(store_error)?;
+            if let Some(lid) = lid {
+                target = Jid::lid(lid);
+            }
+        }
         client
             .fetch_message_history(
-                &jid,
+                &target,
                 &oldest.id,
                 oldest.from_me,
                 oldest.ts.saturating_mul(1000),

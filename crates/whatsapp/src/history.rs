@@ -148,6 +148,12 @@ fn apply_conversation(
             }
         }
     }
+    // Counts only: no ids or text in logs.
+    log::debug!(
+        "history: a {kind:?} conversation with {} messages, {stored} new, end of transfer {:?}",
+        conversation.messages.len(),
+        conversation.end_of_history_transfer_type
+    );
     Ok(Some(stored))
 }
 
