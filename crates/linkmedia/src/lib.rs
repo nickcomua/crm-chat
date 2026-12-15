@@ -8,12 +8,12 @@
 //!
 //! Each site is its own module behind the crate's `Extractor` trait:
 //!
-//! - [`tiktok`](crate::tiktok): the web page's rehydration state (video
+//! - `tiktok`: the web page's rehydration state (video
 //!   without watermark, or a slideshow's photos and music).
-//! - [`instagram`](crate::instagram): the logged-out post page (photo,
+//! - `instagram`: the logged-out post page (photo,
 //!   collection, reel), the embed page as a fallback, and the web API with
 //!   the person's session when an [`InstagramAuth`] is given.
-//! - [`youtube`](crate::youtube): our own InnerTube client with clients that
+//! - `youtube`: our own InnerTube client with clients that
 //!   need neither a PO token nor the player JavaScript.
 //!
 //! The sites change; when they do, [`Error::Extract`] says which one.
