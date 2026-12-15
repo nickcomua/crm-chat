@@ -727,6 +727,8 @@ version = "0.1.0"
 name = "crm-chat-whatsapp"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "crm-chat-core",
  "env_logger",
  "imagesize",
  "log",

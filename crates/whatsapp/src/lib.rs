@@ -19,6 +19,7 @@ mod ids;
 mod live;
 pub mod model;
 mod ogg;
+pub mod page;
 pub mod qr;
 mod session;
 mod store;
@@ -439,6 +440,76 @@ impl WhatsApp {
         Ok(())
     }
 
+    /// Marks a chat read: its unread count goes to 0 here, and the senders
+    /// of `message_ids` get read receipts (blue ticks). A channel gets none.
+    pub async fn mark_read(&self, chat_id: &str, message_ids: &[String]) -> Result<(), Error> {
+        let client = self.inner.client()?;
+        let jid = parse_chat(chat_id)?;
+        let (unread_by_sender, kind, chat) = self
+            .inner
+            .store
+            .write(|db| {
+                let Some(mut row) = db.chat(chat_id)? else {
+                    return Ok((Vec::new(), None, None));
+                };
+                let mut by_sender: Vec<(String, Vec<String>)> = Vec::new();
+                for id in message_ids {
+                    let Some(message) = db.message(chat_id, id)? else {
+                        continue;
+                    };
+                    if message.from_me {
+                        continue;
+                    }
+                    match by_sender
+                        .iter_mut()
+                        .find(|(sender, _)| *sender == message.sender)
+                    {
+                        Some((_, ids)) => ids.push(message.id),
+                        None => by_sender.push((message.sender, vec![message.id])),
+                    }
+                }
+                row.unread = 0;
+                row.marked_unread = false;
+                db.put_chat(&row)?;
+                Ok((by_sender, Some(row.kind), Some(view::chat(db, &row)?)))
+            })
+            .map_err(store_error)?;
+        let kind = kind.ok_or_else(|| Error::NoChat(chat_id.to_owned()))?;
+        if kind != ChatKind::Channel {
+            for (sender, ids) in &unread_by_sender {
+                let sender = ids::parse(sender);
+                let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+                client
+                    .mark_as_read(&jid, sender.as_ref(), &ids)
+                    .await
+                    .map_err(wa_error)?;
+            }
+        }
+        if let Some(chat) = chat {
+            self.inner.emit(Update::Chat { chat });
+        }
+        Ok(())
+    }
+
+    /// Keeps what is typed in a chat but not sent, on this device: WhatsApp
+    /// has no drafts to sync.
+    pub fn set_draft(&self, chat_id: &str, text: &str) -> Result<(), Error> {
+        let chat = self
+            .inner
+            .store
+            .write(|db| {
+                db.set_draft(chat_id, text)?;
+                db.chat(chat_id)?
+                    .map(|row| view::chat(db, &row))
+                    .transpose()
+            })
+            .map_err(store_error)?;
+        if let Some(chat) = chat {
+            self.inner.emit(Update::Chat { chat });
+        }
+        Ok(())
+    }
+
     /// Downloads and decrypts a message's photo, video, voice message,
     /// sticker or file into `dir`, and returns the file's path. A file
     /// already downloaded there is not fetched again.
@@ -561,7 +632,7 @@ impl WhatsApp {
                 Ok((view::message(db, &row, kind)?, chat))
             })
             .map_err(store_error)?;
-        self.inner.emit(Update::Message {
+        self.inner.emit(Update::Sent {
             message: Box::new(message.clone()),
         });
         if let Some(chat) = chat {

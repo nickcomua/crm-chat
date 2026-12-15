@@ -6,6 +6,9 @@ publish = false
 description = "WhatsApp accounts: a linked device on the multi-device protocol"
 
 [dependencies]
+# The page model the shells hand the page (src/page.rs).
+crm-chat-core = { path = "../core" }
+base64 = "0.22"
 # The protocol: Noise socket, Signal, app state, history sync and media
 # crypto. SQLite is compiled in (bundled), so Linux and Android need no
 # system library; TLS is rustls with ring.

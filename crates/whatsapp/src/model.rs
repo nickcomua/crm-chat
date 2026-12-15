@@ -72,6 +72,13 @@ pub struct Chat {
     /// none of its own) and reports it so the page can decide later.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_community: bool,
+    /// What is typed but not sent, on this device (WhatsApp syncs none).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub draft: String,
+    /// The other side has read this account's messages up to this time
+    /// (Unix seconds); 0 when none is read.
+    #[serde(default)]
+    pub read_outbox: i64,
 }
 
 /// A message's author.
@@ -272,8 +279,13 @@ pub enum Connection {
 pub enum Update {
     Login(LoginStep),
     Connection(Connection),
-    /// A new message: incoming, sent from another device, or sent here.
+    /// A new message: incoming, or sent from another of the account's
+    /// devices.
     Message {
+        message: Box<Message>,
+    },
+    /// A message sent from this client reached WhatsApp's server.
+    Sent {
         message: Box<Message>,
     },
     /// A message's text or caption changed.

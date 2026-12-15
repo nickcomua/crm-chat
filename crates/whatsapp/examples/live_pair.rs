@@ -43,7 +43,7 @@ struct Side {
 
 fn chat_of(update: &Update) -> Option<&str> {
     match update {
-        Update::Message { message } => Some(&message.chat_id),
+        Update::Message { message } | Update::Sent { message } => Some(&message.chat_id),
         Update::Edited { chat_id, .. }
         | Update::Deleted { chat_id, .. }
         | Update::Reactions { chat_id, .. }
@@ -112,6 +112,7 @@ impl Side {
 fn describe(update: &Update) -> String {
     match update {
         Update::Message { message } => format!("message {}", message_line(message)),
+        Update::Sent { message } => format!("sent {}", message_line(message)),
         Update::Edited {
             message_id, text, ..
         } => format!("edited {message_id}: {text}"),

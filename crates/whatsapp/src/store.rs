@@ -70,6 +70,16 @@ CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS draft (
+    chat TEXT PRIMARY KEY,
+    text TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS file (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat TEXT NOT NULL,
+    message TEXT NOT NULL,
+    UNIQUE (chat, message)
+);
 "#;
 
 /// One chat as stored.
@@ -304,6 +314,7 @@ impl Db<'_> {
     }
 
     pub fn delete_chat(&self, id: &str) -> rusqlite::Result<()> {
+        self.0.execute("DELETE FROM draft WHERE chat = ?1", [id])?;
         self.0
             .execute("DELETE FROM reaction WHERE chat = ?1", [id])?;
         self.0
@@ -327,6 +338,12 @@ impl Db<'_> {
             "UPDATE OR IGNORE reaction SET chat = ?2 WHERE chat = ?1",
             params![from, into],
         )?;
+        for table in ["draft", "file"] {
+            self.0.execute(
+                &format!("UPDATE OR IGNORE {table} SET chat = ?2 WHERE chat = ?1"),
+                params![from, into],
+            )?;
+        }
         new.last_ts = new.last_ts.max(old.last_ts);
         new.unread += old.unread;
         new.marked_unread |= old.marked_unread;
@@ -599,6 +616,68 @@ impl Db<'_> {
             .optional()
     }
 
+    /// When the newest outgoing message the other side read was sent
+    /// (Unix seconds); 0 when none.
+    pub fn read_outbox(&self, chat: &str) -> rusqlite::Result<i64> {
+        self.0.query_row(
+            "SELECT coalesce(max(ts), 0) FROM message WHERE chat = ?1 AND from_me = 1 AND receipt >= ?2",
+            params![chat, Receipt::Read.code()],
+            |row| row.get(0),
+        )
+    }
+
+    // --- Drafts (this device's only: WhatsApp keeps none) ---
+
+    pub fn draft(&self, chat: &str) -> rusqlite::Result<String> {
+        Ok(self
+            .0
+            .query_row("SELECT text FROM draft WHERE chat = ?1", [chat], |row| {
+                row.get(0)
+            })
+            .optional()?
+            .unwrap_or_default())
+    }
+
+    pub fn set_draft(&self, chat: &str, text: &str) -> rusqlite::Result<()> {
+        if text.is_empty() {
+            self.0
+                .execute("DELETE FROM draft WHERE chat = ?1", [chat])?;
+        } else {
+            self.0.execute(
+                "INSERT INTO draft (chat, text) VALUES (?1, ?2) \
+                 ON CONFLICT (chat) DO UPDATE SET text = ?2",
+                params![chat, text],
+            )?;
+        }
+        Ok(())
+    }
+
+    // --- File ids: the page names media by number ---
+
+    /// The number of a message's media, made the first time it is asked.
+    pub fn file_id(&self, chat: &str, message: &str) -> rusqlite::Result<i64> {
+        self.0.execute(
+            "INSERT OR IGNORE INTO file (chat, message) VALUES (?1, ?2)",
+            params![chat, message],
+        )?;
+        self.0.query_row(
+            "SELECT id FROM file WHERE chat = ?1 AND message = ?2",
+            params![chat, message],
+            |row| row.get(0),
+        )
+    }
+
+    /// The message whose media has this number.
+    pub fn file(&self, id: i64) -> rusqlite::Result<Option<(String, String)>> {
+        self.0
+            .query_row(
+                "SELECT chat, message FROM file WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+    }
+
     // --- This store's own facts ---
 
     pub fn meta(&self, key: &str) -> rusqlite::Result<Option<String>> {
@@ -623,7 +702,8 @@ impl Db<'_> {
     pub fn clear(&self) -> rusqlite::Result<()> {
         self.0.execute_batch(
             "DELETE FROM reaction; DELETE FROM message; DELETE FROM chat; \
-             DELETE FROM name; DELETE FROM alias; DELETE FROM meta;",
+             DELETE FROM name; DELETE FROM alias; DELETE FROM meta; DELETE FROM draft; \
+             DELETE FROM file;",
         )
     }
 }
@@ -742,6 +822,37 @@ mod tests {
                 db.clear()?;
                 assert!(db.message("c", "x")?.is_none());
                 assert_eq!(db.meta("account")?, None);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn drafts_file_ids_and_read_outbox() {
+        let store = Store::memory();
+        store
+            .write(|db| {
+                assert_eq!(db.draft("c")?, "");
+                db.set_draft("c", "half a thought")?;
+                assert_eq!(db.draft("c")?, "half a thought");
+                db.set_draft("c", "")?;
+                assert_eq!(db.draft("c")?, "");
+
+                let first = db.file_id("c", "m1")?;
+                assert_eq!(db.file_id("c", "m1")?, first);
+                let second = db.file_id("c", "m2")?;
+                assert_ne!(first, second);
+                assert_eq!(db.file(second)?, Some(("c".to_owned(), "m2".to_owned())));
+                assert_eq!(db.file(9999)?, None);
+
+                assert_eq!(db.read_outbox("c")?, 0);
+                for (id, ts, receipt) in [("a", 10, Receipt::Read), ("b", 20, Receipt::Delivered)] {
+                    let mut mine = message("c", id, ts);
+                    mine.from_me = true;
+                    mine.receipt = receipt;
+                    db.insert_message(&mine)?;
+                }
+                assert_eq!(db.read_outbox("c")?, 10);
                 Ok(())
             })
             .unwrap();

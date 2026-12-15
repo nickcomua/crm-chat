@@ -116,6 +116,8 @@ pub fn chat(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<Chat> {
         muted: row.muted_until == -1 || row.muted_until > now(),
         community: row.community.clone(),
         is_community: row.is_community,
+        draft: db.draft(&row.id)?,
+        read_outbox: db.read_outbox(&row.id)?,
     })
 }
 
