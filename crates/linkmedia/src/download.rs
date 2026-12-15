@@ -120,6 +120,9 @@ async fn fetch(http: &Http, source: &HttpSource, path: &Path, counter: &mut Coun
             let before = counter.done;
             let result = async {
                 let response = http.get_media(&source.url, &source.headers, Some((position, end))).await?;
+                // 200 instead of 206: the server ignored the range and sends
+                // the whole file.
+                let whole = response.status() == reqwest::StatusCode::OK;
                 if total.is_none() {
                     total = range_total(&response);
                 }
@@ -129,7 +132,7 @@ async fn fetch(http: &Http, source: &HttpSource, path: &Path, counter: &mut Coun
                     counter.add(bytes.len() as u64);
                     body.extend_from_slice(&bytes);
                 }
-                Ok::<_, Error>(body)
+                Ok::<_, Error>((body, whole))
             }
             .await;
             match result {
@@ -141,6 +144,18 @@ async fn fetch(http: &Http, source: &HttpSource, path: &Path, counter: &mut Coun
                 Err(error) => return Err(error),
             }
         };
+        let (received, whole) = received;
+        if whole {
+            if position > 0 {
+                return Err(Error::Status {
+                    url: source.url.clone(),
+                    status: 200,
+                });
+            }
+            file.write_all(&received).await?;
+            position = received.len() as u64;
+            break;
+        }
         if received.is_empty() {
             break;
         }
@@ -253,6 +268,165 @@ pub(crate) fn sniff(kind: ItemKind, head: &[u8]) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    /// A tiny HTTP/1.1 server for `files`, honouring `Range` unless the
+    /// path is listed in `ignore_range`. Returns its base URL.
+    async fn serve(files: HashMap<&'static str, Vec<u8>>, ignore_range: &'static [&'static str]) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let files = Arc::new(files);
+        tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else { return };
+                let files = files.clone();
+                tokio::spawn(async move {
+                    let (read, mut write) = stream.into_split();
+                    let mut lines = BufReader::new(read).lines();
+                    let request = lines.next_line().await.unwrap().unwrap_or_default();
+                    let path = request.split(' ').nth(1).unwrap_or("/").to_owned();
+                    let mut range = None;
+                    while let Some(line) = lines.next_line().await.unwrap() {
+                        if line.is_empty() {
+                            break;
+                        }
+                        let lower = line.to_ascii_lowercase();
+                        if let Some(value) = lower.strip_prefix("range: bytes=") {
+                            let (a, b) = value.split_once('-').unwrap();
+                            range = Some((a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap()));
+                        }
+                    }
+                    let body = &files[path.as_str()];
+                    let (status, part, extra) = match range.filter(|_| !ignore_range.contains(&path.as_str())) {
+                        Some((a, b)) => {
+                            let b = b.min(body.len() - 1);
+                            ("206 Partial Content", &body[a..=b], format!("Content-Range: bytes {a}-{b}/{}\r\n", body.len()))
+                        }
+                        None => ("200 OK", &body[..], String::new()),
+                    };
+                    let head = format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n",
+                        part.len()
+                    );
+                    write.write_all(head.as_bytes()).await.unwrap();
+                    write.write_all(part).await.unwrap();
+                    write.shutdown().await.unwrap();
+                });
+            }
+        });
+        base
+    }
+
+    fn source(url: String, size: Option<u64>, chunk: Option<u64>) -> HttpSource {
+        let mut source = HttpSource::new(url);
+        source.size = size;
+        source.chunk_size = chunk;
+        source
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("linkmedia-dl-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[tokio::test]
+    async fn downloads_ranges_and_joins_streams() {
+        let video = mp4mux::tests::fmp4(1, 15360, b"vide", 3, 40, 384, 10);
+        let audio = mp4mux::tests::fmp4(1, 44100, b"soun", 2, 30, 1024, 100);
+        let base = serve(HashMap::from([("/v", video.clone()), ("/a", audio.clone())]), &[]).await;
+        let item = Item {
+            kind: ItemKind::Video,
+            file_name: "joined.mp4".into(),
+            mime: "video/mp4".into(),
+            // Odd chunk sizes so ranges end mid-box; the audio size is
+            // unknown and comes from Content-Range.
+            source: Source::Muxed {
+                video: source(format!("{base}/v"), Some(video.len() as u64), Some(97)),
+                audio: source(format!("{base}/a"), None, Some(64)),
+            },
+            size: None,
+            width: None,
+            height: None,
+            duration: None,
+        };
+        let dir = temp_dir("mux");
+        let mut last = None;
+        let done = download(&Http::new().unwrap(), &item, &dir, &mut |p: Progress| last = Some(p))
+            .await
+            .unwrap();
+        assert_eq!(done.mime, "video/mp4");
+        assert_eq!(last.map(|p| p.done), Some((video.len() + audio.len()) as u64));
+        let joined = std::fs::read(&done.path).unwrap();
+        assert_eq!(&joined[4..8], b"ftyp");
+        // Every fragment's samples are in the output.
+        for (fill, samples) in [(10u8, 40), (11, 40), (12, 40), (100, 30), (101, 30)] {
+            let payload = vec![fill; 3 * samples];
+            assert!(joined.windows(payload.len()).any(|w| w == payload), "fill {fill}");
+        }
+        assert!(!dir.join("joined.mp4.video.part").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn takes_a_whole_file_when_the_server_ignores_ranges() {
+        let data: Vec<u8> = (0..1000u32).map(|i| (i % 251) as u8).collect();
+        let base = serve(HashMap::from([("/f", data.clone())]), &["/f"]).await;
+        let item = Item {
+            kind: ItemKind::Audio,
+            file_name: "song.mp3".into(),
+            mime: "audio/mpeg".into(),
+            source: Source::Http(source(format!("{base}/f"), None, Some(100))),
+            size: None,
+            width: None,
+            height: None,
+            duration: None,
+        };
+        let dir = temp_dir("whole");
+        let done = download(&Http::new().unwrap(), &item, &dir, &mut |_| {}).await.unwrap();
+        assert_eq!(std::fs::read(&done.path).unwrap(), data);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn renames_by_the_bytes() {
+        let mut m4a = b"\0\0\0\x1cftypM4A \0\0\0\0".to_vec();
+        m4a.resize(500, 7);
+        let base = serve(HashMap::from([("/m", m4a.clone())]), &[]).await;
+        let item = Item {
+            kind: ItemKind::Audio,
+            file_name: "music.mp3".into(),
+            mime: "audio/mpeg".into(),
+            source: Source::Http(source(format!("{base}/m"), None, None)),
+            size: None,
+            width: None,
+            height: None,
+            duration: None,
+        };
+        let dir = temp_dir("sniff");
+        let done = download(&Http::new().unwrap(), &item, &dir, &mut |_| {}).await.unwrap();
+        assert_eq!(done.mime, "audio/mp4");
+        assert_eq!(done.path.file_name().unwrap(), "music.m4a");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn refuses_unsafe_file_names() {
+        let item = Item {
+            kind: ItemKind::Photo,
+            file_name: "../escape.jpg".into(),
+            mime: "image/jpeg".into(),
+            source: Source::Http(source("http://127.0.0.1:9/x".into(), None, None)),
+            size: None,
+            width: None,
+            height: None,
+            duration: None,
+        };
+        let error = download(&Http::new().unwrap(), &item, &temp_dir("unsafe"), &mut |_| {}).await.unwrap_err();
+        assert!(matches!(error, Error::Request(_)), "{error}");
+    }
 
     #[test]
     fn sniffs_the_sites_formats() {
