@@ -8,14 +8,25 @@
 //!   login                 QR login: writes qr.png in the account directory,
 //!                         prints the link; scan it with the TikTok app and
 //!                         confirm
+//!   login --browser       a Chromium window on tiktok.com/login with its own
+//!                         profile (in the account directory); log in there,
+//!                         TikTok runs its identity check in the window. The
+//!                         session is saved once signed in; close the window
+//!                         or press Ctrl-C to finish. `CHROMIUM` picks the
+//!                         browser; `--headless` only tests the window.
 //!   import-cookies [file] sign in with the cookies of a browser already
-//!                         logged in to TikTok (reads the file, or stdin);
-//!                         use this when login asks for an identity check
+//!                         logged in to TikTok (reads the file, or stdin)
 //!   whoami                the logged-in user, from tiktok.com
 
+mod browser;
+
+use crm_chat_tiktok::web::Browser;
 use crm_chat_tiktok::{login, web, Error, LoginStep, QrLogin, Session};
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+const CHROMIUM: &str = "/run/current-system/sw/bin/chromium";
 
 fn account_dir(name: &str) -> PathBuf {
     let base = std::env::var_os("XDG_DATA_HOME")
@@ -62,10 +73,9 @@ async fn login(dir: PathBuf) -> Result<(), Error> {
                 eprintln!("cannot drive, so it stops here instead of retrying (retrying trips");
                 eprintln!("TikTok's attempt limit).");
                 eprintln!();
-                eprintln!("Instead, sign in to TikTok once in a browser (which runs the check");
-                eprintln!("normally), export the tiktok.com cookies, and run:");
-                eprintln!("    cli {} import-cookies <cookies-file>", std::env::args().nth(1).unwrap_or_else(|| "<account>".into()));
-                return Err(Error::Verification("identity check required; use import-cookies".into()));
+                eprintln!("Instead, log in through a browser window, where TikTok runs the check:");
+                eprintln!("    cli {} login --browser", std::env::args().nth(1).unwrap_or_else(|| "<account>".into()));
+                return Err(Error::Verification("identity check required; use login --browser".into()));
             }
             LoginStep::Done(me) => {
                 let _ = std::fs::remove_file(dir.join("qr.png"));
@@ -77,6 +87,76 @@ async fn login(dir: PathBuf) -> Result<(), Error> {
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         step = login.poll().await?;
     }
+}
+
+/// The session's browser: ours, with the window's user agent, client hints
+/// and language.
+fn browser_identity(identity: &browser::Identity) -> Browser {
+    let mut b = Browser::new(&time_zone());
+    if !identity.user_agent.is_empty() {
+        b.user_agent = identity.user_agent.clone();
+    }
+    b.client_hints = identity.client_hints.clone();
+    b.accept_language = identity.accept_language.clone();
+    b
+}
+
+/// Opens the login window and saves the session once TikTok has signed the
+/// owner in; finishes when the window closes or on Ctrl-C.
+async fn browser_login(dir: &Path, headless: bool) -> Result<(), Error> {
+    let chromium = std::env::var("CHROMIUM").unwrap_or_else(|_| CHROMIUM.to_owned());
+    let mut window = browser::Window::open(&chromium, &browser::profile_dir(dir), "https://www.tiktok.com/login", headless)
+        .await
+        .map_err(Error::Protocol)?;
+    println!("A Chromium window is open on tiktok.com/login. Log in there; TikTok may ask");
+    println!("you to verify it is you in that window. When you are logged in, close the");
+    println!("window or press Ctrl-C here.");
+    // The sessionid last saved, and when a save was last tried for which one.
+    let mut saved: Option<String> = None;
+    let mut tried: Option<(String, Instant)> = None;
+    let mut last = web::Jar::default();
+    let ended_by = loop {
+        match window.tick().await {
+            browser::Tick::Cookies(jar) => {
+                last = jar.clone();
+                let Some(sid) = jar.get("sessionid").map(str::to_owned) else {
+                    continue;
+                };
+                let recent = tried.as_ref().is_some_and(|(s, at)| *s == sid && at.elapsed() < Duration::from_secs(15));
+                if saved.as_deref() == Some(sid.as_str()) || recent {
+                    continue;
+                }
+                tried = Some((sid.clone(), Instant::now()));
+                match login::import_browser(dir, browser_identity(&window.identity), jar).await {
+                    Ok(me) => {
+                        saved = Some(sid);
+                        println!("Logged in as {} (@{}, id {}); session saved.", me.nickname, me.unique_id, me.user_id);
+                        println!("Close the window or press Ctrl-C to finish.");
+                    }
+                    Err(e) => println!("Not signed in yet ({e}); waiting."),
+                }
+            }
+            browser::Tick::Closed => break "closed",
+            browser::Tick::Interrupted => break "interrupted",
+        }
+    };
+    window.close().await;
+    let Some(sid) = saved else {
+        eprintln!(
+            "The window was {ended_by} before TikTok signed you in ({} tiktok.com cookies, no session); nothing was saved.",
+            last.len()
+        );
+        return Err(Error::NoSession);
+    };
+    // Save the newest cookies too, if they still belong to that login.
+    if last.get("sessionid") == Some(sid.as_str()) {
+        if let Ok(mut session) = Session::load(dir) {
+            session.cookies = last;
+            session.save(dir)?;
+        }
+    }
+    println!("Session: {}", crm_chat_tiktok::session::path(dir).display());
+    Ok(())
 }
 
 async fn import_cookies(dir: PathBuf, file: Option<&String>) -> Result<(), Error> {
@@ -108,11 +188,12 @@ async fn whoami(dir: PathBuf) -> Result<(), Error> {
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (Some(account), Some(command)) = (args.first(), args.get(1)) else {
-        eprintln!("usage: cli <account> <login|import-cookies|whoami> [args]");
+        eprintln!("usage: cli <account> <login [--browser]|import-cookies [file]|whoami>");
         std::process::exit(2);
     };
     let dir = account_dir(account);
     let result = match command.as_str() {
+        "login" if args.iter().any(|a| a == "--browser") => browser_login(&dir, args.iter().any(|a| a == "--headless")).await,
         "login" => login(dir).await,
         "import-cookies" => import_cookies(dir, args.get(2)).await,
         "whoami" => whoami(dir).await,

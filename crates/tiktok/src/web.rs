@@ -27,6 +27,13 @@ pub struct Browser {
     /// Two-letter region TikTok assigned (`NL`, `US`); "" until known.
     pub region: String,
     pub time_zone: String,
+    /// The `sec-ch-ua*` headers a real browser sent, when the session came
+    /// from one; empty means Chrome 158 on Linux.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub client_hints: Vec<(String, String)>,
+    /// The browser's `Accept-Language`; "" means `en-US,en;q=0.9`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub accept_language: String,
 }
 
 impl Browser {
@@ -38,7 +45,26 @@ impl Browser {
             language: "en".to_owned(),
             region: String::new(),
             time_zone: time_zone.to_owned(),
+            client_hints: Vec::new(),
+            accept_language: String::new(),
         }
+    }
+
+    /// The headers that say which browser this is: client hints and
+    /// language, the real browser's when known.
+    pub fn identity_headers(&self) -> Vec<(String, String)> {
+        let mut headers = vec![(
+            "accept-language".to_owned(),
+            if self.accept_language.is_empty() { "en-US,en;q=0.9".to_owned() } else { self.accept_language.clone() },
+        )];
+        if self.client_hints.is_empty() {
+            headers.push(("sec-ch-ua".into(), SEC_CH_UA.into()));
+            headers.push(("sec-ch-ua-mobile".into(), "?0".into()));
+            headers.push(("sec-ch-ua-platform".into(), "\"Linux\"".into()));
+        } else {
+            headers.extend(self.client_hints.iter().cloned());
+        }
+        headers
     }
 
     /// `browser_version`: the user agent without its `Mozilla/` prefix.
@@ -152,6 +178,14 @@ impl Jar {
         format!("{domain}\t{name}")
     }
 
+    pub fn len(&self) -> usize {
+        self.cookies.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.cookies.is_empty()
+    }
+
     pub fn get(&self, name: &str) -> Option<&str> {
         self.cookies
             .iter()
@@ -161,10 +195,14 @@ impl Jar {
     }
 
     pub fn set(&mut self, domain: &str, name: &str, value: &str) {
-        self.cookies.insert(
-            Self::key(domain, name),
-            Cookie { value: value.to_owned(), domain: domain.to_owned(), expires: None },
-        );
+        self.insert(domain, name, value, None);
+    }
+
+    /// Adds a cookie for `domain` (leading dot ignored), expiring at
+    /// `expires` (unix seconds) or with the session.
+    pub fn insert(&mut self, domain: &str, name: &str, value: &str, expires: Option<i64>) {
+        let domain = domain.trim_start_matches('.').to_ascii_lowercase();
+        self.cookies.insert(Self::key(&domain, name), Cookie { value: value.to_owned(), domain, expires });
     }
 
     /// Applies one `Set-Cookie` header received from `host`.
@@ -373,10 +411,9 @@ impl Web {
             };
             put("user-agent", &browser.user_agent);
             put("accept", request.accept);
-            put("accept-language", "en-US,en;q=0.9");
-            put("sec-ch-ua", SEC_CH_UA);
-            put("sec-ch-ua-mobile", "?0");
-            put("sec-ch-ua-platform", "\"Linux\"");
+            for (name, value) in browser.identity_headers() {
+                put(&name, &value);
+            }
             match request.kind {
                 Kind::Document => {
                     put("sec-fetch-dest", "document");

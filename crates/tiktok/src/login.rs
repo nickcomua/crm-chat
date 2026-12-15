@@ -385,11 +385,19 @@ fn odin_id(html: &str) -> Option<String> {
 /// `{"sessionid": "…", …}`, or a JSON array of `{"name", "value", "domain"}`
 /// (Cookie-Editor and the like).
 pub async fn import_cookies(dir: &Path, time_zone: &str, cookies: &str) -> Result<Me> {
-    let jar = parse_cookies(cookies)?;
+    import_browser(dir, Browser::new(time_zone), parse_cookies(cookies)?).await
+}
+
+/// Saves the session of a browser signed in to TikTok: its `.tiktok.com`
+/// cookies, and `browser` with that browser's user agent, client hints and
+/// language, so this client presents the same browser afterwards.
+///
+/// Refuses, saving nothing, unless there is a `sessionid` cookie and
+/// tiktok.com/messages shows a signed-in user with it.
+pub async fn import_browser(dir: &Path, mut browser: Browser, jar: Jar) -> Result<Me> {
     if jar.get("sessionid").is_none() && jar.get("sessionid_ss").is_none() {
-        return Err(Error::Protocol("no sessionid cookie: these are not a signed-in TikTok session".into()));
+        return Err(Error::Protocol("no sessionid cookie: not signed in to TikTok".into()));
     }
-    let mut browser = Browser::new(time_zone);
     if let Some(fp) = jar.get("s_v_web_id") {
         browser.verify_fp = fp.to_owned();
     }
@@ -451,6 +459,17 @@ mod tests {
         want(parse_cookies("sessionid=abc; ttwid=1|xyz; ").unwrap());
         want(parse_cookies(r#"{"sessionid":"abc","ttwid":"1|xyz"}"#).unwrap());
         want(parse_cookies(r#"[{"name":"sessionid","value":"abc","domain":".tiktok.com"},{"name":"ttwid","value":"1|xyz"}]"#).unwrap());
+    }
+
+    #[tokio::test]
+    async fn refuses_to_save_without_a_sessionid() {
+        let dir = std::env::temp_dir().join(format!("crm-chat-tiktok-nosession-{}", std::process::id()));
+        let mut jar = Jar::default();
+        jar.set("tiktok.com", "ttwid", "1|abc");
+        jar.set("tiktok.com", "msToken", "xyz");
+        let result = import_browser(&dir, Browser::new("UTC"), jar).await;
+        assert!(matches!(result, Err(Error::Protocol(ref m)) if m.contains("sessionid")));
+        assert!(!crate::session::path(&dir).exists());
     }
 
     #[test]
