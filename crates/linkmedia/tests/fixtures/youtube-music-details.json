@@ -1,0 +1,30 @@
+{
+ "responseContext": {
+  "visitorData": "CgtFeGFtcGxlVmlzaXRvcg%3D%3D"
+ },
+ "playabilityStatus": {
+  "status": "UNPLAYABLE",
+  "reason": "The page needs to be reloaded."
+ },
+ "videoDetails": {
+  "videoId": "lYBUbBu4W08",
+  "title": "Example Song",
+  "author": "Example Artist",
+  "lengthSeconds": "214",
+  "musicVideoType": "MUSIC_VIDEO_TYPE_ATV",
+  "thumbnail": {
+   "thumbnails": [
+    {
+     "url": "https://lh3.googleusercontent.com/example-art=w60-h60-l90-rj",
+     "width": 60,
+     "height": 60
+    },
+    {
+     "url": "https://lh3.googleusercontent.com/example-art=w544-h544-l90-rj",
+     "width": 544,
+     "height": 544
+    }
+   ]
+  }
+ }
+}
