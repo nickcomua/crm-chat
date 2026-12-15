@@ -2,4 +2,5 @@
 //!
 //! Design: `docs/plans/networks.md`.
 
+pub mod proto;
 pub mod sign;

@@ -9,3 +9,10 @@ description = "TikTok accounts over TikTok's web IM protocol: QR login, chats, m
 base64 = "0.23"
 getrandom = "0.3"
 md-5 = "0.10"
+prost = "0.14"
+
+[dev-dependencies]
+# Regenerate and check the committed protobuf bindings (src/proto/im_proto.rs)
+# without protoc.
+prost-build = "0.14"
+protox = "0.10"
