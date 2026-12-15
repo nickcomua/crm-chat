@@ -99,7 +99,7 @@ impl ZlibStreamDecoder {
         let mut consumed = 0usize;
         let mut scratch = [0u8; 16 * 1024];
 
-        while consumed < self.buffer.len() {
+        loop {
             let before_in = self.decompress.total_in();
             let before_out = self.decompress.total_out();
             let status = self
@@ -110,7 +110,10 @@ impl ZlibStreamDecoder {
             let wrote_now = (self.decompress.total_out() - before_out) as usize;
             consumed += read_now;
             output.extend_from_slice(&scratch[..wrote_now]);
-            if status == Status::StreamEnd || (read_now == 0 && wrote_now == 0) {
+            if status == Status::StreamEnd
+                || (consumed == self.buffer.len() && wrote_now < scratch.len())
+                || (read_now == 0 && wrote_now == 0)
+            {
                 break;
             }
         }
@@ -755,6 +758,27 @@ mod tests {
             assert!(decoder.push_chunk(&compressed[..mid]).unwrap().is_none());
             let inflated = decoder
                 .push_chunk(&compressed[mid..])
+                .unwrap()
+                .expect("completed frame");
+            assert_eq!(inflated, msg);
+        }
+
+        // Regression test: highly compressible payload (>32 KiB uncompressed, <1 KiB compressed)
+        // followed by a small frame must drain the entire inflate output buffer cleanly.
+        let big_payload = format!(
+            r#"{{"op":0,"s":2,"t":"READY_SUPPLEMENTAL","d":{{"pad":"{}"}}}}"#,
+            "a".repeat(40_000)
+        );
+        let follow_up = br#"{"op":11}"#;
+        for msg in [big_payload.as_bytes(), follow_up.as_slice()] {
+            let mut compressed = vec![0u8; msg.len() + 64];
+            let before = comp.total_out();
+            comp.compress(msg, &mut compressed, FlushCompress::Sync)
+                .unwrap();
+            let written = (comp.total_out() - before) as usize;
+            compressed.truncate(written);
+            let inflated = decoder
+                .push_chunk(&compressed)
                 .unwrap()
                 .expect("completed frame");
             assert_eq!(inflated, msg);
