@@ -87,6 +87,24 @@
     "allow-telegram-chat-previews",
     "allow-telegram-logout",
     "allow-telegram-restore",
-    "allow-networks"
+    "allow-networks",
+    "allow-whatsapp-restore",
+    "allow-whatsapp-begin-login",
+    "allow-whatsapp-poll",
+    "allow-whatsapp-logout",
+    "allow-whatsapp-load-account",
+    "allow-whatsapp-chat-previews",
+    "allow-whatsapp-messages",
+    "allow-whatsapp-updates",
+    "allow-whatsapp-send-message",
+    "allow-whatsapp-mark-read",
+    "allow-whatsapp-set-draft",
+    "allow-whatsapp-file",
+    "allow-whatsapp-file-path",
+    "allow-whatsapp-upload-part",
+    "allow-whatsapp-upload-abort",
+    "allow-whatsapp-send-media",
+    "allow-whatsapp-react",
+    "allow-whatsapp-saved-messages"
   ]
 }

@@ -19,8 +19,58 @@ type OtherNetwork = Exclude<Network, 'telegram'>
 
 type LoginView = (model: Model, h: Html.H<Message>) => View.Input<Message>
 
-/** Each network's login, by its worker; none has landed yet. */
-const loginViews: { readonly [N in OtherNetwork]?: LoginView } = {}
+const titleClass = 'text-center text-[1.6rem] font-semibold tracking-[-0.02em]'
+
+const noteClass = 'text-tg-muted text-center text-[15px] leading-6'
+
+const markClass =
+  'flex shrink-0 items-center justify-center rounded-full bg-tg-primary text-tg-primary-text'
+
+// As Telegram's QR steps (loginView.ts): numbered circles.
+const stepClass =
+  'flex gap-3 [counter-increment:step] before:flex before:size-[1.4rem] before:shrink-0 before:items-center before:justify-center before:rounded-[999px] before:bg-[color-mix(in_srgb,var(--tg-primary)_16%,transparent)] before:text-[12px] before:font-semibold before:text-tg-primary before:content-[counter(step)]'
+
+/**
+ * WhatsApp: the account is linked as one of the phone's devices, by
+ * scanning a QR code the app turns over every 20 seconds (main.ts polls it;
+ * crates/whatsapp asks WhatsApp for new codes when they run out).
+ */
+const whatsappLogin: LoginView = (model, h) => {
+  const image = model.login._tag === 'Network' ? model.login.image : undefined
+  return h.div
+    .class('flex w-full flex-col items-center gap-4')
+    .children(
+      image === undefined
+        ? h.p
+            .class(noteClass)
+            .attr('role', 'status')
+            .children('Getting a code from WhatsApp…')
+        : h.img
+            .class('w-64 rounded-2xl bg-[#f4f8fb] p-3')
+            .attrs({ src: image, alt: 'WhatsApp login QR code' }),
+      h.p
+        .class(noteClass)
+        .children('Scan with WhatsApp on your phone to link this app.'),
+      h.ol
+        .class(
+          'm-0 flex w-full list-none flex-col gap-[0.55rem] p-0 text-[15px] leading-[1.35] text-tg-text [counter-reset:step]',
+        )
+        .children(
+          h.li.class(stepClass).children('Open WhatsApp on your phone'),
+          h.li
+            .class(stepClass)
+            .children('Go to Settings → Linked devices → Link a device'),
+          h.li
+            .class(stepClass)
+            .children('Point your phone at this screen to scan the code'),
+        ),
+    )
+}
+
+/** Each network's login, by its worker. */
+const loginViews: { readonly [N in OtherNetwork]?: LoginView } = {
+  whatsapp: whatsappLogin,
+}
 
 /** What the web shell says of every network but Telegram. */
 export const IN_THE_APPS = 'Available in the desktop and Android apps'
@@ -35,12 +85,9 @@ const unavailable = (model: Model, network: Network): string | undefined =>
         ? undefined
         : `The ${networkName[network]} login arrives with its client.`
 
-const titleClass = 'text-center text-[1.6rem] font-semibold tracking-[-0.02em]'
-
-const noteClass = 'text-tg-muted text-center text-[15px] leading-6'
-
-const markClass =
-  'flex shrink-0 items-center justify-center rounded-full bg-tg-primary text-tg-primary-text'
+/** Whether the page can log in to a network here (and so begins it). */
+export const canLogIn = (model: Model, network: Network): boolean =>
+  unavailable(model, network) === undefined
 
 /** Add account's list: every network, each with its mark. */
 export const networkChooser = (model: Model, h: Html.H<Message>) =>

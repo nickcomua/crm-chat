@@ -4,6 +4,7 @@ use tauri::Manager;
 
 mod files;
 mod networks;
+mod whatsapp;
 
 /// A command's work as a heap future.
 ///
@@ -14,7 +15,7 @@ mod networks;
 /// overflowed it at startup. Boxed, a command's own future holds only its
 /// arguments and a pointer; the work is built when the task first runs, on
 /// the async runtime.
-fn on_heap<F: Future>(work: F) -> Pin<Box<F>> {
+fn on_heap<'a, F: Future + Send + 'a>(work: F) -> Pin<Box<dyn Future<Output = F::Output> + Send + 'a>> {
     Box::pin(work)
 }
 
@@ -1144,8 +1145,15 @@ pub fn run() {
             telegram_set_sticker_pack_installed,
             telegram_send_sticker
         ])))
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_, event| {
+            // WhatsApp's clients write what they still hold before the app
+            // ends, so their sessions stay whole.
+            if let tauri::RunEvent::Exit = event {
+                tauri::async_runtime::block_on(whatsapp::close());
+            }
+        });
 }
 
 #[cfg(test)]
