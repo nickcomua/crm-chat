@@ -45,6 +45,7 @@ import {
 import { type Model, isServerId, lineIn } from './main'
 import { animatedSticker, avatar } from './mediaView'
 import { Message } from './message'
+import { canHere, canInChat } from './networks'
 import { retractIcon, stopPollIcon } from './pollView'
 import { emojiText, veiled } from './richText'
 import {
@@ -607,6 +608,44 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
   const archived = face.archived === true
   const muted = face.muted === true
   const unread = face.unread > 0 || face.markedUnread === true
+  // What the chat's network has (networks.ts).
+  const items = [
+    canInChat(model, chatId, 'pinChats')
+      ? item(
+          pinned ? unpinIcon(h) : pinIcon(h),
+          pinned ? 'Unpin' : 'Pin',
+          Message.ClickedPinChat({ chatId, pinned: !pinned }),
+          h,
+        )
+      : null,
+    canInChat(model, chatId, 'archive')
+      ? item(
+          archiveIcon(h),
+          archived ? 'Unarchive' : 'Archive',
+          Message.ClickedArchiveChat({ chatId, archived: !archived }),
+          h,
+        )
+      : null,
+    canInChat(model, chatId, 'mute')
+      ? item(
+          muted ? bellIcon(h) : bellOffIcon(h),
+          muted ? 'Unmute' : 'Mute',
+          Message.ClickedMuteChat({ chatId, muted: !muted }),
+          h,
+        )
+      : null,
+    canInChat(model, chatId, 'markUnread')
+      ? item(
+          unreadIcon(h),
+          unread ? 'Mark as read' : 'Mark as unread',
+          Message.ClickedMarkRead({ chatId, read: unread }),
+          h,
+        )
+      : null,
+  ].filter(entry => entry !== null)
+  if (items.length === 0) {
+    return null
+  }
   return h.div.children(
     h.button
       .class(backdropClass)
@@ -617,32 +656,7 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       .class(`${menuClass} fixed z-100 w-[13.5rem]`)
       .style(placed(x, y, '13.5rem', '12rem'))
       .attrs({ role: 'menu', 'aria-label': 'Chat actions' })
-      .children(
-        item(
-          pinned ? unpinIcon(h) : pinIcon(h),
-          pinned ? 'Unpin' : 'Pin',
-          Message.ClickedPinChat({ chatId, pinned: !pinned }),
-          h,
-        ),
-        item(
-          archiveIcon(h),
-          archived ? 'Unarchive' : 'Archive',
-          Message.ClickedArchiveChat({ chatId, archived: !archived }),
-          h,
-        ),
-        item(
-          muted ? bellIcon(h) : bellOffIcon(h),
-          muted ? 'Unmute' : 'Mute',
-          Message.ClickedMuteChat({ chatId, muted: !muted }),
-          h,
-        ),
-        item(
-          unreadIcon(h),
-          unread ? 'Mark as read' : 'Mark as unread',
-          Message.ClickedMarkRead({ chatId, read: unread }),
-          h,
-        ),
-      ),
+      .children(...items),
   )
 }
 
@@ -820,16 +834,19 @@ export const composerPanel = (model: Model, h: Html.H<Message>) => {
             })
             .on('click', Message.ClickedComposerTab({ tab: 'Emoji' }))
             .children('Emoji'),
-          h.button
-            .class(tabClass(model.composerTool === 'Stickers'))
-            .attrs({
-              type: 'button',
-              role: 'tab',
-              'aria-selected':
-                model.composerTool === 'Stickers' ? 'true' : 'false',
-            })
-            .on('click', Message.ClickedComposerTab({ tab: 'Stickers' }))
-            .children('Stickers'),
+          // Stickers where the chat's network has them (networks.ts).
+          canHere(model, 'stickers')
+            ? h.button
+                .class(tabClass(model.composerTool === 'Stickers'))
+                .attrs({
+                  type: 'button',
+                  role: 'tab',
+                  'aria-selected':
+                    model.composerTool === 'Stickers' ? 'true' : 'false',
+                })
+                .on('click', Message.ClickedComposerTab({ tab: 'Stickers' }))
+                .children('Stickers')
+            : null,
         ),
       model.composerTool === 'Emoji'
         ? emojiPicker(model, h)

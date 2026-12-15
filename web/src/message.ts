@@ -16,6 +16,7 @@ import {
 } from './chatFace'
 import { joinMessages } from './joinLink'
 import { messageInfoMessages } from './messageInfo'
+import { Network } from './networks'
 import { pollMessages } from './poll'
 import { scheduleMessages } from './scheduled'
 import {
@@ -77,6 +78,8 @@ export const Message = UiSchema.TaggedEnum({
   ClickedQrLogin: {},
   SubmittedAnswer: {},
   ClickedAddAccount: {},
+  // Add account's network: Telegram's login, or the network's view.
+  ClickedNetwork: { network: Network },
   ClickedCancel: {},
   SelectedAccount: { id: Schema.String },
   ClickedRefresh: {},
@@ -152,6 +155,8 @@ export const Message = UiSchema.TaggedEnum({
   CompletedRestore: {
     accounts: Schema.Array(Account),
     faces: Schema.optional(Schema.Array(StoredFace)),
+    // The networks the shell has a client for.
+    networks: Schema.optional(Schema.Array(Network)),
   },
   SucceededAuthenticate: { result: AuthResult, sourceId: Schema.String },
   FailedAuthenticate: { error: Schema.String, sourceId: Schema.String },

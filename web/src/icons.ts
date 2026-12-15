@@ -1,5 +1,7 @@
 import type { Html } from 'effect/ui/html'
 
+import type { Network } from './networks'
+
 const strokeIcon = <Message>(
   h: Html.H<Message>,
   d: string,
@@ -302,3 +304,109 @@ export const previousTrackIcon = <Message>(h: Html.H<Message>) =>
     h,
     'M19 6.2v11.6a.8.8 0 0 1-1.2.7l-8.6-5.8a.8.8 0 0 1 0-1.4l8.6-5.8a.8.8 0 0 1 1.2.7zM5 5.5h2.5v13H5z',
   )
+
+type Glyph = {
+  readonly viewBox: string
+  readonly parts: ReadonlyArray<{ readonly d: string; readonly ring?: true }>
+}
+
+/**
+ * Each network's mark: a plain one-colour shape drawn for this page, not the
+ * network's own artwork. Parts are filled; a part with `ring` is a stroke.
+ */
+const networkGlyphs: Readonly<Record<Network, Glyph>> = {
+  // A paper plane.
+  telegram: {
+    viewBox: '14.5 15.5 36 36',
+    parts: [
+      {
+        d: 'M16.8 32.4 46.2 19.4c1.3-.6 2.6.7 2.1 2.1L41.2 46c-.3 1.3-1.8 1.8-2.8 1l-7.6-4.8-4 3.8c-.5.4-1.2.2-1.3-.4l-.5-6.4 15-13.4-18.6 11.6-6.4-2.2c-1.4-.5-1.4-2.4.2-2.8z',
+      },
+    ],
+  },
+  // A round speech bubble with a handset in it.
+  whatsapp: {
+    viewBox: '0 0 24 24',
+    parts: [
+      {
+        d: 'M12 3.2a8.8 8.8 0 0 0-7.6 13.2L3.3 20.7l4.4-1.1A8.8 8.8 0 1 0 12 3.2z',
+        ring: true,
+      },
+      {
+        d: 'M9.2 7.6c.3-.3.8-.3 1 .1l.9 1.9c.1.3 0 .6-.2.8l-.6.6c.6 1.3 1.6 2.3 2.9 2.9l.6-.6c.2-.2.5-.3.8-.2l1.9.9c.4.2.5.7.1 1-.9.9-2.2 1.2-3.3.7-2.2-1-3.9-2.7-4.9-4.9-.5-1.1-.2-2.4.8-3.2z',
+      },
+    ],
+  },
+  // A camera: a rounded square, its lens and a dot.
+  instagram: {
+    viewBox: '0 0 24 24',
+    parts: [
+      {
+        d: 'M7.5 3.5h9a4 4 0 0 1 4 4v9a4 4 0 0 1-4 4h-9a4 4 0 0 1-4-4v-9a4 4 0 0 1 4-4z',
+        ring: true,
+      },
+      { d: 'M12 8.2a3.8 3.8 0 1 1 0 7.6 3.8 3.8 0 0 1 0-7.6z', ring: true },
+      { d: 'M16.9 5.9a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4z' },
+    ],
+  },
+  // A speech bubble with a zigzag cut through it.
+  messenger: {
+    viewBox: '0 0 24 24',
+    parts: [
+      {
+        d: 'M12 2.6c-5.4 0-9.4 3.9-9.4 9 0 2.8 1.2 5.1 3.2 6.7v3.2l3-1.6c1 .3 2.1.4 3.2.4 5.4 0 9.4-3.9 9.4-9s-4-8.7-9.4-8.7zM6.6 14.6l4-4.3 2.3 2.1 4.5-2.6-4 4.3-2.3-2.1z',
+      },
+    ],
+  },
+  // A round-eared face with two eyes, like a game controller.
+  discord: {
+    viewBox: '0 0 24 24',
+    parts: [
+      {
+        d: 'M18.9 5.6a16 16 0 0 0-4-1.3l-.5 1a14.7 14.7 0 0 0-4.8 0l-.5-1a16 16 0 0 0-4 1.3C2.6 9.3 1.9 12.9 2.2 16.5a16 16 0 0 0 4.9 2.5l1-1.6a10 10 0 0 1-1.6-.8l.4-.3a11.4 11.4 0 0 0 10.2 0l.4.3a10 10 0 0 1-1.6.8l1 1.6a16 16 0 0 0 4.9-2.5c.4-4.2-.7-7.8-2.9-10.9zM9.1 11.6a1.7 1.8 0 1 1 0 3.6 1.7 1.8 0 0 1 0-3.6zM14.9 11.6a1.7 1.8 0 1 1 0 3.6 1.7 1.8 0 0 1 0-3.6z',
+      },
+    ],
+  },
+  // A music note.
+  tiktok: {
+    viewBox: '0 0 24 24',
+    parts: [
+      {
+        d: 'M13.6 3h3a4.6 4.6 0 0 0 4 4v3a7.6 7.6 0 0 1-4-1.2v6.3a6 6 0 1 1-6-6v3.1a2.9 2.9 0 1 0 3 2.9z',
+      },
+    ],
+  },
+}
+
+/**
+ * A network's mark in the current colour: on a chat's avatar (its badge),
+ * on the network's chat-list tab and in Add account.
+ */
+export const networkIcon = <Message>(
+  h: Html.H<Message>,
+  network: Network,
+  className = 'size-5',
+) => {
+  const glyph = networkGlyphs[network]
+  return h.svg
+    .class(className)
+    .attrs({
+      viewBox: glyph.viewBox,
+      fill: 'currentColor',
+      'fill-rule': 'evenodd',
+      'aria-hidden': 'true',
+    })
+    .children(
+      ...glyph.parts.map(part =>
+        part.ring === true
+          ? h.path.attrs({
+              d: part.d,
+              fill: 'none',
+              stroke: 'currentColor',
+              'stroke-width': '2',
+              'stroke-linejoin': 'round',
+            })
+          : h.path.attr('d', part.d),
+      ),
+    )
+}

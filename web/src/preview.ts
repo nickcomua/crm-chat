@@ -23,6 +23,7 @@ const previewQrImage =
 const previewAccount = {
   id: 'preview',
   title: 'You',
+  network: 'telegram' as const,
   chats: [...fixtureChats],
 }
 
@@ -468,7 +469,9 @@ const previewModel = (screen: string): Model => {
   }
   if (screen === 'empty') {
     return UiStruct.evolve(shell(base), {
-      accounts: [{ id: 'preview', title: 'You', chats: [] }],
+      accounts: [
+        { id: 'preview', title: 'You', network: 'telegram', chats: [] },
+      ],
     })
   }
   // `?screen=topics`, `topic` and `comments` (topicsPreview.ts).

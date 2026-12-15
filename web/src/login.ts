@@ -1,11 +1,17 @@
 import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
+import { Network } from './networks'
+
 export const Login = UiSchema.TaggedEnum({
   Editing: {},
   Closed: {},
   Code: { id: Schema.String },
   Password: { id: Schema.String },
   Qr: { id: Schema.String, image: Schema.String },
+  // Add account: which network the new account is on.
+  Choosing: {},
+  // Logging in to a network other than Telegram (networkLogin.ts).
+  Network: { network: Network },
 })
 export type Login = typeof Login.Type
