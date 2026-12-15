@@ -1,0 +1,73 @@
+syntax = "proto2";
+package wa_msg_transport;
+
+import "WACommon.proto";
+message MessageTransport {
+  optional MessageTransport_Payload payload = 1;
+  optional MessageTransport_Protocol protocol = 2;
+}
+
+message MessageTransport_Payload {
+  optional .wa_common.SubProtocol applicationPayload = 1;
+  optional .wa_common.FutureProofBehavior futureProof = 3;
+}
+
+message MessageTransport_Protocol {
+  optional MessageTransport_Protocol_Integral integral = 1;
+  optional MessageTransport_Protocol_Ancillary ancillary = 2;
+}
+
+message MessageTransport_Protocol_Ancillary {
+  optional MessageTransport_Protocol_Ancillary_SenderKeyDistributionMessage skdm = 2;
+  optional DeviceListMetadata deviceListMetadata = 3;
+  optional MessageTransport_Protocol_Ancillary_ICDCParticipantDevices icdc = 4;
+  optional MessageTransport_Protocol_Ancillary_BackupDirective backupDirective = 5;
+}
+
+message MessageTransport_Protocol_Ancillary_BackupDirective {
+  optional string messageId = 1;
+  optional MessageTransportProtocolAncillaryBackupDirectiveActionType actionType = 2;
+  optional string supplementalKey = 3;
+}
+
+message MessageTransport_Protocol_Ancillary_ICDCParticipantDevices {
+  optional MessageTransport_Protocol_Ancillary_ICDCParticipantDevices_ICDCIdentityListDescription senderIdentity = 1;
+  repeated MessageTransport_Protocol_Ancillary_ICDCParticipantDevices_ICDCIdentityListDescription recipientIdentities = 2;
+  repeated string recipientUserJids = 3;
+}
+
+message MessageTransport_Protocol_Ancillary_ICDCParticipantDevices_ICDCIdentityListDescription {
+  optional int32 seq = 1;
+  optional bytes signingDevice = 2;
+  repeated bytes unknownDevices = 3;
+  repeated int32 unknownDeviceIds = 4;
+}
+
+message MessageTransport_Protocol_Ancillary_SenderKeyDistributionMessage {
+  optional string groupId = 1;
+  optional bytes axolotlSenderKeyDistributionMessage = 2;
+}
+
+message MessageTransport_Protocol_Integral {
+  optional bytes padding = 1;
+  optional MessageTransport_Protocol_Integral_DeviceSentMessage dsm = 2;
+}
+
+message MessageTransport_Protocol_Integral_DeviceSentMessage {
+  optional string destinationJid = 1;
+  optional string phash = 2;
+}
+
+message DeviceListMetadata {
+  optional bytes senderKeyHash = 1;
+  optional uint64 senderTimestamp = 2;
+  optional bytes recipientKeyHash = 8;
+  optional uint64 recipientTimestamp = 9;
+}
+
+enum MessageTransportProtocolAncillaryBackupDirectiveActionType {
+  MESSAGE_TRANSPORT_PROTOCOL_ANCILLARY_BACKUP_DIRECTIVE_ACTION_TYPE_NOOP = 0;
+  MESSAGE_TRANSPORT_PROTOCOL_ANCILLARY_BACKUP_DIRECTIVE_ACTION_TYPE_UPSERT = 1;
+  MESSAGE_TRANSPORT_PROTOCOL_ANCILLARY_BACKUP_DIRECTIVE_ACTION_TYPE_DELETE = 2;
+  MESSAGE_TRANSPORT_PROTOCOL_ANCILLARY_BACKUP_DIRECTIVE_ACTION_TYPE_UPSERT_AND_DELETE = 3;
+}

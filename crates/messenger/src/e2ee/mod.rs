@@ -3,3 +3,8 @@
 //! Meta's "Armadillo" message payloads.
 
 pub mod media;
+pub mod payload;
+pub mod proto;
+pub mod register;
+pub mod socket;
+pub mod store;

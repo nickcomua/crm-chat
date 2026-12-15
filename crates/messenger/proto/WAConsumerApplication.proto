@@ -1,0 +1,230 @@
+syntax = "proto2";
+package wa_consumer_application;
+
+import "WACommon.proto";
+message ConsumerApplication {
+  optional ConsumerApplication_Payload payload = 1;
+  optional ConsumerApplication_Metadata metadata = 2;
+}
+
+message ConsumerApplication_Payload {
+  oneof payload {
+    ConsumerApplication_Content content = 1;
+    ConsumerApplication_ApplicationData applicationData = 2;
+    ConsumerApplication_Signal signal = 3;
+    ConsumerApplication_SubProtocolPayload subProtocol = 4;
+  }
+}
+
+message ConsumerApplication_SubProtocolPayload {
+  optional .wa_common.FutureProofBehavior futureProof = 1;
+}
+
+message ConsumerApplication_Metadata {
+  optional ConsumerApplicationMetadataSpecialTextSize specialTextSize = 1;
+}
+
+message ConsumerApplication_Signal {
+}
+
+message ConsumerApplication_ApplicationData {
+  oneof applicationContent {
+    ConsumerApplication_RevokeMessage revoke = 1;
+  }
+}
+
+message ConsumerApplication_Content {
+  oneof content {
+    .wa_common.MessageText messageText = 1;
+    ConsumerApplication_ImageMessage imageMessage = 2;
+    ConsumerApplication_ContactMessage contactMessage = 3;
+    ConsumerApplication_LocationMessage locationMessage = 4;
+    ConsumerApplication_ExtendedTextMessage extendedTextMessage = 5;
+    ConsumerApplication_StatusTextMesage statusTextMessage = 6;
+    ConsumerApplication_DocumentMessage documentMessage = 7;
+    ConsumerApplication_AudioMessage audioMessage = 8;
+    ConsumerApplication_VideoMessage videoMessage = 9;
+    ConsumerApplication_ContactsArrayMessage contactsArrayMessage = 10;
+    ConsumerApplication_LiveLocationMessage liveLocationMessage = 11;
+    ConsumerApplication_StickerMessage stickerMessage = 12;
+    ConsumerApplication_GroupInviteMessage groupInviteMessage = 13;
+    ConsumerApplication_ViewOnceMessage viewOnceMessage = 14;
+    ConsumerApplication_ReactionMessage reactionMessage = 16;
+    ConsumerApplication_PollCreationMessage pollCreationMessage = 17;
+    ConsumerApplication_PollUpdateMessage pollUpdateMessage = 18;
+    ConsumerApplication_EditMessage editMessage = 19;
+  }
+}
+
+message ConsumerApplication_EditMessage {
+  optional .wa_common.MessageKey key = 1;
+  optional .wa_common.MessageText message = 2;
+  optional int64 timestampMs = 3;
+}
+
+message ConsumerApplication_PollAddOptionMessage {
+  repeated ConsumerApplication_Option pollOption = 1;
+}
+
+message ConsumerApplication_PollVoteMessage {
+  repeated bytes selectedOptions = 1;
+  optional int64 senderTimestampMs = 2;
+}
+
+message ConsumerApplication_PollEncValue {
+  optional bytes encPayload = 1;
+  optional bytes encIv = 2;
+}
+
+message ConsumerApplication_PollUpdateMessage {
+  optional .wa_common.MessageKey pollCreationMessageKey = 1;
+  optional ConsumerApplication_PollEncValue vote = 2;
+  optional ConsumerApplication_PollEncValue addOption = 3;
+}
+
+message ConsumerApplication_PollCreationMessage {
+  optional bytes encKey = 1;
+  optional string name = 2;
+  repeated ConsumerApplication_Option options = 3;
+  optional uint32 selectableOptionsCount = 4;
+}
+
+message ConsumerApplication_Option {
+  optional string optionName = 1;
+}
+
+message ConsumerApplication_ReactionMessage {
+  optional .wa_common.MessageKey key = 1;
+  optional string text = 2;
+  optional string groupingKey = 3;
+  optional int64 senderTimestampMs = 4;
+  optional string reactionMetadataDataclassData = 5;
+  optional int32 style = 6;
+}
+
+message ConsumerApplication_RevokeMessage {
+  optional .wa_common.MessageKey key = 1;
+}
+
+message ConsumerApplication_ViewOnceMessage {
+  oneof viewOnceContent {
+    ConsumerApplication_ImageMessage imageMessage = 1;
+    ConsumerApplication_VideoMessage videoMessage = 2;
+  }
+}
+
+message ConsumerApplication_GroupInviteMessage {
+  optional string groupJid = 1;
+  optional string inviteCode = 2;
+  optional int64 inviteExpiration = 3;
+  optional string groupName = 4;
+  optional bytes jpegThumbnail = 5;
+  optional .wa_common.MessageText caption = 6;
+}
+
+message ConsumerApplication_LiveLocationMessage {
+  optional ConsumerApplication_Location location = 1;
+  optional uint32 accuracyInMeters = 2;
+  optional float speedInMps = 3;
+  optional uint32 degreesClockwiseFromMagneticNorth = 4;
+  optional .wa_common.MessageText caption = 5;
+  optional int64 sequenceNumber = 6;
+  optional uint32 timeOffset = 7;
+}
+
+message ConsumerApplication_ContactsArrayMessage {
+  optional string displayName = 1;
+  repeated ConsumerApplication_ContactMessage contacts = 2;
+}
+
+message ConsumerApplication_ContactMessage {
+  optional .wa_common.SubProtocol contact = 1;
+}
+
+message ConsumerApplication_StatusTextMesage {
+  optional ConsumerApplication_ExtendedTextMessage text = 1;
+  optional fixed32 textArgb = 6;
+  optional fixed32 backgroundArgb = 7;
+  optional ConsumerApplicationStatusTextMesageFontType font = 8;
+}
+
+message ConsumerApplication_ExtendedTextMessage {
+  optional .wa_common.MessageText text = 1;
+  optional string matchedText = 2;
+  optional string canonicalUrl = 3;
+  optional string description = 4;
+  optional string title = 5;
+  optional .wa_common.SubProtocol thumbnail = 6;
+  optional ConsumerApplicationExtendedTextMessagePreviewType previewType = 7;
+}
+
+message ConsumerApplication_LocationMessage {
+  optional ConsumerApplication_Location location = 1;
+  optional string address = 2;
+}
+
+message ConsumerApplication_StickerMessage {
+  optional .wa_common.SubProtocol sticker = 1;
+}
+
+message ConsumerApplication_DocumentMessage {
+  optional .wa_common.SubProtocol document = 1;
+  optional string fileName = 2;
+}
+
+message ConsumerApplication_VideoMessage {
+  optional .wa_common.SubProtocol video = 1;
+  optional .wa_common.MessageText caption = 2;
+}
+
+message ConsumerApplication_AudioMessage {
+  optional .wa_common.SubProtocol audio = 1;
+  optional bool ptt = 2;
+}
+
+message ConsumerApplication_ImageMessage {
+  optional .wa_common.SubProtocol image = 1;
+  optional .wa_common.MessageText caption = 2;
+}
+
+message ConsumerApplication_InteractiveAnnotation {
+  oneof action {
+    ConsumerApplication_Location location = 2;
+  }
+  repeated ConsumerApplication_Point polygonVertices = 1;
+}
+
+message ConsumerApplication_Point {
+  optional double x = 1;
+  optional double y = 2;
+}
+
+message ConsumerApplication_Location {
+  optional double degreesLatitude = 1;
+  optional double degreesLongitude = 2;
+  optional string name = 3;
+}
+
+message ConsumerApplication_MediaPayload {
+  optional .wa_common.SubProtocol protocol = 1;
+}
+
+enum ConsumerApplicationMetadataSpecialTextSize {
+  CONSUMER_APPLICATION_METADATA_SPECIAL_TEXT_SIZE_SMALL = 1;
+  CONSUMER_APPLICATION_METADATA_SPECIAL_TEXT_SIZE_MEDIUM = 2;
+  CONSUMER_APPLICATION_METADATA_SPECIAL_TEXT_SIZE_LARGE = 3;
+}
+
+enum ConsumerApplicationStatusTextMesageFontType {
+  CONSUMER_APPLICATION_STATUS_TEXT_MESAGE_FONT_TYPE_SANS_SERIF = 0;
+  CONSUMER_APPLICATION_STATUS_TEXT_MESAGE_FONT_TYPE_SERIF = 1;
+  CONSUMER_APPLICATION_STATUS_TEXT_MESAGE_FONT_TYPE_NORICAN_REGULAR = 2;
+  CONSUMER_APPLICATION_STATUS_TEXT_MESAGE_FONT_TYPE_BRYNDAN_WRITE = 3;
+  CONSUMER_APPLICATION_STATUS_TEXT_MESAGE_FONT_TYPE_BEBASNEUE_REGULAR = 4;
+  CONSUMER_APPLICATION_STATUS_TEXT_MESAGE_FONT_TYPE_OSWALD_HEAVY = 5;
+}
+
+enum ConsumerApplicationExtendedTextMessagePreviewType {
+  CONSUMER_APPLICATION_EXTENDED_TEXT_MESSAGE_PREVIEW_TYPE_NONE = 0;
+  CONSUMER_APPLICATION_EXTENDED_TEXT_MESSAGE_PREVIEW_TYPE_VIDEO = 1;
+}

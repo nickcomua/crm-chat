@@ -1,0 +1,191 @@
+syntax = "proto2";
+package wa_media_transport;
+
+import "WACommon.proto";
+message WAMediaTransport {
+  optional WAMediaTransport_Integral integral = 1;
+  optional WAMediaTransport_Ancillary ancillary = 2;
+}
+
+message WAMediaTransport_Ancillary {
+  optional uint64 fileLength = 1;
+  optional string mimetype = 2;
+  optional WAMediaTransport_Ancillary_Thumbnail thumbnail = 3;
+  optional string objectId = 4;
+}
+
+message WAMediaTransport_Ancillary_Thumbnail {
+  optional bytes jpegThumbnail = 1;
+  optional WAMediaTransport_Ancillary_Thumbnail_DownloadableThumbnail downloadableThumbnail = 2;
+  optional uint32 thumbnailWidth = 3;
+  optional uint32 thumbnailHeight = 4;
+}
+
+message WAMediaTransport_Ancillary_Thumbnail_DownloadableThumbnail {
+  optional bytes fileSha256 = 1;
+  optional bytes fileEncSha256 = 2;
+  optional string directPath = 3;
+  optional bytes mediaKey = 4;
+  optional int64 mediaKeyTimestamp = 5;
+  optional string objectId = 6;
+  optional bytes thumbnailScansSidecar = 7;
+  repeated uint32 thumbnailScanLengths = 8;
+}
+
+message WAMediaTransport_Integral {
+  optional bytes fileSha256 = 1;
+  optional bytes mediaKey = 2;
+  optional bytes fileEncSha256 = 3;
+  optional string directPath = 4;
+  optional int64 mediaKeyTimestamp = 5;
+}
+
+message ImageTransport {
+  optional ImageTransport_Integral integral = 1;
+  optional ImageTransport_Ancillary ancillary = 2;
+}
+
+message ImageTransport_Ancillary {
+  optional uint32 height = 1;
+  optional uint32 width = 2;
+  optional bytes scansSidecar = 3;
+  repeated uint32 scanLengths = 4;
+  optional bytes midQualityFileSha256 = 5;
+  optional ImageTransportAncillaryHdType hdType = 6;
+  repeated float memoriesConceptScores = 7 [packed=true];
+  repeated uint32 memoriesConceptIds = 8 [packed=true];
+}
+
+message ImageTransport_Integral {
+  optional WAMediaTransport transport = 1;
+}
+
+message VideoTransport {
+  optional VideoTransport_Integral integral = 1;
+  optional VideoTransport_Ancillary ancillary = 2;
+}
+
+message VideoTransport_Ancillary {
+  optional uint32 seconds = 1;
+  optional .wa_common.MessageText caption = 2;
+  optional bool gifPlayback = 3;
+  optional uint32 height = 4;
+  optional uint32 width = 5;
+  optional bytes sidecar = 6;
+  optional VideoTransportAncillaryAttribution gifAttribution = 7;
+  optional string accessibilityLabel = 8;
+  optional bool isHd = 9;
+}
+
+message VideoTransport_Integral {
+  optional WAMediaTransport transport = 1;
+}
+
+message AudioTransport {
+  optional AudioTransport_Integral integral = 1;
+  optional AudioTransport_Ancillary ancillary = 2;
+}
+
+message AudioTransport_Ancillary {
+  optional uint32 seconds = 1;
+  optional AudioTransport_Ancillary_AvatarAudio avatarAudio = 2;
+  optional string waveformData = 3;
+  optional bytes waveform = 4;
+}
+
+message AudioTransport_Ancillary_AvatarAudio {
+  optional uint32 poseId = 1;
+  repeated AudioTransport_Ancillary_AvatarAudio_DownloadableAvatarAnimations avatarAnimations = 2;
+}
+
+message AudioTransport_Ancillary_AvatarAudio_DownloadableAvatarAnimations {
+  optional bytes fileSha256 = 1;
+  optional bytes fileEncSha256 = 2;
+  optional string directPath = 3;
+  optional bytes mediaKey = 4;
+  optional int64 mediaKeyTimestamp = 5;
+  optional string objectId = 6;
+  optional AudioTransportAncillaryAvatarAudioAnimationsType animationsType = 7;
+}
+
+message AudioTransport_Integral {
+  optional WAMediaTransport transport = 1;
+  optional AudioTransportIntegralAudioFormat audioFormat = 2;
+}
+
+message DocumentTransport {
+  optional DocumentTransport_Integral integral = 1;
+  optional DocumentTransport_Ancillary ancillary = 2;
+}
+
+message DocumentTransport_Ancillary {
+  optional uint32 pageCount = 1;
+}
+
+message DocumentTransport_Integral {
+  optional WAMediaTransport transport = 1;
+}
+
+message StickerTransport {
+  optional StickerTransport_Integral integral = 1;
+  optional StickerTransport_Ancillary ancillary = 2;
+}
+
+message StickerTransport_Ancillary {
+  optional uint32 pageCount = 1;
+  optional uint32 height = 2;
+  optional uint32 width = 3;
+  optional uint32 firstFrameLength = 4;
+  optional bytes firstFrameSidecar = 5;
+  optional string mustacheText = 6;
+  optional bool isThirdParty = 7;
+  optional string receiverFetchId = 8;
+  optional string accessibilityLabel = 9;
+}
+
+message StickerTransport_Integral {
+  optional WAMediaTransport transport = 1;
+  optional bool isAnimated = 2;
+  optional string receiverFetchId = 3;
+}
+
+message ContactTransport {
+  optional ContactTransport_Integral integral = 1;
+  optional ContactTransport_Ancillary ancillary = 2;
+}
+
+message ContactTransport_Ancillary {
+  optional string displayName = 1;
+}
+
+message ContactTransport_Integral {
+  oneof contact {
+    string vcard = 1;
+    WAMediaTransport downloadableVcard = 2;
+  }
+}
+
+enum ImageTransportAncillaryHdType {
+  IMAGE_TRANSPORT_ANCILLARY_HD_TYPE_NONE = 0;
+  IMAGE_TRANSPORT_ANCILLARY_HD_TYPE_LQ_4K = 1;
+  IMAGE_TRANSPORT_ANCILLARY_HD_TYPE_HQ_4K = 2;
+}
+
+enum VideoTransportAncillaryAttribution {
+  VIDEO_TRANSPORT_ANCILLARY_ATTRIBUTION_NONE = 0;
+  VIDEO_TRANSPORT_ANCILLARY_ATTRIBUTION_GIPHY = 1;
+  VIDEO_TRANSPORT_ANCILLARY_ATTRIBUTION_TENOR = 2;
+}
+
+enum AudioTransportAncillaryAvatarAudioAnimationsType {
+  AUDIO_TRANSPORT_ANCILLARY_AVATAR_AUDIO_ANIMATIONS_TYPE_TALKING_A = 0;
+  AUDIO_TRANSPORT_ANCILLARY_AVATAR_AUDIO_ANIMATIONS_TYPE_IDLE_A = 1;
+  AUDIO_TRANSPORT_ANCILLARY_AVATAR_AUDIO_ANIMATIONS_TYPE_TALKING_B = 2;
+  AUDIO_TRANSPORT_ANCILLARY_AVATAR_AUDIO_ANIMATIONS_TYPE_IDLE_B = 3;
+  AUDIO_TRANSPORT_ANCILLARY_AVATAR_AUDIO_ANIMATIONS_TYPE_BACKGROUND = 4;
+}
+
+enum AudioTransportIntegralAudioFormat {
+  AUDIO_TRANSPORT_INTEGRAL_AUDIO_FORMAT_UNKNOWN = 0;
+  AUDIO_TRANSPORT_INTEGRAL_AUDIO_FORMAT_OPUS = 1;
+}

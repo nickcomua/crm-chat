@@ -24,6 +24,20 @@ tracing = "0.1"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 webpki-roots = "1"
+# Encrypted chats: the WhatsApp protocol pieces of whatsapp-rust (MIT), the
+# same 0.8 versions crates/whatsapp uses, so the build has one copy.
+# Noise handshake and framing, the binary stanza codec, Signal sessions,
+# media encryption.
+wacore = { version = "0.8", default-features = false }
+wacore-binary = { version = "0.8", default-features = false }
+wacore-libsignal = { version = "0.8", default-features = false }
+wacore-noise = { version = "0.8", default-features = false }
+waproto = { version = "0.8", default-features = false }
+# Meta's message payloads (`proto/`, generated into `src/e2ee/proto/`).
+prost = "0.14"
+hmac = "0.13"
+async-trait = "0.1"
+sha2 = "0.11"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full"] }

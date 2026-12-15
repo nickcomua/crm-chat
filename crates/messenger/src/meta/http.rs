@@ -69,6 +69,10 @@ pub enum Fetch {
     Api,
     /// An image, video or file from the CDN.
     Media,
+    /// `fetch` from the page to another facebook.com host without
+    /// credentials (the browser's default for a cross-origin fetch): no
+    /// cookies.
+    CrossOrigin,
 }
 
 /// One account's HTTP client. Cheap to clone; clones share the cookie jar.
@@ -192,6 +196,14 @@ impl Http {
                     if same_site { "same-origin" } else { "same-site" },
                 );
             }
+            Fetch::CrossOrigin => {
+                put("accept", "*/*");
+                put("origin", self.origin.as_str().trim_end_matches('/'));
+                put("referer", self.origin.as_str());
+                put("sec-fetch-dest", "empty");
+                put("sec-fetch-mode", "cors");
+                put("sec-fetch-site", "same-site");
+            }
             Fetch::Media => {
                 put("accept", "*/*");
                 put("referer", self.origin.as_str());
@@ -200,8 +212,10 @@ impl Http {
                 put("sec-fetch-site", "cross-site");
             }
         }
-        if let Some(cookie) = self.cookie_header(url) {
-            put("cookie", &cookie);
+        if fetch != Fetch::CrossOrigin {
+            if let Some(cookie) = self.cookie_header(url) {
+                put("cookie", &cookie);
+            }
         }
         headers
     }
