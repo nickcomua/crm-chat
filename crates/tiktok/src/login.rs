@@ -273,6 +273,7 @@ impl QrLogin {
         let responses = futures_util::future::join_all(requests).await;
 
         let mut step = LoginStep::Waiting;
+        let mut answered = false;
         let mut last_error = None;
         for response in responses {
             let response = match response {
@@ -305,6 +306,7 @@ impl QrLogin {
                 last_error = Some(Error::Refused { code: reply.data.error_code, message: reply.data.description });
                 continue;
             }
+            answered = true;
             match reply.data.status.as_str() {
                 "confirmed" => {
                     if !reply.data.redirect_url.is_empty() {
@@ -317,9 +319,9 @@ impl QrLogin {
                 _ => {}
             }
         }
-        match (step, last_error) {
-            (LoginStep::Waiting, Some(e)) => Err(e),
-            (step, _) => Ok(step),
+        match last_error {
+            Some(e) if !answered => Err(e),
+            _ => Ok(step),
         }
     }
 
