@@ -38,17 +38,6 @@ pub(crate) struct Page {
     pub cookies: Vec<(String, String)>,
 }
 
-impl Page {
-    /// The cookies as one `Cookie` request header value.
-    pub fn cookie_header(&self) -> String {
-        self.cookies
-            .iter()
-            .map(|(name, value)| format!("{name}={value}"))
-            .collect::<Vec<_>>()
-            .join("; ")
-    }
-}
-
 /// The shared HTTP client.
 #[derive(Clone)]
 pub(crate) struct Http {
@@ -129,30 +118,6 @@ impl Http {
             body,
             cookies,
         })
-    }
-
-    /// GETs JSON, failing on a non-2xx status.
-    pub async fn get_json<R: DeserializeOwned>(
-        &self,
-        url: &str,
-        headers: &[(&str, &str)],
-    ) -> Result<(String, R)> {
-        let response = self
-            .client
-            .get(url)
-            .headers(header_map(headers)?)
-            .send()
-            .await?;
-        let status = response.status();
-        let final_url = response.url().to_string();
-        if !status.is_success() {
-            return Err(Error::Status {
-                url: final_url,
-                status: status.as_u16(),
-            });
-        }
-        let bytes = response.bytes().await?;
-        Ok((final_url, serde_json::from_slice(&bytes)?))
     }
 
     /// POSTs a JSON body and reads a JSON answer, failing on a non-2xx status.

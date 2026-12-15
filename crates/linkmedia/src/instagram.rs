@@ -154,6 +154,7 @@ struct Media {
     video_versions: Option<Vec<VideoVersion>>,
     #[serde(default, deserialize_with = "de::opt_f64")]
     video_duration: Option<f64>,
+    video_dash_manifest: Option<String>,
     carousel_media: Option<Vec<Media>>,
     caption: Option<Caption>,
     user: Option<User>,
@@ -281,7 +282,29 @@ fn video_item(url: &str, width: Option<u32>, height: Option<u32>, duration: Opti
     }
 }
 
+/// Seconds from an MPD's `mediaPresentationDuration="PT0H0M4.967S"`.
+fn dash_duration(mpd: &str) -> Option<f64> {
+    let marker = "mediaPresentationDuration=\"";
+    let start = mpd.find(marker)? + marker.len();
+    let value = &mpd[start..start + mpd[start..].find('"')?];
+    let mut rest = value.strip_prefix("PT")?;
+    let mut seconds = 0.0;
+    for (unit, scale) in [('H', 3600.0), ('M', 60.0), ('S', 1.0)] {
+        if let Some((number, after)) = rest.split_once(unit) {
+            seconds += number.parse::<f64>().ok()? * scale;
+            rest = after;
+        }
+    }
+    Some(seconds)
+}
+
 impl Media {
+    fn duration(&self) -> Option<f64> {
+        self.video_duration
+            .or_else(|| dash_duration(self.video_dash_manifest.as_deref()?))
+            .filter(|d| *d > 0.0)
+    }
+
     fn is_video(&self) -> bool {
         self.media_type == 2 || (self.media_type == 0 && self.video_versions.as_ref().is_some_and(|v| !v.is_empty()))
     }
@@ -318,7 +341,7 @@ impl Media {
                 (Some(w), Some(h)) => (Some(w), Some(h)),
                 _ => (self.original_width, self.original_height),
             };
-            Some(video_item(&best.url, width, height, self.video_duration, stem))
+            Some(video_item(&best.url, width, height, self.duration(), stem))
         } else {
             let mut item = self.best_image()?;
             item.file_name = format!("{stem}{}", item.file_name);
@@ -366,7 +389,7 @@ fn media_from_api(media: Media, code: &str) -> Result<LinkMedia> {
             .collect();
         (Kind::Photos, items, None)
     } else if media.is_video() {
-        (Kind::Video, media.item(&stem).into_iter().collect(), media.video_duration)
+        (Kind::Video, media.item(&stem).into_iter().collect(), media.duration())
     } else {
         (Kind::Photos, media.item(&stem).into_iter().collect(), None)
     };
@@ -491,7 +514,7 @@ impl Instagram {
         Instagram { auth }
     }
 
-    async fn from_api(&self, http: &Http, session: &InstagramSession, code: &str, reel: bool) -> Result<LinkMedia> {
+    async fn via_api(&self, http: &Http, session: &InstagramSession, code: &str, reel: bool) -> Result<LinkMedia> {
         let pk = shortcode_to_pk(code).ok_or_else(|| Error::Unsupported(code.to_owned()))?;
         let referer = post_url(code, reel);
         let mut headers = vec![
@@ -539,7 +562,7 @@ impl Instagram {
         media_from_api(media, code)
     }
 
-    async fn from_page(&self, http: &Http, code: &str, reel: bool) -> Result<LinkMedia> {
+    async fn via_page(&self, http: &Http, code: &str, reel: bool) -> Result<LinkMedia> {
         let mut headers = vec![("User-Agent", BROWSER_UA)];
         headers.extend_from_slice(NAVIGATE);
         let page = http.get_page(&post_url(code, reel), &headers).await?;
@@ -558,7 +581,7 @@ impl Instagram {
         media_from_page(&page.body, code)
     }
 
-    async fn from_embed(&self, http: &Http, code: &str) -> Result<LinkMedia> {
+    async fn via_embed(&self, http: &Http, code: &str) -> Result<LinkMedia> {
         let headers = [
             ("User-Agent", BROWSER_UA),
             ("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
@@ -604,17 +627,17 @@ impl Extractor for Instagram {
             }
         };
         if let Some(session) = self.auth.as_ref().and_then(|auth| auth.session()) {
-            match self.from_api(http, &session, &code, reel).await {
+            match self.via_api(http, &session, &code, reel).await {
                 Ok(media) => return Ok(media),
                 Err(error @ Error::Unavailable { .. }) => return Err(error),
                 // A refused or broken session: try the logged-out routes.
                 Err(_) => {}
             }
         }
-        match self.from_page(http, &code, reel).await {
+        match self.via_page(http, &code, reel).await {
             Ok(media) => Ok(media),
             Err(page_error @ (Error::LoginRequired { .. } | Error::Extract { .. })) => {
-                self.from_embed(http, &code).await.map_err(|embed_error| match embed_error {
+                self.via_embed(http, &code).await.map_err(|embed_error| match embed_error {
                     Error::LoginRequired { .. } | Error::Extract { .. } => page_error,
                     other => other,
                 })
@@ -703,7 +726,7 @@ mod tests {
             names,
             ["instagram-BQ0eAlwhDrw-01.mp4", "instagram-BQ0eAlwhDrw-02.jpg", "instagram-BQ0eAlwhDrw-03.mp4"]
         );
-        assert_eq!((media.items[0].width, media.items[0].height), (Some(720), Some(720)));
+        assert_eq!((media.items[0].width, media.items[0].height), (Some(640), Some(640)));
         assert_eq!(media.thumbnail.as_ref().unwrap().file_name, "instagram-BQ0eAlwhDrw-cover.jpg");
     }
 
@@ -714,8 +737,8 @@ mod tests {
         assert_eq!(media.url, "https://www.instagram.com/reel/Chunk8-jurw/");
         assert_eq!(media.items.len(), 1);
         assert_eq!(media.items[0].file_name, "instagram-Chunk8-jurw.mp4");
-        assert_eq!((media.items[0].width, media.items[0].height), (Some(1080), Some(1920)));
-        assert_eq!(media.duration, Some(4.97));
+        assert_eq!((media.items[0].width, media.items[0].height), (Some(720), Some(1280)));
+        assert_eq!(media.duration, Some(4.967), "from the DASH manifest");
     }
 
     #[test]
@@ -749,6 +772,13 @@ mod tests {
                 handle: Some("example.account".into())
             })
         );
+    }
+
+    #[test]
+    fn reads_dash_durations() {
+        assert_eq!(dash_duration(r#"<MPD mediaPresentationDuration="PT0H0M4.967S">"#), Some(4.967));
+        assert_eq!(dash_duration(r#"<MPD mediaPresentationDuration="PT1M30S">"#), Some(90.0));
+        assert_eq!(dash_duration("<MPD>"), None);
     }
 
     #[test]

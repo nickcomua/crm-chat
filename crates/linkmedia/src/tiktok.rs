@@ -109,7 +109,7 @@ struct ItemInfo {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ItemStruct {
-    #[serde(deserialize_with = "de::id_string")]
+    #[serde(default, deserialize_with = "de::id_string")]
     id: String,
     #[serde(default, deserialize_with = "de::null_string")]
     desc: String,
@@ -306,6 +306,9 @@ fn media_from_page(html: &str, cookies: &str) -> Result<LinkMedia> {
         .item_info
         .and_then(|info| info.item_struct)
         .ok_or_else(|| extract(SITE, "no itemStruct"))?;
+    if post.id.is_empty() {
+        return Err(extract(SITE, "itemStruct without an id"));
+    }
     let id = post.id;
     let stem = format!("tiktok-{id}");
     let author = post.author.and_then(|a| {
@@ -580,8 +583,8 @@ mod tests {
     fn video_post_from_fixture() {
         let media = media_from_page(&fixture("tiktok-video.html"), "tt_chain_token=abc").unwrap();
         assert_eq!(media.kind, Kind::Video);
-        assert_eq!(media.id, "7047596209028074758");
-        assert_eq!(media.url, "https://www.tiktok.com/@example.creator/video/7047596209028074758");
+        assert_eq!(media.id, "7000000000000000001");
+        assert_eq!(media.url, "https://www.tiktok.com/@example.creator/video/7000000000000000001");
         assert_eq!(
             media.author,
             Some(Author {
@@ -594,7 +597,7 @@ mod tests {
         assert_eq!(media.items.len(), 1);
         let item = &media.items[0];
         assert_eq!(item.kind, ItemKind::Video);
-        assert_eq!(item.file_name, "tiktok-7047596209028074758.mp4");
+        assert_eq!(item.file_name, "tiktok-7000000000000000001.mp4");
         assert_eq!((item.width, item.height, item.size), (Some(576), Some(1024), Some(5_076_682)));
         let Source::Http(source) = &item.source else { panic!("video is one file") };
         assert!(source.url.contains("normal_540"), "the best H.264 rendition: {}", source.url);
@@ -602,7 +605,7 @@ mod tests {
         assert!(source.headers.contains(&("Referer".into(), REFERER.into())));
         assert_eq!(media.expires_at, Some(1_797_515_033));
         let thumb = media.thumbnail.unwrap();
-        assert_eq!(thumb.file_name, "tiktok-7047596209028074758-cover.jpg");
+        assert_eq!(thumb.file_name, "tiktok-7000000000000000001-cover.jpg");
     }
 
     #[test]
@@ -612,10 +615,10 @@ mod tests {
         assert_eq!(media.items.len(), 4, "three photos and the music");
         let kinds: Vec<ItemKind> = media.items.iter().map(|i| i.kind).collect();
         assert_eq!(kinds, [ItemKind::Photo, ItemKind::Photo, ItemKind::Photo, ItemKind::Audio]);
-        assert_eq!(media.items[0].file_name, "tiktok-7498924643227536645-01.jpg");
-        assert_eq!(media.items[2].file_name, "tiktok-7498924643227536645-03.jpg");
+        assert_eq!(media.items[0].file_name, "tiktok-7000000000000000002-01.jpg");
+        assert_eq!(media.items[2].file_name, "tiktok-7000000000000000002-03.jpg");
         assert_eq!((media.items[0].width, media.items[0].height), (Some(1080), Some(1080)));
-        assert_eq!(media.items[3].file_name, "tiktok-7498924643227536645-music.mp3");
+        assert_eq!(media.items[3].file_name, "tiktok-7000000000000000002-music.mp3");
         assert_eq!(media.items[3].duration, Some(179.0));
         assert!(media.thumbnail.is_some());
     }

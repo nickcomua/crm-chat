@@ -420,7 +420,7 @@ pub fn merge(inputs: &[&Path], output: &Path) -> Result<()> {
         out.write_all(&moof)?;
         let file = &mut opened[fragment.input].file;
         file.seek(SeekFrom::Start(fragment.mdat_start))?;
-        let copied = io::copy(&mut file.by_ref().take(fragment.mdat_size), &mut out)?;
+        let copied = io::copy(&mut Read::take(&mut *file, fragment.mdat_size), &mut out)?;
         if copied != fragment.mdat_size {
             return Err(err("an input ended inside an mdat"));
         }
