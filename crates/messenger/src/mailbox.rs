@@ -229,6 +229,12 @@ impl Mailbox {
         self.dgw.close();
     }
 
+    /// A person's name, when the mailbox knows them.
+    pub fn contact_name(&self, user_id: &str) -> Option<String> {
+        let id: i64 = user_id.parse().ok()?;
+        self.lock().name_of(id)
+    }
+
     /// A message the mailbox has.
     pub fn message(&self, message_id: &str) -> Option<Message> {
         let inner = self.lock();

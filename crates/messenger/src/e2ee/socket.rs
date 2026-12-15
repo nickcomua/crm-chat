@@ -14,6 +14,8 @@ use wacore_binary::Node;
 use wacore_noise::framing::{encode_frame, FrameDecoder};
 use wacore_noise::{NoiseCipher, XxHandshakeState};
 
+use super::stanza::Stanza;
+
 use crate::Error;
 
 pub const ENDPOINT: &str = "wss://web-chat-e2ee.facebook.com/ws/chat";
@@ -28,7 +30,7 @@ pub enum SocketEvent {
 /// A connected, authenticated encrypted-chat socket.
 #[derive(Clone)]
 pub struct Socket {
-    outgoing: mpsc::UnboundedSender<Option<Node>>,
+    outgoing: mpsc::UnboundedSender<Option<Stanza>>,
 }
 
 type Ws =
@@ -110,8 +112,8 @@ impl Socket {
         Ok((Socket { outgoing }, events_rx))
     }
 
-    pub fn send(&self, node: Node) {
-        let _ = self.outgoing.send(Some(node));
+    pub fn send(&self, stanza: Stanza) {
+        let _ = self.outgoing.send(Some(stanza));
     }
 
     pub fn close(&self) {
@@ -128,7 +130,7 @@ async fn run(
     mut decoder: FrameDecoder,
     write: NoiseCipher,
     read: NoiseCipher,
-    mut outgoing: mpsc::UnboundedReceiver<Option<Node>>,
+    mut outgoing: mpsc::UnboundedReceiver<Option<Stanza>>,
     events: mpsc::UnboundedSender<SocketEvent>,
 ) {
     let (mut sink, mut stream) = ws.split();
@@ -152,18 +154,12 @@ async fn run(
         }
         tokio::select! {
             node = outgoing.recv() => {
-                let Some(Some(node)) = node else {
+                let Some(Some(stanza)) = node else {
                     let _ = sink.send(WsMessage::Close(None)).await;
                     break "closed by the client".to_owned();
                 };
-                tracing::trace!(stanza = %node_summary(&node), "e2ee out");
-                let plain = match wacore_binary::marshal::marshal(&node) {
-                    Ok(bytes) => bytes,
-                    Err(e) => {
-                        tracing::warn!("unencodable stanza: {e}");
-                        continue;
-                    }
-                };
+                tracing::trace!(tag = %stanza.tag, attrs = ?stanza.attrs, "e2ee out");
+                let plain = stanza.encode();
                 let cipher = match write.encrypt_with_counter(write_counter, &plain) {
                     Ok(bytes) => bytes,
                     Err(e) => break format!("noise encrypt: {e}"),

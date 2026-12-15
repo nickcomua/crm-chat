@@ -57,8 +57,8 @@ pub struct Transport {
     pub sender_key: Option<(String, Vec<u8>)>,
 }
 
-/// Strips the random padding of a decrypted Signal plaintext: its last byte
-/// says how many bytes to remove.
+/// Strips WhatsApp-style random padding (its last byte says how many bytes
+/// to remove). Messenger's transports carry their padding inside instead.
 pub fn unpad(mut plaintext: Vec<u8>) -> Result<Vec<u8>, Error> {
     let pad = *plaintext
         .last()

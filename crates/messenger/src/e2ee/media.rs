@@ -33,6 +33,139 @@ pub enum MediaType {
     Sticker,
 }
 
+impl MediaType {
+    fn wacore(self) -> wacore::download::MediaType {
+        match self {
+            MediaType::Image => wacore::download::MediaType::Image,
+            MediaType::Video => wacore::download::MediaType::Video,
+            MediaType::Audio => wacore::download::MediaType::Audio,
+            MediaType::Document => wacore::download::MediaType::Document,
+            MediaType::Sticker => wacore::download::MediaType::Sticker,
+        }
+    }
+
+    /// The upload's `media_type` header.
+    fn upload_name(self) -> &'static str {
+        match self {
+            MediaType::Image => "image",
+            MediaType::Video => "video",
+            MediaType::Audio => "audio",
+            MediaType::Document => "document",
+            MediaType::Sticker => "sticker",
+        }
+    }
+}
+
+/// The CDN host that serves every encrypted file's direct path.
+const DOWNLOAD_HOST: &str = "https://scontent.xx.fbcdn.net";
+
+/// Downloads and decrypts an encrypted chat's file.
+pub async fn download(
+    http: &crate::meta::http::Http,
+    media: &EncryptedMedia,
+) -> Result<Vec<u8>, crate::Error> {
+    let url = url::Url::parse(&format!("{DOWNLOAD_HOST}{}", media.direct_path))
+        .map_err(|e| crate::Error::Protocol(format!("bad direct path: {e}")))?;
+    let response = http.get(url, crate::meta::http::Fetch::Media).await?;
+    if response.status != 200 {
+        return Err(crate::Error::Http(format!(
+            "the file answered HTTP {}",
+            response.status
+        )));
+    }
+    let plain = wacore::download::DownloadUtils::verify_and_decrypt(
+        &response.body,
+        &media.media_key,
+        media.media_type.wacore(),
+    )
+    .map_err(|e| crate::Error::Protocol(format!("could not decrypt the file: {e}")))?;
+    if !media.file_sha256.is_empty() {
+        use sha2::Digest;
+        if sha2::Sha256::digest(&plain).as_slice() != media.file_sha256.as_slice() {
+            return Err(crate::Error::Protocol(
+                "the file does not match its hash".to_owned(),
+            ));
+        }
+    }
+    Ok(plain)
+}
+
+/// What an upload returns.
+#[derive(Deserialize)]
+struct UploadAnswer {
+    direct_path: String,
+    #[serde(default)]
+    object_id: Option<String>,
+}
+
+/// Encrypts a file and uploads it as the web client does
+/// (`/uploads/messenger_eb/<encrypted file hash>`). Returns the encrypted
+/// file's description and its object id.
+pub async fn upload(
+    http: &crate::meta::http::Http,
+    graphql: &crate::meta::graphql::GraphQl,
+    plain: &[u8],
+    media_type: MediaType,
+) -> Result<(EncryptedMedia, Option<String>), crate::Error> {
+    use base64::Engine;
+    let encrypted = wacore::upload::encrypt_media(plain, media_type.wacore())
+        .map_err(|e| crate::Error::Protocol(format!("could not encrypt the file: {e}")))?;
+    let b64 = |bytes: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+    let name = b64(&encrypted.file_enc_sha256);
+    let token: [u8; 32] = rand::random();
+    let mut url = http
+        .origin()
+        .join(&format!("/uploads/messenger_eb/{name}"))
+        .map_err(|e| crate::Error::Protocol(format!("upload URL: {e}")))?;
+    {
+        let mut query = url.query_pairs_mut();
+        query.append_pair("direct_ip", "0");
+        query.append_pair("token", &b64(&token));
+        for (key, value) in graphql.request_params() {
+            if key != "av" {
+                query.append_pair(&key, &value);
+            }
+        }
+    }
+    let length = encrypted.data_to_upload.len().to_string();
+    let response = http
+        .send(
+            reqwest::Method::POST,
+            url,
+            crate::meta::http::Fetch::Api,
+            &[
+                ("offset", "0".to_owned()),
+                ("x-entity-length", length),
+                ("x-entity-name", name.clone()),
+                ("x-entity-type", "application/octet-stream".to_owned()),
+                ("desired_upload_handler", "encrypted_backups".to_owned()),
+                ("media_type", media_type.upload_name().to_owned()),
+            ],
+            Some(crate::meta::http::Body::Bytes {
+                content_type: "application/octet-stream".to_owned(),
+                data: encrypted.data_to_upload.clone(),
+            }),
+        )
+        .await?;
+    let answer: UploadAnswer = serde_json::from_slice(&response.body).map_err(|e| {
+        crate::Error::Protocol(format!(
+            "the upload answered HTTP {}: {e}: {}",
+            response.status,
+            String::from_utf8_lossy(&response.body[..response.body.len().min(300)])
+        ))
+    })?;
+    Ok((
+        EncryptedMedia {
+            direct_path: answer.direct_path,
+            media_key: encrypted.media_key.to_vec(),
+            file_sha256: encrypted.file_sha256.to_vec(),
+            file_enc_sha256: encrypted.file_enc_sha256.to_vec(),
+            media_type,
+        },
+        answer.object_id,
+    ))
+}
+
 mod base64_bytes {
     use base64::Engine;
     use serde::{Deserialize, Deserializer, Serializer};

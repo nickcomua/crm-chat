@@ -1,0 +1,352 @@
+//! One Messenger account: the mailbox and the encrypted chats together,
+//! behind one API in the page's words.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc;
+
+use crate::bootstrap::PageConfig;
+use crate::e2ee::client::{E2ee, E2eeOptions};
+use crate::e2ee::media::MediaType;
+use crate::e2ee::payload::{Outgoing, UploadedMedia};
+use crate::mailbox::Mailbox;
+use crate::meta::graphql::{GraphQl, PageTokens};
+use crate::meta::http::{Fetch, Http};
+use crate::types::{
+    Chat, ChatId, ChatKind, Event, HistoryCursor, HistoryPage, Media, MediaKind, MediaSource,
+    Message, ReplyTo, Transport,
+};
+use crate::{Error, Session};
+
+pub use crate::e2ee::client::ReceiptPolicy;
+
+/// How the client behaves.
+#[derive(Debug, Clone, Default)]
+pub struct ClientOptions {
+    /// Which chats get delivery receipts from the encrypted-chat device.
+    pub receipts: ReceiptPolicy,
+}
+
+/// What the client keeps between runs besides the login and the device.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClientState {
+    /// The gateway's device id for this client (a UUID).
+    gateway_device_id: String,
+    /// Lightspeed database cursors, to resume syncing.
+    cursors: HashMap<i64, String>,
+}
+
+const STATE_FILE: &str = "state.json";
+
+impl ClientState {
+    fn load(dir: &Path) -> Self {
+        std::fs::read(dir.join(STATE_FILE))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    fn save(&self, dir: &Path) -> Result<(), Error> {
+        let bytes = serde_json::to_vec_pretty(self).expect("state serializes");
+        crate::store::write_private(&dir.join(STATE_FILE), &bytes)
+    }
+}
+
+/// A file to send.
+pub struct Upload<'a> {
+    pub kind: MediaKind,
+    pub bytes: &'a [u8],
+    pub name: &'a str,
+    pub mime: &'a str,
+    pub width: u32,
+    pub height: u32,
+    pub seconds: u32,
+}
+
+/// A logged-in Messenger account.
+pub struct Client {
+    dir: PathBuf,
+    session: Session,
+    http: Http,
+    page: PageConfig,
+    graphql: GraphQl,
+    mailbox: Mailbox,
+    e2ee: E2ee,
+}
+
+impl Client {
+    /// Opens the account saved in `dir` (`session.json` from the login),
+    /// syncs the mailbox and connects the encrypted-chat device. Events
+    /// arrive on the returned channel.
+    pub async fn open(
+        dir: &Path,
+        options: ClientOptions,
+    ) -> Result<(Client, mpsc::UnboundedReceiver<Event>), Error> {
+        let session = Session::load(dir)?
+            .ok_or_else(|| Error::Session("no saved login: log in first".to_owned()))?;
+        let http = Http::new(
+            session.cookies.clone(),
+            session.identity.clone(),
+            url::Url::parse("https://www.facebook.com/").expect("a fixed URL parses"),
+        )?;
+        let page = PageConfig::load(&http).await?;
+        if page.user_id != session.user_id {
+            return Err(Error::LoggedOut(format!(
+                "the cookies belong to {}, not {}",
+                page.user_id, session.user_id
+            )));
+        }
+        let graphql = GraphQl::new(
+            http.clone(),
+            PageTokens {
+                user_id: page.user_id.clone(),
+                dtsg: page.dtsg.clone(),
+                lsd: page.lsd.clone(),
+                revision: page.revision,
+                haste_session: page.haste_session.clone(),
+                hsi: page.hsi.clone(),
+                spin_t: page.spin_t,
+            },
+        );
+        let mut state = ClientState::load(dir);
+        if state.gateway_device_id.is_empty() {
+            state.gateway_device_id = uuid::Uuid::new_v4().to_string();
+        }
+        let (events, events_rx) = mpsc::unbounded_channel();
+        let mailbox = Mailbox::start(
+            &http,
+            &page,
+            &state.gateway_device_id,
+            state.cursors.clone(),
+            events.clone(),
+        )
+        .await?;
+        let e2ee = E2ee::connect(
+            &http,
+            &graphql,
+            &page,
+            dir,
+            events,
+            E2eeOptions {
+                receipts: options.receipts,
+            },
+        )
+        .await?;
+        state.cursors = mailbox.cursors();
+        state.save(dir)?;
+        let client = Client {
+            dir: dir.to_owned(),
+            session,
+            http,
+            page,
+            graphql,
+            mailbox,
+            e2ee,
+        };
+        client.save_cookies()?;
+        Ok((client, events_rx))
+    }
+
+    /// This account's Facebook id.
+    pub fn user_id(&self) -> &str {
+        &self.page.user_id
+    }
+
+    /// This account's name.
+    pub fn name(&self) -> &str {
+        &self.page.name
+    }
+
+    /// The encrypted-chat device number of this client.
+    pub fn device(&self) -> u16 {
+        self.e2ee.device()
+    }
+
+    /// Keeps the cookies Facebook refreshed.
+    fn save_cookies(&self) -> Result<(), Error> {
+        let mut session = self.session.clone();
+        session.cookies = self.http.cookies();
+        session.save(&self.dir)
+    }
+
+    /// Saves what lets the next run resume quickly, and disconnects.
+    pub fn close(&self) -> Result<(), Error> {
+        let mut state = ClientState::load(&self.dir);
+        state.cursors = self.mailbox.cursors();
+        state.save(&self.dir)?;
+        self.save_cookies()?;
+        self.mailbox.close();
+        self.e2ee.close();
+        Ok(())
+    }
+
+    /// The chat list: the mailbox's chats and the encrypted dialogs this
+    /// device has seen, newest first.
+    pub fn chats(&self) -> Vec<Chat> {
+        let mut chats = self.mailbox.chats();
+        for (chat_id, last) in self.e2ee.recent() {
+            let peer = chat_id.encrypted_user().unwrap_or_default().to_owned();
+            let title = self
+                .mailbox
+                .contact_name(&peer)
+                .unwrap_or_else(|| peer.clone());
+            chats.push(Chat {
+                id: chat_id,
+                kind: ChatKind::Dialog,
+                title,
+                picture_url: None,
+                last_activity_ms: last.timestamp_ms,
+                snippet: last.text.clone(),
+                unread: 0,
+                muted: false,
+                peer_id: Some(peer),
+            });
+        }
+        chats.sort_by_key(|c| std::cmp::Reverse(c.last_activity_ms));
+        chats
+    }
+
+    /// A page of a chat's history, newest first.
+    pub async fn history(
+        &self,
+        chat: &ChatId,
+        before: Option<&HistoryCursor>,
+        limit: usize,
+    ) -> Result<HistoryPage, Error> {
+        match chat.transport() {
+            Transport::Mailbox => {
+                let key = chat
+                    .thread_key()
+                    .ok_or_else(|| Error::Protocol(format!("not a mailbox chat: {chat}")))?;
+                self.mailbox.history(key, before, limit).await
+            }
+            Transport::Encrypted => Ok(self.e2ee.history(chat, before, limit)),
+        }
+    }
+
+    fn peer(chat: &ChatId) -> Result<&str, Error> {
+        chat.encrypted_user().ok_or_else(|| {
+            Error::Protocol(format!(
+                "sending is implemented for encrypted dialogs; {chat} is not one"
+            ))
+        })
+    }
+
+    /// The reply reference for a message of this chat.
+    fn reply_ref(&self, chat: &ChatId, message_id: &str) -> ReplyTo {
+        let found = self.e2ee.message(chat, message_id);
+        ReplyTo {
+            message_id: message_id.to_owned(),
+            sender_id: found.as_ref().map(|m| m.sender_id.clone()),
+            text: found.map(|m| m.text).filter(|t| !t.is_empty()),
+        }
+    }
+
+    /// Sends text, as a reply to `reply_to` when given.
+    pub async fn send_text(
+        &self,
+        chat: &ChatId,
+        text: &str,
+        reply_to: Option<&str>,
+    ) -> Result<Message, Error> {
+        let peer = Self::peer(chat)?;
+        let reply = reply_to.map(|id| self.reply_ref(chat, id));
+        self.e2ee.send(peer, Outgoing::Text(text), reply.as_ref()).await
+    }
+
+    /// Puts `emoji` on a message, or takes this account's reaction back.
+    pub async fn react(
+        &self,
+        chat: &ChatId,
+        message_id: &str,
+        emoji: Option<&str>,
+    ) -> Result<(), Error> {
+        let peer = Self::peer(chat)?;
+        let from_me = self
+            .e2ee
+            .message(chat, message_id)
+            .map(|m| m.outgoing)
+            .unwrap_or(false);
+        let chat_jid = format!("{peer}@msgr");
+        self.e2ee
+            .send(
+                peer,
+                Outgoing::Reaction {
+                    target: message_id,
+                    target_from_me: from_me,
+                    chat_jid: &chat_jid,
+                    emoji,
+                },
+                None,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Sends a photo, video, voice message, audio or file.
+    pub async fn send_media(
+        &self,
+        chat: &ChatId,
+        upload: Upload<'_>,
+        reply_to: Option<&str>,
+    ) -> Result<Message, Error> {
+        let peer = Self::peer(chat)?;
+        let media_type = match upload.kind {
+            MediaKind::Photo => MediaType::Image,
+            MediaKind::Video | MediaKind::Animation => MediaType::Video,
+            MediaKind::Voice | MediaKind::Audio => MediaType::Audio,
+            MediaKind::Document | MediaKind::Sticker => MediaType::Document,
+        };
+        let (encrypted, object_id) =
+            crate::e2ee::media::upload(&self.http, &self.graphql, upload.bytes, media_type).await?;
+        let uploaded = UploadedMedia {
+            kind: upload.kind,
+            direct_path: encrypted.direct_path.clone(),
+            encrypted,
+            object_id,
+            size: upload.bytes.len() as u64,
+            mime: upload.mime.to_owned(),
+            name: upload.name.to_owned(),
+            width: upload.width,
+            height: upload.height,
+            seconds: upload.seconds,
+            key_timestamp: crate::meta::cookies::unix_now(),
+        };
+        let reply = reply_to.map(|id| self.reply_ref(chat, id));
+        self.e2ee
+            .send(peer, Outgoing::Media(&uploaded), reply.as_ref())
+            .await
+    }
+
+    /// The bytes of a message's file.
+    pub async fn download(&self, media: &Media) -> Result<Vec<u8>, Error> {
+        match &media.source {
+            MediaSource::Encrypted(encrypted) => {
+                crate::e2ee::media::download(&self.http, encrypted).await
+            }
+            MediaSource::Url { url } => {
+                let url = url::Url::parse(url)
+                    .map_err(|e| Error::Protocol(format!("bad media URL: {e}")))?;
+                let response = self.http.get(url, Fetch::Media).await?;
+                if response.status != 200 {
+                    return Err(Error::Http(format!(
+                        "the file answered HTTP {}",
+                        response.status
+                    )));
+                }
+                Ok(response.body.to_vec())
+            }
+        }
+    }
+
+    /// Tells the other person of an encrypted dialog that these messages
+    /// were read.
+    pub fn mark_read(&self, chat: &ChatId, message_ids: &[String]) -> Result<(), Error> {
+        let peer = Self::peer(chat)?;
+        self.e2ee.mark_read(peer, message_ids);
+        Ok(())
+    }
+}
