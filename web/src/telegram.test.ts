@@ -630,3 +630,54 @@ test("a forward keeps where it goes, and the client's answer is a chat to open o
     args: { id: 'acct', forward },
   })
 })
+
+describe('commands go to the account’s network', () => {
+  test('an account on another network calls that network’s commands', async () => {
+    const calls: Array<Call> = []
+    Reflect.set(globalThis, '__TAURI_INTERNALS__', {
+      invoke: (command: string, args?: Record<string, unknown>) => {
+        calls.push({ command, args })
+        return Promise.resolve(
+          command === 'networks'
+            ? ['telegram', 'whatsapp']
+            : command === 'whatsapp_restore'
+              ? [{ id: 'wa-1', title: 'Ann', network: 'whatsapp', chats: [] }]
+              : command === 'telegram_restore'
+                ? [{ id: 'tg-1', title: 'Ann', network: 'telegram', chats: [] }]
+                : [],
+        )
+      },
+    })
+    const {
+      commandFor,
+      loadMessages,
+      networkOf,
+      restoreAccounts,
+      restoreNetwork,
+      shellNetworks,
+    } = await import('./telegram')
+    expect(await shellNetworks()).toEqual(['telegram', 'whatsapp'])
+    const [whatsapp] = await restoreNetwork('whatsapp')
+    const [telegram] = await restoreAccounts(123, 'hash')
+    expect(whatsapp?.network).toBe('whatsapp')
+    expect(telegram?.network).toBe('telegram')
+    expect(networkOf('wa-1')).toBe('whatsapp')
+    expect(commandFor('wa-1', 'send_message')).toBe('whatsapp_send_message')
+    await loadMessages('wa-1', 'wa-1:7')
+    await loadMessages('tg-1', 'tg-1:7', '42')
+    expect(calls.slice(-2)).toEqual([
+      { command: 'whatsapp_messages', args: { id: 'wa-1', chatId: 'wa-1:7' } },
+      {
+        command: 'telegram_messages',
+        args: { id: 'tg-1', chatId: 'tg-1:7', before: '42' },
+      },
+    ])
+  })
+
+  test('the browser has Telegram only', async () => {
+    const { inApp, shellNetworks } = await import('./telegram')
+    expect(inApp()).toBe(false)
+    expect(await shellNetworks()).toEqual(['telegram'])
+    expect(wasmInvoke).not.toHaveBeenCalled()
+  })
+})
