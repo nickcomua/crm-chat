@@ -1,0 +1,97 @@
+# Several networks
+
+Status: confirmed design. Decided by the owner in five interview rounds;
+shared understanding accepted on 2026-12-15. Vocabulary: `GLOSSARY.md`
+(Network, Account, Link preview, Link media). Decision record: [ADR 0003](../adr/0003-several-networks-one-chat-list.md).
+
+The product adds WhatsApp, Instagram, Messenger, Discord and TikTok accounts
+next to Telegram ones. Research reports with sources were collected on
+2026-12-15 and are summarised under "Research".
+
+## Accepted
+
+- **One chat list.** Chats from every account on every network share the one
+  chat list. Each chat carries its network's badge, and the list filters by
+  network. A per-network switcher was rejected (ADR 0003).
+- **Native shells only, no relay.** A network whose servers refuse a page on a
+  foreign origin works in the desktop and Android shells only; the web shell
+  says the network is available in the app. No server ever holds an
+  account's session (ADR 0003). Research found that all five networks refuse
+  the web shell today (Origin checks, CORS, HttpOnly cookies).
+- **Discord in our terms.** A Discord server is a forum and its text channels
+  are its topics. A DM is a dialog; a group DM is a group. A Discord channel
+  is never a channel (a channel is a broadcast chat).
+- **Login.** A QR code where the network has one (WhatsApp, Discord,
+  TikTok), scanned with the network's phone app. Otherwise the network's own
+  login page in an in-app window, keeping the cookies it sets (Instagram,
+  Messenger). The page never shows its own password form for another
+  network.
+- **One page model, routed by network.** Each network is its own Rust crate
+  (`crates/whatsapp`, `crates/discord`, `crates/instagram`,
+  `crates/messenger`, `crates/tiktok`). It turns its chats, messages and
+  media into the page's model, which moves from `crates/telegram` into
+  `crates/core`. The shells route each command by the account's network, so
+  the page's chat, message, media and Player code serves every network.
+  This foundation lands first.
+- **Rust only, our own code.** Every network client is Rust, shared by the
+  desktop and Android shells. Go or Python sidecars are not shipped.
+  Existing implementations are used to prove a route works and as a running
+  reference to compare against, never copied: mautrix/meta is AGPL-3.0, and
+  the repository keeps its own licence. The Instagram and Messenger clients
+  are written from captured traffic and Meta's own web client.
+- **All networks in parallel.** After the foundation, one worker per network.
+- **First milestone per network.** Login; chats in the chat list with the
+  badge; history; live updates; sending and receiving text; viewing received
+  photos, videos, voice messages and files; sending photos, files and voice;
+  replies and reactions. Each passes a live test against two throwaway
+  accounts. Edits, deletes, typing and read receipts come next.
+- **Throwaway accounts.** Two per network, created by the owner, who
+  completes each QR or login window when a worker shows it. What must be
+  stored goes into BWS, like the Telegram test accounts. Real accounts only
+  after the tests pass.
+
+## Research (2026-12-15)
+
+| Network | Route | Licence of reference | Effort | Notes |
+| --- | --- | --- | --- | --- |
+| WhatsApp | `oxidezap/whatsapp-rust` (Rust port of whatsmeow) | MIT | M | QR and phone-code pairing, Signal, app state and history sync, media. Pre-1.0. Linked device logs out after 14 days without the phone. |
+| Discord | Own client: `twilight-model` types plus user-account payloads (READY, read states, lazy guilds), QR remote auth | ISC / MIT references (arikawa, discord.py-self) | M–L | Third-party clients break Discord's terms; browser-like TLS and `X-Super-Properties` lower the risk. No E2EE for messages. |
+| Instagram | Own client from the web client's new 2026 DM protocol; mautrix/meta `instameow` as reference | AGPL (reference only) | L | Cookie login. Instagram dropped E2EE on 2026-05-08. Protocol churns often. |
+| Messenger | Own client over Meta's gateway WebSocket; E2EE 1:1 chats on the WhatsApp protocol (whatsapp-rust's Signal stack) | AGPL (reference only) | XL | 1:1 chats are E2EE by default, so encryption is required. Old encrypted history needs the backup PIN. |
+| TikTok | Own client for the web IM protocol (`im-api`, `im-ws`, protobuf) with web request signing | MIT references (ReLttk, xgnarly-decoded) | L | No E2EE. Highest ban and captcha risk; signing changes often; may need a browser-like TLS fingerprint. |
+
+Reports: kept outside the repository (agent scratchpad), one per network.
+
+## Link media
+
+- **Telegram's link preview first.** A message's link preview (TDLib's
+  `messageText.link_preview`, typed `LinkPreviewType`) is drawn in every
+  shell. Its pictures and media are Telegram's files and download through
+  TDLib like any message file. Today Telegram gives YouTube Shorts and
+  YouTube Music a YouTube player preview with a thumbnail, Spotify a card,
+  TikTok nothing (since early 2026) and Instagram usually nothing.
+- **A downloader for four sites.** In the desktop and Android shells,
+  `crates/linkmedia` (Rust) downloads the media behind TikTok, Instagram,
+  YouTube Shorts and YouTube Music links: the video, the music, or every
+  photo of a collection (with a TikTok slideshow's music). Instagram uses
+  the person's Instagram account when one is in the app. The owner accepts
+  that sites change and the extractors need fixing; their terms forbid
+  downloading.
+- **Only when asked.** Nothing is fetched from a link's site until the person
+  presses play or download on it, so a link arriving in a chat contacts no
+  one. `network-access.md` is rewritten to say so.
+- **Kept as regular media.** Downloaded link media is kept with its message,
+  plays in the bubble (video, photos as an album) and in the Player (music),
+  shows in the chat profile's media and music tabs, and forwards as a real
+  file.
+- **The web shell** has no downloader (the sites refuse the page): it shows
+  Telegram's link preview, and a tap opens the link.
+- **Spotify is parked**: [KAM-140](https://linear.app/kaminazuma/issue/KAM-140/play-spotify-links-download-the-tracks-audio).
+  librespot (Rust, MIT) can download Spotify's own audio with a Premium
+  account; a YouTube Music match is the alternative.
+
+## Still to do in the docs
+
+- `docs/plans/network-access.md` says the app talks to Telegram and nothing
+  else. It is rewritten to list each network's hosts and the link-media
+  rule above.

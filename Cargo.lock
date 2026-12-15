@@ -503,6 +503,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "crm-chat-discord"
+version = "0.1.0"
+
+[[package]]
+name = "crm-chat-instagram"
+version = "0.1.0"
+
+[[package]]
 name = "crm-chat-integration-desktop"
 version = "0.1.0"
 dependencies = [
@@ -511,6 +519,14 @@ dependencies = [
  "serde_json",
  "tokio",
 ]
+
+[[package]]
+name = "crm-chat-linkmedia"
+version = "0.1.0"
+
+[[package]]
+name = "crm-chat-messenger"
+version = "0.1.0"
 
 [[package]]
 name = "crm-chat-telegram"
@@ -537,6 +553,14 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
 ]
+
+[[package]]
+name = "crm-chat-tiktok"
+version = "0.1.0"
+
+[[package]]
+name = "crm-chat-whatsapp"
+version = "0.1.0"
 
 [[package]]
 name = "crossbeam-channel"
