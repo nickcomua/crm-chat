@@ -661,6 +661,7 @@ version = "0.1.0"
 dependencies = [
  "crm-chat-core",
  "crm-chat-telegram",
+ "crm-chat-whatsapp",
  "serde_json",
  "tauri",
  "tauri-build",

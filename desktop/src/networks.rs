@@ -19,6 +19,15 @@
 //! Telegram's are, so chats of every account share the one chat list. An
 //! error is a string, which the page shows.
 //!
+//! Message ids are the network's own strings. Telegram's are numbers; where
+//! a network's are not (WhatsApp's `3EB0…`), the page orders and pages a
+//! thread by the messages' times, and a chat's `readOutbox` is the time, in
+//! Unix seconds, up to which the other side has read this account's
+//! messages (`isRead` in `web/src/threadView.ts`). A message sent from here
+//! is answered by the send command and then reported as `LiveEvent::Sent`
+//! (its `old_id` its own id when it keeps it), which clears the page's
+//! "sending" mark.
+//!
 //! A network does not need every command: the page asks only for what the
 //! network has (`web/src/networks.ts`, its row in `featuresOf`). These it
 //! always calls:
@@ -68,7 +77,7 @@ pub(crate) type Handler = Box<dyn Fn(Invoke<Wry>) -> bool + Send + Sync>;
 /// commands. A network's worker adds its line, e.g.
 /// `(Network::WhatsApp, crate::whatsapp::commands()),`.
 fn clients() -> Vec<(Network, Handler)> {
-    Vec::new()
+    vec![(Network::WhatsApp, crate::whatsapp::commands())]
 }
 
 /// The network a command is for, by its prefix.
@@ -108,7 +117,11 @@ pub(crate) async fn networks() -> Vec<Network> {
 /// `every_command_is_allowed` test in `lib.rs`. A network's module joins
 /// this list.
 #[cfg(test)]
-pub(crate) const COMMAND_SOURCES: &[&str] = &[include_str!("lib.rs"), include_str!("networks.rs")];
+pub(crate) const COMMAND_SOURCES: &[&str] = &[
+    include_str!("lib.rs"),
+    include_str!("networks.rs"),
+    include_str!("whatsapp.rs"),
+];
 
 #[cfg(test)]
 mod tests {

@@ -597,6 +597,19 @@ impl Accounts {
         self.forget(id).await
     }
 
+    /// Disconnects every open account, letting each write what it still
+    /// holds (Signal sessions, app state) before the process ends. Sessions
+    /// stay linked.
+    pub async fn close(&self) {
+        let open: Vec<Arc<Live>> = self.open.lock().await.drain().map(|(_, live)| live).collect();
+        for live in open {
+            live.whatsapp.close().await;
+            if let Some(pump) = lock(&live.pump).take() {
+                pump.abort();
+            }
+        }
+    }
+
     async fn forget(&self, id: &str) -> Result<(), String> {
         valid_id(id)?;
         if let Some(live) = self.open.lock().await.remove(id) {
@@ -615,6 +628,17 @@ impl Accounts {
     pub async fn load_account(&self, id: &str) -> Result<core::Account, String> {
         let live = self.live(id).await?;
         account_of(id, &live.whatsapp).ok_or_else(|| "WhatsApp account is not linked".into())
+    }
+
+    /// The chat with oneself: WhatsApp's "Message yourself".
+    pub async fn saved_messages(&self, id: &str) -> Result<core::Chat, String> {
+        let live = self.live(id).await?;
+        let chat = live.whatsapp.saved_chat().map_err(|error| error.to_string())?;
+        Ok(core::Chat {
+            id: namespaced(id, &chat.id),
+            title: chat.title,
+            kind: kind(chat.kind),
+        })
     }
 
     pub async fn chat_previews(&self, id: &str) -> Result<Vec<core::ChatPreview>, String> {

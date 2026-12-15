@@ -148,6 +148,19 @@ impl WhatsApp {
             .map_err(store_error)
     }
 
+    /// The chat with oneself ("Message yourself"), made if it is not here
+    /// yet.
+    pub fn saved_chat(&self) -> Result<Chat, Error> {
+        let account = self.account().ok_or(Error::NotLoggedIn)?;
+        self.inner
+            .store
+            .write(|db| {
+                let (row, _) = db.ensure_chat(&account.id, ChatKind::Saved)?;
+                view::chat(db, &row)
+            })
+            .map_err(store_error)
+    }
+
     pub fn chat(&self, chat_id: &str) -> Result<Chat, Error> {
         self.inner
             .store
