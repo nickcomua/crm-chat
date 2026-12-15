@@ -82,6 +82,7 @@ fn main() {
                 "telegram_chat_previews",
                 "telegram_logout",
                 "telegram_restore",
+                "networks",
             ]),
         ),
     )

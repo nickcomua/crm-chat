@@ -14,5 +14,6 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 # Keep the `devtools` feature off so release builds cannot open the web inspector.
 tauri = { version = "2", features = [] }
+crm-chat-core = { path = "../crates/core" }
 crm-chat-telegram = { path = "../crates/telegram" }
 serde_json = "1"

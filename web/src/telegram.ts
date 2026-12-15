@@ -29,10 +29,11 @@ import {
   clockTime,
 } from './chatFace'
 import { diag, since } from './diag'
+import type { Chat } from './generated/core'
 import { MessageDetails } from './messageInfo'
+import { Network } from './networks'
 import { Poll } from './poll'
 import { Schedule, type SendOptions, sendOptionsArg } from './sendOptions'
-import type { Chat } from './generated/core'
 import { wasmInvoke } from './telegramWasm'
 import { dropPart, readBase64, streamFile } from './upload'
 
@@ -61,6 +62,56 @@ const tauriInvoke = (): Invoke | undefined => {
 export const invoke: Invoke = (command, args) =>
   (tauriInvoke() ?? wasmInvoke)(command, args)
 
+/** Whether the page runs in the desktop or Android app, not a browser. */
+export const inApp = (): boolean => tauriInvoke() !== undefined
+
+// The network of each account the page has met, by account id: learned from
+// the account itself (`decodeAccount`), or when its login begins. An id not
+// met yet is a Telegram login on its way.
+const accountNetworks = new Map<string, Network>()
+
+/** The network an account is on. */
+export const networkOf = (id: string): Network =>
+  accountNetworks.get(id) ?? 'telegram'
+
+/**
+ * The shell command that does `name` for an account: its network's name and
+ * `name` (`telegram_messages` for a Telegram account, `whatsapp_messages` for
+ * a WhatsApp one). Every network's client answers with the same arguments
+ * and the same result shapes (desktop/src/networks.rs).
+ */
+export const commandFor = (id: string, name: string): string =>
+  `${networkOf(id)}_${name}`
+
+/** Runs `name` for an account on its network's client, with `id` added. */
+export const accountCall = (
+  id: string,
+  name: string,
+  args: Record<string, unknown> = {},
+): Promise<unknown> => invoke(commandFor(id, name), { id, ...args })
+
+/** `invoke` for one account, by command name without its network. */
+const accountInvoke =
+  (id: string): Invoke =>
+  (name, args) =>
+    invoke(commandFor(id, name), args)
+
+/**
+ * The networks this shell has a client for. The browser has Telegram only;
+ * the desktop and Android apps say which (desktop/src/networks.rs), and say
+ * Telegram until then.
+ */
+export const shellNetworks = async (): Promise<ReadonlyArray<Network>> => {
+  const tauri = tauriInvoke()
+  if (tauri === undefined) {
+    return ['telegram']
+  }
+  const listed = Schema.decodeUnknownOption(Schema.Array(Network))(
+    await tauri('networks').catch(() => undefined),
+  )
+  return Option.getOrElse(listed, () => ['telegram' as const])
+}
+
 const failed = (): Error =>
   new Error('Telegram could not complete the request.')
 
@@ -72,6 +123,8 @@ const stringField = (value: Record<string, unknown>, key: string): string => {
   return field
 }
 
+const decodeNetwork = Schema.decodeUnknownOption(Network)
+
 const decodeAccount = (value: unknown): Account => {
   if (
     !isRecord(value) ||
@@ -81,6 +134,12 @@ const decodeAccount = (value: unknown): Account => {
   ) {
     throw failed()
   }
+  // Every account says its network (crates/core's `Account`).
+  const network = Option.getOrElse(
+    decodeNetwork(value['network']),
+    () => 'telegram' as const,
+  )
+  accountNetworks.set(value['id'], network)
   const chats = value['chats'].flatMap((chat): Array<Chat> => {
     if (
       !isRecord(chat) ||
@@ -100,7 +159,7 @@ const decodeAccount = (value: unknown): Account => {
     }
     return [{ id: chat['id'], title: chat['title'], kind }]
   })
-  return { id: value['id'], title: value['title'], chats }
+  return { id: value['id'], title: value['title'], network, chats }
 }
 
 const decodeAuth = async (value: unknown): Promise<AuthResult> => {
@@ -258,9 +317,10 @@ export const loadMessages = async (
   chatId: string,
   before?: string,
 ): Promise<Array<TdMessage>> => {
-  const value = await invoke(
-    'telegram_messages',
-    before === undefined ? { id, chatId } : { id, chatId, before },
+  const value = await accountCall(
+    id,
+    'messages',
+    before === undefined ? { chatId } : { chatId, before },
   )
   return Array.isArray(value)
     ? value.flatMap(item => Option.toArray(decodeMessage(item)))
@@ -279,8 +339,7 @@ export const sendMessage = async (
   options?: SendOptions,
 ): Promise<TdMessage> =>
   messageOrFail(
-    await invoke('telegram_send_message', {
-      id,
+    await accountCall(id, 'send_message', {
       chatId,
       text,
       ...(replyTo === undefined ? {} : { replyTo }),
@@ -295,7 +354,7 @@ export const vote = async (
   messageId: string,
   optionIds: ReadonlyArray<number>,
 ): Promise<void> => {
-  await invoke('telegram_vote', { id, chatId, messageId, optionIds })
+  await accountCall(id, 'vote', { chatId, messageId, optionIds })
 }
 
 /** Closes a poll this account sent. */
@@ -304,7 +363,7 @@ export const stopPoll = async (
   chatId: string,
   messageId: string,
 ): Promise<void> => {
-  await invoke('telegram_stop_poll', { id, chatId, messageId })
+  await accountCall(id, 'stop_poll', { chatId, messageId })
 }
 
 /** Sends a poll or a quiz (crates/telegram's `NewPoll`). */
@@ -321,14 +380,14 @@ export const sendPoll = async (
     readonly explanation?: string | undefined
   },
 ): Promise<TdMessage> =>
-  messageOrFail(await invoke('telegram_send_poll', { id, chatId, poll }))
+  messageOrFail(await accountCall(id, 'send_poll', { chatId, poll }))
 
 /** A chat's scheduled messages, in the order they go out (schedule.rs). */
 export const scheduledMessages = async (
   id: string,
   chatId: string,
 ): Promise<Array<TdMessage>> =>
-  messagesFrom(await invoke('telegram_scheduled_messages', { id, chatId }))
+  messagesFrom(await accountCall(id, 'scheduled_messages', { chatId }))
 
 /** Moves a scheduled message to another time; none sends it now. */
 export const reschedule = async (
@@ -337,8 +396,7 @@ export const reschedule = async (
   messageId: string,
   schedule: Schedule | undefined,
 ): Promise<void> => {
-  await invoke('telegram_reschedule', {
-    id,
+  await accountCall(id, 'reschedule', {
     chatId,
     messageId,
     ...(schedule === undefined
@@ -360,7 +418,7 @@ export const editMessage = async (
   text: string,
 ): Promise<TdMessage> =>
   messageOrFail(
-    await invoke('telegram_edit_message', { id, chatId, messageId, text }),
+    await accountCall(id, 'edit_message', { chatId, messageId, text }),
   )
 
 /** Forwards messages to another chat of the account. */
@@ -371,8 +429,7 @@ export const forwardMessages = async (
   toChatId: string,
 ): Promise<Array<TdMessage>> =>
   messagesFrom(
-    await invoke('telegram_forward_messages', {
-      id,
+    await accountCall(id, 'forward_messages', {
       fromChatId,
       messageIds,
       toChatId,
@@ -387,7 +444,7 @@ export const react = async (
   emoji: string,
   add: boolean,
 ): Promise<void> => {
-  await invoke('telegram_react', { id, chatId, messageId, emoji, add })
+  await accountCall(id, 'react', { chatId, messageId, emoji, add })
 }
 
 /** What may be done to a message, and the reactions its chat takes. */
@@ -411,7 +468,7 @@ export const messageActions = async (
 ): Promise<MessageActions> =>
   Option.getOrThrowWith(
     Schema.decodeUnknownOption(MessageActions)(
-      await invoke('telegram_message_actions', { id, chatId, messageId }),
+      await accountCall(id, 'message_actions', { chatId, messageId }),
     ),
     failed,
   )
@@ -423,8 +480,7 @@ export const translateMessage = async (
   messageId: string,
   language: string,
 ): Promise<string> => {
-  const value = await invoke('telegram_translate', {
-    id,
+  const value = await accountCall(id, 'translate', {
     chatId,
     messageId,
     language,
@@ -440,7 +496,7 @@ export const pinnedMessage = async (
   id: string,
   chatId: string,
 ): Promise<TdMessage | undefined> => {
-  const value = await invoke('telegram_pinned_message', { id, chatId })
+  const value = await accountCall(id, 'pinned_message', { chatId })
   return value === null || value === undefined
     ? undefined
     : Option.getOrUndefined(decodeMessage(value))
@@ -453,12 +509,7 @@ export const setMessagePinned = async (
   messageId: string,
   pinned: boolean,
 ): Promise<void> => {
-  await invoke('telegram_set_message_pinned', {
-    id,
-    chatId,
-    messageId,
-    pinned,
-  })
+  await accountCall(id, 'set_message_pinned', { chatId, messageId, pinned })
 }
 
 /**
@@ -470,12 +521,12 @@ export const sendChatAction = async (
   chatId: string,
   action: ActivityKind,
 ): Promise<void> => {
-  await invoke('telegram_chat_action', { id, chatId, action })
+  await accountCall(id, 'chat_action', { chatId, action })
 }
 
 /** Whether the account shows as online. */
 export const setOnline = async (id: string, online: boolean): Promise<void> => {
-  await invoke('telegram_set_online', { id, online })
+  await accountCall(id, 'set_online', { online })
 }
 
 /** Tells Telegram a voice or round video message was played. */
@@ -484,7 +535,7 @@ export const openContent = async (
   chatId: string,
   messageId: string,
 ): Promise<void> => {
-  await invoke('telegram_open_content', { id, chatId, messageId })
+  await accountCall(id, 'open_content', { chatId, messageId })
 }
 
 /** A page of a chat's shared media of one kind, newest first. */
@@ -495,8 +546,7 @@ export const sharedMedia = async (
   from: string | undefined,
   topic: string | undefined,
 ): Promise<{ lines: Array<ChatLine>; next: string | undefined }> => {
-  const value = await invoke('telegram_shared_media', {
-    id,
+  const value = await accountCall(id, 'shared_media', {
     chatId,
     kind,
     ...(from === undefined ? {} : { from }),
@@ -520,8 +570,7 @@ export const savedTopicMessages = async (
   topic: string,
   from: string | undefined,
 ): Promise<{ lines: Array<ChatLine>; next: string | undefined }> => {
-  const value = await invoke('telegram_saved_topic_messages', {
-    id,
+  const value = await accountCall(id, 'saved_topic_messages', {
     topic,
     ...(from === undefined ? {} : { from }),
   })
@@ -543,8 +592,7 @@ export const sharedCounts = async (
   chatId: string,
   topic: string | undefined,
 ): Promise<Record<string, number>> => {
-  const value = await invoke('telegram_shared_counts', {
-    id,
+  const value = await accountCall(id, 'shared_counts', {
     chatId,
     ...(topic === undefined ? {} : { topic }),
   })
@@ -565,7 +613,7 @@ export const savedTopics = async (
 ): Promise<ReadonlyArray<SavedTopic>> =>
   Option.getOrThrowWith(
     Schema.decodeUnknownOption(Schema.Array(SavedTopic))(
-      await invoke('telegram_saved_topics', { id }),
+      await accountCall(id, 'saved_topics'),
     ),
     failed,
   )
@@ -577,7 +625,7 @@ export const chatProfile = async (
 ): Promise<ProfileInfo> =>
   Option.getOrThrowWith(
     Schema.decodeUnknownOption(ProfileInfo)(
-      await invoke('telegram_chat_profile', { id, chatId }),
+      await accountCall(id, 'chat_profile', { chatId }),
     ),
     failed,
   )
@@ -590,7 +638,7 @@ export const customEmoji = async (
 ): Promise<Array<CustomEmoji>> =>
   Option.getOrElse(
     Schema.decodeUnknownOption(Schema.Array(CustomEmoji))(
-      await invoke('telegram_custom_emoji', { id, ids }),
+      await accountCall(id, 'custom_emoji', { ids }),
     ),
     () => [],
   ).slice()
@@ -625,7 +673,7 @@ export const openLink = async (url: string): Promise<void> => {
  * out (`network_changed` in crates/telegram).
  */
 export const networkChanged = async (id: string): Promise<void> => {
-  await invoke('telegram_network_changed', { id })
+  await accountCall(id, 'network_changed')
 }
 
 export const setPinned = async (
@@ -634,7 +682,7 @@ export const setPinned = async (
   pinned: boolean,
   archived: boolean,
 ): Promise<void> => {
-  await invoke('telegram_set_pinned', { id, chatId, pinned, archived })
+  await accountCall(id, 'set_pinned', { chatId, pinned, archived })
 }
 
 export const setArchived = async (
@@ -642,7 +690,7 @@ export const setArchived = async (
   chatId: string,
   archived: boolean,
 ): Promise<void> => {
-  await invoke('telegram_set_archived', { id, chatId, archived })
+  await accountCall(id, 'set_archived', { chatId, archived })
 }
 
 export const setMuted = async (
@@ -650,7 +698,7 @@ export const setMuted = async (
   chatId: string,
   muted: boolean,
 ): Promise<void> => {
-  await invoke('telegram_set_muted', { id, chatId, muted })
+  await accountCall(id, 'set_muted', { chatId, muted })
 }
 
 /**
@@ -663,7 +711,7 @@ export const deleteChat = async (
   chatId: string,
   revoke: boolean,
 ): Promise<void> => {
-  await invoke('telegram_delete_chat', { id, chatId, revoke })
+  await accountCall(id, 'delete_chat', { chatId, revoke })
 }
 
 /** Deletes new messages in a chat this many seconds after sending; 0 is off. */
@@ -672,7 +720,7 @@ export const setAutoDelete = async (
   chatId: string,
   seconds: number,
 ): Promise<void> => {
-  await invoke('telegram_set_auto_delete', { id, chatId, seconds })
+  await accountCall(id, 'set_auto_delete', { chatId, seconds })
 }
 
 /** Marks a chat read, or unread as Telegram's "Mark as unread" does. */
@@ -681,7 +729,7 @@ export const setChatRead = async (
   chatId: string,
   read: boolean,
 ): Promise<void> => {
-  await invoke('telegram_set_chat_read', { id, chatId, read })
+  await accountCall(id, 'set_chat_read', { chatId, read })
 }
 
 /** A chat a search found; `global` when only Telegram has it (not joined). */
@@ -695,7 +743,7 @@ export const searchChats = async (
   id: string,
   query: string,
 ): Promise<Array<FoundChat>> => {
-  const value = await invoke('telegram_search_chats', { id, query })
+  const value = await accountCall(id, 'search_chats', { query })
   return Array.isArray(value)
     ? value.flatMap(item =>
         decodeFace(item).map(face => ({
@@ -714,7 +762,7 @@ export const searchMessages = async (
   id: string,
   query: string,
 ): Promise<Array<FoundMessage>> => {
-  const value = await invoke('telegram_search_messages', { id, query })
+  const value = await accountCall(id, 'search_messages', { query })
   return Array.isArray(value)
     ? value.flatMap(item =>
         isRecord(item) && typeof item['chatId'] === 'string'
@@ -737,11 +785,10 @@ export const searchChatMessages = async (
   sender?: string,
 ): Promise<Array<TdMessage>> =>
   messagesFrom(
-    await invoke(
-      'telegram_search_chat_messages',
-      sender === undefined
-        ? { id, chatId, query }
-        : { id, chatId, query, sender },
+    await accountCall(
+      id,
+      'search_chat_messages',
+      sender === undefined ? { chatId, query } : { chatId, query, sender },
     ),
   )
 
@@ -751,7 +798,7 @@ export const chatMembers = async (
   chatId: string,
   query: string,
 ): Promise<Array<Sender>> => {
-  const value = await invoke('telegram_chat_members', { id, chatId, query })
+  const value = await accountCall(id, 'chat_members', { chatId, query })
   return Array.isArray(value)
     ? value.flatMap(item =>
         Option.toArray(Schema.decodeUnknownOption(Sender)(item)),
@@ -767,7 +814,7 @@ export const messageDetails = async (
 ): Promise<MessageDetails> =>
   Option.getOrThrowWith(
     Schema.decodeUnknownOption(MessageDetails)(
-      await invoke('telegram_message_details', { id, chatId, messageId }),
+      await accountCall(id, 'message_details', { chatId, messageId }),
     ),
     failed,
   )
@@ -777,14 +824,14 @@ export const deletedMessages = async (
   id: string,
   chatId: string,
 ): Promise<Array<TdMessage>> =>
-  messagesFrom(await invoke('telegram_deleted_messages', { id, chatId }))
+  messagesFrom(await accountCall(id, 'deleted_messages', { chatId }))
 
 /** Forgets a chat's kept deleted messages and their files. */
 export const clearDeleted = async (
   id: string,
   chatId: string,
 ): Promise<void> => {
-  await invoke('telegram_clear_deleted', { id, chatId })
+  await accountCall(id, 'clear_deleted', { chatId })
 }
 
 /** The history around a message, oldest first. */
@@ -793,9 +840,7 @@ export const loadAround = async (
   chatId: string,
   messageId: string,
 ): Promise<Array<TdMessage>> =>
-  messagesFrom(
-    await invoke('telegram_messages_around', { id, chatId, messageId }),
-  )
+  messagesFrom(await accountCall(id, 'messages_around', { chatId, messageId }))
 
 /** A page of messages newer than `after`; empty at the newest. */
 export const loadNewer = async (
@@ -803,7 +848,7 @@ export const loadNewer = async (
   chatId: string,
   after: string,
 ): Promise<Array<TdMessage>> =>
-  messagesFrom(await invoke('telegram_messages_after', { id, chatId, after }))
+  messagesFrom(await accountCall(id, 'messages_after', { chatId, after }))
 
 /** Where a tap on "Forwarded from" goes (crates/telegram's `ForwardTarget`). */
 export const ForwardTarget = UiSchema.TaggedEnum({
@@ -837,7 +882,7 @@ export const forwardTarget = async (
 ): Promise<ForwardTarget> => {
   const target = Option.getOrThrowWith(
     Schema.decodeUnknownOption(TdForwardTarget)(
-      await invoke('telegram_forward_target', { id, forward }),
+      await accountCall(id, 'forward_target', { forward }),
     ),
     failed,
   )
@@ -887,7 +932,7 @@ export const stickerPacks = async (
   id: string,
 ): Promise<ReadonlyArray<StickerPack>> =>
   Option.getOrElse(
-    decodePacks(await invoke('telegram_sticker_packs', { id })),
+    decodePacks(await accountCall(id, 'sticker_packs')),
     () => [],
   )
 
@@ -898,7 +943,7 @@ export const stickerPack = async (
 ): Promise<StickerPack> =>
   Option.getOrThrowWith(
     Schema.decodeUnknownOption(StickerPack)(
-      await invoke('telegram_sticker_pack', { id, setId }),
+      await accountCall(id, 'sticker_pack', { setId }),
     ),
     failed,
   )
@@ -908,7 +953,7 @@ export const recentStickers = async (
   id: string,
 ): Promise<ReadonlyArray<StickerItem>> =>
   Option.getOrElse(
-    decodeStickers(await invoke('telegram_recent_stickers', { id })),
+    decodeStickers(await accountCall(id, 'recent_stickers')),
     () => [],
   )
 
@@ -918,7 +963,7 @@ export const setStickerPackInstalled = async (
   setId: string,
   installed: boolean,
 ): Promise<void> => {
-  await invoke('telegram_set_sticker_pack_installed', { id, setId, installed })
+  await accountCall(id, 'set_sticker_pack_installed', { setId, installed })
 }
 
 /** Sends a sticker, as a reply when `replyTo` is a message id. */
@@ -929,11 +974,12 @@ export const sendSticker = async (
   replyTo?: string,
 ): Promise<TdMessage> =>
   messageOrFail(
-    await invoke(
-      'telegram_send_sticker',
+    await accountCall(
+      id,
+      'send_sticker',
       replyTo === undefined
-        ? { id, chatId, sticker }
-        : { id, chatId, sticker, replyTo },
+        ? { chatId, sticker }
+        : { chatId, sticker, replyTo },
     ),
   )
 
@@ -1137,7 +1183,7 @@ const upload = async (
     })
   diag(`send ${kind}: preparing ${file.size} bytes`)
   const [part, size, waveform, thumbnail] = await Promise.all([
-    step('stream', streamFile(invoke, id, file)),
+    step('stream', streamFile(accountInvoke(id), id, file)),
     known.duration === undefined
       ? step('measure', within(3_000, measure(file), none))
       : Promise.resolve({
@@ -1182,11 +1228,7 @@ export const sendMedia = async (
 ): Promise<TdMessage> => {
   const prepared = await upload(id, kind, file, caption, replyTo, known)
   const start = performance.now()
-  const sent = await invoke('telegram_send_media', {
-    id,
-    chatId,
-    upload: prepared,
-  })
+  const sent = await accountCall(id, 'send_media', { chatId, upload: prepared })
   diag(`send ${kind}: the client answered in ${since(start)} ms`)
   return messageOrFail(sent)
 }
@@ -1213,12 +1255,12 @@ export const sendAlbum = async (
   const refused = settled.find(result => result.status === 'rejected')
   if (refused !== undefined) {
     // The other files' parts will not be sent.
-    await Promise.all(uploads.map(({ part }) => dropPart(invoke, id, part)))
+    await Promise.all(
+      uploads.map(({ part }) => dropPart(accountInvoke(id), id, part)),
+    )
     throw refused.reason
   }
-  return messagesFrom(
-    await invoke('telegram_send_album', { id, chatId, uploads }),
-  )
+  return messagesFrom(await accountCall(id, 'send_album', { chatId, uploads }))
 }
 
 // In the browser TDLib's files live in the Origin Private File System, which
@@ -1282,7 +1324,7 @@ export const fileUrl = async (
 ): Promise<string> => {
   if (tauriInvoke() === undefined && 'storage' in navigator) {
     try {
-      const path = await invoke('telegram_file_path', { id, fileId })
+      const path = await accountCall(id, 'file_path', { fileId })
       if (typeof path === 'string') {
         return URL.createObjectURL(await opfsFile(path, mime))
       }
@@ -1292,13 +1334,15 @@ export const fileUrl = async (
   }
   let value: unknown
   try {
-    value = await invoke('telegram_file', { id, fileId })
+    value = await accountCall(id, 'file', { fileId })
   } catch (error) {
     // Past the client's byte limit the desktop and Android apps play the
     // file from TDLib's copy instead, never holding it in the page.
-    const big = String(error).includes('FILE_TOO_LARGE')
-      ? appFileUrl(id, fileId, mime)
-      : undefined
+    // (`tdfile:` serves Telegram's files only.)
+    const big =
+      String(error).includes('FILE_TOO_LARGE') && networkOf(id) === 'telegram'
+        ? appFileUrl(id, fileId, mime)
+        : undefined
     if (big === undefined) {
       throw error
     }
@@ -1385,13 +1429,13 @@ export const saveToDevice = async (
     if (tauri === undefined) {
       throw failed()
     }
-    const saved = await tauri('telegram_save_file', { id, fileId, name })
+    const saved = await tauri(commandFor(id, 'save_file'), { id, fileId, name })
     if (typeof saved !== 'string') {
       throw failed()
     }
     return saved
   }
-  const path = await invoke('telegram_file_path', { id, fileId })
+  const path = await accountCall(id, 'file_path', { fileId })
   if (typeof path !== 'string') {
     throw failed()
   }
@@ -1409,7 +1453,7 @@ const decodePresence = Schema.decodeUnknownOption(Presence)
 export const savedMessages = async (id: string): Promise<Chat> =>
   Option.getOrThrowWith(
     Schema.decodeUnknownOption(ChatSchema)(
-      await invoke('telegram_saved_messages', { id }),
+      await accountCall(id, 'saved_messages'),
     ),
     failed,
   )
@@ -1419,7 +1463,7 @@ export const loadPresence = async (
   chatId: string,
 ): Promise<Presence> =>
   Option.getOrElse(
-    decodePresence(await invoke('telegram_presence', { id, chatId })),
+    decodePresence(await accountCall(id, 'presence', { chatId })),
     () => Presence.Hidden(),
   )
 
@@ -1429,7 +1473,7 @@ export const keepSecret = async (
   chatId: string,
   messageId: string,
 ): Promise<TdMessage> =>
-  messageOrFail(await invoke('telegram_keep', { id, chatId, messageId }))
+  messageOrFail(await accountCall(id, 'keep', { chatId, messageId }))
 
 /**
  * Opens secret media, which starts its self-destruct timer in Telegram.
@@ -1440,7 +1484,7 @@ export const openSecret = async (
   chatId: string,
   messageId: string,
 ): Promise<TdMessage> =>
-  messageOrFail(await invoke('telegram_open_secret', { id, chatId, messageId }))
+  messageOrFail(await accountCall(id, 'open_secret', { chatId, messageId }))
 
 /** Sends again messages Telegram refused. */
 export const resendMessages = async (
@@ -1448,7 +1492,7 @@ export const resendMessages = async (
   chatId: string,
   messageIds: ReadonlyArray<string>,
 ): Promise<void> => {
-  await invoke('telegram_resend', { id, chatId, messageIds })
+  await accountCall(id, 'resend', { chatId, messageIds })
 }
 
 /** Deletes messages: for everyone with `revoke`, else only for this account. */
@@ -1458,7 +1502,7 @@ export const deleteMessages = async (
   messageIds: ReadonlyArray<string>,
   revoke = true,
 ): Promise<void> => {
-  await invoke('telegram_delete_messages', { id, chatId, messageIds, revoke })
+  await accountCall(id, 'delete_messages', { chatId, messageIds, revoke })
 }
 
 /** Marks messages in a chat read. */
@@ -1467,7 +1511,7 @@ export const markRead = async (
   chatId: string,
   messageIds: ReadonlyArray<string>,
 ): Promise<void> => {
-  await invoke('telegram_mark_read', { id, chatId, messageIds })
+  await accountCall(id, 'mark_read', { chatId, messageIds })
 }
 
 const decodeBackfill = Schema.decodeUnknownOption(BackfillStatus)
@@ -1669,7 +1713,7 @@ export const firstMessage = async (
   id: string,
   chatId: string,
 ): Promise<string | undefined> => {
-  const value = await invoke('telegram_first_message', { id, chatId })
+  const value = await accountCall(id, 'first_message', { chatId })
   return typeof value === 'string' ? value : undefined
 }
 
@@ -1678,7 +1722,7 @@ export const cancelFirstMessage = async (
   id: string,
   chatId: string,
 ): Promise<void> => {
-  await invoke('telegram_cancel_first_message', { id, chatId })
+  await accountCall(id, 'cancel_first_message', { chatId })
 }
 
 /**
@@ -1689,7 +1733,7 @@ export const setBackgroundDownload = async (
   id: string,
   on: boolean,
 ): Promise<void> => {
-  await invoke('telegram_background_download', { id, on })
+  await accountCall(id, 'background_download', { on })
 }
 
 /**
@@ -1700,7 +1744,7 @@ export const liveUpdates = async (
   id: string,
   first = false,
 ): Promise<Array<LiveEvent>> => {
-  const value = await invoke('telegram_updates', { id, first })
+  const value = await accountCall(id, 'updates', { first })
   return Array.isArray(value) ? value.flatMap(liveEvent) : []
 }
 
@@ -1710,7 +1754,7 @@ export const saveDraft = async (
   chatId: string,
   text: string,
 ): Promise<void> => {
-  await invoke('telegram_set_draft', { id, chatId, text })
+  await accountCall(id, 'set_draft', { chatId, text })
 }
 
 export const restoreAccounts = async (
@@ -1724,6 +1768,17 @@ export const restoreAccounts = async (
   return Array.isArray(value) ? value.map(decodeAccount) : []
 }
 
+/**
+ * The accounts this device keeps on a network other than Telegram, from the
+ * shell's `<network>_restore`; none when the shell has no such client.
+ */
+export const restoreNetwork = async (
+  network: Exclude<Network, 'telegram'>,
+): Promise<Array<Account>> => {
+  const value = await invoke(`${network}_restore`, {})
+  return Array.isArray(value) ? value.map(decodeAccount) : []
+}
+
 export const ChatSchema = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
@@ -1732,6 +1787,7 @@ export const ChatSchema = Schema.Struct({
 export const Account = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
+  network: Network,
   chats: Schema.Array(ChatSchema),
 })
 export type Account = typeof Account.Type
@@ -1748,7 +1804,7 @@ export const AuthResult = UiSchema.TaggedEnum({
 export type AuthResult = typeof AuthResult.Type
 
 export const loadAccount = async (id: string): Promise<Account> =>
-  decodeAccount(await invoke('telegram_load_account', { id }))
+  decodeAccount(await accountCall(id, 'load_account'))
 
 const decodeActivity = Schema.decodeUnknownOption(ChatActivity)
 
@@ -1824,7 +1880,7 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
 
 /** Chat-list rows (last message, time, unread, receipt) for a logged-in account. */
 export const accountFaces = async (id: string): Promise<Array<StoredFace>> => {
-  const value = await invoke('telegram_chat_previews', { id }).catch(() => [])
+  const value = await accountCall(id, 'chat_previews').catch(() => [])
   return Array.isArray(value) ? value.flatMap(decodeFace) : []
 }
 
@@ -1834,34 +1890,50 @@ export const beginLogin = async (
   apiHash: string,
   phone: string,
   qr: boolean,
-): Promise<AuthResult> =>
-  decodeAuth(
-    await invoke('telegram_begin_login', {
-      id,
+): Promise<AuthResult> => {
+  // A new Telegram account: its id is Telegram's from here on.
+  accountNetworks.set(id, 'telegram')
+  return decodeAuth(
+    await accountCall(id, 'begin_login', {
       phone,
       qr,
       apiId: String(apiId),
       apiHash,
     }),
   )
+}
 
 export const submitCode = async (
   id: string,
   code: string,
 ): Promise<AuthResult> =>
-  decodeAuth(await invoke('telegram_submit_code', { id, code }))
+  decodeAuth(await accountCall(id, 'submit_code', { code }))
 
 export const submitPassword = async (
   id: string,
   password: string,
 ): Promise<AuthResult> =>
-  decodeAuth(await invoke('telegram_submit_password', { id, password }))
+  decodeAuth(await accountCall(id, 'submit_password', { password }))
 
 export const pollAccount = async (id: string): Promise<AuthResult> =>
-  decodeAuth(await invoke('telegram_poll', { id }))
+  decodeAuth(await accountCall(id, 'poll'))
+
+/**
+ * Starts logging in to a network other than Telegram as a new account `id`
+ * (`<network>_begin_login`). From here on the id's commands go to that
+ * network, `pollAccount` and `removeConnection` included. For a network's
+ * login view (networkLogin.ts).
+ */
+export const beginNetworkLogin = async (
+  network: Exclude<Network, 'telegram'>,
+  id: string,
+): Promise<AuthResult> => {
+  accountNetworks.set(id, network)
+  return decodeAuth(await accountCall(id, 'begin_login'))
+}
 
 export const pollQr = pollAccount
 
 export const removeConnection = async (id: string): Promise<void> => {
-  await invoke('telegram_logout', { id })
+  await accountCall(id, 'logout')
 }

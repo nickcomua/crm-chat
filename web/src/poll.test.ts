@@ -90,6 +90,7 @@ const face = (id: string, extra: Partial<StoredFace> = {}): StoredFace => ({
 const account = {
   id: 'a',
   title: 'Me',
+  network: 'telegram',
   chats: [
     { id: 'a:1', title: 'Ann', kind: 'Dialog' },
     { id: 'a:2', title: 'Team', kind: 'Group' },

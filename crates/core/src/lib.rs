@@ -1,10 +1,50 @@
+//! The page model: what every network's client hands the page, as the page
+//! decodes it. Types only. `crates/telegram` (and each network's crate)
+//! fills these from its own protocol; the shells pass them to the page as
+//! JSON, so a change to a field's name or shape is a change to the page.
+
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+mod actions;
+mod details;
+mod join;
+mod live;
+mod media;
+mod message;
+mod origin;
+mod polls;
+mod preview;
+mod profile;
+mod rich;
+mod schedule;
+mod search;
+mod stickers;
+mod threads;
+mod typing;
+
+pub use actions::{MessageActions, Translation};
+pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
+pub use join::{InviteInfo, Joined, LinkTarget, Membership};
+pub use live::{Connection, Folder, LiveEvent, Presence};
+pub use media::{Destruct, Media, MediaKind, Upload, UploadThumbnail};
+pub use message::{Forward, Message, Reaction, Reply, Sender, Sending};
+pub use origin::{ForwardOrigin, ForwardTarget};
+pub use polls::{NewPoll, Poll, PollOption};
+pub use preview::{ChatPreview, Receipt};
+pub use profile::{ChatProfile, SavedTopic, SharedCount, SharedKind, SharedPage};
+pub use rich::{BigEmoji, CustomEmoji, Entity, EntityKind};
+pub use schedule::{Schedule, SendOptions};
+pub use search::{FoundChat, FoundMessage};
+pub use stickers::{StickerItem, StickerPack};
+pub use threads::{CommentThread, ForumTopic, TopicInfo, TopicPage, TopicState};
+pub use typing::{Activity, ChatActivity};
 
 #[derive(Debug, Clone, PartialEq, Eq, TS)]
 #[ts(type = "string")]
 pub struct ChatId(pub String);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub enum ChatKind {
     Dialog,
     Group,
@@ -13,16 +53,121 @@ pub enum ChatKind {
     Saved,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct Chat {
-    pub id: ChatId,
+    #[ts(type = "ChatId")]
+    pub id: String,
     pub title: String,
     pub kind: ChatKind,
 }
 
+/// The messaging service an account belongs to. Its lowercase name is also
+/// the prefix of the shell commands that serve its accounts
+/// (`telegram_messages`, `whatsapp_messages`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(rename_all = "lowercase")]
+pub enum Network {
+    Telegram,
+    WhatsApp,
+    Instagram,
+    Messenger,
+    Discord,
+    TikTok,
+}
+
+impl Network {
+    /// Every network, in the order the page lists them.
+    pub const ALL: [Network; 6] = [
+        Network::Telegram,
+        Network::WhatsApp,
+        Network::Instagram,
+        Network::Messenger,
+        Network::Discord,
+        Network::TikTok,
+    ];
+
+    /// The lowercase name: what the page receives, and the prefix of the
+    /// network's shell commands.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Network::Telegram => "telegram",
+            Network::WhatsApp => "whatsapp",
+            Network::Instagram => "instagram",
+            Network::Messenger => "messenger",
+            Network::Discord => "discord",
+            Network::TikTok => "tiktok",
+        }
+    }
+}
+
+/// One person's login on one network, with its chats.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct Account {
+    pub id: String,
+    pub title: String,
+    pub network: Network,
+    pub chats: Vec<Chat>,
+}
+
+/// Where a login stands: the network wants a code, a password or a scanned
+/// QR code, or the account is in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "_tag")]
+pub enum AuthStep {
+    Code { id: String },
+    Password { id: String },
+    Qr { id: String, link: String },
+    Authorized { account: Account },
+}
+
+#[cfg(test)]
+mod json_expected;
+
+#[cfg(test)]
+mod json_samples;
+
+#[cfg(test)]
+mod json_shape {
+    use super::json_expected::EXPECTED;
+    use super::json_samples::samples;
+
+    #[test]
+    fn json_is_what_the_page_decoded_before() {
+        let expected: Vec<(&str, &str)> = EXPECTED
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(|line| line.split_once('\t').expect("name, tab, json"))
+            .collect();
+        let actual = samples();
+        assert_eq!(actual.len(), expected.len(), "one expected line per sample");
+        for ((name, json), (expected_name, expected_json)) in actual.iter().zip(expected) {
+            assert_eq!(*name, expected_name);
+            assert_eq!(json, expected_json, "{name} changed shape");
+        }
+    }
+
+    #[test]
+    fn networks_serialise_lowercase() {
+        for network in super::Network::ALL {
+            assert_eq!(
+                serde_json::to_string(&network).expect("serialises"),
+                format!("\"{}\"", network.as_str())
+            );
+            assert_eq!(
+                serde_json::from_str::<super::Network>(&format!("\"{}\"", network.as_str()))
+                    .expect("decodes"),
+                network
+            );
+        }
+        assert_eq!(super::Network::WhatsApp.as_str(), "whatsapp");
+        assert_eq!(super::Network::TikTok.as_str(), "tiktok");
+    }
+}
+
 #[cfg(test)]
 mod generated_types {
-    use super::{Chat, ChatId, ChatKind};
+    use super::{Account, Chat, ChatId, ChatKind, Network};
     use std::path::PathBuf;
     use ts_rs::TS;
 
@@ -33,10 +178,12 @@ mod generated_types {
     fn generated_types() -> String {
         let cfg = ts_rs::Config::new();
         format!(
-            "export {}\n\nexport {}\n\nexport {}\n",
+            "export {}\n\nexport {}\n\nexport {}\n\nexport {}\n\nexport {}\n",
             ChatId::decl(&cfg),
             ChatKind::decl(&cfg),
             Chat::decl(&cfg),
+            Network::decl(&cfg),
+            Account::decl(&cfg),
         )
     }
 
@@ -57,10 +204,28 @@ mod generated_types {
     #[test]
     fn core_has_no_socket_crates() {
         let manifest = include_str!("../Cargo.toml");
-        let source = include_str!("lib.rs")
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap_or("");
+        let sources = [
+            include_str!("lib.rs")
+                .split("#[cfg(test)]")
+                .next()
+                .unwrap_or(""),
+            include_str!("actions.rs"),
+            include_str!("details.rs"),
+            include_str!("join.rs"),
+            include_str!("live.rs"),
+            include_str!("media.rs"),
+            include_str!("message.rs"),
+            include_str!("origin.rs"),
+            include_str!("polls.rs"),
+            include_str!("preview.rs"),
+            include_str!("profile.rs"),
+            include_str!("rich.rs"),
+            include_str!("schedule.rs"),
+            include_str!("search.rs"),
+            include_str!("stickers.rs"),
+            include_str!("threads.rs"),
+            include_str!("typing.rs"),
+        ];
         for banned in [
             "tokio",
             "tungstenite",
@@ -69,11 +234,15 @@ mod generated_types {
             "mio",
             "std::net",
             "TcpStream",
+            "tdlib",
         ] {
             assert!(
-                !manifest.contains(banned) && !source.contains(banned),
-                "core must not contain {banned}"
+                !manifest.contains(banned),
+                "core must not depend on {banned}"
             );
+            for source in sources {
+                assert!(!source.contains(banned), "core must not contain {banned}");
+            }
         }
     }
 }

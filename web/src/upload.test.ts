@@ -28,11 +28,14 @@ const fakeClient = (fail?: (call: Call) => boolean) => {
     if (fail?.({ command, args }) === true) {
       return Promise.reject(new Error('FILE_INVALID'))
     }
-    if (command === 'telegram_upload_abort') {
+    // streamFile names commands without a network; the adapter sends them
+    // as the account's network's (`telegram_upload_part`).
+    const name = command.replace(/^telegram_/, '')
+    if (name === 'upload_abort') {
       parts.delete(String(args['part']))
       return Promise.resolve(null)
     }
-    if (command !== 'telegram_upload_part') {
+    if (name !== 'upload_part') {
       return Promise.resolve(null)
     }
     const bytes = atob(String(args['data']))
@@ -53,7 +56,7 @@ const fakeClient = (fail?: (call: Call) => boolean) => {
 }
 
 const pieces = (calls: ReadonlyArray<Call>) =>
-  calls.filter(call => call.command === 'telegram_upload_part')
+  calls.filter(call => call.command === 'upload_part')
 
 describe('streaming a file to the client', () => {
   test('a big file goes in pieces, in order, and arrives whole', async () => {
@@ -89,15 +92,14 @@ describe('streaming a file to the client', () => {
 
   test('a piece that fails removes the part and passes the error on', async () => {
     const client = fakeClient(
-      call =>
-        call.command === 'telegram_upload_part' && call.args['offset'] === 4,
+      call => call.command === 'upload_part' && call.args['offset'] === 4,
     )
     const file = new File(['0123456789'], 'digits.txt')
     await expect(streamFile(client.invoke, 'acct', file, 4)).rejects.toThrow(
       'FILE_INVALID',
     )
     expect(client.calls.at(-1)).toEqual({
-      command: 'telegram_upload_abort',
+      command: 'upload_abort',
       args: { id: 'acct', part: 'part-1' },
     })
     expect(client.parts.size).toBe(0)
