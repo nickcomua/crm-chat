@@ -1,0 +1,198 @@
+//! Drives an Instagram account from a terminal.
+//!
+//! ```text
+//! cargo run -p crm-chat-instagram --example cli -- [--account NAME] <command>
+//!
+//!   login [--browser PATH]          log in in a Chromium window, keep its cookies
+//!   login --cookies FILE [--user-agent UA]
+//!                                   import a browser's cookie export
+//!   whoami                          load the inbox page, say who is logged in
+//! ```
+//!
+//! Each account lives in `~/.local/share/crm-chat-dev/instagram/<NAME>/`
+//! (`NAME` defaults to `default`): `session.json` holds the cookies and the
+//! browser's identity; `browser/` is the login window's profile.
+
+#[path = "cli/browser.rs"]
+mod browser;
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use crm_chat_instagram::{BrowserIdentity, Client, CookieJar, Session};
+
+const USAGE: &str = "usage: cli [--account NAME] login [--browser PATH]\n\
+                     \x20      cli [--account NAME] login --cookies FILE [--user-agent UA]\n\
+                     \x20      cli [--account NAME] whoami";
+
+fn data_home() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").expect("HOME is set")).join(".local/share")
+        })
+}
+
+struct Args {
+    account: String,
+    command: String,
+    rest: Vec<String>,
+}
+
+impl Args {
+    fn parse() -> Option<Self> {
+        let mut raw: Vec<String> = std::env::args().skip(1).collect();
+        let mut account = "default".to_owned();
+        if raw.first().map(String::as_str) == Some("--account") {
+            account = raw.get(1)?.clone();
+            raw.drain(..2);
+        }
+        if raw.is_empty() {
+            return None;
+        }
+        let command = raw.remove(0);
+        Some(Self {
+            account,
+            command,
+            rest: raw,
+        })
+    }
+
+    fn flag(&self, name: &str) -> Option<&str> {
+        self.rest
+            .iter()
+            .position(|a| a == name)
+            .and_then(|i| self.rest.get(i + 1))
+            .map(String::as_str)
+    }
+}
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "crm_chat_instagram=info".into()),
+        )
+        .with_writer(std::io::stderr)
+        .init();
+    let Some(args) = Args::parse() else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let dir = data_home()
+        .join("crm-chat-dev")
+        .join("instagram")
+        .join(&args.account);
+    let result = match args.command.as_str() {
+        "login" => login(&args, &dir).await,
+        "whoami" => whoami(&dir).await,
+        "page" => page(&args, &dir).await,
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn login(args: &Args, dir: &Path) -> Result<()> {
+    let session = if let Some(file) = args.flag("--cookies") {
+        let cookies = CookieJar::import(&std::fs::read_to_string(file)?, ".instagram.com")?;
+        let identity = args
+            .flag("--user-agent")
+            .map(BrowserIdentity::from_user_agent)
+            .unwrap_or_default();
+        Session::from_cookies(cookies, identity)?
+    } else {
+        let chromium = args.flag("--browser").unwrap_or("chromium");
+        let profile = browser::profile_dir(dir);
+        println!(
+            "A Chromium window opens on Instagram's login page (profile {}).\n\
+             Log in to the throwaway account and complete any check Instagram asks for.\n\
+             The session is saved as soon as you are in; then close the window (or press Ctrl-C).",
+            profile.display()
+        );
+        let login = browser::login(
+            chromium,
+            &profile,
+            "https://www.instagram.com/accounts/login/?next=%2Fdirect%2Finbox%2F",
+            |cookies, identity| {
+                match Session::from_cookies(cookies.clone(), identity.clone())
+                    .and_then(|session| session.save(dir).map(|()| session))
+                {
+                    Ok(session) => println!(
+                        "logged in as Instagram user {}; session saved in {}",
+                        session.user_id,
+                        dir.display()
+                    ),
+                    Err(error) => eprintln!("could not save the session: {error}"),
+                }
+            },
+        )
+        .await?;
+        println!(
+            "browser: {}\n  hints: {}",
+            login.identity.user_agent,
+            login
+                .identity
+                .client_hints
+                .iter()
+                .map(|(k, v)| format!("{k}: {v}"))
+                .collect::<Vec<_>>()
+                .join("\n         ")
+        );
+        Session::from_cookies(login.cookies, login.identity)?
+    };
+    let client = Client::login(dir, session)?;
+    let viewer = client.connect().await?;
+    println!(
+        "Instagram user {} @{} is logged in; session in {}",
+        viewer.user_id,
+        viewer.username,
+        client.dir().display()
+    );
+    Ok(())
+}
+
+/// `page PATH OUT`: loads an instagram.com page as the client does and
+/// writes the HTML to OUT, for debugging the page scraper.
+async fn page(args: &Args, dir: &Path) -> Result<()> {
+    let (Some(path), Some(out)) = (args.rest.first(), args.rest.get(1)) else {
+        return Err("usage: page PATH OUT".into());
+    };
+    let client = Client::open(dir)?;
+    let url = url::Url::parse(crm_chat_instagram::ORIGIN)?.join(path)?;
+    let reply = client
+        .http()
+        .get(url, crm_chat_instagram::meta::http::Fetch::Document)
+        .await?;
+    std::fs::write(out, &reply.body)?;
+    println!("{} {} ({} bytes)", reply.status, reply.url, reply.body.len());
+    for (name, value) in &reply.headers {
+        if name == "set-cookie" {
+            let text = value.to_str().unwrap_or_default();
+            println!("set-cookie: {}", text.split('=').next().unwrap_or_default());
+        }
+    }
+    Ok(())
+}
+
+async fn whoami(dir: &Path) -> Result<()> {
+    let client = Client::open(dir)?;
+    let viewer = client.connect().await?;
+    println!(
+        "Instagram user {} @{} (Direct id {})",
+        viewer.user_id, viewer.username, viewer.igid
+    );
+    Ok(())
+}
