@@ -162,6 +162,7 @@ fn shape() -> Result<(), String> {
     let account = crm_chat_telegram::Account {
         id: "account-1".to_owned(),
         title: "Telegram account".to_owned(),
+        network: crm_chat_telegram::Network::Telegram,
         chats: vec![
             crm_chat_telegram::Chat {
                 id: "account-1:7".to_owned(),
@@ -1555,6 +1556,7 @@ mod tests {
         let account = crm_chat_telegram::Account {
             id: "account-1".to_owned(),
             title: "Ada".to_owned(),
+            network: crm_chat_telegram::Network::Telegram,
             chats: Vec::new(),
         };
         assert_eq!(
@@ -1568,6 +1570,7 @@ mod tests {
         let account = crm_chat_telegram::Account {
             id: "account-1".to_owned(),
             title: "Ada".to_owned(),
+            network: crm_chat_telegram::Network::Telegram,
             chats: vec![crm_chat_telegram::Chat {
                 id: "account-1:7".to_owned(),
                 title: "Ada".to_owned(),

@@ -4,8 +4,9 @@
 //! Messages also lists the chats its messages were saved from (Telegram's
 //! Saved Messages topics), and each of those filters it.
 
-use serde::{Deserialize, Serialize};
 use tdlib_rs::{enums, functions, types};
+
+pub use crm_chat_core::{ChatProfile, SavedTopic, SharedCount, SharedKind, SharedPage};
 
 use super::{chat_tdlib_id, enrich, message_from_td, public_error, rich, Client, Message};
 
@@ -14,88 +15,16 @@ const SHARED_PAGE: i32 = 60;
 /// Saved Messages topics asked for at once.
 const TOPICS_PAGE: i32 = 100;
 
-/// A tab of shared media, as Telegram's profile has them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum SharedKind {
-    /// Photos and videos.
-    Media,
-    Files,
-    Links,
-    Music,
-    /// Voice and round video messages.
-    Voice,
-    Gifs,
-}
-
-impl SharedKind {
-    pub const ALL: [SharedKind; 6] = [
-        SharedKind::Media,
-        SharedKind::Files,
-        SharedKind::Links,
-        SharedKind::Music,
-        SharedKind::Voice,
-        SharedKind::Gifs,
-    ];
-
-    fn filter(self) -> enums::SearchMessagesFilter {
-        match self {
-            SharedKind::Media => enums::SearchMessagesFilter::PhotoAndVideo,
-            SharedKind::Files => enums::SearchMessagesFilter::Document,
-            SharedKind::Links => enums::SearchMessagesFilter::Url,
-            SharedKind::Music => enums::SearchMessagesFilter::Audio,
-            SharedKind::Voice => enums::SearchMessagesFilter::VoiceAndVideoNote,
-            SharedKind::Gifs => enums::SearchMessagesFilter::Animation,
-        }
+/// The TDLib search filter of a shared media tab.
+fn shared_filter(kind: SharedKind) -> enums::SearchMessagesFilter {
+    match kind {
+        SharedKind::Media => enums::SearchMessagesFilter::PhotoAndVideo,
+        SharedKind::Files => enums::SearchMessagesFilter::Document,
+        SharedKind::Links => enums::SearchMessagesFilter::Url,
+        SharedKind::Music => enums::SearchMessagesFilter::Audio,
+        SharedKind::Voice => enums::SearchMessagesFilter::VoiceAndVideoNote,
+        SharedKind::Gifs => enums::SearchMessagesFilter::Animation,
     }
-}
-
-/// A page of a shared media tab, newest first, and where the next starts.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SharedPage {
-    pub messages: Vec<Message>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next: Option<String>,
-}
-
-/// How many messages a tab has.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SharedCount {
-    pub kind: SharedKind,
-    pub count: i32,
-}
-
-/// A chat Saved Messages has messages from (a Saved Messages topic).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SavedTopic {
-    pub id: String,
-    pub title: String,
-    /// `notes` (one's own), `hidden` (from someone who hides their
-    /// account when forwarded) or `chat`.
-    pub kind: String,
-    /// The small photo of the chat it is from.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub photo: Option<i32>,
-    pub text: String,
-    pub date: i32,
-    pub pinned: bool,
-    /// Telegram's sort key, a decimal string.
-    pub order: String,
-}
-
-/// Who or what a chat is, beyond its title.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatProfile {
-    pub username: String,
-    pub phone: String,
-    /// A user's bio or a group's or channel's description.
-    pub bio: String,
-    /// Members of a group or subscribers of a channel; 0 for a person.
-    pub members: i32,
 }
 
 /// A Saved Messages topic as this client keeps it, from TDLib's updates.
@@ -142,7 +71,7 @@ impl Client {
             from,
             0,
             SHARED_PAGE,
-            Some(kind.filter()),
+            Some(shared_filter(kind)),
             client_id,
         )
         .await
@@ -171,7 +100,7 @@ impl Client {
             let count = functions::get_chat_message_count(
                 td_chat_id,
                 topic.clone(),
-                kind.filter(),
+                shared_filter(kind),
                 false,
                 client_id,
             )
@@ -384,7 +313,7 @@ mod tests {
             serde_json::json!(["media", "files", "links", "music", "voice", "gifs"])
         );
         assert!(matches!(
-            SharedKind::Voice.filter(),
+            shared_filter(SharedKind::Voice),
             enums::SearchMessagesFilter::VoiceAndVideoNote
         ));
         assert!(matches!(

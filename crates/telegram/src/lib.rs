@@ -3,7 +3,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde::Serialize;
 use serde_json::Value;
 use tdlib_rs::enums::{self, AuthorizationState, ChatType, MessageContent, Update};
 use tdlib_rs::{functions, types};
@@ -66,6 +65,12 @@ pub use search::{FoundChat, FoundMessage};
 pub use stickers::{StickerItem, StickerPack};
 pub use threads::{CommentThread, ForumTopic, TopicInfo, TopicPage, TopicState};
 pub use typing::{Activity, ChatActivity};
+// The page model lives in crates/core; these keep `crm_chat_telegram::X`
+// naming every type the shells pass to the page.
+pub use crm_chat_core::{
+    Account, AuthStep, Chat, ChatKind, ChatPreview, Forward, Message, Network, Reaction, Receipt,
+    Reply, Sender, Sending,
+};
 
 /// Browser only: runs a queued task that may suspend on the file system. The
 /// module's `crm_run_suspendable` export calls this; see `rt.rs`.
@@ -102,239 +107,8 @@ fn silence_tdlib_logs() -> Result<(), String> {
         .map_err(|_| "could not silence TDLib logs".to_owned())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub enum ChatKind {
-    Dialog,
-    Group,
-    Channel,
-    /// The chat with oneself: Telegram's Saved Messages.
-    Saved,
-}
-
 /// What Telegram calls the chat with oneself.
 pub const SAVED_MESSAGES: &str = "Saved Messages";
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Chat {
-    pub id: String,
-    pub title: String,
-    pub kind: ChatKind,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Account {
-    pub id: String,
-    pub title: String,
-    pub chats: Vec<Chat>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
-pub struct Message {
-    pub id: String,
-    pub text: String,
-    /// Telegram's formatting and custom emoji in `text`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub entities: Vec<Entity>,
-    /// Telegram's animation, when the message is one emoji.
-    #[serde(default, rename = "bigEmoji", skip_serializing_if = "Option::is_none")]
-    pub big_emoji: Option<BigEmoji>,
-    pub outgoing: bool,
-    pub date: i32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub media: Option<Media>,
-    /// Set while this client's message is still on its way (`Pending`), or
-    /// when Telegram refused it (`Failed`); absent once sent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sending: Option<Sending>,
-    /// Who wrote it: a user or a chat (a channel, an anonymous admin).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sender: Option<Sender>,
-    /// The message it replies to, as Telegram shows it above the text.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reply: Option<Reply>,
-    /// Where a forwarded message came from.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub forward: Option<Forward>,
-    /// Messages sent together as an album share this id.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub album: Option<String>,
-    /// Edited after it was sent.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub edited: bool,
-    /// Emoji reactions, as Telegram counts them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reactions: Vec<Reaction>,
-    /// The texts this client saw before the message was edited, oldest
-    /// first: a local copy, not Telegram's (see `history.rs`).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub earlier: Vec<String>,
-    /// Telegram deleted it; this client kept what it had received.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub deleted: bool,
-    /// Pinned in its chat.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub pinned: bool,
-    /// The forum topic or comment thread it is in, as that thread's chat
-    /// id ends (`threads.rs`): `t5`, `c1048576`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thread: Option<String>,
-    /// A channel post's number of comments, when the channel has a
-    /// discussion group.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub comments: Option<i32>,
-    /// A poll or quiz message's poll (`polls.rs`); `text` is its question.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub poll: Option<Poll>,
-    /// A scheduled message: when it goes out (`schedule.rs`). Such a
-    /// message is not in the chat's history.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scheduled: Option<Schedule>,
-}
-
-/// A message's author. `id` is `user:<id>` or `chat:<id>`; `name` is filled
-/// in by `enrich` (TDLib's update loop cannot look names up).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
-pub struct Sender {
-    pub id: String,
-    pub name: String,
-}
-
-/// The message a reply answers: its id, chat, author and text.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Reply {
-    pub message_id: String,
-    /// The replied message's own chat, when it is in another one.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub chat_id: String,
-    pub sender: String,
-    pub text: String,
-}
-
-/// Who a forwarded message is from. `source` is `user:<id>` or
-/// `chat:<id>` until `enrich` puts the name in `from`. The rest is where a
-/// tap on "Forwarded from" goes (`origin.rs`); ids are TDLib's, "" when
-/// Telegram does not say.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Forward {
-    pub from: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub source: String,
-    #[serde(default)]
-    pub origin: ForwardOrigin,
-    /// The original message: a channel post's chat and id; for a message a
-    /// chat posted as itself, only the chat.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub chat_id: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub message_id: String,
-    /// For a copy in Saved Messages (or a channel's discussion group), the
-    /// message it was forwarded from last: TDLib's `forward_info.source`.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub saved_chat_id: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub saved_message_id: String,
-}
-
-/// One emoji reaction on a message: how many reacted, and whether this
-/// account did.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
-pub struct Reaction {
-    pub emoji: String,
-    pub count: i32,
-    pub chosen: bool,
-    /// A custom emoji reaction's id; `emoji` is then empty.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub custom: Option<String>,
-}
-
-/// An outgoing message that Telegram does not have yet.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
-#[serde(tag = "_tag")]
-pub enum Sending {
-    Pending,
-    /// `retry`: whether sending it again can work.
-    Failed {
-        error: String,
-        retry: bool,
-    },
-}
-
-/// Whether the other side has read an outgoing message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Receipt {
-    None,
-    Sent,
-    Read,
-}
-
-/// A chat-list row's last message: text, time, unread count, read receipt,
-/// and the chat's unsent draft text ("" when there is none). With the chat's
-/// title and kind, so a chat new to the page can join its list, and where
-/// it sits: pinned, archived, and Telegram's order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ChatPreview {
-    pub id: String,
-    pub text: String,
-    pub date: i32,
-    pub unread: i32,
-    pub receipt: Receipt,
-    pub draft: String,
-    /// The chat photo's small file, for the avatar.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub photo: Option<i32>,
-    /// A tiny inline JPEG (base64) of the chat photo, shown until it loads.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mini: Option<String>,
-    pub title: String,
-    pub kind: ChatKind,
-    /// Pinned to the top of its list.
-    pub pinned: bool,
-    /// In the Archive rather than the main list.
-    pub archived: bool,
-    /// Telegram's sort key in its list, larger first; a decimal string, as
-    /// it does not fit a JavaScript number. "0" when in no list.
-    pub order: String,
-    /// Notifications are off.
-    pub muted: bool,
-    /// The account's Telegram folders the chat is in.
-    pub folders: Vec<i32>,
-    /// Marked unread by hand ("Mark as unread"), whatever its count.
-    #[serde(rename = "markedUnread")]
-    pub marked_unread: bool,
-    /// The newest of this account's messages the other side has read
-    /// (TDLib's `last_read_outbox_message_id`): the thread's double checks.
-    #[serde(rename = "readOutbox")]
-    pub read_outbox: String,
-    /// Seconds after which new messages are deleted (TDLib's
-    /// `message_auto_delete_time`); 0 when off.
-    #[serde(rename = "autoDelete")]
-    pub auto_delete: i32,
-    /// "Delete chat" may delete it for the other side too.
-    #[serde(rename = "canDeleteForAll")]
-    pub can_delete_for_all: bool,
-    /// A forum shown as topics, as Telegram's apps open it (TDLib's
-    /// `view_as_topics`): it opens to its topic list (`threads.rs`).
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub forum: bool,
-    /// The forum topic of the last message (`Message::thread`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub thread: Option<String>,
-    /// The chat has scheduled messages (TDLib's `has_scheduled_messages`).
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub scheduled: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "_tag")]
-pub enum AuthStep {
-    Code { id: String },
-    Password { id: String },
-    Qr { id: String, link: String },
-    Authorized { account: Account },
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Phase {
@@ -499,8 +273,12 @@ pub fn require_desktop_authorized(account: &Account) -> Result<(), String> {
         .get("account")
         .and_then(Value::as_object)
         .ok_or("Authorized is missing the account".to_owned())?;
-    if encoded.len() != 3 {
+    // id, title, network and chats (crm_chat_core::Account).
+    if encoded.len() != 4 {
         return Err("Authorized account does not match the desktop shape".into());
+    }
+    if encoded.get("network").and_then(Value::as_str) != Some(Network::Telegram.as_str()) {
+        return Err("Authorized account is not a Telegram account".into());
     }
     let id = encoded
         .get("id")
@@ -963,7 +741,7 @@ impl Client {
             td_chat_id,
             threads::topic_of(chat_id),
             reply_target(reply_to)?,
-            options.td(),
+            schedule::send_options(options),
             content,
             client_id,
         )
@@ -1138,7 +916,7 @@ impl Client {
         // temporary one, and noted in the outbox: after a reload the client
         // sends it again from there (see `outbox.rs`).
         let reply = reply_target(upload.reply_to.as_deref())?;
-        let options = upload.options.td();
+        let options = schedule::send_options(&upload.options);
         let started = std::time::Instant::now();
         let kind = upload.kind;
         let staged = media::stage(upload, &self.root.join(id)).await?;
@@ -1220,7 +998,9 @@ impl Client {
                 .first()
                 .and_then(|upload| upload.reply_to.as_deref()),
         )?;
-        let options = uploads.first().and_then(|upload| upload.options.td());
+        let options = uploads
+            .first()
+            .and_then(|upload| schedule::send_options(&upload.options));
         let mut staged = Vec::with_capacity(uploads.len());
         let mut failed = None;
         for upload in uploads {
@@ -1714,6 +1494,7 @@ impl Client {
                 account: Account {
                     id: id.to_owned(),
                     title: "Telegram account".to_owned(),
+                    network: Network::Telegram,
                     chats: Vec::new(),
                 },
             }),
@@ -1763,6 +1544,7 @@ impl Client {
         Ok(Account {
             id: id.to_owned(),
             title,
+            network: Network::Telegram,
             chats: parsed,
         })
     }
@@ -2438,6 +2220,7 @@ mod tests {
         let account = Account {
             id: "account-1".to_owned(),
             title: "Telegram account".to_owned(),
+            network: crate::Network::Telegram,
             chats: vec![
                 Chat {
                     id: "account-1:7".to_owned(),
