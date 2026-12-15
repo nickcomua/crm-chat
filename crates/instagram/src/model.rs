@@ -1,0 +1,173 @@
+//! What the client hands out, in the product's words (`GLOSSARY.md`) and
+//! shaped like the page model in `crates/telegram` (`Message`,
+//! `ChatPreview`, `Media`, `Reaction`, `Reply`, `LiveEvent`), so mapping
+//! into `crates/core` is field to field. Ids are Instagram's, as strings.
+
+use serde::{Deserialize, Serialize};
+
+/// An Instagram thread in our words. Instagram's broadcast channels are
+/// not chats of this client yet (`docs/plans/networks.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChatKind {
+    /// A one-to-one thread.
+    Dialog,
+    /// A thread with more than one other person.
+    Group,
+}
+
+/// A person on Instagram.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct User {
+    /// Instagram's user id.
+    pub id: String,
+    pub username: String,
+    /// The profile's name; may be empty.
+    pub name: String,
+    /// The profile picture, a signed CDN URL.
+    pub picture: Option<String>,
+}
+
+/// A chat-list row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chat {
+    /// The thread's id, the one messages and sends use.
+    pub id: String,
+    pub kind: ChatKind,
+    /// The group's name, or the other person's name for a dialog.
+    pub title: String,
+    /// Everyone in it but this account.
+    pub members: Vec<User>,
+    /// The last message's text as the inbox shows it ("" when none).
+    pub text: String,
+    /// Unix seconds of the last activity.
+    pub date: i64,
+    /// Unread, as Instagram marks it (it has no count on the web).
+    pub unread: bool,
+    pub muted: bool,
+    pub pinned: bool,
+    /// A message request this account has not accepted.
+    pub request: bool,
+}
+
+/// A page of the chat list; `cursor` fetches the next one.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ChatPage {
+    pub chats: Vec<Chat>,
+    pub cursor: Option<String>,
+}
+
+/// What a message carries besides text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MediaKind {
+    Photo,
+    Video,
+    Voice,
+    Animation,
+    Sticker,
+    Document,
+}
+
+/// A message's media: where to fetch it and what it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Media {
+    pub kind: MediaKind,
+    /// A signed CDN URL; it expires, so fetch it from a fresh history page
+    /// when a download fails.
+    pub url: String,
+    /// A smaller picture to show first, when there is one.
+    pub preview: Option<String>,
+    pub width: u32,
+    pub height: u32,
+    /// Seconds, for video and voice.
+    pub duration: u32,
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    /// A voice message's loudness over time, 0–1 per sample.
+    pub waveform: Vec<f32>,
+}
+
+/// The message a reply answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reply {
+    pub message_id: String,
+    pub sender: String,
+    pub text: String,
+}
+
+/// One emoji on a message, with who put it there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reaction {
+    pub emoji: String,
+    pub count: u32,
+    /// This account put it there.
+    pub chosen: bool,
+    /// Who reacted, by user id.
+    pub senders: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Message {
+    pub id: String,
+    pub chat_id: String,
+    /// Who wrote it, by user id.
+    pub sender: String,
+    pub outgoing: bool,
+    pub text: String,
+    /// Unix seconds.
+    pub date: i64,
+    pub media: Vec<Media>,
+    pub reply: Option<Reply>,
+    pub reactions: Vec<Reaction>,
+    pub edited: bool,
+    /// The id this client gave it when sending, to match the echo.
+    pub client_id: Option<String>,
+}
+
+/// A page of a chat's history, newest first; `cursor` fetches older
+/// messages.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct HistoryPage {
+    pub messages: Vec<Message>,
+    pub cursor: Option<String>,
+}
+
+/// The connection to Instagram's live updates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Connection {
+    Connecting,
+    Ready,
+    /// Lost; the client reconnects by itself after a pause.
+    Waiting,
+}
+
+/// One live change, as `crates/telegram`'s `LiveEvent` names them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LiveEvent {
+    /// A new message, incoming or sent from any device.
+    Message { message: Message },
+    Edited {
+        chat_id: String,
+        message_id: String,
+        text: String,
+    },
+    Deleted {
+        chat_id: String,
+        message_id: String,
+    },
+    /// A message's reactions changed; `reactions` is the new full list.
+    Reactions {
+        chat_id: String,
+        message_id: String,
+        reactions: Vec<Reaction>,
+    },
+    /// Someone read the chat up to a time.
+    Read {
+        chat_id: String,
+        user_id: String,
+        /// Unix seconds.
+        date: i64,
+    },
+    Connection { state: Connection },
+}

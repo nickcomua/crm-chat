@@ -1,0 +1,89 @@
+//! One account's saved login: the cookies and the browser they came from.
+//! Kept as `session.json` in the account's directory, readable by this
+//! user only. Same shape as Messenger's `Session`.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::meta::cookies::CookieJar;
+use crate::meta::http::BrowserIdentity;
+use crate::Error;
+
+/// Cookies an Instagram web session cannot work without: the session,
+/// the anti-forgery token the requests repeat, and the user id.
+pub const REQUIRED_COOKIES: &[&str] = &["sessionid", "csrftoken", "ds_user_id"];
+
+/// The saved login of one Instagram account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    /// Instagram's user id (the `ds_user_id` cookie).
+    pub user_id: String,
+    pub cookies: CookieJar,
+    pub identity: BrowserIdentity,
+}
+
+const FILE: &str = "session.json";
+
+impl Session {
+    /// A session from a browser's cookies. Fails without the cookies a
+    /// logged-in browser always has (`REQUIRED_COOKIES`).
+    pub fn from_cookies(cookies: CookieJar, identity: BrowserIdentity) -> Result<Self, Error> {
+        cookies.require(REQUIRED_COOKIES)?;
+        let user_id = cookies.get("ds_user_id").unwrap_or_default().to_owned();
+        Ok(Self {
+            user_id,
+            cookies,
+            identity,
+        })
+    }
+
+    pub fn path(dir: &Path) -> PathBuf {
+        dir.join(FILE)
+    }
+
+    /// The saved session in `dir`, if there is one.
+    pub fn load(dir: &Path) -> Result<Option<Self>, Error> {
+        crate::store::read_json(&Self::path(dir))
+    }
+
+    /// Writes the session, readable by this user only.
+    pub fn save(&self, dir: &Path) -> Result<(), Error> {
+        let bytes = serde_json::to_vec_pretty(self).expect("a session serializes");
+        crate::store::write_private(&Self::path(dir), &bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saves_and_loads_privately() {
+        let dir = std::env::temp_dir().join(format!("crm-chat-ig-session-{}", uuid::Uuid::new_v4()));
+        assert_eq!(Session::load(&dir).unwrap(), None);
+        let cookies = CookieJar::import(
+            r#"{"sessionid":"s","csrftoken":"c","ds_user_id":"42"}"#,
+            ".instagram.com",
+        )
+        .unwrap();
+        let session = Session::from_cookies(cookies, BrowserIdentity::default()).unwrap();
+        assert_eq!(session.user_id, "42");
+        session.save(&dir).unwrap();
+        assert_eq!(Session::load(&dir).unwrap(), Some(session));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(Session::path(&dir)).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn refuses_a_logged_out_browser() {
+        let cookies = CookieJar::import(r#"{"csrftoken":"c","mid":"m"}"#, ".instagram.com").unwrap();
+        assert!(Session::from_cookies(cookies, BrowserIdentity::default()).is_err());
+    }
+}
