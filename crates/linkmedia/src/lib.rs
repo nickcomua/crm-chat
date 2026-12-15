@@ -128,6 +128,27 @@ impl Client {
 mod tests {
     use super::*;
 
+    /// The shells run these on a multi-threaded runtime (Tauri commands).
+    #[test]
+    fn client_and_futures_are_send() {
+        fn send<T: Send>(_: T) {}
+        fn shared<T: Send + Sync + Clone>(_: &T) {}
+        let client = Client::new().unwrap();
+        shared(&client);
+        send(client.resolve("https://youtu.be/dQw4w9WgXcQ"));
+        let item = Item {
+            kind: ItemKind::Photo,
+            file_name: "x.jpg".into(),
+            mime: "image/jpeg".into(),
+            source: Source::Http(HttpSource::new("https://example.com/x.jpg")),
+            size: None,
+            width: None,
+            height: None,
+            duration: None,
+        };
+        send(client.download(&item, Path::new("/nonexistent"), |_| {}));
+    }
+
     #[test]
     fn recognizes_the_four_sites() {
         let cases = [
