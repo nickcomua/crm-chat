@@ -490,8 +490,15 @@ fn is_login_page(url: &str) -> bool {
 
 /// The logged-out post page's media.
 fn media_from_page(html: &str, code: &str) -> Result<LinkMedia> {
-    let polaris: PolarisMedia = scan::json_after(html, "\"xig_polaris_media\":")
-        .ok_or_else(|| extract(SITE, "no xig_polaris_media in the post page"))??;
+    let Some(polaris) = scan::json_after::<PolarisMedia>(html, "\"xig_polaris_media\":") else {
+        // The error page Instagram renders for a missing or removed post.
+        return Err(if html.contains("PolarisErrorRoot") {
+            no_such_post()
+        } else {
+            extract(SITE, "no xig_polaris_media in the post page")
+        });
+    };
+    let polaris = polaris?;
     let media = polaris.if_not_gated_logged_out.ok_or_else(|| Error::LoginRequired {
         site: SITE,
         reason: "Instagram shows this post only to signed-in accounts".to_owned(),
@@ -499,9 +506,18 @@ fn media_from_page(html: &str, code: &str) -> Result<LinkMedia> {
     media_from_api(media, code)
 }
 
+fn no_such_post() -> Error {
+    Error::Unavailable {
+        site: SITE,
+        reason: "no public post with this link (removed, private or mistyped)".to_owned(),
+    }
+}
+
 fn embed_context(html: &str) -> Result<EmbedContext> {
-    let json: String = scan::json_after(html, "\"contextJSON\":")
+    let json: Option<String> = scan::json_after(html, "\"contextJSON\":")
         .ok_or_else(|| extract(SITE, "no contextJSON in the embed page"))??;
+    // A broken embed (missing post) carries `"contextJSON":null`.
+    let json = json.ok_or_else(no_such_post)?;
     Ok(serde_json::from_str(&json)?)
 }
 
@@ -772,6 +788,15 @@ mod tests {
                 handle: Some("example.account".into())
             })
         );
+    }
+
+    #[test]
+    fn missing_post_is_unavailable() {
+        let page = r#"<script type="application/json" data-sjs>{"require":[["PolarisErrorRoot","x"]]}</script>"#;
+        assert!(matches!(media_from_page(page, "AAAAAAAAAAA"), Err(Error::Unavailable { .. })));
+        let embed = r#"<script>{"require":[["PolarisEmbedSimple","init",[],[{"contextJSON":null}]]]}</script>"#;
+        assert!(matches!(embed_context(embed), Err(Error::Unavailable { .. })));
+        assert!(matches!(media_from_page("<html></html>", "AAAAAAAAAAA"), Err(Error::Extract { .. })));
     }
 
     #[test]
