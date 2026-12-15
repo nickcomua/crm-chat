@@ -3,5 +3,42 @@ name = "crm-chat-messenger"
 version = "0.1.0"
 edition = "2021"
 publish = false
+description = "Messenger accounts: Meta's gateway and the encrypted Messenger chats"
 
 [dependencies]
+base64 = "0.23"
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+hex = "0.4"
+rand = "0.10"
+# HTTP with rustls on ring (no aws-lc, no OpenSSL), roots from webpki-roots so
+# Android needs no platform verifier.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "gzip", "brotli", "zstd", "deflate", "multipart", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt", "sync", "time", "fs", "net", "io-util"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "__rustls-tls"] }
+tracing = "0.1"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+webpki-roots = "1"
+# Encrypted chats: the WhatsApp protocol pieces of whatsapp-rust (MIT), the
+# same 0.8 versions crates/whatsapp uses, so the build has one copy.
+# Noise handshake and framing, the binary stanza codec, Signal sessions,
+# media encryption.
+wacore = { version = "0.8", default-features = false }
+wacore-binary = { version = "0.8", default-features = false }
+wacore-libsignal = { version = "0.8", default-features = false }
+wacore-noise = { version = "0.8", default-features = false }
+waproto = { version = "0.8", default-features = false }
+# Meta's message payloads (`proto/`, generated into `src/e2ee/proto/`).
+prost = "0.14"
+hmac = "0.13"
+async-trait = "0.1"
+sha2 = "0.11"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

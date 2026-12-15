@@ -1,0 +1,423 @@
+//! Drives a Messenger account from a terminal.
+//!
+//! ```text
+//! cargo run -p crm-chat-messenger --example cli -- [--account NAME] COMMAND
+//! ```
+//!
+//! The account lives in `~/.local/share/crm-chat-dev/messenger/NAME/`
+//! (`--dir` overrides it). Commands:
+//!
+//! - `login [--browser PATH]`: opens a Chromium window with its own profile
+//!   on facebook.com; log in there, then close the window.
+//! - `login --cookies FILE [--user-agent UA]`: takes a browser's cookies
+//!   instead (formats: see `CookieJar::import`).
+//! - `whoami`: shows the saved login.
+//! - `chats`: connects and prints the chat list.
+//! - `history CHAT [--before TS:ID]`: a page of a chat's history.
+//! - `run --peer ID`: connects and prints events; reads commands from
+//!   stdin, one per line, for the encrypted dialog with `ID` only:
+//!   `send TEXT`, `reply MSG TEXT`, `react MSG EMOJI`, `unreact MSG`,
+//!   `photo PATH`, `file PATH`, `voice PATH`, `video PATH`,
+//!   `download MSG DIR`, `read MSG`, `history`, `chats`, `quit`.
+//!   Delivery receipts go to `ID` only.
+
+#[path = "cli/browser.rs"]
+mod browser;
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+
+use crm_chat_messenger::{
+    BrowserIdentity, ChatId, Client, ClientOptions, CookieJar, Event, HistoryCursor, MediaKind,
+    Message, ReceiptPolicy, Session, Upload,
+};
+use tokio::io::AsyncBufReadExt;
+
+struct Args {
+    dir: PathBuf,
+    command: Vec<String>,
+}
+
+fn data_home() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+        .expect("HOME is set")
+}
+
+fn parse_args() -> Args {
+    let mut account = "a".to_owned();
+    let mut dir = None;
+    let mut command = Vec::new();
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--account" => account = args.next().expect("--account NAME"),
+            "--dir" => dir = Some(PathBuf::from(args.next().expect("--dir PATH"))),
+            _ => command.push(arg),
+        }
+    }
+    let dir = dir.unwrap_or_else(|| data_home().join("crm-chat-dev/messenger").join(&account));
+    Args { dir, command }
+}
+
+fn option(command: &[String], name: &str) -> Option<String> {
+    command
+        .iter()
+        .position(|a| a == name)
+        .and_then(|i| command.get(i + 1).cloned())
+}
+
+#[tokio::main]
+async fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "crm_chat_messenger=info".into()),
+        )
+        .with_writer(std::io::stderr)
+        .init();
+    let args = parse_args();
+    let result = match args.command.first().map(String::as_str) {
+        Some("login") => login(&args).await,
+        Some("whoami") => whoami(&args).await,
+        Some("chats") => chats(&args).await,
+        Some("history") => history(&args).await,
+        Some("run") => run(&args).await,
+        _ => Err("usage: cli [--account NAME] login|whoami|chats|history|run …".to_owned()),
+    };
+    if let Err(error) = result {
+        eprintln!("error: {error}");
+        std::process::exit(1);
+    }
+}
+
+async fn login(args: &Args) -> Result<(), String> {
+    let session = if let Some(file) = option(&args.command, "--cookies") {
+        let text = std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
+        let cookies = CookieJar::import(&text, ".facebook.com").map_err(|e| e.to_string())?;
+        let mut identity = BrowserIdentity::default();
+        if let Some(agent) = option(&args.command, "--user-agent") {
+            identity.user_agent = agent;
+            identity.client_hints.clear();
+        }
+        Session::from_cookies(cookies, identity).map_err(|e| e.to_string())?
+    } else {
+        let chromium = option(&args.command, "--browser").unwrap_or_else(|| "chromium".to_owned());
+        let profile = browser::profile_dir(&args.dir);
+        println!(
+            "A Chromium window opens on facebook.com (profile {}).",
+            profile.display()
+        );
+        println!("Log in there. Then close the window to finish.");
+        let login = browser::login(
+            &chromium,
+            &profile,
+            "https://www.facebook.com/login/",
+            |user| println!("Logged in as Facebook user {user}. Close the window when done."),
+        )
+        .await?;
+        println!("browser: {}", login.identity.user_agent);
+        for (name, value) in &login.identity.client_hints {
+            println!("browser: {name}: {value}");
+        }
+        Session::from_cookies(login.cookies, login.identity)
+            .map_err(|e| format!("the window closed before a Facebook login ({e})"))?
+    };
+    session.save(&args.dir).map_err(|e| e.to_string())?;
+    println!(
+        "Saved the login of user {} in {}",
+        session.user_id,
+        Session::path(&args.dir).display()
+    );
+    Ok(())
+}
+
+async fn whoami(args: &Args) -> Result<(), String> {
+    let session = Session::load(&args.dir)
+        .map_err(|e| e.to_string())?
+        .ok_or("no saved login: run `login` first")?;
+    println!("user {}", session.user_id);
+    println!("user agent {}", session.identity.user_agent);
+    for (name, value) in &session.identity.client_hints {
+        println!("{name}: {value}");
+    }
+    Ok(())
+}
+
+async fn open(
+    args: &Args,
+    receipts: ReceiptPolicy,
+) -> Result<(Client, tokio::sync::mpsc::UnboundedReceiver<Event>), String> {
+    let (client, events) = Client::open(&args.dir, ClientOptions { receipts })
+        .await
+        .map_err(|e| e.to_string())?;
+    println!(
+        "connected as {} ({}), encrypted-chat device {}",
+        client.user_id(),
+        client.name(),
+        client.device()
+    );
+    Ok((client, events))
+}
+
+fn print_chats(client: &Client) {
+    for chat in client.chats() {
+        println!(
+            "{} {:?} {:?} unread={}",
+            chat.id, chat.kind, chat.title, chat.unread
+        );
+    }
+}
+
+async fn chats(args: &Args) -> Result<(), String> {
+    let (client, _events) = open(args, ReceiptPolicy::None).await?;
+    print_chats(&client);
+    client.close().map_err(|e| e.to_string())
+}
+
+fn print_message(message: &Message) {
+    let media: Vec<String> = message
+        .media
+        .iter()
+        .map(|m| {
+            format!(
+                "{:?} {} {} bytes {}x{}",
+                m.kind, m.mime, m.size, m.width, m.height
+            )
+        })
+        .collect();
+    println!(
+        "  {} {} from {}{}: {:?}{}{}{}",
+        message.timestamp_ms,
+        message.id,
+        message.sender_id,
+        if message.outgoing { " (me)" } else { "" },
+        message.text,
+        if media.is_empty() {
+            String::new()
+        } else {
+            format!(" media=[{}]", media.join("; "))
+        },
+        message
+            .reply_to
+            .as_ref()
+            .map(|r| format!(" reply-to={}", r.message_id))
+            .unwrap_or_default(),
+        if message.reactions.is_empty() {
+            String::new()
+        } else {
+            format!(" reactions={:?}", message.reactions)
+        }
+    );
+}
+
+async fn history(args: &Args) -> Result<(), String> {
+    let chat: ChatId = args
+        .command
+        .get(1)
+        .ok_or("history CHAT")?
+        .parse()
+        .map_err(|e: crm_chat_messenger::Error| e.to_string())?;
+    let before = option(&args.command, "--before").and_then(|b| {
+        let (ts, id) = b.split_once(':')?;
+        Some(HistoryCursor {
+            timestamp_ms: ts.parse().ok()?,
+            message_id: id.to_owned(),
+        })
+    });
+    let (client, _events) = open(args, ReceiptPolicy::None).await?;
+    let page = client
+        .history(&chat, before.as_ref(), 20)
+        .await
+        .map_err(|e| e.to_string())?;
+    for message in &page.messages {
+        print_message(message);
+    }
+    if let Some(before) = page.before {
+        println!(
+            "older: --before {}:{}",
+            before.timestamp_ms, before.message_id
+        );
+    }
+    client.close().map_err(|e| e.to_string())
+}
+
+fn guess_mime(path: &str) -> &'static str {
+    match path
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "mp4" => "video/mp4",
+        "ogg" | "opus" => "audio/ogg; codecs=opus",
+        "m4a" | "aac" => "audio/mp4",
+        "txt" => "text/plain",
+        "pdf" => "application/pdf",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Reads a JPEG's or PNG's size from its header.
+fn image_size(bytes: &[u8]) -> (u32, u32) {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) && bytes.len() > 24 {
+        let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        return (w, h);
+    }
+    let mut i = 2;
+    while i + 9 < bytes.len() {
+        if bytes[i] != 0xff {
+            break;
+        }
+        let marker = bytes[i + 1];
+        let len = usize::from(u16::from_be_bytes([bytes[i + 2], bytes[i + 3]]));
+        if (0xc0..=0xc3).contains(&marker) {
+            let h = u32::from(u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]));
+            let w = u32::from(u16::from_be_bytes([bytes[i + 7], bytes[i + 8]]));
+            return (w, h);
+        }
+        i += 2 + len;
+    }
+    (0, 0)
+}
+
+async fn run(args: &Args) -> Result<(), String> {
+    let peer = option(&args.command, "--peer").ok_or("run --peer FACEBOOK_ID")?;
+    let chat = ChatId::encrypted_dialog(&peer);
+    let (client, mut events) =
+        open(args, ReceiptPolicy::Only(HashSet::from([peer.clone()]))).await?;
+    println!("ready: commands go to {chat} only");
+    let mut seen: HashMap<String, Message> = HashMap::new();
+    let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
+    loop {
+        tokio::select! {
+            event = events.recv() => {
+                let Some(event) = event else { break };
+                if let Event::Message { message } = &event {
+                    if message.chat_id == chat {
+                        seen.insert(message.id.clone(), message.clone());
+                        println!("event: message in {}", message.chat_id);
+                        print_message(message);
+                        continue;
+                    }
+                    // Other chats: say that something arrived, not what.
+                    println!("event: a message in {}", message.chat_id);
+                    continue;
+                }
+                println!("event: {}", serde_json::to_string(&event).unwrap_or_default());
+            }
+            line = lines.next_line() => {
+                let Ok(Some(line)) = line else { break };
+                let line = line.trim().to_owned();
+                if line.is_empty() {
+                    continue;
+                }
+                if line == "quit" {
+                    break;
+                }
+                match command(&client, &chat, &line, &mut seen).await {
+                    Ok(()) => println!("ok: {line}"),
+                    Err(e) => println!("failed: {line}: {e}"),
+                }
+            }
+        }
+    }
+    client.close().map_err(|e| e.to_string())
+}
+
+async fn command(
+    client: &Client,
+    chat: &ChatId,
+    line: &str,
+    seen: &mut HashMap<String, Message>,
+) -> Result<(), String> {
+    let (verb, rest) = line.split_once(' ').unwrap_or((line, ""));
+    let err = |e: crm_chat_messenger::Error| e.to_string();
+    match verb {
+        "send" => {
+            let m = client.send_text(chat, rest, None).await.map_err(err)?;
+            print_message(&m);
+            seen.insert(m.id.clone(), m);
+        }
+        "reply" => {
+            let (target, text) = rest.split_once(' ').ok_or("reply MSG TEXT")?;
+            let m = client
+                .send_text(chat, text, Some(target))
+                .await
+                .map_err(err)?;
+            print_message(&m);
+            seen.insert(m.id.clone(), m);
+        }
+        "react" => {
+            let (target, emoji) = rest.split_once(' ').ok_or("react MSG EMOJI")?;
+            client.react(chat, target, Some(emoji)).await.map_err(err)?;
+        }
+        "unreact" => client.react(chat, rest, None).await.map_err(err)?,
+        "photo" | "file" | "voice" | "video" => {
+            let bytes = std::fs::read(rest).map_err(|e| format!("{rest}: {e}"))?;
+            let kind = match verb {
+                "photo" => MediaKind::Photo,
+                "voice" => MediaKind::Voice,
+                "video" => MediaKind::Video,
+                _ => MediaKind::Document,
+            };
+            let (width, height) = if kind == MediaKind::Photo {
+                image_size(&bytes)
+            } else {
+                (0, 0)
+            };
+            let name = std::path::Path::new(rest)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("file");
+            let m = client
+                .send_media(
+                    chat,
+                    Upload {
+                        kind,
+                        bytes: &bytes,
+                        name,
+                        mime: guess_mime(rest),
+                        width,
+                        height,
+                        seconds: if kind == MediaKind::Voice { 3 } else { 0 },
+                    },
+                    None,
+                )
+                .await
+                .map_err(err)?;
+            print_message(&m);
+            seen.insert(m.id.clone(), m);
+        }
+        "download" => {
+            let (id, dir) = rest.split_once(' ').ok_or("download MSG DIR")?;
+            let message = seen.get(id).ok_or("no such message in this dialog")?;
+            for (i, media) in message.media.iter().enumerate() {
+                let bytes = client.download(media).await.map_err(err)?;
+                let name = if media.name.is_empty() {
+                    format!("{id}-{i}")
+                } else {
+                    media.name.clone()
+                };
+                let path = std::path::Path::new(dir).join(name);
+                std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+                println!("  saved {} ({} bytes)", path.display(), bytes.len());
+            }
+        }
+        "read" => client.mark_read(chat, &[rest.to_owned()]).map_err(err)?,
+        "history" => {
+            let page = client.history(chat, None, 20).await.map_err(err)?;
+            for m in &page.messages {
+                print_message(m);
+            }
+        }
+        "chats" => print_chats(client),
+        _ => return Err(format!("unknown command {verb}")),
+    }
+    Ok(())
+}
