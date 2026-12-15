@@ -90,6 +90,7 @@ async fn main() -> ExitCode {
     let result = match args.command.as_str() {
         "login" => login(&args, &dir).await,
         "whoami" => whoami(&dir).await,
+        "page" => page(&args, &dir).await,
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -155,11 +156,34 @@ async fn login(args: &Args, dir: &Path) -> Result<()> {
     let client = Client::login(dir, session)?;
     let viewer = client.connect().await?;
     println!(
-        "Instagram user {} (page user {}) is logged in; session in {}",
+        "Instagram user {} @{} is logged in; session in {}",
         viewer.user_id,
-        viewer.page_user_id,
+        viewer.username,
         client.dir().display()
     );
+    Ok(())
+}
+
+/// `page PATH OUT`: loads an instagram.com page as the client does and
+/// writes the HTML to OUT, for debugging the page scraper.
+async fn page(args: &Args, dir: &Path) -> Result<()> {
+    let (Some(path), Some(out)) = (args.rest.first(), args.rest.get(1)) else {
+        return Err("usage: page PATH OUT".into());
+    };
+    let client = Client::open(dir)?;
+    let url = url::Url::parse(crm_chat_instagram::ORIGIN)?.join(path)?;
+    let reply = client
+        .http()
+        .get(url, crm_chat_instagram::meta::http::Fetch::Document)
+        .await?;
+    std::fs::write(out, &reply.body)?;
+    println!("{} {} ({} bytes)", reply.status, reply.url, reply.body.len());
+    for (name, value) in &reply.headers {
+        if name == "set-cookie" {
+            let text = value.to_str().unwrap_or_default();
+            println!("set-cookie: {}", text.split('=').next().unwrap_or_default());
+        }
+    }
     Ok(())
 }
 
@@ -167,8 +191,8 @@ async fn whoami(dir: &Path) -> Result<()> {
     let client = Client::open(dir)?;
     let viewer = client.connect().await?;
     println!(
-        "Instagram user {} (page user {})",
-        viewer.user_id, viewer.page_user_id
+        "Instagram user {} @{} (Direct id {})",
+        viewer.user_id, viewer.username, viewer.igid
     );
     Ok(())
 }

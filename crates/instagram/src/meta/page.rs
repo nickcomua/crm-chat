@@ -118,7 +118,12 @@ pub struct PageConfig {
     /// Headers the page's GraphQL client adds (`X-IG-App-ID`, `X-IG-D`).
     pub relay_headers: BTreeMap<String, String>,
     pub actor_id: String,
+    /// The Facebook user (`CurrentUserInitialData.USER_ID`); "0" on
+    /// Instagram, whose user is not a Facebook one.
     pub user_id: String,
+    /// The account's id outside Facebook (`NON_FACEBOOK_USER_ID`): on
+    /// Instagram, the `17841…` id Direct knows the account by.
+    pub non_facebook_user_id: Option<String>,
     pub connection_class: String,
     pub jazoest_param: String,
 }
@@ -159,14 +164,22 @@ impl PageConfig {
                 .map(|r| r.custom_headers.clone())
                 .unwrap_or_default(),
             actor_id: relay.map(|r| r.actor_id).unwrap_or_default(),
-            user_id: user.map(|u| u.user_id).unwrap_or_else(|| "0".to_owned()),
+            user_id: user
+                .as_ref()
+                .map(|u| u.user_id.clone())
+                .unwrap_or_else(|| "0".to_owned()),
+            non_facebook_user_id: user
+                .and_then(|u| u.non_facebook_user_id)
+                .filter(|id| !id.is_empty() && id != "0"),
             connection_class: connection,
             jazoest_param: sprinkle,
         })
     }
 
+    /// A logged-in page has an anti-forgery token and a user: a Facebook
+    /// one, or (Instagram) a non-Facebook one.
     pub fn logged_in(&self) -> bool {
-        !self.dtsg.is_empty() && self.user_id != "0"
+        !self.dtsg.is_empty() && (self.user_id != "0" || self.non_facebook_user_id.is_some())
     }
 }
 
@@ -195,6 +208,23 @@ mod tests {
         assert_eq!(page.relay_headers["X-IG-App-ID"], "936619743392459");
         assert_eq!(page.dtsg, "", "an empty DTSGInitialData is skipped");
         assert!(!page.logged_in());
+    }
+
+    /// A logged-in Instagram page: a DTSG token, no Facebook user
+    /// (`USER_ID` "0"), and the Instagram account as `NON_FACEBOOK_USER_ID`.
+    #[test]
+    fn reads_a_logged_in_instagram_page() {
+        let html = LOGGED_OUT
+            .replace(r#"["DTSGInitialData",[],{},258]"#, r#"["DTSGInitialData",[],{"token":"NAf:1:2"},258]"#)
+            .replace(
+                r#""USER_ID":"0","NAME":"""#,
+                r#""USER_ID":"0","NAME":"","NON_FACEBOOK_USER_ID":"17841400000000001""#,
+            );
+        let page = PageConfig::parse(&html).unwrap();
+        assert_eq!(page.dtsg, "NAf:1:2");
+        assert_eq!(page.user_id, "0");
+        assert_eq!(page.non_facebook_user_id.as_deref(), Some("17841400000000001"));
+        assert!(page.logged_in());
     }
 
     #[test]

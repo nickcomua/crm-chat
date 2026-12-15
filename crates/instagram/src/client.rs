@@ -16,8 +16,24 @@ use crate::{Error, ORIGIN};
 pub struct Viewer {
     /// Instagram's user id (`ds_user_id`).
     pub user_id: String,
-    /// The id Meta's page knows the account by (the page's `USER_ID`).
-    pub page_user_id: String,
+    pub username: String,
+    pub name: String,
+    /// The `17841…` id Direct knows the account by (`NON_FACEBOOK_USER_ID`).
+    pub igid: String,
+}
+
+/// `PolarisViewer`: the logged-in Instagram user, as the page has it.
+#[derive(Debug, Clone, serde::Deserialize)]
+struct PolarisViewer {
+    data: Option<PolarisViewerData>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct PolarisViewerData {
+    id: String,
+    username: String,
+    #[serde(default)]
+    full_name: String,
 }
 
 pub struct Client {
@@ -60,6 +76,11 @@ impl Client {
         &self.dir
     }
 
+    /// The account's HTTP client, for development tools.
+    pub fn http(&self) -> &Http {
+        &self.http
+    }
+
     /// Instagram's user id of this account.
     pub fn user_id(&self) -> String {
         self.http.cookie("ds_user_id").unwrap_or_default()
@@ -96,13 +117,26 @@ impl Client {
         if !(200..300).contains(&reply.status) {
             return Err(Error::Http(format!("the inbox page answered {}", reply.status)));
         }
-        let page = PageConfig::parse(&reply.text())?;
+        let html = reply.text();
+        let page = PageConfig::parse(&html)?;
         if !page.logged_in() {
             return Err(Error::LoggedOut("the inbox page has no logged-in user".into()));
         }
+        let data = crate::meta::page::define::<PolarisViewer>(&html, "PolarisViewer")
+            .and_then(|v| v.data)
+            .ok_or_else(|| Error::Protocol("the inbox page names no viewer".into()))?;
+        if data.id != self.user_id() {
+            return Err(Error::Protocol(format!(
+                "the page is for user {}, the cookies for {}",
+                data.id,
+                self.user_id()
+            )));
+        }
         let viewer = Viewer {
-            user_id: self.user_id(),
-            page_user_id: page.user_id.clone(),
+            user_id: data.id,
+            username: data.username,
+            name: data.full_name,
+            igid: page.non_facebook_user_id.clone().unwrap_or_default(),
         };
         *self.page.lock().expect("page lock") = Some(page);
         Ok(viewer)
