@@ -293,31 +293,31 @@ pub async fn login(
             announced = true;
             on_login(jar.get("c_user").unwrap_or_default());
         }
-        // Drain events for a second, then poll the cookies again.
+        // Drain events for a second, then poll the cookies again. Ctrl-C
+        // ends the login with the cookies read last.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
         loop {
-            match tokio::time::timeout_at(deadline, cdp.read()).await {
-                Ok(Ok(incoming)) => {
-                    if let (Some(method), Some(params)) = (incoming.method, incoming.params) {
-                        cdp.events.push((method, params));
+            tokio::select! {
+                read = tokio::time::timeout_at(deadline, cdp.read()) => match read {
+                    Ok(Ok(incoming)) => {
+                        if let (Some(method), Some(params)) = (incoming.method, incoming.params) {
+                            cdp.events.push((method, params));
+                        }
                     }
+                    Ok(Err(_)) => {
+                        let _ = child.wait().await;
+                        return Ok(BrowserLogin { cookies: jar, identity });
+                    }
+                    Err(_) => break,
+                },
+                _ = tokio::signal::ctrl_c() => {
+                    let _ = child.kill().await;
+                    return Ok(BrowserLogin { cookies: jar, identity });
                 }
-                Ok(Err(_)) => {
-                    let _ = child.wait().await;
-                    return finish(jar, identity);
-                }
-                Err(_) => break,
             }
         }
     }
     let _ = child.wait().await;
-    finish(jar, identity)
-}
-
-fn finish(jar: CookieJar, identity: BrowserIdentity) -> Result<BrowserLogin, String> {
-    if jar.get("c_user").is_none() || jar.get("xs").is_none() {
-        return Err("the window closed before a Facebook login".to_owned());
-    }
     Ok(BrowserLogin {
         cookies: jar,
         identity,

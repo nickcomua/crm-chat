@@ -37,7 +37,7 @@ impl Default for BrowserIdentity {
             client_hints: vec![
                 (
                     "sec-ch-ua".to_owned(),
-                    r#""Chromium";v="158", "Not-A.Brand";v="24""#.to_owned(),
+                    r#""Not.A/Brand";v="24", "Chromium";v="158""#.to_owned(),
                 ),
                 ("sec-ch-ua-mobile".to_owned(), "?0".to_owned()),
                 ("sec-ch-ua-platform".to_owned(), r#""Linux""#.to_owned()),

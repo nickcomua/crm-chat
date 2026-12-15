@@ -102,7 +102,12 @@ async fn login(args: &Args) -> Result<(), String> {
             |user| println!("Logged in as Facebook user {user}. Close the window when done."),
         )
         .await?;
-        Session::from_cookies(login.cookies, login.identity).map_err(|e| e.to_string())?
+        println!("browser: {}", login.identity.user_agent);
+        for (name, value) in &login.identity.client_hints {
+            println!("browser: {name}: {value}");
+        }
+        Session::from_cookies(login.cookies, login.identity)
+            .map_err(|e| format!("the window closed before a Facebook login ({e})"))?
     };
     session.save(&args.dir).map_err(|e| e.to_string())?;
     println!(
