@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::error::{Error, Result};
 use crate::http::Http;
-use crate::model::{HttpSource, Item, Source};
+use crate::model::{extension, HttpSource, Item, ItemKind, Source};
 use crate::mp4mux;
 
 /// How far a download is.
@@ -204,11 +204,67 @@ pub(crate) async fn download(
             tokio::fs::remove_file(&audio_part).await?;
         }
     }
+    // The sites do not always say the format before the download (TikTok
+    // music is MP3 or M4A behind the same kind of URL): trust the bytes.
+    let mut head = [0u8; 16];
+    let read = tokio::fs::File::open(&part).await?.read(&mut head).await?;
+    let mime = sniff(item.kind, &head[..read]).unwrap_or(item.mime.as_str()).to_owned();
+    let path = if mime == item.mime {
+        path
+    } else {
+        path.with_extension(extension(&mime))
+    };
     tokio::fs::rename(&part, &path).await?;
     let size = tokio::fs::metadata(&path).await?.len();
-    Ok(Downloaded {
-        path,
-        size,
-        mime: item.mime.clone(),
-    })
+    Ok(Downloaded { path, size, mime })
+}
+
+/// The MIME type of a file from its first bytes, for the formats the sites
+/// serve.
+pub(crate) fn sniff(kind: ItemKind, head: &[u8]) -> Option<&'static str> {
+    let at = |range: std::ops::Range<usize>| head.get(range).unwrap_or_default();
+    if at(4..8) == b"ftyp" {
+        let brand = at(8..12);
+        return Some(match (brand, kind) {
+            (b"heic" | b"heix" | b"mif1", _) => "image/heic",
+            (b"avif", _) => "image/avif",
+            (_, ItemKind::Audio) => "audio/mp4",
+            _ => "video/mp4",
+        });
+    }
+    if head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        return Some(if kind == ItemKind::Audio { "audio/webm" } else { "video/webm" });
+    }
+    if head.starts_with(b"ID3") || (head.len() > 1 && head[0] == 0xff && head[1] & 0xe0 == 0xe0 && kind == ItemKind::Audio) {
+        return Some("audio/mpeg");
+    }
+    if head.starts_with(&[0xff, 0xd8, 0xff]) {
+        return Some("image/jpeg");
+    }
+    if head.starts_with(b"\x89PNG") {
+        return Some("image/png");
+    }
+    if at(0..4) == b"RIFF" && at(8..12) == b"WEBP" {
+        return Some("image/webp");
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sniffs_the_sites_formats() {
+        assert_eq!(sniff(ItemKind::Audio, b"\0\0\0\x1cftypM4A \0\0\0\0"), Some("audio/mp4"));
+        assert_eq!(sniff(ItemKind::Audio, b"\0\0\0\x18ftypdash\0\0\0\0"), Some("audio/mp4"));
+        assert_eq!(sniff(ItemKind::Video, b"\0\0\0\x1cftypisom\0\0\x02\0"), Some("video/mp4"));
+        assert_eq!(sniff(ItemKind::Photo, b"\0\0\0\x18ftypheic\0\0\0\0"), Some("image/heic"));
+        assert_eq!(sniff(ItemKind::Audio, b"ID3\x04\0\0\0\0"), Some("audio/mpeg"));
+        assert_eq!(sniff(ItemKind::Audio, &[0xff, 0xfb, 0x90, 0x64]), Some("audio/mpeg"));
+        assert_eq!(sniff(ItemKind::Photo, &[0xff, 0xd8, 0xff, 0xe0]), Some("image/jpeg"));
+        assert_eq!(sniff(ItemKind::Photo, b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
+        assert_eq!(sniff(ItemKind::Audio, &[0x1a, 0x45, 0xdf, 0xa3]), Some("audio/webm"));
+        assert_eq!(sniff(ItemKind::Photo, b"<html>"), None);
+    }
 }

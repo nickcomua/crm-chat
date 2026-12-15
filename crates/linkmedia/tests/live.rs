@@ -41,12 +41,12 @@ async fn download_all(client: &Client, media: &LinkMedia, name: &str) {
                 assert_eq!(bytes.len() as u64, size, "{}", item.file_name);
             }
         }
-        check_magic(item, &bytes);
+        check_magic(item, &done.mime, &bytes);
     }
 }
 
-fn check_magic(item: &Item, bytes: &[u8]) {
-    let ok = match item.mime.as_str() {
+fn check_magic(item: &Item, mime: &str, bytes: &[u8]) {
+    let ok = match mime {
         "video/mp4" | "audio/mp4" => &bytes[4..8] == b"ftyp",
         "audio/webm" | "video/webm" => bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]),
         "image/jpeg" => bytes.starts_with(&[0xff, 0xd8]) || &bytes[8..12] == b"WEBP",
@@ -54,7 +54,7 @@ fn check_magic(item: &Item, bytes: &[u8]) {
         "audio/mpeg" => bytes.starts_with(b"ID3") || (bytes[0] == 0xff && bytes[1] & 0xe0 == 0xe0) || &bytes[4..8] == b"ftyp",
         _ => true,
     };
-    assert!(ok, "{} does not look like {}: {:02x?}", item.file_name, item.mime, &bytes[..12]);
+    assert!(ok, "{} does not look like {mime}: {:02x?}", item.file_name, &bytes[..12]);
 }
 
 #[tokio::test]
@@ -107,7 +107,7 @@ async fn instagram_collection() {
 #[tokio::test]
 #[ignore = "network: Instagram"]
 async fn instagram_reel() {
-    let (client, media) = resolve("https://www.instagram.com/reel/Chunk8-jurw/").await;
+    let (client, media) = resolve("https://www.instagram.com/reel/Dfc1mYxFevS/").await;
     assert_eq!((media.site, media.kind), (Site::Instagram, Kind::Video));
     download_all(&client, &media, "instagram-reel").await;
 }
