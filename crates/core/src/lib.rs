@@ -122,16 +122,15 @@ pub enum AuthStep {
 }
 
 #[cfg(test)]
+mod json_expected;
+
+#[cfg(test)]
 mod json_samples;
 
 #[cfg(test)]
 mod json_shape {
+    use super::json_expected::EXPECTED;
     use super::json_samples::samples;
-
-    /// The JSON crates/telegram sent before the model moved here, captured
-    /// from that code: the page decodes exactly this. Only `Account` gained
-    /// `network`.
-    const EXPECTED: &str = include_str!("json_expected.txt");
 
     #[test]
     fn json_is_what_the_page_decoded_before() {
