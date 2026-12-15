@@ -6,12 +6,15 @@
 //!
 //! Commands:
 //!   login                 QR login: writes qr.png in the account directory,
-//!                         prints the link and the code; scan it with the
-//!                         TikTok app and confirm
+//!                         prints the link; scan it with the TikTok app and
+//!                         confirm
+//!   import-cookies [file] sign in with the cookies of a browser already
+//!                         logged in to TikTok (reads the file, or stdin);
+//!                         use this when login asks for an identity check
 //!   whoami                the logged-in user, from tiktok.com
 
-use crm_chat_tiktok::{web, Error, LoginStep, QrLogin, Session};
-use std::io::Write;
+use crm_chat_tiktok::{login, web, Error, LoginStep, QrLogin, Session};
+use std::io::Read;
 use std::path::PathBuf;
 
 fn account_dir(name: &str) -> PathBuf {
@@ -34,13 +37,6 @@ fn time_zone() -> String {
         .unwrap_or_else(|| "UTC".into())
 }
 
-fn prompt(text: &str) -> String {
-    print!("{text}");
-    std::io::stdout().flush().ok();
-    let mut line = String::new();
-    std::io::stdin().read_line(&mut line).ok();
-    line.trim().to_owned()
-}
 
 async fn login(dir: PathBuf) -> Result<(), Error> {
     let (mut login, mut step) = QrLogin::start(&dir, &time_zone()).await?;
@@ -59,10 +55,17 @@ async fn login(dir: PathBuf) -> Result<(), Error> {
             LoginStep::Waiting => {}
             LoginStep::Scanned => println!("Scanned; confirm the login in the TikTok app."),
             LoginStep::Verify { to } => {
-                println!("TikTok wants to verify this login with a code sent to {to}.");
-                login.send_code().await?;
-                let code = prompt("Code: ");
-                login.submit_code(&code).await?;
+                let to = if to.is_empty() { "your email or phone".to_owned() } else { to };
+                eprintln!();
+                eprintln!("TikTok wants to verify this login (it would send a code to {to}).");
+                eprintln!("Its web page runs that check in its own window, which this tool");
+                eprintln!("cannot drive, so it stops here instead of retrying (retrying trips");
+                eprintln!("TikTok's attempt limit).");
+                eprintln!();
+                eprintln!("Instead, sign in to TikTok once in a browser (which runs the check");
+                eprintln!("normally), export the tiktok.com cookies, and run:");
+                eprintln!("    cli {} import-cookies <cookies-file>", std::env::args().nth(1).unwrap_or_else(|| "<account>".into()));
+                return Err(Error::Verification("identity check required; use import-cookies".into()));
             }
             LoginStep::Done(me) => {
                 let _ = std::fs::remove_file(dir.join("qr.png"));
@@ -76,10 +79,26 @@ async fn login(dir: PathBuf) -> Result<(), Error> {
     }
 }
 
+async fn import_cookies(dir: PathBuf, file: Option<&String>) -> Result<(), Error> {
+    let cookies = match file {
+        Some(path) => std::fs::read_to_string(path)?,
+        None => {
+            eprintln!("Paste the tiktok.com cookies, then Ctrl-D:");
+            let mut buf = String::new();
+            std::io::stdin().read_to_string(&mut buf)?;
+            buf
+        }
+    };
+    let me = login::import_cookies(&dir, &time_zone(), &cookies).await?;
+    println!("Imported {} (@{}, id {}).", me.nickname, me.unique_id, me.user_id);
+    println!("Session: {}", crm_chat_tiktok::session::path(&dir).display());
+    Ok(())
+}
+
 async fn whoami(dir: PathBuf) -> Result<(), Error> {
     let session = Session::load(&dir)?;
     let web = web::Web::new(session.browser.clone(), session.cookies.clone())?;
-    let (me, domains) = crm_chat_tiktok::login::whoami(&web).await?;
+    let (me, domains) = login::whoami(&web).await?;
     println!("{} (@{}, id {})", me.nickname, me.unique_id, me.user_id);
     println!("IM: {} / {}", domains.im_api, domains.im_frontier);
     Ok(())
@@ -89,12 +108,13 @@ async fn whoami(dir: PathBuf) -> Result<(), Error> {
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (Some(account), Some(command)) = (args.first(), args.get(1)) else {
-        eprintln!("usage: cli <account> <login|whoami> [args]");
+        eprintln!("usage: cli <account> <login|import-cookies|whoami> [args]");
         std::process::exit(2);
     };
     let dir = account_dir(account);
     let result = match command.as_str() {
         "login" => login(dir).await,
+        "import-cookies" => import_cookies(dir, args.get(2)).await,
         "whoami" => whoami(dir).await,
         other => {
             eprintln!("unknown command {other}");

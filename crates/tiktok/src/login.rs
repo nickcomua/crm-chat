@@ -2,12 +2,18 @@
 //! for a link, the person scans it with the TikTok app and confirms, and the
 //! polling request that sees the confirmation receives the session cookies.
 //!
-//! TikTok may then ask the person to prove who they are with a code sent to
-//! their email or phone ([`LoginStep::Verify`]).
+//! On a device or network TikTok does not yet trust, it answers the
+//! confirmation with an identity check ([`LoginStep::Verify`]) instead of
+//! finishing. TikTok's own page then hands the check to a separate SDK
+//! (`AccountIDVSDK`, loaded on demand) that renders its own UI and calls its
+//! own endpoints — not a signed request this client can reproduce. So when
+//! TikTok asks for the check, this client stops and the person imports the
+//! cookies of a browser where they signed in normally ([`import_cookies`]);
+//! that touches no login endpoint and cannot trip TikTok's attempt limit.
 
 use crate::error::{Error, Result};
 use crate::session::{Domains, Me, Session};
-use crate::web::{self, Browser, Jar, PageContext, Request, Web, UPPER_DIGITS};
+use crate::web::{self, Browser, Jar, PageContext, Request, Web};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -27,8 +33,10 @@ pub enum LoginStep {
     Waiting,
     /// Scanned; the person still has to confirm in the app.
     Scanned,
-    /// TikTok wants a code it sends to `to` (a masked email or phone);
-    /// call [`QrLogin::send_code`], then [`QrLogin::submit_code`].
+    /// TikTok wants an identity check (a code to a masked email or phone,
+    /// `to`) that its own page runs in a separate SDK. The QR login cannot
+    /// go further; sign in with a browser and use [`import_cookies`]. The
+    /// login is left here, not retried, so TikTok's attempt limit is not hit.
     Verify { to: String },
     /// Logged in; the session is saved in the account directory.
     Done(Me),
@@ -75,10 +83,10 @@ struct Shorten {
     data: Vec<ShortenData>,
 }
 
-/// The identity check TikTok asks for (`x-tt-verify-idv-decision-conf`).
-#[derive(Debug, Clone, Deserialize)]
+/// The identity check TikTok asks for (`x-tt-verify-idv-decision-conf`), read
+/// only to tell the person where the code was sent.
+#[derive(Debug, Clone, Default, Deserialize)]
 struct Decision {
-    passport_ticket: String,
     #[serde(default)]
     extra: Vec<Channel>,
 }
@@ -89,8 +97,6 @@ struct Channel {
     #[serde(rename = "type")]
     kind: i64,
     #[serde(default)]
-    pseudo_id: String,
-    #[serde(default)]
     info: String,
 }
 
@@ -100,13 +106,17 @@ pub struct QrLogin {
     dir: PathBuf,
     token: String,
     ttwid_ticket: String,
-    decision: Option<Decision>,
-    verified: bool,
 }
 
-/// Prefers an email code, as the web page does.
-fn channel(decision: &Decision) -> Option<&Channel> {
-    decision.extra.iter().find(|c| c.kind == 2).or_else(|| decision.extra.iter().find(|c| c.kind != 3))
+/// Where TikTok says it sent the code: the email channel, else any non-password.
+fn contact(decision: &Decision) -> String {
+    decision
+        .extra
+        .iter()
+        .find(|c| c.kind == 2)
+        .or_else(|| decision.extra.iter().find(|c| c.kind != 3))
+        .map(|c| c.info.clone())
+        .unwrap_or_default()
 }
 
 impl QrLogin {
@@ -136,14 +146,7 @@ impl QrLogin {
         check.referer = Some(PAGE_URL);
         let _ = web.send(check).await;
 
-        let mut login = QrLogin {
-            web,
-            dir: dir.to_owned(),
-            token: String::new(),
-            ttwid_ticket: String::new(),
-            decision: None,
-            verified: false,
-        };
+        let mut login = QrLogin { web, dir: dir.to_owned(), token: String::new(), ttwid_ticket: String::new() };
         let step = login.new_code().await?;
         Ok((login, step))
     }
@@ -185,9 +188,6 @@ impl QrLogin {
             ("standalone_aid", String::new()),
             ("shark_extra", shark.to_string()),
         ]);
-        if let Some(decision) = self.decision.as_ref().filter(|_| self.verified) {
-            pairs.push(("passport_ticket", decision.passport_ticket.clone()));
-        }
         web::query_string(&pairs)
     }
 
@@ -201,9 +201,6 @@ impl QrLogin {
         ];
         if !self.ttwid_ticket.is_empty() {
             headers.push(("x-tt-passport-ttwid-ticket", self.ttwid_ticket.clone()));
-        }
-        if let Some(decision) = self.decision.as_ref().filter(|_| self.verified) {
-            headers.push(("x-tt-passport-ticket", decision.passport_ticket.clone()));
         }
         headers
     }
@@ -229,7 +226,7 @@ impl QrLogin {
 
     /// The short `tiktok.com/t/…` link the page encodes in its QR code.
     async fn shorten(&self, index_url: &str) -> Result<String> {
-        let secret = web::random_text(8, UPPER_DIGITS);
+        let secret = web::random_text(8, web::UPPER_DIGITS);
         let next = format!("https://www.tiktok.com/passport/web/scan_qrcode/?client_secret={secret}");
         let target = format!("{index_url}&app_type=m&next_url={}", web::encode(&next));
         let body = web::query_string(&[
@@ -295,13 +292,14 @@ impl QrLogin {
             }
             if reply.message != "success" {
                 if reply.data.error_code == 2135 {
-                    let conf = response.header("x-tt-verify-idv-decision-conf").unwrap_or_default();
-                    let decision: Decision = serde_json::from_str(conf)
-                        .map_err(|_| Error::Verification("TikTok asked for a check it did not describe".into()))?;
-                    let to = channel(&decision).map(|c| c.info.clone()).unwrap_or_default();
-                    self.decision = Some(decision);
-                    self.verified = false;
-                    return Ok(LoginStep::Verify { to });
+                    // TikTok wants its identity check. We cannot run it (its
+                    // page uses a separate SDK), so stop and read only where
+                    // the code was sent, to tell the person.
+                    let decision = response
+                        .header("x-tt-verify-idv-decision-conf")
+                        .and_then(|conf| serde_json::from_str::<Decision>(conf).ok())
+                        .unwrap_or_default();
+                    return Ok(LoginStep::Verify { to: contact(&decision) });
                 }
                 last_error = Some(Error::Refused { code: reply.data.error_code, message: reply.data.description });
                 continue;
@@ -323,66 +321,6 @@ impl QrLogin {
             Some(e) if !answered => Err(e),
             _ => Ok(step),
         }
-    }
-
-    async fn authenticate(&self, body: String) -> Result<()> {
-        let b = self.web.browser();
-        let query = web::query_string(&[
-            ("verifyFp", b.verify_fp.as_str()),
-            ("locale", b.language.as_str()),
-            ("app_language", b.language.as_str()),
-        ]);
-        let mut request = Request::post(
-            "https://web-sg.tiktok.com/passport/aaas/authenticate/",
-            query,
-            body.into_bytes(),
-            "application/x-www-form-urlencoded",
-        );
-        request.sign_from = Some(PAGE);
-        request.accept = "application/json, text/javascript";
-        request.headers = self.passport_headers();
-        let reply: Envelope<serde_json::Value> = self.web.send(request).await?.json()?;
-        if reply.message != "success" {
-            return Err(Error::Verification(reply.data.to_string()));
-        }
-        Ok(())
-    }
-
-    /// Has TikTok send the verification code.
-    pub async fn send_code(&mut self) -> Result<()> {
-        let decision = self.decision.clone().ok_or_else(|| Error::Verification("no check pending".into()))?;
-        let pseudo = channel(&decision).map(|c| c.pseudo_id.clone()).unwrap_or_default();
-        let body = web::query_string(&[
-            ("mix_mode", "0"),
-            ("pseudo_id", pseudo.as_str()),
-            ("challenge_type", "2"),
-            ("action", "3"),
-            ("passport_ticket", decision.passport_ticket.as_str()),
-            ("aid", "1459"),
-            ("fixed_mix_mode", "0"),
-        ]);
-        self.authenticate(body).await
-    }
-
-    /// Submits the code; polling then goes on with TikTok's ticket.
-    pub async fn submit_code(&mut self, code: &str) -> Result<()> {
-        let decision = self.decision.clone().ok_or_else(|| Error::Verification("no check pending".into()))?;
-        let pseudo = channel(&decision).map(|c| c.pseudo_id.clone()).unwrap_or_default();
-        // The page sends each byte XORed with 5, in hex.
-        let mixed: String = code.trim().bytes().map(|b| format!("{:x}", b ^ 5)).collect();
-        let body = web::query_string(&[
-            ("mix_mode", "1"),
-            ("code", mixed.as_str()),
-            ("pseudo_id", pseudo.as_str()),
-            ("challenge_type", "2"),
-            ("action", "4"),
-            ("passport_ticket", decision.passport_ticket.as_str()),
-            ("aid", "1459"),
-            ("fixed_mix_mode", "1"),
-        ]);
-        self.authenticate(body).await?;
-        self.verified = true;
-        Ok(())
     }
 
     /// Reads who logged in from the messages page and saves the session.
@@ -420,4 +358,86 @@ pub async fn whoami(web: &Web) -> Result<(Me, Domains)> {
         im_frontier: context.im_frontier.unwrap_or(defaults.im_frontier),
     };
     Ok((me, domains))
+}
+
+/// Takes the cookies of a browser already signed in to TikTok and saves them
+/// as this account's session, after checking they really are signed in.
+///
+/// Use it when the QR login needs TikTok's identity check: sign in to TikTok
+/// in a browser the normal way (the browser runs the check), then export the
+/// `.tiktok.com` cookies and give them here. The `sessionid` cookie is the
+/// login; `ttwid`, `msToken` and the rest come with it.
+///
+/// `cookies` is read in any of three shapes a browser or its extensions give:
+/// a `name=value; name=value` string (as in `document.cookie`), a JSON object
+/// `{"sessionid": "…", …}`, or a JSON array of `{"name", "value", "domain"}`
+/// (Cookie-Editor and the like).
+pub async fn import_cookies(dir: &Path, time_zone: &str, cookies: &str) -> Result<Me> {
+    let jar = parse_cookies(cookies)?;
+    if jar.get("sessionid").is_none() && jar.get("sessionid_ss").is_none() {
+        return Err(Error::Protocol("no sessionid cookie: these are not a signed-in TikTok session".into()));
+    }
+    let mut browser = Browser::new(time_zone);
+    if let Some(fp) = jar.get("s_v_web_id") {
+        browser.verify_fp = fp.to_owned();
+    }
+    let web = Web::new(browser, jar)?;
+    let (me, domains) = whoami(&web).await.map_err(|e| match e {
+        Error::LoggedOut => Error::Protocol("those cookies are not signed in to TikTok".into()),
+        other => other,
+    })?;
+    let session = Session { browser: web.browser(), cookies: web.jar(), me: me.clone(), domains, cursors: Default::default() };
+    session.save(dir)?;
+    Ok(me)
+}
+
+/// Reads cookies from a `document.cookie` string, a `{name: value}` object, or
+/// a `[{name, value, domain}]` array.
+fn parse_cookies(text: &str) -> Result<Jar> {
+    let trimmed = text.trim();
+    let mut jar = Jar::default();
+    if trimmed.starts_with('[') {
+        #[derive(Deserialize)]
+        struct Entry {
+            name: String,
+            value: String,
+            #[serde(default)]
+            domain: String,
+        }
+        for e in serde_json::from_str::<Vec<Entry>>(trimmed)? {
+            let domain = e.domain.trim_start_matches('.');
+            let domain = if domain.is_empty() { "tiktok.com" } else { domain };
+            jar.set(domain, &e.name, &e.value);
+        }
+    } else if trimmed.starts_with('{') {
+        for (name, value) in serde_json::from_str::<std::collections::BTreeMap<String, String>>(trimmed)? {
+            jar.set("tiktok.com", &name, &value);
+        }
+    } else {
+        for part in trimmed.split(';') {
+            if let Some((name, value)) = part.split_once('=') {
+                let (name, value) = (name.trim(), value.trim());
+                if !name.is_empty() {
+                    jar.set("tiktok.com", name, value);
+                }
+            }
+        }
+    }
+    Ok(jar)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_the_three_cookie_shapes() {
+        let want = |jar: Jar| {
+            assert_eq!(jar.get("sessionid"), Some("abc"));
+            assert_eq!(jar.get("ttwid"), Some("1|xyz"));
+        };
+        want(parse_cookies("sessionid=abc; ttwid=1|xyz; ").unwrap());
+        want(parse_cookies(r#"{"sessionid":"abc","ttwid":"1|xyz"}"#).unwrap());
+        want(parse_cookies(r#"[{"name":"sessionid","value":"abc","domain":".tiktok.com"},{"name":"ttwid","value":"1|xyz"}]"#).unwrap());
+    }
 }
