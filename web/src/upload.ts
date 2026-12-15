@@ -1,4 +1,4 @@
-// A picked file streamed to the Telegram client before it is sent.
+// A picked file streamed to the account's client before it is sent.
 //
 // The file crosses to the client (Tauri commands in the desktop and Android
 // apps, the wasm worker in the browser) one piece at a time, so the page
@@ -13,6 +13,8 @@
 // posts every call through its JavaScript bridge as JSON, with bytes as an
 // array of numbers (about 3.6 characters a byte, base64 is 1.33).
 
+// `invoke` here is one account's (telegram.ts): command names come without
+// their network, `upload_part`, and go to the account's network's client.
 type Invoke = (
   command: string,
   args?: Record<string, unknown>,
@@ -54,7 +56,7 @@ export const dropPart = (
   id: string,
   part: string,
 ): Promise<void> =>
-  invoke('telegram_upload_abort', { id, part }).then(
+  invoke('upload_abort', { id, part }).then(
     () => undefined,
     () => undefined,
   )
@@ -80,7 +82,7 @@ export const streamFile = (
       ) {
         const data = await readBase64(file.slice(offset, offset + pieceBytes))
         const named = await invoke(
-          'telegram_upload_part',
+          'upload_part',
           part === undefined
             ? { id, offset, data }
             : { id, part, offset, data },

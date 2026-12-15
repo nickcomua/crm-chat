@@ -100,6 +100,7 @@ const face = (id: string, extra: Partial<StoredFace> = {}): StoredFace => ({
 const account = {
   id: 'a',
   title: 'Me',
+  network: 'telegram',
   chats: [
     { id: 'a:1', title: 'Ann', kind: 'Dialog' },
     { id: 'a:2', title: 'Team', kind: 'Group' },
@@ -2454,6 +2455,7 @@ test('the Call button says calls are not supported yet', () => {
 const work = {
   id: 'b',
   title: 'Work',
+  network: 'telegram',
   chats: [{ id: 'b:1', title: 'Boss', kind: 'Dialog' }],
 } satisfies typeof import('./telegram').Account.Type
 

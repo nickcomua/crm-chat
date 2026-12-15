@@ -14,6 +14,8 @@ import { countryFlag } from './flag'
 import { Login } from './login'
 import type { Model } from './main'
 import { Message } from './message'
+import { networkChooser, networkLogin } from './networkLogin'
+import { networkName } from './networks'
 
 const titleClass = 'text-center text-[1.6rem] font-semibold tracking-[-0.02em]'
 
@@ -293,9 +295,19 @@ const headingFor = (model: Model): string => {
   return 'Sign in to Telegram'
 }
 
+/** What the login card is for: Telegram, Add account's list, or a network. */
+const cardLabel = (model: Model): string =>
+  model.login._tag === 'Choosing'
+    ? 'Add account'
+    : model.login._tag === 'Network'
+      ? `${networkName[model.login.network]} login`
+      : 'Telegram login'
+
 export const loginScreen = (model: Model, h: Html.H<Message>) => {
   const disabled = model.status === 'Busy'
-  const showLogo = model.login._tag !== 'Qr'
+  const telegram =
+    model.login._tag !== 'Choosing' && model.login._tag !== 'Network'
+  const showLogo = telegram && model.login._tag !== 'Qr'
   // On a phone the form fills the screen, as in Telegram's apps, with room
   // above it for the theme button; from `md` up it is a card.
   return h.div
@@ -305,13 +317,16 @@ export const loginScreen = (model: Model, h: Html.H<Message>) => {
         .class(
           'flex w-full flex-col items-center justify-center gap-5 bg-tg-card px-6 pt-16 pb-8 text-tg-text md:max-w-[392px] md:rounded-[28px] md:py-8 md:shadow-[0_16px_40px_rgba(0,0,0,0.12)]',
         )
-        .attr('aria-label', 'Telegram login')
+        .attr('aria-label', cardLabel(model))
         .children(
           showLogo ? logo(h) : null,
-          model.login._tag === 'Qr'
+          !telegram || model.login._tag === 'Qr'
             ? null
             : h.h1.class(titleClass).children(headingFor(model)),
           Login.match(model.login, {
+            Choosing: () => networkChooser(model, h),
+            Network: ({ network }) =>
+              network === 'telegram' ? null : networkLogin(model, network, h),
             Closed: () => null,
             Editing: () =>
               model.authEntry === 'Phone'
@@ -350,7 +365,7 @@ export const loginScreen = (model: Model, h: Html.H<Message>) => {
             Array.isReadonlyArrayNonEmpty(model.accounts)
             ? action('Cancel', Message.ClickedCancel(), disabled, linkClass, h)
             : null,
-          disabled
+          disabled && telegram
             ? h.p
                 .attr('role', 'status')
                 .class('text-sm text-tg-muted')

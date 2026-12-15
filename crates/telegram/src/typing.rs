@@ -7,46 +7,13 @@
 
 use std::collections::HashMap;
 
-use serde::{Deserialize, Serialize};
 use tdlib_rs::enums;
 use tdlib_rs::{functions, types};
 
+pub use crm_chat_core::{Activity, ChatActivity};
+
 use super::live::LiveEvent;
 use super::{chat_tdlib_id, public_error, Client};
-
-/// What someone is doing in a chat (TDLib's `ChatAction`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Activity {
-    Typing,
-    RecordingVideo,
-    UploadingVideo,
-    RecordingVoice,
-    UploadingVoice,
-    UploadingPhoto,
-    UploadingDocument,
-    ChoosingSticker,
-    ChoosingLocation,
-    ChoosingContact,
-    PlayingGame,
-    RecordingVideoNote,
-    UploadingVideoNote,
-    /// Stopped.
-    Cancel,
-}
-
-/// Someone's activity in a chat, for the page.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatActivity {
-    pub chat_id: String,
-    /// Who is doing it, as a message's author is named: `user:<id>` or
-    /// `chat:<id>`.
-    pub sender_id: String,
-    /// Their first name (a chat's title), for a group's "Ann is typing…";
-    /// empty in a private chat, which needs none.
-    pub name: String,
-    pub action: Activity,
-}
 
 /// TDLib's action as the page names it. Watching an emoji's animation
 /// shows as nothing, so it ends what was shown.

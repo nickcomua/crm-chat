@@ -8,7 +8,7 @@ import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
 import { StoredFace } from './chatFace'
-import { decodeFace, invoke } from './telegram'
+import { accountCall, decodeFace } from './telegram'
 
 /** Whether the account is in a chat and may join it. */
 export const Membership = Schema.Struct({
@@ -161,7 +161,7 @@ export const openTelegramLink = async (
   url: string,
 ): Promise<LinkTarget> => {
   const target = required(
-    decodeTarget(await invoke('telegram_open_link', { id, url })),
+    decodeTarget(await accountCall(id, 'open_link', { url })),
   )
   switch (target._tag) {
     case 'Invite': {
@@ -195,9 +195,7 @@ export const chatMembership = async (
   id: string,
   chatId: string,
 ): Promise<Membership> =>
-  required(
-    decodeMembership(await invoke('telegram_membership', { id, chatId })),
-  )
+  required(decodeMembership(await accountCall(id, 'membership', { chatId })))
 
 const joinedFrom = (value: unknown): JoinResult => {
   const joined = required(decodeJoined(value))
@@ -211,11 +209,11 @@ export const joinChat = async (
   id: string,
   chatId: string,
 ): Promise<JoinResult> =>
-  joinedFrom(await invoke('telegram_join_chat', { id, chatId }))
+  joinedFrom(await accountCall(id, 'join_chat', { chatId }))
 
 /** Joins the chat an invite link leads to, or asks to. */
 export const joinByInvite = async (
   id: string,
   link: string,
 ): Promise<JoinResult> =>
-  joinedFrom(await invoke('telegram_join_by_invite', { id, link }))
+  joinedFrom(await accountCall(id, 'join_by_invite', { link }))

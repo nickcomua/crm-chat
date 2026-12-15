@@ -33,6 +33,7 @@ import {
   logOutIcon,
   moonIcon,
   moreIcon,
+  networkIcon,
   phoneIcon,
   pinIcon,
   refreshIcon,
@@ -52,6 +53,17 @@ import { joinBar, joinable } from './join'
 import type { Model } from './main'
 import { avatar } from './mediaView'
 import { Message } from './message'
+import {
+  type Network,
+  accountOfChat,
+  can,
+  canHere,
+  networkName,
+  networkTab,
+  networksOf,
+  showsBadges,
+  tabNetwork,
+} from './networks'
 import {
   byOrder,
   chatSearchBar,
@@ -84,39 +96,67 @@ import { type RecordEvent, RecordVoice } from './voiceRecorder'
 const kindFolders = ['All', 'Personal', 'Groups', 'Channels'] as const
 
 /**
- * The folder tabs: All and the account's Telegram folders, as Telegram's
- * apps show them; an account with no folders gets tabs by chat kind.
+ * The folder tabs: All, then a tab per network once the accounts are on more
+ * than one, then the selected account's Telegram folders, as Telegram's apps
+ * show them. An account with no folders gets tabs by chat kind, and so does
+ * a list of several accounts' chats (one account's folders hold its chats
+ * only).
  */
 export const folderTabs = (
   model: Model,
-): ReadonlyArray<{ readonly key: string; readonly title: string }> => {
+): ReadonlyArray<{
+  readonly key: string
+  readonly title: string
+  readonly network?: Network
+}> => {
   const telegram = model.folders[model.selectedAccountId] ?? []
-  return telegram.length === 0
-    ? kindFolders.map(key => ({ key, title: key }))
-    : [
-        { key: 'All', title: 'All' },
-        ...telegram.map(folder => ({
-          key: `f${folder.id}`,
-          title: folder.title || 'Folder',
-        })),
-      ]
+  const networks = networksOf(model.accounts)
+  return [
+    { key: 'All', title: 'All' },
+    ...(networks.length > 1
+      ? networks.map(network => ({
+          key: networkTab(network),
+          title: networkName[network],
+          network,
+        }))
+      : []),
+    ...(telegram.length === 0 || model.accounts.length > 1
+      ? kindFolders.slice(1).map(key => ({ key, title: key }))
+      : []),
+    ...telegram.map(folder => ({
+      key: `f${folder.id}`,
+      title: folder.title || 'Folder',
+    })),
+  ]
 }
+
+/** The folder tab shown: the chosen one, or All once it is gone. */
+const activeFolder = (model: Model): string =>
+  folderTabs(model).some(tab => tab.key === model.folder) ? model.folder : 'All'
 
 /** Whether a chat is in a folder tab. */
 const inFolder = (model: Model, chat: Chat, folder: string): boolean => {
   if (folder === 'All') {
     return true
   }
+  const network = tabNetwork(folder)
+  if (network !== undefined) {
+    return accountOfChat(model.accounts, chat.id)?.network === network
+  }
   if (folder.startsWith('f')) {
+    // A Telegram folder is the selected account's.
     const id = Number(folder.slice(1))
-    return faceFor(model.faces, chat.id).folders?.includes(id) === true
+    return (
+      accountOfChat(model.accounts, chat.id)?.id === model.selectedAccountId &&
+      faceFor(model.faces, chat.id).folders?.includes(id) === true
+    )
   }
   return folderFor(chat.kind) === folder
 }
 
 /** Chats in a folder with unread messages, not muted, as its tab counts. */
 const unreadIn = (model: Model, folder: string): number =>
-  accountChats(model).filter(chat => {
+  listedChats(model).filter(chat => {
     const face = faceFor(model.faces, chat.id)
     return (
       (face.unread > 0 || face.markedUnread === true) &&
@@ -217,23 +257,31 @@ const accountChats = (model: Model): ReadonlyArray<Chat> =>
     onSome: account => account.chats,
   })
 
+/**
+ * Every account's chats, on every network: they share the one chat list.
+ * Chat ids are namespaced by account, so they do not collide.
+ */
+const listedChats = (model: Model): ReadonlyArray<Chat> =>
+  model.accounts.flatMap(account => account.chats)
+
 /** Whether a chat is in the Archive, as its preview says. */
 const isArchived = (model: Model, chatId: string): boolean =>
   faceFor(model.faces, chatId).archived === true
 
 const shownChats = (model: Model): ReadonlyArray<Chat> => {
   const needle = model.query.trim().toLowerCase()
+  const folder = activeFolder(model)
   // Telegram's order: pinned first, then its sort key (newest activity).
   // A search looks in both lists; otherwise one list shows.
   return [
-    ...Array.filter(accountChats(model), chat =>
+    ...Array.filter(listedChats(model), chat =>
       needle === ''
         ? model.archiveOpen
           ? isArchived(model, chat.id)
           : // A Telegram folder holds what it holds, archived or not.
-            model.folder.startsWith('f')
-            ? inFolder(model, chat, model.folder)
-            : !isArchived(model, chat.id) && inFolder(model, chat, model.folder)
+            folder.startsWith('f')
+            ? inFolder(model, chat, folder)
+            : !isArchived(model, chat.id) && inFolder(model, chat, folder)
         : chat.title.toLowerCase().includes(needle),
     ),
   ].sort(byOrder(model))
@@ -626,6 +674,32 @@ const iconButton = (
 const doingIn = (model: Model, chat: Chat): string =>
   activityLabel(model.activity, chat.id, chat.kind === 'Group')
 
+/**
+ * An avatar with its chat's network's mark on its corner, once the accounts
+ * are on more than one network (`showsBadges`), as Telegram marks a user
+ * online. Monochrome: the list's text colour on a ring of the row's.
+ */
+const withBadge = (
+  model: Model,
+  chat: Chat,
+  face: View.Input<Message>,
+  h: Html.H<Message>,
+) => {
+  const network = accountOfChat(model.accounts, chat.id)?.network
+  if (network === undefined || !showsBadges(model.accounts)) {
+    return face
+  }
+  return h.span.class('relative flex shrink-0').children(
+    face,
+    h.span
+      .class(
+        'tg-network-badge absolute -right-0.5 -bottom-0.5 flex size-[1.35rem] items-center justify-center rounded-full bg-tg-text text-tg-panel ring-2 ring-tg-panel group-hover/row:ring-tg-hover group-[.chat-row-selected]/row:bg-tg-selected-text group-[.chat-row-selected]/row:text-tg-selected group-[.chat-row-selected]/row:ring-tg-selected',
+      )
+      .attrs({ role: 'img', 'aria-label': networkName[network] })
+      .children(networkIcon(h, network, 'size-[0.8rem]')),
+  )
+}
+
 const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
   const face = faceFor(model.faces, chat.id)
   const preview = face.preview === '' ? kindStatus[chat.kind] : face.preview
@@ -639,7 +713,12 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
   // "typing…" replaces both while it lasts, in the accent colour.
   const doing = doingIn(model, chat)
   return [
-    avatar(model, chat, 'size-[3.375rem] text-[1.25rem]', h),
+    withBadge(
+      model,
+      chat,
+      avatar(model, chat, 'size-[3.375rem] text-[1.25rem]', h),
+      h,
+    ),
     h.div.class('min-w-0 flex-1').children(
       h.div
         .class('flex items-baseline justify-between gap-3')
@@ -927,18 +1006,27 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                               .children(current.title),
                           ),
                         h.div.class(menuDividerClass),
-                        menuButton(
-                          bookmarkIcon(h),
-                          'Saved messages',
-                          Message.ClickedSavedMessages(),
-                          h,
-                        ),
-                        menuButton(
-                          archiveIcon(h),
-                          model.archiveOpen ? 'All chats' : 'Archived chats',
-                          Message.ClickedArchive(),
-                          h,
-                        ),
+                        canHere(model, 'savedMessages')
+                          ? menuButton(
+                              bookmarkIcon(h),
+                              'Saved messages',
+                              Message.ClickedSavedMessages(),
+                              h,
+                            )
+                          : null,
+                        model.archiveOpen ||
+                          networksOf(model.accounts).some(network =>
+                            can(network, 'archive'),
+                          )
+                          ? menuButton(
+                              archiveIcon(h),
+                              model.archiveOpen
+                                ? 'All chats'
+                                : 'Archived chats',
+                              Message.ClickedArchive(),
+                              h,
+                            )
+                          : null,
                         menuButton(
                           settingsIcon(h),
                           'Settings',
@@ -1019,13 +1107,14 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
             )
             .attrs({ role: 'tablist', 'aria-label': 'Chat folders' })
             .children(
-              folderTabs(model).map(({ key, title }) => {
+              folderTabs(model).map(({ key, title, network }) => {
                 const unread = unreadIn(model, key)
+                const shown = activeFolder(model) === key
                 return h.button
                   .key(key)
                   .class(
                     `flex shrink-0 items-center gap-1.5 rounded-full px-[0.8rem] py-[0.3rem] text-[14px] font-medium ${
-                      model.folder === key
+                      shown
                         ? 'bg-tg-primary text-tg-primary-text'
                         : 'text-tg-muted'
                     }`,
@@ -1033,20 +1122,23 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                   .attrs({
                     role: 'tab',
                     'aria-label': title,
-                    'aria-selected': model.folder === key ? 'true' : 'false',
+                    'aria-selected': shown ? 'true' : 'false',
                     ...(unread === 0
                       ? {}
                       : { title: `${title}: ${unread} unread` }),
                   })
                   .on('click', Message.ClickedFolder({ folder: key }))
                   .children(
+                    network === undefined
+                      ? null
+                      : networkIcon(h, network, 'size-4 shrink-0'),
                     title,
                     unread === 0 || key === 'All'
                       ? null
                       : h.span
                           .class(
                             `min-w-[1.1rem] rounded-full px-1 text-center text-[11px] leading-[1.1rem] ${
-                              model.folder === key
+                              shown
                                 ? 'bg-tg-primary-text text-tg-primary'
                                 : 'bg-tg-badge-muted text-white'
                             }`,
@@ -1282,7 +1374,8 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                 ),
                                 // Last, so it coming and going moves no
                                 // other button.
-                                face.scheduled === true
+                                face.scheduled === true &&
+                                  canHere(model, 'scheduled')
                                   ? iconButton(
                                       'Scheduled messages',
                                       Option.isSome(model.schedule.list),
@@ -1307,96 +1400,109 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                     'aria-label': 'Chat menu',
                                   })
                                   .children(
-                                    h.div.class('relative').children(
-                                      h.button
-                                        .class(
-                                          `${menuItemClass} justify-between`,
-                                        )
-                                        .attr('aria-label', 'Auto-delete')
-                                        .on(
-                                          'click',
-                                          Message.ClickedAutoDelete(),
-                                        )
-                                        .children(
-                                          ...menuLabel(
-                                            timerIcon(h),
-                                            'Auto-delete',
-                                            h,
-                                          ),
-                                          h.span
+                                    !canHere(model, 'autoDelete')
+                                      ? null
+                                      : h.div.class('relative').children(
+                                          h.button
                                             .class(
-                                              'ml-auto text-[13px] text-[#9a9aa8]',
+                                              `${menuItemClass} justify-between`,
+                                            )
+                                            .attr('aria-label', 'Auto-delete')
+                                            .on(
+                                              'click',
+                                              Message.ClickedAutoDelete(),
                                             )
                                             .children(
-                                              autoDeleteLabel(
-                                                face.autoDelete ?? 0,
+                                              ...menuLabel(
+                                                timerIcon(h),
+                                                'Auto-delete',
+                                                h,
                                               ),
-                                            ),
-                                        ),
-                                      model.autoDeleteOpen
-                                        ? h.div
-                                            .class(
-                                              `${menuClass} absolute right-full -top-1.5 z-40 mr-1 w-40 py-1.5 ${subMenuBelow}`,
-                                            )
-                                            .attrs({
-                                              role: 'menu',
-                                              'aria-label': 'Auto-delete menu',
-                                            })
-                                            .children(
-                                              AUTO_DELETE_CHOICES.map(seconds =>
-                                                h.button
-                                                  .key(String(seconds))
-                                                  .class(menuItemClass)
-                                                  .attrs({
-                                                    role: 'menuitemradio',
-                                                    'aria-checked':
-                                                      (face.autoDelete ?? 0) ===
-                                                      seconds
-                                                        ? 'true'
-                                                        : 'false',
-                                                  })
-                                                  .on(
-                                                    'click',
-                                                    Message.ClickedAutoDeleteChoice(
-                                                      { seconds },
-                                                    ),
-                                                  )
-                                                  .children(
-                                                    autoDeleteLabel(seconds),
+                                              h.span
+                                                .class(
+                                                  'ml-auto text-[13px] text-[#9a9aa8]',
+                                                )
+                                                .children(
+                                                  autoDeleteLabel(
+                                                    face.autoDelete ?? 0,
                                                   ),
-                                              ),
-                                            )
-                                        : null,
-                                    ),
-                                    h.button
-                                      .class(menuItemClass)
-                                      .on('click', Message.ClickedMute())
-                                      .children(
-                                        ...menuLabel(
-                                          muted ? bellIcon(h) : bellOffIcon(h),
-                                          muted ? 'Unmute' : 'Mute',
-                                          h,
+                                                ),
+                                            ),
+                                          model.autoDeleteOpen
+                                            ? h.div
+                                                .class(
+                                                  `${menuClass} absolute right-full -top-1.5 z-40 mr-1 w-40 py-1.5 ${subMenuBelow}`,
+                                                )
+                                                .attrs({
+                                                  role: 'menu',
+                                                  'aria-label':
+                                                    'Auto-delete menu',
+                                                })
+                                                .children(
+                                                  AUTO_DELETE_CHOICES.map(
+                                                    seconds =>
+                                                      h.button
+                                                        .key(String(seconds))
+                                                        .class(menuItemClass)
+                                                        .attrs({
+                                                          role: 'menuitemradio',
+                                                          'aria-checked':
+                                                            (face.autoDelete ??
+                                                              0) === seconds
+                                                              ? 'true'
+                                                              : 'false',
+                                                        })
+                                                        .on(
+                                                          'click',
+                                                          Message.ClickedAutoDeleteChoice(
+                                                            { seconds },
+                                                          ),
+                                                        )
+                                                        .children(
+                                                          autoDeleteLabel(
+                                                            seconds,
+                                                          ),
+                                                        ),
+                                                  ),
+                                                )
+                                            : null,
                                         ),
-                                      ),
-                                    h.button
-                                      .class(menuItemClass)
-                                      .on(
-                                        'click',
-                                        Message.ClickedFirstMessage(),
-                                      )
-                                      .children(
-                                        ...menuLabel(
-                                          upIcon(h),
-                                          'Go to first message',
-                                          h,
-                                        ),
-                                      ),
+                                    !canHere(model, 'mute')
+                                      ? null
+                                      : h.button
+                                          .class(menuItemClass)
+                                          .on('click', Message.ClickedMute())
+                                          .children(
+                                            ...menuLabel(
+                                              muted
+                                                ? bellIcon(h)
+                                                : bellOffIcon(h),
+                                              muted ? 'Unmute' : 'Mute',
+                                              h,
+                                            ),
+                                          ),
+                                    !canHere(model, 'firstMessage')
+                                      ? null
+                                      : h.button
+                                          .class(menuItemClass)
+                                          .on(
+                                            'click',
+                                            Message.ClickedFirstMessage(),
+                                          )
+                                          .children(
+                                            ...menuLabel(
+                                              upIcon(h),
+                                              'Go to first message',
+                                              h,
+                                            ),
+                                          ),
                                     // What Telegram deleted, kept here
                                     // (deletedView.ts).
                                     deletedMenuItem(chat.id, menuItemClass, h),
                                     // Telegram takes polls in groups and
                                     // Saved Messages (pollView.ts).
-                                    canCreatePoll(chat.kind)
+                                    canCreatePoll(chat.kind) &&
+                                      canHere(model, 'polls')
                                       ? h.button
                                           .key('create-poll')
                                           .class(menuItemClass)
@@ -1412,37 +1518,39 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                             ),
                                           )
                                       : null,
-                                    h.button
-                                      .class(menuItemClass)
-                                      .attrs({
-                                        role: 'switch',
-                                        'aria-checked':
-                                          model.settings.ghostChats.includes(
-                                            chat.id,
+                                    !canHere(model, 'ghost')
+                                      ? null
+                                      : h.button
+                                          .class(menuItemClass)
+                                          .attrs({
+                                            role: 'switch',
+                                            'aria-checked':
+                                              model.settings.ghostChats.includes(
+                                                chat.id,
+                                              )
+                                                ? 'true'
+                                                : 'false',
+                                          })
+                                          .disabled(model.settings.ghost)
+                                          .on(
+                                            'click',
+                                            Message.ToggledGhostChat({
+                                              chatId: chat.id,
+                                            }),
                                           )
-                                            ? 'true'
-                                            : 'false',
-                                      })
-                                      .disabled(model.settings.ghost)
-                                      .on(
-                                        'click',
-                                        Message.ToggledGhostChat({
-                                          chatId: chat.id,
-                                        }),
-                                      )
-                                      .children(
-                                        ...menuLabel(
-                                          ghostIcon(h),
-                                          model.settings.ghost
-                                            ? 'Ghost mode is on everywhere'
-                                            : model.settings.ghostChats.includes(
-                                                  chat.id,
-                                                )
-                                              ? 'Ghost mode: on here'
-                                              : 'Ghost mode here',
-                                          h,
-                                        ),
-                                      ),
+                                          .children(
+                                            ...menuLabel(
+                                              ghostIcon(h),
+                                              model.settings.ghost
+                                                ? 'Ghost mode is on everywhere'
+                                                : model.settings.ghostChats.includes(
+                                                      chat.id,
+                                                    )
+                                                  ? 'Ghost mode: on here'
+                                                  : 'Ghost mode here',
+                                              h,
+                                            ),
+                                          ),
                                     h.button
                                       .class(`${menuItemClass} text-tg-danger`)
                                       .on('click', Message.ClickedDeleteChat())
@@ -1569,7 +1677,8 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                 onSome: recording => recordingBar(recording, h),
                               }),
                               Option.isSome(model.recording) ||
-                                model.draft.trim() === ''
+                                (model.draft.trim() === '' &&
+                                  canHere(model, 'voice'))
                                 ? recordButton(model, h)
                                 : h.span.class('flex shrink-0').children(
                                     h.button
