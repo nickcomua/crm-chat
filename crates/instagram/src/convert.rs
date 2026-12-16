@@ -297,7 +297,7 @@ mod tests {
     fn maps_a_received_photo() {
         let mut people = people();
         let raw: api::SlideMessage = serde_json::from_str(
-            &crate::api::tests_fixtures::PHOTO_MESSAGE.replace("18000000000000001", "17000000000000002"),
+            &crate::api::tests::PHOTO_MESSAGE.replace("18000000000000001", "17000000000000002"),
         )
         .unwrap();
         let message = message_from(&raw, "900000000000001", &mut people);

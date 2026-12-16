@@ -518,7 +518,7 @@ pub struct Uploaded {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A new-message delta's message, as www.instagram.com received it

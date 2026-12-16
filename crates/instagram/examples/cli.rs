@@ -91,6 +91,7 @@ async fn main() -> ExitCode {
         "login" => login(&args, &dir).await,
         "whoami" => whoami(&dir).await,
         "page" => page(&args, &dir).await,
+        "raw" => raw(&args, &dir).await,
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -185,6 +186,45 @@ async fn page(args: &Args, dir: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// `raw NAME VARIABLES OUT`: runs one of `api`'s operations by its name
+/// with VARIABLES (JSON) and writes its `data` to OUT, for reading the
+/// shapes Instagram answers with.
+async fn raw(args: &Args, dir: &Path) -> Result<()> {
+    let (Some(name), Some(variables), Some(out)) = (args.rest.first(), args.rest.get(1), args.rest.get(2)) else {
+        return Err("usage: raw NAME VARIABLES OUT".into());
+    };
+    use crm_chat_instagram::api;
+    let operation = [
+        api::INBOX,
+        api::INBOX_PAGE,
+        api::THREAD,
+        api::MESSAGES,
+        api::DELTAS,
+    ]
+    .into_iter()
+    .find(|o| o.name == name)
+    .ok_or("not a read-only operation of api.rs")?;
+    let client = Client::open(dir)?;
+    let viewer = client.connect().await?;
+    let variables: serde_json::Value = serde_json::from_str(
+        &variables
+            .replace("$IGID", &viewer.igid)
+            .replace("$DEVICE", &uuid_like()),
+    )?;
+    let data = client.graphql_raw(operation, &variables).await?;
+    std::fs::write(out, serde_json::to_vec_pretty(&data)?)?;
+    println!("{name}: wrote {out}");
+    Ok(())
+}
+
+fn uuid_like() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!("{nanos:032x}")
 }
 
 async fn whoami(dir: &Path) -> Result<()> {
