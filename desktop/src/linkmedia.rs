@@ -68,7 +68,8 @@ pub(crate) fn link_media_sites(urls: Vec<String>) -> Vec<Option<linkmedia::Site>
 
 /// Downloads a message's link (the person pressed play or download) and
 /// keeps it with the message. Returns the message with `linkMedia`.
-/// Progress arrives as `Progress` updates for the first file's id.
+/// Progress arrives as `Progress` updates for `progress_id`, an id the
+/// page chose (negative, apart from Telegram's files).
 #[tauri::command]
 pub(crate) async fn telegram_link_media(
     app: tauri::AppHandle,
@@ -76,6 +77,7 @@ pub(crate) async fn telegram_link_media(
     chat_id: String,
     message_id: String,
     url: String,
+    progress_id: i32,
 ) -> Result<Message, String> {
     on_heap(async move {
         let telegram = client(&app)?;
@@ -88,7 +90,8 @@ pub(crate) async fn telegram_link_media(
         let site = linkmedia::recognize(&url).ok_or("This link has no media to download.")?;
         let downloader = downloader(&app)?;
         let resolved = downloader.resolve(&url).await.map_err(public)?;
-        let first = target.file(0).0;
+        // The page watches this id for the download's progress.
+        let first = progress_id;
         let total: u64 = resolved.items.iter().filter_map(|item| item.size).sum();
         let staging = target.staging();
         let mut media = Vec::with_capacity(resolved.items.len());

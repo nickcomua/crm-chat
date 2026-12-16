@@ -15,6 +15,7 @@ import {
   StoredFace,
 } from './chatFace'
 import { joinMessages } from './joinLink'
+import { linkMediaMessages } from './linkMedia'
 import { messageInfoMessages } from './messageInfo'
 import { Network } from './networks'
 import { pollMessages } from './poll'
@@ -52,6 +53,8 @@ const Files = Schema.Array(Schema.instanceOf(File))
 export const Message = UiSchema.TaggedEnum({
   // Polls (poll.ts), and sending without sound or scheduled (scheduled.ts).
   ...pollMessages,
+  // Links' play and download buttons (linkMedia.ts).
+  ...linkMediaMessages,
   // Details, "Messages from" and Deleted messages (messageInfo.ts).
   ...messageInfoMessages,
   ...scheduleMessages,

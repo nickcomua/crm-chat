@@ -74,6 +74,20 @@ export const LinkPreview = Schema.Struct({
 })
 export type LinkPreview = typeof LinkPreview.Type
 
+/**
+ * A TikTok, Instagram or YouTube link's media this client downloaded and
+ * keeps with the message (crates/core `LinkMedia`, linkMedia.ts): a video
+ * or a post's photos and videos, or a track.
+ */
+export const LinkMedia = Schema.Struct({
+  url: Schema.String,
+  site: Schema.String,
+  title: Schema.optional(Schema.String),
+  author: Schema.optional(Schema.String),
+  media: Schema.Array(Media),
+})
+export type LinkMedia = typeof LinkMedia.Type
+
 /** One emoji reaction: how many reacted, and whether this account did. */
 export const Reaction = Schema.Struct({
   emoji: Schema.String,
@@ -198,6 +212,8 @@ export const ChatLine = Schema.Struct({
   scheduled: Schema.optional(Schedule),
   // The card Telegram shows for a link in the text.
   linkPreview: Schema.optional(LinkPreview),
+  // Media this client downloaded from a link in the text.
+  linkMedia: Schema.optional(LinkMedia),
 })
 export type ChatLine = typeof ChatLine.Type
 
