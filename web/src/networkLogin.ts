@@ -77,44 +77,42 @@ const primaryClass =
  */
 const discordLogin: LoginView = (model, h) => {
   const image = model.login._tag === 'Network' ? model.login.image : undefined
-  return h.div
-    .class('flex w-full flex-col items-center gap-4')
-    .children(
-      image === undefined
-        ? h.p
-            .class(noteClass)
-            .attr('role', 'status')
-            .children(
-              model.status === 'Busy'
-                ? 'Getting a code from Discord…'
-                : 'Scan a QR code with Discord on your phone.',
-            )
-        : h.img
-            .class('w-64 rounded-2xl bg-[#f4f8fb] p-3')
-            .attrs({ src: image, alt: 'Discord login QR code' }),
-      h.p
-        .class(noteClass)
-        .children('Scan with Discord on your phone to log in here.'),
-      h.ol
-        .class(
-          'm-0 flex w-full list-none flex-col gap-[0.55rem] p-0 text-[15px] leading-[1.35] text-tg-text [counter-reset:step]',
-        )
-        .children(
-          h.li.class(stepClass).children('Open Discord on your phone'),
-          h.li.class(stepClass).children('Go to Settings → Scan QR Code'),
-          h.li
-            .class(stepClass)
-            .children('Point your phone at this screen and confirm the login'),
-        ),
-      model.error === ''
-        ? null
-        : h.button
-            .class(primaryClass)
-            .attrs({ type: 'button' })
-            .disabled(model.status === 'Busy')
-            .on('click', Message.ClickedNetwork({ network: 'discord' }))
-            .children('Try again'),
-    )
+  return h.div.class('flex w-full flex-col items-center gap-4').children(
+    image === undefined
+      ? h.p
+          .class(noteClass)
+          .attr('role', 'status')
+          .children(
+            model.status === 'Busy'
+              ? 'Getting a code from Discord…'
+              : 'Scan a QR code with Discord on your phone.',
+          )
+      : h.img
+          .class('w-64 rounded-2xl bg-[#f4f8fb] p-3')
+          .attrs({ src: image, alt: 'Discord login QR code' }),
+    h.p
+      .class(noteClass)
+      .children('Scan with Discord on your phone to log in here.'),
+    h.ol
+      .class(
+        'm-0 flex w-full list-none flex-col gap-[0.55rem] p-0 text-[15px] leading-[1.35] text-tg-text [counter-reset:step]',
+      )
+      .children(
+        h.li.class(stepClass).children('Open Discord on your phone'),
+        h.li.class(stepClass).children('Go to Settings → Scan QR Code'),
+        h.li
+          .class(stepClass)
+          .children('Point your phone at this screen and confirm the login'),
+      ),
+    model.error === ''
+      ? null
+      : h.button
+          .class(primaryClass)
+          .attrs({ type: 'button' })
+          .disabled(model.status === 'Busy')
+          .on('click', Message.ClickedNetwork({ network: 'discord' }))
+          .children('Try again'),
+  )
 }
 
 /** Each network's login, by its worker. */
