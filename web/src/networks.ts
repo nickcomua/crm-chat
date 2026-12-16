@@ -91,8 +91,9 @@ const featuresOf: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   whatsapp: ['voice', 'savedMessages'],
   // TODO(instagram): voice; then mute, markUnread, stickers, ghost.
   instagram: [],
-  // TODO(messenger): voice; then mute, markUnread, archive, polls, stickers.
-  messenger: [],
+  // Messenger: voice messages. Next: mute, markUnread, archive, polls,
+  // stickers.
+  messenger: ['voice'],
   // Discord: voice messages (the page's Opus in Ogg, sent as Discord's
   // voice message). Next: mute, markUnread, pinChats, stickers, polls.
   discord: ['voice'],

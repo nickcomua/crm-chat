@@ -1,7 +1,6 @@
 //! One Messenger account: the mailbox and the encrypted chats together,
 //! behind one API in the page's words.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -11,12 +10,13 @@ use crate::bootstrap::PageConfig;
 use crate::e2ee::client::{E2ee, E2eeOptions};
 use crate::e2ee::media::MediaType;
 use crate::e2ee::payload::{Outgoing, UploadedMedia};
+use crate::kept::{chat_list, Overview, Undo};
 use crate::mailbox::Mailbox;
 use crate::meta::graphql::{GraphQl, PageTokens};
 use crate::meta::http::{Fetch, Http};
 use crate::types::{
-    Chat, ChatId, ChatKind, Event, HistoryCursor, HistoryPage, Media, MediaKind, MediaSource,
-    Message, ReplyTo, Transport,
+    Chat, ChatId, Event, HistoryCursor, HistoryPage, Media, MediaKind, MediaSource, Message,
+    ReplyTo, Transport,
 };
 use crate::{Error, Session};
 
@@ -35,8 +35,6 @@ pub struct ClientOptions {
 struct ClientState {
     /// The gateway's device id for this client (a UUID).
     gateway_device_id: String,
-    /// Lightspeed database cursors, to resume syncing.
-    cursors: HashMap<i64, String>,
 }
 
 const STATE_FILE: &str = "state.json";
@@ -116,14 +114,12 @@ impl Client {
             state.gateway_device_id = uuid::Uuid::new_v4().to_string();
         }
         let (events, events_rx) = mpsc::unbounded_channel();
-        let mailbox = Mailbox::start(
-            &http,
-            &page,
-            &state.gateway_device_id,
-            state.cursors.clone(),
-            events.clone(),
-        )
-        .await?;
+        let mailbox =
+            Mailbox::start(&http, &page, &state.gateway_device_id, events.clone()).await?;
+        let half_open = Undo::new({
+            let mailbox = mailbox.clone();
+            move || mailbox.close()
+        });
         let e2ee = E2ee::connect(
             &http,
             &graphql,
@@ -135,7 +131,7 @@ impl Client {
             },
         )
         .await?;
-        state.cursors = mailbox.cursors();
+        half_open.done();
         state.save(dir)?;
         let client = Client {
             dir: dir.to_owned(),
@@ -147,6 +143,7 @@ impl Client {
             e2ee,
         };
         client.save_cookies()?;
+        client.overview().save(dir)?;
         Ok((client, events_rx))
     }
 
@@ -158,6 +155,14 @@ impl Client {
     /// This account's name.
     pub fn name(&self) -> &str {
         &self.page.name
+    }
+
+    /// A person's name, when the mailbox knows them.
+    pub fn person_name(&self, user_id: &str) -> Option<String> {
+        if user_id == self.user_id() {
+            return Some(self.name().to_owned());
+        }
+        self.mailbox.contact_name(user_id)
     }
 
     /// The encrypted-chat device number of this client.
@@ -172,41 +177,30 @@ impl Client {
         session.save(&self.dir)
     }
 
-    /// Saves what lets the next run resume quickly, and disconnects.
+    /// Disconnects, and saves what the next run starts from.
     pub fn close(&self) -> Result<(), Error> {
-        let mut state = ClientState::load(&self.dir);
-        state.cursors = self.mailbox.cursors();
-        state.save(&self.dir)?;
-        self.save_cookies()?;
         self.mailbox.close();
         self.e2ee.close();
-        Ok(())
+        self.save_cookies()?;
+        self.overview().save(&self.dir)
     }
 
     /// The chat list: the mailbox's chats and the encrypted dialogs this
     /// device has seen, newest first.
     pub fn chats(&self) -> Vec<Chat> {
-        let mut chats = self.mailbox.chats();
-        for (chat_id, last) in self.e2ee.recent() {
-            let peer = chat_id.encrypted_user().unwrap_or_default().to_owned();
-            let title = self
-                .mailbox
-                .contact_name(&peer)
-                .unwrap_or_else(|| peer.clone());
-            chats.push(Chat {
-                id: chat_id,
-                kind: ChatKind::Dialog,
-                title,
-                picture_url: None,
-                last_activity_ms: last.timestamp_ms,
-                snippet: last.text.clone(),
-                unread: 0,
-                muted: false,
-                peer_id: Some(peer),
-            });
+        chat_list(self.mailbox.chats(), self.e2ee.recent(), |id| {
+            self.mailbox.contact_name(id)
+        })
+    }
+
+    /// What to show of the account before the next connect.
+    fn overview(&self) -> Overview {
+        Overview {
+            user_id: self.user_id().to_owned(),
+            name: self.name().to_owned(),
+            chats: self.mailbox.chats(),
+            names: self.mailbox.names(),
         }
-        chats.sort_by_key(|c| std::cmp::Reverse(c.last_activity_ms));
-        chats
     }
 
     /// A page of a chat's history, newest first.

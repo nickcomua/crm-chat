@@ -35,7 +35,8 @@
 //! - `<network>_restore()` → `Vec<Account>`: the accounts this device keeps
 //!   on the network, at start. It takes no account id.
 //! - `<network>_begin_login(id)` → `AuthStep`, `<network>_poll(id)` →
-//!   `AuthStep` while a QR code shows, and `<network>_logout(id)`.
+//!   `AuthStep` while a QR code shows or the network's login window is open
+//!   (`AuthStep::Window`), and `<network>_logout(id)`.
 //! - `<network>_load_account(id)` → `Account`, `<network>_chat_previews(id)`
 //!   → `Vec<ChatPreview>`, `<network>_messages(id, chat_id, before)` →
 //!   `Vec<Message>`, `<network>_updates(id, first)` → `Vec<LiveEvent>`
@@ -80,6 +81,7 @@ fn clients() -> Vec<(Network, Handler)> {
     vec![
         (Network::WhatsApp, crate::whatsapp::commands()),
         (Network::Discord, crate::discord::commands()),
+        (Network::Messenger, crate::messenger::commands()),
     ]
 }
 
@@ -125,6 +127,7 @@ pub(crate) const COMMAND_SOURCES: &[&str] = &[
     include_str!("networks.rs"),
     include_str!("whatsapp.rs"),
     include_str!("discord.rs"),
+    include_str!("messenger.rs"),
 ];
 
 #[cfg(test)]

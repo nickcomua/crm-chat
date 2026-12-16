@@ -250,6 +250,8 @@ export const Connection = Schema.Literals([
   'Connecting',
   'Updating',
   'Ready',
+  // The network ended this login: the account has to log in again.
+  'LoggedOut',
 ])
 export type Connection = typeof Connection.Type
 
@@ -265,6 +267,8 @@ export const connectionLabel = (state: Connection | undefined): string => {
       return 'Connecting…'
     case 'Updating':
       return 'Updating…'
+    case 'LoggedOut':
+      return 'Logged out. Remove the account and log in again.'
     case 'Ready':
       return ''
   }

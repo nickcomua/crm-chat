@@ -4,7 +4,7 @@
 //! encrypts what it sends to every device of the other person and of this
 //! account.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,17 +19,17 @@ use wacore_libsignal::protocol::{
     ProtocolAddress, PublicKey, SignalMessage, SignedPreKeyId, UsePQRatchet,
 };
 
+use super::history::History;
 use super::payload::{self, Content, Outgoing, UploadedMedia};
 use super::proto::wa_wa5;
 use super::socket::{node_summary, Socket, SocketEvent};
 use super::stanza::{Jid, Stanza};
 use super::store::{DeviceState, DeviceStore};
 use crate::bootstrap::{CryptoAuthToken, PageConfig};
+use crate::kept::Undo;
 use crate::meta::graphql::GraphQl;
 use crate::meta::http::Http;
-use crate::types::{
-    ChatId, ConnectionState, Event, HistoryCursor, HistoryPage, Message, Reaction, ReplyTo,
-};
+use crate::types::{ChatId, ConnectionState, Event, HistoryCursor, HistoryPage, Message, ReplyTo};
 use crate::Error;
 
 /// Which chats get delivery receipts from this device.
@@ -78,8 +78,8 @@ struct Inner {
     id_prefix: String,
     events: mpsc::UnboundedSender<Event>,
     options: E2eeOptions,
-    /// Messages seen this session, per chat, by id.
-    history: Mutex<HashMap<ChatId, BTreeMap<String, Message>>>,
+    /// The messages this device has seen, kept in `dir`.
+    history: Mutex<History>,
     /// The device each received message came from: receipts go there.
     senders: Mutex<HashMap<String, Jid>>,
 }
@@ -224,9 +224,7 @@ impl E2ee {
             Some(SocketEvent::Stanza(node)) if node.tag == "success" => {}
             Some(SocketEvent::Stanza(node)) if node.tag == "failure" => {
                 let reason = attr(&node, "reason").unwrap_or_default();
-                return Err(Error::LoggedOut(format!(
-                    "the encrypted-chat login failed (reason {reason})"
-                )));
+                return Err(refused(&reason));
             }
             Some(SocketEvent::Stanza(node)) => {
                 return Err(Error::Protocol(format!(
@@ -248,13 +246,18 @@ impl E2ee {
                 id_prefix: format!("{}.{}", rand::random::<u16>(), rand::random::<u16>()),
                 events,
                 options,
-                history: Mutex::new(HashMap::new()),
+                history: Mutex::new(History::open(dir)?),
                 senders: Mutex::new(HashMap::new()),
             }),
         };
         tokio::spawn(pump(client.clone(), socket_events));
         tokio::spawn(keep_alive(client.clone()));
+        let half_open = Undo::new({
+            let client = client.clone();
+            move || client.close()
+        });
         client.stock_pre_keys().await?;
+        half_open.done();
         Ok(client)
     }
 
@@ -571,7 +574,14 @@ impl E2ee {
             deleted: false,
             service: false,
         };
-        if !matches!(outgoing, Outgoing::Reaction { .. }) {
+        if let Outgoing::Reaction { target, emoji, .. } = outgoing {
+            self.inner.history.lock().expect("history lock").react(
+                &message.chat_id,
+                target,
+                &message.sender_id,
+                emoji,
+            );
+        } else {
             self.remember(&message);
         }
         Ok(message)
@@ -608,23 +618,12 @@ impl E2ee {
             .history
             .lock()
             .expect("history lock")
-            .entry(message.chat_id.clone())
-            .or_default()
-            .insert(message.id.clone(), message.clone());
+            .insert(message.clone());
     }
 
-    /// The encrypted chats seen this session, as (chat, newest message).
+    /// The encrypted chats this device has seen, as (chat, newest message).
     pub fn recent(&self) -> Vec<(ChatId, Message)> {
-        let history = self.inner.history.lock().expect("history lock");
-        history
-            .iter()
-            .filter_map(|(chat, messages)| {
-                messages
-                    .values()
-                    .max_by_key(|m| m.timestamp_ms)
-                    .map(|m| (chat.clone(), m.clone()))
-            })
-            .collect()
+        self.inner.history.lock().expect("history lock").recent()
     }
 
     /// A page of what this device saw of a chat, newest first. Older
@@ -635,25 +634,11 @@ impl E2ee {
         before: Option<&HistoryCursor>,
         limit: usize,
     ) -> HistoryPage {
-        let history = self.inner.history.lock().expect("history lock");
-        let mut messages: Vec<Message> = history
-            .get(chat)
-            .map(|m| m.values().cloned().collect())
-            .unwrap_or_default();
-        messages.sort_by_key(|m| std::cmp::Reverse((m.timestamp_ms, m.id.clone())));
-        let messages: Vec<Message> = messages
-            .into_iter()
-            .filter(|m| {
-                before.is_none_or(|b| {
-                    (m.timestamp_ms, m.id.as_str()) < (b.timestamp_ms, b.message_id.as_str())
-                })
-            })
-            .take(limit)
-            .collect();
-        HistoryPage {
-            messages,
-            before: None,
-        }
+        self.inner
+            .history
+            .lock()
+            .expect("history lock")
+            .page(chat, before, limit)
     }
 
     pub fn message(&self, chat: &ChatId, id: &str) -> Option<Message> {
@@ -661,8 +646,8 @@ impl E2ee {
             .history
             .lock()
             .expect("history lock")
-            .get(chat)
-            .and_then(|m| m.get(id).cloned())
+            .get(chat, id)
+            .cloned()
     }
 
     fn emit(&self, event: Event) {
@@ -832,22 +817,12 @@ impl E2ee {
                 service: false,
             }),
             Content::Reaction { target, emoji } => {
-                if let Some(message) = self
-                    .inner
-                    .history
-                    .lock()
-                    .expect("history lock")
-                    .get_mut(&chat_id)
-                    .and_then(|m| m.get_mut(&target))
-                {
-                    message.reactions.retain(|r| r.sender_id != sender_id);
-                    if let Some(emoji) = &emoji {
-                        message.reactions.push(Reaction {
-                            emoji: emoji.clone(),
-                            sender_id: sender_id.clone(),
-                        });
-                    }
-                }
+                self.inner.history.lock().expect("history lock").react(
+                    &chat_id,
+                    &target,
+                    &sender_id,
+                    emoji.as_deref(),
+                );
                 self.emit(Event::Reaction {
                     chat_id,
                     message_id: target,
@@ -856,33 +831,25 @@ impl E2ee {
                 });
             }
             Content::Revoke { target } => {
-                if let Some(message) = self
-                    .inner
-                    .history
-                    .lock()
-                    .expect("history lock")
-                    .get_mut(&chat_id)
-                    .and_then(|m| m.get_mut(&target))
-                {
-                    message.deleted = true;
-                }
+                self.inner.history.lock().expect("history lock").change(
+                    &chat_id,
+                    &target,
+                    |message| message.deleted = true,
+                );
                 self.emit(Event::Deleted {
                     chat_id,
                     message_id: target,
                 });
             }
             Content::Edit { target, text } => {
-                if let Some(message) = self
-                    .inner
-                    .history
-                    .lock()
-                    .expect("history lock")
-                    .get_mut(&chat_id)
-                    .and_then(|m| m.get_mut(&target))
-                {
-                    message.text = text.clone();
-                    message.edited = true;
-                }
+                self.inner.history.lock().expect("history lock").change(
+                    &chat_id,
+                    &target,
+                    |message| {
+                        message.text = text.clone();
+                        message.edited = true;
+                    },
+                );
                 self.emit(Event::Edited {
                     chat_id,
                     message_id: target,
@@ -1077,7 +1044,34 @@ async fn pump(client: E2ee, mut events: mpsc::UnboundedReceiver<SocketEvent>) {
     client.inner.pending.lock().expect("pending lock").clear();
 }
 
+/// What a refused login means, by the codes of the WhatsApp protocol: the
+/// device or account is logged out (401, 403, 406), or this login failed and
+/// another may not (an expired token, the server busy).
+fn refused(reason: &str) -> Error {
+    let text = format!("the encrypted-chat login failed (reason {reason})");
+    match reason {
+        "401" | "403" | "406" => Error::LoggedOut(text),
+        _ => Error::Http(text),
+    }
+}
+
 /// The CAT the page gave, if it is still valid for an hour.
 pub fn usable_cat(cat: Option<&CryptoAuthToken>) -> Option<&CryptoAuthToken> {
     cat.filter(|c| c.expiration_time_in_seconds > crate::meta::cookies::unix_now() + 3600)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_logged_out_device_is_logged_out() {
+        for reason in ["401", "403", "406"] {
+            assert!(matches!(refused(reason), Error::LoggedOut(_)));
+        }
+        // The server busy, or an expired token: another try may do.
+        for reason in ["413", "500", "503", ""] {
+            assert!(matches!(refused(reason), Error::Http(_)));
+        }
+    }
 }

@@ -21,8 +21,20 @@
 //!   import-cookies [file] sign in with the cookies of a browser already
 //!                         logged in to TikTok (reads the file, or stdin)
 //!   whoami                the logged-in user, from tiktok.com
+//!
+//! Chat commands, in the direct chat with the stored account <peer> only.
+//! Messages are named by the number (#n) `history` prints:
+//!   history <peer> [n]          the newest n messages (40)
+//!   listen <peer> [seconds]     what the push socket reports (60)
+//!   send <peer> <text>
+//!   reply <peer> <#n> <text>
+//!   react <peer> <#n> <name>    an emoji; `none` clears it
+//!   read <peer>                 mark read, and show how far each side read
+//!   positions <peer>            only show how far each side read
+//!   photo <peer> <#n>           save the photo next to the session
 
 mod browser;
+mod chat;
 
 use crm_chat_tiktok::web::Browser;
 use crm_chat_tiktok::{login, web, Error, LoginStep, QrLogin, Session};
@@ -220,11 +232,30 @@ async fn whoami(dir: PathBuf) -> Result<(), Error> {
     Ok(())
 }
 
+async fn chat_command(dir: &Path, command: &str, args: &[String]) -> Result<(), Error> {
+    let missing = |what: &str| Error::NotFound(format!("{command} needs {what}"));
+    let peer = account_dir(args.first().ok_or_else(|| missing("the peer account"))?);
+    let number = || args.get(1).and_then(|n| n.trim_start_matches('#').parse::<i64>().ok());
+    let index = || number().ok_or_else(|| missing("a message position"));
+    let text = |at: usize| args.get(at).filter(|t| !t.is_empty()).ok_or_else(|| missing("a text"));
+    match command {
+        "history" => chat::history(dir, &peer, number().map_or(40, |n| n.max(1) as usize)).await,
+        "listen" => chat::listen(dir, &peer, number().map_or(60, |n| n.max(1) as u64)).await,
+        "send" => chat::send(dir, &peer, text(1)?).await,
+        "reply" => chat::reply(dir, &peer, index()?, text(2)?).await,
+        "react" => chat::react(dir, &peer, index()?, text(2)?).await,
+        "read" => chat::read(dir, &peer, true).await,
+        "positions" => chat::read(dir, &peer, false).await,
+        "photo" => chat::photo(dir, &peer, index()?).await,
+        other => Err(Error::Unsupported(other.to_owned())),
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (Some(account), Some(command)) = (args.first(), args.get(1)) else {
-        eprintln!("usage: cli <account> <login [--browser]|import-cookies [file]|whoami>");
+        eprintln!("usage: cli <account> <login [--browser]|import-cookies [file]|whoami|history <peer> [n]|listen|send|reply|react|read|positions|photo …>");
         std::process::exit(2);
     };
     let dir = account_dir(account);
@@ -234,6 +265,9 @@ async fn main() {
         "login" => login(dir).await,
         "import-cookies" => import_cookies(dir, args.get(2)).await,
         "whoami" => whoami(dir).await,
+        "history" | "listen" | "send" | "reply" | "react" | "read" | "positions" | "photo" => {
+            chat_command(&dir, command, &args[2..]).await
+        }
         other => {
             eprintln!("unknown command {other}");
             std::process::exit(2);

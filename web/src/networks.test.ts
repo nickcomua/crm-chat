@@ -358,6 +358,73 @@ describe('Add account', () => {
     }).pipe(Effect.scoped, Effect.runSync)
   })
 
+  // The app's shell has Messenger's client (desktop/src/messenger.rs).
+  const withMessenger = UiStruct.evolve(adding(true), {
+    networks: () => ['telegram', 'messenger'] as const,
+  })
+
+  test('Messenger opens its login window, says why it failed, and gives it up', () => {
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(UiStruct.evolve(withMessenger, { login: () => Login.Choosing() }))
+        .send(Message.ClickedNetwork({ network: 'messenger' }))
+        .resolve(
+          BeginNetworkLogin,
+          Message.SucceededAuthenticate({
+            result: { _tag: 'Window', id: 'fb-new' },
+            sourceId: '',
+          }),
+        )
+      expect(s.model.login).toEqual(
+        Login.Network({ network: 'messenger', id: 'fb-new' }),
+      )
+      expect(s.model.status).toBe('Ready')
+      s.send(
+        Message.FailedAuthenticate({
+          error: 'The Messenger login window was closed.',
+          sourceId: 'fb-new',
+        }),
+      )
+      expect(s.model.error).toBe('The Messenger login window was closed.')
+      // Other networks: the account the login began goes, with its window.
+      s.send(Message.ClickedAddAccount()).resolve(
+        Disconnect,
+        Message.CompletedDisconnect(),
+      )
+      expect(s.model.login).toEqual(Login.Choosing())
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('a login window that opens after the login was left is closed', () => {
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(UiStruct.evolve(withMessenger, { login: () => Login.Choosing() }))
+        .send(
+          Message.SucceededAuthenticate({
+            result: { _tag: 'Window', id: 'fb-late' },
+            sourceId: '',
+          }),
+        )
+        .resolve(Disconnect, Message.CompletedDisconnect())
+      expect(s.model.login).toEqual(Login.Choosing())
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('Messenger’s login view points to the window', () => {
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(
+        UiStruct.evolve(withMessenger, {
+          login: () => Login.Network({ network: 'messenger', id: 'fb-new' }),
+        }),
+      )
+        .expect(HtmlLocator.role('region', { name: 'Messenger login' }))
+        .toExist()
+        .expect(HtmlLocator.role('status'))
+        .toHaveText('Log in to Facebook in the window that opened.')
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
   test('Telegram goes to its login', () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(App, {})

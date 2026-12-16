@@ -135,6 +135,23 @@
     "allow-discord-presence",
     "allow-discord-set-online",
     "allow-discord-open-content",
-    "allow-discord-network-changed"
+    "allow-discord-network-changed",
+    "allow-messenger-restore",
+    "allow-messenger-begin-login",
+    "allow-messenger-poll",
+    "allow-messenger-logout",
+    "allow-messenger-load-account",
+    "allow-messenger-chat-previews",
+    "allow-messenger-messages",
+    "allow-messenger-updates",
+    "allow-messenger-send-message",
+    "allow-messenger-mark-read",
+    "allow-messenger-set-draft",
+    "allow-messenger-file",
+    "allow-messenger-file-path",
+    "allow-messenger-upload-part",
+    "allow-messenger-upload-abort",
+    "allow-messenger-send-media",
+    "allow-messenger-react"
   ]
 }

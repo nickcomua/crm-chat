@@ -62,6 +62,8 @@ next to Telegram ones. Research reports with sources were collected on
 
 Reports: kept outside the repository (agent scratchpad), one per network.
 
+TikTok's DM protocol and what it lacks: [tiktok-dm.md](tiktok-dm.md).
+
 ## Link media
 
 - **Telegram's link preview first.** A message's link preview (TDLib's

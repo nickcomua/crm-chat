@@ -601,7 +601,7 @@ export const BeginLogin = Command.make(
 )
 /**
  * Begins logging in to a network other than Telegram as a new account: its
- * first QR code (networkLogin.ts).
+ * first QR code, or its login window (networkLogin.ts).
  */
 export const BeginNetworkLogin = Command.make(
   'BeginNetworkLogin',
@@ -3804,6 +3804,21 @@ export const update = AppDef.update({
         maybeOpenChatId: Option.none(),
         ...closedMenus,
       }).run(Refresh.make({ id: result.account.id }))
+    }
+    if (result._tag === 'Window') {
+      // Only a network's login view has a window; given up meanwhile, the
+      // account it began goes.
+      if (model.login._tag !== 'Network') {
+        return sourceId === '' ? $.run(Disconnect.make({ id: result.id })) : $
+      }
+      return $.evolve({
+        login: Login.Network({
+          network: model.login.network,
+          id: result.id,
+        }),
+        status: 'Ready',
+        error: '',
+      })
     }
     if (result._tag === 'Qr') {
       if (model.login._tag === 'Closed') {
