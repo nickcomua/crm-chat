@@ -1,0 +1,36 @@
+# Builds the Android app from this task branch, so it can be tried on a phone.
+# It uses no secrets and publishes nothing: the APK is unsigned, and is signed
+# where the keystore is. Not for main.
+name: phone-build
+on:
+  push:
+    branches:
+      - nick/task-phone-build
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://nix-community.cachix.org https://cache.kaminazuma.com/nickcomua
+            extra-trusted-public-keys = nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs= nickcomua:Jm9A/GR24HZdL8kAsbjZgki0f3+Kn/41oKp4YrWcQPQ=
+      - name: Build the unsigned APK
+        run: nix build .#android --accept-flake-config --print-build-logs --out-link android
+      # As android-sign does before signing.
+      - name: Align
+        run: |
+          zipalign=$(ls -d "$ANDROID_HOME"/build-tools/*/zipalign | sort -V | tail -1)
+          "$zipalign" -P 16 -f 4 android/crm-chat-unsigned.apk "$RUNNER_TEMP/crm-chat-aligned.apk"
+          sha256sum "$RUNNER_TEMP/crm-chat-aligned.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-aligned-unsigned
+          path: ${{ runner.temp }}/crm-chat-aligned.apk
+          if-no-files-found: error
+          retention-days: 3
