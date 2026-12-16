@@ -17,7 +17,7 @@ mod client;
 mod convert;
 mod store;
 
-pub use client::{Client, Viewer};
+pub use client::{Client, Upload, UploadKind, Viewer};
 pub use meta::cookies::{Cookie, CookieJar};
 pub use meta::http::BrowserIdentity;
 pub use model::*;

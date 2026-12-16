@@ -19,7 +19,7 @@ mod browser;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crm_chat_instagram::{BrowserIdentity, Client, CookieJar, Session};
+use crm_chat_instagram::{BrowserIdentity, Client, CookieJar, Session, Upload};
 
 const USAGE: &str = "usage: cli [--account NAME] login [--browser PATH]\n\
                      \x20      cli [--account NAME] login --cookies FILE [--user-agent UA]\n\
@@ -95,6 +95,8 @@ async fn main() -> ExitCode {
         "chats" => chats(&args, &dir).await,
         "history" => history(&args, &dir).await,
         "send" => send(&args, &dir).await,
+        "sendfile" => sendfile(&args, &dir).await,
+        "download" => download(&args, &dir).await,
         "react" => react(&args, &dir).await,
         "read" => read(&args, &dir).await,
         _ => {
@@ -316,6 +318,69 @@ async fn send(args: &Args, dir: &Path) -> Result<()> {
     let (client, _) = connected(dir).await?;
     let id = client.send_text(chat, text, args.flag("--reply")).await?;
     println!("sent {id}");
+    Ok(())
+}
+
+/// `sendfile CHAT PATH [--voice] [--reply MESSAGE]`: sends a photo, video
+/// or file, or with `--voice` a voice message.
+async fn sendfile(args: &Args, dir: &Path) -> Result<()> {
+    let (Some(chat), Some(path)) = (args.rest.first(), args.rest.get(1)) else {
+        return Err("usage: sendfile CHAT PATH [--voice] [--reply MESSAGE]".into());
+    };
+    let path = Path::new(path);
+    let data = std::fs::read(path)?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "mp4" => "video/mp4",
+        "m4a" | "mp4a" => "audio/mp4",
+        "ogg" | "oga" | "opus" => "audio/ogg",
+        "webm" => "audio/webm",
+        "mp3" => "audio/mpeg",
+        "pdf" => "application/pdf",
+        "txt" => "text/plain",
+        _ => "application/octet-stream",
+    };
+    let upload = if args.rest.iter().any(|a| a == "--voice") {
+        Upload::voice(name, mime, data)
+    } else {
+        Upload::file(name, mime, data)
+    };
+    let (client, _) = connected(dir).await?;
+    let id = client.send_media(chat, &upload, args.flag("--reply")).await?;
+    println!("sent {id}");
+    Ok(())
+}
+
+/// `download CHAT MESSAGE PATH`: saves a received message's media.
+async fn download(args: &Args, dir: &Path) -> Result<()> {
+    let (Some(chat), Some(message), Some(path)) =
+        (args.rest.first(), args.rest.get(1), args.rest.get(2))
+    else {
+        return Err("usage: download CHAT MESSAGE PATH".into());
+    };
+    let (client, _) = connected(dir).await?;
+    let page = client.history(chat, None, 40).await?;
+    let media = page
+        .messages
+        .iter()
+        .find(|m| &m.id == message)
+        .and_then(|m| m.media.first())
+        .ok_or("no such message with media in the newest 40")?;
+    let data = client.download(&media.url).await?;
+    std::fs::write(path, &data)?;
+    println!("{:?} {} bytes", media.kind, data.len());
     Ok(())
 }
 

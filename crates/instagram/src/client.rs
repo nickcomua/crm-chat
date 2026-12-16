@@ -56,6 +56,60 @@ pub struct Client {
     threads: Mutex<HashMap<String, String>>,
 }
 
+/// What an upload is sent as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UploadKind {
+    Image,
+    Video,
+    /// Any other file.
+    File,
+    /// A voice message.
+    Voice,
+}
+
+/// A file to send.
+#[derive(Debug, Clone)]
+pub struct Upload {
+    pub kind: UploadKind,
+    pub name: String,
+    pub mime: String,
+    pub data: Vec<u8>,
+}
+
+impl Upload {
+    /// A file as the composer sends it: images and videos as such, other
+    /// files as attachments.
+    pub fn file(name: &str, mime: &str, data: Vec<u8>) -> Self {
+        let kind = if mime.starts_with("image/") && mime != "image/svg+xml" {
+            if mime == "image/gif" {
+                UploadKind::File
+            } else {
+                UploadKind::Image
+            }
+        } else if mime.starts_with("video/") {
+            UploadKind::Video
+        } else {
+            UploadKind::File
+        };
+        Self {
+            kind,
+            name: name.to_owned(),
+            mime: mime.to_owned(),
+            data,
+        }
+    }
+
+    /// A voice message.
+    pub fn voice(name: &str, mime: &str, data: Vec<u8>) -> Self {
+        Self {
+            kind: UploadKind::Voice,
+            name: name.to_owned(),
+            mime: mime.to_owned(),
+            data,
+        }
+    }
+}
+
 fn empty_connection<T>() -> api::Connection<T> {
     api::Connection {
         edges: Vec::new(),
@@ -480,6 +534,107 @@ impl Client {
             )
             .await?;
         Ok(())
+    }
+
+    /// Uploads a file as the web client's resumable upload does, and
+    /// returns its `media_id`, the `attachment_fbid` a media send takes.
+    pub async fn upload(&self, upload: &Upload) -> Result<String, Error> {
+        let requests = self.requests()?;
+        let (consumer, param, value) = match upload.kind {
+            UploadKind::Image => ("messenger_image", "image_type", "FILE_ATTACHMENT"),
+            UploadKind::Video => ("messenger_video", "video_type", "FILE_ATTACHMENT"),
+            UploadKind::File => ("messenger_file", "file_type", "FILE_ATTACHMENT"),
+            UploadKind::Voice => ("messenger_audio", "audio_type", "fb_voice_message"),
+        };
+        let mut url = Url::parse(&format!(
+            "https://{}/{consumer}/{}",
+            api::UPLOAD_HOST,
+            uuid::Uuid::new_v4()
+        ))
+        .expect("upload URL");
+        url.query_pairs_mut().extend_pairs(requests.params());
+        let name: String = url::form_urlencoded::byte_serialize(upload.name.as_bytes()).collect();
+        let mut headers = vec![
+            ("referer", inbox_url().to_string()),
+            ("x-entity-name", name.replace('+', "%20")),
+            ("x-entity-type", upload.mime.clone()),
+            ("x-entity-length", upload.data.len().to_string()),
+            ("offset", "0".to_owned()),
+            ("ig-u-ds-user-id", self.user_id()),
+            (param, value.to_owned()),
+        ];
+        if upload.kind == UploadKind::Voice {
+            headers.push((
+                "waveform_data",
+                serde_json::json!({"amplitudes": [], "sampling_freq": 10}).to_string(),
+            ));
+        }
+        let response = self
+            .http
+            .send(
+                reqwest::Method::POST,
+                url,
+                Fetch::Api,
+                &headers,
+                Some(crate::meta::http::Body::Bytes {
+                    content_type: "application/octet-stream".to_owned(),
+                    data: upload.data.clone(),
+                }),
+            )
+            .await?;
+        self.save_cookies()?;
+        if response.status != 200 {
+            return Err(Error::Http(format!(
+                "upload: {}: {}",
+                response.status,
+                String::from_utf8_lossy(&response.body[..response.body.len().min(300)])
+            )));
+        }
+        let reply: api::UploadReply =
+            serde_json::from_slice(crate::meta::graphql::strip_guard(&response.body))
+                .map_err(|e| Error::Protocol(format!("upload reply: {e}")))?;
+        reply
+            .media_id()
+            .ok_or_else(|| Error::Protocol("the upload named no media id".into()))
+    }
+
+    /// Uploads `upload` and sends it to `chat_id`, as a reply to
+    /// `reply_to` when given. Returns the new message's id.
+    pub async fn send_media(
+        &self,
+        chat_id: &str,
+        upload: &Upload,
+        reply_to: Option<&str>,
+    ) -> Result<String, Error> {
+        let media = self.upload(upload).await?;
+        let otid = offline_threading_id();
+        let data: api::SendMediaData = self
+            .graphql(
+                api::SEND_MEDIA,
+                &api::SendMediaVariables {
+                    attachment_fbid: &media,
+                    thread_id: chat_id,
+                    offline_threading_id: &otid,
+                    reply_to_message_id: reply_to,
+                    forwarded_from_thread_id: None,
+                    is_forwarded_from_own_message: None,
+                },
+            )
+            .await?;
+        Ok(data
+            .xig_direct_media_send_with_slide_messaging_response
+            .message_id)
+    }
+
+    /// Fetches a message's media (a `Media::url` or `preview`) from the
+    /// CDN, as the page's `<img>` or `<audio>` does, without cookies.
+    pub async fn download(&self, url: &str) -> Result<Vec<u8>, Error> {
+        let url = Url::parse(url).map_err(|e| Error::Protocol(format!("bad media URL: {e}")))?;
+        let response = self.http.get(url, Fetch::Media).await?;
+        if !(200..300).contains(&response.status) {
+            return Err(Error::Http(format!("media answered {}", response.status)));
+        }
+        Ok(response.body)
     }
 
     /// A query's raw `data`, for development tools.

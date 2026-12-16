@@ -53,6 +53,8 @@ pub const DELTAS: Operation = Operation {
 pub const CRN: &str = "comet.igweb.PolarisDirectInboxRoute";
 /// A constant of the web client's bundle, sent with every API call.
 pub const ASBD_ID: &str = "359341";
+/// Where Direct's composer uploads files (`rupload` on the page's domain).
+pub const UPLOAD_HOST: &str = "rupload.instagram.com";
 
 // ---- Variables ----
 
@@ -534,6 +536,29 @@ pub struct SendTextData {
 #[derive(Debug, Deserialize)]
 pub struct SendMediaData {
     pub xig_direct_media_send_with_slide_messaging_response: SentMessage,
+}
+
+/// The resumable upload's answer. The web client prefers `media_id_str`,
+/// which keeps ids past 2^53 exact.
+#[derive(Debug, Deserialize)]
+pub struct UploadReply {
+    #[serde(default)]
+    pub media_id_str: Option<String>,
+    #[serde(default)]
+    pub media_id: Option<serde_json::Value>,
+}
+
+impl UploadReply {
+    pub fn media_id(&self) -> Option<String> {
+        if let Some(id) = self.media_id_str.as_ref().filter(|id| !id.is_empty()) {
+            return Some(id.clone());
+        }
+        match self.media_id.as_ref()? {
+            serde_json::Value::String(id) if !id.is_empty() => Some(id.clone()),
+            serde_json::Value::Number(id) => Some(id.to_string()),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
