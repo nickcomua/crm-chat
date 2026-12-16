@@ -87,16 +87,93 @@ network with no entry contacts nothing.
     `live.rs`).
   - Media: the signed CDN URLs a message names, seen as
     `scontent-*.xx.fbcdn.net` (photos, voice) and `cdn.fbsbx.com` (files),
-    fetched without cookies only when the person opens the media
-    (`Client::download`).
-  Its login is Instagram's own page in an in-app window.
-- **Messenger** (`crates/messenger`): _to be listed._ Its login is the
-  network's own page in an in-app window.
-- **Discord** (`crates/discord`): _to be listed._
-- **TikTok** (`crates/tiktok`): _to be listed._
-- **Link media** (`crates/linkmedia`): _to be listed_, per site: TikTok,
-  Instagram, YouTube Shorts, YouTube Music. Contacted only on play or
-  download.
+    fetched without cookies only when the person opens the media, and the
+    profile pictures of the chats the list shows (`Client::download`).
+  Its login is Instagram's own page in an in-app window
+  (`desktop/src/instagram_login.rs`). Instagram is connected to at each
+  start while an account is logged in; a failed connection is tried again
+  after 5 s, then ever more rarely, up to every 5 minutes.
+- **Messenger** (`crates/messenger`):
+  - `https://www.facebook.com`: the account's page at each connect, which
+    carries what the sockets need (`bootstrap.rs`), and Facebook's GraphQL
+    for the encrypted chats' token and uploads (`meta/graphql.rs`).
+  - `wss://gateway.facebook.com/ws/lightspeed`: the chat list and the
+    chats that are not encrypted (`mailbox.rs`).
+  - `wss://web-chat-e2ee.facebook.com/ws/chat`: the encrypted chats
+    (`e2ee/socket.rs`).
+  - `https://reg-e2ee.facebook.com`: once per account, registering this app
+    as one of its encrypted-chat devices (`e2ee/register.rs`).
+  - Encrypted photos, voice messages and files: uploaded encrypted to
+    `https://www.facebook.com/uploads/`, and downloaded from
+    `https://scontent.xx.fbcdn.net` when the page shows them
+    (`e2ee/media.rs`). Media of a chat that is not encrypted comes from the
+    Facebook CDN URL its message names.
+  - The login, in the desktop app only: Facebook's own pages in a window of
+    its own (`desktop/src/messenger_login.rs`), opened when the person adds
+    a Messenger account. The window may go to `facebook.com` and `fbsbx.com`
+    and their subdomains only; what those pages load (Facebook's
+    `fbcdn.net`) is theirs.
+- **Discord** (`crates/discord`):
+  - `https://discord.com`: `/login` and `/assets/*.js` to read the current web
+    `client_build_number` (`crates/discord/src/properties.rs`), and `/api/v9/*`
+    REST endpoints (`API_BASE` in `crates/discord/src/rest.rs`).
+  - `wss://gateway.discord.gg` and the regional `resume_gateway_url`
+    (`wss://gateway-*.discord.gg`) returned by `READY`
+    (`DEFAULT_GATEWAY_URL` in `crates/discord/src/gateway.rs`).
+  - `wss://remote-auth-gateway.discord.gg` for QR Remote Auth v2 login
+    (`REMOTE_AUTH_GATEWAY_URL` in `crates/discord/src/remote_auth.rs`).
+  - `https://cdn.discordapp.com` and `https://media.discordapp.net` for
+    avatars, icons, stickers, and attachment downloads
+    (`crates/discord/src/model.rs`, `crates/discord/src/rest.rs`).
+  - `https://discord-attachments-uploads-prd.storage.googleapis.com` (the
+    pre-signed Google Cloud Storage URL returned by Discord's
+    `POST /api/v9/channels/{id}/attachments` endpoint for two-step media
+    uploads, in `crates/discord/src/rest.rs`).
+- **TikTok** (`crates/tiktok`):
+  - `https://www.tiktok.com`: the pages that say who is logged in and which
+    IM hosts the account uses, and the QR login (`login.rs`). While a QR code
+    is shown, `login-us.www.tiktok.com`, `login-eu.www.tiktok.com` and
+    `web-sg.tiktok.com` are asked whether it was scanned.
+  - `https://im-api.tiktok.com`: chats, history, sends, reactions and read
+    marks (`im.rs`). Accounts in some regions use `im-api-sg.tiktok.com`; the
+    page names the host (`Domains` in `session.rs`).
+  - `wss://im-ws.tiktok.com/ws/v2`, or `im-ws-sg.tiktok.com`: the socket new
+    messages are pushed over (`push.rs`).
+  - Photos: the CDN addresses each message carries (`Im::download`). The
+    files are encrypted, and the key is in the message.
+  - People's names and pictures: `https://www.tiktok.com/tiktok/v1/im/user/profile/`
+    (`people.rs`), and the CDN address it gives for each picture.
+  - The login, in the desktop app only: TikTok's own page in a window of its
+    own (`desktop/src/tiktok_login.rs`), opened when the person adds a TikTok
+    account. The window may go to `tiktok.com` and its subdomains only; what
+    that page loads is TikTok's.
+- **Link media** (`crates/linkmedia`), in the desktop and Android shells.
+  A site is contacted only when the person presses play or download on one
+  of its links, and only that site and the CDN its answer names (below,
+  "Only on a press"). Redirects are followed up to ten times (`http.rs`).
+  - **TikTok** (`tiktok.rs`): the post page
+    `https://www.tiktok.com/@{user}/video/{id}` (a photo post too), after
+    the redirects of a share link (`vm.tiktok.com`, `vt.tiktok.com`,
+    `www.tiktok.com/t/…`). The files come from the addresses the page
+    names, seen as `v16-webapp-prime.tiktok.com` (video, with the page's
+    `tt_chain_token` cookie and TikTok's Referer) and
+    `p16-common-sign.tiktokcdn-eu.com`, `sf16-music.tiktokcdn-eu.com`
+    (photos, music).
+  - **Instagram** (`instagram.rs`): with the person's Instagram account in
+    the app, `https://www.instagram.com/api/v1/media/{pk}/info/` with that
+    account's cookies (read through `crates/instagram`'s `Session`, in
+    `desktop/src/linkmedia.rs`). Otherwise, or when that is refused, the
+    post page `https://www.instagram.com/p/{code}/` (`/reel/{code}/`), then
+    its embed page `…/embed/captioned/`; a share link's redirect first. The
+    files come from the CDN addresses the answer names (`*.fbcdn.net`,
+    `*.cdninstagram.com`), without cookies.
+  - **YouTube Shorts and YouTube Music** (`youtube.rs`):
+    `https://www.youtube.com/youtubei/v1/player` (asked as the visionOS and
+    iOS Producer apps), and for a song's title and artist
+    `https://music.youtube.com/youtubei/v1/player`. The streams come from
+    the `*.googlevideo.com` addresses the answer names, in byte ranges.
+  - **Spotify** is not downloaded (KAM-140): its links show Telegram's
+    card only, which is Telegram's file.
 
 ## What holds the app to that
 
@@ -112,6 +189,17 @@ network with no entry contacts nothing.
   worker, analytics, error reporting, update check, web font or CDN. Scanning
   the built bundle for `(https?|wss?)://` finds only XML namespaces and a
   licence comment.
+- **Link media only on a press.** Which links get a play or download
+  button is decided from the URL alone (`link_media_sites`, the crate's
+  `recognize`), with no request. The downloader is made on the first
+  press (`downloader` in `desktop/src/linkmedia.rs`), and only
+  `telegram_link_media`, which the page calls from the button's handler
+  (`ClickedLinkMedia` in `web/src/linkMediaUpdates.ts`), resolves and
+  downloads. Downloaded files are kept with the message and never fetched
+  again; forwarding them sends the kept files through Telegram. The web
+  shell asks no shell and shows no button. `web/src/linkMedia.test.ts`
+  checks that a link arriving starts no download and that the browser asks
+  nothing.
 - **The page's Content Security Policy**, in `web/index.html`. All three
   shells load it, and the apps also send their own (`desktop/tauri.conf.json`).
   A resource loads only when every policy allows it. The other networks'
@@ -174,12 +262,14 @@ network with no entry contacts nothing.
 - Lottie data is played as received. The policy blocks the URLs it may name;
   removing `fonts` and the URL-loaded `assets` before playing would also stop
   the attempts.
-- Nothing checks yet that a network's crate reaches only its listed hosts,
-  or that link media fetches only on a press. Each lands with its client.
-- The in-app login window for Instagram and Messenger loads the network's
-  own pages. It is a second window without the page's commands (the
-  capability names the main window only); its rules are written when those
-  logins land.
+- Nothing checks yet that a network's crate reaches only its listed hosts.
+  Each lands with its client.
+- The in-app login windows (Messenger, Instagram, TikTok) load the network's own
+  pages. Each is a second window without the page's commands (the
+  capability names the main window only). The `stay-local` plugin keeps its
+  navigations to that network's hosts (Facebook's for Messenger;
+  `instagram.com` and `fbsbx.com` for Instagram; TikTok's for TikTok); what those pages load
+  themselves is not held back.
 
 `integration/` fetches what its tests need (BWS secrets, browsers). The app
 does not depend on it.

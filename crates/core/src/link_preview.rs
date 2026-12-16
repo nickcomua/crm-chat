@@ -46,7 +46,8 @@ pub struct LinkPreview {
 #[serde(rename_all = "camelCase")]
 pub struct LinkMedia {
     pub url: String,
-    /// `tiktok`, `instagram`, `youtube` or `youtubeMusic`.
+    /// `tikTok`, `instagram`, `youTube` or `youTubeMusic` (as
+    /// `crates/linkmedia`'s `Site` names them).
     pub site: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,

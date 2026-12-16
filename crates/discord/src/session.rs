@@ -1,0 +1,268 @@
+//! Account session persistence in a caller-supplied directory (never inside the repo).
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Error, Result};
+use crate::properties::FALLBACK_CLIENT_BUILD_NUMBER;
+
+const SESSION_FILE: &str = "session.json";
+/// Refresh cached `client_build_number` after 24 hours.
+pub const BUILD_NUMBER_TTL_SECS: u64 = 24 * 60 * 60;
+
+/// Persisted state for one logged-in Discord account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Session {
+    /// Raw Discord user token (never prefixed with `Bot ` or `Bearer `).
+    pub token: String,
+    pub user_id: String,
+    pub username: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub avatar_hash: Option<String>,
+    /// Pre-auth `X-Fingerprint` from `/api/v9/experiments`, if captured.
+    #[serde(default)]
+    pub fingerprint: Option<String>,
+    /// Persisted Discord/Cloudflare cookies (`__dcfduid`, `__sdcfduid`, `_cfuvid`, etc.).
+    #[serde(default)]
+    pub cookies: BTreeMap<String, String>,
+    /// Last discovered web `client_build_number`.
+    #[serde(default = "default_build_number")]
+    pub client_build_number: u64,
+    /// Unix seconds when `client_build_number` was last refreshed.
+    #[serde(default)]
+    pub build_number_fetched_at: u64,
+    /// Preferred locale for `X-Discord-Locale` / `system_locale`.
+    #[serde(default = "default_locale")]
+    pub locale: String,
+    /// Preferred timezone for `X-Discord-Timezone`.
+    #[serde(default = "default_timezone")]
+    pub timezone: String,
+    /// Last `token` returned by `POST /channels/{id}/messages/{mid}/ack`.
+    #[serde(default)]
+    pub ack_token: Option<String>,
+    /// Last Gateway session id for potential resume.
+    #[serde(default)]
+    pub gateway_session_id: Option<String>,
+    /// Last Gateway resume URL provided in `READY`.
+    #[serde(default)]
+    pub resume_gateway_url: Option<String>,
+}
+
+fn default_build_number() -> u64 {
+    FALLBACK_CLIENT_BUILD_NUMBER
+}
+
+fn default_locale() -> String {
+    "en-US".to_owned()
+}
+
+fn default_timezone() -> String {
+    "UTC".to_owned()
+}
+
+impl Session {
+    /// Creates a new session after login.
+    pub fn new(
+        token: String,
+        user_id: String,
+        username: String,
+        display_name: Option<String>,
+        avatar_hash: Option<String>,
+        client_build_number: u64,
+    ) -> Self {
+        Self {
+            token,
+            user_id,
+            username,
+            display_name,
+            avatar_hash,
+            fingerprint: None,
+            cookies: BTreeMap::new(),
+            client_build_number,
+            build_number_fetched_at: now_unix_secs(),
+            locale: default_locale(),
+            timezone: default_timezone(),
+            ack_token: None,
+            gateway_session_id: None,
+            resume_gateway_url: None,
+        }
+    }
+
+    /// Returns whether the cached `client_build_number` should be refreshed.
+    pub fn needs_build_number_refresh(&self) -> bool {
+        let now = now_unix_secs();
+        self.build_number_fetched_at == 0
+            || now.saturating_sub(self.build_number_fetched_at) >= BUILD_NUMBER_TTL_SECS
+    }
+
+    /// Records cookies parsed from HTTP `Set-Cookie` response headers.
+    pub fn absorb_set_cookie(&mut self, header_value: &str) {
+        if let Some(pair) = header_value.split(';').next() {
+            if let Some((name, value)) = pair.split_once('=') {
+                let name = name.trim();
+                let value = value.trim();
+                if !name.is_empty() && !value.is_empty() {
+                    self.cookies.insert(name.to_owned(), value.to_owned());
+                }
+            }
+        }
+    }
+
+    /// Formats the `Cookie` header value if any cookies are stored.
+    pub fn cookie_header(&self) -> Option<String> {
+        if self.cookies.is_empty() {
+            return None;
+        }
+        let joined = self
+            .cookies
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        Some(joined)
+    }
+}
+
+/// Manages session persistence on disk inside a caller-chosen directory.
+#[derive(Debug, Clone)]
+pub struct SessionStore {
+    dir: PathBuf,
+}
+
+impl SessionStore {
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Self { dir: dir.into() }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn session_path(&self) -> PathBuf {
+        self.dir.join(SESSION_FILE)
+    }
+
+    /// Loads an existing session from disk. Returns `Ok(None)` if not logged in yet.
+    pub async fn load(&self) -> Result<Option<Session>> {
+        let path = self.session_path();
+        match tokio::fs::read(&path).await {
+            Ok(bytes) => {
+                let session: Session = serde_json::from_slice(&bytes).map_err(|err| {
+                    Error::Storage(format!("parse session {}: {err}", path.display()))
+                })?;
+                Ok(Some(session))
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(Error::Storage(format!(
+                "read session {}: {err}",
+                path.display()
+            ))),
+        }
+    }
+
+    /// Atomically saves the session to disk with restricted file permissions (`0600` on Unix).
+    pub async fn save(&self, session: &Session) -> Result<()> {
+        tokio::fs::create_dir_all(&self.dir)
+            .await
+            .map_err(|err| Error::Storage(format!("create {}: {err}", self.dir.display())))?;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = tokio::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(0o700))
+                .await;
+        }
+
+        let bytes = serde_json::to_vec_pretty(session)
+            .map_err(|err| Error::Storage(format!("encode session: {err}")))?;
+        let tmp = self.dir.join(format!("{SESSION_FILE}.tmp"));
+        tokio::fs::write(&tmp, &bytes)
+            .await
+            .map_err(|err| Error::Storage(format!("write {}: {err}", tmp.display())))?;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            tokio::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))
+                .await
+                .map_err(|err| {
+                    Error::Storage(format!("chmod 0600 {}: {err}", tmp.display()))
+                })?;
+        }
+
+        let target = self.session_path();
+        tokio::fs::rename(&tmp, &target).await.map_err(|err| {
+            Error::Storage(format!(
+                "rename {} -> {}: {err}",
+                tmp.display(),
+                target.display()
+            ))
+        })?;
+
+        Ok(())
+    }
+
+    /// Removes the stored session file, if present.
+    pub async fn clear(&self) -> Result<()> {
+        let path = self.session_path();
+        match tokio::fs::remove_file(&path).await {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(Error::Storage(format!(
+                "remove {}: {err}",
+                path.display()
+            ))),
+        }
+    }
+}
+
+pub fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn roundtrips_session_and_cookies() {
+        let dir = std::env::temp_dir().join(format!(
+            "crm-chat-discord-session-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = SessionStore::new(&dir);
+        assert!(store.load().await.unwrap().is_none());
+
+        let mut session = Session::new(
+            "test-token-value".into(),
+            "123456789".into(),
+            "alice".into(),
+            Some("Alice".into()),
+            Some("a_hash".into()),
+            365_000,
+        );
+        session.absorb_set_cookie("__dcfduid=abc123; Path=/; HttpOnly; Secure");
+        session.absorb_set_cookie("__sdcfduid=def456; Path=/; HttpOnly; Secure");
+        assert_eq!(
+            session.cookie_header().as_deref(),
+            Some("__dcfduid=abc123; __sdcfduid=def456")
+        );
+
+        store.save(&session).await.unwrap();
+        let loaded = store.load().await.unwrap().expect("saved session");
+        assert_eq!(loaded, session);
+
+        store.clear().await.unwrap();
+        assert!(store.load().await.unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

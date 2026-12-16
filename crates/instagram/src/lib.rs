@@ -1,5 +1,5 @@
 //! Instagram accounts: Instagram Direct over Instagram's web protocol,
-//! mapped into the page model in `crm-chat-core` later.
+//! mapped into the page model in `crm-chat-core` by `page`.
 //!
 //! Design: `docs/plans/networks.md`. The client logs in with the cookies of
 //! a browser session on www.instagram.com and then talks to Instagram as
@@ -12,6 +12,7 @@ pub mod api;
 pub mod live;
 pub mod meta;
 pub mod model;
+pub mod page;
 pub mod session;
 
 mod client;

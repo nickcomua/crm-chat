@@ -1,0 +1,2174 @@
+//! Instagram accounts as the app's page sees them: the commands of
+//! `desktop/src/instagram.rs`, answering with `crm_chat_core`'s page model
+//! (the contract is in `desktop/src/networks.rs`).
+//!
+//! Each account lives in `<root>/<account id>/`: `session.json` from the
+//! login (the cookies of Instagram's own login page, kept by the shell's
+//! login window; `crates/linkmedia` reads it too), `overview.json` (who the
+//! account is, and its chat list as it last stood, so the account shows
+//! before Instagram is reached), and `files/`, the media the page opened,
+//! each named by the message it came with.
+//!
+//! An account connects behind the list and keeps trying while the network
+//! is away. Only Instagram turning the session down logs it out
+//! (`Connection::LoggedOut`, and a `logged-out` mark so later starts do not
+//! try it again).
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
+
+use base64::Engine;
+use crm_chat_core as core;
+use serde::{Deserialize, Serialize};
+use tokio::sync::Notify;
+use tokio::time::Instant;
+
+use crate::model::{self, Chat, ChatKind, Connection, Media, MediaKind, Message, Reaction};
+use crate::store::write_private;
+use crate::{BrowserIdentity, Client, CookieJar, Error, Session, Upload, Viewer};
+
+const POLL_WAIT: Duration = Duration::from_secs(25);
+/// How long a failed or dropped connection waits before it is opened
+/// again: doubled each time, up to the last, until one has held for
+/// `STABLE`.
+const RETRY_FIRST: Duration = Duration::from_secs(5);
+const RETRY_LAST: Duration = Duration::from_secs(300);
+const STABLE: Duration = Duration::from_secs(60);
+/// The chat list read at each connect: pages of `CHAT_PAGE`, at most
+/// `CHAT_PAGES` of them. Instagram's web inbox loads the same way, a page at
+/// a time; an account with more chats than that shows its newest.
+const CHAT_PAGE: u32 = 50;
+const CHAT_PAGES: usize = 10;
+const HISTORY_LIMIT: u32 = 40;
+const OLDER_PAGE: u32 = 60;
+/// How often a changed chat list is written while the account runs.
+const SAVE_EVERY: Duration = Duration::from_secs(30);
+const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_UPLOAD_BYTES: u64 = 100 * 1024 * 1024;
+const MAX_PIECE_BYTES: usize = 8 * 1024 * 1024;
+/// Samples of a voice message's waveform the page draws.
+const WAVEFORM_SAMPLES: usize = 100;
+/// Beside a session Instagram has turned down: it is not tried again.
+const LOGGED_OUT: &str = "logged-out";
+const OVERVIEW: &str = "overview.json";
+const FILES: &str = "files";
+const PARTS: &str = "crm-chat-parts";
+
+/// Every Instagram account of this device.
+pub struct Accounts {
+    root: PathBuf,
+    open: tokio::sync::Mutex<HashMap<String, Arc<Live>>>,
+    opener: Opener,
+}
+
+type Connected = (Arc<Client>, Viewer);
+type Opening = Pin<Box<dyn Future<Output = Result<Connected, Error>> + Send>>;
+/// How the account in a directory is connected: `connect`, or a test's own.
+type Opener = Arc<dyn Fn(PathBuf) -> Opening + Send + Sync>;
+
+/// Opens the saved session and loads Instagram's inbox page with it.
+fn connect(dir: PathBuf) -> Opening {
+    Box::pin(async move {
+        let client = Client::open(&dir)?;
+        let viewer = client.connect().await?;
+        Ok((Arc::new(client), viewer))
+    })
+}
+
+/// The account as Instagram last showed it, kept on this device.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Overview {
+    user_id: String,
+    #[serde(default)]
+    username: String,
+    #[serde(default)]
+    name: String,
+    /// Newest first.
+    #[serde(default)]
+    chats: Vec<Chat>,
+    /// Messages come in since each chat was last read, by chat id.
+    /// Instagram's web inbox says only whether a chat is unread.
+    #[serde(default)]
+    unread: HashMap<String, i32>,
+}
+
+impl Overview {
+    /// `user_id`'s overview in `dir`; an empty one when there is none.
+    fn load(dir: &Path, user_id: &str) -> Self {
+        std::fs::read(dir.join(OVERVIEW))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
+            .filter(|overview| overview.user_id == user_id)
+            .unwrap_or_else(|| Self {
+                user_id: user_id.to_owned(),
+                ..Self::default()
+            })
+    }
+
+    fn save(&self, dir: &Path) -> Result<(), Error> {
+        let bytes = serde_json::to_vec(self).expect("an overview serializes");
+        write_private(&dir.join(OVERVIEW), &bytes)
+    }
+
+    /// The account's name in the account list.
+    fn title(&self) -> String {
+        [&self.name, &self.username]
+            .into_iter()
+            .find(|name| !name.is_empty())
+            .cloned()
+            .unwrap_or_else(|| "Instagram".to_owned())
+    }
+
+    /// A person's name, from the chats they are in.
+    fn name_of(&self, user: &str) -> String {
+        if user == self.user_id {
+            return self.title();
+        }
+        self.chats
+            .iter()
+            .flat_map(|chat| &chat.members)
+            .find(|member| member.id == user)
+            .map(|member| {
+                if member.name.is_empty() {
+                    member.username.clone()
+                } else {
+                    member.name.clone()
+                }
+            })
+            .unwrap_or_default()
+    }
+
+    fn chat_mut(&mut self, chat_id: &str) -> Option<&mut Chat> {
+        self.chats.iter_mut().find(|chat| chat.id == chat_id)
+    }
+
+    /// Takes a fresh chat list: Instagram's rows, with the counts of unread
+    /// messages this device has seen.
+    fn replace_chats(&mut self, chats: Vec<Chat>) {
+        let unread = chats
+            .iter()
+            .map(|chat| {
+                let seen = self.unread.get(&chat.id).copied().unwrap_or(0);
+                (chat.id.clone(), if chat.unread { seen.max(1) } else { 0 })
+            })
+            .collect();
+        self.unread = unread;
+        self.chats = chats;
+    }
+
+    /// Puts chats Instagram listed again in place of what was kept, newest
+    /// first, keeping the others.
+    fn merge_chats(&mut self, chats: Vec<Chat>) {
+        for chat in chats {
+            let seen = self.unread.get(&chat.id).copied().unwrap_or(0);
+            self.unread
+                .insert(chat.id.clone(), if chat.unread { seen.max(1) } else { 0 });
+            self.chats.retain(|kept| kept.id != chat.id);
+            self.chats.push(chat);
+        }
+        self.chats.sort_by_key(|chat| std::cmp::Reverse(chat.date));
+    }
+
+    /// A message came in or went out: the chat moves to the top with it.
+    fn message(&mut self, message: &Message, text: String) -> bool {
+        let Some(at) = self
+            .chats
+            .iter()
+            .position(|chat| chat.id == message.chat_id)
+        else {
+            return false;
+        };
+        let mut chat = self.chats.remove(at);
+        chat.text = text;
+        chat.date = chat.date.max(message.date);
+        let count = self.unread.entry(chat.id.clone()).or_default();
+        if message.outgoing {
+            *count = 0;
+            chat.unread = false;
+        } else {
+            *count = count.saturating_add(1);
+            chat.unread = true;
+        }
+        self.chats.insert(0, chat);
+        true
+    }
+}
+
+/// A file the page can ask for by its id: a message's media, or a
+/// profile picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct File {
+    /// What names it on disk, the same at every start: the message and the
+    /// media's place in it, or the picture's address without its signature.
+    key: String,
+    url: String,
+    /// Where to read a fresh URL when this one has expired.
+    from: Option<MediaAt>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MediaAt {
+    chat_id: String,
+    message_id: String,
+    index: usize,
+    preview: bool,
+}
+
+/// The files the page has been given, by file id (the place here). The ids
+/// start over with the app; the files on disk are named by `File::key`.
+#[derive(Debug, Default)]
+struct Files {
+    list: Vec<File>,
+    ids: HashMap<String, usize>,
+}
+
+impl Files {
+    /// The id of a file, numbering it on first sight. A newer URL replaces
+    /// the one kept.
+    fn id(&mut self, file: File) -> Result<i32, String> {
+        let at = match self.ids.get(&file.key) {
+            Some(&at) => {
+                self.list[at] = file;
+                at
+            }
+            None => {
+                self.ids.insert(file.key.clone(), self.list.len());
+                self.list.push(file);
+                self.list.len() - 1
+            }
+        };
+        i32::try_from(at).map_err(|_| "too many files".to_owned())
+    }
+
+    fn get(&self, file_id: i32) -> Option<File> {
+        usize::try_from(file_id)
+            .ok()
+            .and_then(|at| self.list.get(at).cloned())
+    }
+}
+
+/// One account: what the page is shown of it, the client once Instagram
+/// has been reached, and what the page has not fetched yet.
+struct Live {
+    id: String,
+    dir: PathBuf,
+    /// Replaced by each new connection; none until the first.
+    client: RwLock<Option<Arc<Client>>>,
+    overview: Mutex<Overview>,
+    /// When the overview was last written, and whether it changed since.
+    saved: Mutex<(Instant, bool)>,
+    events: Mutex<Vec<core::LiveEvent>>,
+    notify: Notify,
+    connection: Mutex<core::Connection>,
+    /// Why the last connect failed, for the commands that need Instagram.
+    problem: Mutex<Option<String>>,
+    pump: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    files: Mutex<Files>,
+    /// Each message's reactions, as last seen, by message id.
+    reactions: Mutex<HashMap<String, Vec<Reaction>>>,
+    /// When each message the page has seen was sent (Unix seconds).
+    times: Mutex<HashMap<String, i64>>,
+    /// How many page messages each Instagram message became (an album).
+    parts: Mutex<HashMap<String, usize>>,
+    /// The cursor of the page older than a chat's message, by `chat\nmessage`:
+    /// the page names an older page by its oldest message alone.
+    cursors: Mutex<HashMap<String, String>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// Whether Instagram has turned down the session in an account's directory.
+pub fn logged_out(dir: &Path) -> bool {
+    dir.join(LOGGED_OUT).is_file()
+}
+
+/// An account id as the page makes them (a UUID): letters, digits, `-` and
+/// `_`, so it names one directory and nothing else.
+pub fn valid_id(id: &str) -> Result<(), String> {
+    let ok = !id.is_empty()
+        && id.len() <= 80
+        && id.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        });
+    if ok {
+        Ok(())
+    } else {
+        Err("account id is not a local identifier".into())
+    }
+}
+
+fn namespaced(account: &str, chat: &str) -> String {
+    format!("{account}:{chat}")
+}
+
+/// A page chat id's Instagram thread id, when it is this account's.
+fn local<'a>(account: &str, chat_id: &'a str) -> Result<&'a str, String> {
+    chat_id
+        .strip_prefix(account)
+        .and_then(|rest| rest.strip_prefix(':'))
+        .filter(|rest| !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit()))
+        .ok_or_else(|| "chat is not this account's".to_owned())
+}
+
+/// The Instagram message a page message is part of: an album's photos
+/// after the first are `<message id>#<n>`.
+fn base_id(message_id: &str) -> &str {
+    message_id
+        .split_once('#')
+        .map_or(message_id, |(base, _)| base)
+}
+
+fn part_id(message_id: &str, index: usize) -> String {
+    if index == 0 {
+        message_id.to_owned()
+    } else {
+        format!("{message_id}#{index}")
+    }
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    base64::engine::general_purpose::STANDARD.decode(text).ok()
+}
+
+fn clamp(seconds: i64) -> i32 {
+    i32::try_from(seconds.clamp(0, i64::from(i32::MAX))).unwrap_or_default()
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or_default()
+}
+
+fn chat_kind(kind: ChatKind) -> core::ChatKind {
+    match kind {
+        ChatKind::Dialog => core::ChatKind::Dialog,
+        ChatKind::Group => core::ChatKind::Group,
+    }
+}
+
+fn media_kind(kind: MediaKind) -> core::MediaKind {
+    match kind {
+        MediaKind::Photo => core::MediaKind::Photo,
+        MediaKind::Video => core::MediaKind::Video,
+        MediaKind::Voice => core::MediaKind::Voice,
+        MediaKind::Animation => core::MediaKind::Animation,
+        MediaKind::Sticker => core::MediaKind::Sticker,
+        MediaKind::Document => core::MediaKind::Document,
+    }
+}
+
+/// What the chat list says of a message without text.
+fn media_label(kind: MediaKind) -> &'static str {
+    match kind {
+        MediaKind::Photo => "Photo",
+        MediaKind::Video => "Video",
+        MediaKind::Voice => "Voice message",
+        MediaKind::Animation => "GIF",
+        MediaKind::Sticker => "Sticker",
+        MediaKind::Document => "File",
+    }
+}
+
+/// A message's text as a chat-list row shows it.
+fn snippet(message: &Message) -> String {
+    if !message.text.is_empty() {
+        return message.text.clone();
+    }
+    if let Some(media) = message.media.first() {
+        return media_label(media.kind).to_owned();
+    }
+    message.unsupported.clone().unwrap_or_default()
+}
+
+/// What a message this client cannot draw says instead.
+fn unsupported_text(what: &str) -> String {
+    format!("{what}: not supported here yet")
+}
+
+/// A file's type from its name, for what Instagram asks with an upload.
+fn mime_of(name: &str, kind: core::MediaKind) -> &'static str {
+    let extension = Path::new(name)
+        .extension()
+        .map(|extension| extension.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    match extension.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "heic" => "image/heic",
+        "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "ogg" | "oga" | "opus" => "audio/ogg",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "pdf" => "application/pdf",
+        "txt" => "text/plain",
+        _ => match kind {
+            core::MediaKind::Photo => "image/jpeg",
+            core::MediaKind::Video | core::MediaKind::VideoNote => "video/mp4",
+            core::MediaKind::Voice => "audio/ogg",
+            _ => "application/octet-stream",
+        },
+    }
+}
+
+/// A voice message's loudness as the page draws it: 0–31, at most
+/// `WAVEFORM_SAMPLES` samples.
+fn waveform(samples: &[u8]) -> Vec<u8> {
+    let step = samples.len().div_ceil(WAVEFORM_SAMPLES).max(1);
+    samples
+        .chunks(step)
+        .map(|chunk| {
+            let peak = chunk.iter().copied().max().unwrap_or(0);
+            u8::try_from(u16::from(peak) * 31 / 255).unwrap_or(31)
+        })
+        .collect()
+}
+
+fn reactions(list: &[Reaction]) -> Vec<core::Reaction> {
+    list.iter()
+        .map(|reaction| core::Reaction {
+            emoji: reaction.emoji.clone(),
+            count: i32::try_from(reaction.count).unwrap_or(i32::MAX),
+            chosen: reaction.chosen,
+            custom: None,
+        })
+        .collect()
+}
+
+/// A message's reactions once `me` has put `emoji` there (or taken theirs
+/// back): one reaction per person, a new one replacing the old.
+fn react(list: &[Reaction], me: &str, emoji: Option<&str>) -> Vec<Reaction> {
+    let mut rows: Vec<Reaction> = list
+        .iter()
+        .cloned()
+        .filter_map(|mut row| {
+            if row.chosen || row.senders.iter().any(|sender| sender == me) {
+                row.senders.retain(|sender| sender != me);
+                row.count = row.count.saturating_sub(1);
+                row.chosen = false;
+            }
+            (row.count > 0).then_some(row)
+        })
+        .collect();
+    if let Some(emoji) = emoji {
+        match rows.iter_mut().find(|row| row.emoji == emoji) {
+            Some(row) => {
+                row.count += 1;
+                row.chosen = true;
+                row.senders.push(me.to_owned());
+            }
+            None => rows.push(Reaction {
+                emoji: emoji.to_owned(),
+                count: 1,
+                chosen: true,
+                senders: vec![me.to_owned()],
+            }),
+        }
+    }
+    rows
+}
+
+/// A profile picture's lasting name: its CDN address without the query,
+/// which carries the signature and its expiry.
+fn picture_key(url: &str) -> Option<String> {
+    let parsed = url::Url::parse(url).ok()?;
+    Some(format!(
+        "picture:{}{}",
+        parsed.host_str().unwrap_or_default(),
+        parsed.path()
+    ))
+}
+
+/// A chat-list row.
+fn preview(account: &str, chat: &Chat, unread: i32, photo: Option<i32>) -> core::ChatPreview {
+    core::ChatPreview {
+        id: namespaced(account, &chat.id),
+        text: chat.text.clone(),
+        date: clamp(chat.date),
+        unread: if chat.unread { unread.max(1) } else { 0 },
+        receipt: core::Receipt::None,
+        draft: String::new(),
+        photo,
+        mini: None,
+        title: chat.title.clone(),
+        kind: chat_kind(chat.kind),
+        pinned: chat.pinned,
+        archived: false,
+        order: chat.date.max(0).to_string(),
+        muted: chat.muted,
+        folders: Vec::new(),
+        marked_unread: false,
+        read_outbox: chat.read_outbox.max(0).to_string(),
+        auto_delete: 0,
+        can_delete_for_all: false,
+        forum: false,
+        thread: None,
+        scheduled: false,
+    }
+}
+
+fn account_of(id: &str, overview: &Overview) -> core::Account {
+    core::Account {
+        id: id.to_owned(),
+        title: overview.title(),
+        network: core::Network::Instagram,
+        chats: overview
+            .chats
+            .iter()
+            .map(|chat| core::Chat {
+                id: namespaced(id, &chat.id),
+                title: chat.title.clone(),
+                kind: chat_kind(chat.kind),
+            })
+            .collect(),
+    }
+}
+
+/// What the page is told when Instagram is not reachable for a command.
+fn not_connected(state: core::Connection, problem: Option<String>) -> String {
+    match state {
+        core::Connection::LoggedOut => {
+            "Instagram logged this account out. Remove it and log in again.".to_owned()
+        }
+        _ => match problem {
+            Some(problem) => format!("Instagram is not connected yet: {problem}"),
+            None => "Instagram is not connected yet.".to_owned(),
+        },
+    }
+}
+
+impl Live {
+    fn new(id: &str, dir: PathBuf, overview: Overview, connection: core::Connection) -> Self {
+        Self {
+            id: id.to_owned(),
+            dir,
+            client: RwLock::new(None),
+            overview: Mutex::new(overview),
+            saved: Mutex::new((Instant::now(), false)),
+            events: Mutex::new(Vec::new()),
+            notify: Notify::new(),
+            connection: Mutex::new(connection),
+            problem: Mutex::new(None),
+            pump: Mutex::new(None),
+            files: Mutex::new(Files::default()),
+            reactions: Mutex::new(HashMap::new()),
+            times: Mutex::new(HashMap::new()),
+            parts: Mutex::new(HashMap::new()),
+            cursors: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The client, for what only Instagram can do.
+    fn client(&self) -> Result<Arc<Client>, String> {
+        let state = *lock(&self.connection);
+        let client = self
+            .client
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone();
+        match client {
+            Some(client) if state != core::Connection::LoggedOut => Ok(client),
+            _ => Err(not_connected(state, lock(&self.problem).clone())),
+        }
+    }
+
+    fn set_client(&self, client: Option<Arc<Client>>) {
+        *self
+            .client
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner()) = client;
+    }
+
+    fn me(&self) -> String {
+        lock(&self.overview).user_id.clone()
+    }
+
+    fn push(&self, events: impl IntoIterator<Item = core::LiveEvent>) {
+        let mut queue = lock(&self.events);
+        let before = queue.len();
+        queue.extend(events);
+        if queue.len() > before {
+            drop(queue);
+            self.notify.notify_one();
+        }
+    }
+
+    fn connection(&self, state: core::Connection) {
+        let changed = std::mem::replace(&mut *lock(&self.connection), state) != state;
+        if changed {
+            self.push([core::LiveEvent::Connection { state }]);
+        }
+    }
+
+    /// Writes the overview now, or when it changed and was last written
+    /// long enough ago.
+    fn save(&self, now: bool) {
+        let due = {
+            let mut saved = lock(&self.saved);
+            saved.1 |= !now;
+            let due = now || (saved.1 && saved.0.elapsed() >= SAVE_EVERY);
+            if due {
+                *saved = (Instant::now(), false);
+            }
+            due
+        };
+        if due {
+            let overview = lock(&self.overview).clone();
+            if let Err(error) = overview.save(&self.dir) {
+                tracing::warn!("instagram: {error}");
+            }
+        }
+    }
+
+    /// A dialog's picture: the other person's.
+    fn photo(&self, chat: &Chat) -> Option<i32> {
+        if chat.kind != ChatKind::Dialog {
+            return None;
+        }
+        let url = chat.members.first()?.picture.clone()?;
+        let key = picture_key(&url)?;
+        lock(&self.files)
+            .id(File {
+                key,
+                url,
+                from: None,
+            })
+            .ok()
+    }
+
+    fn chat_preview(&self, chat: &Chat, unread: i32) -> core::ChatPreview {
+        let photo = self.photo(chat);
+        preview(&self.id, chat, unread, photo)
+    }
+
+    /// The chat list as it stands.
+    fn previews(&self) -> Vec<core::ChatPreview> {
+        let overview = lock(&self.overview).clone();
+        overview
+            .chats
+            .iter()
+            .map(|chat| {
+                let unread = overview.unread.get(&chat.id).copied().unwrap_or(0);
+                self.chat_preview(chat, unread)
+            })
+            .collect()
+    }
+
+    fn preview_of(&self, chat_id: &str) -> Option<core::LiveEvent> {
+        let (chat, unread) = {
+            let overview = lock(&self.overview);
+            let chat = overview
+                .chats
+                .iter()
+                .find(|chat| chat.id == chat_id)?
+                .clone();
+            let unread = overview.unread.get(chat_id).copied().unwrap_or(0);
+            (chat, unread)
+        };
+        Some(core::LiveEvent::Preview {
+            preview: self.chat_preview(&chat, unread),
+        })
+    }
+
+    /// Reads the chat list from Instagram, as far as `CHAT_PAGES` pages, and
+    /// shows it. Its first page is where the live session starts from.
+    async fn sync(&self, client: &Client, viewer: &Viewer) -> Result<(), Error> {
+        let mut chats = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..CHAT_PAGES {
+            let page = client.chats(cursor.as_deref(), CHAT_PAGE).await?;
+            chats.extend(page.chats);
+            cursor = page.cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        if cursor.is_some() {
+            tracing::info!(
+                "instagram: {} chats listed; older ones are not",
+                chats.len()
+            );
+        }
+        {
+            let mut overview = lock(&self.overview);
+            overview.user_id = viewer.user_id.clone();
+            overview.username = viewer.username.clone();
+            overview.name = viewer.name.clone();
+            overview.replace_chats(chats);
+        }
+        self.save(true);
+        Ok(())
+    }
+
+    /// A new connection stands: its client serves the commands, and the
+    /// page gets the chat list again.
+    fn connected(&self, client: Arc<Client>) {
+        self.set_client(Some(client));
+        *lock(&self.problem) = None;
+        self.connection(core::Connection::Ready);
+        let previews = self.previews();
+        self.push(
+            previews
+                .into_iter()
+                .map(|preview| core::LiveEvent::Preview { preview }),
+        );
+    }
+
+    /// Stops the account: the task that keeps it connected, then writes
+    /// what it shows.
+    async fn stop(&self) {
+        let pump = lock(&self.pump).take();
+        if let Some(pump) = pump {
+            pump.abort();
+            let _ = pump.await;
+        }
+        self.set_client(None);
+        self.save(true);
+    }
+
+    /// A message as the page draws it: one page message per photo or video
+    /// of an album (`<id>#<n>` after the first, sharing `album`), the text
+    /// with the first.
+    fn page_messages(&self, message: &Message) -> Result<Vec<core::Message>, String> {
+        lock(&self.reactions).insert(message.id.clone(), message.reactions.clone());
+        lock(&self.times).insert(message.id.clone(), message.date);
+        let count = message.media.len().max(1);
+        lock(&self.parts).insert(message.id.clone(), count);
+        let (sender, reply) = {
+            let overview = lock(&self.overview);
+            let sender = core::Sender {
+                id: message.sender.clone(),
+                name: overview.name_of(&message.sender),
+            };
+            let reply = message.reply.as_ref().map(|reply| core::Reply {
+                message_id: reply.message_id.clone(),
+                chat_id: String::new(),
+                sender: overview.name_of(&reply.sender),
+                text: reply.text.clone(),
+            });
+            (sender, reply)
+        };
+        let text = match (&message.unsupported, message.text.is_empty()) {
+            (Some(what), true) if message.media.is_empty() => unsupported_text(what),
+            _ => message.text.clone(),
+        };
+        let album = (count > 1).then(|| message.id.clone());
+        let base = core::Message {
+            text,
+            outgoing: message.outgoing,
+            date: clamp(message.date),
+            sender: Some(sender),
+            edited: message.edited,
+            album,
+            ..core::Message::default()
+        };
+        if message.media.is_empty() {
+            return Ok(vec![core::Message {
+                id: message.id.clone(),
+                reply,
+                reactions: reactions(&message.reactions),
+                ..base
+            }]);
+        }
+        message
+            .media
+            .iter()
+            .enumerate()
+            .map(|(index, media)| {
+                let first = index == 0;
+                let caption = if first {
+                    base.text.clone()
+                } else {
+                    String::new()
+                };
+                Ok(core::Message {
+                    id: part_id(&message.id, index),
+                    text: caption.clone(),
+                    media: Some(self.media(message, index, media, caption)?),
+                    reply: if first { reply.clone() } else { None },
+                    reactions: if first {
+                        reactions(&message.reactions)
+                    } else {
+                        Vec::new()
+                    },
+                    ..base.clone()
+                })
+            })
+            .collect()
+    }
+
+    fn media(
+        &self,
+        message: &Message,
+        index: usize,
+        media: &Media,
+        caption: String,
+    ) -> Result<core::Media, String> {
+        let at = |preview: bool| MediaAt {
+            chat_id: message.chat_id.clone(),
+            message_id: message.id.clone(),
+            index,
+            preview,
+        };
+        let key = format!("{}#{index}", message.id);
+        let mut files = lock(&self.files);
+        let file_id = files.id(File {
+            key: key.clone(),
+            url: media.url.clone(),
+            from: Some(at(false)),
+        })?;
+        // A video's still, to show before it plays.
+        let thumb_file_id = match (&media.preview, media.kind) {
+            (Some(preview), MediaKind::Video | MediaKind::Animation) if *preview != media.url => {
+                Some(files.id(File {
+                    key: format!("{key}#preview"),
+                    url: preview.clone(),
+                    from: Some(at(true)),
+                })?)
+            }
+            _ => None,
+        };
+        Ok(core::Media {
+            kind: media_kind(media.kind),
+            file_id,
+            thumb_file_id,
+            mini: None,
+            width: i32::try_from(media.width).unwrap_or(0),
+            height: i32::try_from(media.height).unwrap_or(0),
+            duration: i32::try_from(media.duration).unwrap_or(0),
+            name: media.name.clone(),
+            mime: media.mime.clone(),
+            size: i64::try_from(media.size).unwrap_or(i64::MAX),
+            caption,
+            secret: false,
+            spoiler: false,
+            destruct: None,
+            kept: false,
+            waveform: waveform(&media.waveform),
+            destroyed: false,
+            set_id: None,
+            listened: false,
+        })
+    }
+
+    /// The page message ids an Instagram message became.
+    fn part_ids(&self, message_id: &str) -> Vec<String> {
+        let count = lock(&self.parts).get(message_id).copied().unwrap_or(1);
+        (0..count).map(|index| part_id(message_id, index)).collect()
+    }
+
+    /// One of the client's live changes, as the page's live events. A
+    /// message in a chat not listed yet reads the chat list's first page.
+    async fn apply(&self, client: &Client, event: model::LiveEvent) -> Vec<core::LiveEvent> {
+        let id = self.id.clone();
+        match event {
+            model::LiveEvent::Message { message } => {
+                let known = lock(&self.overview)
+                    .chats
+                    .iter()
+                    .any(|chat| chat.id == message.chat_id);
+                if known {
+                    lock(&self.overview).message(&message, snippet(&message));
+                } else {
+                    // Instagram's row already has the message and its count.
+                    match client.chats(None, CHAT_PAGE).await {
+                        Ok(page) => lock(&self.overview).merge_chats(page.chats),
+                        Err(error) => tracing::warn!("instagram: chat list: {error}"),
+                    }
+                }
+                self.save(false);
+                let chat_id = namespaced(&id, &message.chat_id);
+                let mut events: Vec<core::LiveEvent> = match self.page_messages(&message) {
+                    Ok(parts) => parts
+                        .into_iter()
+                        .map(|part| {
+                            if message.outgoing {
+                                // Sent from here or from another of the
+                                // account's devices: it keeps its id.
+                                core::LiveEvent::Sent {
+                                    chat_id: chat_id.clone(),
+                                    old_id: part.id.clone(),
+                                    message: part,
+                                }
+                            } else {
+                                core::LiveEvent::Message {
+                                    chat_id: chat_id.clone(),
+                                    message: part,
+                                }
+                            }
+                        })
+                        .collect(),
+                    Err(error) => {
+                        tracing::warn!("instagram page: {error}");
+                        Vec::new()
+                    }
+                };
+                events.extend(self.preview_of(&message.chat_id));
+                events
+            }
+            model::LiveEvent::Edited {
+                chat_id,
+                message_id,
+                text,
+            } => vec![core::LiveEvent::Edited {
+                chat_id: namespaced(&id, &chat_id),
+                message_id,
+                text,
+                entities: Vec::new(),
+                media: None,
+                poll: None,
+                link_preview: None,
+            }],
+            model::LiveEvent::Deleted {
+                chat_id,
+                message_id,
+            } => vec![core::LiveEvent::Deleted {
+                chat_id: namespaced(&id, &chat_id),
+                message_ids: self.part_ids(&message_id),
+                // This client keeps no messages of its own.
+                kept: Vec::new(),
+            }],
+            model::LiveEvent::Reactions {
+                chat_id,
+                message_id,
+                reactions: list,
+            } => {
+                lock(&self.reactions).insert(message_id.clone(), list.clone());
+                vec![core::LiveEvent::Reactions {
+                    chat_id: namespaced(&id, &chat_id),
+                    message_id,
+                    reactions: reactions(&list),
+                    comments: None,
+                }]
+            }
+            model::LiveEvent::Read {
+                chat_id,
+                user_id,
+                date,
+            } => {
+                let me = self.me();
+                {
+                    let mut overview = lock(&self.overview);
+                    if user_id == me {
+                        // Read on another of the account's devices.
+                        overview.unread.insert(chat_id.clone(), 0);
+                        if let Some(chat) = overview.chat_mut(&chat_id) {
+                            chat.unread = false;
+                        }
+                    } else if let Some(chat) = overview.chat_mut(&chat_id) {
+                        chat.read_outbox = chat.read_outbox.max(date);
+                    }
+                }
+                self.save(false);
+                self.preview_of(&chat_id).into_iter().collect()
+            }
+            // `keep_open` handles the connection's own state.
+            model::LiveEvent::Connection { .. } => Vec::new(),
+        }
+    }
+}
+
+/// How a connection attempt or session ended.
+enum Ended {
+    /// Instagram turned the session down.
+    LoggedOut(Error),
+    /// The network, or Instagram for now: try again.
+    Failed(Error),
+    /// The live session closed or asked to start over.
+    Dropped,
+}
+
+fn ended(error: Error) -> Ended {
+    match error {
+        Error::LoggedOut(_) | Error::Session(_) => Ended::LoggedOut(error),
+        other => Ended::Failed(other),
+    }
+}
+
+/// Connects the account (unless `connected` already did), reads its chat
+/// list, passes its live changes on, and connects again whenever that
+/// fails or drops, however long the network is away. Ends when Instagram
+/// has turned the session down, or with `live`.
+async fn keep_open(live: std::sync::Weak<Live>, open: Opener, mut connected: Option<Connected>) {
+    let mut wait = RETRY_FIRST;
+    loop {
+        let opened = Instant::now();
+        let end = session(&live, &open, connected.take()).await;
+        let Some(account) = live.upgrade() else {
+            return;
+        };
+        account.set_client(None);
+        match end {
+            Ended::LoggedOut(error) => {
+                tracing::warn!("instagram: logged out: {error}");
+                // Instagram turned the session down: later starts do not
+                // try it again either. A session file gone is not that.
+                if matches!(error, Error::LoggedOut(_)) {
+                    if let Err(error) = write_private(&account.dir.join(LOGGED_OUT), b"") {
+                        tracing::warn!("instagram: {error}");
+                    }
+                }
+                *lock(&account.problem) = Some(error.to_string());
+                account.connection(core::Connection::LoggedOut);
+                return;
+            }
+            Ended::Failed(error) => {
+                tracing::warn!("instagram: connection: {error}");
+                *lock(&account.problem) = Some(error.to_string());
+            }
+            Ended::Dropped => {}
+        }
+        account.connection(core::Connection::WaitingForNetwork);
+        drop(account);
+        // A connection that keeps dropping right away is tried ever more
+        // rarely.
+        if opened.elapsed() > STABLE {
+            wait = RETRY_FIRST;
+        }
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(RETRY_LAST);
+    }
+}
+
+/// One connection, from connecting to its end.
+async fn session(
+    live: &std::sync::Weak<Live>,
+    open: &Opener,
+    connected: Option<Connected>,
+) -> Ended {
+    let client = match connected {
+        Some((client, _)) => client,
+        None => {
+            let Some(account) = live.upgrade() else {
+                return Ended::Dropped;
+            };
+            account.connection(core::Connection::Connecting);
+            let dir = account.dir.clone();
+            drop(account);
+            match open(dir).await {
+                Ok((client, viewer)) => {
+                    let Some(account) = live.upgrade() else {
+                        return Ended::Dropped;
+                    };
+                    account.connection(core::Connection::Updating);
+                    if let Err(error) = account.sync(&client, &viewer).await {
+                        return ended(error);
+                    }
+                    client
+                }
+                Err(error) => return ended(error),
+            }
+        }
+    };
+    let mut stream = match client.live().await {
+        Ok(stream) => stream,
+        Err(error) => return ended(error),
+    };
+    match live.upgrade() {
+        Some(account) => account.connected(client.clone()),
+        None => return Ended::Dropped,
+    }
+    loop {
+        let next = client.updates(&mut stream).await;
+        let Some(account) = live.upgrade() else {
+            stream.close().await;
+            return Ended::Dropped;
+        };
+        match next {
+            Ok(Some(events)) => {
+                // Instagram lost this session's place: start over, reading
+                // the chat list again.
+                let resnapshot = events.iter().any(|event| {
+                    matches!(
+                        event,
+                        model::LiveEvent::Connection {
+                            state: Connection::Waiting
+                        }
+                    )
+                });
+                for event in events {
+                    let page = account.apply(&client, event).await;
+                    account.push(page);
+                }
+                if resnapshot {
+                    stream.close().await;
+                    return Ended::Dropped;
+                }
+            }
+            Ok(None) => return Ended::Dropped,
+            Err(error) => {
+                stream.close().await;
+                return ended(error);
+            }
+        }
+    }
+}
+
+fn fresh_part_name() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or_default();
+    format!("{nanos}-{}", NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+/// A downloaded file's name on disk, from what it is (`File::key`): file
+/// ids start over with the app, the files stay.
+fn file_name(key: &str) -> String {
+    use sha2::Digest;
+    hex::encode(sha2::Sha256::digest(key.as_bytes()))
+}
+
+/// Part `name` of an account, when it is a name `fresh_part_name` makes.
+fn part_path(account: &Path, name: &str) -> Result<PathBuf, String> {
+    let valid = !name.is_empty()
+        && name.len() <= 48
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'-');
+    if valid {
+        Ok(account.join(PARTS).join(name))
+    } else {
+        Err("FILE_INVALID".into())
+    }
+}
+
+/// Makes an account's directory, readable by this user only.
+fn private_dir(dir: &Path) -> Result<(), String> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(dir).map_err(|error| error.to_string())
+}
+
+/// An error as the page shows it.
+fn shown(error: Error) -> String {
+    error.to_string()
+}
+
+impl Accounts {
+    /// The accounts under `root`; none is opened until `restore` or a
+    /// login.
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            open: tokio::sync::Mutex::new(HashMap::new()),
+            opener: Arc::new(connect),
+        }
+    }
+
+    fn dir(&self, id: &str) -> PathBuf {
+        self.root.join(id)
+    }
+
+    async fn live(&self, id: &str) -> Result<Arc<Live>, String> {
+        valid_id(id)?;
+        self.open
+            .lock()
+            .await
+            .get(id)
+            .cloned()
+            .ok_or_else(|| "Instagram account is not open".to_owned())
+    }
+
+    fn run(&self, live: &Arc<Live>, connected: Option<Connected>) {
+        *lock(&live.pump) = Some(tokio::spawn(keep_open(
+            Arc::downgrade(live),
+            self.opener.clone(),
+            connected,
+        )));
+    }
+
+    /// Shows an account as this device keeps it, and connects it behind
+    /// that. One Instagram has logged out is shown only.
+    async fn show(&self, id: &str) -> Result<Arc<Live>, String> {
+        valid_id(id)?;
+        let mut open = self.open.lock().await;
+        if let Some(live) = open.get(id) {
+            return Ok(live.clone());
+        }
+        let dir = self.dir(id);
+        let session = Session::load(&dir)
+            .map_err(shown)?
+            .ok_or("no saved login")?;
+        let overview = Overview::load(&dir, &session.user_id);
+        let live = if logged_out(&dir) {
+            Arc::new(Live::new(id, dir, overview, core::Connection::LoggedOut))
+        } else {
+            let live = Arc::new(Live::new(id, dir, overview, core::Connection::Connecting));
+            self.run(&live, None);
+            live
+        };
+        open.insert(id.to_owned(), live.clone());
+        Ok(live)
+    }
+
+    /// The accounts this device keeps, at once: every directory under the
+    /// root holding a saved login, as it last stood. They connect behind
+    /// that (`updates` says when), however long the network is away. One
+    /// Instagram has logged out stays, for the person to remove.
+    pub async fn restore(&self) -> Result<Vec<core::Account>, String> {
+        let entries = match std::fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error.to_string()),
+        };
+        let mut ids: Vec<String> = entries
+            .flatten()
+            .filter(|entry| Session::path(&entry.path()).is_file())
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|id| valid_id(id).is_ok())
+            .collect();
+        ids.sort();
+        let mut accounts = Vec::new();
+        for id in ids {
+            match self.show(&id).await {
+                Ok(live) => accounts.push(account_of(&id, &lock(&live.overview))),
+                Err(error) => tracing::warn!("instagram: restore {id}: {error}"),
+            }
+        }
+        Ok(accounts)
+    }
+
+    /// Takes the cookies of Instagram's own login page (the shell's login
+    /// window) as account `id`'s login, connects it and reads its chat list.
+    /// `None` while the page is not logged in yet (no `sessionid`,
+    /// `csrftoken` and `ds_user_id` cookies). A login Instagram does not
+    /// take leaves nothing behind.
+    pub async fn finish_login(
+        &self,
+        id: &str,
+        cookies: CookieJar,
+        identity: BrowserIdentity,
+    ) -> Result<Option<core::AuthStep>, String> {
+        valid_id(id)?;
+        let Ok(session) = Session::from_cookies(cookies, identity) else {
+            return Ok(None);
+        };
+        let dir = self.dir(id);
+        let opened = async {
+            private_dir(&dir)?;
+            session.save(&dir).map_err(shown)?;
+            // A login that ended here before is not this one's.
+            let _ = std::fs::remove_file(dir.join(LOGGED_OUT));
+            let (client, viewer) = (self.opener)(dir.clone()).await.map_err(shown)?;
+            let live = Arc::new(Live::new(
+                id,
+                dir.clone(),
+                Overview::load(&dir, &session.user_id),
+                core::Connection::Updating,
+            ));
+            live.sync(&client, &viewer).await.map_err(shown)?;
+            Ok::<_, String>((live, (client, viewer)))
+        }
+        .await;
+        let (live, connected) = match opened {
+            Ok(opened) => opened,
+            Err(error) => {
+                let _ = self.forget(id).await;
+                return Err(error);
+            }
+        };
+        let account = account_of(id, &lock(&live.overview));
+        self.run(&live, Some(connected));
+        self.open.lock().await.insert(id.to_owned(), live);
+        Ok(Some(core::AuthStep::Authorized { account }))
+    }
+
+    /// Where a login stands: the account once it is open.
+    pub async fn poll(&self, id: &str) -> Result<Option<core::AuthStep>, String> {
+        valid_id(id)?;
+        let live = self.open.lock().await.get(id).cloned();
+        Ok(live.map(|live| core::AuthStep::Authorized {
+            account: account_of(id, &lock(&live.overview)),
+        }))
+    }
+
+    /// Forgets everything this device kept of the account. The Instagram
+    /// session itself stays valid until it ends there.
+    pub async fn logout(&self, id: &str) -> Result<(), String> {
+        self.forget(id).await
+    }
+
+    /// Disconnects every open account, writing what each shows.
+    pub async fn close(&self) {
+        let open: Vec<Arc<Live>> = self
+            .open
+            .lock()
+            .await
+            .drain()
+            .map(|(_, live)| live)
+            .collect();
+        for live in open {
+            live.stop().await;
+        }
+    }
+
+    async fn forget(&self, id: &str) -> Result<(), String> {
+        valid_id(id)?;
+        let live = self.open.lock().await.remove(id);
+        if let Some(live) = live {
+            live.stop().await;
+        }
+        match tokio::fs::remove_dir_all(self.dir(id)).await {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    pub async fn load_account(&self, id: &str) -> Result<core::Account, String> {
+        let live = self.live(id).await?;
+        let account = account_of(id, &lock(&live.overview));
+        Ok(account)
+    }
+
+    pub async fn chat_previews(&self, id: &str) -> Result<Vec<core::ChatPreview>, String> {
+        Ok(self.live(id).await?.previews())
+    }
+
+    /// A chat's newest messages, or the page older than `before` (the
+    /// oldest message the page has of it), oldest first.
+    pub async fn messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        before: Option<&str>,
+    ) -> Result<Vec<core::Message>, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        let cursor = match before {
+            Some(before) => {
+                let key = format!("{chat}\n{}", base_id(before));
+                // Only the oldest message of a page names an older one.
+                match lock(&live.cursors).get(&key).cloned() {
+                    Some(cursor) => Some(cursor),
+                    None => return Ok(Vec::new()),
+                }
+            }
+            None => None,
+        };
+        let limit = if before.is_some() {
+            OLDER_PAGE
+        } else {
+            HISTORY_LIMIT
+        };
+        let page = live
+            .client()?
+            .history(chat, cursor.as_deref(), limit)
+            .await
+            .map_err(shown)?;
+        if let (Some(oldest), Some(cursor)) = (page.messages.last(), page.cursor) {
+            lock(&live.cursors).insert(format!("{chat}\n{}", oldest.id), cursor);
+        }
+        let mut out = Vec::new();
+        for message in page.messages.iter().rev() {
+            out.extend(live.page_messages(message)?);
+        }
+        Ok(out)
+    }
+
+    /// The account's live events: waits up to 25 s for one, then returns
+    /// everything queued. The page's first poll gets the connection state at
+    /// once.
+    pub async fn updates(&self, id: &str, first: bool) -> Result<Vec<core::LiveEvent>, String> {
+        let live = self.live(id).await?;
+        if first {
+            let state = *lock(&live.connection);
+            let mut events = vec![core::LiveEvent::Connection { state }];
+            events.append(&mut lock(&live.events));
+            return Ok(events);
+        }
+        let notified = live.notify.notified();
+        if lock(&live.events).is_empty() {
+            let _ = tokio::time::timeout(POLL_WAIT, notified).await;
+        }
+        let events = std::mem::take(&mut *lock(&live.events));
+        Ok(events)
+    }
+
+    /// Sends a text, as a reply when `reply_to` names a message. The
+    /// message comes back live as `Sent`, keeping its id.
+    pub async fn send_message(
+        &self,
+        id: &str,
+        chat_id: &str,
+        text: &str,
+        reply_to: Option<&str>,
+    ) -> Result<core::Message, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        let message_id = live
+            .client()?
+            .send_text(chat, text, reply_to.map(base_id))
+            .await
+            .map_err(shown)?;
+        Ok(live.sent(&message_id, text, reply_to))
+    }
+
+    /// Marks a chat read up to the newest of `message_ids`.
+    pub async fn mark_read(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        let newest = {
+            let times = lock(&live.times);
+            message_ids
+                .iter()
+                .map(|message| base_id(message))
+                .max_by_key(|message| times.get(*message).copied().unwrap_or(i64::MIN))
+                .map(str::to_owned)
+        };
+        let Some(newest) = newest else {
+            return Ok(());
+        };
+        let client = live.client()?;
+        if let Err(error) = client.mark_read(chat, &newest).await {
+            // Marking read needs the chat's older id, which reading it
+            // teaches the client.
+            if !matches!(error, Error::Session(_)) {
+                return Err(error.to_string());
+            }
+            client.history(chat, None, 1).await.map_err(shown)?;
+            client.mark_read(chat, &newest).await.map_err(shown)?;
+        }
+        {
+            let mut overview = lock(&live.overview);
+            overview.unread.insert(chat.to_owned(), 0);
+            if let Some(row) = overview.chat_mut(chat) {
+                row.unread = false;
+            }
+        }
+        live.save(false);
+        live.push(live.preview_of(chat));
+        Ok(())
+    }
+
+    /// Instagram keeps no drafts on the web: nothing to do.
+    pub async fn set_draft(&self, id: &str, chat_id: &str, _text: &str) -> Result<(), String> {
+        self.live(id).await?;
+        local(id, chat_id).map(|_| ())
+    }
+
+    /// Puts (`add`) or takes back this account's reaction. One reaction per
+    /// person and message: a new one replaces the old.
+    pub async fn react(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+        emoji: &str,
+        add: bool,
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        let message_id = base_id(message_id);
+        live.client()?
+            .react(chat, message_id, add.then_some(emoji))
+            .await
+            .map_err(shown)?;
+        // Shown at once; Instagram's echo, if it sends one, says the same.
+        let me = live.me();
+        let list = {
+            let mut all = lock(&live.reactions);
+            let list = react(
+                all.get(message_id).map(Vec::as_slice).unwrap_or_default(),
+                &me,
+                add.then_some(emoji),
+            );
+            all.insert(message_id.to_owned(), list.clone());
+            list
+        };
+        live.push([core::LiveEvent::Reactions {
+            chat_id: chat_id.to_owned(),
+            message_id: message_id.to_owned(),
+            reactions: reactions(&list),
+            comments: None,
+        }]);
+        Ok(())
+    }
+
+    /// Where a file is on this device, downloading it first. A media URL
+    /// that has expired is read again from the chat's newest messages.
+    pub async fn file_path(&self, id: &str, file_id: i32) -> Result<String, String> {
+        let live = self.live(id).await?;
+        let file = lock(&live.files).get(file_id).ok_or("FILE_NOT_FOUND")?;
+        let dir = self.dir(id).join(FILES);
+        let path = dir.join(file_name(&file.key));
+        if path.is_file() {
+            return Ok(path.to_string_lossy().into_owned());
+        }
+        let client = live.client()?;
+        let bytes = match client.download(&file.url).await {
+            Ok(bytes) => bytes,
+            Err(first) => {
+                let fresh = match &file.from {
+                    Some(from) => fresh_url(&client, from).await,
+                    None => None,
+                };
+                let Some(url) = fresh.filter(|url| *url != file.url) else {
+                    return Err(first.to_string());
+                };
+                lock(&live.files).id(File {
+                    url: url.clone(),
+                    ..file.clone()
+                })?;
+                client.download(&url).await.map_err(shown)?
+            }
+        };
+        tokio::fs::create_dir_all(&dir)
+            .await
+            .map_err(|error| error.to_string())?;
+        // Whole or not at all: what is at `path` is served as it is.
+        let partial = dir.join(fresh_part_name());
+        tokio::fs::write(&partial, bytes)
+            .await
+            .map_err(|error| error.to_string())?;
+        tokio::fs::rename(&partial, &path)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(path.to_string_lossy().into_owned())
+    }
+
+    /// A file as base64, up to 64 MB.
+    pub async fn file(&self, id: &str, file_id: i32) -> Result<String, String> {
+        let path = self.file_path(id, file_id).await?;
+        let bytes = tokio::fs::read(&path)
+            .await
+            .map_err(|error| error.to_string())?;
+        if bytes.len() > MAX_FILE_BYTES {
+            return Err("FILE_TOO_LARGE".into());
+        }
+        Ok(base64_encode(&bytes))
+    }
+
+    /// Writes one piece of a file the page streams before sending it (base64
+    /// `data` at `offset`; a new part when `part` is None). Returns the
+    /// part's name.
+    pub async fn upload_part(
+        &self,
+        id: &str,
+        part: Option<&str>,
+        offset: u64,
+        data: &str,
+    ) -> Result<String, String> {
+        self.live(id).await?;
+        let bytes = base64_decode(data).ok_or("FILE_INVALID")?;
+        if bytes.len() > MAX_PIECE_BYTES {
+            return Err("FILE_INVALID".into());
+        }
+        let name = match part {
+            Some(name) => name.to_owned(),
+            None => fresh_part_name(),
+        };
+        let path = part_path(&self.dir(id), &name)?;
+        tokio::task::spawn_blocking(move || -> Result<(), String> {
+            use std::io::Write;
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+            }
+            let length = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+            if length != offset {
+                let _ = std::fs::remove_file(&path);
+                return Err("FILE_INVALID".into());
+            }
+            if offset + bytes.len() as u64 > MAX_UPLOAD_BYTES {
+                let _ = std::fs::remove_file(&path);
+                return Err("FILE_TOO_LARGE".into());
+            }
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .and_then(|mut file| file.write_all(&bytes))
+                .map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+        Ok(name)
+    }
+
+    /// Removes a part the page gave up on.
+    pub async fn upload_abort(&self, id: &str, part: &str) -> Result<(), String> {
+        valid_id(id)?;
+        match tokio::fs::remove_file(part_path(&self.dir(id), part)?).await {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    /// Sends a photo, video, voice message or file, then its caption as a
+    /// message of its own (Instagram has no captions). Returns the message
+    /// as Instagram has it, with its media.
+    pub async fn send_media(
+        &self,
+        id: &str,
+        chat_id: &str,
+        upload: core::Upload,
+    ) -> Result<core::Message, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        let client = live.client()?;
+        let bytes = match &upload.part {
+            Some(part) => {
+                let path = part_path(&self.dir(id), part)?;
+                let bytes = tokio::fs::read(&path)
+                    .await
+                    .map_err(|error| error.to_string());
+                let _ = tokio::fs::remove_file(&path).await;
+                bytes?
+            }
+            None => base64_decode(&upload.data).ok_or("FILE_INVALID")?,
+        };
+        let name = Path::new(&upload.name)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| !name.is_empty() && !name.starts_with('.'))
+            .unwrap_or_else(|| "file".to_owned());
+        let mime = mime_of(&name, upload.kind);
+        let file = match upload.kind {
+            core::MediaKind::Voice => Upload::voice(&name, mime, bytes),
+            _ => Upload::file(&name, mime, bytes),
+        };
+        let message_id = client
+            .send_media(chat, &file, upload.reply_to.as_deref().map(base_id))
+            .await
+            .map_err(shown)?;
+        let caption = upload.caption.trim();
+        if !caption.is_empty() {
+            let caption_id = client.send_text(chat, caption, None).await.map_err(shown)?;
+            live.push([core::LiveEvent::Sent {
+                chat_id: chat_id.to_owned(),
+                old_id: caption_id.clone(),
+                message: live.sent(&caption_id, caption, None),
+            }]);
+        }
+        // The send answers with an id alone: the media's URL is Instagram's
+        // to name, in the chat's history.
+        let sent = match client.history(chat, None, 10).await {
+            Ok(page) => page.messages.into_iter().find(|m| m.id == message_id),
+            Err(error) => {
+                tracing::warn!("instagram: the sent media: {error}");
+                None
+            }
+        };
+        match sent.map(|message| live.page_messages(&message)) {
+            Some(Ok(parts)) if !parts.is_empty() => Ok(parts.into_iter().next().expect("a part")),
+            _ => Ok(live.sent(&message_id, "", upload.reply_to.as_deref())),
+        }
+    }
+}
+
+impl Live {
+    /// A message this account just sent, as the page shows it until
+    /// Instagram's echo replaces it.
+    fn sent(&self, message_id: &str, text: &str, reply_to: Option<&str>) -> core::Message {
+        let date = now();
+        lock(&self.times).insert(message_id.to_owned(), date);
+        let me = self.me();
+        let name = lock(&self.overview).title();
+        core::Message {
+            id: message_id.to_owned(),
+            text: text.to_owned(),
+            outgoing: true,
+            date: clamp(date),
+            sender: Some(core::Sender { id: me, name }),
+            reply: reply_to.map(|reply| core::Reply {
+                message_id: reply.to_owned(),
+                chat_id: String::new(),
+                sender: String::new(),
+                text: String::new(),
+            }),
+            ..core::Message::default()
+        }
+    }
+}
+
+/// A media's current URL, read from its chat's newest messages.
+async fn fresh_url(client: &Client, from: &MediaAt) -> Option<String> {
+    let page = client
+        .history(&from.chat_id, None, HISTORY_LIMIT)
+        .await
+        .ok()?;
+    let message = page
+        .messages
+        .into_iter()
+        .find(|m| m.id == from.message_id)?;
+    let media = message.media.into_iter().nth(from.index)?;
+    if from.preview {
+        media.preview
+    } else {
+        Some(media.url)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Reply, User};
+
+    fn media(kind: MediaKind, url: &str) -> Media {
+        Media {
+            kind,
+            url: url.into(),
+            preview: None,
+            width: 320,
+            height: 240,
+            duration: 0,
+            name: String::new(),
+            mime: "image/jpeg".into(),
+            size: 0,
+            waveform: Vec::new(),
+        }
+    }
+
+    fn message(id: &str, chat: &str, media: Vec<Media>) -> Message {
+        Message {
+            id: id.into(),
+            chat_id: chat.into(),
+            sender: "2002".into(),
+            outgoing: false,
+            text: String::new(),
+            date: 1_797_000_000,
+            media,
+            reply: None,
+            reactions: Vec::new(),
+            edited: false,
+            client_id: None,
+            unsupported: None,
+        }
+    }
+
+    fn chat(id: &str, date: i64, unread: bool) -> Chat {
+        Chat {
+            id: id.into(),
+            kind: ChatKind::Dialog,
+            title: "Bob".into(),
+            members: vec![User {
+                id: "2002".into(),
+                username: "bob".into(),
+                name: "Bob".into(),
+                picture: Some("https://scontent.example/v/pic_n.jpg?sig=1".into()),
+            }],
+            text: "hi".into(),
+            date,
+            unread,
+            muted: false,
+            pinned: false,
+            request: false,
+            read_outbox: 0,
+        }
+    }
+
+    fn overview() -> Overview {
+        Overview {
+            user_id: "1001".into(),
+            username: "ann".into(),
+            name: "Ann".into(),
+            chats: vec![chat("900", 100, false), chat("901", 50, true)],
+            unread: HashMap::from([("901".to_owned(), 3)]),
+        }
+    }
+
+    fn live(dir: &Path) -> Live {
+        Live::new(
+            "acc",
+            dir.to_owned(),
+            overview(),
+            core::Connection::Connecting,
+        )
+    }
+
+    fn temp_root() -> PathBuf {
+        std::env::temp_dir().join(format!("crm-chat-ig-page-{}", uuid::Uuid::new_v4()))
+    }
+
+    #[test]
+    fn ids_and_chat_names() {
+        assert!(valid_id("0b9c3c5e-7d1a-4c55-9f41-0d5f3f2a9b1e").is_ok());
+        assert!(valid_id("../etc").is_err());
+        assert_eq!(namespaced("acc", "900"), "acc:900");
+        assert_eq!(local("acc", "acc:900"), Ok("900"));
+        assert!(local("acc", "other:900").is_err());
+        assert!(local("acc", "acc:").is_err());
+        assert!(local("acc", "acc:../x").is_err());
+        assert_eq!(base_id("mid.$a#2"), "mid.$a");
+        assert_eq!(base_id("mid.$a"), "mid.$a");
+        assert_eq!(part_id("mid.$a", 0), "mid.$a");
+        assert_eq!(part_id("mid.$a", 1), "mid.$a#1");
+        assert!(part_path(Path::new("/x"), "123-4").is_ok());
+        assert!(part_path(Path::new("/x"), "../../a").is_err());
+    }
+
+    #[test]
+    fn a_saved_file_is_named_by_its_message_not_its_id() {
+        // Two launches meet the same media in a different order: their file
+        // ids differ, the name on disk does not.
+        let file = |key: &str| File {
+            key: key.into(),
+            url: format!("https://cdn.example/{key}"),
+            from: None,
+        };
+        let mut first = Files::default();
+        let a = first.id(file("mid.a#0")).unwrap();
+        let mut second = Files::default();
+        second.id(file("mid.b#0")).unwrap();
+        let again = second.id(file("mid.a#0")).unwrap();
+        assert_ne!(a, again);
+        assert_eq!(
+            file_name(&first.get(a).unwrap().key),
+            file_name(&second.get(again).unwrap().key)
+        );
+        assert_ne!(file_name("mid.a#0"), file_name("mid.b#0"));
+        // A newer URL for the same media keeps its id.
+        let mut newer = file("mid.a#0");
+        newer.url = "https://cdn.example/fresh".into();
+        assert_eq!(first.id(newer).unwrap(), a);
+        assert_eq!(first.get(a).unwrap().url, "https://cdn.example/fresh");
+        assert_eq!(
+            picture_key("https://scontent.example/v/pic_n.jpg?sig=1"),
+            picture_key("https://scontent.example/v/pic_n.jpg?sig=2")
+        );
+    }
+
+    #[test]
+    fn an_album_becomes_one_page_message_per_photo() {
+        let live = live(&temp_root());
+        let mut album = message(
+            "mid.$a",
+            "900",
+            vec![
+                media(MediaKind::Photo, "https://cdn.example/1"),
+                media(MediaKind::Photo, "https://cdn.example/2"),
+            ],
+        );
+        album.text = "two".into();
+        album.reply = Some(Reply {
+            message_id: "mid.$r".into(),
+            sender: "1001".into(),
+            text: "earlier".into(),
+        });
+        let parts = live.page_messages(&album).unwrap();
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0].id, "mid.$a");
+        assert_eq!(parts[1].id, "mid.$a#1");
+        assert!(parts
+            .iter()
+            .all(|part| part.album.as_deref() == Some("mid.$a")));
+        assert_eq!(parts[0].text, "two");
+        assert_eq!(parts[0].media.as_ref().unwrap().caption, "two");
+        assert_eq!(parts[1].text, "");
+        let reply = parts[0].reply.as_ref().unwrap();
+        assert_eq!(
+            (reply.sender.as_str(), reply.text.as_str()),
+            ("Ann", "earlier")
+        );
+        assert!(parts[1].reply.is_none());
+        assert_eq!(parts[0].sender.as_ref().unwrap().name, "Bob");
+        assert_eq!(live.part_ids("mid.$a"), vec!["mid.$a", "mid.$a#1"]);
+    }
+
+    #[test]
+    fn a_message_this_client_cannot_draw_says_what_it_was() {
+        let live = live(&temp_root());
+        let mut gif = message("mid.$g", "900", Vec::new());
+        gif.unsupported = Some("GIF or sticker".into());
+        let parts = live.page_messages(&gif).unwrap();
+        assert_eq!(parts[0].text, "GIF or sticker: not supported here yet");
+        assert_eq!(snippet(&gif), "GIF or sticker");
+        let photo = message("mid.$p", "900", vec![media(MediaKind::Photo, "u")]);
+        assert_eq!(snippet(&photo), "Photo");
+    }
+
+    #[test]
+    fn a_video_has_its_still_and_a_voice_its_waveform() {
+        let live = live(&temp_root());
+        let mut video = media(MediaKind::Video, "https://cdn.example/v.mp4");
+        video.preview = Some("https://cdn.example/v.jpg".into());
+        video.duration = 7;
+        let mut voice = media(MediaKind::Voice, "https://cdn.example/a.mp4");
+        voice.waveform = (0..=255).collect();
+        let video = live
+            .page_messages(&message("mid.$v", "900", vec![video]))
+            .unwrap();
+        let video = video[0].media.as_ref().unwrap();
+        assert!(video.thumb_file_id.is_some());
+        assert_ne!(video.thumb_file_id, Some(video.file_id));
+        assert_eq!(video.duration, 7);
+        let voice = live
+            .page_messages(&message("mid.$w", "900", vec![voice]))
+            .unwrap();
+        let wave = &voice[0].media.as_ref().unwrap().waveform;
+        assert!(wave.len() <= WAVEFORM_SAMPLES);
+        assert_eq!(wave.last(), Some(&31));
+        assert!(wave.iter().all(|sample| *sample <= 31));
+    }
+
+    #[test]
+    fn ones_own_reaction_replaces_the_last() {
+        let list = vec![
+            Reaction {
+                emoji: "👍".into(),
+                count: 2,
+                chosen: true,
+                senders: vec!["1001".into(), "2002".into()],
+            },
+            Reaction {
+                emoji: "❤".into(),
+                count: 1,
+                chosen: false,
+                senders: vec!["2002".into()],
+            },
+        ];
+        let changed = react(&list, "1001", Some("❤"));
+        assert_eq!(changed.len(), 2);
+        assert_eq!((changed[0].count, changed[0].chosen), (1, false));
+        assert_eq!((changed[1].count, changed[1].chosen), (2, true));
+        let removed = react(&changed, "1001", None);
+        assert_eq!(removed.iter().map(|r| r.count).sum::<u32>(), 2);
+        assert!(removed.iter().all(|r| !r.chosen));
+        let alone = react(&[], "1001", Some("😂"));
+        assert_eq!(reactions(&alone)[0].count, 1);
+        assert!(react(&alone, "1001", None).is_empty());
+    }
+
+    #[test]
+    fn the_chat_list_follows_messages_and_reads() {
+        let mut overview = overview();
+        let mut incoming = message("m1", "901", Vec::new());
+        incoming.date = 200;
+        assert!(overview.message(&incoming, "new".into()));
+        assert_eq!(overview.chats[0].id, "901");
+        assert_eq!(overview.chats[0].text, "new");
+        assert_eq!(overview.unread["901"], 4);
+        let mut outgoing = message("m2", "900", Vec::new());
+        outgoing.outgoing = true;
+        outgoing.date = 300;
+        overview.message(&outgoing, "mine".into());
+        assert_eq!(overview.chats[0].id, "900");
+        assert_eq!(overview.unread["900"], 0);
+        assert!(!overview.message(&message("m3", "999", Vec::new()), String::new()));
+        // A fresh list keeps the counts this device has seen.
+        overview.replace_chats(vec![chat("901", 200, true), chat("900", 300, false)]);
+        assert_eq!(overview.unread["901"], 4);
+        assert_eq!(overview.unread["900"], 0);
+        let row = preview("acc", &overview.chats[0], 4, None);
+        assert_eq!((row.id.as_str(), row.unread), ("acc:901", 4));
+        assert_eq!(overview.name_of("2002"), "Bob");
+        assert_eq!(overview.name_of("1001"), "Ann");
+        assert_eq!(
+            account_of("acc", &overview).network,
+            core::Network::Instagram
+        );
+    }
+
+    // Starting up, against a stand-in for Instagram: no test here connects.
+
+    /// An account's directory as a past run left it: the login and the
+    /// overview.
+    fn saved_account(root: &Path, id: &str) -> PathBuf {
+        let dir = root.join(id);
+        let cookies = CookieJar::import(
+            r#"{"sessionid":"s","csrftoken":"c","ds_user_id":"1001"}"#,
+            ".instagram.com",
+        )
+        .expect("cookies");
+        Session::from_cookies(cookies, BrowserIdentity::default())
+            .and_then(|session| session.save(&dir))
+            .expect("a session");
+        overview().save(&dir).expect("an overview");
+        dir
+    }
+
+    /// Accounts whose every connect fails with `error`, counting them.
+    fn failing(root: &Path, error: Error) -> (Accounts, Arc<AtomicU64>) {
+        let asked = Arc::new(AtomicU64::new(0));
+        let counter = asked.clone();
+        let accounts = Accounts {
+            root: root.to_owned(),
+            open: tokio::sync::Mutex::new(HashMap::new()),
+            opener: Arc::new(move |_| {
+                counter.fetch_add(1, Ordering::Relaxed);
+                let error = error.clone();
+                Box::pin(async move { Err(error) })
+            }),
+        };
+        (accounts, asked)
+    }
+
+    async fn state(accounts: &Accounts, id: &str) -> core::Connection {
+        *lock(&accounts.live(id).await.unwrap().connection)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_account_offline_at_start_is_listed_and_keeps_trying() {
+        let root = temp_root();
+        saved_account(&root, "acc");
+        let (accounts, asked) = failing(&root, Error::Http("no route to host".into()));
+        let listed = accounts.restore().await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].title, "Ann");
+        assert_eq!(listed[0].chats.len(), 2);
+        assert_eq!(accounts.chat_previews("acc").await.unwrap().len(), 2);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(
+            state(&accounts, "acc").await,
+            core::Connection::WaitingForNetwork
+        );
+        tokio::time::sleep(RETRY_LAST * 3).await;
+        assert!(asked.load(Ordering::Relaxed) >= 4, "tried again");
+        assert_eq!(
+            state(&accounts, "acc").await,
+            core::Connection::WaitingForNetwork
+        );
+        let error = accounts.messages("acc", "acc:900", None).await.unwrap_err();
+        assert!(error.contains("not connected"), "{error}");
+        assert!(!root.join("acc").join(LOGGED_OUT).exists());
+        accounts.close().await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_check_instagram_asks_for_is_not_a_logout() {
+        let root = temp_root();
+        saved_account(&root, "acc");
+        let (accounts, asked) = failing(
+            &root,
+            Error::Checkpoint("https://www.instagram.com/challenge/".into()),
+        );
+        accounts.restore().await.unwrap();
+        tokio::time::sleep(RETRY_FIRST * 4).await;
+        assert!(asked.load(Ordering::Relaxed) >= 2);
+        assert_eq!(
+            state(&accounts, "acc").await,
+            core::Connection::WaitingForNetwork
+        );
+        let error = accounts
+            .send_message("acc", "acc:900", "x", None)
+            .await
+            .unwrap_err();
+        assert!(error.contains("challenge"), "{error}");
+        accounts.close().await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_session_instagram_rejects_is_logged_out_and_not_tried_again() {
+        let root = temp_root();
+        saved_account(&root, "acc");
+        let (accounts, asked) = failing(
+            &root,
+            Error::LoggedOut("the inbox redirects to login".into()),
+        );
+        assert_eq!(accounts.restore().await.unwrap().len(), 1);
+        tokio::time::sleep(RETRY_LAST * 2).await;
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
+        assert_eq!(state(&accounts, "acc").await, core::Connection::LoggedOut);
+        let events = accounts.updates("acc", true).await.unwrap();
+        assert_eq!(
+            events.first(),
+            Some(&core::LiveEvent::Connection {
+                state: core::Connection::LoggedOut
+            })
+        );
+        let error = accounts.messages("acc", "acc:900", None).await.unwrap_err();
+        assert!(error.contains("logged this account out"), "{error}");
+        accounts.close().await;
+
+        // The next start shows it, logged out, without asking Instagram.
+        let (accounts, asked) = failing(&root, Error::Http("unused".into()));
+        let listed = accounts.restore().await.unwrap();
+        assert_eq!(listed.len(), 1);
+        tokio::time::sleep(RETRY_LAST).await;
+        assert_eq!(asked.load(Ordering::Relaxed), 0);
+        assert_eq!(state(&accounts, "acc").await, core::Connection::LoggedOut);
+        accounts.logout("acc").await.unwrap();
+        assert!(!root.join("acc").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_saved_file_opens_offline_after_a_restart() {
+        let root = temp_root();
+        let dir = saved_account(&root, "acc");
+        let (accounts, _) = failing(&root, Error::Http("offline".into()));
+        accounts.restore().await.unwrap();
+        let live = accounts.live("acc").await.unwrap();
+        // This launch numbers another photo first.
+        live.page_messages(&message(
+            "mid.$b",
+            "900",
+            vec![media(MediaKind::Photo, "https://cdn.example/b")],
+        ))
+        .unwrap();
+        let parts = live
+            .page_messages(&message(
+                "mid.$a",
+                "900",
+                vec![media(MediaKind::Photo, "https://cdn.example/a")],
+            ))
+            .unwrap();
+        let file_id = parts[0].media.as_ref().unwrap().file_id;
+        assert_eq!(file_id, 1);
+        // What an earlier launch saved for `mid.$a`, when it was file 0.
+        let saved = dir.join(FILES).join(file_name("mid.$a#0"));
+        std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
+        std::fs::write(&saved, b"photo a").unwrap();
+        let path = accounts.file_path("acc", file_id).await.unwrap();
+        assert_eq!(Path::new(&path), saved);
+        assert_eq!(
+            accounts.file("acc", file_id).await.unwrap(),
+            base64_encode(b"photo a")
+        );
+        let error = accounts.file_path("acc", 0).await.unwrap_err();
+        assert!(error.contains("not connected"), "{error}");
+        accounts.close().await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_overview_is_written_privately_and_read_back() {
+        let dir = temp_root();
+        overview().save(&dir).unwrap();
+        assert_eq!(Overview::load(&dir, "1001"), overview());
+        // Another account's overview is not this one's.
+        assert!(Overview::load(&dir, "7").chats.is_empty());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dir.join(OVERVIEW))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

@@ -197,6 +197,27 @@ fn account_of(id: &str, whatsapp: &WhatsApp) -> Option<core::Account> {
 }
 
 impl Live {
+    fn new(id: &str, whatsapp: WhatsApp) -> Self {
+        let linked = whatsapp.account().is_some();
+        let connection = if whatsapp.logged_out() {
+            core::Connection::LoggedOut
+        } else {
+            core::Connection::Connecting
+        };
+        Self {
+            id: id.to_owned(),
+            whatsapp,
+            events: Mutex::new(Vec::new()),
+            notify: Notify::new(),
+            login: Mutex::new(Login {
+                linked,
+                ..Login::default()
+            }),
+            connection: Mutex::new(connection),
+            pump: Mutex::new(None),
+        }
+    }
+
     fn push(&self, events: impl IntoIterator<Item = core::LiveEvent>) {
         let mut queue = lock(&self.events);
         let before = queue.len();
@@ -299,9 +320,10 @@ impl Live {
                 let state = match connection {
                     Connection::Ready => core::Connection::Ready,
                     Connection::Reconnecting => core::Connection::Connecting,
-                    Connection::LoggedOut { .. }
-                    | Connection::Replaced
+                    Connection::LoggedOut { .. } => core::Connection::LoggedOut,
+                    Connection::Replaced
                     | Connection::Banned { .. }
+                    | Connection::Outdated
                     | Connection::Closed => core::Connection::WaitingForNetwork,
                 };
                 *lock(&self.connection) = state;
@@ -479,26 +501,15 @@ impl Accounts {
         let (whatsapp, updates) = WhatsApp::open(self.dir(id), Options::default())
             .await
             .map_err(|error| error.to_string())?;
-        let linked = whatsapp.account().is_some();
-        let live = Arc::new(Live {
-            id: id.to_owned(),
-            whatsapp,
-            events: Mutex::new(Vec::new()),
-            notify: Notify::new(),
-            login: Mutex::new(Login {
-                linked,
-                ..Login::default()
-            }),
-            connection: Mutex::new(core::Connection::Connecting),
-            pump: Mutex::new(None),
-        });
+        let live = Arc::new(Live::new(id, whatsapp));
         *lock(&live.pump) = Some(tokio::spawn(pump(Arc::downgrade(&live), updates)));
         open.insert(id.to_owned(), live.clone());
         Ok(live)
     }
 
-    /// The accounts this device keeps, connected: every directory under the
-    /// root holding a linked session.
+    /// The accounts this device keeps, connecting: every directory under the
+    /// root holding a linked session. One WhatsApp logged out stays, readable
+    /// and not connecting, for the person to remove.
     pub async fn restore(&self) -> Result<Vec<core::Account>, String> {
         let entries = match std::fs::read_dir(&self.root) {
             Ok(entries) => entries,
@@ -970,5 +981,164 @@ mod tests {
         assert_eq!(row.draft, "soon");
         assert_eq!(row.order, "1700000000");
         assert_eq!(row.kind, core::ChatKind::Dialog);
+    }
+
+    // The end of a connection, from whatsapp-rust's own events: no test here
+    // connects.
+
+    use crate::session::{Inner, MESSAGES_DB, SESSION_DB};
+    use crate::store::MessageRow;
+    use whatsapp_rust::prelude::Event;
+    use whatsapp_rust::wacore::net::DisconnectReason;
+    use whatsapp_rust::wacore::types::events::{
+        ClientOutdated, ConnectFailureReason, Disconnected, LoggedOut, TempBanReason, TemporaryBan,
+    };
+
+    const SAM: &str = "15552223333@s.whatsapp.net";
+
+    fn root() -> PathBuf {
+        let name = format!(
+            "crm-chat-whatsapp-{}-{}",
+            std::process::id(),
+            fresh_part_name()
+        );
+        std::env::temp_dir().join(name)
+    }
+
+    /// A linked account of a past run, with one chat, open but not connected.
+    fn linked(root: &Path) -> Arc<Live> {
+        let dir = root.join("a");
+        std::fs::create_dir_all(&dir).expect("a directory");
+        std::fs::write(dir.join(SESSION_DB), b"").expect("a session");
+        let (updates, receiver) = mpsc::unbounded_channel();
+        let inner = Inner::new(dir, Options::default(), updates).expect("opens");
+        inner.link_for_test("15551112222@s.whatsapp.net", "Ann");
+        inner
+            .store
+            .write(|db| {
+                db.ensure_chat(SAM, ChatKind::Dialog)?;
+                db.insert_message(&MessageRow {
+                    chat: SAM.into(),
+                    id: "m1".into(),
+                    sender: String::new(),
+                    from_me: false,
+                    ts: 1_700_000_000,
+                    receipt: model::Receipt::None,
+                    edited_text: None,
+                    deleted: false,
+                    server_id: None,
+                    body: Vec::new(),
+                })
+            })
+            .expect("a message");
+        let whatsapp = WhatsApp {
+            inner: Arc::new(inner),
+        };
+        let live = Arc::new(Live::new("a", whatsapp));
+        *lock(&live.pump) = Some(tokio::spawn(pump(Arc::downgrade(&live), receiver)));
+        live
+    }
+
+    /// What the page hears of `event`.
+    async fn after(accounts: &Accounts, live: &Live, event: Event) -> Vec<core::LiveEvent> {
+        live.whatsapp.inner.on_connection(&event).expect("applies");
+        accounts.updates("a", false).await.expect("updates")
+    }
+
+    async fn open(root: &Path) -> (Accounts, Arc<Live>) {
+        let accounts = Accounts::new(root);
+        let live = linked(root);
+        accounts.open.lock().await.insert("a".into(), live.clone());
+        (accounts, live)
+    }
+
+    fn state(state: core::Connection) -> Vec<core::LiveEvent> {
+        vec![core::LiveEvent::Connection { state }]
+    }
+
+    #[tokio::test]
+    async fn a_login_whatsapp_ended_shows_logged_out_and_is_not_tried_again() {
+        let root = root();
+        let (accounts, live) = open(&root).await;
+        let ended = LoggedOut::builder()
+            .on_connect(true)
+            .reason(ConnectFailureReason::LoggedOut)
+            .build();
+        let heard = after(&accounts, &live, Event::LoggedOut(Box::new(ended))).await;
+        assert_eq!(heard, state(core::Connection::LoggedOut));
+        accounts.close().await;
+        drop(live);
+
+        // The app starts again.
+        let accounts = Accounts::new(&root);
+        let restored = accounts.restore().await.expect("restores");
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].title, "Ann");
+        assert_eq!(restored[0].chats.len(), 1);
+        let first = accounts.updates("a", true).await.expect("updates");
+        assert_eq!(first[0], state(core::Connection::LoggedOut)[0]);
+        let chat = format!("a:{SAM}");
+        let messages = accounts.messages("a", &chat, None).await.expect("messages");
+        assert_eq!(messages[0].id, "m1");
+        let sent = accounts.send_message("a", &chat, "hi", None).await;
+        assert!(sent
+            .expect_err("not sent")
+            .contains("logged this account out"));
+        // whatsapp-rust, which would connect, never opened its session.
+        let session = std::fs::metadata(root.join("a").join(SESSION_DB)).expect("a session");
+        assert_eq!(session.len(), 0);
+
+        // Removing it leaves nothing behind.
+        accounts.logout("a").await.expect("removes");
+        assert!(!root.join("a").exists());
+        std::fs::remove_dir_all(root).expect("cleans up");
+    }
+
+    #[tokio::test]
+    async fn a_temporary_failure_is_not_a_logout() {
+        let root = root();
+        let (accounts, live) = open(&root).await;
+        let dropped = Disconnected::builder()
+            .reason(DisconnectReason::StreamEnded)
+            .build();
+        let heard = after(&accounts, &live, Event::Disconnected(dropped)).await;
+        assert_eq!(heard, state(core::Connection::Connecting));
+        let ban = TemporaryBan::builder()
+            .code(TempBanReason::from(101))
+            .expire(Duration::from_secs(3600))
+            .build();
+        let heard = after(&accounts, &live, Event::TemporaryBan(Box::new(ban))).await;
+        assert_eq!(heard, state(core::Connection::WaitingForNetwork));
+        let outdated = ClientOutdated::builder().build();
+        let heard = after(&accounts, &live, Event::ClientOutdated(outdated)).await;
+        assert_eq!(heard, state(core::Connection::WaitingForNetwork));
+        accounts.close().await;
+        drop(live);
+        // The next start connects: nothing marks the login as ended.
+        assert!(root.join("a").join(MESSAGES_DB).is_file());
+        let (updates, _receiver) = mpsc::unbounded_channel();
+        let inner = Inner::new(root.join("a"), Options::default(), updates).expect("opens");
+        assert!(!inner.logged_out());
+        drop(inner);
+        std::fs::remove_dir_all(root).expect("cleans up");
+    }
+
+    #[tokio::test]
+    async fn linking_again_takes_the_logout_back() {
+        let root = root();
+        let (accounts, live) = open(&root).await;
+        let ended = LoggedOut::builder()
+            .on_connect(false)
+            .reason(ConnectFailureReason::AccountLocked)
+            .build();
+        after(&accounts, &live, Event::LoggedOut(Box::new(ended))).await;
+        let inner = &live.whatsapp.inner;
+        assert!(inner.logged_out());
+        inner.forget_session().expect("forgets");
+        assert!(!inner.logged_out());
+        assert!(live.whatsapp.account().is_none());
+        accounts.close().await;
+        drop(live);
+        std::fs::remove_dir_all(root).expect("cleans up");
     }
 }

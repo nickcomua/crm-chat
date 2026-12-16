@@ -130,6 +130,9 @@ pub enum Connection {
     Connecting,
     Updating,
     Ready,
+    /// The network ended this login: it is not tried again, and the account
+    /// has to log in anew. What this device kept stays readable.
+    LoggedOut,
 }
 
 /// One of the account's Telegram folders (Telegram's "chat folders").

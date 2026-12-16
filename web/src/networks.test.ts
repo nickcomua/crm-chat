@@ -30,6 +30,7 @@ import {
   showsBadges,
   tabNetwork,
 } from './networks'
+import { byOrder } from './overlays'
 import { RecordButton } from './recordButton'
 import type { Account } from './telegram'
 import { isRead } from './threadView'
@@ -93,9 +94,10 @@ const telegramOnly = UiStruct.evolve(both, {
 const rows = HtmlLocator.role('listitem')
 
 describe('the network table', () => {
-  test('Telegram has every feature, the others start with none', () => {
+  test('Telegram has every feature, Discord enables voice, the rest start with none', () => {
     expect(can('telegram', 'polls')).toBe(true)
     expect(can('telegram', 'ghost')).toBe(true)
+    expect(can('discord', 'voice')).toBe(true)
     for (const network of NETWORKS.filter(known => known !== 'telegram')) {
       expect(can(network, 'polls')).toBe(false)
       expect(can(network, 'stickers')).toBe(false)
@@ -115,6 +117,63 @@ describe('the network table', () => {
   })
 })
 
+describe('a message its network refused', () => {
+  const tiktok: Account = {
+    id: 'tt',
+    title: 'Ann',
+    network: 'tiktok',
+    chats: [{ id: 'tt:1', title: 'Mira', kind: 'Dialog' }],
+  }
+  const refused = (error: string, retry: boolean) =>
+    UiStruct.evolve(both, {
+      accounts: () => [telegram, tiktok],
+      selectedAccountId: () => 'tt',
+      maybeOpenChatId: () => Option.some('tt:1'),
+      faces: () => [
+        {
+          ...face('tt:1', 'Hello', '50'),
+          lines: [
+            {
+              id: '1700000000001000',
+              text: 'Hello',
+              mine: true,
+              time: '12:00',
+              failed: { error, retry },
+            },
+          ],
+        },
+      ],
+    })
+
+  test('an identity check says what to do, with Retry', () => {
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(refused('TikTok wants you to verify this account', true))
+        .expectMount(SwipeGestures({ back: true, reply: true }))
+        .expectMount(EmojiField({ text: '' }))
+        .expect(HtmlLocator.role('alert'))
+        .toHaveText(/Not sent: TikTok wants you to verify this account\./)
+        .expect(HtmlLocator.role('button', { name: 'Retry sending' }))
+        .toExist()
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('a blocked account has no Retry', () => {
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(refused('TikTok has blocked this account', false))
+        .expectMount(SwipeGestures({ back: true, reply: true }))
+        .expectMount(EmojiField({ text: '' }))
+        .expect(HtmlLocator.role('alert'))
+        .toHaveText(/Not sent: TikTok has blocked this account\./)
+        .expect(HtmlLocator.role('button', { name: 'Retry sending' }))
+        .toHaveCount(0)
+        .expect(HtmlLocator.role('button', { name: 'Delete unsent message' }))
+        .toExist()
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+})
+
 describe('one chat list for every network', () => {
   test('rows carry their network mark once two networks are present', () => {
     Effect.gen(function* () {
@@ -131,6 +190,30 @@ describe('one chat list for every network', () => {
         .expect(HtmlLocator.role('img', { name: 'Telegram' }))
         .toHaveCount(2)
     }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('chats sort by time across networks, whatever their own sort keys', () => {
+    // Telegram's key holds the date in its upper 32 bits; WhatsApp's is in
+    // seconds, TikTok's and Messenger's in milliseconds.
+    const at = (id: string, date: number, order: bigint): StoredFace => ({
+      ...face(id, id, String(order)),
+      date,
+    })
+    const sorted = UiStruct.evolve(both, {
+      faces: () => [
+        at('tg:1', 1_700_000_200, (1_700_000_200n << 32n) + 7n),
+        at('wa:1', 1_700_000_300, 1_700_000_300n),
+        at('wa:2', 1_700_000_100, 1_700_000_100_000n),
+        at('tg:2', 1_700_000_000, 1_700_000_000n << 32n),
+      ],
+    })
+    const chats = [telegram, whatsapp].flatMap(account => account.chats)
+    expect(chats.sort(byOrder(sorted)).map(chat => chat.id)).toEqual([
+      'wa:1',
+      'tg:1',
+      'wa:2',
+      'tg:2',
+    ])
   })
 
   test('a list of Telegram chats alone has no marks and no network tabs', () => {
@@ -357,6 +440,121 @@ describe('Add account', () => {
     }).pipe(Effect.scoped, Effect.runSync)
   })
 
+  // The app's shell has Messenger's client (desktop/src/messenger.rs).
+  const withMessenger = UiStruct.evolve(adding(true), {
+    networks: () => ['telegram', 'messenger'] as const,
+  })
+
+  test('Messenger opens its login window, says why it failed, and gives it up', () => {
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(UiStruct.evolve(withMessenger, { login: () => Login.Choosing() }))
+        .send(Message.ClickedNetwork({ network: 'messenger' }))
+        .resolve(
+          BeginNetworkLogin,
+          Message.SucceededAuthenticate({
+            result: { _tag: 'Window', id: 'fb-new' },
+            sourceId: '',
+          }),
+        )
+      expect(s.model.login).toEqual(
+        Login.Network({ network: 'messenger', id: 'fb-new' }),
+      )
+      expect(s.model.status).toBe('Ready')
+      s.send(
+        Message.FailedAuthenticate({
+          error: 'The Messenger login window was closed.',
+          sourceId: 'fb-new',
+        }),
+      )
+      expect(s.model.error).toBe('The Messenger login window was closed.')
+      // Other networks: the account the login began goes, with its window.
+      s.send(Message.ClickedAddAccount()).resolve(
+        Disconnect,
+        Message.CompletedDisconnect(),
+      )
+      expect(s.model.login).toEqual(Login.Choosing())
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('a login window that opens after the login was left is closed', () => {
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(UiStruct.evolve(withMessenger, { login: () => Login.Choosing() }))
+        .send(
+          Message.SucceededAuthenticate({
+            result: { _tag: 'Window', id: 'fb-late' },
+            sourceId: '',
+          }),
+        )
+        .resolve(Disconnect, Message.CompletedDisconnect())
+      expect(s.model.login).toEqual(Login.Choosing())
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('Messenger’s login view points to the window', () => {
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(
+        UiStruct.evolve(withMessenger, {
+          login: () => Login.Network({ network: 'messenger', id: 'fb-new' }),
+        }),
+      )
+        .expect(HtmlLocator.role('region', { name: 'Messenger login' }))
+        .toExist()
+        .expect(HtmlLocator.role('status'))
+        .toHaveText('Log in to Facebook in the window that opened.')
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('Instagram logs in on its own page in a window, as Messenger does', () => {
+    const withInstagram = UiStruct.evolve(adding(true), {
+      networks: () => ['telegram', 'instagram'] as const,
+    })
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(UiStruct.evolve(withInstagram, { login: () => Login.Choosing() }))
+        .send(Message.ClickedNetwork({ network: 'instagram' }))
+        .resolve(
+          BeginNetworkLogin,
+          Message.SucceededAuthenticate({
+            result: { _tag: 'Window', id: 'ig-new' },
+            sourceId: '',
+          }),
+        )
+      expect(s.model.login).toEqual(
+        Login.Network({ network: 'instagram', id: 'ig-new' }),
+      )
+      const view = yield* HtmlScene.make(App, {})
+      view
+        .given(
+          UiStruct.evolve(withInstagram, {
+            login: () => Login.Network({ network: 'instagram', id: 'ig-new' }),
+          }),
+        )
+        .expect(HtmlLocator.role('region', { name: 'Instagram login' }))
+        .toExist()
+        .expect(HtmlLocator.role('status'))
+        .toHaveText('Log in to Instagram in the window that opened.')
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('TikTok’s login view points to the window and says what works in it', () => {
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(
+        UiStruct.evolve(adding(true), {
+          networks: () => ['telegram', 'tiktok'] as const,
+          login: () => Login.Network({ network: 'tiktok', id: 'tt-new' }),
+        }),
+      )
+        .expect(HtmlLocator.role('status'))
+        .toHaveText('Log in to TikTok in the window that opened.')
+        .expect(HtmlLocator.role('region', { name: 'TikTok login' }))
+        .toHaveText(/Google, Facebook or Apple does not work here/)
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
   test('Telegram goes to its login', () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(App, {})
@@ -369,6 +567,36 @@ describe('Add account', () => {
           Message.FailedAuthenticate({ error: 'Try again', sourceId: '' }),
         )
         .expect(HtmlLocator.role('region', { name: 'Telegram login' }))
+        .toExist()
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('Discord starts QR login in the apps once its client is present', () => {
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(
+        UiStruct.evolve(both, {
+          inApp: () => true,
+          networks: () => ['telegram', 'discord'],
+        }),
+      )
+        .click(HtmlLocator.role('button', { name: 'Menu' }))
+        .click(HtmlLocator.role('button', { name: 'Add account' }))
+        .click(HtmlLocator.role('button', { name: 'Discord' }))
+        .resolve(
+          BeginNetworkLogin,
+          Message.SucceededAuthenticate({
+            result: {
+              _tag: 'Qr',
+              id: 'dc-login-1',
+              image: 'data:image/png;base64,AA==',
+            },
+            sourceId: '',
+          }),
+        )
+        .expect(HtmlLocator.role('region', { name: 'Discord login' }))
+        .toExist()
+        .expect(HtmlLocator.role('img', { name: 'Discord login QR code' }))
         .toExist()
     }).pipe(Effect.scoped, Effect.runSync)
   })
@@ -386,6 +614,8 @@ describe('message ids that are not numbers', () => {
   test('another network’s ids are its server’s', () => {
     expect(isServerId('3EB0D6039928C032B141B5')).toBe(true)
     expect(isServerId('1048576')).toBe(true)
+    // A Discord snowflake: digits past a double's safe range.
+    expect(isServerId('1500000000000000004')).toBe(true)
     // Telegram's temporary id for a message on its way.
     expect(isServerId('1048577')).toBe(false)
     expect(isServerId('')).toBe(false)

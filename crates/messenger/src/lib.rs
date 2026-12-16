@@ -6,9 +6,11 @@
 pub mod bootstrap;
 pub mod client;
 pub mod e2ee;
+mod kept;
 pub mod ls;
 pub mod mailbox;
 pub mod meta;
+pub mod page;
 pub mod session;
 mod store;
 pub mod types;

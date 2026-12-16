@@ -91,7 +91,9 @@ pub async fn all(root: &Path, account: &str, chat_id: i64) -> Vec<Message> {
 pub async fn bytes(root: &Path, account: &str, file_id: i32) -> Result<Vec<u8>, String> {
     let path = file_path(root, account, file_id);
     blocking(move || {
-        let size = std::fs::metadata(&path).map_err(|_| "FILE_NOT_DOWNLOADED")?.len();
+        let size = std::fs::metadata(&path)
+            .map_err(|_| "FILE_NOT_DOWNLOADED")?
+            .len();
         if size > media::MAX_FILE_BYTES as u64 {
             return Err("FILE_TOO_LARGE");
         }

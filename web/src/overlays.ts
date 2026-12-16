@@ -45,7 +45,7 @@ import {
 import { type Model, isServerId, lineIn } from './main'
 import { animatedSticker, avatar } from './mediaView'
 import { Message } from './message'
-import { canHere, canInChat } from './networks'
+import { accountOfChat, canHere, canInChat } from './networks'
 import { retractIcon, stopPollIcon } from './pollView'
 import { emojiText, veiled } from './richText'
 import {
@@ -480,15 +480,26 @@ export const logOutDialog = (model: Model, h: Html.H<Message>) => {
   )
 }
 
-/** Telegram's order: pinned first, then its sort key, else the last date. */
+/**
+ * Telegram's order: pinned first, then its sort key, else the last date.
+ * Telegram's key is the last message's date in its upper 32 bits; the other
+ * networks' keys are dates in units of their own (seconds, milliseconds), so
+ * their chats take the same key made from their date.
+ */
 const byOrder = (model: Model) => {
   const faces = new Map(model.faces.map(face => [face.id, face]))
   const key = (chat: Chat) => {
     const face = faces.get(chat.id)
+    const date = face?.date ?? 0
+    const network =
+      accountOfChat(model.accounts, chat.id)?.network ?? 'telegram'
     return {
       pinned: face?.pinned === true,
-      order: face?.order === undefined ? 0n : BigInt(face.order),
-      date: face?.date ?? 0,
+      order:
+        network !== 'telegram' && date > 0
+          ? BigInt(Math.trunc(date)) << 32n
+          : BigInt(face?.order ?? 0),
+      date,
     }
   }
   return (a: Chat, b: Chat): number => {
@@ -1229,9 +1240,11 @@ export const noticeToast = (model: Model, h: Html.H<Message>) =>
 /** The connection to Telegram while it is not ready, as its apps show it. */
 export const connectionStatus = (model: Model, h: Html.H<Message>) => {
   const state = model.connection[model.selectedAccountId]
-  const label = !model.browserOnline
-    ? 'Waiting for network…'
-    : connectionLabel(state)
+  const loggedOut = state === 'LoggedOut'
+  const label =
+    !model.browserOnline && !loggedOut
+      ? 'Waiting for network…'
+      : connectionLabel(state)
   if (label === '' || model.fixturePreview) {
     return null
   }
@@ -1245,11 +1258,14 @@ export const connectionStatus = (model: Model, h: Html.H<Message>) => {
       'aria-live': 'polite',
     })
     .children(
-      h.span
-        .class(
-          'size-3.5 animate-spin-slow rounded-full border-2 border-tg-muted border-t-transparent motion-reduce:animate-none',
-        )
-        .attr('aria-hidden', 'true'),
+      // Nothing is on its way for a login that ended.
+      loggedOut
+        ? null
+        : h.span
+            .class(
+              'size-3.5 animate-spin-slow rounded-full border-2 border-tg-muted border-t-transparent motion-reduce:animate-none',
+            )
+            .attr('aria-hidden', 'true'),
       label,
     )
 }

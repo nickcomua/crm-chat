@@ -49,7 +49,12 @@ import { deletedPanel } from './deletedView'
 import * as Details from './details'
 import * as Join from './join'
 import { InviteDialog, Membership } from './joinLink'
-import { LinkMediaState, initialLinkMedia } from './linkMedia'
+import {
+  LinkMediaState,
+  initialLinkMedia,
+  linkOwner,
+  sharedItems,
+} from './linkMedia'
 import * as LinkMedia from './linkMediaUpdates'
 import { Login } from './login'
 import { loginScreen } from './loginView'
@@ -605,7 +610,7 @@ export const BeginLogin = Command.make(
 )
 /**
  * Begins logging in to a network other than Telegram as a new account: its
- * first QR code (networkLogin.ts).
+ * first QR code, or its login window (networkLogin.ts).
  */
 export const BeginNetworkLogin = Command.make(
   'BeginNetworkLogin',
@@ -2232,11 +2237,16 @@ export const comesAfter = (
 
 /**
  * The network's ids of messages it has; a message on its way has another.
- * Telegram's are numbers (multiples of 2^20); other networks' are their own
- * strings (WhatsApp's `3EB0…`), which a message gets only once it is sent.
+ * Telegram's are numbers (multiples of 2^20) within a double's safe range;
+ * other networks' are their own strings (WhatsApp's `3EB0…`, Discord's
+ * snowflakes, digits past that range), which a message gets only once it is
+ * sent.
  */
 export const isServerId = (id: string): boolean =>
-  /^\d+$/.test(id) ? Number(id) % 1_048_576 === 0 : id !== ''
+  /^\d+$/.test(id) && Number.isSafeInteger(Number(id))
+    ? Number(id) % 1_048_576 === 0
+    : // A downloaded link's item is this client's, not the network's.
+      id !== '' && linkOwner(id) === undefined
 
 /** A loaded message in a chat. */
 export const lineIn = (
@@ -2801,7 +2811,12 @@ export const update = AppDef.update({
   // Telegram's login as before; another network's view (networkLogin.ts).
   ClickedNetwork: ($, { network }) => {
     const { model } = $
-    if (model.status === 'Busy' || model.login._tag !== 'Choosing') {
+    const retrying =
+      model.login._tag === 'Network' && model.login.network === network
+    if (
+      model.status === 'Busy' ||
+      (model.login._tag !== 'Choosing' && !retrying)
+    ) {
       return $
     }
     if (network !== 'telegram') {
@@ -3434,7 +3449,7 @@ export const update = AppDef.update({
       ),
     )
   },
-  LoadedSharedMedia: ($, { chatId, tab, topic, lines, next, more }) => {
+  LoadedSharedMedia: ($, { chatId, tab, topic, lines: page, next, more }) => {
     const current = Option.getOrUndefined($.model.profile)
     if (
       current === undefined ||
@@ -3444,6 +3459,8 @@ export const update = AppDef.update({
     ) {
       return $
     }
+    // Downloaded link media shows as the tab's own items (linkMedia.ts).
+    const lines = sharedItems(tab, page)
     const items = more ? [...current.items, ...lines] : lines
     return loadLineAssets(
       $.evolve({
@@ -3817,6 +3834,21 @@ export const update = AppDef.update({
         maybeOpenChatId: Option.none(),
         ...closedMenus,
       }).run(Refresh.make({ id: result.account.id }))
+    }
+    if (result._tag === 'Window') {
+      // Only a network's login view has a window; given up meanwhile, the
+      // account it began goes.
+      if (model.login._tag !== 'Network') {
+        return sourceId === '' ? $.run(Disconnect.make({ id: result.id })) : $
+      }
+      return $.evolve({
+        login: Login.Network({
+          network: model.login.network,
+          id: result.id,
+        }),
+        status: 'Ready',
+        error: '',
+      })
     }
     if (result._tag === 'Qr') {
       if (model.login._tag === 'Closed') {
@@ -4628,6 +4660,7 @@ export const update = AppDef.update({
   // The chat opens on the history around the found message.
   // A found message, or "Show in chat" from the profile or the media
   // viewer (both cover the chat on a phone, so they close).
+  // A downloaded link's item is shown at its message.
   ClickedFoundMessage: ($, { chatId, messageId }) =>
     jumpTo(
       openChatStep(
@@ -4640,7 +4673,7 @@ export const update = AppDef.update({
         false,
       ),
       chatId,
-      messageId,
+      linkOwner(messageId) ?? messageId,
     ),
   // "Forwarded from" goes to the original message, else the sender's
   // chat, else says why it cannot: the client decides.

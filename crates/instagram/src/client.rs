@@ -767,7 +767,9 @@ impl Client {
                 }
                 let message = convert::message_from(&message, &thread_fbid, &mut people);
                 self.keep_people(people);
-                Some(LiveEvent::Message { message })
+                Some(LiveEvent::Message {
+                    message: Box::new(message),
+                })
             }
             api::Mutation::SlideUQPPEditMessage {
                 thread_fbid,

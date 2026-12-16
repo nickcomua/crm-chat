@@ -48,7 +48,13 @@ impl linkmedia::InstagramAuth for InstagramLogin {
         std::fs::read_dir(&self.root)
             .ok()?
             .filter_map(Result::ok)
-            .filter_map(|entry| crm_chat_instagram::Session::load(&entry.path()).ok().flatten())
+            // One Instagram has turned down is of no use here.
+            .filter(|entry| !crm_chat_instagram::page::logged_out(&entry.path()))
+            .filter_map(|entry| {
+                crm_chat_instagram::Session::load(&entry.path())
+                    .ok()
+                    .flatten()
+            })
             .find_map(|session| {
                 Some(linkmedia::InstagramSession {
                     cookies: session.cookies.header_for(&site)?,
@@ -59,7 +65,7 @@ impl linkmedia::InstagramAuth for InstagramLogin {
 }
 
 /// Which of `urls` have a play or download button, by their site
-/// (`tiktok`, `instagram`, `youtube`, `youtubeMusic`); null for the rest.
+/// (`tikTok`, `instagram`, `youTube`, `youTubeMusic`); null for the rest.
 /// The URL alone decides: nothing is fetched.
 #[tauri::command]
 pub(crate) fn link_media_sites(urls: Vec<String>) -> Vec<Option<linkmedia::Site>> {
@@ -98,8 +104,18 @@ pub(crate) async fn telegram_link_media(
         let mut done_before = 0u64;
         for (index, item) in resolved.items.iter().enumerate() {
             let report = |progress: linkmedia::Progress| {
-                let whole = if total > 0 { total } else { progress.total.unwrap_or(0) };
-                telegram.link_progress(&id, first, (done_before + progress.done) as i64, whole as i64, false);
+                let whole = if total > 0 {
+                    total
+                } else {
+                    progress.total.unwrap_or(0)
+                };
+                telegram.link_progress(
+                    &id,
+                    first,
+                    (done_before + progress.done) as i64,
+                    whole as i64,
+                    false,
+                );
             };
             let downloaded = downloader
                 .download(item, &staging, report)
@@ -114,7 +130,7 @@ pub(crate) async fn telegram_link_media(
         telegram.link_progress(&id, first, done_before as i64, done_before as i64, true);
         let kept = LinkMedia {
             url,
-            site: site_name(site).to_owned(),
+            site: site_name(site),
             title: resolved.title.clone().unwrap_or_default(),
             author: resolved
                 .author
@@ -128,14 +144,12 @@ pub(crate) async fn telegram_link_media(
     .await
 }
 
-/// The page's name for a site, as `Site` serialises.
-fn site_name(site: linkmedia::Site) -> &'static str {
-    match site {
-        linkmedia::Site::TikTok => "tiktok",
-        linkmedia::Site::Instagram => "instagram",
-        linkmedia::Site::YouTube => "youtube",
-        linkmedia::Site::YouTubeMusic => "youtubeMusic",
-    }
+/// The page's name for a site, as `link_media_sites` gives it.
+fn site_name(site: linkmedia::Site) -> String {
+    serde_json::to_value(site)
+        .ok()
+        .and_then(|name| name.as_str().map(str::to_owned))
+        .unwrap_or_default()
 }
 
 /// What the person sees when a download fails: the downloader's words,
@@ -181,7 +195,10 @@ fn media_of(
         mini: None,
         width: item.width.map_or(0, |width| width as i32),
         height: item.height.map_or(0, |height| height as i32),
-        duration: item.duration.or(resolved.duration).map_or(0, |seconds| seconds.round() as i32),
+        duration: item
+            .duration
+            .or(resolved.duration)
+            .map_or(0, |seconds| seconds.round() as i32),
         name,
         mime: downloaded.mime.clone(),
         size: downloaded.size as i64,
@@ -194,5 +211,50 @@ fn media_of(
         waveform: Vec::new(),
         set_id: None,
         listened: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crm_chat_linkmedia::InstagramAuth;
+
+    #[test]
+    fn kept_media_names_its_site_as_the_page_does() {
+        assert_eq!(site_name(linkmedia::Site::TikTok), "tikTok");
+        assert_eq!(site_name(linkmedia::Site::Instagram), "instagram");
+        assert_eq!(site_name(linkmedia::Site::YouTube), "youTube");
+        assert_eq!(site_name(linkmedia::Site::YouTubeMusic), "youTubeMusic");
+    }
+
+    #[test]
+    fn instagram_links_use_an_instagram_account_in_the_app() {
+        let root = std::env::temp_dir().join(format!(
+            "crm-chat-linkmedia-ig-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or_default()
+        ));
+        let login = InstagramLogin { root: root.clone() };
+        // No Instagram account: the logged-out route.
+        assert!(login.session().is_none());
+        let cookies = crm_chat_instagram::CookieJar::import(
+            r#"{"sessionid":"s","csrftoken":"c","ds_user_id":"42"}"#,
+            ".instagram.com",
+        )
+        .unwrap();
+        let identity = crm_chat_instagram::BrowserIdentity::default();
+        let user_agent = identity.user_agent.clone();
+        crm_chat_instagram::Session::from_cookies(cookies, identity)
+            .unwrap()
+            .save(&root.join("account"))
+            .unwrap();
+        let session = login.session().expect("the account's session");
+        assert!(session.cookies.contains("sessionid=s"));
+        assert!(session.cookies.contains("ds_user_id=42"));
+        assert_eq!(session.user_agent, Some(user_agent));
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

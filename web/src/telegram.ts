@@ -182,6 +182,9 @@ const decodeAuth = async (value: unknown): Promise<AuthResult> => {
       image: await QRCode.toDataURL(stringField(value, 'link')),
     }
   }
+  if (value['_tag'] === 'Window') {
+    return { _tag: 'Window', id: stringField(value, 'id') }
+  }
   if (value['_tag'] === 'Authorized') {
     const account = decodeAccount(value['account'])
     return {
@@ -1346,10 +1349,12 @@ export const fileUrl = async (
     value = await accountCall(id, 'file', { fileId })
   } catch (error) {
     // Past the client's byte limit the desktop and Android apps play the
-    // file from TDLib's copy instead, never holding it in the page.
-    // (`tdfile:` serves Telegram's files only.)
+    // file from the client's copy instead, never holding it in the page.
+    // (`tdfile:` serves Telegram's and Discord's files.)
+    const network = networkOf(id)
     const big =
-      String(error).includes('FILE_TOO_LARGE') && networkOf(id) === 'telegram'
+      String(error).includes('FILE_TOO_LARGE') &&
+      (network === 'telegram' || network === 'discord')
         ? appFileUrl(id, fileId, mime)
         : undefined
     if (big === undefined) {
@@ -1855,6 +1860,9 @@ export const AuthResult = UiSchema.TaggedEnum({
   Code: { id: Schema.String },
   Password: { id: Schema.String },
   Qr: { id: Schema.String, image: Schema.String },
+  // The network's own login page, open in a window of its own (Messenger,
+  // Instagram).
+  Window: { id: Schema.String },
   Authorized: {
     account: Account,
     faces: Schema.optional(Schema.Array(StoredFace)),

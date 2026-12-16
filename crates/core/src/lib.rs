@@ -113,14 +113,27 @@ pub struct Account {
 }
 
 /// Where a login stands: the network wants a code, a password or a scanned
-/// QR code, or the account is in.
+/// QR code, its own login page is open, or the account is in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "_tag")]
 pub enum AuthStep {
-    Code { id: String },
-    Password { id: String },
-    Qr { id: String, link: String },
-    Authorized { account: Account },
+    Code {
+        id: String,
+    },
+    Password {
+        id: String,
+    },
+    Qr {
+        id: String,
+        link: String,
+    },
+    /// The network's own login page is open in a window of its own.
+    Window {
+        id: String,
+    },
+    Authorized {
+        account: Account,
+    },
 }
 
 #[cfg(test)]

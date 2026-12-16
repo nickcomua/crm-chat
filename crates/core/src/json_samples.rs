@@ -125,7 +125,7 @@ fn sample_message() -> crate::Message {
         }),
         link_media: Some(crate::LinkMedia {
             url: "https://www.tiktok.com/@a/video/1".to_owned(),
-            site: "tiktok".to_owned(),
+            site: "tikTok".to_owned(),
             title: "Clip".to_owned(),
             author: String::new(),
             media: Vec::new(),
@@ -274,6 +274,9 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                     id: "a1".to_owned(),
                     link: "tg://login?token=x".to_owned(),
                 },
+                crate::AuthStep::Window {
+                    id: "a1".to_owned(),
+                },
             ]),
         ),
         (
@@ -334,6 +337,9 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                 },
                 crate::LiveEvent::Connection {
                     state: crate::Connection::WaitingForNetwork,
+                },
+                crate::LiveEvent::Connection {
+                    state: crate::Connection::LoggedOut,
                 },
                 crate::LiveEvent::Folders {
                     folders: vec![crate::Folder {

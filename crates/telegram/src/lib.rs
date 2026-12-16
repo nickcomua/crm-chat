@@ -241,6 +241,7 @@ pub async fn prove_application_credentials(api_id: i32, api_hash: &str) -> Resul
         Ok(AuthStep::Code { .. }) => {
             Err("Telegram asked for a phone code during a QR check".into())
         }
+        Ok(AuthStep::Window { .. }) => Err("Telegram has no login window".into()),
         Err(error) => Err(error),
     }
 }
@@ -842,7 +843,12 @@ impl Client {
     /// Where the shell's link downloader (`crates/linkmedia`) puts a
     /// message's files before `keep_link_media`: the account's directory,
     /// and Telegram's chat and message ids.
-    pub fn link_target(&self, id: &str, chat_id: &str, message_id: &str) -> Result<linked::Target, String> {
+    pub fn link_target(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<linked::Target, String> {
         valid_account_id(id)?;
         let chat = chat_tdlib_id(id, chat_id)?;
         let message = message_id
