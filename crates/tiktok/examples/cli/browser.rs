@@ -222,6 +222,16 @@ impl Window {
     /// Starts `chromium` with the profile in `profile` on `url` and attaches
     /// to it. `headless` only serves to test the window without a display.
     pub async fn open(chromium: &str, profile: &Path, url: &str, headless: bool) -> Result<Window, String> {
+        Self::open_with(chromium, profile, url, headless, &[]).await
+    }
+
+    async fn open_with(
+        chromium: &str,
+        profile: &Path,
+        url: &str,
+        headless: bool,
+        extra: &[&str],
+    ) -> Result<Window, String> {
         std::fs::create_dir_all(profile).map_err(|e| e.to_string())?;
         let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
         let mut command = tokio::process::Command::new(chromium);
@@ -230,7 +240,8 @@ impl Window {
             .arg("--remote-debugging-port=0")
             .arg("--no-first-run")
             .arg("--no-default-browser-check")
-            .arg("--new-window");
+            .arg("--new-window")
+            .args(extra);
         if headless {
             command.arg("--headless=new");
         }
@@ -408,5 +419,96 @@ impl Window {
             let _ = self.child.kill().await;
             let _ = self.child.wait().await;
         }
+    }
+}
+
+/// Finds one value in the page's IndexedDB databases, by its key.
+const FIND_STORED: &str = r#"(async (wanted) => {
+  const done = (r) => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+  const found = wanted.map(() => null);
+  for (const { name } of await indexedDB.databases()) {
+    const db = await done(indexedDB.open(name));
+    for (const store of db.objectStoreNames) {
+      for (let i = 0; i < wanted.length; i++) {
+        const objects = db.transaction(store).objectStore(store);
+        const value = await done(objects.get(wanted[i])).catch(() => null);
+        const text = typeof value === "string" ? value : value && value.value;
+        if (typeof text === "string") found[i] = text;
+      }
+    }
+    db.close();
+  }
+  return found;
+})"#;
+
+/// The values TikTok's page stored under `keys` in the login window's
+/// profile. Works on a copy of the page's database alone (no cookies), in a
+/// browser that can reach no host, so nothing is sent to TikTok.
+pub async fn read_stored(chromium: &str, profile: &Path, keys: &[&str]) -> Result<Vec<Option<String>>, String> {
+    const DATABASE: &str = "Default/IndexedDB/https_www.tiktok.com_0.indexeddb.leveldb";
+    wait_released(profile).await?;
+    let copy = profile.with_file_name("browser-storage");
+    let _ = std::fs::remove_dir_all(&copy);
+    let copied = || -> std::io::Result<()> {
+        std::fs::create_dir_all(copy.join(DATABASE))?;
+        for file in std::fs::read_dir(profile.join(DATABASE))? {
+            let file = file?;
+            std::fs::copy(file.path(), copy.join(DATABASE).join(file.file_name()))?;
+        }
+        Ok(())
+    };
+    let result = match copied() {
+        Ok(()) => read_copy(chromium, &copy, keys).await,
+        Err(e) => Err(format!("the login window's storage: {e}")),
+    };
+    let released = wait_released(&copy).await;
+    let _ = std::fs::remove_dir_all(&copy);
+    released.and(result)
+}
+
+async fn read_copy(chromium: &str, profile: &Path, keys: &[&str]) -> Result<Vec<Option<String>>, String> {
+    let offline = "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1";
+    let mut window = Window::open_with(chromium, profile, "about:blank", true, &[offline]).await?;
+    let read = tokio::time::timeout(Duration::from_secs(30), window.stored(keys)).await;
+    window.close().await;
+    read.map_err(|_| "reading the login window's storage took too long".to_owned())?
+}
+
+impl Window {
+    /// Opens an empty page as www.tiktok.com, answered here, and reads its
+    /// storage.
+    async fn stored(&mut self, keys: &[&str]) -> Result<Vec<Option<String>>, String> {
+        let session = self.page_session.clone().ok_or("the headless browser has no page")?;
+        let _: serde_json::Value = self.call("Fetch.enable", NoParams {}, Some(&session)).await?;
+        // The navigation's answer comes only after its request is fulfilled,
+        // so it is not waited for.
+        self.next_id += 1;
+        let navigate = Command {
+            id: self.next_id,
+            method: "Page.navigate",
+            params: serde_json::json!({ "url": "https://www.tiktok.com/" }),
+            session_id: Some(&session),
+        };
+        let navigation = self.next_id;
+        let text = serde_json::to_string(&navigate).map_err(|e| e.to_string())?;
+        self.socket.send(WsMessage::text(text)).await.map_err(|e| format!("DevTools: {e}"))?;
+        loop {
+            let incoming = self.read().await?;
+            if incoming.id == Some(navigation) {
+                break;
+            }
+            if incoming.method.as_deref() == Some("Fetch.requestPaused") {
+                let request = incoming.params.as_ref().and_then(|p| p["requestId"].as_str()).unwrap_or_default().to_owned();
+                let answer = serde_json::json!({ "requestId": request, "responseCode": 200, "body": "" });
+                let _: serde_json::Value = self.call("Fetch.fulfillRequest", answer, Some(&session)).await?;
+            }
+        }
+        let keys = serde_json::to_string(keys).map_err(|e| e.to_string())?;
+        let script = serde_json::json!({
+            "expression": format!("{FIND_STORED}({keys})"), "awaitPromise": true, "returnByValue": true,
+        });
+        let answer: serde_json::Value = self.call("Runtime.evaluate", script, Some(&session)).await?;
+        serde_json::from_value(answer["result"]["value"].clone())
+            .map_err(|_| "the login window's storage could not be read".to_owned())
     }
 }

@@ -329,7 +329,7 @@ impl QrLogin {
             return Err(Error::Protocol("confirmed, but TikTok set no session cookie".into()));
         }
         let (me, domains) = whoami(&self.web).await?;
-        let session = Session { browser: self.web.browser(), cookies: self.web.jar(), me: me.clone(), domains, cursors: Default::default() };
+        let session = Session { browser: self.web.browser(), cookies: self.web.jar(), me: me.clone(), domains, cursors: Default::default(), guard: None };
         session.save(&self.dir)?;
         Ok(me)
     }
@@ -406,7 +406,7 @@ pub async fn import_browser(dir: &Path, mut browser: Browser, jar: Jar) -> Resul
         Error::LoggedOut => Error::Protocol("those cookies are not signed in to TikTok".into()),
         other => other,
     })?;
-    let session = Session { browser: web.browser(), cookies: web.jar(), me: me.clone(), domains, cursors: Default::default() };
+    let session = Session { browser: web.browser(), cookies: web.jar(), me: me.clone(), domains, cursors: Default::default(), guard: None };
     session.save(dir)?;
     Ok(me)
 }

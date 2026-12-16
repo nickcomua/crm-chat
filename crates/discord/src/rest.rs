@@ -1,0 +1,1043 @@
+//! Discord REST API v9 client over `reqwest` (`rustls` + `ring`) with official web headers,
+//! cookie persistence, per-route rate-limit buckets, 2-step GCS attachment uploads, and CDN
+//! URL refresh.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, SET_COOKIE, USER_AGENT};
+use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+use reqwest::{Method, Response, StatusCode};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use tokio::sync::Mutex;
+use twilight_model::channel::Message as WireMessage;
+use twilight_model::user::User as WireUser;
+use url::Url;
+
+use crate::error::{Error, Result};
+use crate::model::UploadMedia;
+use crate::properties::{self, web_headers, ClientProperties, WEB_USER_AGENT};
+use crate::proto::gateway::WirePrivateChannel;
+use crate::proto::rest::{
+    AckRequest, AckResponse, AllowedMentionsRequest, AttachmentUploadSlot,
+    CreateAttachmentsRequest, CreateAttachmentsResponse, CreateMessageRequest, DiscordErrorBody,
+    EditMessageRequest, ExperimentsResponse, MessageAttachmentRequest, MessageReferenceRequest,
+    RefreshUrlsRequest, RefreshUrlsResponse, RemoteAuthLoginRequest, RemoteAuthLoginResponse,
+};
+use crate::session::{now_unix_secs, Session};
+use crate::snowflake;
+use crate::tls;
+use crate::voice;
+
+pub const API_BASE: &str = "https://discord.com/api/v9";
+
+#[derive(Debug, Default)]
+struct RateLimitState {
+    route_to_bucket: HashMap<String, String>,
+    bucket_reset_at: HashMap<String, Instant>,
+    global_reset_at: Option<Instant>,
+}
+
+/// Asynchronous HTTP client for Discord's REST API v9.
+#[derive(Clone)]
+pub struct RestClient {
+    http: reqwest::Client,
+    /// Separate bare client for pre-signed Google Cloud Storage `PUT`s and CDN downloads
+    /// (must not carry Discord `Authorization` or `X-Super-Properties` headers).
+    raw_http: reqwest::Client,
+    session: Arc<Mutex<Option<Session>>>,
+    preauth_cookies: Arc<Mutex<BTreeMap<String, String>>>,
+    preauth_fingerprint: Arc<Mutex<Option<String>>>,
+    rate_limits: Arc<Mutex<RateLimitState>>,
+    fallback_build_number: Arc<Mutex<u64>>,
+    locale: String,
+    timezone: String,
+}
+
+impl RestClient {
+    /// Creates an unauthenticated REST client (used for login, build-number discovery, and probes).
+    pub fn unauthenticated() -> Result<Self> {
+        let http = build_http_client()?;
+        let raw_http = build_http_client()?;
+        Ok(Self {
+            http,
+            raw_http,
+            session: Arc::new(Mutex::new(None)),
+            preauth_cookies: Arc::new(Mutex::new(BTreeMap::new())),
+            preauth_fingerprint: Arc::new(Mutex::new(None)),
+            rate_limits: Arc::new(Mutex::new(RateLimitState::default())),
+            fallback_build_number: Arc::new(Mutex::new(properties::FALLBACK_CLIENT_BUILD_NUMBER)),
+            locale: "en-US".to_owned(),
+            timezone: "UTC".to_owned(),
+        })
+    }
+
+    /// Creates an authenticated REST client bound to a [`Session`].
+    pub fn with_session(session: Session) -> Result<Self> {
+        let locale = session.locale.clone();
+        let timezone = session.timezone.clone();
+        let build_num = session.client_build_number;
+        let http = build_http_client()?;
+        let raw_http = build_http_client()?;
+        Ok(Self {
+            http,
+            raw_http,
+            session: Arc::new(Mutex::new(Some(session))),
+            preauth_cookies: Arc::new(Mutex::new(BTreeMap::new())),
+            preauth_fingerprint: Arc::new(Mutex::new(None)),
+            rate_limits: Arc::new(Mutex::new(RateLimitState::default())),
+            fallback_build_number: Arc::new(Mutex::new(build_num)),
+            locale,
+            timezone,
+        })
+    }
+
+    /// Returns any cookies collected during unauthenticated pre-auth calls.
+    pub async fn preauth_cookies(&self) -> BTreeMap<String, String> {
+        self.preauth_cookies.lock().await.clone()
+    }
+
+    /// Returns a snapshot of the current session (including updated cookies / ack_token).
+    pub async fn session_snapshot(&self) -> Option<Session> {
+        self.session.lock().await.clone()
+    }
+
+    /// Replaces the stored session (e.g., after token rotation or build-number refresh).
+    pub async fn set_session(&self, session: Session) {
+        *self.fallback_build_number.lock().await = session.client_build_number;
+        *self.session.lock().await = Some(session);
+    }
+
+    /// Discovers the current `client_build_number` from `https://discord.com/login` assets
+    /// and caches it in the active session (if any).
+    pub async fn refresh_client_build_number(&self) -> Result<u64> {
+        let build = properties::fetch_client_build_number(&self.raw_http).await?;
+        *self.fallback_build_number.lock().await = build;
+        if let Some(sess) = self.session.lock().await.as_mut() {
+            sess.client_build_number = build;
+            sess.build_number_fetched_at = now_unix_secs();
+        }
+        Ok(build)
+    }
+
+    /// Returns the active `ClientProperties` (consistent across REST and Gateway `IDENTIFY`).
+    pub async fn client_properties(&self) -> ClientProperties {
+        let sess = self.session.lock().await;
+        if let Some(s) = sess.as_ref() {
+            ClientProperties::web(s.client_build_number, &s.locale)
+        } else {
+            let build = *self.fallback_build_number.lock().await;
+            ClientProperties::web(build, &self.locale)
+        }
+    }
+
+    /// Calls `GET /api/v9/experiments` to verify REST connectivity and capture `X-Fingerprint`
+    /// plus initial Discord/Cloudflare cookies.
+    pub async fn fetch_experiments(&self) -> Result<ExperimentsResponse> {
+        let resp: ExperimentsResponse = self
+            .request_json(
+                Method::GET,
+                "GET /experiments",
+                "/experiments",
+                Option::<&()>::None,
+                false,
+            )
+            .await?;
+        if let Some(fp) = &resp.fingerprint {
+            *self.preauth_fingerprint.lock().await = Some(fp.clone());
+            if let Some(sess) = self.session.lock().await.as_mut() {
+                sess.fingerprint = Some(fp.clone());
+            }
+        }
+        Ok(resp)
+    }
+
+    /// Exchanges a Remote Auth v2 `pending_login` ticket for an RSA-encrypted user token.
+    pub async fn exchange_remote_auth_ticket(&self, ticket: String) -> Result<String> {
+        let resp: RemoteAuthLoginResponse = self
+            .request_json(
+                Method::POST,
+                "POST /users/@me/remote-auth/login",
+                "/users/@me/remote-auth/login",
+                Some(&RemoteAuthLoginRequest { ticket }),
+                false,
+            )
+            .await?;
+        Ok(resp.encrypted_token)
+    }
+
+    /// Fetches the logged-in account profile (`GET /api/v9/users/@me`).
+    pub async fn current_user(&self) -> Result<WireUser> {
+        self.request_json(
+            Method::GET,
+            "GET /users/@me",
+            "/users/@me",
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Fetches all private Dialogs and Groups (`GET /api/v9/users/@me/channels`).
+    pub async fn private_channels(&self) -> Result<Vec<WirePrivateChannel>> {
+        self.request_json(
+            Method::GET,
+            "GET /users/@me/channels",
+            "/users/@me/channels",
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Fetches a page of messages in a Dialog, Group, or Forum Topic (newest first).
+    pub async fn messages(
+        &self,
+        target_id: &str,
+        before: Option<&str>,
+        after: Option<&str>,
+        limit: u8,
+    ) -> Result<Vec<WireMessage>> {
+        let (_, channel_id) = snowflake::parse_target_id(target_id)?;
+        let clamped = limit.clamp(1, 100);
+        let mut path = format!("/channels/{channel_id}/messages?limit={clamped}");
+        if let Some(b) = before {
+            let bid = snowflake::parse_id(b)?;
+            path.push_str(&format!("&before={bid}"));
+        }
+        if let Some(a) = after {
+            let aid = snowflake::parse_id(a)?;
+            path.push_str(&format!("&after={aid}"));
+        }
+        self.request_json(
+            Method::GET,
+            &format!("GET /channels/{channel_id}/messages"),
+            &path,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Sends a plain text message or reply (`POST /api/v9/channels/{id}/messages`).
+    pub async fn send_text(
+        &self,
+        target_id: &str,
+        content: &str,
+        reply_to_message_id: Option<&str>,
+        forum_id: Option<&str>,
+    ) -> Result<WireMessage> {
+        let (parsed_forum, channel_id) = snowflake::parse_target_id(target_id)?;
+        let guild_id = forum_id
+            .map(ToOwned::to_owned)
+            .or_else(|| parsed_forum.map(|f| f.to_string()));
+        let message_reference = match reply_to_message_id {
+            Some(mid) => {
+                let mid = snowflake::parse_id(mid)?;
+                Some(MessageReferenceRequest {
+                    kind: 0,
+                    channel_id: Some(channel_id.to_string()),
+                    message_id: mid.to_string(),
+                    guild_id,
+                    fail_if_not_exists: false,
+                })
+            }
+            None => None,
+        };
+        let allowed_mentions = message_reference.as_ref().map(|_| AllowedMentionsRequest {
+            parse: vec!["users".to_owned(), "roles".to_owned(), "everyone".to_owned()],
+            replied_user: Some(true),
+        });
+        let body = CreateMessageRequest {
+            content: Some(content.to_owned()),
+            nonce: snowflake::generate_nonce(),
+            tts: false,
+            flags: None,
+            message_reference,
+            attachments: Vec::new(),
+            allowed_mentions,
+        };
+        self.request_json(
+            Method::POST,
+            &format!("POST /channels/{channel_id}/messages"),
+            &format!("/channels/{channel_id}/messages"),
+            Some(&body),
+            true,
+        )
+        .await
+    }
+
+    /// Edits one of this account's own messages (`PATCH /api/v9/channels/{id}/messages/{mid}`).
+    pub async fn edit_message(
+        &self,
+        target_id: &str,
+        message_id: &str,
+        content: &str,
+    ) -> Result<WireMessage> {
+        let (_, channel_id) = snowflake::parse_target_id(target_id)?;
+        let mid = snowflake::parse_id(message_id)?;
+        self.request_json(
+            Method::PATCH,
+            &format!("PATCH /channels/{channel_id}/messages/:id"),
+            &format!("/channels/{channel_id}/messages/{mid}"),
+            Some(&EditMessageRequest {
+                content: content.to_owned(),
+            }),
+            true,
+        )
+        .await
+    }
+
+    /// Deletes a message (`DELETE /api/v9/channels/{id}/messages/{mid}`).
+    pub async fn delete_message(&self, target_id: &str, message_id: &str) -> Result<()> {
+        let (_, channel_id) = snowflake::parse_target_id(target_id)?;
+        let mid = snowflake::parse_id(message_id)?;
+        self.request_empty(
+            Method::DELETE,
+            &format!("DELETE /channels/{channel_id}/messages/:id"),
+            &format!("/channels/{channel_id}/messages/{mid}"),
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Uploads a file via Discord's 2-step cloud attachment flow and sends a message referencing it.
+    pub async fn send_media(
+        &self,
+        target_id: &str,
+        upload: &UploadMedia,
+        caption: Option<&str>,
+        reply_to_message_id: Option<&str>,
+        forum_id: Option<&str>,
+    ) -> Result<WireMessage> {
+        let (parsed_forum, channel_id) = snowflake::parse_target_id(target_id)?;
+        let uploaded_filename = self
+            .upload_to_cloud(channel_id, &upload.filename, &upload.mime, &upload.bytes)
+            .await?;
+
+        let guild_id = forum_id
+            .map(ToOwned::to_owned)
+            .or_else(|| parsed_forum.map(|f| f.to_string()));
+        let message_reference = match reply_to_message_id {
+            Some(mid) => {
+                let mid = snowflake::parse_id(mid)?;
+                Some(MessageReferenceRequest {
+                    kind: 0,
+                    channel_id: Some(channel_id.to_string()),
+                    message_id: mid.to_string(),
+                    guild_id,
+                    fail_if_not_exists: false,
+                })
+            }
+            None => None,
+        };
+
+        let body = CreateMessageRequest {
+            content: caption.filter(|s| !s.is_empty()).map(ToOwned::to_owned),
+            nonce: snowflake::generate_nonce(),
+            tts: false,
+            flags: None,
+            message_reference,
+            attachments: vec![MessageAttachmentRequest {
+                id: "0".to_owned(),
+                filename: upload.filename.clone(),
+                uploaded_filename,
+                description: upload.description.clone(),
+                duration_secs: None,
+                waveform: None,
+            }],
+            allowed_mentions: None,
+        };
+
+        self.request_json(
+            Method::POST,
+            &format!("POST /channels/{channel_id}/messages"),
+            &format!("/channels/{channel_id}/messages"),
+            Some(&body),
+            true,
+        )
+        .await
+    }
+
+    /// Sends a Discord voice message (`IS_VOICE_MESSAGE` flag, OGG/Opus attachment with duration and waveform).
+    pub async fn send_voice_message(
+        &self,
+        target_id: &str,
+        ogg_opus_bytes: &[u8],
+        duration_secs: Option<f64>,
+        waveform: Option<&[u8]>,
+        reply_to_message_id: Option<&str>,
+        forum_id: Option<&str>,
+    ) -> Result<WireMessage> {
+        let (parsed_forum, channel_id) = snowflake::parse_target_id(target_id)?;
+        let filename = "voice-message.ogg";
+        let uploaded_filename = self
+            .upload_to_cloud(channel_id, filename, "audio/ogg", ogg_opus_bytes)
+            .await?;
+
+        let duration = duration_secs
+            .or_else(|| voice::ogg_opus_duration_secs(ogg_opus_bytes))
+            .unwrap_or(1.0);
+        let samples = match waveform {
+            Some(w) if !w.is_empty() => w.to_vec(),
+            _ => voice::estimate_waveform(ogg_opus_bytes, 64),
+        };
+        let encoded_waveform = voice::encode_waveform(&samples);
+
+        let guild_id = forum_id
+            .map(ToOwned::to_owned)
+            .or_else(|| parsed_forum.map(|f| f.to_string()));
+        let message_reference = match reply_to_message_id {
+            Some(mid) => {
+                let mid = snowflake::parse_id(mid)?;
+                Some(MessageReferenceRequest {
+                    kind: 0,
+                    channel_id: Some(channel_id.to_string()),
+                    message_id: mid.to_string(),
+                    guild_id,
+                    fail_if_not_exists: false,
+                })
+            }
+            None => None,
+        };
+
+        // Discord requires empty content and `flags: 1 << 13` (IS_VOICE_MESSAGE) for voice messages.
+        let body = CreateMessageRequest {
+            content: None,
+            nonce: snowflake::generate_nonce(),
+            tts: false,
+            flags: Some(voice::IS_VOICE_MESSAGE_FLAG),
+            message_reference,
+            attachments: vec![MessageAttachmentRequest {
+                id: "0".to_owned(),
+                filename: filename.to_owned(),
+                uploaded_filename,
+                description: None,
+                duration_secs: Some((duration * 100.0).round() / 100.0),
+                waveform: Some(encoded_waveform),
+            }],
+            allowed_mentions: None,
+        };
+
+        self.request_json(
+            Method::POST,
+            &format!("POST /channels/{channel_id}/messages"),
+            &format!("/channels/{channel_id}/messages"),
+            Some(&body),
+            true,
+        )
+        .await
+    }
+
+    async fn upload_to_cloud(
+        &self,
+        channel_id: u64,
+        filename: &str,
+        mime: &str,
+        bytes: &[u8],
+    ) -> Result<String> {
+        let slot_resp: CreateAttachmentsResponse = self
+            .request_json(
+                Method::POST,
+                &format!("POST /channels/{channel_id}/attachments"),
+                &format!("/channels/{channel_id}/attachments"),
+                Some(&CreateAttachmentsRequest {
+                    files: vec![AttachmentUploadSlot {
+                        id: 0,
+                        filename: filename.to_owned(),
+                        file_size: bytes.len() as u64,
+                    }],
+                }),
+                true,
+            )
+            .await?;
+
+        let target = slot_resp
+            .attachments
+            .into_iter()
+            .next()
+            .ok_or_else(|| Error::Media("Discord returned no attachment upload slot".to_owned()))?;
+
+        let put_resp = self
+            .raw_http
+            .put(&target.upload_url)
+            .header(USER_AGENT, WEB_USER_AGENT)
+            .header(CONTENT_TYPE, mime)
+            .body(bytes.to_vec())
+            .send()
+            .await?;
+
+        if !put_resp.status().is_success() {
+            let status = put_resp.status().as_u16();
+            let detail = put_resp.text().await.unwrap_or_default();
+            return Err(Error::Media(format!(
+                "cloud upload PUT failed (HTTP {status}): {detail}"
+            )));
+        }
+
+        Ok(target.upload_filename)
+    }
+
+    /// Refreshes expiring Discord CDN attachment URLs (`POST /api/v9/attachments/refresh-urls`).
+    pub async fn refresh_attachment_urls(
+        &self,
+        urls: &[String],
+    ) -> Result<HashMap<String, String>> {
+        if urls.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let resp: RefreshUrlsResponse = self
+            .request_json(
+                Method::POST,
+                "POST /attachments/refresh-urls",
+                "/attachments/refresh-urls",
+                Some(&RefreshUrlsRequest {
+                    attachment_urls: urls.to_vec(),
+                }),
+                true,
+            )
+            .await?;
+        Ok(resp
+            .refreshed_urls
+            .into_iter()
+            .map(|r| (r.original, r.refreshed))
+            .collect())
+    }
+
+    /// Downloads media bytes from a Discord CDN URL, automatically refreshing signed URLs
+    /// via `POST /api/v9/attachments/refresh-urls` when expired or rejected.
+    pub async fn download_media_url(&self, url: &str) -> Result<Vec<u8>> {
+        let effective_url = if is_cdn_url_expired(url) {
+            let refreshed = self.refresh_attachment_urls(&[url.to_owned()]).await?;
+            refreshed
+                .get(url)
+                .cloned()
+                .unwrap_or_else(|| url.to_owned())
+        } else {
+            url.to_owned()
+        };
+
+        let first = self
+            .raw_http
+            .get(&effective_url)
+            .header(USER_AGENT, WEB_USER_AGENT)
+            .send()
+            .await?;
+
+        if first.status().is_success() {
+            return Ok(first.bytes().await?.to_vec());
+        }
+
+        // If the signed URL expired in transit (403/404/410), refresh once and retry.
+        if matches!(
+            first.status(),
+            StatusCode::FORBIDDEN | StatusCode::NOT_FOUND | StatusCode::GONE
+        ) && is_discord_cdn_attachment(url)
+        {
+            let refreshed = self.refresh_attachment_urls(&[url.to_owned()]).await?;
+            if let Some(new_url) = refreshed.get(url) {
+                let retry = self
+                    .raw_http
+                    .get(new_url)
+                    .header(USER_AGENT, WEB_USER_AGENT)
+                    .send()
+                    .await?;
+                if retry.status().is_success() {
+                    return Ok(retry.bytes().await?.to_vec());
+                }
+                return Err(Error::Media(format!(
+                    "CDN download failed after refresh (HTTP {})",
+                    retry.status().as_u16()
+                )));
+            }
+        }
+
+        Err(Error::Media(format!(
+            "CDN download failed (HTTP {})",
+            first.status().as_u16()
+        )))
+    }
+
+    /// Adds a reaction (`PUT /api/v9/channels/{id}/messages/{mid}/reactions/{emoji}/@me`).
+    ///
+    /// Pass either a Unicode emoji (e.g. `"🔥"`) or a custom guild emoji (`"name:id"`).
+    pub async fn add_reaction(
+        &self,
+        target_id: &str,
+        message_id: &str,
+        emoji: &str,
+    ) -> Result<()> {
+        let (_, channel_id) = snowflake::parse_target_id(target_id)?;
+        let mid = snowflake::parse_id(message_id)?;
+        let encoded = encode_reaction_emoji(emoji);
+        self.request_empty(
+            Method::PUT,
+            &format!("PUT /channels/{channel_id}/messages/:id/reactions"),
+            &format!("/channels/{channel_id}/messages/{mid}/reactions/{encoded}/@me"),
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Removes this account's own reaction (`DELETE /api/v9/channels/{id}/messages/{mid}/reactions/{emoji}/@me`).
+    pub async fn remove_reaction(
+        &self,
+        target_id: &str,
+        message_id: &str,
+        emoji: &str,
+    ) -> Result<()> {
+        let (_, channel_id) = snowflake::parse_target_id(target_id)?;
+        let mid = snowflake::parse_id(message_id)?;
+        let encoded = encode_reaction_emoji(emoji);
+        self.request_empty(
+            Method::DELETE,
+            &format!("DELETE /channels/{channel_id}/messages/:id/reactions"),
+            &format!("/channels/{channel_id}/messages/{mid}/reactions/{encoded}/@me"),
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Marks messages up to `message_id` as read (`POST /api/v9/channels/{id}/messages/{mid}/ack`).
+    pub async fn ack(&self, target_id: &str, message_id: &str) -> Result<Option<String>> {
+        let (_, channel_id) = snowflake::parse_target_id(target_id)?;
+        let mid = snowflake::parse_id(message_id)?;
+        let current_token = self
+            .session
+            .lock()
+            .await
+            .as_ref()
+            .and_then(|s| s.ack_token.clone());
+
+        let resp: AckResponse = self
+            .request_json(
+                Method::POST,
+                &format!("POST /channels/{channel_id}/messages/:id/ack"),
+                &format!("/channels/{channel_id}/messages/{mid}/ack"),
+                Some(&AckRequest {
+                    token: current_token,
+                }),
+                true,
+            )
+            .await?;
+
+        if let Some(sess) = self.session.lock().await.as_mut() {
+            if resp.token.is_some() {
+                sess.ack_token = resp.token.clone();
+            }
+        }
+        Ok(resp.token)
+    }
+
+    /// Sends a typing indicator (`POST /api/v9/channels/{id}/typing`).
+    pub async fn trigger_typing(&self, target_id: &str) -> Result<()> {
+        let (_, channel_id) = snowflake::parse_target_id(target_id)?;
+        self.request_empty(
+            Method::POST,
+            &format!("POST /channels/{channel_id}/typing"),
+            &format!("/channels/{channel_id}/typing"),
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    async fn request_json<B, T>(
+        &self,
+        method: Method,
+        route_key: &str,
+        path: &str,
+        body: Option<&B>,
+        auth: bool,
+    ) -> Result<T>
+    where
+        B: Serialize,
+        T: DeserializeOwned,
+    {
+        let resp = self.send_with_ratelimit(method, route_key, path, body, auth).await?;
+        let text = resp.text().await?;
+        serde_json::from_str(&text).map_err(|err| {
+            Error::Protocol(format!(
+                "failed to decode Discord response for {route_key}: {err}; body={}",
+                truncate(&text, 300)
+            ))
+        })
+    }
+
+    async fn request_empty<B>(
+        &self,
+        method: Method,
+        route_key: &str,
+        path: &str,
+        body: Option<&B>,
+        auth: bool,
+    ) -> Result<()>
+    where
+        B: Serialize,
+    {
+        let _ = self.send_with_ratelimit(method, route_key, path, body, auth).await?;
+        Ok(())
+    }
+
+    async fn send_with_ratelimit<B: Serialize>(
+        &self,
+        method: Method,
+        route_key: &str,
+        path: &str,
+        body: Option<&B>,
+        auth: bool,
+    ) -> Result<Response> {
+        let url = format!("{API_BASE}{path}");
+
+        for attempt in 0..3u8 {
+            self.wait_for_bucket(route_key).await;
+
+            let (headers, auth_token, cookie_header) = self.build_request_headers(auth).await?;
+            let mut req = self.http.request(method.clone(), &url).headers(headers);
+            if let Some(tok) = auth_token {
+                req = req.header(AUTHORIZATION, tok);
+            }
+            if let Some(cookie) = cookie_header {
+                req = req.header(COOKIE, cookie);
+            }
+            if let Some(payload) = body {
+                req = req.json(payload);
+            }
+
+            let resp = req.send().await?;
+            self.absorb_response_metadata(route_key, &resp).await;
+
+            let status = resp.status();
+            if status.is_success() {
+                return Ok(resp);
+            }
+
+            let content_type = resp
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_owned();
+            let retry_after_header = resp
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.parse::<f64>().ok());
+            let body_text = resp.text().await.unwrap_or_default();
+
+            if status == StatusCode::TOO_MANY_REQUESTS {
+                let parsed = serde_json::from_str::<DiscordErrorBody>(&body_text).ok();
+                let wait_secs = parsed
+                    .as_ref()
+                    .and_then(|e| e.retry_after)
+                    .or(retry_after_header)
+                    .unwrap_or(1.5)
+                    .clamp(0.25, 30.0);
+                if attempt < 2 {
+                    tokio::time::sleep(Duration::from_secs_f64(wait_secs)).await;
+                    continue;
+                }
+                return Err(Error::Api {
+                    status: 429,
+                    code: parsed.as_ref().and_then(|e| e.code),
+                    message: parsed
+                        .and_then(|e| e.message)
+                        .unwrap_or_else(|| "rate limited".to_owned()),
+                    retry_after: Some(wait_secs),
+                });
+            }
+
+            if status == StatusCode::UNAUTHORIZED {
+                return Err(Error::Unauthorized(truncate(&body_text, 300)));
+            }
+
+            // Detect non-JSON Cloudflare / WAF / TLS blocks clearly.
+            if (status == StatusCode::FORBIDDEN || status == StatusCode::SERVICE_UNAVAILABLE)
+                && !content_type.contains("application/json")
+            {
+                return Err(Error::TlsOrCloudflareRejected {
+                    status: status.as_u16(),
+                    detail: format!(
+                        "{route_key} returned non-JSON HTTP {} ({content_type}): {}",
+                        status.as_u16(),
+                        truncate(&body_text, 300)
+                    ),
+                });
+            }
+
+            if let Ok(err_body) = serde_json::from_str::<DiscordErrorBody>(&body_text) {
+                let code = err_body.code;
+                let message = err_body.message.clone();
+                let retry_after = err_body.retry_after;
+                if let Some(captcha) = err_body.into_captcha() {
+                    return Err(Error::CaptchaRequired(Box::new(captcha)));
+                }
+                return Err(Error::Api {
+                    status: status.as_u16(),
+                    code,
+                    message: message.unwrap_or_else(|| truncate(&body_text, 300)),
+                    retry_after,
+                });
+            }
+
+            return Err(Error::Api {
+                status: status.as_u16(),
+                code: None,
+                message: truncate(&body_text, 300),
+                retry_after: retry_after_header,
+            });
+        }
+
+        Err(Error::Api {
+            status: 429,
+            code: None,
+            message: "rate limit retries exhausted".to_owned(),
+            retry_after: None,
+        })
+    }
+
+    async fn build_request_headers(
+        &self,
+        auth: bool,
+    ) -> Result<(http::HeaderMap, Option<String>, Option<String>)> {
+        let sess_guard = self.session.lock().await;
+        let (build_num, locale, timezone, fingerprint, token, cookies) =
+            if let Some(s) = sess_guard.as_ref() {
+                (
+                    s.client_build_number,
+                    s.locale.clone(),
+                    s.timezone.clone(),
+                    s.fingerprint.clone(),
+                    auth.then(|| s.token.clone()),
+                    s.cookie_header(),
+                )
+            } else {
+                if auth {
+                    return Err(Error::Unauthorized("no session token loaded".to_owned()));
+                }
+                let build_num = *self.fallback_build_number.lock().await;
+                let fp = self.preauth_fingerprint.lock().await.clone();
+                let preauth_cookie_header = {
+                    let cookies = self.preauth_cookies.lock().await;
+                    if cookies.is_empty() {
+                        None
+                    } else {
+                        Some(
+                            cookies
+                                .iter()
+                                .map(|(k, v)| format!("{k}={v}"))
+                                .collect::<Vec<_>>()
+                                .join("; "),
+                        )
+                    }
+                };
+                (
+                    build_num,
+                    self.locale.clone(),
+                    self.timezone.clone(),
+                    fp,
+                    None,
+                    preauth_cookie_header,
+                )
+            };
+        drop(sess_guard);
+
+        let props = ClientProperties::web(build_num, &locale);
+        let headers = web_headers(&props, &locale, &timezone, fingerprint.as_deref())?;
+        Ok((headers, token, cookies))
+    }
+
+    async fn wait_for_bucket(&self, route_key: &str) {
+        let sleep_until = {
+            let state = self.rate_limits.lock().await;
+            let now = Instant::now();
+            let global = state.global_reset_at.filter(|&t| t > now);
+            let bucket = state
+                .route_to_bucket
+                .get(route_key)
+                .and_then(|b| state.bucket_reset_at.get(b))
+                .copied()
+                .filter(|&t| t > now);
+            match (global, bucket) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            }
+        };
+        if let Some(until) = sleep_until {
+            tokio::time::sleep_until(tokio::time::Instant::from_std(until)).await;
+        }
+    }
+
+    async fn absorb_response_metadata(&self, route_key: &str, resp: &Response) {
+        // Persist any cookies Discord/Cloudflare updates.
+        let set_cookies: Vec<String> = resp
+            .headers()
+            .get_all(SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok().map(ToOwned::to_owned))
+            .collect();
+        if !set_cookies.is_empty() {
+            let mut sess_guard = self.session.lock().await;
+            if let Some(sess) = sess_guard.as_mut() {
+                for sc in &set_cookies {
+                    sess.absorb_set_cookie(sc);
+                }
+            } else {
+                let mut cookies = self.preauth_cookies.lock().await;
+                for sc in &set_cookies {
+                    if let Some(pair) = sc.split(';').next() {
+                        if let Some((name, value)) = pair.split_once('=') {
+                            let name = name.trim();
+                            let value = value.trim();
+                            if !name.is_empty() && !value.is_empty() {
+                                cookies.insert(name.to_owned(), value.to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Update per-bucket rate limits.
+        let bucket = resp
+            .headers()
+            .get("x-ratelimit-bucket")
+            .and_then(|v| v.to_str().ok())
+            .map(ToOwned::to_owned);
+        let remaining = resp
+            .headers()
+            .get("x-ratelimit-remaining")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u32>().ok());
+        let reset_after = resp
+            .headers()
+            .get("x-ratelimit-reset-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<f64>().ok());
+        let is_global = resp
+            .headers()
+            .get("x-ratelimit-global")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|s| s.eq_ignore_ascii_case("true"));
+
+        if bucket.is_some() || is_global {
+            let mut rl = self.rate_limits.lock().await;
+            if let Some(bucket_id) = bucket {
+                rl.route_to_bucket
+                    .insert(route_key.to_owned(), bucket_id.clone());
+                if remaining == Some(0) {
+                    if let Some(secs) = reset_after {
+                        let wait = Duration::from_secs_f64(secs.clamp(0.05, 60.0));
+                        rl.bucket_reset_at
+                            .insert(bucket_id, Instant::now() + wait);
+                    }
+                }
+            }
+            if is_global {
+                if let Some(secs) = reset_after {
+                    let wait = Duration::from_secs_f64(secs.clamp(0.05, 60.0));
+                    rl.global_reset_at = Some(Instant::now() + wait);
+                }
+            }
+        }
+    }
+}
+
+fn build_http_client() -> Result<reqwest::Client> {
+    let tls_config = tls::http_client_config();
+    reqwest::Client::builder()
+        .tls_backend_preconfigured(tls_config)
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(Error::Http)
+}
+
+/// Encodes a Unicode or custom (`name:id`) reaction emoji for Discord's URL path.
+pub fn encode_reaction_emoji(emoji: &str) -> String {
+    let trimmed = emoji.trim().trim_matches(':');
+    if let Some((name, id)) = trimmed.split_once(':') {
+        let enc_name = utf8_percent_encode(name, NON_ALPHANUMERIC);
+        let enc_id = utf8_percent_encode(id, NON_ALPHANUMERIC);
+        format!("{enc_name}:{enc_id}")
+    } else {
+        utf8_percent_encode(trimmed, NON_ALPHANUMERIC).to_string()
+    }
+}
+
+/// Returns whether a Discord CDN attachment URL carries an expired (or nearly expired) `ex=` hex timestamp.
+pub fn is_cdn_url_expired(raw_url: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw_url) else {
+        return false;
+    };
+    if !is_discord_cdn_attachment(raw_url) {
+        return false;
+    }
+    let Some((_, ex_hex)) = parsed.query_pairs().find(|(k, _)| k == "ex") else {
+        // Unsigned CDN attachment URLs require refresh.
+        return true;
+    };
+    let Ok(ex_secs) = u64::from_str_radix(ex_hex.as_ref(), 16) else {
+        return true;
+    };
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    // Treat links expiring within 60 seconds as expired.
+    ex_secs <= now.saturating_add(60)
+}
+
+fn is_discord_cdn_attachment(raw_url: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw_url) else {
+        return false;
+    };
+    let host = parsed.host_str().unwrap_or("");
+    (host == "cdn.discordapp.com" || host == "media.discordapp.net")
+        && parsed.path().starts_with("/attachments/")
+}
+
+fn truncate(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        s.to_owned()
+    } else {
+        let mut out: String = s.chars().take(max_chars).collect();
+        out.push_str("...");
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encodes_unicode_and_custom_reaction_emojis() {
+        assert_eq!(encode_reaction_emoji("🔥"), "%F0%9F%94%A5");
+        assert_eq!(encode_reaction_emoji("parrot:123456"), "parrot:123456");
+    }
+
+    #[test]
+    fn detects_expired_cdn_urls() {
+        // ex=60000000 -> year 2021 (expired)
+        assert!(is_cdn_url_expired(
+            "https://cdn.discordapp.com/attachments/1/2/photo.png?ex=60000000&is=5ffff000&hm=abc"
+        ));
+        // Unsigned attachment URL -> needs refresh
+        assert!(is_cdn_url_expired(
+            "https://cdn.discordapp.com/attachments/1/2/photo.png"
+        ));
+        // Far future ex=ffffffff -> year 2106 (not expired)
+        assert!(!is_cdn_url_expired(
+            "https://cdn.discordapp.com/attachments/1/2/photo.png?ex=ffffffff&is=60000000&hm=abc"
+        ));
+        // Non-attachment CDN avatar URL -> does not expire
+        assert!(!is_cdn_url_expired(
+            "https://cdn.discordapp.com/avatars/1/hash.png?size=128"
+        ));
+    }
+}

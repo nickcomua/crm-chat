@@ -36,6 +36,7 @@ import { linkPreviewCard } from './linkPreviewView'
 import { type Model, customEmojiShown, isServerId, loadedFile } from './main'
 import { albumCell, mediaBubble, mediaLayout } from './mediaView'
 import { Message } from './message'
+import { selectedNetwork } from './networks'
 import type { Poll } from './poll'
 import { pollView } from './pollView'
 import { customEmojiView, emojiText, richText } from './richText'
@@ -707,20 +708,37 @@ const selectMark = (selected: boolean, h: Html.H<Message>) =>
 const failedActionClass =
   'cursor-pointer border-0 bg-transparent font-semibold text-tg-primary'
 
-/** Under a message Telegram refused: why, and Retry or Delete. */
-const failedRow = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
+/**
+ * Under a message its network refused: why, and Retry or Delete. Telegram's
+ * reasons are codes, which only the banner shows; the other networks' are
+ * sentences the person has to act on, so they stay with the message.
+ */
+const failedRow = (
+  model: Model,
+  chatId: string,
+  line: ChatLine,
+  h: Html.H<Message>,
+) => {
   const messageId = line.id ?? ''
+  const reason =
+    selectedNetwork(model) === 'telegram' ? undefined : line.failed?.error
   return h.div
-    .class('tg-failed mt-1 flex items-center gap-2 text-[13px] text-tg-danger')
+    .class(
+      'tg-failed mt-1 flex max-w-[30rem] items-center gap-2 text-[13px] text-tg-danger',
+    )
     .attr('role', 'alert')
     .children(
       h.span
         .class(
-          'inline-flex size-[18px] items-center justify-center rounded-full bg-tg-danger text-[12px] font-bold text-white',
+          'inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-tg-danger text-[12px] font-bold text-white',
         )
         .attr('aria-hidden', 'true')
         .children('!'),
-      h.span.children('Not sent'),
+      h.span.children(
+        reason === undefined || reason === ''
+          ? 'Not sent'
+          : `Not sent: ${reason}.`,
+      ),
       line.failed?.retry === true
         ? h.button
             .class(failedActionClass)
@@ -860,7 +878,7 @@ const rowView = (
             })
             .on('click', Message.ToggledSelected({ messageId })),
       bubble,
-      line.failed === undefined ? null : failedRow(chat.id, line, h),
+      line.failed === undefined ? null : failedRow(model, chat.id, line, h),
     ),
   ]
 }

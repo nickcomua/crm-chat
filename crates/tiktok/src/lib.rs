@@ -8,8 +8,11 @@
 //! TikTok's CDN with a key the message carries.
 
 mod error;
+pub mod guard;
 pub mod im;
 pub mod login;
+pub mod page;
+pub mod people;
 pub mod proto;
 pub mod push;
 mod qr;
@@ -18,5 +21,6 @@ pub mod sign;
 pub mod web;
 
 pub use error::{Error, Result};
+pub use guard::Guard;
 pub use login::{LoginStep, QrLogin};
 pub use session::{Me, Session};

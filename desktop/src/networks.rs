@@ -80,8 +80,10 @@ pub(crate) type Handler = Box<dyn Fn(Invoke<Wry>) -> bool + Send + Sync>;
 fn clients() -> Vec<(Network, Handler)> {
     vec![
         (Network::WhatsApp, crate::whatsapp::commands()),
+        (Network::Discord, crate::discord::commands()),
         (Network::Messenger, crate::messenger::commands()),
         (Network::Instagram, crate::instagram::commands()),
+        (Network::TikTok, crate::tiktok::commands()),
     ]
 }
 
@@ -126,8 +128,10 @@ pub(crate) const COMMAND_SOURCES: &[&str] = &[
     include_str!("lib.rs"),
     include_str!("networks.rs"),
     include_str!("whatsapp.rs"),
+    include_str!("discord.rs"),
     include_str!("messenger.rs"),
     include_str!("instagram.rs"),
+    include_str!("tiktok.rs"),
     include_str!("linkmedia.rs"),
 ];
 

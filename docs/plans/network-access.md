@@ -113,7 +113,22 @@ network with no entry contacts nothing.
     a Messenger account. The window may go to `facebook.com` and `fbsbx.com`
     and their subdomains only; what those pages load (Facebook's
     `fbcdn.net`) is theirs.
-- **Discord** (`crates/discord`): _to be listed._
+- **Discord** (`crates/discord`):
+  - `https://discord.com`: `/login` and `/assets/*.js` to read the current web
+    `client_build_number` (`crates/discord/src/properties.rs`), and `/api/v9/*`
+    REST endpoints (`API_BASE` in `crates/discord/src/rest.rs`).
+  - `wss://gateway.discord.gg` and the regional `resume_gateway_url`
+    (`wss://gateway-*.discord.gg`) returned by `READY`
+    (`DEFAULT_GATEWAY_URL` in `crates/discord/src/gateway.rs`).
+  - `wss://remote-auth-gateway.discord.gg` for QR Remote Auth v2 login
+    (`REMOTE_AUTH_GATEWAY_URL` in `crates/discord/src/remote_auth.rs`).
+  - `https://cdn.discordapp.com` and `https://media.discordapp.net` for
+    avatars, icons, stickers, and attachment downloads
+    (`crates/discord/src/model.rs`, `crates/discord/src/rest.rs`).
+  - `https://discord-attachments-uploads-prd.storage.googleapis.com` (the
+    pre-signed Google Cloud Storage URL returned by Discord's
+    `POST /api/v9/channels/{id}/attachments` endpoint for two-step media
+    uploads, in `crates/discord/src/rest.rs`).
 - **TikTok** (`crates/tiktok`):
   - `https://www.tiktok.com`: the pages that say who is logged in and which
     IM hosts the account uses, and the QR login (`login.rs`). While a QR code
@@ -126,6 +141,12 @@ network with no entry contacts nothing.
     messages are pushed over (`push.rs`).
   - Photos: the CDN addresses each message carries (`Im::download`). The
     files are encrypted, and the key is in the message.
+  - People's names and pictures: `https://www.tiktok.com/tiktok/v1/im/user/profile/`
+    (`people.rs`), and the CDN address it gives for each picture.
+  - The login, in the desktop app only: TikTok's own page in a window of its
+    own (`desktop/src/tiktok_login.rs`), opened when the person adds a TikTok
+    account. The window may go to `tiktok.com` and its subdomains only; what
+    that page loads is TikTok's.
 - **Link media** (`crates/linkmedia`), in the desktop and Android shells.
   A site is contacted only when the person presses play or download on one
   of its links, and only that site and the CDN its answer names (below,
@@ -243,11 +264,11 @@ network with no entry contacts nothing.
   the attempts.
 - Nothing checks yet that a network's crate reaches only its listed hosts.
   Each lands with its client.
-- The in-app login windows (Messenger, Instagram) load the network's own
+- The in-app login windows (Messenger, Instagram, TikTok) load the network's own
   pages. Each is a second window without the page's commands (the
   capability names the main window only). The `stay-local` plugin keeps its
   navigations to that network's hosts (Facebook's for Messenger;
-  `instagram.com` and `fbsbx.com` for Instagram); what those pages load
+  `instagram.com` and `fbsbx.com` for Instagram; TikTok's for TikTok); what those pages load
   themselves is not held back.
 
 `integration/` fetches what its tests need (BWS secrets, browsers). The app

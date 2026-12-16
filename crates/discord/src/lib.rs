@@ -1,3 +1,37 @@
-//! Discord accounts: a user-account client (gateway and REST), mapped into the page model in `crm-chat-core`.
+//! Discord user-account client for `crm-chat`.
 //!
-//! Design: `docs/plans/networks.md`.
+//! Covers personal Discord accounts over Gateway v9 (`zlib-stream`), REST API v9,
+//! and QR Remote Auth v2 (`wss://remote-auth-gateway.discord.gg/?v=2`) using pure-Rust
+//! `rustls` (`ring` + `webpki-roots`).
+//!
+//! Vocabulary (`GLOSSARY.md` and `docs/plans/networks.md`):
+//! - A Discord DM is a [`ChatKind::Dialog`].
+//! - A Discord group DM is a [`ChatKind::Group`].
+//! - A Discord server (guild) is a [`ChatKind::Forum`] and its text channels and
+//!   threads are its [`Topic`]s. A Discord channel is never called a `Channel`.
+
+pub mod client;
+pub mod error;
+pub mod gateway;
+pub mod model;
+pub mod properties;
+pub mod proto;
+pub mod qr;
+pub mod remote_auth;
+pub mod rest;
+pub mod session;
+pub mod snowflake;
+pub mod tls;
+pub mod voice;
+
+pub use client::{probe_unauthenticated, Client, ProbeReport};
+pub use error::{CaptchaChallenge, Error, Result};
+pub use model::{
+    Account, ChatKind, ChatPreview, ConnectionState, HistoryPage, LiveEvent, Media, MediaKind,
+    Message, QrLoginEvent, Reaction, Reply, Sender, Topic, TopicKind, UploadMedia,
+};
+pub use properties::ClientProperties;
+pub use proto::remote_auth::ScannedUser;
+pub use qr::{render_qr_terminal, write_qr_png};
+pub use remote_auth::{PendingQrLogin, QrPollState};
+pub use session::{Session, SessionStore};

@@ -36,7 +36,7 @@ impl Chat {
         let web = Arc::new(Web::new(session.browser.clone(), session.cookies.clone())?);
         // Also refreshes the cookies the IM requests need (msToken, ttwid).
         let (me, domains) = login::whoami(&web).await?;
-        let im = Im::new(web, me, domains);
+        let im = Im::new(web, me, domains).with_guard(session.guard);
         let inbox = im.inbox(0).await;
         save(&im, dir)?;
         let inbox = inbox?;
