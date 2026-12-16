@@ -8,8 +8,10 @@
 //! accounts open:
 //!
 //! ```text
-//! cargo run -p crm-chat-messenger --example messenger_page_check
+//! cargo run -p crm-chat-messenger --example messenger_page_check [list]
 //! ```
+//!
+//! `list` sends nothing: it opens the accounts and checks the chat list.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -102,7 +104,7 @@ async fn same_file(accounts: &Accounts, id: &str, message: &Message, sent: &[u8]
     Ok(data == base64::engine::general_purpose::STANDARD.encode(sent))
 }
 
-async fn run(root: &Path) -> Checked<()> {
+async fn run(root: &Path, list: bool) -> Checked<()> {
     let user = |id: &str| -> Checked<String> {
         Ok(Session::load(&root.join(id))
             .map_err(|e| e.to_string())?
@@ -121,9 +123,21 @@ async fn run(root: &Path) -> Checked<()> {
     let accounts = Accounts::new(root, receipts.clone());
     let open = accounts.restore().await?;
     check("restore opens both accounts", open.len() == 2)?;
-    for id in ["a", "b"] {
+    for (id, dialog) in [("a", &at_a), ("b", &at_b)] {
         let chats = accounts.chat_previews(id).await?;
-        println!("     {id}: {} chats in the list", chats.len());
+        // A chat nobody could name is titled by its id.
+        let named = chats
+            .iter()
+            .filter(|chat| chat.title.chars().any(char::is_alphabetic))
+            .count();
+        println!(
+            "     {id}: {} chats in the list, {named} named",
+            chats.len()
+        );
+        if let Some(chat) = chats.iter().find(|chat| chat.id == *dialog) {
+            let named = chat.title.chars().any(char::is_alphabetic);
+            println!("     {id}: the dialog is listed, named: {named}");
+        }
         let first = accounts.updates(id, true).await?;
         check(
             "the first poll says the connection",
@@ -131,11 +145,19 @@ async fn run(root: &Path) -> Checked<()> {
         )?;
     }
 
+    if list {
+        accounts.close().await;
+        return Ok(());
+    }
+
     pace().await;
     let text = format!("page check {stamp}");
     let hello = accounts.send_message("b", &at_b, &text, None).await?;
     let got = received(&accounts, "a", &at_a, &hello.id).await?;
-    check("text b -> a arrives live", got.text == text && !got.outgoing)?;
+    check(
+        "text b -> a arrives live",
+        got.text == text && !got.outgoing,
+    )?;
     let named = got.sender.as_ref().is_some_and(|s| !s.name.is_empty());
     println!("     the sender has a name: {named}");
 
@@ -220,7 +242,9 @@ async fn run(root: &Path) -> Checked<()> {
         .mark_read("a", &at_a, std::slice::from_ref(&last.id))
         .await?;
     let read = wait(&accounts, "b", &at_b, |event| match event {
-        LiveEvent::Preview { preview } => preview.read_outbox.parse::<i64>().ok().filter(|r| *r > 0),
+        LiveEvent::Preview { preview } => {
+            preview.read_outbox.parse::<i64>().ok().filter(|r| *r > 0)
+        }
         _ => None,
     })
     .await?;
@@ -243,7 +267,10 @@ async fn run(root: &Path) -> Checked<()> {
     )?;
     // The dialog's part from before it was encrypted, if Messenger has one.
     match accounts.messages("a", &format!("a:m:{b}"), None).await {
-        Ok(list) => println!("     mailbox history of the dialog: {} messages", list.len()),
+        Ok(list) => println!(
+            "     mailbox history of the dialog: {} messages",
+            list.len()
+        ),
         Err(error) => println!("     mailbox history of the dialog: {}", masked(&error)),
     }
     accounts.close().await;
@@ -281,7 +308,7 @@ async fn main() {
     let root = std::env::var_os("HOME")
         .map(|home| PathBuf::from(home).join(".local/share/crm-chat-dev/messenger"))
         .expect("HOME is set");
-    if let Err(error) = run(&root).await {
+    if let Err(error) = run(&root, std::env::args().nth(1).as_deref() == Some("list")).await {
         eprintln!("stopped: {}", masked(&error));
         std::process::exit(1);
     }

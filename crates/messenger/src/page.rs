@@ -541,6 +541,13 @@ fn fresh_part_name() -> String {
     format!("{nanos}-{}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
+/// A downloaded file's name on disk, from the message it came with: file ids
+/// start over with the app, the files stay.
+fn file_name(key: &str) -> String {
+    use sha2::Digest;
+    hex::encode(sha2::Sha256::digest(key.as_bytes()))
+}
+
 /// Part `name` of an account, when it is a name `fresh_part_name` makes.
 fn part_path(account: &Path, name: &str) -> Result<PathBuf, String> {
     let valid = !name.is_empty()
@@ -867,7 +874,7 @@ impl Accounts {
             .and_then(|at| lock(&live.files).get(at).cloned())
             .ok_or("FILE_NOT_FOUND")?;
         let dir = self.dir(id).join(FILES);
-        let path = dir.join(format!("{file_id}-{}", key.len()));
+        let path = dir.join(file_name(&key));
         if !path.is_file() {
             let bytes = live
                 .client()
@@ -877,7 +884,12 @@ impl Accounts {
             tokio::fs::create_dir_all(&dir)
                 .await
                 .map_err(|error| error.to_string())?;
-            tokio::fs::write(&path, bytes)
+            // Whole or not at all: what is at `path` is served as it is.
+            let partial = dir.join(fresh_part_name());
+            tokio::fs::write(&partial, bytes)
+                .await
+                .map_err(|error| error.to_string())?;
+            tokio::fs::rename(&partial, &path)
                 .await
                 .map_err(|error| error.to_string())?;
         }
@@ -1030,6 +1042,14 @@ mod tests {
         assert!(local("acc", "acc:x").is_err());
         assert!(part_path(Path::new("/x"), "123-4").is_ok());
         assert!(part_path(Path::new("/x"), "../../a").is_err());
+    }
+
+    #[test]
+    fn a_downloaded_file_is_named_by_its_message() {
+        let name = file_name("mid.1#0");
+        assert_eq!(name, file_name("mid.1#0"));
+        assert_ne!(name, file_name("mid.2#0"));
+        assert!(name.bytes().all(|byte| byte.is_ascii_hexdigit()));
     }
 
     #[test]
