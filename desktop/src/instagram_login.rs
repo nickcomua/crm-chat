@@ -13,38 +13,24 @@ use std::sync::{Mutex, PoisonError};
 use crm_chat_core::AuthStep;
 use crm_chat_instagram::page::Accounts;
 use crm_chat_instagram::{BrowserIdentity, Cookie, CookieJar};
-use tauri::{Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::Url;
+
+use crate::login_window::{LoginPage, LoginWindow};
 
 const LOGIN_PAGE: &str = "https://www.instagram.com/accounts/login/";
-const LABEL: &str = "instagram-login-";
 
 /// Why each login ended without an account, for the page's next poll.
 static FAILED: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
-fn label(id: &str) -> String {
-    format!("{LABEL}{id}")
-}
-
-/// Whether a window is an Instagram login.
-pub(crate) fn is_login(label: &str) -> bool {
-    label.starts_with(LABEL)
-}
-
-/// The pages a login window may show: Instagram's, and the frames its login
-/// puts its own checks in (`fbsbx.com`). "Log in with Facebook" leaves for
-/// Facebook's site, so it does not open here.
-pub(crate) fn allows(url: &Url) -> bool {
-    if url.scheme() == "about" {
-        return true;
-    }
-    url.scheme() == "https"
-        && url.host_str().is_some_and(|host| {
-            ["instagram.com", "fbsbx.com"].iter().any(|site| {
-                host.strip_suffix(site)
-                    .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
-            })
-        })
-}
+/// The window shows Instagram's pages, and the frames its login puts its own
+/// checks in (`fbsbx.com`). "Log in with Facebook" leaves for Facebook's
+/// site, so it does not open here.
+pub(crate) const LOGIN: LoginPage = LoginPage {
+    label: "instagram-login-",
+    title: "Log in to Instagram",
+    page: LOGIN_PAGE,
+    sites: &["instagram.com", "fbsbx.com"],
+};
 
 /// Whether the window has left the login: on these pages Instagram still
 /// asks for a password, a code, or who the person is, and a session it has
@@ -93,13 +79,11 @@ fn jar(cookies: Vec<tauri::webview::Cookie<'static>>) -> CookieJar {
 
 /// The window's login, once Instagram has let the person in. Waits for the
 /// window's thread, so never call it on that thread.
-fn read(window: &WebviewWindow) -> Result<Option<(CookieJar, BrowserIdentity)>, String> {
-    let text = |error: tauri::Error| error.to_string();
-    if !past_login(&window.url().map_err(text)?) {
+fn read(window: &LoginWindow) -> Result<Option<(CookieJar, BrowserIdentity)>, String> {
+    if !past_login(&window.url()?) {
         return Ok(None);
     }
-    let site = LOGIN_PAGE.parse().expect("a fixed URL parses");
-    let cookies = jar(window.cookies_for_url(site).map_err(text)?);
+    let cookies = jar(window.cookies(LOGIN_PAGE)?);
     let has = |name: &str| cookies.get(name).is_some_and(|value| !value.is_empty());
     if !["sessionid", "csrftoken", "ds_user_id"]
         .into_iter()
@@ -128,19 +112,7 @@ fn failed(id: &str, error: Option<String>) -> Option<String> {
 pub(crate) fn begin(app: &tauri::AppHandle, id: &str) -> Result<AuthStep, String> {
     crm_chat_instagram::page::valid_id(id)?;
     failed(id, None);
-    if let Some(window) = app.get_webview_window(&label(id)) {
-        let _ = window.set_focus();
-    } else {
-        let page = LOGIN_PAGE.parse().expect("a fixed URL parses");
-        WebviewWindowBuilder::new(app, label(id), WebviewUrl::External(page))
-            .title("Log in to Instagram")
-            .inner_size(480.0, 720.0)
-            .devtools(false)
-            // Each account logs in from a clean browser.
-            .incognito(true)
-            .build()
-            .map_err(|error| error.to_string())?;
-    }
+    LoginWindow::open(app, &LOGIN, id)?;
     Ok(AuthStep::Window { id: id.to_owned() })
 }
 
@@ -154,7 +126,7 @@ pub(crate) async fn poll(
         return Ok(step);
     }
     let waiting = AuthStep::Window { id: id.to_owned() };
-    let Some(window) = app.get_webview_window(&label(id)) else {
+    let Some(window) = LoginWindow::get(app, &LOGIN, id)? else {
         let error = failed(id, None);
         let error = error.unwrap_or_else(|| "The Instagram login window was closed.".to_owned());
         // The page polls until the person leaves the login: it keeps saying why.
@@ -168,7 +140,7 @@ pub(crate) async fn poll(
     let Some((cookies, identity)) = login else {
         return Ok(waiting);
     };
-    let _ = window.destroy();
+    window.close();
     match accounts.finish_login(id, cookies, identity).await {
         Ok(Some(step)) => Ok(step),
         Ok(None) => Ok(waiting),
@@ -182,8 +154,8 @@ pub(crate) async fn poll(
 /// Closes the login window of an account given up.
 pub(crate) fn end(app: &tauri::AppHandle, id: &str) {
     failed(id, None);
-    if let Some(window) = app.get_webview_window(&label(id)) {
-        let _ = window.destroy();
+    if let Ok(Some(window)) = LoginWindow::get(app, &LOGIN, id) {
+        window.close();
     }
 }
 
@@ -197,22 +169,22 @@ mod tests {
 
     #[test]
     fn the_login_window_shows_instagram_only() {
-        assert!(allows(&url(LOGIN_PAGE)));
-        assert!(allows(&url("https://instagram.com/")));
-        assert!(allows(&url("https://www.fbsbx.com/captcha/")));
-        assert!(allows(&url("about:blank")));
-        assert!(!allows(&url("http://www.instagram.com/")));
-        assert!(!allows(&url("https://notinstagram.com/")));
-        assert!(!allows(&url("https://instagram.com.example.org/")));
-        assert!(!allows(&url("https://www.facebook.com/")));
-        assert!(!allows(&url("tauri://localhost/")));
+        assert!(LOGIN.allows(&url(LOGIN_PAGE)));
+        assert!(LOGIN.allows(&url("https://instagram.com/")));
+        assert!(LOGIN.allows(&url("https://www.fbsbx.com/captcha/")));
+        assert!(LOGIN.allows(&url("about:blank")));
+        assert!(!LOGIN.allows(&url("http://www.instagram.com/")));
+        assert!(!LOGIN.allows(&url("https://notinstagram.com/")));
+        assert!(!LOGIN.allows(&url("https://instagram.com.example.org/")));
+        assert!(!LOGIN.allows(&url("https://www.facebook.com/")));
+        assert!(!LOGIN.allows(&url("tauri://localhost/")));
     }
 
     #[test]
     fn only_its_own_windows_are_its_logins() {
-        assert!(is_login(&label("0b9c3c5e")));
-        assert!(!is_login("main"));
-        assert!(!is_login("messenger-login-0b9c3c5e"));
+        assert!(LOGIN.owns(&format!("{}{}", LOGIN.label, "0b9c3c5e")));
+        assert!(!LOGIN.owns("main"));
+        assert!(!LOGIN.owns("messenger-login-0b9c3c5e"));
     }
 
     #[test]

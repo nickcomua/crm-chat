@@ -12,18 +12,16 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crm_chat_core::AuthStep;
-use crm_chat_tiktok::Guard;
 use crm_chat_tiktok::page::{Accounts, WindowLogin};
 use crm_chat_tiktok::web::{Browser, Jar};
+use crm_chat_tiktok::Guard;
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
-use tauri::{Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::Url;
+
+use crate::login_window::{self, LoginPage, LoginWindow};
 
 const LOGIN_PAGE: &str = "https://www.tiktok.com/login";
 const SITE: &str = "https://www.tiktok.com/";
-const LABEL: &str = "tiktok-login-";
-/// How long the window may take to answer a question.
-const ANSWER_WAIT: Duration = Duration::from_secs(5);
 /// How long a logged-in page may take to store its signing key. Without one
 /// the account's messages go out unsigned.
 const KEY_WAIT: Duration = Duration::from_secs(20);
@@ -76,32 +74,19 @@ struct Stored {
     found: Vec<Option<String>>,
 }
 
-fn label(id: &str) -> String {
-    format!("{LABEL}{id}")
-}
-
-/// Whether a window is a TikTok login.
-pub(crate) fn is_login(label: &str) -> bool {
-    label.starts_with(LABEL)
-}
-
-/// The pages a login window may show: TikTok's. Its login, captcha and
-/// identity check are all its own pages; "Continue with Google" and the like
-/// are other sites', and Google refuses such a window anyway.
-pub(crate) fn allows(url: &Url) -> bool {
-    if url.scheme() == "about" {
-        return true;
-    }
-    url.scheme() == "https"
-        && url.host_str().is_some_and(|host| {
-            host.strip_suffix("tiktok.com")
-                .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
-        })
-}
+/// The window shows TikTok's pages. Its login, captcha and identity check are
+/// all its own; "Continue with Google" and the like are other sites', and
+/// Google refuses such a window anyway.
+pub(crate) const LOGIN: LoginPage = LoginPage {
+    label: "tiktok-login-",
+    title: "Log in to TikTok",
+    page: LOGIN_PAGE,
+    sites: &["tiktok.com"],
+};
 
 /// Whether the window has left the login and its checks.
 fn past_login(url: &Url) -> bool {
-    allows(url)
+    LOGIN.allows(url)
         && url.scheme() == "https"
         && !["/login", "/signup", "/passport"]
             .iter()
@@ -119,19 +104,6 @@ fn jar(cookies: Vec<tauri::webview::Cookie<'static>>) -> Jar {
     jar
 }
 
-/// Asks the window's page. `None` when it does not answer, as between two
-/// pages. Waits for the window's thread, so never call it on that thread.
-fn ask<T: DeserializeOwned>(window: &WebviewWindow, script: &str) -> Result<Option<T>, String> {
-    let (said, hears) = std::sync::mpsc::channel();
-    window
-        .eval_with_callback(script, move |json| {
-            let _ = said.send(json);
-        })
-        .map_err(|error| error.to_string())?;
-    let answer = hears.recv_timeout(ANSWER_WAIT).ok();
-    Ok(answer.and_then(|json| serde_json::from_str(&json).ok()))
-}
-
 fn wanted() -> String {
     let keys = serde_json::json!([Guard::KEYS, Guard::TICKET]).to_string();
     STORED.replace("WANTED", &keys)
@@ -140,20 +112,18 @@ fn wanted() -> String {
 /// The window's login, once TikTok has let the person in and its page has
 /// stored its signing key (or `key_is_late`).
 fn read(
-    window: &WebviewWindow,
+    window: &LoginWindow,
     key_is_late: impl Fn() -> bool,
 ) -> Result<Option<WindowLogin>, String> {
-    let text = |error: tauri::Error| error.to_string();
-    if !past_login(&window.url().map_err(text)?) {
+    if !past_login(&window.url()?) {
         return Ok(None);
     }
-    let site = SITE.parse().expect("a fixed URL parses");
-    let cookies = jar(window.cookies_for_url(site).map_err(text)?);
+    let cookies = jar(window.cookies(SITE)?);
     if cookies.get("sessionid").is_none() {
         return Ok(None);
     }
     let late = key_is_late();
-    let Some(stored) = ask::<Stored>(window, &wanted())? else {
+    let Some(stored) = login_window::ask::<Stored>(window, &wanted())? else {
         return Ok(None);
     };
     let Some(identity) = crate::messenger_login::browser(window)? else {
@@ -184,19 +154,7 @@ fn logins<T>(work: impl FnOnce(&mut HashMap<String, Login>) -> T) -> T {
 pub(crate) fn begin(app: &tauri::AppHandle, id: &str) -> Result<AuthStep, String> {
     crm_chat_tiktok::page::valid_id(id)?;
     logins(|all| all.remove(id));
-    if let Some(window) = app.get_webview_window(&label(id)) {
-        let _ = window.set_focus();
-    } else {
-        let page = LOGIN_PAGE.parse().expect("a fixed URL parses");
-        WebviewWindowBuilder::new(app, label(id), WebviewUrl::External(page))
-            .title("Log in to TikTok")
-            .inner_size(480.0, 760.0)
-            .devtools(false)
-            // Each account logs in from a clean browser.
-            .incognito(true)
-            .build()
-            .map_err(|error| error.to_string())?;
-    }
+    LoginWindow::open(app, &LOGIN, id)?;
     Ok(AuthStep::Window { id: id.to_owned() })
 }
 
@@ -210,7 +168,7 @@ pub(crate) async fn poll(
         return Ok(step);
     }
     let waiting = AuthStep::Window { id: id.to_owned() };
-    let Some(window) = app.get_webview_window(&label(id)) else {
+    let Some(window) = LoginWindow::get(app, &LOGIN, id)? else {
         // The page polls until the person leaves the login: it keeps saying why.
         return Err(logins(|all| match all.get(id) {
             Some(Login::Failed(error)) => error.clone(),
@@ -230,7 +188,7 @@ pub(crate) async fn poll(
     let Some(login) = login else {
         return Ok(waiting);
     };
-    let _ = window.destroy();
+    window.close();
     accounts.finish_login(id, login).await.inspect_err(|error| {
         logins(|all| all.insert(id.to_owned(), Login::Failed(error.clone())));
     })
@@ -251,8 +209,8 @@ fn key_is_late(all: &mut HashMap<String, Login>, id: &str) -> bool {
 /// Closes the login window of an account given up.
 pub(crate) fn end(app: &tauri::AppHandle, id: &str) {
     logins(|all| all.remove(id));
-    if let Some(window) = app.get_webview_window(&label(id)) {
-        let _ = window.destroy();
+    if let Ok(Some(window)) = LoginWindow::get(app, &LOGIN, id) {
+        window.close();
     }
 }
 
@@ -266,15 +224,15 @@ mod tests {
 
     #[test]
     fn the_login_window_shows_tiktok_only() {
-        assert!(allows(&url(LOGIN_PAGE)));
-        assert!(allows(&url("https://m.tiktok.com/login/")));
-        assert!(allows(&url("about:blank")));
-        assert!(!allows(&url("http://www.tiktok.com/")));
-        assert!(!allows(&url("https://nottiktok.com/")));
-        assert!(!allows(&url("https://tiktok.com.example.org/")));
-        assert!(!allows(&url("https://accounts.google.com/")));
-        assert!(!allows(&url("tauri://localhost/")));
-        assert!(is_login(&label("a")) && !is_login("main"));
+        assert!(LOGIN.allows(&url(LOGIN_PAGE)));
+        assert!(LOGIN.allows(&url("https://m.tiktok.com/login/")));
+        assert!(LOGIN.allows(&url("about:blank")));
+        assert!(!LOGIN.allows(&url("http://www.tiktok.com/")));
+        assert!(!LOGIN.allows(&url("https://nottiktok.com/")));
+        assert!(!LOGIN.allows(&url("https://tiktok.com.example.org/")));
+        assert!(!LOGIN.allows(&url("https://accounts.google.com/")));
+        assert!(!LOGIN.allows(&url("tauri://localhost/")));
+        assert!(LOGIN.owns(&format!("{}{}", LOGIN.label, "a")) && !LOGIN.owns("main"));
     }
 
     #[test]

@@ -108,7 +108,7 @@ network with no entry contacts nothing.
     `https://scontent.xx.fbcdn.net` when the page shows them
     (`e2ee/media.rs`). Media of a chat that is not encrypted comes from the
     Facebook CDN URL its message names.
-  - The login, in the desktop app only: Facebook's own pages in a window of
+  - The login: Facebook's own pages in a window of
     its own (`desktop/src/messenger_login.rs`), opened when the person adds
     a Messenger account. The window may go to `facebook.com` and `fbsbx.com`
     and their subdomains only; what those pages load (Facebook's
@@ -143,7 +143,7 @@ network with no entry contacts nothing.
     files are encrypted, and the key is in the message.
   - People's names and pictures: `https://www.tiktok.com/tiktok/v1/im/user/profile/`
     (`people.rs`), and the CDN address it gives for each picture.
-  - The login, in the desktop app only: TikTok's own page in a window of its
+  - The login: TikTok's own page in a window of its
     own (`desktop/src/tiktok_login.rs`), opened when the person adds a TikTok
     account. The window may go to `tiktok.com` and its subdomains only; what
     that page loads is TikTok's.
@@ -265,9 +265,12 @@ network with no entry contacts nothing.
 - Nothing checks yet that a network's crate reaches only its listed hosts.
   Each lands with its client.
 - The in-app login windows (Messenger, Instagram, TikTok) load the network's own
-  pages. Each is a second window without the page's commands (the
-  capability names the main window only). The `stay-local` plugin keeps its
-  navigations to that network's hosts (Facebook's for Messenger;
+  pages (`desktop/src/login_window.rs`). On the desktop each is a second
+  window without the page's commands (the capability names the main window
+  only), and the `stay-local` plugin keeps its navigations to that network's
+  hosts. On Android it is a WebView with none of the app's bridges and a
+  profile of its own, and `LoginPlugin.kt` keeps its navigations to the same
+  hosts (Facebook's for Messenger;
   `instagram.com` and `fbsbx.com` for Instagram; TikTok's for TikTok); what those pages load
   themselves is not held back.
 

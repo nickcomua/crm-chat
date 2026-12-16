@@ -9,18 +9,16 @@
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
 
 use crm_chat_core::AuthStep;
 use crm_chat_messenger::page::Accounts;
 use crm_chat_messenger::{BrowserIdentity, Cookie, CookieJar};
 use serde::Deserialize;
-use tauri::{Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::Url;
+
+use crate::login_window::{self, LoginPage, LoginWindow};
 
 const LOGIN_PAGE: &str = "https://www.facebook.com/login/";
-const LABEL: &str = "messenger-login-";
-/// How long the window may take to say what browser it is.
-const IDENTITY_WAIT: Duration = Duration::from_secs(5);
 /// What the window's browser says of itself in its requests.
 const IDENTITY: &str = "(() => {
   const data = navigator.userAgentData;
@@ -91,36 +89,21 @@ impl Browser {
     }
 }
 
-fn label(id: &str) -> String {
-    format!("{LABEL}{id}")
-}
-
-/// Whether a window is a Messenger login.
-pub(crate) fn is_login(label: &str) -> bool {
-    label.starts_with(LABEL)
-}
-
-/// The pages a login window may show: Facebook's, and the frames its login
-/// puts its own checks in (`fbsbx.com`).
-pub(crate) fn allows(url: &Url) -> bool {
-    if url.scheme() == "about" {
-        return true;
-    }
-    url.scheme() == "https"
-        && url.host_str().is_some_and(|host| {
-            ["facebook.com", "fbsbx.com"].iter().any(|site| {
-                host.strip_suffix(site)
-                    .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
-            })
-        })
-}
+/// The window shows Facebook's pages, and the frames its login puts its own
+/// checks in (`fbsbx.com`).
+pub(crate) const LOGIN: LoginPage = LoginPage {
+    label: "messenger-login-",
+    title: "Log in to Messenger",
+    page: LOGIN_PAGE,
+    sites: &["facebook.com", "fbsbx.com"],
+};
 
 /// Whether the window has left the login: Facebook sets the session's
 /// cookies before it asks for a code or to confirm who it is, and they are
 /// good only once the person is through.
 fn past_login(url: &Url) -> bool {
     let path = url.path();
-    allows(url)
+    LOGIN.allows(url)
         && url.scheme() == "https"
         && ![
             "/login",
@@ -157,13 +140,11 @@ fn jar(cookies: Vec<tauri::webview::Cookie<'static>>) -> CookieJar {
 
 /// The window's login, once Facebook has let the person in. Waits for the
 /// window's thread, so never call it on that thread.
-fn read(window: &WebviewWindow) -> Result<Option<(CookieJar, BrowserIdentity)>, String> {
-    let text = |error: tauri::Error| error.to_string();
-    if !past_login(&window.url().map_err(text)?) {
+fn read(window: &LoginWindow) -> Result<Option<(CookieJar, BrowserIdentity)>, String> {
+    if !past_login(&window.url()?) {
         return Ok(None);
     }
-    let site = LOGIN_PAGE.parse().expect("a fixed URL parses");
-    let cookies = jar(window.cookies_for_url(site).map_err(text)?);
+    let cookies = jar(window.cookies(LOGIN_PAGE)?);
     if cookies.get("c_user").is_none() || cookies.get("xs").is_none() {
         return Ok(None);
     }
@@ -173,19 +154,8 @@ fn read(window: &WebviewWindow) -> Result<Option<(CookieJar, BrowserIdentity)>, 
 /// What browser the window is; `None` when it does not answer, as it may
 /// not between two pages: the next poll asks again. Instagram's and TikTok's
 /// login windows read it here too.
-pub(crate) fn browser(window: &WebviewWindow) -> Result<Option<BrowserIdentity>, String> {
-    let (said, hears) = std::sync::mpsc::channel();
-    window
-        .eval_with_callback(IDENTITY, move |json| {
-            let _ = said.send(json);
-        })
-        .map_err(|error| error.to_string())?;
-    let Ok(json) = hears.recv_timeout(IDENTITY_WAIT) else {
-        return Ok(None);
-    };
-    Ok(serde_json::from_str::<Browser>(&json)
-        .ok()
-        .map(Browser::identity))
+pub(crate) fn browser(window: &LoginWindow) -> Result<Option<BrowserIdentity>, String> {
+    Ok(login_window::ask::<Browser>(window, IDENTITY)?.map(Browser::identity))
 }
 
 fn failed(id: &str, error: Option<String>) -> Option<String> {
@@ -201,19 +171,7 @@ fn failed(id: &str, error: Option<String>) -> Option<String> {
 pub(crate) fn begin(app: &tauri::AppHandle, id: &str) -> Result<AuthStep, String> {
     crm_chat_messenger::page::valid_id(id)?;
     failed(id, None);
-    if let Some(window) = app.get_webview_window(&label(id)) {
-        let _ = window.set_focus();
-    } else {
-        let page = LOGIN_PAGE.parse().expect("a fixed URL parses");
-        WebviewWindowBuilder::new(app, label(id), WebviewUrl::External(page))
-            .title("Log in to Messenger")
-            .inner_size(480.0, 720.0)
-            .devtools(false)
-            // Each account logs in from a clean browser.
-            .incognito(true)
-            .build()
-            .map_err(|error| error.to_string())?;
-    }
+    LoginWindow::open(app, &LOGIN, id)?;
     Ok(AuthStep::Window { id: id.to_owned() })
 }
 
@@ -227,7 +185,7 @@ pub(crate) async fn poll(
         return Ok(step);
     }
     let waiting = AuthStep::Window { id: id.to_owned() };
-    let Some(window) = app.get_webview_window(&label(id)) else {
+    let Some(window) = LoginWindow::get(app, &LOGIN, id)? else {
         let error = failed(id, None);
         let error = error.unwrap_or_else(|| "The Messenger login window was closed.".to_owned());
         // The page polls until the person leaves the login: it keeps saying why.
@@ -241,7 +199,7 @@ pub(crate) async fn poll(
     let Some((cookies, identity)) = login else {
         return Ok(waiting);
     };
-    let _ = window.destroy();
+    window.close();
     match accounts.finish_login(id, cookies, identity).await {
         Ok(Some(step)) => Ok(step),
         Ok(None) => Ok(waiting),
@@ -255,8 +213,8 @@ pub(crate) async fn poll(
 /// Closes the login window of an account given up.
 pub(crate) fn end(app: &tauri::AppHandle, id: &str) {
     failed(id, None);
-    if let Some(window) = app.get_webview_window(&label(id)) {
-        let _ = window.destroy();
+    if let Ok(Some(window)) = LoginWindow::get(app, &LOGIN, id) {
+        window.close();
     }
 }
 
@@ -270,14 +228,14 @@ mod tests {
 
     #[test]
     fn the_login_window_shows_facebook_only() {
-        assert!(allows(&url(LOGIN_PAGE)));
-        assert!(allows(&url("https://m.facebook.com/checkpoint/")));
-        assert!(allows(&url("https://www.fbsbx.com/captcha/")));
-        assert!(allows(&url("about:blank")));
-        assert!(!allows(&url("http://www.facebook.com/")));
-        assert!(!allows(&url("https://notfacebook.com/")));
-        assert!(!allows(&url("https://facebook.com.example.org/")));
-        assert!(!allows(&url("tauri://localhost/")));
+        assert!(LOGIN.allows(&url(LOGIN_PAGE)));
+        assert!(LOGIN.allows(&url("https://m.facebook.com/checkpoint/")));
+        assert!(LOGIN.allows(&url("https://www.fbsbx.com/captcha/")));
+        assert!(LOGIN.allows(&url("about:blank")));
+        assert!(!LOGIN.allows(&url("http://www.facebook.com/")));
+        assert!(!LOGIN.allows(&url("https://notfacebook.com/")));
+        assert!(!LOGIN.allows(&url("https://facebook.com.example.org/")));
+        assert!(!LOGIN.allows(&url("tauri://localhost/")));
     }
 
     #[test]

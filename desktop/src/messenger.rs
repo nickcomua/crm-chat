@@ -37,27 +37,12 @@ fn accounts(app: &tauri::AppHandle) -> Result<Arc<Accounts>, String> {
 }
 
 /// Opens Facebook's login page in a window (`messenger_login.rs`).
-#[cfg(desktop)]
 fn begin(app: &tauri::AppHandle, id: &str) -> Result<crm_chat_core::AuthStep, String> {
     crate::messenger_login::begin(app, id)
 }
 
-#[cfg(desktop)]
 async fn poll(app: &tauri::AppHandle, id: &str) -> Result<crm_chat_core::AuthStep, String> {
     crate::messenger_login::poll(app, &*accounts(app)?, id).await
-}
-
-/// A second window's cookies cannot be read on Android (Tauri answers none),
-/// so the login is the desktop app's for now.
-#[cfg(mobile)]
-fn begin(_app: &tauri::AppHandle, _id: &str) -> Result<crm_chat_core::AuthStep, String> {
-    Err("Logging in to Messenger is only in the desktop app for now.".to_owned())
-}
-
-#[cfg(mobile)]
-async fn poll(app: &tauri::AppHandle, id: &str) -> Result<crm_chat_core::AuthStep, String> {
-    let step = accounts(app)?.poll(id).await?;
-    step.map_or_else(|| begin(app, id), Ok)
 }
 
 #[tauri::command]
@@ -86,7 +71,6 @@ pub(crate) async fn messenger_poll(
 #[tauri::command]
 pub(crate) async fn messenger_logout(app: tauri::AppHandle, id: String) -> Result<(), String> {
     on_heap(async move {
-        #[cfg(desktop)]
         crate::messenger_login::end(&app, &id);
         accounts(&app)?.logout(&id).await
     })

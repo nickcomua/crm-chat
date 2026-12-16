@@ -5,15 +5,13 @@ use tauri::Manager;
 mod discord;
 mod files;
 mod instagram;
-#[cfg(desktop)]
 mod instagram_login;
 mod linkmedia;
+mod login_window;
 mod messenger;
-#[cfg(desktop)]
 mod messenger_login;
 mod networks;
 mod tiktok;
-#[cfg(desktop)]
 mod tiktok_login;
 mod whatsapp;
 
@@ -1077,23 +1075,24 @@ pub fn run() {
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("stay-local")
                 .on_navigation(|webview, url| {
+                    // Android's login windows hold themselves to their sites
+                    // (LoginPlugin.kt).
                     #[cfg(desktop)]
-                    if messenger_login::is_login(webview.label()) {
-                        return messenger_login::allows(url);
-                    }
-                    #[cfg(desktop)]
-                    if instagram_login::is_login(webview.label()) {
-                        return instagram_login::allows(url);
-                    }
-                    #[cfg(desktop)]
-                    if tiktok_login::is_login(webview.label()) {
-                        return tiktok_login::allows(url);
+                    for login in [
+                        &messenger_login::LOGIN,
+                        &instagram_login::LOGIN,
+                        &tiktok_login::LOGIN,
+                    ] {
+                        if login.owns(webview.label()) {
+                            return login.allows(url);
+                        }
                     }
                     let _ = webview;
                     stays_local(url)
                 })
                 .build(),
         )
+        .plugin(login_window::plugin())
         .manage(TelegramState {
             client: std::sync::Mutex::new(None),
         })

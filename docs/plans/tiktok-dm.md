@@ -36,8 +36,8 @@ shown to be the cause, and no send has been tried with them yet.
 messages, and `desktop/src/tiktok.rs` has the `tiktok_*` commands. All of it
 is tested against a stand-in server only; none of it has run against TikTok.
 
-- **Login** is TikTok's own page in a window (`desktop/src/tiktok_login.rs`),
-  desktop only. When the person is in, the app takes the cookies and the
+- **Login** is TikTok's own page in a window (`desktop/src/tiktok_login.rs`).
+  When the person is in, the app takes the cookies and the
   signing key the page keeps. If no key shows up within 20 s the account is
   added anyway and its sends go out unsigned. Google, Facebook and Apple
   logins leave tiktok.com, so they do not work in the window.

@@ -183,6 +183,25 @@ pane or the message follows the finger and springs back if the swipe was
 short). A long press opens a message's or a chat's menu: the WebView sends
 `contextmenu` for it.
 
+## Logging in to Messenger, Instagram and TikTok
+
+Their login is the network's own page. The desktop app shows it in a second
+webview window and reads that window's cookies; Tauri answers no cookies on
+Android, so `LoginPlugin.kt` shows it in a WebView of the app's own, in a
+dialog over the page. `desktop/src/login_window.rs` is the same window to the
+three login modules on both. It is a Tauri plugin only so that Rust can call
+Kotlin: no capability names it, so the page cannot.
+
+- The WebView has none of the app's bridges and goes to the network's sites
+  only. The dialog shows the site's host above the page.
+- It has a WebView profile of its own, so its cookies and storage are not the
+  app page's or another login's. Android cannot delete a profile the running
+  app has used: a closed login's is emptied at once and deleted at the next
+  start. A WebView without profiles is told to update.
+- It asks for the desktop site, as Chrome's "Desktop site" does: the clients
+  speak the desktop site's protocols with the identity the login had.
+- Back goes back in the login's page, then closes it; so does the ✕.
+
 ## Saving files and streamer mode
 
 The WebView ignores a page's download links, so Save did nothing here. The
