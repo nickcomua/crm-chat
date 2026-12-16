@@ -71,8 +71,25 @@ network with no entry contacts nothing.
   The account is linked as a device of the person's phone by a QR code that
   the page draws from the link the socket hands out; nothing else is
   fetched to log in.
-- **Instagram** (`crates/instagram`): _to be listed._ Its login is
-  Instagram's own page in an in-app window.
+- **Instagram** (`crates/instagram`), with the cookies of the person's own
+  logged-in www.instagram.com session:
+  - `https://www.instagram.com/direct/inbox/`: the inbox page, loaded once
+    per connect for the page's request tokens and ids (`inbox_url` in
+    `client.rs`).
+  - `https://www.instagram.com/graphql/query`: chats, history, sending
+    text and media, reactions and marking read (`Client::graphql` in
+    `client.rs`, the operations in `api.rs`).
+  - `https://rupload.instagram.com/messenger_{image,video,file,audio}/…`:
+    photos, files and voice messages, uploaded before they are sent
+    (`UPLOAD_HOST` in `api.rs`).
+  - `wss://gateway.instagram.com/ws/lightspeed`: live changes (new
+    messages, reactions, read receipts, edits, deletions) (`GATEWAY` in
+    `live.rs`).
+  - Media: the signed CDN URLs a message names, seen as
+    `scontent-*.xx.fbcdn.net` (photos, voice) and `cdn.fbsbx.com` (files),
+    fetched without cookies only when the person opens the media
+    (`Client::download`).
+  Its login is Instagram's own page in an in-app window.
 - **Messenger** (`crates/messenger`): _to be listed._ Its login is the
   network's own page in an in-app window.
 - **Discord** (`crates/discord`): _to be listed._
