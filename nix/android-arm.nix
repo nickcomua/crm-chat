@@ -2,13 +2,14 @@
 # builds on an aarch64-linux host. Google ships them for x86_64 hosts only.
 #
 # - Compilers: nixpkgs' clang and lld, the NDK's clang major version, with the
-#   NDK's sysroot and its clang resource directory (headers, compiler-rt,
-#   libunwind). Named like the NDK's, so nix/android-app.nix uses them as is.
+#   NDK's sysroot and clang runtime libraries (compiler-rt, libunwind). Named
+#   like the NDK's, so nix/android-app.nix uses them as is.
 # - aapt2: the SDK's x86_64 binary run by qemu-x86_64 with an x86_64 glibc
 #   from the binary cache. There is no binfmt here, so call the loader
 #   directly.
 {
   lib,
+  linkFarm,
   symlinkJoin,
   writeShellScript,
   writeShellScriptBin,
@@ -22,8 +23,14 @@
   ndkPrebuilt = "${android.ndk}/toolchains/llvm/prebuilt/linux-x86_64";
   clang = llvmPackages_21.clang-unwrapped;
   inherit (llvmPackages_21) lld llvm;
-  # The NDK's clang resource directory, for the same clang major version.
-  resourceDir = "${ndkPrebuilt}/lib/clang/${lib.versions.major clang.version}";
+  clangMajor = lib.versions.major clang.version;
+  # clang's own headers: the NDK's clang is a snapshot from before the release,
+  # and its arm_neon.h does not compile with another build's builtins. The
+  # Android runtime libraries (compiler-rt, libunwind) are the NDK's.
+  resourceDir = linkFarm "android-clang-resource-dir" {
+    include = "${lib.getLib clang}/lib/clang/${clangMajor}/include";
+    lib = "${ndkPrebuilt}/lib/clang/${clangMajor}/lib";
+  };
   api = toString android.minSdk;
   # 16 KB pages, which Android 15 devices may use; the NDK's clang defaults
   # to this for arm64, upstream clang may not.

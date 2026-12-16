@@ -55,8 +55,10 @@ emulating the build (`nix/android-arm.nix`). Most of it runs natively: rustc,
 the page, Java and Gradle. For Google's x86_64 programs:
 
 - The C compiler and linker are nixpkgs' clang and lld (the NDK's clang major
-  version, 21 for NDK 29) with the NDK's sysroot and clang resource
-  directory, under the NDK's names; `llvm-ar` and `llvm-strip` are nixpkgs'.
+  version, 21 for NDK 29), under the NDK's names. The sysroot and the Android
+  runtime libraries come from the NDK, the compiler's headers from nixpkgs'
+  clang: the NDK's fit only its own build. `llvm-ar` and `llvm-strip` are
+  nixpkgs'.
 - aapt2 is the SDK's x86_64 binary run by `qemu-x86_64` through x86_64
   glibc's loader (there is no binfmt), with glibc and libgcc_s from
   x86_64-linux's nixpkgs, which `cache.nixos.org` has.
