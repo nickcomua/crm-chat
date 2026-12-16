@@ -90,8 +90,26 @@ network with no entry contacts nothing.
     fetched without cookies only when the person opens the media
     (`Client::download`).
   Its login is Instagram's own page in an in-app window.
-- **Messenger** (`crates/messenger`): _to be listed._ Its login is the
-  network's own page in an in-app window.
+- **Messenger** (`crates/messenger`):
+  - `https://www.facebook.com`: the account's page at each connect, which
+    carries what the sockets need (`bootstrap.rs`), and Facebook's GraphQL
+    for the encrypted chats' token and uploads (`meta/graphql.rs`).
+  - `wss://gateway.facebook.com/ws/lightspeed`: the chat list and the
+    chats that are not encrypted (`mailbox.rs`).
+  - `wss://web-chat-e2ee.facebook.com/ws/chat`: the encrypted chats
+    (`e2ee/socket.rs`).
+  - `https://reg-e2ee.facebook.com`: once per account, registering this app
+    as one of its encrypted-chat devices (`e2ee/register.rs`).
+  - Encrypted photos, voice messages and files: uploaded encrypted to
+    `https://www.facebook.com/uploads/`, and downloaded from
+    `https://scontent.xx.fbcdn.net` when the page shows them
+    (`e2ee/media.rs`). Media of a chat that is not encrypted comes from the
+    Facebook CDN URL its message names.
+  - The login, in the desktop app only: Facebook's own pages in a window of
+    its own (`desktop/src/messenger_login.rs`), opened when the person adds
+    a Messenger account. The window may go to `facebook.com` and `fbsbx.com`
+    and their subdomains only; what those pages load (Facebook's
+    `fbcdn.net`) is theirs.
 - **Discord** (`crates/discord`): _to be listed._
 - **TikTok** (`crates/tiktok`):
   - `https://www.tiktok.com`: the pages that say who is logged in and which
@@ -187,10 +205,11 @@ network with no entry contacts nothing.
   the attempts.
 - Nothing checks yet that a network's crate reaches only its listed hosts,
   or that link media fetches only on a press. Each lands with its client.
-- The in-app login window for Instagram and Messenger loads the network's
-  own pages. It is a second window without the page's commands (the
-  capability names the main window only); its rules are written when those
-  logins land.
+- The in-app login window (Messenger; Instagram's comes with its client)
+  loads the network's own pages. It is a second window without the page's
+  commands (the capability names the main window only). The `stay-local`
+  plugin keeps its navigations to Facebook's hosts; what those pages load
+  themselves is not held back.
 
 `integration/` fetches what its tests need (BWS secrets, browsers). The app
 does not depend on it.

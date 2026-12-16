@@ -3,6 +3,7 @@
 //! Meta's "Armadillo" message payloads.
 
 pub mod client;
+mod history;
 pub mod media;
 pub mod payload;
 pub mod proto;

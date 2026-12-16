@@ -61,14 +61,13 @@ struct MessagesRangeQuery<'a> {
 }
 
 impl Mailbox {
-    /// Connects the gateway socket and syncs the mailbox. `cursors` are the
-    /// databases' cursors from the last session (`cursors()`); the mailbox
-    /// then gets only what changed since.
+    /// Connects the gateway socket and syncs the mailbox from its start: what
+    /// the mailbox holds lives in memory only, so a cursor kept from the last
+    /// session would leave the chat list empty but for what changed since.
     pub async fn start(
         http: &Http,
         page: &PageConfig,
         device_id: &str,
-        cursors: HashMap<i64, String>,
         events: mpsc::UnboundedSender<Event>,
     ) -> Result<Self, Error> {
         let params = DgwParams {
@@ -101,7 +100,6 @@ impl Mailbox {
                 page.locale.clone(),
             )),
             me: page.user_id.parse().unwrap_or(0),
-            cursors,
             ..Inner::default()
         }));
         let mailbox = Self {
@@ -153,11 +151,6 @@ impl Mailbox {
         tracing::debug!(database, request_id, "lightspeed sync");
         let stream = self.dgw.open(b"{}".to_vec());
         self.dgw.send(stream, bytes);
-    }
-
-    /// The databases' cursors, to resume from next time.
-    pub fn cursors(&self) -> HashMap<i64, String> {
-        self.lock().cursors.clone()
     }
 
     /// The chats the mailbox knows, newest first.
