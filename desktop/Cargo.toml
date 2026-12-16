@@ -16,6 +16,7 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 crm-chat-core = { path = "../crates/core" }
 crm-chat-telegram = { path = "../crates/telegram" }
+crm-chat-instagram = { path = "../crates/instagram" }
 crm-chat-messenger = { path = "../crates/messenger" }
 crm-chat-whatsapp = { path = "../crates/whatsapp" }
 serde = { version = "1", features = ["derive"] }

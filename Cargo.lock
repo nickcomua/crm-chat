@@ -698,6 +698,7 @@ name = "crm-chat-desktop"
 version = "0.1.0"
 dependencies = [
  "crm-chat-core",
+ "crm-chat-instagram",
  "crm-chat-messenger",
  "crm-chat-telegram",
  "crm-chat-whatsapp",
@@ -717,11 +718,14 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "cookie",
+ "crm-chat-core",
  "futures-util",
+ "hex",
  "reqwest",
  "rustls",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",

@@ -47,6 +47,10 @@ pub struct Chat {
     pub pinned: bool,
     /// A message request this account has not accepted.
     pub request: bool,
+    /// Unix seconds up to which someone else in it has read (0 when no one
+    /// has, or Instagram did not say).
+    #[serde(default)]
+    pub read_outbox: i64,
 }
 
 /// A page of the chat list; `cursor` fetches the next one.
@@ -123,6 +127,11 @@ pub struct Message {
     pub edited: bool,
     /// The id this client gave it when sending, to match the echo.
     pub client_id: Option<String>,
+    /// What the message was, when it carries something this client does
+    /// not read (a GIF or sticker, a shared post or reel, a story reply):
+    /// Instagram's own words for it when it gave some.
+    #[serde(default)]
+    pub unsupported: Option<String>,
 }
 
 /// A page of a chat's history, newest first; `cursor` fetches older
