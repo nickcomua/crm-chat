@@ -400,6 +400,18 @@ impl SlideMessage {
             .or(self.id.as_deref())
             .unwrap_or_default()
     }
+
+    /// The log line a reaction leaves. It duplicates the reaction already
+    /// shown on its target, so chats skip it.
+    pub fn is_reaction_log(&self) -> bool {
+        matches!(
+            self.content,
+            Some(Content::SlideMessageAdminText {
+                is_reaction_action_log: true,
+                ..
+            })
+        )
+    }
 }
 
 /// The author as a message carries it.
@@ -465,8 +477,23 @@ pub enum Content {
     },
     /// A GIF or sticker from the picker.
     SlideMessageAnimatedMediaContent,
+    /// A service line ("Liked a message", a rename, a call log).
+    SlideMessageAdminText {
+        /// Set on the log a reaction leaves; the reaction itself is on the
+        /// target message, so these lines carry nothing new.
+        #[serde(default)]
+        is_reaction_action_log: bool,
+        #[serde(default = "Vec::new")]
+        text_fragments: Vec<TextFragment>,
+    },
     #[serde(other)]
     Other,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TextFragment {
+    #[serde(default)]
+    pub plaintext: String,
 }
 
 /// One attachment of a photo, video, voice or file message. Fields vary
@@ -540,6 +567,20 @@ pub(crate) mod tests {
     /// A new-message delta's message, as www.instagram.com received it
     /// (ids and names of the test accounts replaced).
     pub const PHOTO_MESSAGE: &str = r#"{"thread_fbid":"900000000000001","offline_threading_id":"7538679232622483861","message_id":"mid.$photo","sender_fbid":"18000000000000001","text_body":null,"timestamp_ms":"1797361191929","igd_snippet":"You sent a photo.","tombstone_reason":null,"content":{"__typename":"SlideMessageImageContent","attachments":[{"preview_cdn_url":"https://scontent.example/p.png","attachment_fbid":"1783166229412160","attachment_type":2,"__isSlideMessagingMediaAttachment":"XFBSlideAttachment","preview_cdn_fallback_url":null,"preview_height":240,"preview_width":320,"attachment_cdn_url":"https://scontent.example/a.png","attachment_cdn_fallback_url":null,"__typename":"XFBSlideAttachment"}],"__isSlideMessageContent":"SlideMessageImageContent"},"id":"mid.$photo","content_type":"IMAGES","reactions":[],"replied_to_message_id":null,"replied_to_message":null,"sender":{"name":"a","id":"18000000000000001","igid":"1001","user_dict":{"username":"alice","full_name":"Alice","interop_messaging_user_fbid":"18000000000000001","id":"1001"}},"slide_edit_history":[]}"#;
+
+    #[test]
+    fn reads_a_reaction_log_and_a_service_line() {
+        let reaction: SlideMessage = serde_json::from_str(
+            r#"{"message_id":"mid.$r","sender_fbid":"1","timestamp_ms":"1","content":{"__typename":"SlideMessageAdminText","is_reaction_action_log":true,"text_fragments":[{"plaintext":"Liked a message"}]}}"#,
+        )
+        .unwrap();
+        assert!(reaction.is_reaction_log());
+        let rename: SlideMessage = serde_json::from_str(
+            r#"{"message_id":"mid.$n","sender_fbid":"1","timestamp_ms":"1","content":{"__typename":"SlideMessageAdminText","text_fragments":[{"plaintext":"named the group"}]}}"#,
+        )
+        .unwrap();
+        assert!(!rename.is_reaction_log());
+    }
 
     #[test]
     fn reads_a_photo_message() {

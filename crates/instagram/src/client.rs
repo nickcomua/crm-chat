@@ -386,6 +386,7 @@ impl Client {
         let messages = connection
             .edges
             .iter()
+            .filter(|e| !e.node.is_reaction_log())
             .map(|e| convert::message_from(&e.node, chat_id, &mut people))
             .collect();
         self.keep_people(people);
