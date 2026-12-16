@@ -9,8 +9,9 @@ TDLib built for Android. No wasm is involved.
     nix run .#android-install --accept-flake-config
 
 One universal APK holds arm64-v8a (phones) and x86_64 (Waydroid, the
-emulator). The Android outputs exist on x86_64-linux only: Google ships the
-NDK and the SDK build tools for x86_64 hosts. The application id is
+emulator). Google ships the NDK and the SDK build tools for x86_64 hosts, so
+that is where the Android outputs live; aarch64-linux has `.#android` alone,
+built differently ("On an aarch64 host" below). The application id is
 `app.crmchat.android` (`desktop/tauri.android.conf.json` overrides the desktop
 identifier). Android 7.0 (API 24) is the oldest supported release; the app
 targets API 37.
@@ -46,6 +47,36 @@ committed as Tauri recommends. Changes from the generated files:
 the rest below), `RenderGuard.kt` (a dead renderer, below), the
 microphone permissions in `AndroidManifest.xml`, and the debug build's
 `.test` application id suffix.
+
+### On an aarch64 host
+
+`nix build .#android` on aarch64-linux builds the unsigned release APK for
+arm64-v8a only (`nix/android-arm.nix`). rustc, the page, Java and Gradle run
+natively. For Google's x86_64 programs:
+
+- The C compiler and linker are nixpkgs' clang and lld (the NDK's clang major
+  version, 21 for NDK 29), under the NDK's names. The sysroot and the Android
+  runtime libraries come from the NDK, the compiler's headers from nixpkgs'
+  clang: the NDK's fit only its own build. `llvm-ar` and `llvm-strip` are
+  nixpkgs'.
+- aapt2 is the SDK's x86_64 binary run by `qemu-x86_64` through x86_64
+  glibc's loader (no binfmt needed), with glibc and libgcc_s from
+  x86_64-linux's nixpkgs, which `cache.nixos.org` has.
+- TDLib is x86_64-linux's `.#tdlibAndroid`, downloaded from the binary cache:
+  building it needs the NDK's CMake and clang. If the cache lacks it, the
+  build stops with a platform mismatch; build `.#tdlibAndroid` on an x86_64
+  machine first.
+
+When the NDK moves to a new clang major version, move `llvmPackages_21` in
+`nix/android-arm.nix` with it.
+
+Built once so far, on 2026-12-16. Its steps add up to about 25 minutes with
+`--cores 6` on an 8-core machine that already had the SDK and Gradle's
+downloads; 8 of them are the Rust dependencies, which Nix keeps. The APK has the right application
+id, both native libraries for arm64, and 16 KB alignment for the libraries'
+segments and their place in the APK. Not tried: running that APK on a device,
+the debuggable test build, and x86_64 as a second ABI. `android-sign` and
+`android-install` are still x86_64-linux only, so signing happens there.
 
 Gradle's downloads are pinned in `nix/android-gradle-deps.json` by nixpkgs'
 mitm-cache, recorded from a real run of both APK builds. After changing a

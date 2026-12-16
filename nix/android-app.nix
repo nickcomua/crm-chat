@@ -30,6 +30,10 @@
   # libtdjson.so per ABI, at <abi>/libtdjson.so.
   tdlibAndroid,
   abis,
+  # The NDK's compilers and LLVM tools, and the SDK's aapt2. An aarch64 host
+  # passes native stand-ins (nix/android-arm.nix).
+  ndkBin ? "${android.ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin",
+  aapt2Path ? "${android.home}/build-tools/${android.buildToolsVersion}/aapt2",
 }: let
   # Rust target, and the names desktop/gen/android's RustPlugin.kt uses.
   abiInfo = {
@@ -45,7 +49,6 @@
     };
   };
   capitalize = s: lib.toUpper (lib.substring 0 1 s) + lib.substring 1 (-1) s;
-  ndkBin = "${android.ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin";
 
   tauriConfig = lib.importJSON ../desktop/tauri.conf.json;
   inherit ((lib.importJSON ../desktop/tauri.android.conf.json)) identifier;
@@ -165,7 +168,7 @@ in
       [
         "-Dorg.gradle.java.home=${jdk.home}"
         # Gradle's Maven aapt2 is a generic Linux binary; the SDK's runs here.
-        "-Pandroid.aapt2FromMavenOverride=${android.home}/build-tools/${android.buildToolsVersion}/aapt2"
+        "-Pandroid.aapt2FromMavenOverride=${aapt2Path}"
         "-Pandroid.builder.sdkDownload=false"
         "-Pkotlin.compiler.execution.strategy=in-process"
         "-PabiList=${csv (abi: abi)}"

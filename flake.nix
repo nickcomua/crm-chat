@@ -72,7 +72,8 @@
         # The Android app. The SDK is unfree and licence-gated, so it comes
         # from a second nixpkgs that accepts the licence and allows unfree
         # packages; nothing else is taken from it. The NDK and build tools
-        # run on x86_64 hosts only: the Android outputs exist on x86_64-linux.
+        # run on x86_64 hosts only; aarch64-linux gets `android` alone, built
+        # with native stand-ins (androidArm below).
         androidPkgs = import nixpkgs {
           inherit system;
           config = {
@@ -154,28 +155,51 @@
         };
 
         craneLibAndroid = (crane.mkLib pkgs).overrideToolchain rustToolchainAndroid;
-        androidApp = pkgs.callPackage ./nix/android-app.nix {
-          craneLib = craneLibAndroid;
-          gradle = pkgs.gradle_9;
-          jdk = pkgs.jdk21;
-          src = pkgs.lib.fileset.toSource {
-            root = ./.;
-            fileset = pkgs.lib.fileset.unions [
-              cargoFiles
-              ./desktop/tauri.conf.json
-              ./desktop/tauri.android.conf.json
-              ./desktop/capabilities
-              ./desktop/icons
-            ];
+        androidApp = pkgs.callPackage ./nix/android-app.nix ({
+            craneLib = craneLibAndroid;
+            gradle = pkgs.gradle_9;
+            jdk = pkgs.jdk21;
+            src = pkgs.lib.fileset.toSource {
+              root = ./.;
+              fileset = pkgs.lib.fileset.unions [
+                cargoFiles
+                ./desktop/tauri.conf.json
+                ./desktop/tauri.android.conf.json
+                ./desktop/capabilities
+                ./desktop/icons
+              ];
+            };
+            # The page without the browser's wasm TDLib: the app calls the
+            # Rust client through Tauri commands.
+            website = website.overrideAttrs {
+              pname = "crm-chat-website-app";
+              preBuild = "";
+            };
+            inherit android;
+          }
+          // (
+            if system == "x86_64-linux"
+            then {
+              inherit tdlibAndroid;
+              abis = androidAbis;
+            }
+            else androidArm
+          ));
+        # On aarch64, native compilers and an emulated aapt2 stand in for the
+        # NDK's and SDK's x86_64 programs, and TDLib comes from x86_64-linux's
+        # build in the binary cache: building it here needs the NDK's CMake.
+        # Phones only, for now.
+        androidArm = let
+          tools = pkgs.callPackage ./nix/android-arm.nix {
+            inherit android;
+            glibcX86 = nixpkgs.legacyPackages.x86_64-linux.glibc;
+            gccLibX86 = nixpkgs.legacyPackages.x86_64-linux.stdenv.cc.cc.lib;
           };
-          # The page without the browser's wasm TDLib: the app calls the
-          # Rust client through Tauri commands.
-          website = website.overrideAttrs {
-            pname = "crm-chat-website-app";
-            preBuild = "";
-          };
-          inherit android tdlibAndroid;
-          abis = androidAbis;
+        in {
+          inherit (perSystem.x86_64-linux.packages) tdlibAndroid;
+          abis = ["arm64-v8a"];
+          ndkBin = tools.bin;
+          aapt2Path = tools.aapt2;
         };
 
         website = pkgs.buildNpmPackage {
@@ -735,6 +759,9 @@
             inherit emscripten opensslWasm tdlibWasm tdlibWasmArchive telegramWeb;
             inherit tdlibAndroid;
             android-sdk = android.sdk;
+            android = androidApp;
+          }
+          // pkgs.lib.optionalAttrs (system == "aarch64-linux") {
             android = androidApp;
           };
         checks = {
