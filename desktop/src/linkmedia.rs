@@ -63,7 +63,7 @@ impl linkmedia::InstagramAuth for InstagramLogin {
 }
 
 /// Which of `urls` have a play or download button, by their site
-/// (`tiktok`, `instagram`, `youtube`, `youtubeMusic`); null for the rest.
+/// (`tikTok`, `instagram`, `youTube`, `youTubeMusic`); null for the rest.
 /// The URL alone decides: nothing is fetched.
 #[tauri::command]
 pub(crate) fn link_media_sites(urls: Vec<String>) -> Vec<Option<linkmedia::Site>> {
