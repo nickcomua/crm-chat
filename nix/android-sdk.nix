@@ -1,7 +1,7 @@
 # The Android SDK and NDK the Android app is built with. The SDK is unfree and
 # licence-gated: flake.nix imports nixpkgs a second time, for this only, with
 # the SDK licence accepted. Google ships the NDK and build tools for x86_64
-# hosts only, so the Android outputs exist on x86_64-linux alone.
+# hosts only; nix/android-arm.nix stands in for them on aarch64-linux.
 {androidenv}: let
   ndkVersion = "29.0.14206865";
   # The Android Gradle plugin's default (AGP 9.3); it looks for no other.

@@ -9,8 +9,9 @@ TDLib built for Android. No wasm is involved.
     nix run .#android-install --accept-flake-config
 
 One universal APK holds arm64-v8a (phones) and x86_64 (Waydroid, the
-emulator). The Android outputs exist on x86_64-linux only: Google ships the
-NDK and the SDK build tools for x86_64 hosts. The application id is
+emulator). Google ships the NDK and the SDK build tools for x86_64 hosts, so
+that is where the Android outputs live; aarch64-linux has `.#android` alone,
+built differently ("On an aarch64 host" below). The application id is
 `app.crmchat.android` (`desktop/tauri.android.conf.json` overrides the desktop
 identifier). Android 7.0 (API 24) is the oldest supported release; the app
 targets API 37.
@@ -46,6 +47,28 @@ committed as Tauri recommends. Changes from the generated files:
 the rest below), `RenderGuard.kt` (a dead renderer, below), the
 microphone permissions in `AndroidManifest.xml`, and the debug build's
 `.test` application id suffix.
+
+### On an aarch64 host
+
+`nix build .#android` on aarch64-linux builds an arm64-v8a-only APK without
+emulating the build (`nix/android-arm.nix`). Most of it runs natively: rustc,
+the page, Java and Gradle. For Google's x86_64 programs:
+
+- The C compiler and linker are nixpkgs' clang and lld (the NDK's clang major
+  version, 21 for NDK 29) with the NDK's sysroot and clang resource
+  directory, under the NDK's names; `llvm-ar` and `llvm-strip` are nixpkgs'.
+- aapt2 is the SDK's x86_64 binary run by `qemu-x86_64` through x86_64
+  glibc's loader (there is no binfmt), with glibc and libgcc_s from
+  x86_64-linux's nixpkgs, which `cache.nixos.org` has.
+- TDLib is x86_64-linux's `.#tdlibAndroid`, downloaded from the binary cache:
+  building it here needs the NDK's CMake and clang. If the cache lacks it,
+  the build stops with a platform mismatch; build `.#tdlibAndroid` on an
+  x86_64 machine first.
+
+The SDK itself (the NDK's sysroot, the platforms, build tools) is the same
+download as on x86_64; androidenv leaves its x86_64 programs unpatched.
+When the NDK moves to a new clang major version, move
+`llvmPackages_21` in `nix/android-arm.nix` with it.
 
 Gradle's downloads are pinned in `nix/android-gradle-deps.json` by nixpkgs'
 mitm-cache, recorded from a real run of both APK builds. After changing a
