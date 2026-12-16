@@ -23,12 +23,12 @@
 //!   whoami                the logged-in user, from tiktok.com
 //!
 //! Chat commands, in the direct chat with the stored account <peer> only.
-//! Messages are named by their position (#n), as `history` prints it:
+//! Messages are named by the number (#n) `history` prints:
 //!   history <peer> [n]          the newest n messages (40)
 //!   listen <peer> [seconds]     what the push socket reports (60)
 //!   send <peer> <text>
 //!   reply <peer> <#n> <text>
-//!   react <peer> <#n> <name>    e.g. heart_eyes; `none` clears it
+//!   react <peer> <#n> <name>    an emoji; `none` clears it
 //!   read <peer>                 mark read, and show how far each side read
 //!   positions <peer>            only show how far each side read
 //!   photo <peer> <#n>           save the photo next to the session

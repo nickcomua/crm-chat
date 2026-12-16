@@ -163,7 +163,7 @@ fn url_query(im: &Im) -> String {
 
 /// Reads one frame; `None` when it is not an IM push.
 fn decode(bytes: &[u8]) -> Result<Option<Event>> {
-    // The heartbeat is answered with a binary `hi`.
+    // The page treats a `hi` as a heartbeat answer, whatever its type.
     if bytes == b"hi" {
         return Ok(None);
     }

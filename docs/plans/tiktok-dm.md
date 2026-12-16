@@ -1,10 +1,29 @@
 # TikTok direct messages
 
 How `crates/tiktok` talks to TikTok's DMs, and what TikTok DMs (or the web
-protocol) do not offer. Everything here was read from TikTok's own web
-client, the IM SDK in the `messages` module that tiktok.com loads
-(SDK `version 1.8.5`, `commit feffaa1:master`, December 2026), and is marked
-**live** once the CLI example proved it in the test A↔B DM.
+protocol) do not offer. The protocol was read from TikTok's own web client,
+the IM SDK in the `messages` module that tiktok.com loads (SDK `1.8.5`,
+build `feffaa1:master`, December 2026). "Read in the page" below means that
+JavaScript, not a live test; the next section says what was proven live.
+
+## State
+
+**Sending is blocked.** On 2026-12-16 the first text sent by the CLI from
+test account A was answered with `x-tt-verify-idv-decision-conf`: TikTok
+wants that account to pass an identity check. All live use stopped there, and
+nothing was retried. Everything that had to follow a send is untested.
+
+| Feature | Code | Live |
+| --- | --- | --- |
+| Inbox and history | `Im::inbox`, `Im::history` | **Works**, from both accounts, each seeing the other's messages (3 messages, one page; paging further back not exercised) |
+| Push socket | `push::Push` | **Connects** and stayed open 55 s with heartbeats. No event has arrived on it yet: the send it was waiting for was refused |
+| Send text | `Im::send_text` | **Refused** with the identity check (account A, one try) |
+| Reply, react, mark read, read positions | `Im::send_text`, `react`, `mark_read`, `read_positions` | Not run |
+| Received photo | `Im::download` | Not run; the test chat has no photo. Decryption has a unit test on a file made by the test |
+
+A possible cause, not confirmed: the page signs each send with its ticket
+guard headers (below) and this client does not. TikTok may also simply want
+the account checked after its login moved to another client.
 
 ## Protocol
 
@@ -32,7 +51,6 @@ client, the IM SDK in the `messages` module that tiktok.com loads
   | React | 705 | `v1/message/set_property` |
   | Mark read | 2002 | `v3/conversation/mark_read` |
   | Other side's read position | 2000 | `v3/conversation/get_read_index` |
-  | Recall (delete for everyone) | 702 | `v1/message/recall` |
 
 - **Push socket.** `wss://{im_frontier}?token=&aid=1459&fpid=9&device_id=…
   &access_key=md5("9" + appKey + device_id + "f8a69f1719916z")
@@ -42,12 +60,15 @@ client, the IM SDK in the `messages` module that tiktok.com loads
   LZ4-block-compressed when `payload_encoding` is `__lz4`. New messages
   come as `cmd 500` (`has_new_message_notify`), read marks as
   `cmd 501`. The page sends the text frame `hi` every 15 s as a heartbeat.
-- **Ticket guard.** For sends, the page adds `tt-ticket-guard-*` headers
-  when its key store works. When it fails, the SDK logs "request sent
-  without ZTI signature" and sends anyway, so the crate sends without them.
+- **Ticket guard.** For sends (`cmd 100` only), the page adds
+  `tt-ticket-guard-*` headers made with a key it keeps. When that fails, its
+  SDK logs "request sent without ZTI signature" and sends anyway. The crate
+  has no such key and sends without them.
 - **Verification.** An HTTP answer carrying
   `x-tt-verify-idv-decision-conf` means TikTok wants an identity check. The
-  crate stops with `Error::Verification` and never retries.
+  page hands it to a check of its own, then sends the same message again
+  with the ticket it got. The crate stops with `Error::Verification` and
+  never retries.
 
 ## Message shapes
 
@@ -55,10 +76,12 @@ client, the IM SDK in the `messages` module that tiktok.com loads
 - **Reply.** `aweType 703`, plus `ref_msg_info` {referenced server id,
   root id and index, `hint`}. The hint is JSON with the quoted message's
   content, type and sender. Received replies carry `reference_info`.
-- **Reactions.** Message properties: key `e:<name>`, one item per user
-  (`idempotent_id` = the user's id). Adding uses operation 0, removing 1.
-  The page's single-reaction toggle also removes your other `e:*` keys.
-  `e:love` is the separate double-tap like.
+- **Reactions.** Message properties: the key is `e:` and the emoji itself
+  (`e:😂`), with one item per user (`idempotent_id` = the user's id). Adding
+  uses operation 0, removing 1. A person has one emoji reaction: the page
+  removes the old one in the same request. `e:love` is the separate
+  double-tap heart. Changes are pushed as a message of type 70002 that
+  carries the target's client id and its whole new set of reactions.
 - **Photos.** `message_type 1802` (picture card). `content_pb.picture_card`
   holds `image`/`thumbnail` URLs plus a hex `decrypt_key`. The file is
   AES-256-GCM: the first 12 bytes are the IV and the rest is ciphertext and
@@ -72,14 +95,26 @@ client, the IM SDK in the `messages` module that tiktok.com loads
 
 ## Not supported, or not exposed on the web
 
-Each item will carry its evidence once checked live.
+All read in the page (its 102 cached script files), none tested live.
 
-- **Edit:** _to check._ The SDK has no edit command for DMs.
-- **Delete:** recall exists (`cmd 702`); _to check_ whether the web UI
-  offers it for DMs and its time limit (`RecallTimeout`).
-- **Voice messages:** _to check._ The proto has `audio_card`; the web UI
-  has no recorder.
-- **Files and video upload:** _to check._
-- **Sending photos:** _to check._ The SDK's upload path (`v1/media/upload_config`,
-  ImageX upload) needs an upload token.
-- **Read receipts:** per chat, not per message (see above).
+- **Edit:** none. No edit command, path or label exists in the page.
+- **Delete:** a message's menu has Delete (`dm-new-delete-msg-btn`), on
+  received messages as well as your own, so it seems to remove only your
+  copy (`cmd 701`, `v1/message/delete`).
+- **Recall** (delete for everyone, `cmd 702`): in the SDK, with a
+  `RecallTimeout` refusal, but no button that calls it was found. Not
+  implemented.
+- **Voice messages:** the page never asks for a microphone (no `getUserMedia`
+  or `MediaRecorder`), so it cannot record one. The protocol has an
+  `audio_card` for received ones; not implemented.
+- **Sending photos and videos:** the page can, with limits on how many, how
+  large and how long (`dm_cam_select_nine_toast`, `dm_cam_imageLimit_error`,
+  `dm_cam_videoLimit_error`, `dm_cam_mediaTooLong_error`). Uploads start
+  with `v1/media/upload_config`. Not implemented.
+- **Received videos:** `message_type 1803` (video card), with a `video_model`
+  instead of plain addresses. Not implemented.
+- **Other files:** the protocol has `MsgTypeFile` (101); the page's upload
+  code sets only the photo and video types.
+- **Read receipts:** per chat, not per message: each person has one read
+  position. Whether TikTok shares the other person's position, and whether
+  both must allow it, is untested.

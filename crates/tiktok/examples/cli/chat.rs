@@ -1,7 +1,7 @@
 //! The chat commands. They work only in the direct chat between two accounts
 //! stored on this machine: the peer is named by its account directory, so a
 //! test run cannot write to anyone else. Nothing printed identifies a person:
-//! senders are "me" and "peer", and messages are named by their position.
+//! senders are "me" and "peer", and messages by a short tag of their position.
 
 use crm_chat_tiktok::im::{Conversation, Im, Message};
 use crm_chat_tiktok::push::{Event, Push};
@@ -9,6 +9,12 @@ use crm_chat_tiktok::{login, web::Web, Error, Session};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+/// A short name for a message: the last digits of its position, which counts
+/// microseconds.
+fn tag(index: i64) -> i64 {
+    index % 1_000_000
+}
 
 pub struct Chat {
     pub im: Im,
@@ -61,7 +67,7 @@ impl Chat {
     }
 
     pub fn print(&self, m: &Message) {
-        print!("#{} {} type {}", m.index, self.who(m.sender), m.kind);
+        print!("#{:06} {} type {}", tag(m.index), self.who(m.sender), m.kind);
         match (&m.text, &m.photo) {
             (Some(text), _) => print!(" {text:?}"),
             (None, Some(p)) => print!(
@@ -125,12 +131,12 @@ pub async fn history(dir: &Path, peer_dir: &Path, limit: usize) -> Result<(), Er
 }
 
 impl Chat {
-    /// The message at position `index`, looked for in the newest pages.
+    /// The message tagged `index`, looked for in the newest pages.
     async fn find(&self, index: i64) -> Result<Message, Error> {
         let mut anchor = 0;
         for _ in 0..5 {
             let page = self.im.history(&self.conversation, anchor, 20).await?;
-            if let Some(message) = page.messages.into_iter().find(|m| m.index == index) {
+            if let Some(message) = page.messages.into_iter().find(|m| tag(m.index) == index) {
                 return Ok(message);
             }
             if !page.has_more {
@@ -139,7 +145,7 @@ impl Chat {
             anchor = page.next_cursor;
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
-        Err(Error::NotFound(format!("message #{index}")))
+        Err(Error::NotFound(format!("message #{index:06}")))
     }
 }
 
@@ -174,7 +180,7 @@ pub async fn listen(dir: &Path, peer_dir: &Path, seconds: u64) -> Result<(), Err
                 println!("reactions now {names:?} (names its message: {})", !client_id.is_empty());
             }
             Some(Event::Read { conversation_id, user_id, index }) if here(&conversation_id) => {
-                println!("{} read up to #{index}", chat.who(user_id));
+                println!("{} read up to #{:06}", chat.who(user_id), tag(index));
             }
             Some(Event::Typing { conversation_id }) if here(&conversation_id) => println!("typing"),
             Some(Event::Other { cmd, message_type }) => println!("other push: cmd {cmd}, type {message_type:?}"),
@@ -195,7 +201,7 @@ pub async fn reply(dir: &Path, peer_dir: &Path, index: i64, text: &str) -> Resul
     let chat = Chat::open(dir, peer_dir).await?;
     let quoted = chat.find(index).await?;
     let sent = chat.im.send_text(&chat.conversation, text, Some(&quoted)).await?;
-    println!("replied to #{index} (server id given: {})", sent.server_id != 0);
+    println!("replied to #{index:06} (server id given: {})", sent.server_id != 0);
     chat.save()
 }
 
@@ -216,10 +222,10 @@ pub async fn read(dir: &Path, peer_dir: &Path, mark: bool) -> Result<(), Error> 
         let page = chat.im.history(&chat.conversation, 0, 20).await?;
         let newest = page.messages.iter().map(|m| m.index).max().unwrap_or_default();
         chat.im.mark_read(&chat.conversation, newest).await?;
-        println!("marked read up to #{newest}");
+        println!("marked read up to #{:06}", tag(newest));
     }
     for (user, index) in chat.im.read_positions(&chat.conversation).await? {
-        println!("{} has read up to #{index}", chat.who(user));
+        println!("{} has read up to #{:06}", chat.who(user), tag(index));
     }
     chat.save()
 }
@@ -228,10 +234,10 @@ pub async fn read(dir: &Path, peer_dir: &Path, mark: bool) -> Result<(), Error> 
 pub async fn photo(dir: &Path, peer_dir: &Path, index: i64) -> Result<(), Error> {
     let chat = Chat::open(dir, peer_dir).await?;
     let message = chat.find(index).await?;
-    let photo = message.photo.as_ref().ok_or_else(|| Error::NotFound(format!("a photo in message #{index}")))?;
+    let photo = message.photo.as_ref().ok_or_else(|| Error::NotFound(format!("a photo in message #{index:06}")))?;
     for (name, thumbnail) in [("photo", false), ("thumbnail", true)] {
         let bytes = chat.im.download(photo, thumbnail).await?;
-        let path = dir.join(format!("{name}-{index}"));
+        let path = dir.join(format!("{name}-{index:06}"));
         std::fs::write(&path, &bytes)?;
         println!("{name}: {} bytes, starts {:02x?}: {}", bytes.len(), &bytes[..bytes.len().min(12)], path.display());
     }
