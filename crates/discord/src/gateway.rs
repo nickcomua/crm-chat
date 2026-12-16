@@ -61,6 +61,14 @@ impl GatewayHandle {
     }
 }
 
+/// The connection ends with its handle, also when the caller gives up before
+/// `READY` (an account removed while it connects).
+impl Drop for GatewayHandle {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
 /// Stateful `zlib-stream` decompressor shared across Gateway binary WebSocket frames.
 pub struct ZlibStreamDecoder {
     decompress: Decompress,
@@ -140,28 +148,21 @@ pub async fn spawn_gateway(
         run_gateway_loop(session, store, state, cmd_rx, task_events, Some(ready_tx)).await;
     });
 
+    let handle = GatewayHandle {
+        commands: cmd_tx,
+        events: event_tx,
+        task,
+    };
+
     match tokio::time::timeout(ready_timeout, ready_rx).await {
-        Ok(Ok(Ok(()))) => Ok(GatewayHandle {
-            commands: cmd_tx,
-            events: event_tx,
-            task,
-        }),
-        Ok(Ok(Err(err))) => {
-            task.abort();
-            Err(err)
-        }
-        Ok(Err(_)) => {
-            task.abort();
-            Err(Error::Gateway(
-                "gateway task exited before receiving READY".to_owned(),
-            ))
-        }
-        Err(_) => {
-            task.abort();
-            Err(Error::Gateway(
-                "timed out waiting for Discord Gateway READY".to_owned(),
-            ))
-        }
+        Ok(Ok(Ok(()))) => Ok(handle),
+        Ok(Ok(Err(err))) => Err(err),
+        Ok(Err(_)) => Err(Error::Gateway(
+            "gateway task exited before receiving READY".to_owned(),
+        )),
+        Err(_) => Err(Error::Gateway(
+            "timed out waiting for Discord Gateway READY".to_owned(),
+        )),
     }
 }
 
@@ -234,12 +235,15 @@ async fn run_gateway_loop(
                 return;
             }
             ConnectionOutcome::Fatal(err) => {
+                let state = if matches!(err, Error::Unauthorized(_)) {
+                    ConnectionState::LoggedOut
+                } else {
+                    ConnectionState::Disconnected
+                };
                 if let Some(tx) = initial_ready.take() {
                     let _ = tx.send(Err(err));
                 }
-                let _ = event_tx.send(LiveEvent::Connection {
-                    state: ConnectionState::Disconnected,
-                });
+                let _ = event_tx.send(LiveEvent::Connection { state });
                 return;
             }
             ConnectionOutcome::Reconnect { can_resume } => {

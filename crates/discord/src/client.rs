@@ -471,14 +471,6 @@ impl Client {
     }
 }
 
-impl Drop for Client {
-    fn drop(&mut self) {
-        if let Some(gw) = self.gateway.take() {
-            gw.shutdown();
-        }
-    }
-}
-
 /// Runs unauthenticated connectivity checks against Discord using `rustls` (`ring`):
 /// 1. Discovers current `client_build_number` from `https://discord.com/login` assets.
 /// 2. Calls `GET https://discord.com/api/v9/experiments` with official web headers.

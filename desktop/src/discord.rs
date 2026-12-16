@@ -232,9 +232,13 @@ fn discord_connector() -> Connector {
     Arc::new(|dir| Box::pin(async move { Client::open(dir).await }))
 }
 
-/// What the page is told when Discord no longer accepts an account's login,
-/// as Telegram's accounts say it.
-const LOGIN_EXPIRED: &str = "Login expired. Add the account again.";
+/// What an account Discord has logged out answers to anything but reading
+/// what is here.
+const LOGGED_OUT_ERROR: &str = "Discord logged this account out. Remove it and log in again.";
+
+/// The file in an account's folder that says Discord refused its login, so
+/// later starts do not try it again.
+const LOGGED_OUT_FILE: &str = "logged-out";
 
 /// Whether Discord refused the account's login (HTTP 401, or the gateway's
 /// close code 4004), rather than not being reachable.
@@ -242,9 +246,10 @@ fn login_rejected(error: &crm_chat_discord::Error) -> bool {
     matches!(error, crm_chat_discord::Error::Unauthorized(_))
 }
 
-/// A saved account. It exists before Discord answers: offline at launch, the
-/// account is listed without chats and keeps trying to connect
-/// (`keep_connecting`); its chats arrive as previews once it does.
+/// A saved account. It exists before Discord answers: at launch it is listed
+/// without chats and connects behind that (`keep_connecting`); its chats
+/// arrive as previews once it has. One whose login Discord refused stays, for
+/// the person to remove.
 struct AccountRuntime {
     id: String,
     dir: PathBuf,
@@ -259,14 +264,6 @@ struct AccountRuntime {
     logged_out: std::sync::atomic::AtomicBool,
 }
 
-/// What restoring a saved account came to.
-enum Restored {
-    /// Listed: connected, or not yet and trying.
-    Listed(Account),
-    /// Discord refused its login: the account is gone, as after a log out.
-    LoggedOut,
-}
-
 impl AccountRuntime {
     /// The account from its saved session, without contacting Discord.
     async fn open(id: String, dir: PathBuf) -> Result<Arc<Self>, String> {
@@ -276,10 +273,15 @@ impl AccountRuntime {
             .load()
             .await
             .map_err(|err| err.to_string())?
-            .ok_or_else(|| LOGIN_EXPIRED.to_owned())?;
+            .ok_or_else(|| "no saved login".to_owned())?;
+        let logged_out = tokio::fs::metadata(dir.join(LOGGED_OUT_FILE)).await.is_ok();
         let drafts = load_drafts(&dir).await;
         let mut inner = AccountInner::new(drafts);
-        inner.connection = Connection::Connecting;
+        inner.connection = if logged_out {
+            Connection::LoggedOut
+        } else {
+            Connection::Connecting
+        };
         Ok(Arc::new(Self {
             id,
             dir,
@@ -293,96 +295,77 @@ impl AccountRuntime {
             notify: Arc::new(Notify::new()),
             forwarder: Mutex::new(None),
             retry: Mutex::new(None),
-            logged_out: std::sync::atomic::AtomicBool::new(false),
+            logged_out: std::sync::atomic::AtomicBool::new(logged_out),
         }))
     }
 
     /// The connected client, or the page's error while there is none.
     fn client(&self) -> Result<&Arc<Client>, String> {
         if self.logged_out.load(Ordering::Relaxed) {
-            return Err(LOGIN_EXPIRED.to_owned());
+            return Err(LOGGED_OUT_ERROR.to_owned());
         }
         self.client
             .get()
             .ok_or_else(|| "Discord is not connected yet.".to_owned())
     }
 
-    /// Connects once at restore. Offline, the account is listed and keeps
-    /// trying; refused, it is logged out and not tried again.
-    async fn restore(self: &Arc<Self>, connect: Connector, first_wait: Duration) -> Restored {
+    /// Tries to connect once. False when Discord could not be reached, so
+    /// that trying again makes sense.
+    async fn try_connect(self: &Arc<Self>, connect: &Connector) -> bool {
+        self.set_connection(Connection::Connecting);
         match connect(self.dir.clone()).await {
             Ok(client) => {
                 self.attach(client).await;
-                match self.build_account().await {
-                    Ok(account) => Restored::Listed(account),
-                    Err(_) => Restored::Listed(self.offline_account()),
-                }
+                true
             }
             Err(error) if login_rejected(&error) => {
-                self.log_out_rejected().await;
-                Restored::LoggedOut
+                self.login_refused().await;
+                true
             }
             Err(_) => {
                 self.set_connection(Connection::WaitingForNetwork);
-                self.keep_connecting(connect, first_wait);
-                Restored::Listed(self.offline_account())
+                false
             }
         }
     }
 
-    /// Tries again, waiting longer each time (up to a minute), until Discord
-    /// answers or refuses the login.
+    /// Connects behind the list: at once, then waiting longer each time (from
+    /// `first_wait` up to a minute), until Discord answers or refuses the
+    /// login. An account already logged out is not tried.
     fn keep_connecting(self: &Arc<Self>, connect: Connector, first_wait: Duration) {
+        if self.logged_out.load(Ordering::Relaxed) {
+            return;
+        }
         let weak = Arc::downgrade(self);
         let handle = tokio::spawn(async move {
             let mut wait = first_wait;
             loop {
-                tokio::time::sleep(wait).await;
-                wait = (wait * 2).min(Duration::from_secs(60));
                 let Some(rt) = weak.upgrade() else {
                     return;
                 };
-                if rt.inner.lock().expect("discord account lock").closed {
+                if rt.try_connect(&connect).await {
+                    // The page listed the account without its chats.
+                    for preview in rt.build_previews().await.unwrap_or_default() {
+                        rt.push_event(LiveEvent::Preview { preview });
+                    }
                     return;
                 }
-                rt.set_connection(Connection::Connecting);
-                match connect(rt.dir.clone()).await {
-                    Ok(client) => {
-                        rt.attach(client).await;
-                        if let Ok(previews) = rt.build_previews().await {
-                            for preview in previews {
-                                rt.push_event(LiveEvent::Preview { preview });
-                            }
-                        }
-                        return;
-                    }
-                    Err(error) if login_rejected(&error) => {
-                        rt.log_out_rejected().await;
-                        return;
-                    }
-                    Err(_) => rt.set_connection(Connection::WaitingForNetwork),
-                }
+                drop(rt);
+                tokio::time::sleep(wait).await;
+                wait = (wait * 2).min(Duration::from_secs(60));
             }
         });
         *self.retry.lock().expect("retry lock") = Some(handle);
     }
 
-    /// Discord refused the login: the session goes, as after a log out, and
-    /// the page's next poll hears so.
-    async fn log_out_rejected(&self) {
+    /// Discord refused the login: the account says so and is not tried again,
+    /// also not at later starts.
+    async fn login_refused(&self) {
         self.logged_out.store(true, Ordering::Relaxed);
-        let _ = tokio::fs::remove_dir_all(&self.dir).await;
-        // Last: from `keep_connecting` this ends the task it runs in.
-        self.shutdown();
-    }
-
-    /// Why a closed account answers no more.
-    fn closed_error(&self) -> String {
-        if self.logged_out.load(Ordering::Relaxed) {
-            LOGIN_EXPIRED.to_owned()
-        } else {
-            "Discord account is not logged in".to_owned()
+        if let Err(err) = tokio::fs::write(self.dir.join(LOGGED_OUT_FILE), b"").await {
+            eprintln!("discord: could not keep that an account is logged out: {err}");
         }
+        self.set_connection(Connection::LoggedOut);
     }
 
     fn set_connection(&self, state: Connection) {
@@ -467,6 +450,9 @@ impl AccountRuntime {
         let mut needs_preview_chat: Option<(String, Option<String>)> = None;
 
         match event {
+            dmodel::LiveEvent::Connection {
+                state: dmodel::ConnectionState::LoggedOut,
+            } => self.login_refused().await,
             dmodel::LiveEvent::Connection { state } => {
                 let mapped = map_connection(state);
                 let mut inner = self.inner.lock().expect("discord account lock");
@@ -668,9 +654,6 @@ impl AccountRuntime {
     }
 
     async fn build_account(&self) -> Result<Account, String> {
-        if self.logged_out.load(Ordering::Relaxed) {
-            return Err(LOGIN_EXPIRED.to_owned());
-        }
         let Some(client) = self.client.get() else {
             return Ok(self.offline_account());
         };
@@ -693,9 +676,6 @@ impl AccountRuntime {
     }
 
     async fn build_previews(&self) -> Result<Vec<ChatPreview>, String> {
-        if self.logged_out.load(Ordering::Relaxed) {
-            return Err(LOGIN_EXPIRED.to_owned());
-        }
         // Not connected yet: its chats come as previews once it is.
         let Some(client) = self.client.get() else {
             return Ok(Vec::new());
@@ -881,14 +861,10 @@ async fn active_account(app: &tauri::AppHandle, id: &str) -> Result<Arc<AccountR
     valid_account_id(id)?;
     let st = state(app)?;
     let accounts = st.accounts.read().await;
-    let rt = accounts
+    accounts
         .get(id)
         .cloned()
-        .ok_or_else(|| "Discord account is not logged in".to_owned())?;
-    if rt.logged_out.load(Ordering::Relaxed) {
-        return Err(LOGIN_EXPIRED.to_owned());
-    }
-    Ok(rt)
+        .ok_or_else(|| "Discord account is not logged in".to_owned())
 }
 
 /// Used by `tdfile:` in `lib.rs` to serve cached Discord files past the base64 limit.
@@ -919,6 +895,7 @@ fn map_connection(state: dmodel::ConnectionState) -> Connection {
         dmodel::ConnectionState::Ready => Connection::Ready,
         dmodel::ConnectionState::Reconnecting => Connection::Updating,
         dmodel::ConnectionState::Disconnected => Connection::WaitingForNetwork,
+        dmodel::ConnectionState::LoggedOut => Connection::LoggedOut,
     }
 }
 
@@ -1356,9 +1333,8 @@ async fn discord_restore(app: tauri::AppHandle) -> Result<Vec<Account>, String> 
     .await
 }
 
-/// The accounts saved under `root`, as Telegram's are at start: listed even
-/// when Discord cannot be reached (they keep trying), gone when Discord has
-/// refused their login.
+/// The accounts saved under `root`, listed at once and connecting behind
+/// that. One Discord has logged out is listed too, and not tried.
 async fn restore_saved(
     st: &DiscordState,
     root: &Path,
@@ -1392,9 +1368,10 @@ async fn restore_saved(
     ids.sort();
 
     let mut restored = Vec::new();
+    // Held throughout, so two restores at once do not connect one twice.
+    let mut accounts = st.accounts.write().await;
     for id in ids {
-        let existing = { st.accounts.read().await.get(&id).cloned() };
-        if let Some(rt) = existing {
+        if let Some(rt) = accounts.get(&id) {
             // Restored before (a page reload): as it is now.
             if let Ok(account) = rt.build_account().await {
                 restored.push(account);
@@ -1408,15 +1385,11 @@ async fn restore_saved(
                 continue;
             }
         };
-        match rt.restore(Arc::clone(&connect), first_wait).await {
-            Restored::Listed(account) => {
-                st.accounts.write().await.insert(id, rt);
-                restored.push(account);
-            }
-            Restored::LoggedOut => {
-                eprintln!("discord_restore: Discord refused an account's login; it is logged out");
-            }
+        rt.keep_connecting(Arc::clone(&connect), first_wait);
+        if let Ok(account) = rt.build_account().await {
+            restored.push(account);
         }
+        accounts.insert(id, rt);
     }
     restored
 }
@@ -1443,7 +1416,8 @@ async fn discord_poll(app: tauri::AppHandle, id: String) -> Result<AuthStep, Str
     on_heap(async move {
         valid_account_id(&id)?;
         let st = state(&app)?;
-        if let Some(rt) = st.accounts.read().await.get(&id).cloned() {
+        let known = { st.accounts.read().await.get(&id).cloned() };
+        if let Some(rt) = known.filter(|rt| !rt.logged_out.load(Ordering::Relaxed)) {
             let account = rt.build_account().await?;
             return Ok(AuthStep::Authorized { account });
         }
@@ -1469,17 +1443,16 @@ async fn discord_poll(app: tauri::AppHandle, id: String) -> Result<AuthStep, Str
                     .save(&session)
                     .await
                     .map_err(|err| err.to_string())?;
+                // A login anew takes an earlier refusal back.
+                let _ = tokio::fs::remove_file(dir.join(LOGGED_OUT_FILE)).await;
                 let rt = AccountRuntime::open(id.clone(), dir).await?;
-                match rt
-                    .restore(discord_connector(), RECONNECT_FIRST_WAIT)
-                    .await
-                {
-                    Restored::Listed(account) => {
-                        st.accounts.write().await.insert(id, rt);
-                        Ok(AuthStep::Authorized { account })
-                    }
-                    Restored::LoggedOut => Err(LOGIN_EXPIRED.to_owned()),
+                let connect = discord_connector();
+                if !rt.try_connect(&connect).await {
+                    rt.keep_connecting(connect, RECONNECT_FIRST_WAIT);
                 }
+                let account = rt.build_account().await?;
+                st.accounts.write().await.insert(id, rt);
+                Ok(AuthStep::Authorized { account })
             }
         }
     })
@@ -1669,7 +1642,7 @@ async fn discord_updates(
         let immediate = {
             let mut inner = rt.inner.lock().expect("discord account lock");
             if inner.closed {
-                return Err(rt.closed_error());
+                return Err("Discord account is not logged in".to_owned());
             }
             let mut out = Vec::new();
             if is_first {
@@ -1688,7 +1661,7 @@ async fn discord_updates(
 
         let mut inner = rt.inner.lock().expect("discord account lock");
         if inner.closed {
-            return Err(rt.closed_error());
+            return Err("Discord account is not logged in".to_owned());
         }
         Ok(inner.events.drain(..).collect())
     })
@@ -2229,6 +2202,19 @@ mod tests {
         })
     }
 
+    /// Waits for the account to say `state`.
+    async fn until(rt: &AccountRuntime, state: Connection) {
+        for _ in 0..1000 {
+            if rt.inner.lock().expect("lock").connection == state {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("never {state:?}");
+    }
+
+    const SOON: Duration = Duration::from_millis(5);
+
     #[test]
     fn offline_at_launch_the_account_is_listed_and_keeps_trying() {
         tauri::async_runtime::block_on(async {
@@ -2238,7 +2224,7 @@ mod tests {
             let st = DiscordState::new();
             let connect = fake_discord(Arc::clone(&attempts), Arc::clone(&refuse));
 
-            let listed = restore_saved(&st, &root, connect, Duration::from_millis(5)).await;
+            let listed = restore_saved(&st, &root, connect, SOON).await;
             assert_eq!(listed.len(), 1);
             assert_eq!(listed[0].id, "dc-1");
             assert_eq!(listed[0].title, "Test Person");
@@ -2247,32 +2233,25 @@ mod tests {
 
             let rt = st.accounts.read().await.get("dc-1").cloned().expect("kept");
             assert_eq!(rt.build_previews().await.map(|p| p.len()), Ok(0));
-            assert_eq!(rt.chats().await.err().as_deref(), Some("Discord is not connected yet."));
             assert_eq!(
-                rt.inner.lock().expect("lock").connection,
-                Connection::WaitingForNetwork
+                rt.chats().await.err().as_deref(),
+                Some("Discord is not connected yet.")
             );
+            until(&rt, Connection::WaitingForNetwork).await;
 
-            // It tries again by itself.
-            for _ in 0..200 {
+            // It tries again by itself, and stays logged in.
+            for _ in 0..1000 {
                 if attempts.load(Ordering::SeqCst) >= 3 {
                     break;
                 }
-                tokio::time::sleep(Duration::from_millis(10)).await;
+                tokio::time::sleep(SOON).await;
             }
             assert!(attempts.load(Ordering::SeqCst) >= 3);
-            assert!(root.join("dc-1").join("session.json").exists());
+            assert!(!root.join("dc-1").join(LOGGED_OUT_FILE).exists());
 
-            // Until Discord refuses the login: then it is logged out.
+            // Until Discord refuses the login.
             refuse.store(true, Ordering::SeqCst);
-            for _ in 0..1000 {
-                if rt.logged_out.load(Ordering::SeqCst) {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            assert_eq!(rt.build_account().await.err().as_deref(), Some(LOGIN_EXPIRED));
-            assert!(!root.join("dc-1").exists());
+            until(&rt, Connection::LoggedOut).await;
             let after = attempts.load(Ordering::SeqCst);
             tokio::time::sleep(Duration::from_millis(100)).await;
             assert_eq!(attempts.load(Ordering::SeqCst), after, "not tried again");
@@ -2281,20 +2260,84 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_login_at_launch_is_logged_out_and_not_tried_again() {
+    fn a_slow_connection_does_not_hold_up_the_list() {
+        tauri::async_runtime::block_on(async {
+            let root = saved_account("slow").await;
+            let st = DiscordState::new();
+            let connect: Connector = Arc::new(|_dir| Box::pin(std::future::pending()));
+            let listed = tokio::time::timeout(
+                Duration::from_secs(5),
+                restore_saved(&st, &root, connect, SOON),
+            )
+            .await
+            .expect("listed at once");
+            assert_eq!(listed.len(), 1);
+            let rt = st.accounts.read().await.get("dc-1").cloned().expect("kept");
+            assert_eq!(
+                rt.inner.lock().expect("lock").connection,
+                Connection::Connecting
+            );
+            rt.shutdown();
+            let _ = tokio::fs::remove_dir_all(&root).await;
+        });
+    }
+
+    #[test]
+    fn a_refused_login_shows_logged_out_and_is_not_tried_again() {
         tauri::async_runtime::block_on(async {
             let root = saved_account("refused").await;
             let attempts = Arc::new(AtomicU64::new(0));
             let refuse = Arc::new(std::sync::atomic::AtomicBool::new(true));
-            let st = DiscordState::new();
             let connect = fake_discord(Arc::clone(&attempts), refuse);
 
-            let listed = restore_saved(&st, &root, connect, Duration::from_millis(5)).await;
-            assert!(listed.is_empty());
-            assert!(st.accounts.read().await.is_empty());
-            assert!(!root.join("dc-1").exists());
+            let st = DiscordState::new();
+            let listed = restore_saved(&st, &root, Arc::clone(&connect), SOON).await;
+            assert_eq!(listed.len(), 1);
+            let rt = st.accounts.read().await.get("dc-1").cloned().expect("kept");
+            until(&rt, Connection::LoggedOut).await;
+            assert_eq!(rt.chats().await.err().as_deref(), Some(LOGGED_OUT_ERROR));
+            // Still polled by the page, so it hears the state.
+            assert!(!rt.inner.lock().expect("lock").closed);
+
+            // The app starts again: still listed, and Discord is not asked.
+            let st = DiscordState::new();
+            let listed = restore_saved(&st, &root, connect, SOON).await;
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0].title, "Test Person");
+            let rt = st.accounts.read().await.get("dc-1").cloned().expect("kept");
+            assert_eq!(
+                rt.inner.lock().expect("lock").connection,
+                Connection::LoggedOut
+            );
             tokio::time::sleep(Duration::from_millis(50)).await;
             assert_eq!(attempts.load(Ordering::SeqCst), 1);
+            let _ = tokio::fs::remove_dir_all(&root).await;
+        });
+    }
+
+    #[test]
+    fn a_login_ended_while_connected_shows_logged_out() {
+        tauri::async_runtime::block_on(async {
+            let root = saved_account("ended").await;
+            let rt = AccountRuntime::open("dc-1".into(), root.join("dc-1"))
+                .await
+                .expect("opens");
+            rt.handle_gateway_event(dmodel::LiveEvent::Connection {
+                state: dmodel::ConnectionState::Disconnected,
+            })
+            .await;
+            assert!(!root.join("dc-1").join(LOGGED_OUT_FILE).exists());
+            rt.handle_gateway_event(dmodel::LiveEvent::Connection {
+                state: dmodel::ConnectionState::LoggedOut,
+            })
+            .await;
+            let heard: Vec<_> = rt.inner.lock().expect("lock").events.drain(..).collect();
+            assert_eq!(
+                heard,
+                [Connection::WaitingForNetwork, Connection::LoggedOut]
+                    .map(|state| LiveEvent::Connection { state })
+            );
+            assert!(root.join("dc-1").join(LOGGED_OUT_FILE).exists());
             let _ = tokio::fs::remove_dir_all(&root).await;
         });
     }

@@ -211,6 +211,8 @@ pub enum ConnectionState {
     Ready,
     Reconnecting,
     Disconnected,
+    /// Discord refused the login: it is not tried again.
+    LoggedOut,
 }
 
 /// Live events emitted from Discord's Gateway v9.
