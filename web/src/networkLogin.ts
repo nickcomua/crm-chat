@@ -116,13 +116,16 @@ const discordLogin: LoginView = (model, h) => {
 }
 
 /**
- * Messenger and Instagram: the person logs in on the network's own page, in
- * a window the shell opens (desktop/src/messenger_login.rs and
- * instagram_login.rs). main.ts polls it until the network has let them in,
- * and the window closes by itself.
+ * Messenger, Instagram and TikTok: the person logs in on the network's own
+ * page, in a window the shell opens (desktop/src/messenger_login.rs,
+ * instagram_login.rs and tiktok_login.rs). main.ts polls it until the
+ * network has let them in, and the window closes by itself.
+ *
+ * `how` says which of the page's ways in work there: TikTok's window goes
+ * nowhere but TikTok, so logins through Google, Facebook or Apple do not.
  */
 const windowLogin =
-  (site: string): LoginView =>
+  (site: string, how?: string): LoginView =>
   (model, h) =>
     h.div.class('flex w-full flex-col items-center gap-4').children(
       h.p
@@ -133,6 +136,7 @@ const windowLogin =
             ? `Log in to ${site} in the window that opened.`
             : `Opening ${site}’s login page…`,
         ),
+      how === undefined ? null : h.p.class(noteClass).children(how),
       h.p
         .class(noteClass)
         .children(
@@ -146,6 +150,10 @@ const loginViews: { readonly [N in OtherNetwork]?: LoginView } = {
   discord: discordLogin,
   messenger: windowLogin('Facebook'),
   instagram: windowLogin('Instagram'),
+  tiktok: windowLogin(
+    'TikTok',
+    'Use a QR code, or your phone, email or username. Continuing with Google, Facebook or Apple does not work here.',
+  ),
 }
 
 /** What the web shell says of every network but Telegram. */

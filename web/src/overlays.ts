@@ -45,7 +45,7 @@ import {
 import { type Model, isServerId, lineIn } from './main'
 import { animatedSticker, avatar } from './mediaView'
 import { Message } from './message'
-import { canHere, canInChat } from './networks'
+import { accountOfChat, canHere, canInChat } from './networks'
 import { retractIcon, stopPollIcon } from './pollView'
 import { emojiText, veiled } from './richText'
 import {
@@ -480,15 +480,26 @@ export const logOutDialog = (model: Model, h: Html.H<Message>) => {
   )
 }
 
-/** Telegram's order: pinned first, then its sort key, else the last date. */
+/**
+ * Telegram's order: pinned first, then its sort key, else the last date.
+ * Telegram's key is the last message's date in its upper 32 bits; the other
+ * networks' keys are dates in units of their own (seconds, milliseconds), so
+ * their chats take the same key made from their date.
+ */
 const byOrder = (model: Model) => {
   const faces = new Map(model.faces.map(face => [face.id, face]))
   const key = (chat: Chat) => {
     const face = faces.get(chat.id)
+    const date = face?.date ?? 0
+    const network =
+      accountOfChat(model.accounts, chat.id)?.network ?? 'telegram'
     return {
       pinned: face?.pinned === true,
-      order: face?.order === undefined ? 0n : BigInt(face.order),
-      date: face?.date ?? 0,
+      order:
+        network !== 'telegram' && date > 0
+          ? BigInt(Math.trunc(date)) << 32n
+          : BigInt(face?.order ?? 0),
+      date,
     }
   }
   return (a: Chat, b: Chat): number => {

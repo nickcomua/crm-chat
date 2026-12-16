@@ -171,6 +171,27 @@
     "allow-instagram-upload-part",
     "allow-instagram-upload-abort",
     "allow-instagram-send-media",
-    "allow-instagram-react"
+    "allow-instagram-react",
+    "allow-tiktok-restore",
+    "allow-tiktok-begin-login",
+    "allow-tiktok-poll",
+    "allow-tiktok-logout",
+    "allow-tiktok-load-account",
+    "allow-tiktok-chat-previews",
+    "allow-tiktok-messages",
+    "allow-tiktok-updates",
+    "allow-tiktok-send-message",
+    "allow-tiktok-mark-read",
+    "allow-tiktok-set-draft",
+    "allow-tiktok-file",
+    "allow-tiktok-file-path",
+    "allow-tiktok-save-file",
+    "allow-tiktok-upload-part",
+    "allow-tiktok-send-media",
+    "allow-tiktok-send-album",
+    "allow-tiktok-resend",
+    "allow-tiktok-delete-messages",
+    "allow-tiktok-message-actions",
+    "allow-tiktok-react"
   ]
 }

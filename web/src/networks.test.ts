@@ -30,6 +30,7 @@ import {
   showsBadges,
   tabNetwork,
 } from './networks'
+import { byOrder } from './overlays'
 import { RecordButton } from './recordButton'
 import type { Account } from './telegram'
 import { isRead } from './threadView'
@@ -116,6 +117,63 @@ describe('the network table', () => {
   })
 })
 
+describe('a message its network refused', () => {
+  const tiktok: Account = {
+    id: 'tt',
+    title: 'Ann',
+    network: 'tiktok',
+    chats: [{ id: 'tt:1', title: 'Mira', kind: 'Dialog' }],
+  }
+  const refused = (error: string, retry: boolean) =>
+    UiStruct.evolve(both, {
+      accounts: () => [telegram, tiktok],
+      selectedAccountId: () => 'tt',
+      maybeOpenChatId: () => Option.some('tt:1'),
+      faces: () => [
+        {
+          ...face('tt:1', 'Hello', '50'),
+          lines: [
+            {
+              id: '1700000000001000',
+              text: 'Hello',
+              mine: true,
+              time: '12:00',
+              failed: { error, retry },
+            },
+          ],
+        },
+      ],
+    })
+
+  test('an identity check says what to do, with Retry', () => {
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(refused('TikTok wants you to verify this account', true))
+        .expectMount(SwipeGestures({ back: true, reply: true }))
+        .expectMount(EmojiField({ text: '' }))
+        .expect(HtmlLocator.role('alert'))
+        .toHaveText(/Not sent: TikTok wants you to verify this account\./)
+        .expect(HtmlLocator.role('button', { name: 'Retry sending' }))
+        .toExist()
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('a blocked account has no Retry', () => {
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(refused('TikTok has blocked this account', false))
+        .expectMount(SwipeGestures({ back: true, reply: true }))
+        .expectMount(EmojiField({ text: '' }))
+        .expect(HtmlLocator.role('alert'))
+        .toHaveText(/Not sent: TikTok has blocked this account\./)
+        .expect(HtmlLocator.role('button', { name: 'Retry sending' }))
+        .toHaveCount(0)
+        .expect(HtmlLocator.role('button', { name: 'Delete unsent message' }))
+        .toExist()
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+})
+
 describe('one chat list for every network', () => {
   test('rows carry their network mark once two networks are present', () => {
     Effect.gen(function* () {
@@ -132,6 +190,30 @@ describe('one chat list for every network', () => {
         .expect(HtmlLocator.role('img', { name: 'Telegram' }))
         .toHaveCount(2)
     }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('chats sort by time across networks, whatever their own sort keys', () => {
+    // Telegram's key holds the date in its upper 32 bits; WhatsApp's is in
+    // seconds, TikTok's and Messenger's in milliseconds.
+    const at = (id: string, date: number, order: bigint): StoredFace => ({
+      ...face(id, id, String(order)),
+      date,
+    })
+    const sorted = UiStruct.evolve(both, {
+      faces: () => [
+        at('tg:1', 1_700_000_200, (1_700_000_200n << 32n) + 7n),
+        at('wa:1', 1_700_000_300, 1_700_000_300n),
+        at('wa:2', 1_700_000_100, 1_700_000_100_000n),
+        at('tg:2', 1_700_000_000, 1_700_000_000n << 32n),
+      ],
+    })
+    const chats = [telegram, whatsapp].flatMap(account => account.chats)
+    expect(chats.sort(byOrder(sorted)).map(chat => chat.id)).toEqual([
+      'wa:1',
+      'tg:1',
+      'wa:2',
+      'tg:2',
+    ])
   })
 
   test('a list of Telegram chats alone has no marks and no network tabs', () => {
@@ -454,6 +536,22 @@ describe('Add account', () => {
         .toExist()
         .expect(HtmlLocator.role('status'))
         .toHaveText('Log in to Instagram in the window that opened.')
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('TikTok’s login view points to the window and says what works in it', () => {
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(
+        UiStruct.evolve(adding(true), {
+          networks: () => ['telegram', 'tiktok'] as const,
+          login: () => Login.Network({ network: 'tiktok', id: 'tt-new' }),
+        }),
+      )
+        .expect(HtmlLocator.role('status'))
+        .toHaveText('Log in to TikTok in the window that opened.')
+        .expect(HtmlLocator.role('region', { name: 'TikTok login' }))
+        .toHaveText(/Google, Facebook or Apple does not work here/)
     }).pipe(Effect.scoped, Effect.runSync)
   })
 

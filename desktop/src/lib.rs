@@ -12,6 +12,9 @@ mod messenger;
 #[cfg(desktop)]
 mod messenger_login;
 mod networks;
+mod tiktok;
+#[cfg(desktop)]
+mod tiktok_login;
 mod whatsapp;
 
 /// A command's work as a heap future.
@@ -270,16 +273,25 @@ async fn telegram_save_file(
 ) -> Result<String, String> {
     on_heap(async move {
         let source = client(&app)?.file_path(&id, file_id).await?;
-        let folder = downloads(&app)?;
-        let saved = tauri::async_runtime::spawn_blocking(move || {
-            files::save_copy(std::path::Path::new(&source), &folder, &name)
-        })
-        .await
-        .map_err(|_| "Could not save the file.".to_owned())?
-        .map_err(|error| format!("Could not save the file: {error}"))?;
-        Ok(files::shown(&saved))
+        save_to_downloads(&app, source, name).await
     })
     .await
+}
+
+/// Copies the file at `source` to the Downloads folder as `name`.
+async fn save_to_downloads(
+    app: &tauri::AppHandle,
+    source: String,
+    name: String,
+) -> Result<String, String> {
+    let folder = downloads(app)?;
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        files::save_copy(std::path::Path::new(&source), &folder, &name)
+    })
+    .await
+    .map_err(|_| "Could not save the file.".to_owned())?
+    .map_err(|error| format!("Could not save the file: {error}"))?;
+    Ok(files::shown(&saved))
 }
 
 /// A `tdfile:` request (files.rs): TDLib's copy of a file too big for the
@@ -1073,6 +1085,10 @@ pub fn run() {
                     if instagram_login::is_login(webview.label()) {
                         return instagram_login::allows(url);
                     }
+                    #[cfg(desktop)]
+                    if tiktok_login::is_login(webview.label()) {
+                        return tiktok_login::allows(url);
+                    }
                     let _ = webview;
                     stays_local(url)
                 })
@@ -1185,6 +1201,7 @@ pub fn run() {
                 tauri::async_runtime::block_on(messenger::close());
                 tauri::async_runtime::block_on(instagram::close());
                 tauri::async_runtime::block_on(discord::close(app));
+                tauri::async_runtime::block_on(tiktok::close());
             }
         });
 }

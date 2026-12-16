@@ -28,7 +28,8 @@ pub struct Browser {
     pub region: String,
     pub time_zone: String,
     /// The `sec-ch-ua*` headers a real browser sent, when the session came
-    /// from one; empty means Chrome 158 on Linux.
+    /// from one; empty means Chrome 158 on Linux, or none at all when the
+    /// user agent is not Chromium's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub client_hints: Vec<(String, String)>,
     /// The browser's `Accept-Language`; "" means `en-US,en;q=0.9`.
@@ -57,7 +58,9 @@ impl Browser {
             "accept-language".to_owned(),
             if self.accept_language.is_empty() { "en-US,en;q=0.9".to_owned() } else { self.accept_language.clone() },
         )];
-        if self.client_hints.is_empty() {
+        // Only Chromium sends client hints: none go out under a WebKit login
+        // window's user agent.
+        if self.client_hints.is_empty() && self.user_agent.contains("Chrome/") {
             headers.push(("sec-ch-ua".into(), SEC_CH_UA.into()));
             headers.push(("sec-ch-ua-mobile".into(), "?0".into()));
             headers.push(("sec-ch-ua-platform".into(), "\"Linux\"".into()));
@@ -626,6 +629,15 @@ mod tests {
         let parts: Vec<&str> = fp.split('_').collect();
         assert_eq!(parts[0], "verify");
         assert_eq!(parts[1..].iter().map(|p| p.len()).collect::<Vec<_>>(), vec![8, 8, 4, 4, 4, 12]);
+    }
+
+    #[test]
+    fn only_chromium_sends_client_hints() {
+        let names = |b: &Browser| b.identity_headers().into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+        let mut browser = Browser::new("UTC");
+        assert!(names(&browser).contains(&"sec-ch-ua".to_owned()));
+        browser.user_agent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15".into();
+        assert_eq!(names(&browser), ["accept-language"]);
     }
 
     #[test]
