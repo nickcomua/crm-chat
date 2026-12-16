@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::{BigEmoji, Entity, ForwardOrigin, Media, Poll, Schedule};
+use crate::{BigEmoji, Entity, ForwardOrigin, LinkMedia, LinkPreview, Media, Poll, Schedule};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct Message {
@@ -65,6 +65,16 @@ pub struct Message {
     /// message is not in the chat's history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheduled: Option<Schedule>,
+    /// The preview card Telegram shows for a link in the text.
+    #[serde(
+        default,
+        rename = "linkPreview",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub link_preview: Option<LinkPreview>,
+    /// Media this client downloaded from a link in the text (`LinkMedia`).
+    #[serde(default, rename = "linkMedia", skip_serializing_if = "Option::is_none")]
+    pub link_media: Option<LinkMedia>,
 }
 
 /// A message's author. `id` is `user:<id>` or `chat:<id>`; `name` is filled

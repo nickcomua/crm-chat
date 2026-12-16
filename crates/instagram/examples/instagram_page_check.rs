@@ -154,9 +154,9 @@ fn dialog(root: &Path, id: &str, other: &str) -> Checked<String> {
         .iter()
         .filter(|chat| {
             chat["kind"] == "Dialog"
-                && chat["members"].as_array().is_some_and(|members| {
-                    members.len() == 1 && members[0]["username"] == other
-                })
+                && chat["members"]
+                    .as_array()
+                    .is_some_and(|members| members.len() == 1 && members[0]["username"] == other)
         })
         .filter_map(|chat| chat["id"].as_str())
         .collect();
@@ -184,7 +184,10 @@ async fn run(root: &Path, list: bool, voice: Option<Vec<u8>>) -> Checked<()> {
         ready(&accounts, id).await?;
         let chats = accounts.chat_previews(id).await?;
         let named = chats.iter().filter(|chat| !chat.title.is_empty()).count();
-        println!("     {id}: {} chats in the list, {named} named", chats.len());
+        println!(
+            "     {id}: {} chats in the list, {named} named",
+            chats.len()
+        );
         let first = accounts.updates(id, true).await?;
         check(
             "the first poll says the connection",
@@ -202,7 +205,10 @@ async fn run(root: &Path, list: bool, voice: Option<Vec<u8>>) -> Checked<()> {
                 .any(|row| row.id == *chat && row.kind == ChatKind::Dialog),
         )?;
         let history = accounts.messages(id, chat, None).await?;
-        println!("     {id}: {} messages of it on the first page", history.len());
+        println!(
+            "     {id}: {} messages of it on the first page",
+            history.len()
+        );
         check(
             "its history is oldest first",
             history.is_sorted_by_key(|m| m.date),
@@ -265,7 +271,10 @@ async fn run(root: &Path, list: bool, voice: Option<Vec<u8>>) -> Checked<()> {
             } else {
                 "the reaction is taken back"
             },
-            on.len() == count && on.iter().all(|r| r.emoji == "👍" && r.count == 1 && !r.chosen),
+            on.len() == count
+                && on
+                    .iter()
+                    .all(|r| r.emoji == "👍" && r.count == 1 && !r.chosen),
         )?;
     }
 
@@ -334,8 +343,7 @@ async fn run(root: &Path, list: bool, voice: Option<Vec<u8>>) -> Checked<()> {
         );
         check(
             "voice b -> a is a voice message and downloads",
-            media.kind == MediaKind::Voice
-                && downloaded(&accounts, "a", &got).await?.len() > 100,
+            media.kind == MediaKind::Voice && downloaded(&accounts, "a", &got).await?.len() > 100,
         )?;
         last = got;
     }

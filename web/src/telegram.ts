@@ -13,6 +13,8 @@ import {
   Entity,
   Folder,
   ForwardInfo,
+  LinkMedia,
+  LinkPreview,
   LiveEvent,
   Media,
   type MediaKind,
@@ -30,6 +32,7 @@ import {
 } from './chatFace'
 import { diag, since } from './diag'
 import type { Chat } from './generated/core'
+import { type LinkAnswer, LinkSite } from './linkMedia'
 import { MessageDetails } from './messageInfo'
 import { Network } from './networks'
 import { Poll } from './poll'
@@ -258,6 +261,8 @@ export const TdMessage = Schema.Struct({
   comments: Schema.optional(Schema.Number),
   poll: Schema.optional(Poll),
   scheduled: Schema.optional(Schedule),
+  linkPreview: Schema.optional(LinkPreview),
+  linkMedia: Schema.optional(LinkMedia),
 })
 export type TdMessage = typeof TdMessage.Type
 
@@ -305,6 +310,10 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
   ...(message.comments === undefined ? {} : { comments: message.comments }),
   ...(message.poll === undefined ? {} : { poll: message.poll }),
   ...(message.scheduled === undefined ? {} : { scheduled: message.scheduled }),
+  ...(message.linkPreview === undefined
+    ? {}
+    : { linkPreview: message.linkPreview }),
+  ...(message.linkMedia === undefined ? {} : { linkMedia: message.linkMedia }),
 })
 
 /**
@@ -1479,6 +1488,49 @@ export const keepSecret = async (
   messageOrFail(await accountCall(id, 'keep', { chatId, messageId }))
 
 /**
+ * Which of `urls` have a play or download button (desktop/src/linkmedia.rs):
+ * each one's site, or 'none'. From the URLs alone; only the apps answer,
+ * and the browser shows previews only.
+ */
+export const linkSites = async (
+  urls: ReadonlyArray<string>,
+): Promise<ReadonlyArray<LinkAnswer>> => {
+  const tauri = tauriInvoke()
+  if (tauri === undefined) {
+    return urls.map(() => 'none')
+  }
+  const value = await tauri('link_media_sites', { urls })
+  const sites = Array.isArray(value) ? value : []
+  return urls.map((_, index) =>
+    Option.getOrElse(
+      Schema.decodeUnknownOption(LinkSite)(sites[index]),
+      (): LinkAnswer => 'none',
+    ),
+  )
+}
+
+/**
+ * Downloads a message's link and keeps it with the message (the person
+ * pressed play or download). Resolves to the message with `linkMedia`.
+ */
+export const downloadLinkMedia = async (
+  id: string,
+  chatId: string,
+  messageId: string,
+  url: string,
+  // The id its progress comes under, as a file's (`Progress`).
+  progressId: number,
+): Promise<TdMessage> =>
+  messageOrFail(
+    await accountCall(id, 'link_media', {
+      chatId,
+      messageId,
+      url,
+      progressId,
+    }),
+  )
+
+/**
  * Opens secret media, which starts its self-destruct timer in Telegram.
  * Resolves to the kept message with the running timer.
  */
@@ -1575,6 +1627,13 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
                 onNone: () => ({}),
                 onSome: poll => ({ poll }),
               }),
+              ...Option.match(
+                Schema.decodeUnknownOption(LinkPreview)(value['linkPreview']),
+                {
+                  onNone: () => ({}),
+                  onSome: linkPreview => ({ linkPreview }),
+                },
+              ),
             }),
           ]
         : []

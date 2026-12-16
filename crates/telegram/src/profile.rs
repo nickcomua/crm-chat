@@ -48,7 +48,9 @@ fn topic_of(topic: Option<&str>) -> Result<Option<enums::MessageTopic>, String> 
 
 impl Client {
     /// A page of one tab of a chat's shared media, newest first; `from` is
-    /// the `next` of the page before; `topic` filters Saved Messages.
+    /// the `next` of the page before; `topic` filters Saved Messages. The
+    /// Media and Music tabs also list messages whose link's media this
+    /// client downloaded (`linked.rs`), in their place by date.
     pub async fn shared_media(
         &self,
         id: &str,
@@ -77,11 +79,52 @@ impl Client {
         .await
         .map_err(public_error)?;
         let mut messages: Vec<Message> = found.messages.into_iter().map(message_from_td).collect();
+        let next = (found.next_from_message_id != 0).then_some(found.next_from_message_id);
+        if topic.is_none() {
+            self.add_linked(id, td_chat_id, kind, from, next, &mut messages, client_id)
+                .await;
+        }
         enrich::enrich(&mut messages, td_chat_id, client_id).await;
         Ok(SharedPage {
             messages,
-            next: (found.next_from_message_id != 0).then(|| found.next_from_message_id.to_string()),
+            next: next.map(|next| next.to_string()),
         })
+    }
+
+    /// Adds a page's messages with downloaded link media (`linked::in_page`)
+    /// and keeps the page newest first.
+    #[allow(clippy::too_many_arguments)]
+    async fn add_linked(
+        &self,
+        id: &str,
+        td_chat_id: i64,
+        kind: SharedKind,
+        from: i64,
+        next: Option<i64>,
+        messages: &mut Vec<Message>,
+        client_id: i32,
+    ) {
+        let saved = crate::linked::all(&self.root.join(id), td_chat_id).await;
+        let wanted = crate::linked::in_page(&saved, kind, from, next);
+        if wanted.is_empty() {
+            return;
+        }
+        for message_id in wanted {
+            if messages
+                .iter()
+                .any(|message| message.id == message_id.to_string())
+            {
+                continue;
+            }
+            // A deleted message's download is not listed.
+            if let Ok(enums::Message::Message(message)) =
+                functions::get_message(td_chat_id, message_id, client_id).await
+            {
+                messages.push(message_from_td(message));
+            }
+        }
+        crate::linked::attach(messages, &saved);
+        messages.sort_by_key(|message| std::cmp::Reverse(message.id.parse::<i64>().unwrap_or(0)));
     }
 
     /// How many messages each tab of a chat's shared media has, as
@@ -112,6 +155,19 @@ impl Client {
                     kind,
                     count: count.count,
                 });
+            }
+        }
+        // The Media and Music tabs also count downloaded link media's items.
+        if topic.is_none() {
+            let saved = crate::linked::all(&self.root.join(id), td_chat_id).await;
+            for count in &mut counts {
+                let items: usize = saved
+                    .iter()
+                    .map(|(_, link)| crate::linked::items_in(link, count.kind))
+                    .sum();
+                count.count = count
+                    .count
+                    .saturating_add(i32::try_from(items).unwrap_or(i32::MAX));
             }
         }
         Ok(counts)

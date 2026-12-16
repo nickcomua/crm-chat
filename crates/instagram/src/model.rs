@@ -155,7 +155,7 @@ pub enum Connection {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LiveEvent {
     /// A new message, incoming or sent from any device.
-    Message { message: Message },
+    Message { message: Box<Message> },
     Edited {
         chat_id: String,
         message_id: String,

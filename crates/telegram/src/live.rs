@@ -108,6 +108,24 @@ pub(crate) fn report(shared: &Shared, client_id: i32, event: LiveEvent) {
         .send_modify(|tick| *tick = tick.wrapping_add(1));
 }
 
+/// Queues a file's progress; only its newest reaches the page.
+pub(crate) fn file_progress(shared: &Shared, client_id: i32, event: LiveEvent) {
+    let LiveEvent::Progress { file_id, .. } = event else {
+        return;
+    };
+    shared
+        .live
+        .lock()
+        .expect("live")
+        .entry(client_id)
+        .or_default()
+        .progress
+        .insert(file_id, event);
+    shared
+        .live_tick
+        .send_modify(|tick| *tick = tick.wrapping_add(1));
+}
+
 fn account_for(shared: &Shared, client_id: i32) -> Option<String> {
     shared
         .ids
@@ -236,6 +254,7 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
             let media = media_from_content(&update.new_content);
             let entities = crate::rich::content_entities(&update.new_content);
             let poll = crate::polls::poll_of(&update.new_content);
+            let link_preview = crate::link_preview::link_preview_of(&update.new_content);
             let text = content_text(update.new_content);
             let shown = media
                 .as_ref()
@@ -253,6 +272,7 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
                 text,
                 entities,
                 poll,
+                link_preview,
             })
         }
         Update::MessageEdited(update) => Some(LiveEvent::WasEdited {
@@ -424,16 +444,7 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
             }
             let progress = progress(&update.file);
             if let Some(event) = progress {
-                let mut queues = shared.live.lock().expect("live");
-                queues
-                    .entry(client_id)
-                    .or_default()
-                    .progress
-                    .insert(update.file.id, event);
-                drop(queues);
-                shared
-                    .live_tick
-                    .send_modify(|tick| *tick = tick.wrapping_add(1));
+                file_progress(shared, client_id, event);
             }
             return;
         }

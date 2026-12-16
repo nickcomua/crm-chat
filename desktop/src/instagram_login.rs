@@ -101,7 +101,10 @@ fn read(window: &WebviewWindow) -> Result<Option<(CookieJar, BrowserIdentity)>, 
     let site = LOGIN_PAGE.parse().expect("a fixed URL parses");
     let cookies = jar(window.cookies_for_url(site).map_err(text)?);
     let has = |name: &str| cookies.get(name).is_some_and(|value| !value.is_empty());
-    if !["sessionid", "csrftoken", "ds_user_id"].into_iter().all(has) {
+    if !["sessionid", "csrftoken", "ds_user_id"]
+        .into_iter()
+        .all(has)
+    {
         return Ok(None);
     }
     let identity = crate::messenger_login::browser(window)?.map(|browser| BrowserIdentity {
@@ -217,7 +220,9 @@ mod tests {
         assert!(past_login(&url("https://www.instagram.com/")));
         assert!(past_login(&url("https://www.instagram.com/direct/inbox/")));
         // Offers to remember the login, after it.
-        assert!(past_login(&url("https://www.instagram.com/accounts/onetap/")));
+        assert!(past_login(&url(
+            "https://www.instagram.com/accounts/onetap/"
+        )));
         assert!(!past_login(&url(LOGIN_PAGE)));
         assert!(!past_login(&url(
             "https://www.instagram.com/accounts/login/two_factor"

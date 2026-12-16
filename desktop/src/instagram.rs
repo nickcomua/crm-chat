@@ -30,9 +30,9 @@ fn accounts(app: &tauri::AppHandle) -> Result<Arc<Accounts>, String> {
         .app_data_dir()
         .map_err(|_| "could not resolve the desktop data directory".to_owned())?
         .join("instagram");
-    Ok(Arc::clone(ACCOUNTS.get_or_init(|| {
-        Arc::new(Accounts::new(root))
-    })))
+    Ok(Arc::clone(
+        ACCOUNTS.get_or_init(|| Arc::new(Accounts::new(root))),
+    ))
 }
 
 /// Opens Instagram's login page in a window (`instagram_login.rs`).

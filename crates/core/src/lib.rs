@@ -9,6 +9,7 @@ use ts_rs::TS;
 mod actions;
 mod details;
 mod join;
+mod link_preview;
 mod live;
 mod media;
 mod message;
@@ -26,6 +27,7 @@ mod typing;
 pub use actions::{MessageActions, Translation};
 pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
 pub use join::{InviteInfo, Joined, LinkTarget, Membership};
+pub use link_preview::{LinkMedia, LinkPreview};
 pub use live::{Connection, Folder, LiveEvent, Presence};
 pub use media::{Destruct, Media, MediaKind, Upload, UploadThumbnail};
 pub use message::{Forward, Message, Reaction, Reply, Sender, Sending};
@@ -225,6 +227,7 @@ mod generated_types {
             include_str!("actions.rs"),
             include_str!("details.rs"),
             include_str!("join.rs"),
+            include_str!("link_preview.rs"),
             include_str!("live.rs"),
             include_str!("media.rs"),
             include_str!("message.rs"),

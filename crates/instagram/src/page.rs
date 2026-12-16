@@ -177,7 +177,11 @@ impl Overview {
 
     /// A message came in or went out: the chat moves to the top with it.
     fn message(&mut self, message: &Message, text: String) -> bool {
-        let Some(at) = self.chats.iter().position(|chat| chat.id == message.chat_id) else {
+        let Some(at) = self
+            .chats
+            .iter()
+            .position(|chat| chat.id == message.chat_id)
+        else {
             return false;
         };
         let mut chat = self.chats.remove(at);
@@ -279,6 +283,11 @@ struct Live {
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// Whether Instagram has turned down the session in an account's directory.
+pub fn logged_out(dir: &Path) -> bool {
+    dir.join(LOGGED_OUT).is_file()
 }
 
 /// An account id as the page makes them (a UUID): letters, digits, `-` and
@@ -665,7 +674,11 @@ impl Live {
     fn preview_of(&self, chat_id: &str) -> Option<core::LiveEvent> {
         let (chat, unread) = {
             let overview = lock(&self.overview);
-            let chat = overview.chats.iter().find(|chat| chat.id == chat_id)?.clone();
+            let chat = overview
+                .chats
+                .iter()
+                .find(|chat| chat.id == chat_id)?
+                .clone();
             let unread = overview.unread.get(chat_id).copied().unwrap_or(0);
             (chat, unread)
         };
@@ -780,7 +793,11 @@ impl Live {
             .enumerate()
             .map(|(index, media)| {
                 let first = index == 0;
-                let caption = if first { base.text.clone() } else { String::new() };
+                let caption = if first {
+                    base.text.clone()
+                } else {
+                    String::new()
+                };
                 Ok(core::Message {
                     id: part_id(&message.id, index),
                     text: caption.clone(),
@@ -917,6 +934,7 @@ impl Live {
                 entities: Vec::new(),
                 media: None,
                 poll: None,
+                link_preview: None,
             }],
             model::LiveEvent::Deleted {
                 chat_id,
@@ -1030,7 +1048,11 @@ async fn keep_open(live: std::sync::Weak<Live>, open: Opener, mut connected: Opt
 }
 
 /// One connection, from connecting to its end.
-async fn session(live: &std::sync::Weak<Live>, open: &Opener, connected: Option<Connected>) -> Ended {
+async fn session(
+    live: &std::sync::Weak<Live>,
+    open: &Opener,
+    connected: Option<Connected>,
+) -> Ended {
     let client = match connected {
         Some((client, _)) => client,
         None => {
@@ -1188,9 +1210,11 @@ impl Accounts {
             return Ok(live.clone());
         }
         let dir = self.dir(id);
-        let session = Session::load(&dir).map_err(shown)?.ok_or("no saved login")?;
+        let session = Session::load(&dir)
+            .map_err(shown)?
+            .ok_or("no saved login")?;
         let overview = Overview::load(&dir, &session.user_id);
-        let live = if dir.join(LOGGED_OUT).is_file() {
+        let live = if logged_out(&dir) {
             Arc::new(Live::new(id, dir, overview, core::Connection::LoggedOut))
         } else {
             let live = Arc::new(Live::new(id, dir, overview, core::Connection::Connecting));
@@ -1639,10 +1663,7 @@ impl Accounts {
             .map_err(shown)?;
         let caption = upload.caption.trim();
         if !caption.is_empty() {
-            let caption_id = client
-                .send_text(chat, caption, None)
-                .await
-                .map_err(shown)?;
+            let caption_id = client.send_text(chat, caption, None).await.map_err(shown)?;
             live.push([core::LiveEvent::Sent {
                 chat_id: chat_id.to_owned(),
                 old_id: caption_id.clone(),
@@ -1692,8 +1713,14 @@ impl Live {
 
 /// A media's current URL, read from its chat's newest messages.
 async fn fresh_url(client: &Client, from: &MediaAt) -> Option<String> {
-    let page = client.history(&from.chat_id, None, HISTORY_LIMIT).await.ok()?;
-    let message = page.messages.into_iter().find(|m| m.id == from.message_id)?;
+    let page = client
+        .history(&from.chat_id, None, HISTORY_LIMIT)
+        .await
+        .ok()?;
+    let message = page
+        .messages
+        .into_iter()
+        .find(|m| m.id == from.message_id)?;
     let media = message.media.into_iter().nth(from.index)?;
     if from.preview {
         media.preview
@@ -1771,7 +1798,12 @@ mod tests {
     }
 
     fn live(dir: &Path) -> Live {
-        Live::new("acc", dir.to_owned(), overview(), core::Connection::Connecting)
+        Live::new(
+            "acc",
+            dir.to_owned(),
+            overview(),
+            core::Connection::Connecting,
+        )
     }
 
     fn temp_root() -> PathBuf {
@@ -1847,12 +1879,17 @@ mod tests {
         assert_eq!(parts.len(), 2);
         assert_eq!(parts[0].id, "mid.$a");
         assert_eq!(parts[1].id, "mid.$a#1");
-        assert!(parts.iter().all(|part| part.album.as_deref() == Some("mid.$a")));
+        assert!(parts
+            .iter()
+            .all(|part| part.album.as_deref() == Some("mid.$a")));
         assert_eq!(parts[0].text, "two");
         assert_eq!(parts[0].media.as_ref().unwrap().caption, "two");
         assert_eq!(parts[1].text, "");
         let reply = parts[0].reply.as_ref().unwrap();
-        assert_eq!((reply.sender.as_str(), reply.text.as_str()), ("Ann", "earlier"));
+        assert_eq!(
+            (reply.sender.as_str(), reply.text.as_str()),
+            ("Ann", "earlier")
+        );
         assert!(parts[1].reply.is_none());
         assert_eq!(parts[0].sender.as_ref().unwrap().name, "Bob");
         assert_eq!(live.part_ids("mid.$a"), vec!["mid.$a", "mid.$a#1"]);
@@ -1946,7 +1983,10 @@ mod tests {
         assert_eq!((row.id.as_str(), row.unread), ("acc:901", 4));
         assert_eq!(overview.name_of("2002"), "Bob");
         assert_eq!(overview.name_of("1001"), "Ann");
-        assert_eq!(account_of("acc", &overview).network, core::Network::Instagram);
+        assert_eq!(
+            account_of("acc", &overview).network,
+            core::Network::Instagram
+        );
     }
 
     // Starting up, against a stand-in for Instagram: no test here connects.
@@ -1998,10 +2038,16 @@ mod tests {
         assert_eq!(listed[0].chats.len(), 2);
         assert_eq!(accounts.chat_previews("acc").await.unwrap().len(), 2);
         tokio::time::sleep(Duration::from_secs(1)).await;
-        assert_eq!(state(&accounts, "acc").await, core::Connection::WaitingForNetwork);
+        assert_eq!(
+            state(&accounts, "acc").await,
+            core::Connection::WaitingForNetwork
+        );
         tokio::time::sleep(RETRY_LAST * 3).await;
         assert!(asked.load(Ordering::Relaxed) >= 4, "tried again");
-        assert_eq!(state(&accounts, "acc").await, core::Connection::WaitingForNetwork);
+        assert_eq!(
+            state(&accounts, "acc").await,
+            core::Connection::WaitingForNetwork
+        );
         let error = accounts.messages("acc", "acc:900", None).await.unwrap_err();
         assert!(error.contains("not connected"), "{error}");
         assert!(!root.join("acc").join(LOGGED_OUT).exists());
@@ -2013,12 +2059,21 @@ mod tests {
     async fn a_check_instagram_asks_for_is_not_a_logout() {
         let root = temp_root();
         saved_account(&root, "acc");
-        let (accounts, asked) = failing(&root, Error::Checkpoint("https://www.instagram.com/challenge/".into()));
+        let (accounts, asked) = failing(
+            &root,
+            Error::Checkpoint("https://www.instagram.com/challenge/".into()),
+        );
         accounts.restore().await.unwrap();
         tokio::time::sleep(RETRY_FIRST * 4).await;
         assert!(asked.load(Ordering::Relaxed) >= 2);
-        assert_eq!(state(&accounts, "acc").await, core::Connection::WaitingForNetwork);
-        let error = accounts.send_message("acc", "acc:900", "x", None).await.unwrap_err();
+        assert_eq!(
+            state(&accounts, "acc").await,
+            core::Connection::WaitingForNetwork
+        );
+        let error = accounts
+            .send_message("acc", "acc:900", "x", None)
+            .await
+            .unwrap_err();
         assert!(error.contains("challenge"), "{error}");
         accounts.close().await;
         std::fs::remove_dir_all(root).unwrap();
@@ -2028,7 +2083,10 @@ mod tests {
     async fn a_session_instagram_rejects_is_logged_out_and_not_tried_again() {
         let root = temp_root();
         saved_account(&root, "acc");
-        let (accounts, asked) = failing(&root, Error::LoggedOut("the inbox redirects to login".into()));
+        let (accounts, asked) = failing(
+            &root,
+            Error::LoggedOut("the inbox redirects to login".into()),
+        );
         assert_eq!(accounts.restore().await.unwrap().len(), 1);
         tokio::time::sleep(RETRY_LAST * 2).await;
         assert_eq!(asked.load(Ordering::Relaxed), 1);
@@ -2064,10 +2122,18 @@ mod tests {
         accounts.restore().await.unwrap();
         let live = accounts.live("acc").await.unwrap();
         // This launch numbers another photo first.
-        live.page_messages(&message("mid.$b", "900", vec![media(MediaKind::Photo, "https://cdn.example/b")]))
-            .unwrap();
+        live.page_messages(&message(
+            "mid.$b",
+            "900",
+            vec![media(MediaKind::Photo, "https://cdn.example/b")],
+        ))
+        .unwrap();
         let parts = live
-            .page_messages(&message("mid.$a", "900", vec![media(MediaKind::Photo, "https://cdn.example/a")]))
+            .page_messages(&message(
+                "mid.$a",
+                "900",
+                vec![media(MediaKind::Photo, "https://cdn.example/a")],
+            ))
             .unwrap();
         let file_id = parts[0].media.as_ref().unwrap().file_id;
         assert_eq!(file_id, 1);
@@ -2077,7 +2143,10 @@ mod tests {
         std::fs::write(&saved, b"photo a").unwrap();
         let path = accounts.file_path("acc", file_id).await.unwrap();
         assert_eq!(Path::new(&path), saved);
-        assert_eq!(accounts.file("acc", file_id).await.unwrap(), base64_encode(b"photo a"));
+        assert_eq!(
+            accounts.file("acc", file_id).await.unwrap(),
+            base64_encode(b"photo a")
+        );
         let error = accounts.file_path("acc", 0).await.unwrap_err();
         assert!(error.contains("not connected"), "{error}");
         accounts.close().await;
@@ -2094,7 +2163,10 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(dir.join(OVERVIEW)).unwrap().permissions().mode();
+            let mode = std::fs::metadata(dir.join(OVERVIEW))
+                .unwrap()
+                .permissions()
+                .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
         std::fs::remove_dir_all(dir).unwrap();
