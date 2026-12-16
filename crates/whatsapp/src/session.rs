@@ -27,6 +27,8 @@ pub const SESSION_DB: &str = "session.db";
 pub const MESSAGES_DB: &str = "messages.db";
 /// The current login QR code.
 pub const QR_PNG: &str = "qr.png";
+/// The store's mark of a login WhatsApp ended.
+const LOGGED_OUT: &str = "loggedOut";
 
 /// What the phone lists this device as (Settings → Linked devices). It is
 /// what WhatsApp Web in Chrome on Linux registers, so the session looks
@@ -76,6 +78,9 @@ pub struct Inner {
     running: tokio::sync::Mutex<Option<Running>>,
     client: RwLock<Option<Arc<Client>>>,
     own: RwLock<Own>,
+    /// WhatsApp ended the login (kept in the store): the session is not tried
+    /// again, the chats stay.
+    logged_out: AtomicBool,
     /// Groups whose subject was asked for in this session.
     asked: Mutex<HashSet<String>>,
     /// Group subjects and channel names were fetched since the last start.
@@ -98,6 +103,10 @@ impl Inner {
     ) -> Result<Self, Error> {
         std::fs::create_dir_all(&dir).map_err(|error| Error::Io(error.to_string()))?;
         let store = Store::open(&dir.join(MESSAGES_DB)).map_err(store_error)?;
+        let logged_out = store
+            .read(|db| db.meta(LOGGED_OUT))
+            .map_err(store_error)?
+            .is_some_and(|logged_out| !logged_out.is_empty());
         Ok(Self {
             dir,
             options,
@@ -106,6 +115,7 @@ impl Inner {
             running: tokio::sync::Mutex::new(None),
             client: RwLock::new(None),
             own: RwLock::new(Own::default()),
+            logged_out: AtomicBool::new(logged_out),
             asked: Mutex::new(HashSet::new()),
             titles_fetched: AtomicBool::new(false),
         })
@@ -131,7 +141,15 @@ impl Inner {
             .unwrap_or_else(|poison| poison.into_inner()) = own;
     }
 
+    /// Whether WhatsApp ended this account's login.
+    pub fn logged_out(&self) -> bool {
+        self.logged_out.load(Ordering::Relaxed)
+    }
+
     pub fn client(&self) -> Result<Arc<Client>, Error> {
+        if self.logged_out() {
+            return Err(Error::LoggedOut);
+        }
         self.client
             .read()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -141,10 +159,18 @@ impl Inner {
 
     /// Starts whatsapp-rust on the session in the account's directory. A
     /// linked session connects; a new one shows QR codes (and a pairing
-    /// code when [`Options::pair_phone`] is set).
+    /// code when [`Options::pair_phone`] is set). One WhatsApp logged out does
+    /// not connect: it is who it was, with its chats.
     pub async fn start(self: &Arc<Self>) -> Result<(), Error> {
         let mut running = self.running.lock().await;
         if running.is_some() {
+            return Ok(());
+        }
+        if self.logged_out() {
+            self.set_own(self.kept_own()?);
+            self.emit(Update::Connection(Connection::LoggedOut {
+                reason: "logged out before".into(),
+            }));
             return Ok(());
         }
         self.titles_fetched.store(false, Ordering::Relaxed);
@@ -196,13 +222,17 @@ impl Inner {
         if let Some(running) = running {
             let _report = running.handle.shutdown().await;
             running.pump.abort();
+            // Nothing of the old connection is written once this returns.
+            let _ = running.pump.await;
         }
     }
 
     /// Unlinks this device from the phone and forgets the session.
     pub async fn logout(&self) -> Result<(), Error> {
-        let client = self.client()?;
-        let _report = client.logout().await;
+        // WhatsApp has unlinked it already when it logged it out.
+        if !self.logged_out() {
+            let _report = self.client()?.logout().await;
+        }
         self.stop().await;
         self.forget_session()
     }
@@ -219,8 +249,12 @@ impl Inner {
         }
         // The chats stay: linking the same account again keeps them.
         self.store
-            .write(|db| db.set_meta("linked", ""))
+            .write(|db| {
+                db.set_meta("linked", "")?;
+                db.set_meta(LOGGED_OUT, "")
+            })
             .map_err(store_error)?;
+        self.logged_out.store(false, Ordering::Relaxed);
         self.set_own(Own::default());
         Ok(())
     }
@@ -269,40 +303,17 @@ impl Inner {
                 Ok(())
             }
             Event::Connected(_) => self.on_connected(client),
-            Event::Disconnected(_) => {
-                self.emit(Update::Connection(Connection::Reconnecting));
-                Ok(())
-            }
-            Event::LoggedOut(logged_out) => {
-                self.emit(Update::Connection(Connection::LoggedOut {
-                    reason: format!("{:?}", logged_out.reason),
-                }));
-                // The session is dead: the next start links anew.
-                self.store
-                    .write(|db| db.set_meta("linked", ""))
-                    .map_err(store_error)
-            }
-            Event::StreamReplaced(_) => {
-                self.emit(Update::Connection(Connection::Replaced));
-                Ok(())
-            }
-            Event::TemporaryBan(ban) => {
-                self.emit(Update::Connection(Connection::Banned {
-                    reason: format!("{:?} for {} s", ban.code, ban.expire.as_secs()),
-                }));
-                Ok(())
-            }
-            Event::ClientOutdated(_) => {
-                self.emit(Update::Connection(Connection::LoggedOut {
-                    reason: "WhatsApp says this client version is outdated".into(),
-                }));
-                Ok(())
-            }
+            Event::Disconnected(_)
+            | Event::LoggedOut(_)
+            | Event::StreamReplaced(_)
+            | Event::TemporaryBan(_)
+            | Event::ClientOutdated(_) => self.on_connection(&event),
             Event::SelfPushNameUpdated(name) => {
                 let mut own = self.own();
                 own.name = name.new_name.clone();
+                let kept = self.keep_own(&own);
                 self.set_own(own);
-                Ok(())
+                kept
             }
             Event::HistorySync(_) => self.on_history(event.clone()).await,
             _ => live::apply(self, client, &event),
@@ -310,6 +321,77 @@ impl Inner {
         if let Err(error) = result {
             log::warn!("whatsapp: {error}");
         }
+    }
+
+    /// What became of the connection. whatsapp-rust connects again by itself
+    /// after a drop or when the server is busy; it gives up on the rest.
+    pub(crate) fn on_connection(&self, event: &Event) -> Result<(), Error> {
+        let connection = match event {
+            // The end of a connection that was logged out is no news.
+            Event::Disconnected(_) if self.logged_out() => return Ok(()),
+            Event::Disconnected(_) => Connection::Reconnecting,
+            Event::LoggedOut(logged_out) => {
+                let kept = self.end_login();
+                self.emit(Update::Connection(Connection::LoggedOut {
+                    reason: format!("{:?}", logged_out.reason),
+                }));
+                return kept;
+            }
+            Event::StreamReplaced(_) => Connection::Replaced,
+            Event::TemporaryBan(ban) => Connection::Banned {
+                reason: format!("{:?} for {} s", ban.code, ban.expire.as_secs()),
+            },
+            Event::ClientOutdated(_) => Connection::Outdated,
+            _ => return Ok(()),
+        };
+        self.emit(Update::Connection(connection));
+        Ok(())
+    }
+
+    /// The session is dead: later starts show the account as it is kept here.
+    /// A login given up before it linked leaves no account to show.
+    fn end_login(&self) -> Result<(), Error> {
+        let own = self.own();
+        let was_linked = own.pn.is_some();
+        self.logged_out.store(was_linked, Ordering::Relaxed);
+        self.keep_own(&own)?;
+        self.store
+            .write(|db| {
+                db.set_meta("linked", "")?;
+                db.set_meta(LOGGED_OUT, if was_linked { "1" } else { "" })
+            })
+            .map_err(store_error)
+    }
+
+    /// Keeps who the account is beside its chats.
+    fn keep_own(&self, own: &Own) -> Result<(), Error> {
+        self.store
+            .write(|db| {
+                if let Some(pn) = &own.pn {
+                    db.set_meta("account", &ids::bare(pn).to_string())?;
+                }
+                if let Some(lid) = &own.lid {
+                    db.set_meta("lid", &ids::bare(lid).to_string())?;
+                }
+                if !own.name.is_empty() {
+                    db.set_meta("name", &own.name)?;
+                }
+                Ok(())
+            })
+            .map_err(store_error)
+    }
+
+    fn kept_own(&self) -> Result<Own, Error> {
+        self.store
+            .read(|db| {
+                let jid = |key| db.meta(key).map(|id| id.as_deref().and_then(ids::parse));
+                Ok(Own {
+                    pn: jid("account")?,
+                    lid: jid("lid")?,
+                    name: db.meta("name")?.unwrap_or_default(),
+                })
+            })
+            .map_err(store_error)
     }
 
     fn on_qr(&self, code: &str, timeout: Duration) -> Result<(), Error> {
@@ -371,15 +453,28 @@ impl Inner {
                 if db.meta("account")?.is_some_and(|old| old != id) {
                     db.clear()?;
                 }
-                db.set_meta("account", &id)?;
                 db.set_meta("linked", "1")?;
+                db.set_meta(LOGGED_OUT, "")?;
                 if let Some(lid) = &own.lid {
-                    db.set_meta("lid", &ids::bare(lid).to_string())?;
                     db.set_alias(&lid.user, &pn.user)?;
                 }
                 Ok(())
             })
-            .map_err(store_error)
+            .map_err(store_error)?;
+        self.logged_out.store(false, Ordering::Relaxed);
+        self.keep_own(own)
+    }
+
+    /// As if this account had linked and connected.
+    #[cfg(test)]
+    pub(crate) fn link_for_test(&self, pn: &str, name: &str) {
+        let own = Own {
+            pn: ids::parse(pn),
+            lid: None,
+            name: name.to_owned(),
+        };
+        self.remember_account(&own).expect("remembers");
+        self.set_own(own);
     }
 
     fn on_connected(self: &Arc<Self>, client: &Arc<Client>) -> Result<(), Error> {

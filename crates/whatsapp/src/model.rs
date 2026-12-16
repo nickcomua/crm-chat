@@ -268,6 +268,9 @@ pub enum Connection {
     Replaced,
     /// WhatsApp banned the account for a while.
     Banned { reason: String },
+    /// WhatsApp no longer takes this version of the client: the login stands,
+    /// and works again once the app is updated.
+    Outdated,
     /// The client is closed.
     Closed,
 }
