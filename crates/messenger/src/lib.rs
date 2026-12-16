@@ -8,6 +8,7 @@ pub mod client;
 pub mod e2ee;
 pub mod ls;
 pub mod mailbox;
+pub mod page;
 pub mod meta;
 pub mod session;
 mod store;
