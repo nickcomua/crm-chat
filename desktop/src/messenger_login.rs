@@ -167,19 +167,25 @@ fn read(window: &WebviewWindow) -> Result<Option<(CookieJar, BrowserIdentity)>, 
     if cookies.get("c_user").is_none() || cookies.get("xs").is_none() {
         return Ok(None);
     }
+    Ok(browser(window)?.map(|identity| (cookies, identity)))
+}
+
+/// What browser the window is; `None` when it does not answer, as it may
+/// not between two pages: the next poll asks again. Instagram's and TikTok's
+/// login windows read it here too.
+pub(crate) fn browser(window: &WebviewWindow) -> Result<Option<BrowserIdentity>, String> {
     let (said, hears) = std::sync::mpsc::channel();
     window
         .eval_with_callback(IDENTITY, move |json| {
             let _ = said.send(json);
         })
-        .map_err(text)?;
-    // Between two pages the window may not answer: the next poll asks again.
+        .map_err(|error| error.to_string())?;
     let Ok(json) = hears.recv_timeout(IDENTITY_WAIT) else {
         return Ok(None);
     };
     Ok(serde_json::from_str::<Browser>(&json)
         .ok()
-        .map(|browser| (cookies, browser.identity())))
+        .map(Browser::identity))
 }
 
 fn failed(id: &str, error: Option<String>) -> Option<String> {

@@ -278,7 +278,8 @@ export const applyScheduleLive = (step: Step, event: LiveEvent): Step => {
       }))
     }
     case 'Edited': {
-      const { chatId, messageId, text, entities, media, poll } = event
+      const { chatId, messageId, text, entities, media, poll, linkPreview } =
+        event
       return evolveList(step, chatId, list => ({
         ...list,
         lines: list.lines.map(line =>
@@ -289,6 +290,7 @@ export const applyScheduleLive = (step: Step, event: LiveEvent): Step => {
                 ...(entities === undefined ? {} : { entities }),
                 ...(media === undefined ? {} : { media }),
                 ...(poll === undefined ? {} : { poll }),
+                ...(linkPreview === undefined ? {} : { linkPreview }),
               }
             : line,
         ),

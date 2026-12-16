@@ -370,7 +370,8 @@ async fn wait_quietly(side: &mut Side) -> Result<usize, String> {
         if let Update::Connection(
             connection @ (Connection::LoggedOut { .. }
             | Connection::Replaced
-            | Connection::Banned { .. }),
+            | Connection::Banned { .. }
+            | Connection::Outdated),
         ) = &update
         {
             return Err(format!("{}: {connection:?}", side.name));

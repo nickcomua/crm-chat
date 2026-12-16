@@ -37,6 +37,10 @@ pub enum LiveEvent {
         /// A poll's new counts, votes or closing (`polls.rs`).
         #[serde(skip_serializing_if = "Option::is_none")]
         poll: Option<crate::Poll>,
+        /// The text's link preview: Telegram often adds it after the message
+        /// arrives.
+        #[serde(rename = "linkPreview", skip_serializing_if = "Option::is_none")]
+        link_preview: Option<crate::LinkPreview>,
     },
     Deleted {
         chat_id: String,
@@ -126,6 +130,9 @@ pub enum Connection {
     Connecting,
     Updating,
     Ready,
+    /// The network ended this login: it is not tried again, and the account
+    /// has to log in anew. What this device kept stays readable.
+    LoggedOut,
 }
 
 /// One of the account's Telegram folders (Telegram's "chat folders").

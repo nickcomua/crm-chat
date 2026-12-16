@@ -21,6 +21,8 @@
 //!   import-cookies [file] sign in with the cookies of a browser already
 //!                         logged in to TikTok (reads the file, or stdin)
 //!   whoami                the logged-in user, from tiktok.com
+//!   read-key              add the key that signs messages to the session, from
+//!                         the `login --browser` profile; offline
 //!
 //! Chat commands, in the direct chat with the stored account <peer> only.
 //! Messages are named by the number (#n) `history` prints:
@@ -37,7 +39,7 @@ mod browser;
 mod chat;
 
 use crm_chat_tiktok::web::Browser;
-use crm_chat_tiktok::{login, web, Error, LoginStep, QrLogin, Session};
+use crm_chat_tiktok::{login, web, Error, Guard, LoginStep, QrLogin, Session};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -143,6 +145,9 @@ async fn browser_login(dir: &Path, headless: bool) -> Result<(), Error> {
         println!("{name}: {value}");
     }
     let me = login::import_browser(dir, browser_identity(&identity), jar).await?;
+    if let Err(e) = read_key(dir).await {
+        println!("No signing key ({e}); TikTok may refuse messages from this session.");
+    }
     println!("Logged in as {} (@{}, id {}); session saved.", me.nickname, me.unique_id, me.user_id);
     println!("Session: {}", crm_chat_tiktok::session::path(dir).display());
     Ok(())
@@ -207,6 +212,23 @@ async fn watch_login(dir: &Path, headless: bool) -> Result<(), Error> {
     Ok(())
 }
 
+/// Adds the key the login window signs messages with to the saved session.
+/// Reads a copy of the window's storage, offline.
+async fn read_key(dir: &Path) -> Result<(), Error> {
+    let chromium = std::env::var("CHROMIUM").unwrap_or_else(|_| CHROMIUM.to_owned());
+    let stored = browser::read_stored(&chromium, &browser::profile_dir(dir), &[Guard::KEYS, Guard::TICKET])
+        .await
+        .map_err(Error::Protocol)?;
+    let [Some(keys), Some(ticket)] = stored.as_slice() else {
+        return Err(Error::NotFound("the signing key in the login window's storage".into()));
+    };
+    let mut session = Session::load(dir)?;
+    session.guard = Some(Guard::from_storage(keys, ticket)?);
+    session.save(dir)?;
+    println!("Signing key saved with the session.");
+    Ok(())
+}
+
 async fn import_cookies(dir: PathBuf, file: Option<&String>) -> Result<(), Error> {
     let cookies = match file {
         Some(path) => std::fs::read_to_string(path)?,
@@ -255,7 +277,7 @@ async fn chat_command(dir: &Path, command: &str, args: &[String]) -> Result<(), 
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (Some(account), Some(command)) = (args.first(), args.get(1)) else {
-        eprintln!("usage: cli <account> <login [--browser]|import-cookies [file]|whoami|history <peer> [n]|listen|send|reply|react|read|positions|photo …>");
+        eprintln!("usage: cli <account> <login [--browser]|import-cookies [file]|whoami|read-key|history <peer> [n]|listen|send|reply|react|read|positions|photo …>");
         std::process::exit(2);
     };
     let dir = account_dir(account);
@@ -265,6 +287,7 @@ async fn main() {
         "login" => login(dir).await,
         "import-cookies" => import_cookies(dir, args.get(2)).await,
         "whoami" => whoami(dir).await,
+        "read-key" => read_key(&dir).await,
         "history" | "listen" | "send" | "reply" | "react" | "read" | "positions" | "photo" => {
             chat_command(&dir, command, &args[2..]).await
         }

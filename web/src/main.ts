@@ -49,6 +49,13 @@ import { deletedPanel } from './deletedView'
 import * as Details from './details'
 import * as Join from './join'
 import { InviteDialog, Membership } from './joinLink'
+import {
+  LinkMediaState,
+  initialLinkMedia,
+  linkOwner,
+  sharedItems,
+} from './linkMedia'
+import * as LinkMedia from './linkMediaUpdates'
 import { Login } from './login'
 import { loginScreen } from './loginView'
 import { mediaViewer, viewerItems } from './mediaView'
@@ -149,6 +156,8 @@ export const Model = Schema.Struct({
   // The Send button's menu, the schedule picker and a chat's scheduled
   // messages (schedule.ts).
   schedule: ScheduleState,
+  // Links' play and download buttons and their downloads (linkMedia.ts).
+  linkMedia: LinkMediaState,
   phone: Secret,
   countryIso: Schema.String,
   countryOpen: Schema.Boolean,
@@ -1355,6 +1364,10 @@ const lineFiles = (lines: ReadonlyArray<ChatLine>) =>
             ? { fileId: line.media.fileId, mime: line.media.mime }
             : undefined,
         ]),
+    // A link preview's picture, or the stills of its media.
+    ...(line.linkPreview?.media ?? []).map(autoFile),
+    // Media downloaded from a link: its stills.
+    ...(line.linkMedia?.media ?? []).map(autoFile),
   ])
 
 // The emoji panel's Recent section, as Telegram's: this many, kept here.
@@ -1401,13 +1414,17 @@ const askCustomEmoji = (
   }).run(Commands.LoadCustomEmoji.make({ accountId, ids }))
 }
 
-/** Starts what lines show: their files and their custom emoji. */
+/** Starts what lines show: their files, their custom emoji, and (in the
+ * apps) which of their links have a play or download button. */
 const loadLineAssets = (
   $: Component.Step<Model, Message, never>,
   accountId: string,
   lines: ReadonlyArray<ChatLine>,
 ): Component.Step<Model, Message, never> =>
-  askCustomEmoji(loadFiles($, accountId, lineFiles(lines)), accountId, lines)
+  LinkMedia.recogniseLinks(
+    askCustomEmoji(loadFiles($, accountId, lineFiles(lines)), accountId, lines),
+    lines,
+  )
 
 /** A custom emoji's files: an animated one's still, then its animation. */
 const customEmojiFiles = (emoji: CustomEmoji): Array<WantedFile> =>
@@ -1928,7 +1945,7 @@ const applyLive = (
       })
     }
     case 'Edited': {
-      const { chatId, messageId, text, media, entities } = event
+      const { chatId, messageId, text, media, entities, linkPreview } = event
       const edited = $.evolve({
         faces: faces =>
           mapLines(faces, chatId, lines =>
@@ -1962,6 +1979,7 @@ const applyLive = (
                 edited: line.text !== text ? true : line.edited,
                 ...earlier,
                 ...(media === undefined ? {} : { media }),
+                ...(linkPreview === undefined ? {} : { linkPreview }),
               }
             }),
           ),
@@ -2219,11 +2237,16 @@ export const comesAfter = (
 
 /**
  * The network's ids of messages it has; a message on its way has another.
- * Telegram's are numbers (multiples of 2^20); other networks' are their own
- * strings (WhatsApp's `3EB0…`), which a message gets only once it is sent.
+ * Telegram's are numbers (multiples of 2^20) within a double's safe range;
+ * other networks' are their own strings (WhatsApp's `3EB0…`, Discord's
+ * snowflakes, digits past that range), which a message gets only once it is
+ * sent.
  */
 export const isServerId = (id: string): boolean =>
-  /^\d+$/.test(id) ? Number(id) % 1_048_576 === 0 : id !== ''
+  /^\d+$/.test(id) && Number.isSafeInteger(Number(id))
+    ? Number(id) % 1_048_576 === 0
+    : // A downloaded link's item is this client's, not the network's.
+      id !== '' && linkOwner(id) === undefined
 
 /** A loaded message in a chat. */
 export const lineIn = (
@@ -2661,6 +2684,15 @@ export const update = AppDef.update({
   // Polls (pollView.ts), the Send button's menu and scheduled messages
   // (schedule.ts).
   ...Polls.pollUpdates,
+  // Links' play and download buttons (linkMediaUpdates.ts).
+  ...LinkMedia.linkMediaUpdates({
+    replaceLine: (step, chatId, line) =>
+      loadLineAssets(
+        step.evolve({ faces: faces => replaceLine(faces, chatId, line) }),
+        step.model.selectedAccountId,
+        [line],
+      ),
+  }),
   ...Scheduling.scheduleUpdates,
   // Forum topics and channel posts' comments (topics.ts).
   ...Topics.topicUpdates(threadSteps),
@@ -2779,7 +2811,12 @@ export const update = AppDef.update({
   // Telegram's login as before; another network's view (networkLogin.ts).
   ClickedNetwork: ($, { network }) => {
     const { model } = $
-    if (model.status === 'Busy' || model.login._tag !== 'Choosing') {
+    const retrying =
+      model.login._tag === 'Network' && model.login.network === network
+    if (
+      model.status === 'Busy' ||
+      (model.login._tag !== 'Choosing' && !retrying)
+    ) {
       return $
     }
     if (network !== 'telegram') {
@@ -3412,7 +3449,7 @@ export const update = AppDef.update({
       ),
     )
   },
-  LoadedSharedMedia: ($, { chatId, tab, topic, lines, next, more }) => {
+  LoadedSharedMedia: ($, { chatId, tab, topic, lines: page, next, more }) => {
     const current = Option.getOrUndefined($.model.profile)
     if (
       current === undefined ||
@@ -3422,6 +3459,8 @@ export const update = AppDef.update({
     ) {
       return $
     }
+    // Downloaded link media shows as the tab's own items (linkMedia.ts).
+    const lines = sharedItems(tab, page)
     const items = more ? [...current.items, ...lines] : lines
     return loadLineAssets(
       $.evolve({
@@ -4621,6 +4660,7 @@ export const update = AppDef.update({
   // The chat opens on the history around the found message.
   // A found message, or "Show in chat" from the profile or the media
   // viewer (both cover the chat on a phone, so they close).
+  // A downloaded link's item is shown at its message.
   ClickedFoundMessage: ($, { chatId, messageId }) =>
     jumpTo(
       openChatStep(
@@ -4633,7 +4673,7 @@ export const update = AppDef.update({
         false,
       ),
       chatId,
-      messageId,
+      linkOwner(messageId) ?? messageId,
     ),
   // "Forwarded from" goes to the original message, else the sender's
   // chat, else says why it cannot: the client decides.
@@ -5116,6 +5156,7 @@ export const update = AppDef.update({
 export const initialModel: Model = {
   login: Login.Editing(),
   polls: initialPolls,
+  linkMedia: initialLinkMedia,
   schedule: initialSchedule,
   phone: Redacted.make(''),
   countryIso: defaultCountryIso,
