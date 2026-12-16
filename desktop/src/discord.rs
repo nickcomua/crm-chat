@@ -10,8 +10,10 @@
 //!   `<account>:<forum_id>~t<topic_num>`.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::future::Future;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -218,46 +220,208 @@ impl AccountInner {
     }
 }
 
+/// Opens a saved account's client: connects and waits for Discord's `READY`.
+/// A parameter so tests can stand in for Discord.
+type Connector = Arc<
+    dyn Fn(PathBuf) -> Pin<Box<dyn Future<Output = crm_chat_discord::Result<Client>> + Send>>
+        + Send
+        + Sync,
+>;
+
+fn discord_connector() -> Connector {
+    Arc::new(|dir| Box::pin(async move { Client::open(dir).await }))
+}
+
+/// What the page is told when Discord no longer accepts an account's login,
+/// as Telegram's accounts say it.
+const LOGIN_EXPIRED: &str = "Login expired. Add the account again.";
+
+/// Whether Discord refused the account's login (HTTP 401, or the gateway's
+/// close code 4004), rather than not being reachable.
+fn login_rejected(error: &crm_chat_discord::Error) -> bool {
+    matches!(error, crm_chat_discord::Error::Unauthorized(_))
+}
+
+/// A saved account. It exists before Discord answers: offline at launch, the
+/// account is listed without chats and keeps trying to connect
+/// (`keep_connecting`); its chats arrive as previews once it does.
 struct AccountRuntime {
     id: String,
     dir: PathBuf,
-    client: Arc<Client>,
+    /// The account's name as saved at login, shown until Discord answers.
+    title: String,
+    client: std::sync::OnceLock<Arc<Client>>,
     self_user_id: String,
     inner: Mutex<AccountInner>,
     notify: Arc<Notify>,
     forwarder: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    retry: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    logged_out: std::sync::atomic::AtomicBool,
+}
+
+/// What restoring a saved account came to.
+enum Restored {
+    /// Listed: connected, or not yet and trying.
+    Listed(Account),
+    /// Discord refused its login: the account is gone, as after a log out.
+    LoggedOut,
 }
 
 impl AccountRuntime {
-    async fn start(id: String, dir: PathBuf) -> Result<Arc<Self>, String> {
+    /// The account from its saved session, without contacting Discord.
+    async fn open(id: String, dir: PathBuf) -> Result<Arc<Self>, String> {
         let _ = tokio::fs::remove_dir_all(dir.join(PARTS_DIR)).await;
         let _ = tokio::fs::remove_dir_all(dir.join(OLD_CACHE_DIR)).await;
-        let client = Client::open(&dir).await.map_err(|err| err.to_string())?;
-        let self_user_id = client.current_user_id().await;
+        let session = SessionStore::new(&dir)
+            .load()
+            .await
+            .map_err(|err| err.to_string())?
+            .ok_or_else(|| LOGIN_EXPIRED.to_owned())?;
         let drafts = load_drafts(&dir).await;
-        let rx = client.events().ok();
-        let runtime = Arc::new(Self {
+        let mut inner = AccountInner::new(drafts);
+        inner.connection = Connection::Connecting;
+        Ok(Arc::new(Self {
             id,
             dir,
-            client: Arc::new(client),
-            self_user_id,
-            inner: Mutex::new(AccountInner::new(drafts)),
+            title: session
+                .display_name
+                .filter(|name| !name.is_empty())
+                .unwrap_or(session.username),
+            client: std::sync::OnceLock::new(),
+            self_user_id: session.user_id,
+            inner: Mutex::new(inner),
             notify: Arc::new(Notify::new()),
             forwarder: Mutex::new(None),
-        });
+            retry: Mutex::new(None),
+            logged_out: std::sync::atomic::AtomicBool::new(false),
+        }))
+    }
 
-        // Pre-seed stable topic numbers for all loaded forums.
-        if let Ok(chats) = runtime.client.chats().await {
-            let mut inner = runtime.inner.lock().expect("discord account lock");
+    /// The connected client, or the page's error while there is none.
+    fn client(&self) -> Result<&Arc<Client>, String> {
+        if self.logged_out.load(Ordering::Relaxed) {
+            return Err(LOGIN_EXPIRED.to_owned());
+        }
+        self.client
+            .get()
+            .ok_or_else(|| "Discord is not connected yet.".to_owned())
+    }
+
+    /// Connects once at restore. Offline, the account is listed and keeps
+    /// trying; refused, it is logged out and not tried again.
+    async fn restore(self: &Arc<Self>, connect: Connector, first_wait: Duration) -> Restored {
+        match connect(self.dir.clone()).await {
+            Ok(client) => {
+                self.attach(client).await;
+                match self.build_account().await {
+                    Ok(account) => Restored::Listed(account),
+                    Err(_) => Restored::Listed(self.offline_account()),
+                }
+            }
+            Err(error) if login_rejected(&error) => {
+                self.log_out_rejected().await;
+                Restored::LoggedOut
+            }
+            Err(_) => {
+                self.set_connection(Connection::WaitingForNetwork);
+                self.keep_connecting(connect, first_wait);
+                Restored::Listed(self.offline_account())
+            }
+        }
+    }
+
+    /// Tries again, waiting longer each time (up to a minute), until Discord
+    /// answers or refuses the login.
+    fn keep_connecting(self: &Arc<Self>, connect: Connector, first_wait: Duration) {
+        let weak = Arc::downgrade(self);
+        let handle = tokio::spawn(async move {
+            let mut wait = first_wait;
+            loop {
+                tokio::time::sleep(wait).await;
+                wait = (wait * 2).min(Duration::from_secs(60));
+                let Some(rt) = weak.upgrade() else {
+                    return;
+                };
+                if rt.inner.lock().expect("discord account lock").closed {
+                    return;
+                }
+                rt.set_connection(Connection::Connecting);
+                match connect(rt.dir.clone()).await {
+                    Ok(client) => {
+                        rt.attach(client).await;
+                        if let Ok(previews) = rt.build_previews().await {
+                            for preview in previews {
+                                rt.push_event(LiveEvent::Preview { preview });
+                            }
+                        }
+                        return;
+                    }
+                    Err(error) if login_rejected(&error) => {
+                        rt.log_out_rejected().await;
+                        return;
+                    }
+                    Err(_) => rt.set_connection(Connection::WaitingForNetwork),
+                }
+            }
+        });
+        *self.retry.lock().expect("retry lock") = Some(handle);
+    }
+
+    /// Discord refused the login: the session goes, as after a log out, and
+    /// the page's next poll hears so.
+    async fn log_out_rejected(&self) {
+        self.logged_out.store(true, Ordering::Relaxed);
+        let _ = tokio::fs::remove_dir_all(&self.dir).await;
+        // Last: from `keep_connecting` this ends the task it runs in.
+        self.shutdown();
+    }
+
+    /// Why a closed account answers no more.
+    fn closed_error(&self) -> String {
+        if self.logged_out.load(Ordering::Relaxed) {
+            LOGIN_EXPIRED.to_owned()
+        } else {
+            "Discord account is not logged in".to_owned()
+        }
+    }
+
+    fn set_connection(&self, state: Connection) {
+        self.inner.lock().expect("discord account lock").connection = state;
+        self.push_event(LiveEvent::Connection { state });
+    }
+
+    /// The account as listed before Discord answers: its saved name, no chats.
+    fn offline_account(&self) -> Account {
+        Account {
+            id: self.id.clone(),
+            title: self.title.clone(),
+            network: Network::Discord,
+            chats: Vec::new(),
+        }
+    }
+
+    /// Takes a connected client: its forums' topics numbered, its events
+    /// forwarded to the page.
+    async fn attach(self: &Arc<Self>, client: Client) {
+        let rx = client.events().ok();
+        if self.client.set(Arc::new(client)).is_err() {
+            return;
+        }
+        let Ok(client) = self.client() else {
+            return;
+        };
+        if let Ok(chats) = client.chats().await {
+            let mut inner = self.inner.lock().expect("discord account lock");
             for chat in &chats {
                 for topic in &chat.topics {
                     inner.topic_num(&topic.id);
                 }
             }
         }
+        self.set_connection(Connection::Ready);
 
         if let Some(mut rx) = rx {
-            let weak = Arc::downgrade(&runtime);
+            let weak = Arc::downgrade(self);
             let handle = tokio::spawn(async move {
                 loop {
                     match rx.recv().await {
@@ -272,14 +436,15 @@ impl AccountRuntime {
                     }
                 }
             });
-            *runtime.forwarder.lock().expect("forwarder lock") = Some(handle);
+            *self.forwarder.lock().expect("forwarder lock") = Some(handle);
         }
-
-        Ok(runtime)
     }
 
     fn shutdown(&self) {
         if let Some(handle) = self.forwarder.lock().expect("forwarder lock").take() {
+            handle.abort();
+        }
+        if let Some(handle) = self.retry.lock().expect("retry lock").take() {
             handle.abort();
         }
         {
@@ -473,7 +638,7 @@ impl AccountRuntime {
         }
 
         if let Some((raw_chat_id, topic_id)) = needs_preview_chat {
-            if let Ok(chats) = self.client.chats().await {
+            if let Ok(chats) = self.chats().await {
                 if let Some(chat) = chats.iter().find(|c| c.id == raw_chat_id) {
                     let mut inner = self.inner.lock().expect("discord account lock");
                     let thread = topic_id
@@ -497,13 +662,20 @@ impl AccountRuntime {
         }
     }
 
+    /// The chat list, once connected.
+    async fn chats(&self) -> Result<Vec<dmodel::ChatPreview>, String> {
+        self.client()?.chats().await.map_err(|err| err.to_string())
+    }
+
     async fn build_account(&self) -> Result<Account, String> {
-        let profile = self
-            .client
-            .account()
-            .await
-            .map_err(|err| err.to_string())?;
-        let chats = self.client.chats().await.map_err(|err| err.to_string())?;
+        if self.logged_out.load(Ordering::Relaxed) {
+            return Err(LOGIN_EXPIRED.to_owned());
+        }
+        let Some(client) = self.client.get() else {
+            return Ok(self.offline_account());
+        };
+        let profile = client.account().await.map_err(|err| err.to_string())?;
+        let chats = client.chats().await.map_err(|err| err.to_string())?;
         let core_chats = chats
             .iter()
             .map(|c| Chat {
@@ -521,7 +693,14 @@ impl AccountRuntime {
     }
 
     async fn build_previews(&self) -> Result<Vec<ChatPreview>, String> {
-        let chats = self.client.chats().await.map_err(|err| err.to_string())?;
+        if self.logged_out.load(Ordering::Relaxed) {
+            return Err(LOGIN_EXPIRED.to_owned());
+        }
+        // Not connected yet: its chats come as previews once it is.
+        let Some(client) = self.client.get() else {
+            return Ok(Vec::new());
+        };
+        let chats = client.chats().await.map_err(|err| err.to_string())?;
         let mut inner = self.inner.lock().expect("discord account lock");
         let previews = chats
             .iter()
@@ -602,7 +781,7 @@ impl AccountRuntime {
         }
 
         let bytes = self
-            .client
+            .client()?
             .download_url(&url)
             .await
             .map_err(|err| format!("FILE_NOT_DOWNLOADED: {err}"))?;
@@ -641,7 +820,7 @@ impl AccountRuntime {
                 old_id,
                 message: core_msg,
             });
-            if let Ok(chats) = rt.client.chats().await {
+            if let Ok(chats) = rt.chats().await {
                 if let Some(chat) = chats.iter().find(|c| c.id == raw_chat_id) {
                     let mut preview = {
                         let mut inner = rt.inner.lock().expect("discord account lock");
@@ -702,10 +881,14 @@ async fn active_account(app: &tauri::AppHandle, id: &str) -> Result<Arc<AccountR
     valid_account_id(id)?;
     let st = state(app)?;
     let accounts = st.accounts.read().await;
-    accounts
+    let rt = accounts
         .get(id)
         .cloned()
-        .ok_or_else(|| "Discord account is not logged in".to_owned())
+        .ok_or_else(|| "Discord account is not logged in".to_owned())?;
+    if rt.logged_out.load(Ordering::Relaxed) {
+        return Err(LOGIN_EXPIRED.to_owned());
+    }
+    Ok(rt)
 }
 
 /// Used by `tdfile:` in `lib.rs` to serve cached Discord files past the base64 limit.
@@ -1104,7 +1287,7 @@ async fn send_single_upload(
     let sent = if upload.kind == MediaKind::Voice {
         let duration = (upload.duration > 0).then_some(f64::from(upload.duration));
         let waveform = unpack_telegram_waveform_to_discord(&upload.waveform);
-        rt.client
+        rt.client()?
             .send_voice(
                 &target.discord_target,
                 &bytes,
@@ -1127,7 +1310,7 @@ async fn send_single_upload(
             bytes,
             description: None,
         };
-        rt.client
+        rt.client()?
             .send_media(
                 &target.discord_target,
                 &media,
@@ -1159,66 +1342,83 @@ async fn send_single_upload(
     Ok(core_msg)
 }
 
+/// How long an account offline at launch waits before trying again (then
+/// twice as long each time, up to a minute).
+const RECONNECT_FIRST_WAIT: Duration = Duration::from_secs(5);
+
 #[tauri::command]
 async fn discord_restore(app: tauri::AppHandle) -> Result<Vec<Account>, String> {
     on_heap(async move {
         let root = discord_root(&app)?;
         let st = state(&app)?;
-        let Ok(mut entries) = tokio::fs::read_dir(&root).await else {
-            return Ok(Vec::new());
-        };
-        let mut ids = Vec::new();
-        while let Ok(Some(entry)) = entries.next_entry().await {
-            let Ok(ft) = entry.file_type().await else {
-                continue;
-            };
-            if !ft.is_dir() {
-                continue;
-            }
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
-            if valid_account_id(&name).is_err() {
-                continue;
-            }
-            if tokio::fs::metadata(entry.path().join("session.json"))
-                .await
-                .is_ok()
-            {
-                ids.push(name);
-            }
-        }
-        ids.sort();
-
-        let mut restored = Vec::new();
-        for id in ids {
-            let existing = { st.accounts.read().await.get(&id).cloned() };
-            let rt = match existing {
-                Some(rt) => rt,
-                None => match AccountRuntime::start(id.clone(), root.join(&id)).await {
-                    Ok(rt) => {
-                        st.accounts
-                            .write()
-                            .await
-                            .insert(id.clone(), Arc::clone(&rt));
-                        rt
-                    }
-                    Err(err) => {
-                        eprintln!("discord_restore: skipping account {id}: {err}");
-                        continue;
-                    }
-                },
-            };
-            match rt.build_account().await {
-                Ok(account) => restored.push(account),
-                Err(err) => {
-                    eprintln!("discord_restore: failed to load account {id}: {err}");
-                }
-            }
-        }
-        Ok(restored)
+        Ok(restore_saved(&st, &root, discord_connector(), RECONNECT_FIRST_WAIT).await)
     })
     .await
+}
+
+/// The accounts saved under `root`, as Telegram's are at start: listed even
+/// when Discord cannot be reached (they keep trying), gone when Discord has
+/// refused their login.
+async fn restore_saved(
+    st: &DiscordState,
+    root: &Path,
+    connect: Connector,
+    first_wait: Duration,
+) -> Vec<Account> {
+    let Ok(mut entries) = tokio::fs::read_dir(root).await else {
+        return Vec::new();
+    };
+    let mut ids = Vec::new();
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let Ok(ft) = entry.file_type().await else {
+            continue;
+        };
+        if !ft.is_dir() {
+            continue;
+        }
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if valid_account_id(&name).is_err() {
+            continue;
+        }
+        if tokio::fs::metadata(entry.path().join("session.json"))
+            .await
+            .is_ok()
+        {
+            ids.push(name);
+        }
+    }
+    ids.sort();
+
+    let mut restored = Vec::new();
+    for id in ids {
+        let existing = { st.accounts.read().await.get(&id).cloned() };
+        if let Some(rt) = existing {
+            // Restored before (a page reload): as it is now.
+            if let Ok(account) = rt.build_account().await {
+                restored.push(account);
+            }
+            continue;
+        }
+        let rt = match AccountRuntime::open(id.clone(), root.join(&id)).await {
+            Ok(rt) => rt,
+            Err(err) => {
+                eprintln!("discord_restore: skipping an account: {err}");
+                continue;
+            }
+        };
+        match rt.restore(Arc::clone(&connect), first_wait).await {
+            Restored::Listed(account) => {
+                st.accounts.write().await.insert(id, rt);
+                restored.push(account);
+            }
+            Restored::LoggedOut => {
+                eprintln!("discord_restore: Discord refused an account's login; it is logged out");
+            }
+        }
+    }
+    restored
 }
 
 #[tauri::command]
@@ -1269,10 +1469,17 @@ async fn discord_poll(app: tauri::AppHandle, id: String) -> Result<AuthStep, Str
                     .save(&session)
                     .await
                     .map_err(|err| err.to_string())?;
-                let rt = AccountRuntime::start(id.clone(), dir).await?;
-                let account = rt.build_account().await?;
-                st.accounts.write().await.insert(id, rt);
-                Ok(AuthStep::Authorized { account })
+                let rt = AccountRuntime::open(id.clone(), dir).await?;
+                match rt
+                    .restore(discord_connector(), RECONNECT_FIRST_WAIT)
+                    .await
+                {
+                    Restored::Listed(account) => {
+                        st.accounts.write().await.insert(id, rt);
+                        Ok(AuthStep::Authorized { account })
+                    }
+                    Restored::LoggedOut => Err(LOGIN_EXPIRED.to_owned()),
+                }
             }
         }
     })
@@ -1324,7 +1531,7 @@ async fn discord_forum_topics(
         let rt = active_account(&app, &id).await?;
         let stripped = strip_account_prefix(&id, &chat_id)?;
         let forum_id = stripped.split('~').next().unwrap_or(stripped);
-        let all_topics = rt.client.topics(forum_id).await;
+        let all_topics = rt.client()?.topics(forum_id).await;
         let total = i32::try_from(all_topics.len()).unwrap_or(i32::MAX);
         let start = next
             .as_deref()
@@ -1371,7 +1578,7 @@ async fn discord_forum_topic(
             inner.topic_snowflake(topic_id)
         }
         .ok_or_else(|| "unknown Discord topic".to_owned())?;
-        let all_topics = rt.client.topics(forum_id).await;
+        let all_topics = rt.client()?.topics(forum_id).await;
         let topic = all_topics
             .iter()
             .find(|t| t.id == topic_snowflake)
@@ -1393,11 +1600,11 @@ async fn discord_messages(
         let rt = active_account(&app, &id).await?;
         let target = rt.resolve_target(&chat_id)?;
         if let Some((ref forum_id, ref topic_snowflake)) = target.forum_topic {
-            let _ = rt.client.subscribe_topic(forum_id, Some(topic_snowflake));
+            let _ = rt.client()?.subscribe_topic(forum_id, Some(topic_snowflake));
         }
 
         let page = rt
-            .client
+            .client()?
             .history(&target.discord_target, before.as_deref(), HISTORY_LIMIT)
             .await
             .map_err(|err| err.to_string())?;
@@ -1427,7 +1634,7 @@ async fn discord_messages(
                         inner.last_messages.insert(target.raw_chat_id.clone(), newest);
                     }
                 }
-                if let Ok(chats) = rt.client.chats().await {
+                if let Ok(chats) = rt.chats().await {
                     if let Some(chat) = chats.iter().find(|c| c.id == target.raw_chat_id) {
                         let preview = {
                             let mut inner = rt.inner.lock().expect("discord account lock");
@@ -1462,7 +1669,7 @@ async fn discord_updates(
         let immediate = {
             let mut inner = rt.inner.lock().expect("discord account lock");
             if inner.closed {
-                return Err("Discord account is not logged in".to_owned());
+                return Err(rt.closed_error());
             }
             let mut out = Vec::new();
             if is_first {
@@ -1481,7 +1688,7 @@ async fn discord_updates(
 
         let mut inner = rt.inner.lock().expect("discord account lock");
         if inner.closed {
-            return Err("Discord account is not logged in".to_owned());
+            return Err(rt.closed_error());
         }
         Ok(inner.events.drain(..).collect())
     })
@@ -1507,12 +1714,12 @@ async fn discord_send_message(
         }
         let sent = match reply_to.as_deref() {
             Some(reply_id) if !reply_id.is_empty() => rt
-                .client
+                .client()?
                 .reply_text(&target.discord_target, reply_id, trimmed)
                 .await
                 .map_err(|err| err.to_string())?,
             _ => rt
-                .client
+                .client()?
                 .send_text(&target.discord_target, trimmed)
                 .await
                 .map_err(|err| err.to_string())?,
@@ -1557,7 +1764,7 @@ async fn discord_edit_message(
         let rt = active_account(&app, &id).await?;
         let target = rt.resolve_target(&chat_id)?;
         let edited = rt
-            .client
+            .client()?
             .edit_message(&target.discord_target, &message_id, &text)
             .await
             .map_err(|err| err.to_string())?;
@@ -1583,7 +1790,7 @@ async fn discord_delete_messages(
             if idx > 0 {
                 tokio::time::sleep(Duration::from_millis(400)).await;
             }
-            rt.client
+            rt.client()?
                 .delete_message(&target.discord_target, mid)
                 .await
                 .map_err(|err| err.to_string())?;
@@ -1641,12 +1848,12 @@ async fn discord_react(
         let rt = active_account(&app, &id).await?;
         let target = rt.resolve_target(&chat_id)?;
         if add {
-            rt.client
+            rt.client()?
                 .react(&target.discord_target, &message_id, &emoji)
                 .await
                 .map_err(|err| err.to_string())
         } else {
-            rt.client
+            rt.client()?
                 .unreact(&target.discord_target, &message_id, &emoji)
                 .await
                 .map_err(|err| err.to_string())
@@ -1673,7 +1880,7 @@ async fn discord_mark_read(
         let Some(newest_id) = newest else {
             return Ok(());
         };
-        rt.client
+        rt.client()?
             .ack(&target.discord_target, newest_id)
             .await
             .map_err(|err| err.to_string())
@@ -1723,7 +1930,7 @@ async fn discord_chat_action(
                 | Activity::UploadingVideo
                 | Activity::UploadingDocument
         ) {
-            rt.client
+            rt.client()?
                 .send_typing(&target.discord_target)
                 .await
                 .map_err(|err| err.to_string())?;
@@ -1983,6 +2190,114 @@ pub(crate) fn commands() -> Handler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder with one saved account, `dc-1`, and the root it is in.
+    async fn saved_account(test: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "crm-chat-discord-{test}-{}",
+            std::process::id()
+        ));
+        let _ = tokio::fs::remove_dir_all(&root).await;
+        let session = crm_chat_discord::Session::new(
+            "not-a-token".into(),
+            "1".into(),
+            "tester".into(),
+            Some("Test Person".into()),
+            None,
+            1,
+        );
+        SessionStore::new(root.join("dc-1"))
+            .save(&session)
+            .await
+            .expect("session saved");
+        root
+    }
+
+    /// Stands in for Discord: unreachable, or refusing the login once
+    /// `refuse` is set. Counts the attempts.
+    fn fake_discord(attempts: Arc<AtomicU64>, refuse: Arc<std::sync::atomic::AtomicBool>) -> Connector {
+        Arc::new(move |_dir| {
+            attempts.fetch_add(1, Ordering::SeqCst);
+            let refused = refuse.load(Ordering::SeqCst);
+            Box::pin(async move {
+                Err(if refused {
+                    crm_chat_discord::Error::Unauthorized("401: Unauthorized".into())
+                } else {
+                    crm_chat_discord::Error::Gateway("network unreachable".into())
+                })
+            })
+        })
+    }
+
+    #[test]
+    fn offline_at_launch_the_account_is_listed_and_keeps_trying() {
+        tauri::async_runtime::block_on(async {
+            let root = saved_account("offline").await;
+            let attempts = Arc::new(AtomicU64::new(0));
+            let refuse = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let st = DiscordState::new();
+            let connect = fake_discord(Arc::clone(&attempts), Arc::clone(&refuse));
+
+            let listed = restore_saved(&st, &root, connect, Duration::from_millis(5)).await;
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0].id, "dc-1");
+            assert_eq!(listed[0].title, "Test Person");
+            assert_eq!(listed[0].network, Network::Discord);
+            assert!(listed[0].chats.is_empty());
+
+            let rt = st.accounts.read().await.get("dc-1").cloned().expect("kept");
+            assert_eq!(rt.build_previews().await.map(|p| p.len()), Ok(0));
+            assert_eq!(rt.chats().await.err().as_deref(), Some("Discord is not connected yet."));
+            assert_eq!(
+                rt.inner.lock().expect("lock").connection,
+                Connection::WaitingForNetwork
+            );
+
+            // It tries again by itself.
+            for _ in 0..200 {
+                if attempts.load(Ordering::SeqCst) >= 3 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(attempts.load(Ordering::SeqCst) >= 3);
+            assert!(root.join("dc-1").join("session.json").exists());
+
+            // Until Discord refuses the login: then it is logged out.
+            refuse.store(true, Ordering::SeqCst);
+            for _ in 0..1000 {
+                if rt.logged_out.load(Ordering::SeqCst) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(rt.build_account().await.err().as_deref(), Some(LOGIN_EXPIRED));
+            assert!(!root.join("dc-1").exists());
+            let after = attempts.load(Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert_eq!(attempts.load(Ordering::SeqCst), after, "not tried again");
+            let _ = tokio::fs::remove_dir_all(&root).await;
+        });
+    }
+
+    #[test]
+    fn a_refused_login_at_launch_is_logged_out_and_not_tried_again() {
+        tauri::async_runtime::block_on(async {
+            let root = saved_account("refused").await;
+            let attempts = Arc::new(AtomicU64::new(0));
+            let refuse = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            let st = DiscordState::new();
+            let connect = fake_discord(Arc::clone(&attempts), refuse);
+
+            let listed = restore_saved(&st, &root, connect, Duration::from_millis(5)).await;
+            assert!(listed.is_empty());
+            assert!(st.accounts.read().await.is_empty());
+            assert!(!root.join("dc-1").exists());
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!(attempts.load(Ordering::SeqCst), 1);
+            let _ = tokio::fs::remove_dir_all(&root).await;
+        });
+    }
 
     #[test]
     fn a_file_number_used_again_after_a_restart_names_another_copy() {

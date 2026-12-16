@@ -374,8 +374,16 @@ async fn run_single_connection(
                             .as_ref()
                             .map(|c| c.reason.to_string())
                             .unwrap_or_default();
-                        if matches!(code, Some(4004 | 4010 | 4011 | 4012 | 4013 | 4014)) {
+                        // 4004: the token was refused, the login is over.
+                        if code == Some(4004) {
                             return ConnectionOutcome::Fatal(Error::Unauthorized(format!(
+                                "Gateway closed with code {code:?}: {reason}"
+                            )));
+                        }
+                        // Shards and intents: a fault of this client, not of
+                        // the login.
+                        if matches!(code, Some(4010..=4014)) {
+                            return ConnectionOutcome::Fatal(Error::Gateway(format!(
                                 "Gateway closed with code {code:?}: {reason}"
                             )));
                         }
