@@ -87,9 +87,12 @@ network with no entry contacts nothing.
     `live.rs`).
   - Media: the signed CDN URLs a message names, seen as
     `scontent-*.xx.fbcdn.net` (photos, voice) and `cdn.fbsbx.com` (files),
-    fetched without cookies only when the person opens the media
-    (`Client::download`).
-  Its login is Instagram's own page in an in-app window.
+    fetched without cookies only when the person opens the media, and the
+    profile pictures of the chats the list shows (`Client::download`).
+  Its login is Instagram's own page in an in-app window
+  (`desktop/src/instagram_login.rs`). Instagram is connected to at each
+  start while an account is logged in; a failed connection is tried again
+  after 5 s, then ever more rarely, up to every 5 minutes.
 - **Messenger** (`crates/messenger`):
   - `https://www.facebook.com`: the account's page at each connect, which
     carries what the sockets need (`bootstrap.rs`), and Facebook's GraphQL
@@ -138,9 +141,33 @@ network with no entry contacts nothing.
     messages are pushed over (`push.rs`).
   - Photos: the CDN addresses each message carries (`Im::download`). The
     files are encrypted, and the key is in the message.
-- **Link media** (`crates/linkmedia`): _to be listed_, per site: TikTok,
-  Instagram, YouTube Shorts, YouTube Music. Contacted only on play or
-  download.
+- **Link media** (`crates/linkmedia`), in the desktop and Android shells.
+  A site is contacted only when the person presses play or download on one
+  of its links, and only that site and the CDN its answer names (below,
+  "Only on a press"). Redirects are followed up to ten times (`http.rs`).
+  - **TikTok** (`tiktok.rs`): the post page
+    `https://www.tiktok.com/@{user}/video/{id}` (a photo post too), after
+    the redirects of a share link (`vm.tiktok.com`, `vt.tiktok.com`,
+    `www.tiktok.com/t/…`). The files come from the addresses the page
+    names, seen as `v16-webapp-prime.tiktok.com` (video, with the page's
+    `tt_chain_token` cookie and TikTok's Referer) and
+    `p16-common-sign.tiktokcdn-eu.com`, `sf16-music.tiktokcdn-eu.com`
+    (photos, music).
+  - **Instagram** (`instagram.rs`): with the person's Instagram account in
+    the app, `https://www.instagram.com/api/v1/media/{pk}/info/` with that
+    account's cookies (read through `crates/instagram`'s `Session`, in
+    `desktop/src/linkmedia.rs`). Otherwise, or when that is refused, the
+    post page `https://www.instagram.com/p/{code}/` (`/reel/{code}/`), then
+    its embed page `…/embed/captioned/`; a share link's redirect first. The
+    files come from the CDN addresses the answer names (`*.fbcdn.net`,
+    `*.cdninstagram.com`), without cookies.
+  - **YouTube Shorts and YouTube Music** (`youtube.rs`):
+    `https://www.youtube.com/youtubei/v1/player` (asked as the visionOS and
+    iOS Producer apps), and for a song's title and artist
+    `https://music.youtube.com/youtubei/v1/player`. The streams come from
+    the `*.googlevideo.com` addresses the answer names, in byte ranges.
+  - **Spotify** is not downloaded (KAM-140): its links show Telegram's
+    card only, which is Telegram's file.
 
 ## What holds the app to that
 
@@ -156,6 +183,17 @@ network with no entry contacts nothing.
   worker, analytics, error reporting, update check, web font or CDN. Scanning
   the built bundle for `(https?|wss?)://` finds only XML namespaces and a
   licence comment.
+- **Link media only on a press.** Which links get a play or download
+  button is decided from the URL alone (`link_media_sites`, the crate's
+  `recognize`), with no request. The downloader is made on the first
+  press (`downloader` in `desktop/src/linkmedia.rs`), and only
+  `telegram_link_media`, which the page calls from the button's handler
+  (`ClickedLinkMedia` in `web/src/linkMediaUpdates.ts`), resolves and
+  downloads. Downloaded files are kept with the message and never fetched
+  again; forwarding them sends the kept files through Telegram. The web
+  shell asks no shell and shows no button. `web/src/linkMedia.test.ts`
+  checks that a link arriving starts no download and that the browser asks
+  nothing.
 - **The page's Content Security Policy**, in `web/index.html`. All three
   shells load it, and the apps also send their own (`desktop/tauri.conf.json`).
   A resource loads only when every policy allows it. The other networks'
@@ -218,12 +256,13 @@ network with no entry contacts nothing.
 - Lottie data is played as received. The policy blocks the URLs it may name;
   removing `fonts` and the URL-loaded `assets` before playing would also stop
   the attempts.
-- Nothing checks yet that a network's crate reaches only its listed hosts,
-  or that link media fetches only on a press. Each lands with its client.
-- The in-app login window (Messenger; Instagram's comes with its client)
-  loads the network's own pages. It is a second window without the page's
-  commands (the capability names the main window only). The `stay-local`
-  plugin keeps its navigations to Facebook's hosts; what those pages load
+- Nothing checks yet that a network's crate reaches only its listed hosts.
+  Each lands with its client.
+- The in-app login windows (Messenger, Instagram) load the network's own
+  pages. Each is a second window without the page's commands (the
+  capability names the main window only). The `stay-local` plugin keeps its
+  navigations to that network's hosts (Facebook's for Messenger;
+  `instagram.com` and `fbsbx.com` for Instagram); what those pages load
   themselves is not held back.
 
 `integration/` fetches what its tests need (BWS secrets, browsers). The app

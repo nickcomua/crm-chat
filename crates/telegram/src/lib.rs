@@ -33,6 +33,8 @@ mod enrich;
 mod history;
 mod join;
 mod kept;
+mod link_preview;
+pub mod linked;
 mod live;
 mod media;
 mod origin;
@@ -694,7 +696,9 @@ impl Client {
             &page,
         )
         .await;
-        history::merge(&account_dir, td_chat_id, page, newest).await
+        let mut page = history::merge(&account_dir, td_chat_id, page, newest).await;
+        linked::attach(&mut page, &linked::all(&account_dir, td_chat_id).await);
+        page
     }
 
     /// Sends a text message to a chat and returns it as TDLib first reports
@@ -834,6 +838,67 @@ impl Client {
                 .await
                 .map_err(public_error)?;
         Ok(message_from_td(message))
+    }
+
+    /// Where the shell's link downloader (`crates/linkmedia`) puts a
+    /// message's files before `keep_link_media`: the account's directory,
+    /// and Telegram's chat and message ids.
+    pub fn link_target(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<linked::Target, String> {
+        valid_account_id(id)?;
+        let chat = chat_tdlib_id(id, chat_id)?;
+        let message = message_id
+            .parse::<i64>()
+            .map_err(|_| "message id is not a Telegram id".to_owned())?;
+        Ok(linked::Target {
+            account_dir: self.root.join(id),
+            chat,
+            message,
+        })
+    }
+
+    /// Reports how far a link download is, as a file's progress under the
+    /// first file's id (`linked::Target::file`), so the page's ring shows it.
+    pub fn link_progress(&self, id: &str, file_id: i32, done: i64, total: i64, complete: bool) {
+        let Ok(client_id) = self.client_id(id) else {
+            return;
+        };
+        live::file_progress(
+            &self.shared,
+            client_id,
+            LiveEvent::Progress {
+                file_id,
+                done,
+                total,
+                upload: false,
+                complete,
+            },
+        );
+    }
+
+    /// Keeps media the shell downloaded from a message's link, its files
+    /// already at `linked::file_path`. Returns the message as history
+    /// will show it, with `link_media`.
+    pub async fn keep_link_media(
+        &self,
+        id: &str,
+        target: &linked::Target,
+        media: crm_chat_core::LinkMedia,
+    ) -> Result<Message, String> {
+        let client_id = self.ready_client(id)?;
+        linked::save(&target.account_dir, target.chat, target.message, &media).await?;
+        let enums::Message::Message(message) =
+            functions::get_message(target.chat, target.message, client_id)
+                .await
+                .map_err(public_error)?;
+        Ok(Message {
+            link_media: Some(media),
+            ..message_from_td(message)
+        })
     }
 
     /// Tells Telegram a voice or round video message was played
@@ -1853,6 +1918,8 @@ fn message_from_td(message: types::Message) -> Message {
         thread: threads::thread_name(message.topic_id.as_ref()),
         comments,
         poll: polls::poll_of(&message.content),
+        link_preview: link_preview::link_preview_of(&message.content),
+        link_media: None,
         scheduled: schedule::scheduled_of(message.scheduling_state.as_ref()),
         entities: rich::content_entities(&message.content),
         big_emoji: rich::big_emoji(&message.content),

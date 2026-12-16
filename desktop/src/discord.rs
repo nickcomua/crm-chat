@@ -70,6 +70,14 @@ impl DiscordState {
             logins: RwLock::new(HashMap::new()),
         }
     }
+
+    /// Ends every connection, a login under way included.
+    async fn close(&self) {
+        self.logins.write().await.clear();
+        for (_, rt) in self.accounts.write().await.drain() {
+            rt.shutdown();
+        }
+    }
 }
 
 struct FileEntry {
@@ -502,6 +510,7 @@ impl AccountRuntime {
                         entities: Vec::new(),
                         media: core_media,
                         poll: None,
+                        link_preview: None,
                     });
                 }
             }
@@ -857,6 +866,13 @@ fn state(app: &tauri::AppHandle) -> Result<tauri::State<'_, DiscordState>, Strin
         .ok_or_else(|| "Discord is not running".to_owned())
 }
 
+/// Disconnects the open accounts as the app ends (see `run` in `lib.rs`).
+pub(crate) async fn close(app: &tauri::AppHandle) {
+    if let Ok(st) = state(app) {
+        st.close().await;
+    }
+}
+
 async fn active_account(app: &tauri::AppHandle, id: &str) -> Result<Arc<AccountRuntime>, String> {
     valid_account_id(id)?;
     let st = state(app)?;
@@ -1035,6 +1051,8 @@ fn convert_message(
         comments: None,
         poll: None,
         scheduled: None,
+        link_preview: None,
+        link_media: None,
     }
 }
 
@@ -2277,7 +2295,11 @@ mod tests {
                 rt.inner.lock().expect("lock").connection,
                 Connection::Connecting
             );
-            rt.shutdown();
+            // The app ends while it still connects.
+            st.close().await;
+            assert!(st.accounts.read().await.is_empty());
+            assert!(rt.inner.lock().expect("lock").closed);
+            assert!(rt.retry.lock().expect("lock").is_none());
             let _ = tokio::fs::remove_dir_all(&root).await;
         });
     }

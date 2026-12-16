@@ -808,6 +808,8 @@ dependencies = [
  "base64 0.22.1",
  "crm-chat-core",
  "crm-chat-discord",
+ "crm-chat-instagram",
+ "crm-chat-linkmedia",
  "crm-chat-messenger",
  "crm-chat-telegram",
  "crm-chat-whatsapp",
@@ -817,6 +819,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tokio",
+ "url",
 ]
 
 [[package]]
@@ -856,11 +859,14 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "cookie",
+ "crm-chat-core",
  "futures-util",
+ "hex",
  "reqwest",
  "rustls",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",

@@ -89,8 +89,8 @@ const featuresOf: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // pinChats, mute, markUnread, autoDelete (disappearing messages), ghost
   // (read receipts).
   whatsapp: ['voice', 'savedMessages'],
-  // TODO(instagram): voice; then mute, markUnread, stickers, ghost.
-  instagram: [],
+  // Instagram: voice messages. Next: mute, markUnread, stickers, ghost.
+  instagram: ['voice'],
   // Messenger: voice messages. Next: mute, markUnread, archive, polls,
   // stickers.
   messenger: ['voice'],

@@ -18,8 +18,11 @@ base64 = "0.22"
 crm-chat-core = { path = "../crates/core" }
 crm-chat-discord = { path = "../crates/discord" }
 crm-chat-telegram = { path = "../crates/telegram" }
+crm-chat-instagram = { path = "../crates/instagram" }
 crm-chat-messenger = { path = "../crates/messenger" }
 crm-chat-whatsapp = { path = "../crates/whatsapp" }
+crm-chat-linkmedia = { path = "../crates/linkmedia" }
+url = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

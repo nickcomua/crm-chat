@@ -82,6 +82,7 @@ fn clients() -> Vec<(Network, Handler)> {
         (Network::WhatsApp, crate::whatsapp::commands()),
         (Network::Discord, crate::discord::commands()),
         (Network::Messenger, crate::messenger::commands()),
+        (Network::Instagram, crate::instagram::commands()),
     ]
 }
 
@@ -128,6 +129,8 @@ pub(crate) const COMMAND_SOURCES: &[&str] = &[
     include_str!("whatsapp.rs"),
     include_str!("discord.rs"),
     include_str!("messenger.rs"),
+    include_str!("instagram.rs"),
+    include_str!("linkmedia.rs"),
 ];
 
 #[cfg(test)]

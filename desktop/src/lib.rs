@@ -4,6 +4,10 @@ use tauri::Manager;
 
 mod discord;
 mod files;
+mod instagram;
+#[cfg(desktop)]
+mod instagram_login;
+mod linkmedia;
 mod messenger;
 #[cfg(desktop)]
 mod messenger_login;
@@ -1065,6 +1069,10 @@ pub fn run() {
                     if messenger_login::is_login(webview.label()) {
                         return messenger_login::allows(url);
                     }
+                    #[cfg(desktop)]
+                    if instagram_login::is_login(webview.label()) {
+                        return instagram_login::allows(url);
+                    }
                     let _ = webview;
                     stays_local(url)
                 })
@@ -1104,6 +1112,8 @@ pub fn run() {
             telegram_upload_part,
             telegram_upload_abort,
             telegram_keep,
+            linkmedia::link_media_sites,
+            linkmedia::telegram_link_media,
             telegram_open_secret,
             telegram_presence,
             telegram_saved_messages,
@@ -1167,12 +1177,14 @@ pub fn run() {
         ])))
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_, event| {
-            // WhatsApp's clients write what they still hold before the app
+        .run(|app, event| {
+            // The networks' clients write what they still hold before the app
             // ends, so their sessions stay whole.
             if let tauri::RunEvent::Exit = event {
                 tauri::async_runtime::block_on(whatsapp::close());
                 tauri::async_runtime::block_on(messenger::close());
+                tauri::async_runtime::block_on(instagram::close());
+                tauri::async_runtime::block_on(discord::close(app));
             }
         });
 }
