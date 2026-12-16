@@ -867,13 +867,15 @@ impl Live {
                     .chats
                     .iter()
                     .any(|chat| chat.id == message.chat_id);
-                if !known {
+                if known {
+                    lock(&self.overview).message(&message, snippet(&message));
+                } else {
+                    // Instagram's row already has the message and its count.
                     match client.chats(None, CHAT_PAGE).await {
                         Ok(page) => lock(&self.overview).merge_chats(page.chats),
                         Err(error) => tracing::warn!("instagram: chat list: {error}"),
                     }
                 }
-                lock(&self.overview).message(&message, snippet(&message));
                 self.save(false);
                 let chat_id = namespaced(&id, &message.chat_id);
                 let mut events: Vec<core::LiveEvent> = match self.page_messages(&message) {
@@ -1245,6 +1247,8 @@ impl Accounts {
         let opened = async {
             private_dir(&dir)?;
             session.save(&dir).map_err(shown)?;
+            // A login that ended here before is not this one's.
+            let _ = std::fs::remove_file(dir.join(LOGGED_OUT));
             let (client, viewer) = (self.opener)(dir.clone()).await.map_err(shown)?;
             let live = Arc::new(Live::new(
                 id,

@@ -13,7 +13,7 @@ export const Login = UiSchema.TaggedEnum({
   Choosing: {},
   // Logging in to a network other than Telegram (networkLogin.ts): once
   // begun, the new account's id and the QR code to scan, if the network
-  // shows one (Messenger opens its own login page in a window).
+  // shows one (Messenger and Instagram open their own login page in a window).
   Network: {
     network: Network,
     id: Schema.optional(Schema.String),
