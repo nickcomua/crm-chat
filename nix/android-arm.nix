@@ -11,7 +11,6 @@
   lib,
   linkFarm,
   symlinkJoin,
-  writeShellScript,
   writeShellScriptBin,
   llvmPackages_21,
   qemu-user,
@@ -51,9 +50,10 @@ in {
   # Stands in for the NDK's toolchains/llvm/prebuilt/linux-x86_64/bin, as far
   # as nix/android-app.nix uses it.
   bin = "${tools}/bin";
-  aapt2 = writeShellScript "aapt2" ''
+  # Gradle takes only a file named exactly "aapt2".
+  aapt2 = "${writeShellScriptBin "aapt2" ''
     exec ${qemu-user}/bin/qemu-x86_64 ${glibcX86}/lib/ld-linux-x86-64.so.2 \
       --library-path ${glibcX86}/lib:${gccLibX86}/lib:${android.buildTools}/lib64 \
       ${android.buildTools}/aapt2 "$@"
-  '';
+  ''}/bin/aapt2";
 }
