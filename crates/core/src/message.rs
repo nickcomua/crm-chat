@@ -66,7 +66,11 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheduled: Option<Schedule>,
     /// The preview card Telegram shows for a link in the text.
-    #[serde(default, rename = "linkPreview", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "linkPreview",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub link_preview: Option<LinkPreview>,
     /// Media this client downloaded from a link in the text (`LinkMedia`).
     #[serde(default, rename = "linkMedia", skip_serializing_if = "Option::is_none")]

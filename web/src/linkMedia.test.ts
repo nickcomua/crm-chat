@@ -6,6 +6,7 @@ import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import type { ChatLine, Media, StoredFace } from './chatFace'
+import { LoadAround } from './commands'
 import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
 import {
@@ -13,6 +14,7 @@ import {
   linkItems,
   linkOwner,
   linksOf,
+  sharedItems,
   unaskedLinks,
   withLinkItems,
 } from './linkMedia'
@@ -21,7 +23,15 @@ import {
   RecogniseLinks,
   progressIdFor,
 } from './linkMediaUpdates'
-import { App, Message, type Model, initialModel, lineIn } from './main'
+import {
+  App,
+  LoadFile,
+  MarkRead,
+  Message,
+  type Model,
+  initialModel,
+  lineIn,
+} from './main'
 import { viewerItems } from './mediaView'
 import { RecordButton } from './recordButton'
 
@@ -133,7 +143,7 @@ test('downloaded items are lines of their own after their message', () => {
   const kept = line('1048576', {
     linkMedia: {
       url: SHORT,
-      site: 'youtube',
+      site: 'youTube',
       media: [video(-5), video(-6, { kind: 'photo', mime: 'image/jpeg' })],
     },
   })
@@ -171,6 +181,8 @@ test('the apps ask which links have a button; the browser does not', () => {
       Message.RecognisedLinks({ urls: [SHORT], sites: ['youTube'] }),
     )
     expect(s.model.linkMedia.sites[SHORT]).toBe('youTube')
+    // Recognising is the URL alone: nothing downloads until a press.
+    expect(pendingArgs(s, 'DownloadLinkMedia')).toEqual([])
   }).pipe(Effect.scoped, Effect.runSync)
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
@@ -211,7 +223,7 @@ test('play downloads the link once and shows the kept media', () => {
       Message.LoadedLinkMedia({
         chatId: 'a:1',
         line: line('1048576', {
-          linkMedia: { url: SHORT, site: 'youtube', media: [video(-9)] },
+          linkMedia: { url: SHORT, site: 'youTube', media: [video(-9)] },
         }),
       }),
     )
@@ -280,7 +292,7 @@ test('the bubble has the button in the app, and the media once kept', () => {
     s.given(
       withLine(
         line('1048576', {
-          linkMedia: { url: SHORT, site: 'youtube', media: [video(-9)] },
+          linkMedia: { url: SHORT, site: 'youTube', media: [video(-9)] },
         }),
       ),
     )
@@ -291,6 +303,138 @@ test('the bubble has the button in the app, and the media once kept', () => {
       .toExist()
       .expect(HtmlLocator.role('button', { name: 'Play video' }))
       .toExist()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+// A TikTok slideshow: two photos and its music.
+const slideshow = line('1048576', {
+  linkMedia: {
+    url: SHORT,
+    site: 'tikTok',
+    title: 'Song',
+    media: [
+      video(-11, { kind: 'photo', mime: 'image/jpeg' }),
+      video(-12, { kind: 'photo', mime: 'image/jpeg' }),
+      video(-13, {
+        kind: 'audio',
+        mime: 'audio/mp4',
+        name: 'Artist – Song',
+        width: 0,
+        height: 0,
+      }),
+    ],
+  },
+})
+
+test('a collection shows as an album, its music with a play button', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(withLine(slideshow))
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
+      .expect(HtmlLocator.role('group', { name: 'Album of 2' }))
+      .toExist()
+      .expect(HtmlLocator.role('button', { name: 'Play audio' }))
+      .toExist()
+      .expect(
+        HtmlLocator.role('button', { name: 'Play or download from YouTube' }),
+      )
+      .toBeAbsent()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the music plays in the Player as a track of its own', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const track = {
+      chatId: 'a:1',
+      messageId: '1048576:link2',
+      fileId: -13,
+      mime: 'audio/mp4',
+      duration: 12,
+      kind: 'audio' as const,
+    }
+    s.given(withLine(slideshow)).send(Message.ClickedPlayAudio({ track }))
+    expect(Option.getOrUndefined(s.model.audio)?.track.messageId).toBe(
+      '1048576:link2',
+    )
+    // Its file loads; Telegram is not told a message was played.
+    expect(pendingArgs(s, 'LoadFile').map(args => args.fileId)).toEqual([-13])
+    expect(pendingArgs(s, 'OpenContent')).toEqual([])
+    s.resolve(LoadFile, Message.LoadedFile({ key: 'a:-13', url: 'blob:13' }))
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test("the profile's media and music tabs list downloaded items", () => {
+  const photo = line('2097152', {
+    text: '',
+    entities: [],
+    media: video(7, { kind: 'photo', mime: 'image/jpeg' }),
+  })
+  const ids = (lines: ReadonlyArray<ChatLine>) => lines.map(item => item.id)
+  expect(ids(sharedItems('media', [photo, slideshow]))).toEqual([
+    '2097152',
+    '1048576:link0',
+    '1048576:link1',
+  ])
+  expect(ids(sharedItems('music', [slideshow]))).toEqual(['1048576:link2'])
+  // The Links tab keeps the message itself.
+  expect(ids(sharedItems('links', [slideshow]))).toEqual(['1048576'])
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const profile = {
+      chatId: 'a:1',
+      tab: 'media' as const,
+      counts: {},
+      topics: [],
+      items: [],
+      status: 'Loading' as const,
+    }
+    s.given(
+      UiStruct.evolve(withLine(line('1')), {
+        profile: Option.some(profile),
+      }),
+    ).send(
+      Message.LoadedSharedMedia({
+        chatId: 'a:1',
+        tab: 'media',
+        lines: [photo, slideshow],
+        more: false,
+      }),
+    )
+    const shown = Option.getOrUndefined(s.model.profile)?.items ?? []
+    expect(ids(shown)).toEqual(['2097152', '1048576:link0', '1048576:link1'])
+    // Their stills load.
+    expect(pendingArgs(s, 'LoadFile').map(args => args.fileId)).toEqual([
+      7, -11, -12,
+    ])
+    // "Show in chat" goes to the item's message.
+    for (const fileId of [7, -11, -12]) {
+      s.resolve(
+        LoadFile,
+        Message.LoadedFile({ key: `a:${fileId}`, url: `blob:${fileId}` }),
+      )
+    }
+    s.send(
+      Message.ClickedFoundMessage({
+        chatId: 'a:1',
+        messageId: '1048576:link1',
+      }),
+    )
+    expect(pendingArgs(s, 'LoadAround')).toEqual([
+      { accountId: 'a', chatId: 'a:1', messageId: '1048576' },
+    ])
+    s.resolve(
+      LoadAround,
+      Message.LoadedAround({
+        id: 'a:1',
+        messageId: '1048576',
+        lines: [slideshow],
+        oldestId: '1048576',
+        newest: true,
+      }),
+    ).resolve(MarkRead, Message.CompletedQuietly())
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

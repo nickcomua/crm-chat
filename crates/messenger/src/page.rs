@@ -402,6 +402,7 @@ impl Live {
                 entities: Vec::new(),
                 media: None,
                 poll: None,
+                link_preview: None,
             }],
             Event::Deleted {
                 chat_id,

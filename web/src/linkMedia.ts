@@ -162,6 +162,33 @@ export const withLinkItems = (
     ? lines.flatMap(line => [line, ...linkItems(line)])
     : lines
 
+/**
+ * A profile tab's page with downloaded items in place of their messages:
+ * the Media tab shows a link's photos and videos, the Music tab its
+ * tracks (the client adds those messages to the two tabs' pages). Other
+ * tabs, and messages without downloaded media, stay as they are.
+ */
+export const sharedItems = (
+  tab: string,
+  lines: ReadonlyArray<ChatLine>,
+): ReadonlyArray<ChatLine> => {
+  const shows =
+    tab === 'media'
+      ? (kind: string) => kind === 'photo' || kind === 'video'
+      : tab === 'music'
+        ? (kind: string) => kind === 'audio'
+        : undefined
+  return shows === undefined
+    ? lines
+    : lines.flatMap(line =>
+        line.linkMedia === undefined || line.media !== undefined
+          ? [line]
+          : linkItems(line).filter(
+              item => item.media !== undefined && shows(item.media.kind),
+            ),
+      )
+}
+
 /** The message a downloaded item's line belongs to. */
 export const linkOwner = (id: string): string | undefined => {
   const at = id.indexOf(ITEM)

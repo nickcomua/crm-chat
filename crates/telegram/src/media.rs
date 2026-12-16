@@ -303,7 +303,7 @@ pub async fn local_path(file_id: i32, client_id: i32) -> Result<String, String> 
 
 /// Keeps a name's letters, digits, dots, dashes and underscores, so a page
 /// cannot pick a path.
-fn safe_name(name: &str) -> String {
+pub(crate) fn safe_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
@@ -338,6 +338,12 @@ pub struct Staged {
     pub thumbnail: Option<(i32, i32)>,
     /// The upload's own directory, under the account's `UPLOADS`.
     pub dir: std::path::PathBuf,
+    /// A track's title and performer, when known (downloaded link music,
+    /// `linked.rs`); Telegram reads them from the file otherwise.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub performer: String,
 }
 
 /// Where a staged file's bytes come from.
@@ -430,6 +436,8 @@ pub async fn stage(upload: Upload, account: &std::path::Path) -> Result<Staged, 
         waveform: upload.waveform,
         thumbnail: thumb.map(|(_, width, height)| (width, height)),
         dir,
+        title: String::new(),
+        performer: String::new(),
     })
 }
 
@@ -553,8 +561,8 @@ pub fn content(staged: &Staged) -> enums::InputMessageContent {
                     audio: file,
                     album_cover_thumbnail: None,
                     duration,
-                    title: String::new(),
-                    performer: String::new(),
+                    title: staged.title.clone(),
+                    performer: staged.performer.clone(),
                 },
                 caption,
             })

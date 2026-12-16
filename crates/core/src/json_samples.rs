@@ -125,7 +125,7 @@ fn sample_message() -> crate::Message {
         }),
         link_media: Some(crate::LinkMedia {
             url: "https://www.tiktok.com/@a/video/1".to_owned(),
-            site: "tiktok".to_owned(),
+            site: "tikTok".to_owned(),
             title: "Clip".to_owned(),
             author: String::new(),
             media: Vec::new(),

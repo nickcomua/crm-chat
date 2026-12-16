@@ -6,13 +6,24 @@
 //! account's directory (the `LinkMedia`), and its files beside kept
 //! secret media (`kept.rs`) under negative file ids, so `file` and
 //! `file_path` serve them like any message's file. History pages carry
-//! the record as `Message::link_media`.
+//! the record as `Message::link_media`, the chat profile's Media and Music
+//! tabs list its items (`profile.rs`), and a forward of the message sends
+//! them as files of their own (`send_copies`).
 
 use std::path::{Path, PathBuf};
 
+use tdlib_rs::{enums, functions};
+
 use crate::kept::kept_path;
+use crate::media::{self, Staged, UPLOADS};
+use crate::outbox;
 use crate::rt::blocking;
-use crm_chat_core::{LinkMedia, Message};
+use crm_chat_core::{LinkMedia, Media, MediaKind, Message, SharedKind};
+
+/// Telegram's longest caption for an account without Premium.
+const CAPTION_LIMIT: usize = 1024;
+/// Telegram's largest album.
+const ALBUM_LIMIT: usize = 10;
 
 /// A message whose link media the shell downloads (`Client::link_target`).
 #[derive(Debug, Clone)]
@@ -138,9 +149,340 @@ pub fn attach(page: &mut [Message], saved: &[(i64, LinkMedia)]) {
     }
 }
 
+/// Whether a shared media tab lists an item: the Media tab photos and
+/// videos, the Music tab tracks.
+fn shows_in(item: MediaKind, kind: SharedKind) -> bool {
+    match kind {
+        SharedKind::Media => matches!(item, MediaKind::Photo | MediaKind::Video),
+        SharedKind::Music => matches!(item, MediaKind::Audio),
+        _ => false,
+    }
+}
+
+/// How many of a downloaded link's items a shared media tab lists.
+pub fn items_in(media: &LinkMedia, kind: SharedKind) -> usize {
+    media
+        .media
+        .iter()
+        .filter(|item| shows_in(item.kind, kind))
+        .count()
+}
+
+/// The messages with downloaded link media that belong in a page of a
+/// shared media tab, newest first: older than `from` (0 for the newest
+/// page) and, unless the page is the last (`oldest` is None), newer than
+/// the page's oldest message.
+pub fn in_page(
+    saved: &[(i64, LinkMedia)],
+    kind: SharedKind,
+    from: i64,
+    oldest: Option<i64>,
+) -> Vec<i64> {
+    let mut ids: Vec<i64> = saved
+        .iter()
+        .filter(|(id, media)| {
+            (from == 0 || *id < from)
+                && oldest.is_none_or(|oldest| *id > oldest)
+                && items_in(media, kind) > 0
+        })
+        .map(|(id, _)| *id)
+        .collect();
+    ids.sort_unstable_by(|a, b| b.cmp(a));
+    ids
+}
+
+/// Sends a message's downloaded link media to a chat as files of its own.
+/// Telegram cannot forward them (they are this client's), so forwarding
+/// the message sends copies: photos and videos as albums (ten at most),
+/// tracks after them. The message's text is the first one's caption, or
+/// goes ahead as a forward when it is longer than a caption may be.
+pub(crate) async fn send_copies(
+    account_dir: &Path,
+    from: i64,
+    message_id: i64,
+    link: &LinkMedia,
+    to: i64,
+    client_id: i32,
+) -> Result<Vec<Message>, String> {
+    let text = match functions::get_message(from, message_id, client_id).await {
+        Ok(enums::Message::Message(message)) => match message.content {
+            enums::MessageContent::MessageText(content) => content.text.text,
+            _ => String::new(),
+        },
+        Err(_) => String::new(),
+    };
+    let mut sent = Vec::new();
+    let mut caption = text.trim().to_owned();
+    if caption.encode_utf16().count() > CAPTION_LIMIT {
+        sent.extend(crate::actions::forward(from, vec![message_id], to, client_id).await?);
+        caption.clear();
+    }
+    let (visual, other): (Vec<&Media>, Vec<&Media>) = link
+        .media
+        .iter()
+        .partition(|item| shows_in(item.kind, SharedKind::Media));
+    let groups = visual
+        .chunks(ALBUM_LIMIT)
+        .chain(other.chunks(ALBUM_LIMIT))
+        .collect::<Vec<_>>();
+    for (group_index, group) in groups.into_iter().enumerate() {
+        let mut staged = Vec::with_capacity(group.len());
+        for (index, item) in group.iter().enumerate() {
+            let one = stage_copy(
+                account_dir,
+                item,
+                link,
+                group_index * ALBUM_LIMIT + index,
+                std::mem::take(&mut caption),
+            )
+            .await;
+            match one {
+                Ok(one) => staged.push(one),
+                Err(error) => {
+                    for one in staged {
+                        outbox::forget(one.dir).await;
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        sent.extend(send_staged(to, staged, client_id).await?);
+    }
+    Ok(sent)
+}
+
+/// A name with an extension for its type, which Telegram's apps show.
+fn with_extension(name: &str, mime: &str) -> String {
+    if Path::new(name).extension().is_some() {
+        return name.to_owned();
+    }
+    let extension = match mime {
+        "video/mp4" => "mp4",
+        "video/webm" | "audio/webm" => "webm",
+        "audio/mp4" | "audio/m4a" | "audio/x-m4a" => "m4a",
+        "audio/mpeg" => "mp3",
+        "audio/ogg" => "ogg",
+        "image/jpeg" => "jpg",
+        "image/png" => "png",
+        "image/webp" => "webp",
+        "image/heic" => "heic",
+        _ => "bin",
+    };
+    format!("{name}.{extension}")
+}
+
+/// Puts a copy of a kept file where uploads wait for TDLib (`media.rs`),
+/// so the outbox sends it again or removes it like any upload.
+async fn stage_copy(
+    account_dir: &Path,
+    item: &Media,
+    link: &LinkMedia,
+    index: usize,
+    caption: String,
+) -> Result<Staged, String> {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or_default();
+    let dir = account_dir.join(UPLOADS).join(format!("{unique}-{index}"));
+    let file = media::safe_name(&with_extension(&item.name, &item.mime));
+    let (source, made, target) = (
+        kept_path(account_dir, item.file_id),
+        dir.clone(),
+        dir.join(&file),
+    );
+    blocking(move || -> std::io::Result<()> {
+        std::fs::create_dir_all(&made)?;
+        // A second name for the kept file where the disk allows, else a
+        // copy: the kept file stays either way.
+        let placed = std::fs::hard_link(&source, &target)
+            .or_else(|_| std::fs::copy(&source, &target).map(drop));
+        if placed.is_err() {
+            let _ = std::fs::remove_dir_all(&made);
+        }
+        placed
+    })
+    .await
+    .map_err(|_| "FILE_NOT_DOWNLOADED".to_owned())?;
+    let track = matches!(item.kind, MediaKind::Audio);
+    Ok(Staged {
+        kind: item.kind,
+        file,
+        caption,
+        width: item.width,
+        height: item.height,
+        duration: item.duration,
+        self_destruct: None,
+        waveform: String::new(),
+        thumbnail: None,
+        dir,
+        title: if track {
+            link.title.clone()
+        } else {
+            String::new()
+        },
+        performer: if track {
+            link.author.clone()
+        } else {
+            String::new()
+        },
+    })
+}
+
+/// Sends staged copies as one message, or as an album when several, and
+/// notes them in the outbox.
+async fn send_staged(to: i64, staged: Vec<Staged>, client_id: i32) -> Result<Vec<Message>, String> {
+    let mut contents = staged.iter().map(media::content).collect::<Vec<_>>();
+    let sent = if contents.len() == 1 {
+        functions::send_message(to, None, None, None, contents.remove(0), client_id)
+            .await
+            .map(|enums::Message::Message(message)| vec![Some(message)])
+    } else {
+        functions::send_message_album(to, None, None, None, contents, client_id)
+            .await
+            .map(|enums::Messages::Messages(sent)| sent.messages)
+    };
+    let sent = match sent {
+        Ok(sent) => sent,
+        Err(error) => {
+            for one in staged {
+                outbox::forget(one.dir).await;
+            }
+            return Err(crate::public_error(error));
+        }
+    };
+    let mut messages = Vec::with_capacity(sent.len());
+    for (message, staged) in sent.into_iter().zip(staged) {
+        let Some(message) = message else {
+            outbox::forget(staged.dir).await;
+            continue;
+        };
+        outbox::record(outbox::Entry {
+            chat_id: to,
+            message_id: message.id,
+            staged,
+            retries: 0,
+            replaced: Vec::new(),
+        })
+        .await;
+        messages.push(crate::message_from_td(message));
+    }
+    Ok(messages)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn item(kind: MediaKind) -> Media {
+        Media {
+            kind,
+            file_id: -1,
+            thumb_file_id: None,
+            mini: None,
+            width: 0,
+            height: 0,
+            duration: 0,
+            name: String::new(),
+            mime: String::new(),
+            size: 0,
+            caption: String::new(),
+            secret: false,
+            spoiler: false,
+            destruct: None,
+            kept: true,
+            destroyed: false,
+            waveform: Vec::new(),
+            set_id: None,
+            listened: false,
+        }
+    }
+
+    fn link(kinds: &[MediaKind]) -> LinkMedia {
+        LinkMedia {
+            url: "https://youtube.com/shorts/x".into(),
+            site: "youTube".into(),
+            media: kinds.iter().copied().map(item).collect(),
+            ..LinkMedia::default()
+        }
+    }
+
+    #[test]
+    fn the_media_tab_lists_photos_and_videos_and_music_tracks() {
+        let slideshow = link(&[MediaKind::Photo, MediaKind::Photo, MediaKind::Audio]);
+        assert_eq!(items_in(&slideshow, SharedKind::Media), 2);
+        assert_eq!(items_in(&slideshow, SharedKind::Music), 1);
+        assert_eq!(items_in(&slideshow, SharedKind::Links), 0);
+        assert_eq!(items_in(&link(&[MediaKind::Video]), SharedKind::Music), 0);
+    }
+
+    #[test]
+    fn a_page_gets_the_downloads_between_its_bounds() {
+        let saved = vec![
+            (10, link(&[MediaKind::Video])),
+            (30, link(&[MediaKind::Video])),
+            (50, link(&[MediaKind::Video])),
+            (40, link(&[MediaKind::Audio])),
+        ];
+        // The newest page, down to its oldest message (25).
+        assert_eq!(
+            in_page(&saved, SharedKind::Media, 0, Some(25)),
+            vec![50, 30]
+        );
+        // The next, older than 25, and the last: all that is left.
+        assert_eq!(in_page(&saved, SharedKind::Media, 25, None), vec![10]);
+        assert_eq!(in_page(&saved, SharedKind::Music, 0, None), vec![40]);
+    }
+
+    #[test]
+    fn a_copy_is_named_with_its_type() {
+        assert_eq!(with_extension("short.mp4", "video/mp4"), "short.mp4");
+        assert_eq!(
+            with_extension("Artist – Song", "audio/mp4"),
+            "Artist – Song.m4a"
+        );
+        assert_eq!(with_extension("x", "application/x-unknown"), "x.bin");
+    }
+
+    #[tokio::test]
+    async fn staging_copies_the_kept_file_and_names_the_track() {
+        let account = std::env::temp_dir().join(format!("crm-chat-linked-{}", std::process::id()));
+        let file_id = file_id(-100, 1 << 20, 0);
+        let kept = kept_path(&account, file_id);
+        std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        std::fs::write(&kept, b"track").unwrap();
+        let track = Media {
+            file_id,
+            name: "Artist – Song".into(),
+            mime: "audio/mp4".into(),
+            duration: 30,
+            ..item(MediaKind::Audio)
+        };
+        let link = LinkMedia {
+            title: "Song".into(),
+            author: "Artist".into(),
+            media: vec![track.clone()],
+            ..link(&[])
+        };
+        let staged = stage_copy(&account, &track, &link, 0, "look".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(staged.dir.join(&staged.file)).unwrap(),
+            b"track"
+        );
+        assert!(staged.file.ends_with(".m4a"));
+        assert_eq!(
+            (staged.title.as_str(), staged.performer.as_str()),
+            ("Song", "Artist")
+        );
+        assert_eq!(staged.caption, "look");
+        assert!(staged.dir.starts_with(account.join(UPLOADS)));
+        // The kept file stays when the copy goes.
+        std::fs::remove_dir_all(&staged.dir).unwrap();
+        assert!(kept.is_file());
+        std::fs::remove_dir_all(&account).unwrap();
+    }
 
     #[test]
     fn file_ids_are_negative_distinct_and_apart_from_kept_ones() {
@@ -171,7 +513,7 @@ mod tests {
         ];
         let media = LinkMedia {
             url: "https://www.tiktok.com/@a/video/1".into(),
-            site: "tiktok".into(),
+            site: "tikTok".into(),
             ..LinkMedia::default()
         };
         attach(&mut page, &[(2_097_152, media.clone())]);

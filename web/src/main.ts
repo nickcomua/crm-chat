@@ -49,7 +49,12 @@ import { deletedPanel } from './deletedView'
 import * as Details from './details'
 import * as Join from './join'
 import { InviteDialog, Membership } from './joinLink'
-import { LinkMediaState, initialLinkMedia } from './linkMedia'
+import {
+  LinkMediaState,
+  initialLinkMedia,
+  linkOwner,
+  sharedItems,
+} from './linkMedia'
 import * as LinkMedia from './linkMediaUpdates'
 import { Login } from './login'
 import { loginScreen } from './loginView'
@@ -2236,7 +2241,10 @@ export const comesAfter = (
  * strings (WhatsApp's `3EB0…`), which a message gets only once it is sent.
  */
 export const isServerId = (id: string): boolean =>
-  /^\d+$/.test(id) ? Number(id) % 1_048_576 === 0 : id !== ''
+  /^\d+$/.test(id)
+    ? Number(id) % 1_048_576 === 0
+    : // A downloaded link's item is this client's, not the network's.
+      id !== '' && linkOwner(id) === undefined
 
 /** A loaded message in a chat. */
 export const lineIn = (
@@ -3434,7 +3442,7 @@ export const update = AppDef.update({
       ),
     )
   },
-  LoadedSharedMedia: ($, { chatId, tab, topic, lines, next, more }) => {
+  LoadedSharedMedia: ($, { chatId, tab, topic, lines: page, next, more }) => {
     const current = Option.getOrUndefined($.model.profile)
     if (
       current === undefined ||
@@ -3444,6 +3452,8 @@ export const update = AppDef.update({
     ) {
       return $
     }
+    // Downloaded link media shows as the tab's own items (linkMedia.ts).
+    const lines = sharedItems(tab, page)
     const items = more ? [...current.items, ...lines] : lines
     return loadLineAssets(
       $.evolve({
@@ -4643,6 +4653,7 @@ export const update = AppDef.update({
   // The chat opens on the history around the found message.
   // A found message, or "Show in chat" from the profile or the media
   // viewer (both cover the chat on a phone, so they close).
+  // A downloaded link's item is shown at its message.
   ClickedFoundMessage: ($, { chatId, messageId }) =>
     jumpTo(
       openChatStep(
@@ -4655,7 +4666,7 @@ export const update = AppDef.update({
         false,
       ),
       chatId,
-      messageId,
+      linkOwner(messageId) ?? messageId,
     ),
   // "Forwarded from" goes to the original message, else the sender's
   // chat, else says why it cannot: the client decides.
