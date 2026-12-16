@@ -424,6 +424,38 @@ describe('Add account', () => {
     }).pipe(Effect.scoped, Effect.runSync)
   })
 
+  test('Instagram logs in on its own page in a window, as Messenger does', () => {
+    const withInstagram = UiStruct.evolve(adding(true), {
+      networks: () => ['telegram', 'instagram'] as const,
+    })
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(UiStruct.evolve(withInstagram, { login: () => Login.Choosing() }))
+        .send(Message.ClickedNetwork({ network: 'instagram' }))
+        .resolve(
+          BeginNetworkLogin,
+          Message.SucceededAuthenticate({
+            result: { _tag: 'Window', id: 'ig-new' },
+            sourceId: '',
+          }),
+        )
+      expect(s.model.login).toEqual(
+        Login.Network({ network: 'instagram', id: 'ig-new' }),
+      )
+      const view = yield* HtmlScene.make(App, {})
+      view
+        .given(
+          UiStruct.evolve(withInstagram, {
+            login: () => Login.Network({ network: 'instagram', id: 'ig-new' }),
+          }),
+        )
+        .expect(HtmlLocator.role('region', { name: 'Instagram login' }))
+        .toExist()
+        .expect(HtmlLocator.role('status'))
+        .toHaveText('Log in to Instagram in the window that opened.')
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
   test('Telegram goes to its login', () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(App, {})

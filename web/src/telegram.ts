@@ -1858,7 +1858,8 @@ export const AuthResult = UiSchema.TaggedEnum({
   Code: { id: Schema.String },
   Password: { id: Schema.String },
   Qr: { id: Schema.String, image: Schema.String },
-  // The network's own login page, open in a window of its own (Messenger).
+  // The network's own login page, open in a window of its own (Messenger,
+  // Instagram).
   Window: { id: Schema.String },
   Authorized: {
     account: Account,

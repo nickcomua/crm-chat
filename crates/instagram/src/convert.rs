@@ -111,6 +111,15 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
         .iter()
         .find(|r| r.participant_fbid == people.me)
         .map(|r| millis(&r.watermark_timestamp_ms));
+    // Someone else's newest read mark: up to there this account's messages
+    // are read.
+    let read_outbox = thread
+        .slide_read_receipts
+        .iter()
+        .filter(|r| r.participant_fbid != people.me)
+        .map(|r| seconds(&r.watermark_timestamp_ms))
+        .max()
+        .unwrap_or_default();
     let unread_by_receipt = match (last, my_watermark) {
         (Some(m), Some(watermark)) => m.sender_fbid != people.me && millis(&m.timestamp_ms) > watermark,
         _ => false,
@@ -135,7 +144,24 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
         muted: thread.is_muted.unwrap_or(false),
         pinned: thread.is_pin.unwrap_or(false),
         request: folder == "PENDING",
+        read_outbox,
     }
+}
+
+/// What a message this client cannot show was, in words.
+fn unsupported(message: &api::SlideMessage) -> Option<String> {
+    let fallback = match message.content.as_ref()? {
+        api::Content::SlideMessageAnimatedMediaContent => "GIF or sticker",
+        api::Content::Other => "Message",
+        _ => return None,
+    };
+    Some(
+        message
+            .igd_snippet
+            .clone()
+            .filter(|snippet| !snippet.trim().is_empty())
+            .unwrap_or_else(|| fallback.to_owned()),
+    )
 }
 
 fn media_from(content: &api::Content) -> Vec<Media> {
@@ -277,6 +303,7 @@ pub fn message_from(message: &api::SlideMessage, chat_id: &str, people: &mut Peo
             .as_ref()
             .is_some_and(|h| !h.is_empty()),
         client_id: message.offline_threading_id.clone(),
+        unsupported: unsupported(message),
     }
 }
 
@@ -348,5 +375,18 @@ mod tests {
         assert_eq!(chat.kind, ChatKind::Dialog);
         assert!(chat.request);
         assert_eq!(chat.date, 1_797_360_838);
+        assert_eq!(chat.read_outbox, 0);
+    }
+
+    #[test]
+    fn the_other_sides_read_mark_is_the_chats() {
+        let mut people = people();
+        let thread: api::Thread = serde_json::from_str(
+            r#"{"thread_fbid":"900000000000001","is_group":false,"users":[],"slide_read_receipts":[
+                {"participant_fbid":"18000000000000001","watermark_timestamp_ms":"1797360900000"},
+                {"participant_fbid":"17000000000000002","watermark_timestamp_ms":"1797360800999"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(chat_from(&thread, &mut people).read_outbox, 1_797_360_800);
     }
 }

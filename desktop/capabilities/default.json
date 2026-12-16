@@ -124,6 +124,23 @@
     "allow-messenger-upload-part",
     "allow-messenger-upload-abort",
     "allow-messenger-send-media",
-    "allow-messenger-react"
+    "allow-messenger-react",
+    "allow-instagram-restore",
+    "allow-instagram-begin-login",
+    "allow-instagram-poll",
+    "allow-instagram-logout",
+    "allow-instagram-load-account",
+    "allow-instagram-chat-previews",
+    "allow-instagram-messages",
+    "allow-instagram-updates",
+    "allow-instagram-send-message",
+    "allow-instagram-mark-read",
+    "allow-instagram-set-draft",
+    "allow-instagram-file",
+    "allow-instagram-file-path",
+    "allow-instagram-upload-part",
+    "allow-instagram-upload-abort",
+    "allow-instagram-send-media",
+    "allow-instagram-react"
   ]
 }

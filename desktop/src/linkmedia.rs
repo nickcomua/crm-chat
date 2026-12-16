@@ -48,6 +48,8 @@ impl linkmedia::InstagramAuth for InstagramLogin {
         std::fs::read_dir(&self.root)
             .ok()?
             .filter_map(Result::ok)
+            // One Instagram has turned down is of no use here.
+            .filter(|entry| !crm_chat_instagram::page::logged_out(&entry.path()))
             .filter_map(|entry| {
                 crm_chat_instagram::Session::load(&entry.path())
                     .ok()

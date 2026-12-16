@@ -3,6 +3,9 @@ use std::pin::Pin;
 use tauri::Manager;
 
 mod files;
+mod instagram;
+#[cfg(desktop)]
+mod instagram_login;
 mod linkmedia;
 mod messenger;
 #[cfg(desktop)]
@@ -1059,6 +1062,10 @@ pub fn run() {
                     if messenger_login::is_login(webview.label()) {
                         return messenger_login::allows(url);
                     }
+                    #[cfg(desktop)]
+                    if instagram_login::is_login(webview.label()) {
+                        return instagram_login::allows(url);
+                    }
                     let _ = webview;
                     stays_local(url)
                 })
@@ -1168,6 +1175,7 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 tauri::async_runtime::block_on(whatsapp::close());
                 tauri::async_runtime::block_on(messenger::close());
+                tauri::async_runtime::block_on(instagram::close());
             }
         });
 }

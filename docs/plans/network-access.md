@@ -87,9 +87,12 @@ network with no entry contacts nothing.
     `live.rs`).
   - Media: the signed CDN URLs a message names, seen as
     `scontent-*.xx.fbcdn.net` (photos, voice) and `cdn.fbsbx.com` (files),
-    fetched without cookies only when the person opens the media
-    (`Client::download`).
-  Its login is Instagram's own page in an in-app window.
+    fetched without cookies only when the person opens the media, and the
+    profile pictures of the chats the list shows (`Client::download`).
+  Its login is Instagram's own page in an in-app window
+  (`desktop/src/instagram_login.rs`). Instagram is connected to at each
+  start while an account is logged in; a failed connection is tried again
+  after 5 s, then ever more rarely, up to every 5 minutes.
 - **Messenger** (`crates/messenger`):
   - `https://www.facebook.com`: the account's page at each connect, which
     carries what the sockets need (`bootstrap.rs`), and Facebook's GraphQL
@@ -240,10 +243,11 @@ network with no entry contacts nothing.
   the attempts.
 - Nothing checks yet that a network's crate reaches only its listed hosts.
   Each lands with its client.
-- The in-app login window (Messenger; Instagram's comes with its client)
-  loads the network's own pages. It is a second window without the page's
-  commands (the capability names the main window only). The `stay-local`
-  plugin keeps its navigations to Facebook's hosts; what those pages load
+- The in-app login windows (Messenger, Instagram) load the network's own
+  pages. Each is a second window without the page's commands (the
+  capability names the main window only). The `stay-local` plugin keeps its
+  navigations to that network's hosts (Facebook's for Messenger;
+  `instagram.com` and `fbsbx.com` for Instagram); what those pages load
   themselves is not held back.
 
 `integration/` fetches what its tests need (BWS secrets, browsers). The app
