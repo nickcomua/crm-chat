@@ -7,6 +7,7 @@ description = "Messenger accounts: Meta's gateway and the encrypted Messenger ch
 
 [dependencies]
 base64 = "0.23"
+crm-chat-core = { path = "../core" }
 bytes = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 hex = "0.4"

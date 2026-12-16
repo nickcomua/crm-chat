@@ -9,6 +9,7 @@ pub mod e2ee;
 pub mod ls;
 pub mod mailbox;
 pub mod meta;
+pub mod page;
 pub mod session;
 mod store;
 pub mod types;

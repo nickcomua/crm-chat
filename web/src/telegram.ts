@@ -182,6 +182,9 @@ const decodeAuth = async (value: unknown): Promise<AuthResult> => {
       image: await QRCode.toDataURL(stringField(value, 'link')),
     }
   }
+  if (value['_tag'] === 'Window') {
+    return { _tag: 'Window', id: stringField(value, 'id') }
+  }
   if (value['_tag'] === 'Authorized') {
     const account = decodeAccount(value['account'])
     return {
@@ -1855,6 +1858,8 @@ export const AuthResult = UiSchema.TaggedEnum({
   Code: { id: Schema.String },
   Password: { id: Schema.String },
   Qr: { id: Schema.String, image: Schema.String },
+  // The network's own login page, open in a window of its own (Messenger).
+  Window: { id: Schema.String },
   Authorized: {
     account: Account,
     faces: Schema.optional(Schema.Array(StoredFace)),

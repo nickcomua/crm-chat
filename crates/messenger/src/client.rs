@@ -1,7 +1,6 @@
 //! One Messenger account: the mailbox and the encrypted chats together,
 //! behind one API in the page's words.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -35,8 +34,6 @@ pub struct ClientOptions {
 struct ClientState {
     /// The gateway's device id for this client (a UUID).
     gateway_device_id: String,
-    /// Lightspeed database cursors, to resume syncing.
-    cursors: HashMap<i64, String>,
 }
 
 const STATE_FILE: &str = "state.json";
@@ -116,14 +113,8 @@ impl Client {
             state.gateway_device_id = uuid::Uuid::new_v4().to_string();
         }
         let (events, events_rx) = mpsc::unbounded_channel();
-        let mailbox = Mailbox::start(
-            &http,
-            &page,
-            &state.gateway_device_id,
-            state.cursors.clone(),
-            events.clone(),
-        )
-        .await?;
+        let mailbox =
+            Mailbox::start(&http, &page, &state.gateway_device_id, events.clone()).await?;
         let e2ee = E2ee::connect(
             &http,
             &graphql,
@@ -135,7 +126,6 @@ impl Client {
             },
         )
         .await?;
-        state.cursors = mailbox.cursors();
         state.save(dir)?;
         let client = Client {
             dir: dir.to_owned(),
@@ -160,6 +150,14 @@ impl Client {
         &self.page.name
     }
 
+    /// A person's name, when the mailbox knows them.
+    pub fn person_name(&self, user_id: &str) -> Option<String> {
+        if user_id == self.user_id() {
+            return Some(self.name().to_owned());
+        }
+        self.mailbox.contact_name(user_id)
+    }
+
     /// The encrypted-chat device number of this client.
     pub fn device(&self) -> u16 {
         self.e2ee.device()
@@ -174,9 +172,6 @@ impl Client {
 
     /// Saves what lets the next run resume quickly, and disconnects.
     pub fn close(&self) -> Result<(), Error> {
-        let mut state = ClientState::load(&self.dir);
-        state.cursors = self.mailbox.cursors();
-        state.save(&self.dir)?;
         self.save_cookies()?;
         self.mailbox.close();
         self.e2ee.close();

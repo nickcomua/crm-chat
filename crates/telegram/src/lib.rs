@@ -241,6 +241,7 @@ pub async fn prove_application_credentials(api_id: i32, api_hash: &str) -> Resul
         Ok(AuthStep::Code { .. }) => {
             Err("Telegram asked for a phone code during a QR check".into())
         }
+        Ok(AuthStep::Window { .. }) => Err("Telegram has no login window".into()),
         Err(error) => Err(error),
     }
 }

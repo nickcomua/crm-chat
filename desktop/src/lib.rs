@@ -4,6 +4,9 @@ use tauri::Manager;
 
 mod files;
 mod linkmedia;
+mod messenger;
+#[cfg(desktop)]
+mod messenger_login;
 mod networks;
 mod whatsapp;
 
@@ -16,7 +19,9 @@ mod whatsapp;
 /// overflowed it at startup. Boxed, a command's own future holds only its
 /// arguments and a pointer; the work is built when the task first runs, on
 /// the async runtime.
-fn on_heap<'a, F: Future + Send + 'a>(work: F) -> Pin<Box<dyn Future<Output = F::Output> + Send + 'a>> {
+fn on_heap<'a, F: Future + Send + 'a>(
+    work: F,
+) -> Pin<Box<dyn Future<Output = F::Output> + Send + 'a>> {
     Box::pin(work)
 }
 
@@ -1049,7 +1054,14 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("stay-local")
-                .on_navigation(|_, url| stays_local(url))
+                .on_navigation(|webview, url| {
+                    #[cfg(desktop)]
+                    if messenger_login::is_login(webview.label()) {
+                        return messenger_login::allows(url);
+                    }
+                    let _ = webview;
+                    stays_local(url)
+                })
                 .build(),
         )
         .manage(TelegramState {
@@ -1155,6 +1167,7 @@ pub fn run() {
             // ends, so their sessions stay whole.
             if let tauri::RunEvent::Exit = event {
                 tauri::async_runtime::block_on(whatsapp::close());
+                tauri::async_runtime::block_on(messenger::close());
             }
         });
 }
