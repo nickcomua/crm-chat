@@ -538,29 +538,6 @@ pub struct SendMediaData {
     pub xig_direct_media_send_with_slide_messaging_response: SentMessage,
 }
 
-/// The resumable upload's answer. The web client prefers `media_id_str`,
-/// which keeps ids past 2^53 exact.
-#[derive(Debug, Deserialize)]
-pub struct UploadReply {
-    #[serde(default)]
-    pub media_id_str: Option<String>,
-    #[serde(default)]
-    pub media_id: Option<serde_json::Value>,
-}
-
-impl UploadReply {
-    pub fn media_id(&self) -> Option<String> {
-        if let Some(id) = self.media_id_str.as_ref().filter(|id| !id.is_empty()) {
-            return Some(id.clone());
-        }
-        match self.media_id.as_ref()? {
-            serde_json::Value::String(id) if !id.is_empty() => Some(id.clone()),
-            serde_json::Value::Number(id) => Some(id.to_string()),
-            _ => None,
-        }
-    }
-}
-
 #[derive(Debug, Deserialize)]
 pub struct SentMessage {
     pub message_id: String,
@@ -583,6 +560,54 @@ pub struct Success {
 pub struct Uploaded {
     pub media_id_str: Option<String>,
     pub media_id: Option<serde_json::Number>,
+}
+
+impl Uploaded {
+    /// The upload's id. The web client prefers `media_id_str`, which keeps
+    /// ids past 2^53 exact.
+    pub fn media_id(&self) -> Option<String> {
+        self.media_id_str
+            .clone()
+            .filter(|id| !id.is_empty())
+            .or_else(|| self.media_id.as_ref().map(|id| id.to_string()))
+    }
+}
+
+/// One change the live session pushes (`slide_delta_processor`), as
+/// `IGDSlideDeltaProcessorQuery` returns it. Kinds this client does not
+/// show are `Other`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "__typename")]
+pub enum Mutation {
+    SlideUQPPNewMessage {
+        thread_fbid: String,
+        message: Box<SlideMessage>,
+    },
+    SlideUQPPEditMessage {
+        #[serde(default)]
+        thread_fbid: Option<String>,
+        message_id: String,
+        #[serde(default)]
+        text_body: Option<String>,
+    },
+    SlideUQPPDeleteMessage {
+        thread_fbid: String,
+        message_id: String,
+    },
+    SlideUQPPCreateReaction {
+        thread_fbid: String,
+        message_id: String,
+    },
+    SlideUQPPDeleteReaction {
+        thread_fbid: String,
+        message_id: String,
+    },
+    SlideUQPPReadReceipt {
+        thread_fbid: String,
+        read_receipt: ReadReceipt,
+    },
+    #[serde(other)]
+    Other,
 }
 
 #[cfg(test)]
@@ -619,6 +644,19 @@ pub(crate) mod tests {
             Some("https://scontent.example/a.png")
         );
         assert_eq!(message.sender.unwrap().igid.as_deref(), Some("1001"));
+    }
+
+    /// The live mutations as the A/B accounts received them (ids replaced).
+    #[test]
+    fn reads_live_mutations() {
+        let reaction: Mutation = serde_json::from_str(r#"{"__isSlideUQPPMutationWithThreadKey":"SlideUQPPCreateReaction","__typename":"SlideUQPPCreateReaction","message_id":"mid.$m","reacted_to_message_sender_fbid":"2","reaction":{"log_message_id":"mid.$l","reaction":"x","reaction_timestamp_ms":"1","sender_fbid":"1"},"thread_fbid":"9","uq_seq_id":"33"}"#).unwrap();
+        assert!(matches!(reaction, Mutation::SlideUQPPCreateReaction { ref message_id, .. } if message_id == "mid.$m"));
+        let read: Mutation = serde_json::from_str(r#"{"__typename":"SlideUQPPReadReceipt","read_receipt":{"participant_fbid":"1","read_action_timestamp_ms":"5","watermark_timestamp_ms":"4000"},"thread_fbid":"9","uq_seq_id":"34"}"#).unwrap();
+        assert!(matches!(read, Mutation::SlideUQPPReadReceipt { ref read_receipt, .. } if read_receipt.watermark_timestamp_ms == "4000"));
+        let message = format!(r#"{{"__typename":"SlideUQPPNewMessage","thread_fbid":"9","uq_seq_id":"32","message":{PHOTO_MESSAGE}}}"#);
+        assert!(matches!(serde_json::from_str::<Mutation>(&message).unwrap(), Mutation::SlideUQPPNewMessage { .. }));
+        let other: Mutation = serde_json::from_str(r#"{"__typename":"SlideUQPPThreadName","x":1}"#).unwrap();
+        assert!(matches!(other, Mutation::Other));
     }
 
     #[test]

@@ -97,6 +97,7 @@ async fn main() -> ExitCode {
         "send" => send(&args, &dir).await,
         "sendfile" => sendfile(&args, &dir).await,
         "download" => download(&args, &dir).await,
+        "watch" => watch(&args, &dir).await,
         "react" => react(&args, &dir).await,
         "read" => read(&args, &dir).await,
         _ => {
@@ -360,6 +361,55 @@ async fn sendfile(args: &Args, dir: &Path) -> Result<()> {
     let (client, _) = connected(dir).await?;
     let id = client.send_media(chat, &upload, args.flag("--reply")).await?;
     println!("sent {id}");
+    Ok(())
+}
+
+/// `watch [--seconds N] [--raw DIR]`: prints live changes for N seconds
+/// (default 120); with `--raw`, writes each raw change to DIR.
+async fn watch(args: &Args, dir: &Path) -> Result<()> {
+    let seconds: u64 = args.flag("--seconds").and_then(|s| s.parse().ok()).unwrap_or(120);
+    let raw = args.flag("--raw").map(PathBuf::from);
+    let (client, _) = connected(dir).await?;
+    let mut live = client.live().await?;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    let mut count = 0;
+    loop {
+        if let Some(dir) = &raw {
+            // Raw changes, for development.
+            let next = tokio::time::timeout_at(deadline, live.next()).await;
+            let Ok(next) = next else { break };
+            let Some(updates) = next? else {
+                println!("gateway closed");
+                break;
+            };
+            for update in updates {
+                if let crm_chat_instagram::live::Update::Mutation(m) = update {
+                    count += 1;
+                    println!("{}", m["__typename"].as_str().unwrap_or("?"));
+                    std::fs::write(dir.join(format!("mutation-{count}.json")), m.to_string())?;
+                } else {
+                    println!("{update:?}");
+                }
+            }
+            continue;
+        }
+        let next = tokio::time::timeout_at(deadline, client.updates(&mut live)).await;
+        let Ok(next) = next else { break };
+        let Some(events) = next? else {
+            println!("gateway closed");
+            break;
+        };
+        for event in events {
+            match &event {
+                crm_chat_instagram::LiveEvent::Message { message } => {
+                    print!("message ");
+                    print_message(message);
+                }
+                other => println!("{other:?}"),
+            }
+        }
+    }
+    live.close().await;
     Ok(())
 }
 

@@ -54,6 +54,33 @@ pub struct Client {
     mailbox: Mutex<Option<String>>,
     /// Each thread's legacy `thread_id`, by `thread_fbid`.
     threads: Mutex<HashMap<String, String>>,
+    /// What the live session needs from the page.
+    live: Mutex<LiveConfig>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct LiveConfig {
+    app_id: String,
+    igid: String,
+    device_id: String,
+    region: Option<String>,
+    /// From the first chat page: where the sync resumes, and when.
+    seq_id: Option<i64>,
+    snapshot_at_ms: i64,
+}
+
+/// `IGDMqttWebDeviceID`: the page's device id for Direct's sync.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IgdDeviceId {
+    client_id: String,
+}
+
+/// `DGWWebConfig`: the gateway's app id.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DgwWebConfig {
+    app_id: String,
 }
 
 /// What an upload is sent as.
@@ -159,6 +186,7 @@ impl Client {
             people: Mutex::new(None),
             mailbox: Mutex::new(None),
             threads: Mutex::new(HashMap::new()),
+            live: Mutex::new(LiveConfig::default()),
         })
     }
 
@@ -242,6 +270,17 @@ impl Client {
             vec![("__crn".to_owned(), crate::api::CRN.to_owned())],
             dpr,
         );
+        {
+            let mut live = self.live.lock().expect("live lock");
+            live.app_id = crate::meta::page::define::<DgwWebConfig>(&html, "DGWWebConfig")
+                .map(|c| c.app_id)
+                .unwrap_or_default();
+            live.device_id = crate::meta::page::define::<IgdDeviceId>(&html, "IGDMqttWebDeviceID")
+                .map(|d| d.client_id)
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            live.igid = viewer.igid.clone();
+            live.region = page.messaging_region.clone();
+        }
         *self.requests.lock().expect("requests lock") = Some(std::sync::Arc::new(requests));
         *self.page.lock().expect("page lock") = Some(page);
         Ok(viewer)
@@ -325,6 +364,17 @@ impl Client {
                     people.me = mailbox.id.clone();
                 }
                 *self.mailbox.lock().expect("mailbox lock") = Some(mailbox.id.clone());
+                {
+                    let mut live = self.live.lock().expect("live lock");
+                    live.seq_id = mailbox
+                        .iris_inactive_subscription_uq_seq_id
+                        .as_deref()
+                        .and_then(|s| s.parse().ok());
+                    live.snapshot_at_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as i64;
+                }
                 mailbox.threads_by_folder
             }
             Some(cursor) => {
@@ -590,7 +640,7 @@ impl Client {
                 String::from_utf8_lossy(&response.body[..response.body.len().min(300)])
             )));
         }
-        let reply: api::UploadReply =
+        let reply: api::Uploaded =
             serde_json::from_slice(crate::meta::graphql::strip_guard(&response.body))
                 .map_err(|e| Error::Protocol(format!("upload reply: {e}")))?;
         reply
@@ -635,6 +685,143 @@ impl Client {
             return Err(Error::Http(format!("media answered {}", response.status)));
         }
         Ok(response.body)
+    }
+
+    /// Opens the live session from where the first chat page left off.
+    pub async fn live(&self) -> Result<crate::live::Live, Error> {
+        let config = self.live.lock().expect("live lock").clone();
+        let seq_id = config
+            .seq_id
+            .ok_or_else(|| Error::Session("load the first chat page first".into()))?;
+        if config.app_id.is_empty() {
+            return Err(Error::Protocol("the page names no gateway app id".into()));
+        }
+        crate::live::Live::connect(
+            &self.http,
+            crate::live::Params {
+                app_id: config.app_id,
+                igid: config.igid,
+                device_id: config.device_id,
+                region: config.region,
+                seq_id,
+                snapshot_at_ms: config.snapshot_at_ms,
+                doc_id: api::DELTAS.doc_id.to_owned(),
+            },
+        )
+        .await
+    }
+
+    /// The next live changes as page-model events; `None` once the gateway
+    /// closed (open a new session with `live`). A resnapshot reloads the
+    /// chat list and reports `Connection::Waiting` so the caller re-reads.
+    pub async fn updates(
+        &self,
+        live: &mut crate::live::Live,
+    ) -> Result<Option<Vec<crate::model::LiveEvent>>, Error> {
+        use crate::live::Update;
+        use crate::model::{Connection, LiveEvent};
+        let Some(updates) = live.next().await? else {
+            return Ok(None);
+        };
+        let mut events = Vec::new();
+        for update in updates {
+            match update {
+                Update::Subscribed => events.push(LiveEvent::Connection {
+                    state: Connection::Ready,
+                }),
+                Update::Resnapshot => events.push(LiveEvent::Connection {
+                    state: Connection::Waiting,
+                }),
+                Update::Mutation(value) => {
+                    let mutation: api::Mutation = match serde_json::from_value(value) {
+                        Ok(m) => m,
+                        Err(e) => {
+                            tracing::warn!(error = %e, "unreadable live change");
+                            continue;
+                        }
+                    };
+                    if let Some(event) = self.event_from(mutation).await? {
+                        events.push(event);
+                    }
+                }
+            }
+        }
+        Ok(Some(events))
+    }
+
+    async fn event_from(
+        &self,
+        mutation: api::Mutation,
+    ) -> Result<Option<crate::model::LiveEvent>, Error> {
+        use crate::model::LiveEvent;
+        Ok(match mutation {
+            api::Mutation::SlideUQPPNewMessage { thread_fbid, message } => {
+                if message.is_reaction_log() {
+                    return Ok(None);
+                }
+                let mut people = self.people()?;
+                if let Some(sender) = &message.sender {
+                    if let Some(user) = &sender.user_dict {
+                        people.learn(user);
+                    }
+                }
+                let message = convert::message_from(&message, &thread_fbid, &mut people);
+                self.keep_people(people);
+                Some(LiveEvent::Message { message })
+            }
+            api::Mutation::SlideUQPPEditMessage {
+                thread_fbid,
+                message_id,
+                text_body,
+            } => thread_fbid.map(|chat_id| LiveEvent::Edited {
+                chat_id,
+                message_id,
+                text: text_body.unwrap_or_default(),
+            }),
+            api::Mutation::SlideUQPPDeleteMessage {
+                thread_fbid,
+                message_id,
+            } => Some(LiveEvent::Deleted {
+                chat_id: thread_fbid,
+                message_id,
+            }),
+            api::Mutation::SlideUQPPCreateReaction {
+                thread_fbid,
+                message_id,
+            }
+            | api::Mutation::SlideUQPPDeleteReaction {
+                thread_fbid,
+                message_id,
+            } => {
+                // The change names one reaction; the event carries the
+                // message's full list, so read it again.
+                let page = self.history(&thread_fbid, None, 40).await?;
+                page.messages
+                    .into_iter()
+                    .find(|m| m.id == message_id)
+                    .map(|m| LiveEvent::Reactions {
+                        chat_id: thread_fbid,
+                        message_id,
+                        reactions: m.reactions,
+                    })
+            }
+            api::Mutation::SlideUQPPReadReceipt {
+                thread_fbid,
+                read_receipt,
+            } => {
+                let people = self.people()?;
+                Some(LiveEvent::Read {
+                    chat_id: thread_fbid,
+                    user_id: people.user_id(&read_receipt.participant_fbid),
+                    date: read_receipt
+                        .watermark_timestamp_ms
+                        .parse::<i64>()
+                        .unwrap_or(0)
+                        / 1000,
+                })
+            }
+            api::Mutation::Other => None,
+        })
     }
 
     /// A query's raw `data`, for development tools.

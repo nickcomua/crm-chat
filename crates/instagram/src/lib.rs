@@ -9,6 +9,7 @@
 //! identity, HTTP, page configuration); the rest is Instagram's own.
 
 pub mod api;
+pub mod live;
 pub mod meta;
 pub mod model;
 pub mod session;
