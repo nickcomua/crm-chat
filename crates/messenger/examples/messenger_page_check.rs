@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
-use crm_chat_core::{LiveEvent, MediaKind, Message, Upload};
+use crm_chat_core::{Connection, LiveEvent, MediaKind, Message, Upload};
 use crm_chat_messenger::page::Accounts;
 use crm_chat_messenger::{ReceiptPolicy, Session};
 
@@ -73,6 +73,26 @@ async fn received(accounts: &Accounts, id: &str, chat: &str, message: &str) -> C
     .await
 }
 
+/// Waits until an account `restore` gave is connected.
+async fn ready(accounts: &Accounts, id: &str) -> Checked<()> {
+    let end = Instant::now() + WAIT;
+    while Instant::now() < end {
+        for event in accounts.updates(id, true).await? {
+            match event {
+                LiveEvent::Connection {
+                    state: Connection::Ready,
+                } => return Ok(()),
+                LiveEvent::Connection {
+                    state: Connection::LoggedOut,
+                } => return Err(format!("{id} is logged out")),
+                _ => {}
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    Err(format!("{id} did not connect in {} s", WAIT.as_secs()))
+}
+
 fn check(what: &str, ok: bool) -> Checked<()> {
     println!("{} {what}", if ok { "ok  " } else { "FAIL" });
     if ok {
@@ -124,6 +144,7 @@ async fn run(root: &Path, list: bool) -> Checked<()> {
     let open = accounts.restore().await?;
     check("restore opens both accounts", open.len() == 2)?;
     for (id, dialog) in [("a", &at_a), ("b", &at_b)] {
+        ready(&accounts, id).await?;
         let chats = accounts.chat_previews(id).await?;
         // A chat nobody could name is titled by its id.
         let named = chats
@@ -281,6 +302,8 @@ async fn run(root: &Path, list: bool) -> Checked<()> {
         "both accounts open again",
         accounts.restore().await?.len() == 2,
     )?;
+    ready(&accounts, "a").await?;
+    ready(&accounts, "b").await?;
     let again = accounts.messages("a", &at_a, None).await?;
     check(
         "history outlives a restart",

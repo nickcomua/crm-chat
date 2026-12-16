@@ -1,0 +1,132 @@
+//! What this device keeps of an account, to show it before Messenger is
+//! reached: who it is, its chat list and people's names as they last stood
+//! (`overview.json`), and the encrypted chats' messages. Reading it asks
+//! nothing of the network.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::e2ee::history::History;
+use crate::types::{Chat, ChatId, ChatKind, HistoryCursor, HistoryPage, Message, Transport};
+use crate::Error;
+
+const FILE: &str = "overview.json";
+
+/// The account as the mailbox last had it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Overview {
+    pub user_id: String,
+    pub name: String,
+    /// The mailbox's chats; the encrypted ones come from their messages.
+    pub chats: Vec<Chat>,
+    /// People's names, by user id.
+    pub names: HashMap<String, String>,
+}
+
+impl Overview {
+    pub fn save(&self, dir: &Path) -> Result<(), Error> {
+        let bytes = serde_json::to_vec(self).expect("an overview serializes");
+        crate::store::write_private(&dir.join(FILE), &bytes)
+    }
+
+    /// `user_id`'s overview in `dir`; an empty one when there is none.
+    fn load(dir: &Path, user_id: &str) -> Self {
+        std::fs::read(dir.join(FILE))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
+            .filter(|overview| overview.user_id == user_id)
+            .unwrap_or_else(|| Self {
+                user_id: user_id.to_owned(),
+                ..Self::default()
+            })
+    }
+}
+
+/// An account as this device keeps it.
+pub(crate) struct Kept {
+    pub overview: Overview,
+    history: History,
+}
+
+impl Kept {
+    pub fn open(dir: &Path, user_id: &str) -> Result<Self, Error> {
+        Ok(Self {
+            overview: Overview::load(dir, user_id),
+            history: History::open(dir)?,
+        })
+    }
+
+    pub fn chats(&self) -> Vec<Chat> {
+        chat_list(self.overview.chats.clone(), self.history.recent(), |id| {
+            self.overview.names.get(id).cloned()
+        })
+    }
+
+    /// A page of an encrypted chat. The mailbox's messages are not kept.
+    pub fn history(
+        &self,
+        chat: &ChatId,
+        before: Option<&HistoryCursor>,
+        limit: usize,
+    ) -> Result<HistoryPage, Error> {
+        match chat.transport() {
+            Transport::Encrypted => Ok(self.history.page(chat, before, limit)),
+            Transport::Mailbox => Err(Error::Http(
+                "this chat's messages show once Messenger is connected".to_owned(),
+            )),
+        }
+    }
+}
+
+/// The chat list: the mailbox's chats and the encrypted dialogs, each with
+/// its newest message, newest first.
+pub(crate) fn chat_list(
+    mut chats: Vec<Chat>,
+    encrypted: Vec<(ChatId, Message)>,
+    name_of: impl Fn(&str) -> Option<String>,
+) -> Vec<Chat> {
+    for (chat_id, last) in encrypted {
+        let peer = chat_id.encrypted_user().unwrap_or_default().to_owned();
+        chats.push(Chat {
+            id: chat_id,
+            kind: ChatKind::Dialog,
+            title: name_of(&peer).unwrap_or_else(|| peer.clone()),
+            picture_url: None,
+            last_activity_ms: last.timestamp_ms,
+            snippet: last.text.clone(),
+            unread: 0,
+            muted: false,
+            peer_id: Some(peer),
+        });
+    }
+    chats.sort_by_key(|c| std::cmp::Reverse(c.last_activity_ms));
+    chats
+}
+
+/// Runs `undo` when dropped before `done`: what a connect opened closes when
+/// a later step of it fails or is given up.
+pub(crate) struct Undo<F: FnMut()> {
+    undo: F,
+    armed: bool,
+}
+
+impl<F: FnMut()> Undo<F> {
+    pub fn new(undo: F) -> Self {
+        Self { undo, armed: true }
+    }
+
+    pub fn done(mut self) {
+        self.armed = false;
+    }
+}
+
+impl<F: FnMut()> Drop for Undo<F> {
+    fn drop(&mut self) {
+        if self.armed {
+            (self.undo)();
+        }
+    }
+}

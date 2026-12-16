@@ -26,6 +26,7 @@ use super::socket::{node_summary, Socket, SocketEvent};
 use super::stanza::{Jid, Stanza};
 use super::store::{DeviceState, DeviceStore};
 use crate::bootstrap::{CryptoAuthToken, PageConfig};
+use crate::kept::Undo;
 use crate::meta::graphql::GraphQl;
 use crate::meta::http::Http;
 use crate::types::{ChatId, ConnectionState, Event, HistoryCursor, HistoryPage, Message, ReplyTo};
@@ -223,9 +224,7 @@ impl E2ee {
             Some(SocketEvent::Stanza(node)) if node.tag == "success" => {}
             Some(SocketEvent::Stanza(node)) if node.tag == "failure" => {
                 let reason = attr(&node, "reason").unwrap_or_default();
-                return Err(Error::LoggedOut(format!(
-                    "the encrypted-chat login failed (reason {reason})"
-                )));
+                return Err(refused(&reason));
             }
             Some(SocketEvent::Stanza(node)) => {
                 return Err(Error::Protocol(format!(
@@ -253,7 +252,12 @@ impl E2ee {
         };
         tokio::spawn(pump(client.clone(), socket_events));
         tokio::spawn(keep_alive(client.clone()));
+        let half_open = Undo::new({
+            let client = client.clone();
+            move || client.close()
+        });
         client.stock_pre_keys().await?;
+        half_open.done();
         Ok(client)
     }
 
@@ -1040,7 +1044,34 @@ async fn pump(client: E2ee, mut events: mpsc::UnboundedReceiver<SocketEvent>) {
     client.inner.pending.lock().expect("pending lock").clear();
 }
 
+/// What a refused login means, by the codes of the WhatsApp protocol: the
+/// device or account is logged out (401, 403, 406), or this login failed and
+/// another may not (an expired token, the server busy).
+fn refused(reason: &str) -> Error {
+    let text = format!("the encrypted-chat login failed (reason {reason})");
+    match reason {
+        "401" | "403" | "406" => Error::LoggedOut(text),
+        _ => Error::Http(text),
+    }
+}
+
 /// The CAT the page gave, if it is still valid for an hour.
 pub fn usable_cat(cat: Option<&CryptoAuthToken>) -> Option<&CryptoAuthToken> {
     cat.filter(|c| c.expiration_time_in_seconds > crate::meta::cookies::unix_now() + 3600)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_logged_out_device_is_logged_out() {
+        for reason in ["401", "403", "406"] {
+            assert!(matches!(refused(reason), Error::LoggedOut(_)));
+        }
+        // The server busy, or an expired token: another try may do.
+        for reason in ["413", "500", "503", ""] {
+            assert!(matches!(refused(reason), Error::Http(_)));
+        }
+    }
 }

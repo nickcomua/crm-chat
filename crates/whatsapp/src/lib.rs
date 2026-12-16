@@ -48,6 +48,9 @@ pub enum Error {
     /// No account is linked, or the client is closed.
     #[error("not logged in")]
     NotLoggedIn,
+    /// WhatsApp ended the login ([`Connection::LoggedOut`]).
+    #[error("WhatsApp logged this account out. Remove it and log in again.")]
+    LoggedOut,
     #[error("no such chat: {0}")]
     NoChat(String),
     #[error("no such message: {0}")]
@@ -112,6 +115,11 @@ impl WhatsApp {
     /// The linked account, once known.
     pub fn account(&self) -> Option<Account> {
         self.inner.own().account()
+    }
+
+    /// Whether WhatsApp ended the login: the chats stay, nothing connects.
+    pub fn logged_out(&self) -> bool {
+        self.inner.logged_out()
     }
 
     /// New QR codes after they ran out ([`LoginStep::QrExpired`]):
