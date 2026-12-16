@@ -89,10 +89,38 @@ const messengerLogin: LoginView = (model, h) =>
       ),
   )
 
+/**
+ * TikTok: as Messenger, on TikTok's own page in a window the shell opens
+ * (desktop/src/tiktok_login.rs). The window goes nowhere but TikTok, so the
+ * logins that pass through Google, Facebook or Apple do not work in it.
+ */
+const tiktokLogin: LoginView = (model, h) =>
+  h.div.class('flex w-full flex-col items-center gap-4').children(
+    h.p
+      .class(noteClass)
+      .attr('role', 'status')
+      .children(
+        model.login._tag === 'Network' && model.login.id !== undefined
+          ? 'Log in to TikTok in the window that opened.'
+          : 'Opening TikTok’s login page…',
+      ),
+    h.p
+      .class(noteClass)
+      .children(
+        'Use a QR code, or your phone, email or username. Continuing with Google, Facebook or Apple does not work here.',
+      ),
+    h.p
+      .class(noteClass)
+      .children(
+        'You give your password to TikTok only. The window closes once you are in.',
+      ),
+  )
+
 /** Each network's login, by its worker. */
 const loginViews: { readonly [N in OtherNetwork]?: LoginView } = {
   whatsapp: whatsappLogin,
   messenger: messengerLogin,
+  tiktok: tiktokLogin,
 }
 
 /** What the web shell says of every network but Telegram. */

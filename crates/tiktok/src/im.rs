@@ -9,6 +9,7 @@ use crate::session::{Domains, Me};
 use crate::web::{Request, Web};
 use md5::{Digest, Md5};
 use prost::Message as _;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
@@ -26,6 +27,10 @@ const REFERER: &str = "https://www.tiktok.com/messages";
 const SEND: i32 = 100;
 const PROTOBUF: &str = "application/x-protobuf";
 
+/// The inbox of direct chats, and that of groups.
+pub const INBOX_MAIN: i32 = 0;
+pub const INBOX_GROUPS: i32 = 1;
+
 /// `message_type` of text (and replies, which are text with a reference).
 pub const TYPE_TEXT: i32 = 7;
 /// `message_type` of a photo (`MsgTypeTemplatePictureCard`).
@@ -36,7 +41,7 @@ const CLIENT_ID: &str = "s:client_message_id";
 const AWE_REPLY: i64 = 703;
 
 /// One direct chat.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Conversation {
     pub id: String,
     pub short_id: i64,
@@ -46,10 +51,17 @@ pub struct Conversation {
     pub participants: Vec<i64>,
     /// Conversation index this account has read up to.
     pub read_index: i64,
+    /// A group's name; "" for a direct chat.
+    pub name: String,
+    /// Messages this account has not read.
+    pub unread: i64,
+    pub muted: bool,
+    /// Pinned to the top of the chat list.
+    pub pinned: bool,
 }
 
 /// A photo's encrypted file on TikTok's CDN.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Photo {
     pub urls: Vec<String>,
     pub thumbnail_urls: Vec<String>,
@@ -61,7 +73,7 @@ pub struct Photo {
 }
 
 /// The message a reply quotes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplyTo {
     pub server_id: i64,
     pub root_id: Option<i64>,
@@ -69,7 +81,7 @@ pub struct ReplyTo {
 }
 
 /// One message as TikTok stores it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Message {
     pub server_id: i64,
     pub conversation_id: String,
@@ -160,6 +172,8 @@ impl Conversation {
             .as_ref()
             .map(|p| p.participants.iter().filter_map(|p| p.user_id).collect())
             .unwrap_or_default();
+        let setting = info.conversation_setting_info.as_ref();
+        let read_badge = setting.and_then(|s| s.read_badge_count_v2).unwrap_or_default();
         Conversation {
             id: info.conversation_id.clone().unwrap_or_default(),
             short_id: info.conversation_short_id.unwrap_or_default(),
@@ -167,7 +181,12 @@ impl Conversation {
             ticket: info.ticket.clone().unwrap_or_default(),
             inbox_type: info.inbox_type.unwrap_or_default(),
             participants,
-            read_index: info.conversation_setting_info.as_ref().and_then(|s| s.read_index).unwrap_or_default(),
+            read_index: setting.and_then(|s| s.read_index).unwrap_or_default(),
+            name: info.conversation_core_info.as_ref().and_then(|c| c.name.clone()).unwrap_or_default(),
+            // As the page counts them.
+            unread: i64::from(info.badge_count_v2.unwrap_or_default().saturating_sub(read_badge).max(0)),
+            muted: setting.and_then(|s| s.mute) == Some(1),
+            pinned: setting.and_then(|s| s.stick_on_top) == Some(1),
         }
     }
 
@@ -281,7 +300,20 @@ impl Im {
 
     /// Posts one command and returns the answer's body, or TikTok's refusal.
     async fn call(&self, cmd: i32, path: &str, body: pb::RequestBody, whale_query: bool) -> Result<pb::ResponseBody> {
+        self.call_in(INBOX_MAIN, cmd, path, body, whale_query).await
+    }
+
+    /// `call`, for a chat of another inbox.
+    async fn call_in(
+        &self,
+        inbox_type: i32,
+        cmd: i32,
+        path: &str,
+        body: pb::RequestBody,
+        whale_query: bool,
+    ) -> Result<pb::ResponseBody> {
         let mut request = self.envelope(cmd, body);
+        request.inbox_type = Some(inbox_type);
         // The page signs only sends.
         if let (SEND, Some(guard)) = (cmd, &self.guard) {
             request.headers.extend(guard.headers(&format!("/{path}"))?.into_iter().map(|(k, v)| (k.to_owned(), v)));
@@ -317,8 +349,13 @@ impl Im {
         Ok(answer.body.unwrap_or_default())
     }
 
-    /// The inbox's first page: each chat and its latest messages.
+    /// The main inbox's first page: each chat and its latest messages.
     pub async fn inbox(&self, cursor: i64) -> Result<Inbox> {
+        self.inbox_of(INBOX_MAIN, cursor).await
+    }
+
+    /// A page of one inbox ([`INBOX_MAIN`], [`INBOX_GROUPS`]).
+    pub async fn inbox_of(&self, inbox_type: i32, cursor: i64) -> Result<Inbox> {
         let body = pb::RequestBody {
             messages_per_user_init_v2_body: Some(pb::MessagesPerUserInitV2RequestBody {
                 cursor: Some(cursor),
@@ -326,7 +363,7 @@ impl Im {
             }),
             ..Default::default()
         };
-        let answer = self.call(203, "v2/message/get_by_user_init", body, false).await?;
+        let answer = self.call_in(inbox_type, 203, "v2/message/get_by_user_init", body, false).await?;
         let init = answer
             .messages_per_user_init_v2_body
             .ok_or_else(|| Error::Protocol("inbox: no body".into()))?;
@@ -344,8 +381,6 @@ impl Im {
 
     /// One chat's history, older than `anchor` (0: from the newest).
     pub async fn history(&self, conversation: &Conversation, anchor: i64, limit: i32) -> Result<History> {
-
-
         let body = pb::RequestBody {
             messages_in_conversation_body: Some(pb::MessagesInConversationRequestBody {
                 conversation_id: Some(conversation.id.clone()),
@@ -359,7 +394,7 @@ impl Im {
             }),
             ..Default::default()
         };
-        let answer = self.call(301, "v1/message/get_by_conversation", body, false).await?;
+        let answer = self.call_in(conversation.inbox_type, 301, "v1/message/get_by_conversation", body, false).await?;
         let page = answer
             .messages_in_conversation_body
             .ok_or_else(|| Error::Protocol("history: no body".into()))?;
@@ -470,7 +505,7 @@ impl Im {
         };
         let body = pb::RequestBody { modify_message_property_body: Some(body), ..Default::default() };
         let answer = self
-            .call(705, "v1/message/set_property", body, false)
+            .call_in(conversation.inbox_type, 705, "v1/message/set_property", body, false)
             .await?
             .modify_message_property_body
             .ok_or_else(|| Error::Protocol("react: no body".into()))?;
@@ -492,7 +527,19 @@ impl Im {
             ..Default::default()
         };
         let body = pb::RequestBody { mark_conversation_read_body: Some(body), ..Default::default() };
-        self.call(2002, "v3/conversation/mark_read", body, false).await.map(drop)
+        self.call_in(conversation.inbox_type, 2002, "v3/conversation/mark_read", body, false).await.map(drop)
+    }
+
+    /// Deletes a message for this account only, as the page's Delete does.
+    pub async fn delete(&self, conversation: &Conversation, server_id: i64) -> Result<()> {
+        let body = pb::DeleteMessageRequestBody {
+            conversation_id: Some(conversation.id.clone()),
+            conversation_short_id: Some(conversation.short_id),
+            conversation_type: Some(conversation.kind),
+            message_id: Some(server_id),
+        };
+        let body = pb::RequestBody { delete_message_body: Some(body), ..Default::default() };
+        self.call_in(conversation.inbox_type, 701, "v1/message/delete", body, false).await.map(drop)
     }
 
     /// Up to which index each person in the chat has read it, by user id.
@@ -504,7 +551,7 @@ impl Im {
         };
         let body = pb::RequestBody { participants_read_index_body: Some(body), ..Default::default() };
         let answer = self
-            .call(2000, "v3/conversation/get_read_index", body, false)
+            .call_in(conversation.inbox_type, 2000, "v3/conversation/get_read_index", body, false)
             .await?
             .participants_read_index_body
             .ok_or_else(|| Error::Protocol("read positions: no body".into()))?;

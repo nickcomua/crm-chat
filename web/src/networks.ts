@@ -96,7 +96,9 @@ const featuresOf: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   messenger: ['voice'],
   // TODO(discord): voice; then mute, markUnread, pinChats, stickers, polls.
   discord: [],
-  // TODO(tiktok): voice; then mute, pinChats, stickers.
+  // TikTok: text, replies and reactions. The client cannot send photos,
+  // videos, files or voice messages yet: the shell says so
+  // (crates/tiktok/src/page.rs). Next: those, then mute, pinChats, stickers.
   tiktok: [],
 }
 

@@ -123,6 +123,12 @@ network with no entry contacts nothing.
     messages are pushed over (`push.rs`).
   - Photos: the CDN addresses each message carries (`Im::download`). The
     files are encrypted, and the key is in the message.
+  - People's names and pictures: `https://www.tiktok.com/tiktok/v1/im/user/profile/`
+    (`people.rs`), and the CDN address it gives for each picture.
+  - The login, in the desktop app only: TikTok's own page in a window of its
+    own (`desktop/src/tiktok_login.rs`), opened when the person adds a TikTok
+    account. The window may go to `tiktok.com` and its subdomains only; what
+    that page loads is TikTok's.
 - **Link media** (`crates/linkmedia`): _to be listed_, per site: TikTok,
   Instagram, YouTube Shorts, YouTube Music. Contacted only on play or
   download.
@@ -205,10 +211,10 @@ network with no entry contacts nothing.
   the attempts.
 - Nothing checks yet that a network's crate reaches only its listed hosts,
   or that link media fetches only on a press. Each lands with its client.
-- The in-app login window (Messenger; Instagram's comes with its client)
-  loads the network's own pages. It is a second window without the page's
+- The in-app login window (Messenger, TikTok; Instagram's comes with its
+  client) loads the network's own pages. It is a second window without the page's
   commands (the capability names the main window only). The `stay-local`
-  plugin keeps its navigations to Facebook's hosts; what those pages load
+  plugin keeps its navigations to Facebook's or TikTok's hosts; what those pages load
   themselves is not held back.
 
 `integration/` fetches what its tests need (BWS secrets, browsers). The app

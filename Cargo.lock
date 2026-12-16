@@ -700,6 +700,7 @@ dependencies = [
  "crm-chat-core",
  "crm-chat-messenger",
  "crm-chat-telegram",
+ "crm-chat-tiktok",
  "crm-chat-whatsapp",
  "serde",
  "serde_json",
@@ -824,6 +825,7 @@ name = "crm-chat-tiktok"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "crm-chat-core",
  "futures-util",
  "getrandom 0.3.4",
  "md-5",
@@ -840,6 +842,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
+ "tracing",
  "url",
  "webpki-roots",
 ]

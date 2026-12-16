@@ -22,7 +22,7 @@ const LABEL: &str = "messenger-login-";
 /// How long the window may take to say what browser it is.
 const IDENTITY_WAIT: Duration = Duration::from_secs(5);
 /// What the window's browser says of itself in its requests.
-const IDENTITY: &str = "(() => {
+pub(crate) const IDENTITY: &str = "(() => {
   const data = navigator.userAgentData;
   return {
     agent: navigator.userAgent,
@@ -37,7 +37,7 @@ const IDENTITY: &str = "(() => {
 static FAILED: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
 #[derive(Deserialize)]
-struct Browser {
+pub(crate) struct Browser {
     agent: String,
     languages: Vec<String>,
     brands: Vec<(String, String)>,
@@ -48,7 +48,7 @@ struct Browser {
 impl Browser {
     /// The headers this browser sends, as Chromium and WebKit write them.
     /// WebKit has no client hints.
-    fn identity(self) -> BrowserIdentity {
+    pub(crate) fn identity(self) -> BrowserIdentity {
         let client_hints = if self.brands.is_empty() {
             Vec::new()
         } else {

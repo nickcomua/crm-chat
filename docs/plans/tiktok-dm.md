@@ -30,6 +30,69 @@ shown to be the cause, and no send has been tried with them yet.
 | Reply, react, mark read, read positions | `Im::send_text`, `react`, `mark_read`, `read_positions` | Not run |
 | Received photo | `Im::download` | Not run; the test chat has no photo. Decryption has a unit test on a file made by the test |
 
+## In the app
+
+`crates/tiktok/src/page.rs` turns an account into the page's chats and
+messages, and `desktop/src/tiktok.rs` has the `tiktok_*` commands. All of it
+is tested against a stand-in server only; none of it has run against TikTok.
+
+- **Login** is TikTok's own page in a window (`desktop/src/tiktok_login.rs`),
+  desktop only. When the person is in, the app takes the cookies and the
+  signing key the page keeps. If no key shows up within 20 s the account is
+  added anyway and its sends go out unsigned. Google, Facebook and Apple
+  logins leave tiktok.com, so they do not work in the window.
+- **Chat list**: direct chats and groups, with names and pictures. Message
+  requests are not read. A chat's newest 50 messages are kept on the device
+  (`chats.json`), so the list shows at once and without a connection.
+- **New messages** come over the push socket, and from a look at the inbox
+  every 60 s in case the socket says nothing. Once the socket has delivered
+  a message, the look is every 5 minutes.
+- **Sending**: text and replies, one at a time. A refused message stays in the
+  chat as "Not sent" with the reason (`refusal` in `page/live.rs`). Nothing is
+  sent again unless the person presses Retry. A refusal of the whole account
+  (identity check, `sending_ban`, logged out) also fails the messages already
+  waiting, without asking TikTok about each.
+- **A send with no answer** may have arrived. It shows as failed and says so,
+  and turns into the sent message if the inbox then has it.
+- **Logged out** is shown only when TikTok's inbox and its messages page both
+  say so. Anything else is "not connected", and the app keeps trying, 5 s to
+  5 minutes apart.
+- **Not in the app**: sending photos, videos, files and voice messages (the
+  app says it cannot), and everything under "Not supported" below. A
+  received video, voice message, sticker or shared post shows as a line
+  saying what it is.
+
+### Live check
+
+Not before the owner has cleared the identity check, and once only: after a
+refusal, stop. It uses copies of the two stored test logins, so no new login
+and no other account is involved.
+
+1. Copy the logins to a data directory of their own:
+
+   ```
+   dev=~/.local/share/crm-chat-dev
+   for a in test-a test-b; do
+     install -d -m 700 "$dev/app-check/app.crmchat.desktop/tiktok/$a"
+     install -m 600 "$dev/tiktok/$a/session.json" "$dev/app-check/app.crmchat.desktop/tiktok/$a/"
+   done
+   ```
+
+   `jq 'has("guard") and .guard != null' session.json` must say `true` for
+   both, or the sends go out unsigned. If not, run the example's `read-key`
+   for that account first; it is offline.
+2. Start the app on it: `nix build .#desktop`, then
+   `XDG_DATA_HOME="$dev/app-check" ./result/bin/crm-chat-desktop`.
+3. Both accounts appear and connect. Under `test-a`, open the chat with
+   `test-b`: the history matches what TikTok shows.
+4. Send one text from `test-a`. It must lose its clock within a few seconds,
+   and appear under `test-b` within a minute without touching anything.
+5. Send one text back from `test-b`, and look for it under `test-a`.
+6. If both arrived: react to one, reply to one, and open the chat on the other
+   side, checking each in the other account.
+7. If either says "Not sent", write down the reason and do not press Retry.
+   Then close the app, and delete `app-check`.
+
 ## Protocol
 
 - **Transport.** Requests are protobuf `im_proto.Request` posted to
@@ -57,6 +120,7 @@ shown to be the cause, and no send has been tried with them yet.
   | React | 705 | `v1/message/set_property` |
   | Mark read | 2002 | `v3/conversation/mark_read` |
   | Other side's read position | 2000 | `v3/conversation/get_read_index` |
+  | Delete for oneself (read in the page, not run) | 701 | `v1/message/delete` |
 
 - **Push socket.** `wss://{im_frontier}?token=&aid=1459&fpid=9&device_id=…
   &access_key=md5("9" + appKey + device_id + "f8a69f1719916z")

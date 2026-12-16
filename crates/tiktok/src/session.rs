@@ -54,6 +54,25 @@ pub fn path(dir: &Path) -> PathBuf {
     dir.join(FILE)
 }
 
+/// Writes `name` in `dir` whole (to a temporary name, then renamed), readable
+/// only by this user.
+pub(crate) fn write_private(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let tmp = dir.join(format!("{name}.tmp"));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&tmp)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    std::fs::rename(&tmp, dir.join(name))?;
+    Ok(())
+}
+
 impl Session {
     pub fn load(dir: &Path) -> Result<Session> {
         let path = path(dir);
@@ -65,27 +84,10 @@ impl Session {
         Ok(serde_json::from_str(&text)?)
     }
 
-    /// Writes the file whole (to a temporary name, then renamed), readable
-    /// only by this user: it holds the login.
+    /// Writes the file, readable only by this user: it holds the login.
     pub fn save(&self, dir: &Path) -> Result<()> {
         std::fs::create_dir_all(dir)?;
-        let tmp = dir.join(format!("{FILE}.tmp"));
-        let text = serde_json::to_string_pretty(self)?;
-        {
-            use std::io::Write;
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create(true).truncate(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            let mut file = options.open(&tmp)?;
-            file.write_all(text.as_bytes())?;
-            file.sync_all()?;
-        }
-        std::fs::rename(&tmp, path(dir))?;
-        Ok(())
+        write_private(dir, FILE, serde_json::to_string_pretty(self)?.as_bytes())
     }
 
     pub fn remove(dir: &Path) -> Result<()> {
