@@ -67,9 +67,32 @@ const whatsappLogin: LoginView = (model, h) => {
     )
 }
 
+/**
+ * Messenger: the person logs in on Facebook's own page, in a window the
+ * shell opens (desktop/src/messenger_login.rs). main.ts polls it until
+ * Facebook has let them in, and the window closes by itself.
+ */
+const messengerLogin: LoginView = (model, h) =>
+  h.div.class('flex w-full flex-col items-center gap-4').children(
+    h.p
+      .class(noteClass)
+      .attr('role', 'status')
+      .children(
+        model.login._tag === 'Network' && model.login.id !== undefined
+          ? 'Log in to Facebook in the window that opened.'
+          : 'Opening Facebook’s login page…',
+      ),
+    h.p
+      .class(noteClass)
+      .children(
+        'You give your password to Facebook only. The window closes once you are in.',
+      ),
+  )
+
 /** Each network's login, by its worker. */
 const loginViews: { readonly [N in OtherNetwork]?: LoginView } = {
   whatsapp: whatsappLogin,
+  messenger: messengerLogin,
 }
 
 /** What the web shell says of every network but Telegram. */
