@@ -26,6 +26,7 @@ use crm_chat_core::{
 use crm_chat_discord::model::{self as dmodel, guess_mime};
 use crm_chat_discord::snowflake;
 use crm_chat_discord::{Client, PendingQrLogin, QrPollState, SessionStore, UploadMedia};
+use sha2::{Digest, Sha256};
 use tauri::Manager;
 use tokio::sync::{Notify, RwLock};
 
@@ -41,7 +42,11 @@ const MAX_MESSAGE_META: usize = 4096;
 const HISTORY_LIMIT: u8 = 50;
 const TOPICS_PAGE_SIZE: usize = 100;
 const PARTS_DIR: &str = "parts";
-const CACHE_DIR: &str = "cache";
+/// Downloaded copies, named by what they are (`file_copy_path`).
+const FILES_DIR: &str = "files";
+/// The earlier cache, named by the file number of one run: removed at start,
+/// never served.
+const OLD_CACHE_DIR: &str = "cache";
 const DRAFTS_FILE: &str = "drafts.json";
 
 /// Telegram's six standard topic icon colors so Discord topics render cleanly in
@@ -226,6 +231,7 @@ struct AccountRuntime {
 impl AccountRuntime {
     async fn start(id: String, dir: PathBuf) -> Result<Arc<Self>, String> {
         let _ = tokio::fs::remove_dir_all(dir.join(PARTS_DIR)).await;
+        let _ = tokio::fs::remove_dir_all(dir.join(OLD_CACHE_DIR)).await;
         let client = Client::open(&dir).await.map_err(|err| err.to_string())?;
         let self_user_id = client.current_user_id().await;
         let drafts = load_drafts(&dir).await;
@@ -566,17 +572,15 @@ impl AccountRuntime {
     }
 
     async fn ensure_file_cached(&self, file_id: i32) -> Result<PathBuf, String> {
-        let (url, filename, existing) = {
+        let (url, dest, existing) = {
             let inner = self.inner.lock().expect("discord account lock");
             let entry = inner
                 .files
                 .get(&file_id)
                 .ok_or_else(|| "FILE_NOT_FOUND".to_owned())?;
-            (
-                entry.url.clone(),
-                entry.filename.clone(),
-                entry.cached_path.clone(),
-            )
+            let dest = file_copy_path(&self.dir, &inner, file_id)
+                .ok_or_else(|| "FILE_NOT_FOUND".to_owned())?;
+            (entry.url.clone(), dest, entry.cached_path.clone())
         };
 
         if let Some(path) = existing {
@@ -585,11 +589,10 @@ impl AccountRuntime {
             }
         }
 
-        let cache_dir = self.dir.join(CACHE_DIR);
+        let cache_dir = self.dir.join(FILES_DIR);
         tokio::fs::create_dir_all(&cache_dir)
             .await
             .map_err(|err| format!("FILE_NOT_DOWNLOADED: {err}"))?;
-        let dest = cache_dir.join(format!("{file_id}_{}", safe_filename(&filename)));
         if tokio::fs::metadata(&dest).await.is_ok() {
             let mut inner = self.inner.lock().expect("discord account lock");
             if let Some(entry) = inner.files.get_mut(&file_id) {
@@ -603,7 +606,8 @@ impl AccountRuntime {
             .download_url(&url)
             .await
             .map_err(|err| format!("FILE_NOT_DOWNLOADED: {err}"))?;
-        let tmp = cache_dir.join(format!("{file_id}_{}.tmp", fresh_part_name()));
+        // A leading dot: no copy's name starts with one (`safe_filename`).
+        let tmp = cache_dir.join(format!(".{}.tmp", fresh_part_name()));
         tokio::fs::write(&tmp, &bytes)
             .await
             .map_err(|err| format!("FILE_NOT_DOWNLOADED: {err}"))?;
@@ -987,6 +991,22 @@ fn safe_filename(name: &str) -> String {
     } else {
         cleaned.chars().take(80).collect()
     }
+}
+
+/// Where a file's downloaded copy is kept. File numbers start over at every
+/// start, so the name is the file's own: a hash of its URL's path (Discord's
+/// signed query changes as the link is refreshed; the path does not) and its
+/// name.
+fn file_copy_path(account_dir: &Path, inner: &AccountInner, file_id: i32) -> Option<PathBuf> {
+    let entry = inner.files.get(&file_id)?;
+    let path = entry.url.split(['?', '#']).next().unwrap_or(&entry.url);
+    let digest = Sha256::digest(path.as_bytes());
+    let key: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
+    Some(
+        account_dir
+            .join(FILES_DIR)
+            .join(format!("{key}_{}", safe_filename(&entry.filename))),
+    )
 }
 
 fn fresh_part_name() -> String {
@@ -1963,6 +1983,31 @@ pub(crate) fn commands() -> Handler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_number_used_again_after_a_restart_names_another_copy() {
+        let dir = Path::new("/accounts/dc-1");
+        let photo = "https://cdn.discordapp.com/attachments/10/11/image.png";
+        let other = "https://cdn.discordapp.com/attachments/10/12/image.png";
+
+        let mut before = AccountInner::new(BTreeMap::new());
+        let first = before.register_file(&format!("{photo}?ex=1&hm=a"), "image.png");
+        let kept = file_copy_path(dir, &before, first).expect("registered");
+
+        // A restart numbers files from 1 again.
+        let mut after = AccountInner::new(BTreeMap::new());
+        let again = after.register_file(&format!("{other}?ex=1&hm=b"), "image.png");
+        assert_eq!(first, again);
+        assert_ne!(file_copy_path(dir, &after, again), Some(kept.clone()));
+
+        // The same attachment behind a refreshed signed link is the same copy.
+        let refreshed = after.register_file(&format!("{photo}?ex=2&hm=c"), "image.png");
+        assert_eq!(file_copy_path(dir, &after, refreshed), Some(kept.clone()));
+
+        // Never the earlier cache's `{n}_{name}` copies.
+        assert!(!kept.starts_with(dir.join(OLD_CACHE_DIR)));
+        assert_ne!(kept.file_name(), Some(std::ffi::OsStr::new("1_image.png")));
+    }
 
     #[test]
     fn maps_discord_forum_dialog_group_previews() {
