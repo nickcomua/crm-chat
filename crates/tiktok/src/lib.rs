@@ -11,6 +11,7 @@ mod error;
 pub mod im;
 pub mod login;
 pub mod proto;
+pub mod push;
 mod qr;
 pub mod session;
 pub mod sign;
