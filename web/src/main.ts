@@ -1355,6 +1355,8 @@ const lineFiles = (lines: ReadonlyArray<ChatLine>) =>
             ? { fileId: line.media.fileId, mime: line.media.mime }
             : undefined,
         ]),
+    // A link preview's picture, or the stills of its media.
+    ...(line.linkPreview?.media ?? []).map(autoFile),
   ])
 
 // The emoji panel's Recent section, as Telegram's: this many, kept here.
@@ -1928,7 +1930,7 @@ const applyLive = (
       })
     }
     case 'Edited': {
-      const { chatId, messageId, text, media, entities } = event
+      const { chatId, messageId, text, media, entities, linkPreview } = event
       const edited = $.evolve({
         faces: faces =>
           mapLines(faces, chatId, lines =>
@@ -1962,6 +1964,7 @@ const applyLive = (
                 edited: line.text !== text ? true : line.edited,
                 ...earlier,
                 ...(media === undefined ? {} : { media }),
+                ...(linkPreview === undefined ? {} : { linkPreview }),
               }
             }),
           ),

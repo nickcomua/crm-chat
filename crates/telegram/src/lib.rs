@@ -33,6 +33,8 @@ mod enrich;
 mod history;
 mod join;
 mod kept;
+mod link_preview;
+pub mod linked;
 mod live;
 mod media;
 mod origin;
@@ -693,7 +695,9 @@ impl Client {
             &page,
         )
         .await;
-        history::merge(&account_dir, td_chat_id, page, newest).await
+        let mut page = history::merge(&account_dir, td_chat_id, page, newest).await;
+        linked::attach(&mut page, &linked::all(&account_dir, td_chat_id).await);
+        page
     }
 
     /// Sends a text message to a chat and returns it as TDLib first reports
@@ -1852,6 +1856,8 @@ fn message_from_td(message: types::Message) -> Message {
         thread: threads::thread_name(message.topic_id.as_ref()),
         comments,
         poll: polls::poll_of(&message.content),
+        link_preview: link_preview::link_preview_of(&message.content),
+        link_media: None,
         scheduled: schedule::scheduled_of(message.scheduling_state.as_ref()),
         entities: rich::content_entities(&message.content),
         big_emoji: rich::big_emoji(&message.content),

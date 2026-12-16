@@ -55,6 +55,25 @@ export const Media = Schema.Struct({
 })
 export type Media = typeof Media.Type
 
+/**
+ * A link's preview card, as Telegram draws it under a text message
+ * (crates/core `LinkPreview`). Its media download like a message's.
+ */
+export const LinkPreview = Schema.Struct({
+  url: Schema.String,
+  displayUrl: Schema.optional(Schema.String),
+  site: Schema.optional(Schema.String),
+  title: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.String),
+  author: Schema.optional(Schema.String),
+  media: Schema.optional(Schema.Array(Media)),
+  // The media full width, rather than a small picture beside the text.
+  large: Schema.optional(Schema.Boolean),
+  mediaAbove: Schema.optional(Schema.Boolean),
+  aboveText: Schema.optional(Schema.Boolean),
+})
+export type LinkPreview = typeof LinkPreview.Type
+
 /** One emoji reaction: how many reacted, and whether this account did. */
 export const Reaction = Schema.Struct({
   emoji: Schema.String,
@@ -177,6 +196,8 @@ export const ChatLine = Schema.Struct({
   poll: Schema.optional(Poll),
   // A scheduled message: when it goes out. Never in the thread.
   scheduled: Schema.optional(Schedule),
+  // The card Telegram shows for a link in the text.
+  linkPreview: Schema.optional(LinkPreview),
 })
 export type ChatLine = typeof ChatLine.Type
 
@@ -501,6 +522,8 @@ export const LiveEvent = UiSchema.TaggedEnum({
     media: Schema.optional(Media),
     // A poll's new counts, votes or closing.
     poll: Schema.optional(Poll),
+    // Telegram often adds a link's preview after the message arrives.
+    linkPreview: Schema.optional(LinkPreview),
   },
   // `kept`: of those, the ones this client keeps, marked deleted.
   Deleted: {

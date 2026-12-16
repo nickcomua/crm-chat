@@ -236,6 +236,7 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
             let media = media_from_content(&update.new_content);
             let entities = crate::rich::content_entities(&update.new_content);
             let poll = crate::polls::poll_of(&update.new_content);
+            let link_preview = crate::link_preview::link_preview_of(&update.new_content);
             let text = content_text(update.new_content);
             let shown = media
                 .as_ref()
@@ -253,6 +254,7 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
                 text,
                 entities,
                 poll,
+                link_preview,
             })
         }
         Update::MessageEdited(update) => Some(LiveEvent::WasEdited {

@@ -111,6 +111,25 @@ fn sample_message() -> crate::Message {
         scheduled: Some(crate::Schedule::At {
             date: 1_800_000_000,
         }),
+        link_preview: Some(crate::LinkPreview {
+            url: "https://example.com/a".to_owned(),
+            display_url: "example.com/a".to_owned(),
+            site: "Example".to_owned(),
+            title: "A page".to_owned(),
+            description: "About it".to_owned(),
+            author: String::new(),
+            media: Vec::new(),
+            large: true,
+            media_above: false,
+            above_text: false,
+        }),
+        link_media: Some(crate::LinkMedia {
+            url: "https://www.tiktok.com/@a/video/1".to_owned(),
+            site: "tiktok".to_owned(),
+            title: "Clip".to_owned(),
+            author: String::new(),
+            media: Vec::new(),
+        }),
     }
 }
 
@@ -285,6 +304,7 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                     }],
                     media: None,
                     poll: Some(sample_poll()),
+                    link_preview: None,
                 },
                 crate::LiveEvent::Deleted {
                     chat_id: "1".to_owned(),

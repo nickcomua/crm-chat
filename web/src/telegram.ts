@@ -13,6 +13,7 @@ import {
   Entity,
   Folder,
   ForwardInfo,
+  LinkPreview,
   LiveEvent,
   Media,
   type MediaKind,
@@ -255,6 +256,7 @@ export const TdMessage = Schema.Struct({
   comments: Schema.optional(Schema.Number),
   poll: Schema.optional(Poll),
   scheduled: Schema.optional(Schedule),
+  linkPreview: Schema.optional(LinkPreview),
 })
 export type TdMessage = typeof TdMessage.Type
 
@@ -302,6 +304,9 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
   ...(message.comments === undefined ? {} : { comments: message.comments }),
   ...(message.poll === undefined ? {} : { poll: message.poll }),
   ...(message.scheduled === undefined ? {} : { scheduled: message.scheduled }),
+  ...(message.linkPreview === undefined
+    ? {}
+    : { linkPreview: message.linkPreview }),
 })
 
 /**
@@ -1572,6 +1577,13 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
                 onNone: () => ({}),
                 onSome: poll => ({ poll }),
               }),
+              ...Option.match(
+                Schema.decodeUnknownOption(LinkPreview)(value['linkPreview']),
+                {
+                  onNone: () => ({}),
+                  onSome: linkPreview => ({ linkPreview }),
+                },
+              ),
             }),
           ]
         : []

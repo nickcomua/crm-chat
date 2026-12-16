@@ -37,6 +37,10 @@ pub enum LiveEvent {
         /// A poll's new counts, votes or closing (`polls.rs`).
         #[serde(skip_serializing_if = "Option::is_none")]
         poll: Option<crate::Poll>,
+        /// The text's link preview: Telegram often adds it after the message
+        /// arrives.
+        #[serde(rename = "linkPreview", skip_serializing_if = "Option::is_none")]
+        link_preview: Option<crate::LinkPreview>,
     },
     Deleted {
         chat_id: String,
