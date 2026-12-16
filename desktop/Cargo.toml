@@ -17,4 +17,8 @@ tauri = { version = "2", features = [] }
 crm-chat-core = { path = "../crates/core" }
 crm-chat-telegram = { path = "../crates/telegram" }
 crm-chat-whatsapp = { path = "../crates/whatsapp" }
+crm-chat-linkmedia = { path = "../crates/linkmedia" }
+crm-chat-instagram = { path = "../crates/instagram" }
+tokio = { version = "1", features = ["fs"] }
+url = "2"
 serde_json = "1"

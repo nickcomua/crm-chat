@@ -86,12 +86,19 @@ pub async fn all(root: &Path, account: &str, chat_id: i64) -> Vec<Message> {
     kept
 }
 
-/// A kept file's bytes.
+/// A kept file's bytes, up to the page's limit (`media::MAX_FILE_BYTES`;
+/// a bigger one, such as a downloaded link's video, plays from its path).
 pub async fn bytes(root: &Path, account: &str, file_id: i32) -> Result<Vec<u8>, String> {
     let path = file_path(root, account, file_id);
-    blocking(move || std::fs::read(path))
-        .await
-        .map_err(|_| "FILE_NOT_DOWNLOADED".to_owned())
+    blocking(move || {
+        let size = std::fs::metadata(&path).map_err(|_| "FILE_NOT_DOWNLOADED")?.len();
+        if size > media::MAX_FILE_BYTES as u64 {
+            return Err("FILE_TOO_LARGE");
+        }
+        std::fs::read(path).map_err(|_| "FILE_NOT_DOWNLOADED")
+    })
+    .await
+    .map_err(str::to_owned)
 }
 
 /// Saves a secret message and its file, once. Returns the kept message, or

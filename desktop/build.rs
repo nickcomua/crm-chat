@@ -23,6 +23,8 @@ fn main() {
                 "telegram_upload_part",
                 "telegram_upload_abort",
                 "telegram_keep",
+                "link_media_sites",
+                "telegram_link_media",
                 "telegram_open_secret",
                 "telegram_saved_messages",
                 "telegram_presence",

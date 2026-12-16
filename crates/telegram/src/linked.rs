@@ -14,6 +14,34 @@ use crate::kept::kept_path;
 use crate::rt::blocking;
 use crm_chat_core::{LinkMedia, Message};
 
+/// A message whose link media the shell downloads (`Client::link_target`).
+#[derive(Debug, Clone)]
+pub struct Target {
+    pub account_dir: PathBuf,
+    pub chat: i64,
+    pub message: i64,
+}
+
+impl Target {
+    /// The `index`th file's negative id and where it goes.
+    pub fn file(&self, index: usize) -> (i32, PathBuf) {
+        (
+            file_id(self.chat, self.message, index),
+            file_path(&self.account_dir, self.chat, self.message, index),
+        )
+    }
+
+    /// A scratch directory for the downloads in progress.
+    pub fn staging(&self) -> PathBuf {
+        directory(&self.account_dir).join(format!("{}_{}.part", self.chat, self.message))
+    }
+
+    /// Downloaded media already kept for this message.
+    pub async fn kept(&self) -> Option<LinkMedia> {
+        read(&self.account_dir, self.chat, self.message).await
+    }
+}
+
 fn directory(account_dir: &Path) -> PathBuf {
     account_dir.join("linked")
 }

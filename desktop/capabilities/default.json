@@ -28,6 +28,8 @@
     "allow-telegram-upload-part",
     "allow-telegram-upload-abort",
     "allow-telegram-keep",
+    "allow-link-media-sites",
+    "allow-telegram-link-media",
     "allow-telegram-open-secret",
     "allow-telegram-saved-messages",
     "allow-telegram-presence",
