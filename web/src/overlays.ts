@@ -1229,9 +1229,11 @@ export const noticeToast = (model: Model, h: Html.H<Message>) =>
 /** The connection to Telegram while it is not ready, as its apps show it. */
 export const connectionStatus = (model: Model, h: Html.H<Message>) => {
   const state = model.connection[model.selectedAccountId]
-  const label = !model.browserOnline
-    ? 'Waiting for network…'
-    : connectionLabel(state)
+  const loggedOut = state === 'LoggedOut'
+  const label =
+    !model.browserOnline && !loggedOut
+      ? 'Waiting for network…'
+      : connectionLabel(state)
   if (label === '' || model.fixturePreview) {
     return null
   }
@@ -1245,11 +1247,14 @@ export const connectionStatus = (model: Model, h: Html.H<Message>) => {
       'aria-live': 'polite',
     })
     .children(
-      h.span
-        .class(
-          'size-3.5 animate-spin-slow rounded-full border-2 border-tg-muted border-t-transparent motion-reduce:animate-none',
-        )
-        .attr('aria-hidden', 'true'),
+      // Nothing is on its way for a login that ended.
+      loggedOut
+        ? null
+        : h.span
+            .class(
+              'size-3.5 animate-spin-slow rounded-full border-2 border-tg-muted border-t-transparent motion-reduce:animate-none',
+            )
+            .attr('aria-hidden', 'true'),
       label,
     )
 }

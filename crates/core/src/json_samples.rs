@@ -318,6 +318,9 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                 crate::LiveEvent::Connection {
                     state: crate::Connection::WaitingForNetwork,
                 },
+                crate::LiveEvent::Connection {
+                    state: crate::Connection::LoggedOut,
+                },
                 crate::LiveEvent::Folders {
                     folders: vec![crate::Folder {
                         id: 2,

@@ -7,18 +7,24 @@
 //! window), and what `Client` keeps beside it.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use base64::Engine;
 use crm_chat_core as core;
 use tokio::sync::{mpsc, Notify};
+use tokio::time::Instant;
 
+use crate::kept::Kept;
+use crate::store::write_private;
 use crate::{
     BrowserIdentity, Chat, ChatId, ChatKind, Client, ClientOptions, ConnectionState, CookieJar,
-    Error, Event, HistoryCursor, Media, MediaKind, Message, ReceiptPolicy, Session, Upload,
+    Error, Event, HistoryCursor, HistoryPage, Media, MediaKind, Message, ReceiptPolicy, Session,
+    Upload,
 };
 
 const POLL_WAIT: Duration = Duration::from_secs(25);
@@ -32,6 +38,8 @@ const OLDER_PAGE: usize = 100;
 const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_UPLOAD_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_PIECE_BYTES: usize = 8 * 1024 * 1024;
+/// Beside a session Facebook has turned down: it is not tried again.
+const LOGGED_OUT: &str = "logged-out";
 const FILES: &str = "files";
 const PARTS: &str = "crm-chat-parts";
 
@@ -40,13 +48,90 @@ pub struct Accounts {
     root: PathBuf,
     receipts: ReceiptPolicy,
     open: tokio::sync::Mutex<HashMap<String, Arc<Live>>>,
+    opener: Opener,
 }
 
-/// One open account: the client, and what the page has not fetched yet.
+/// Where an account's chats come from: the client once Messenger has been
+/// reached, before that what this device kept.
+enum Source {
+    Kept(Kept),
+    Client(Arc<Client>),
+}
+
+impl Source {
+    fn user_id(&self) -> &str {
+        match self {
+            Self::Kept(kept) => &kept.overview.user_id,
+            Self::Client(client) => client.user_id(),
+        }
+    }
+
+    /// The account's name; it has none before its first connect.
+    fn name(&self) -> &str {
+        let name = match self {
+            Self::Kept(kept) => &kept.overview.name,
+            Self::Client(client) => client.name(),
+        };
+        if name.is_empty() {
+            "Messenger"
+        } else {
+            name
+        }
+    }
+
+    fn person_name(&self, user: &str) -> Option<String> {
+        match self {
+            Self::Kept(_) if user == self.user_id() => Some(self.name().to_owned()),
+            Self::Kept(kept) => kept.overview.names.get(user).cloned(),
+            Self::Client(client) => client.person_name(user),
+        }
+    }
+
+    fn chats(&self) -> Vec<Chat> {
+        match self {
+            Self::Kept(kept) => kept.chats(),
+            Self::Client(client) => client.chats(),
+        }
+    }
+
+    async fn history(
+        &self,
+        chat: &ChatId,
+        before: Option<&HistoryCursor>,
+        limit: usize,
+    ) -> Result<HistoryPage, Error> {
+        match self {
+            Self::Kept(kept) => kept.history(chat, before, limit),
+            Self::Client(client) => client.history(chat, before, limit).await,
+        }
+    }
+
+    fn close(&self) -> Result<(), Error> {
+        match self {
+            Self::Kept(_) => Ok(()),
+            Self::Client(client) => client.close(),
+        }
+    }
+}
+
+type Opened = (Source, mpsc::UnboundedReceiver<Event>);
+type Opening = Pin<Box<dyn Future<Output = Result<Opened, Error>> + Send>>;
+/// How an account in a directory is connected: `connect`, or a test's own.
+type Opener = Arc<dyn Fn(PathBuf, ClientOptions) -> Opening + Send + Sync>;
+
+fn connect(dir: PathBuf, options: ClientOptions) -> Opening {
+    Box::pin(async move {
+        let (client, events) = Client::open(&dir, options).await?;
+        Ok((Source::Client(Arc::new(client)), events))
+    })
+}
+
+/// One account: where its chats come from, and what the page has not fetched
+/// yet.
 struct Live {
     id: String,
-    /// Replaced when a dropped connection comes back.
-    client: RwLock<Arc<Client>>,
+    /// Replaced by each new connection.
+    source: RwLock<Arc<Source>>,
     events: Mutex<Vec<core::LiveEvent>>,
     notify: Notify,
     connection: Mutex<core::Connection>,
@@ -217,12 +302,12 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
     }
 }
 
-fn account_of(id: &str, client: &Client) -> core::Account {
+fn account_of(id: &str, source: &Source) -> core::Account {
     core::Account {
         id: id.to_owned(),
-        title: client.name().to_owned(),
+        title: source.name().to_owned(),
         network: core::Network::Messenger,
-        chats: client
+        chats: source
             .chats()
             .into_iter()
             .map(|chat| core::Chat {
@@ -235,11 +320,63 @@ fn account_of(id: &str, client: &Client) -> core::Account {
 }
 
 impl Live {
-    fn client(&self) -> Arc<Client> {
-        self.client
+    fn new(id: &str, source: Source, connection: core::Connection) -> Self {
+        Self {
+            id: id.to_owned(),
+            source: RwLock::new(Arc::new(source)),
+            events: Mutex::new(Vec::new()),
+            notify: Notify::new(),
+            connection: Mutex::new(connection),
+            pump: Mutex::new(None),
+            files: Mutex::new(Vec::new()),
+            reactions: Mutex::new(HashMap::new()),
+            read: Mutex::new(HashMap::new()),
+            times: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn source(&self) -> Arc<Source> {
+        self.source
             .read()
             .unwrap_or_else(|poison| poison.into_inner())
             .clone()
+    }
+
+    /// The client, for what only Messenger can do.
+    fn client(&self) -> Result<Arc<Client>, String> {
+        if *lock(&self.connection) == core::Connection::LoggedOut {
+            return Err("Facebook logged this account out. Remove it and log in again.".into());
+        }
+        match &*self.source() {
+            Source::Client(client) => Ok(client.clone()),
+            Source::Kept(_) => Err("Messenger is not connected yet.".into()),
+        }
+    }
+
+    /// A new connection stands: its chats replace what was shown.
+    fn connected(&self, source: Source) {
+        *self
+            .source
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner()) = Arc::new(source);
+        self.connection(core::Connection::Ready);
+        let previews = self.previews();
+        self.push(
+            previews
+                .into_iter()
+                .map(|preview| core::LiveEvent::Preview { preview }),
+        );
+    }
+
+    /// Stops the account: the task that would connect it again, then the
+    /// connection.
+    async fn stop(&self) -> Result<(), Error> {
+        let pump = lock(&self.pump).take();
+        if let Some(pump) = pump {
+            pump.abort();
+            let _ = pump.await;
+        }
+        self.source().close()
     }
 
     fn push(&self, events: impl IntoIterator<Item = core::LiveEvent>) {
@@ -298,9 +435,9 @@ impl Live {
             }),
             None => None,
         };
-        let client = self.client();
-        let me = client.user_id();
-        let name = |user: &str| client.person_name(user).unwrap_or_default();
+        let source = self.source();
+        let me = source.user_id();
+        let name = |user: &str| source.person_name(user).unwrap_or_default();
         Ok(core::Message {
             id: message.id.clone(),
             text: message.text.clone(),
@@ -332,7 +469,7 @@ impl Live {
     /// The chat list as it stands.
     fn previews(&self) -> Vec<core::ChatPreview> {
         let read = lock(&self.read).clone();
-        self.client()
+        self.source()
             .chats()
             .iter()
             .map(|chat| preview(&self.id, chat, read.get(&chat.id.0).copied().unwrap_or(0)))
@@ -341,7 +478,7 @@ impl Live {
 
     fn preview_of(&self, chat_id: &ChatId) -> Option<core::LiveEvent> {
         let chat = self
-            .client()
+            .source()
             .chats()
             .into_iter()
             .find(|chat| chat.id == *chat_id)?;
@@ -359,9 +496,8 @@ impl Live {
                 let state = match state {
                     ConnectionState::Connected => core::Connection::Ready,
                     ConnectionState::Connecting => core::Connection::Connecting,
-                    ConnectionState::LoggedOut { .. } | ConnectionState::Disconnected { .. } => {
-                        core::Connection::WaitingForNetwork
-                    }
+                    ConnectionState::LoggedOut { .. } => core::Connection::LoggedOut,
+                    ConnectionState::Disconnected { .. } => core::Connection::WaitingForNetwork,
                 };
                 *lock(&self.connection) = state;
                 vec![core::LiveEvent::Connection { state }]
@@ -430,7 +566,7 @@ impl Live {
                 vec![core::LiveEvent::Reactions {
                     chat_id: namespaced(id, &chat_id),
                     message_id,
-                    reactions: reactions(self.client().user_id(), &list),
+                    reactions: reactions(self.source().user_id(), &list),
                     comments: None,
                 }]
             }
@@ -439,7 +575,7 @@ impl Live {
                 reader_id,
                 up_to_ms,
             } => {
-                if reader_id == self.client().user_id() {
+                if reader_id == self.source().user_id() {
                     return Vec::new();
                 }
                 {
@@ -459,24 +595,60 @@ impl Live {
     }
 }
 
-/// Passes the client's events on, and opens it again when its connection
-/// drops. Ends when Messenger has logged the account out, or with `live`.
+/// Connects the account when it is not (`events` is none), passes the
+/// client's events on, and connects again when that connection drops. Ends
+/// when Facebook has logged the account out, or with `live`.
 async fn keep_open(
     live: std::sync::Weak<Live>,
     dir: PathBuf,
     options: ClientOptions,
-    mut events: mpsc::UnboundedReceiver<Event>,
+    open: Opener,
+    mut events: Option<mpsc::UnboundedReceiver<Event>>,
 ) {
     let mut wait = RETRY_FIRST;
     loop {
+        let mut coming = match events.take() {
+            Some(events) => events,
+            None => {
+                let Some(live) = live.upgrade() else {
+                    return;
+                };
+                live.connection(core::Connection::Connecting);
+                // Both sockets go, and what the old client holds is written
+                // before the new one reads it.
+                let _ = live.source().close();
+                match open(dir.clone(), options.clone()).await {
+                    Ok((source, events)) => {
+                        live.connected(source);
+                        events
+                    }
+                    Err(error @ (Error::LoggedOut(_) | Error::Session(_))) => {
+                        tracing::warn!("messenger: logged out: {error}");
+                        // Facebook turned the login down: later starts do
+                        // not try it again either.
+                        if matches!(error, Error::LoggedOut(_)) {
+                            if let Err(error) = write_private(&dir.join(LOGGED_OUT), b"") {
+                                tracing::warn!("messenger: {error}");
+                            }
+                        }
+                        live.connection(core::Connection::LoggedOut);
+                        return;
+                    }
+                    Err(error) => {
+                        tracing::warn!("messenger: connect: {error}");
+                        live.connection(core::Connection::WaitingForNetwork);
+                        drop(live);
+                        tokio::time::sleep(wait).await;
+                        wait = (wait * 2).min(RETRY_LAST);
+                        continue;
+                    }
+                }
+            }
+        };
         let opened = Instant::now();
-        loop {
-            let event = events.recv().await;
+        while let Some(event) = coming.recv().await {
             let Some(live) = live.upgrade() else {
                 return;
-            };
-            let Some(event) = event else {
-                break;
             };
             let state = match &event {
                 Event::Connection { state } => Some(state.clone()),
@@ -485,7 +657,10 @@ async fn keep_open(
             let page = live.apply(event);
             live.push(page);
             match state {
-                Some(ConnectionState::LoggedOut { .. }) => return,
+                Some(ConnectionState::LoggedOut { .. }) => {
+                    let _ = live.source().close();
+                    return;
+                }
                 Some(ConnectionState::Disconnected { .. }) => break,
                 _ => {}
             }
@@ -495,40 +670,8 @@ async fn keep_open(
         if opened.elapsed() > STABLE {
             wait = RETRY_FIRST;
         }
-        events = loop {
-            tokio::time::sleep(wait).await;
-            wait = (wait * 2).min(RETRY_LAST);
-            let Some(live) = live.upgrade() else {
-                return;
-            };
-            live.connection(core::Connection::Connecting);
-            // Both sockets go, and what the old client holds is written
-            // before the new one reads it.
-            let _ = live.client().close();
-            match Client::open(&dir, options.clone()).await {
-                Ok((client, events)) => {
-                    *live
-                        .client
-                        .write()
-                        .unwrap_or_else(|poison| poison.into_inner()) = Arc::new(client);
-                    live.connection(core::Connection::Ready);
-                    let previews = live.previews();
-                    live.push(
-                        previews
-                            .into_iter()
-                            .map(|preview| core::LiveEvent::Preview { preview }),
-                    );
-                    break events;
-                }
-                Err(error) => {
-                    tracing::warn!("messenger: reconnect: {error}");
-                    live.connection(core::Connection::WaitingForNetwork);
-                    if matches!(error, Error::LoggedOut(_) | Error::Session(_)) {
-                        return;
-                    }
-                }
-            }
-        };
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(RETRY_LAST);
     }
 }
 
@@ -570,6 +713,7 @@ impl Accounts {
             root: root.into(),
             receipts,
             open: tokio::sync::Mutex::new(HashMap::new()),
+            opener: Arc::new(connect),
         }
     }
 
@@ -593,43 +737,60 @@ impl Accounts {
             .ok_or_else(|| "Messenger account is not open".to_owned())
     }
 
-    /// Opens an account's client (syncing its mailbox and connecting its
-    /// encrypted-chat device) and starts passing its events on.
+    /// Connects an account that has just logged in, and starts passing its
+    /// events on.
     async fn start(&self, id: &str) -> Result<Arc<Live>, String> {
         valid_id(id)?;
         let mut open = self.open.lock().await;
         if let Some(live) = open.get(id) {
             return Ok(live.clone());
         }
-        let dir = self.dir(id);
-        let (client, events) = Client::open(&dir, self.options())
+        let (source, events) = (self.opener)(self.dir(id), self.options())
             .await
             .map_err(|error| error.to_string())?;
-        let live = Arc::new(Live {
-            id: id.to_owned(),
-            client: RwLock::new(Arc::new(client)),
-            events: Mutex::new(Vec::new()),
-            notify: Notify::new(),
-            connection: Mutex::new(core::Connection::Ready),
-            pump: Mutex::new(None),
-            files: Mutex::new(Vec::new()),
-            reactions: Mutex::new(HashMap::new()),
-            read: Mutex::new(HashMap::new()),
-            times: Mutex::new(HashMap::new()),
-        });
-        *lock(&live.pump) = Some(tokio::spawn(keep_open(
-            Arc::downgrade(&live),
-            dir,
-            self.options(),
-            events,
-        )));
+        let live = Arc::new(Live::new(id, source, core::Connection::Ready));
+        self.run(&live, Some(events));
         open.insert(id.to_owned(), live.clone());
         Ok(live)
     }
 
-    /// The accounts this device keeps, connected: every directory under the
-    /// root holding a saved login. One Messenger turns down (logged out
-    /// elsewhere) stays on disk, for the person to remove.
+    /// Shows an account as this device keeps it, and connects it behind that.
+    /// One Facebook has logged out is shown only.
+    async fn show(&self, id: &str) -> Result<Arc<Live>, String> {
+        valid_id(id)?;
+        let mut open = self.open.lock().await;
+        if let Some(live) = open.get(id) {
+            return Ok(live.clone());
+        }
+        let dir = self.dir(id);
+        let text = |error: Error| error.to_string();
+        let session = Session::load(&dir).map_err(text)?.ok_or("no saved login")?;
+        let kept = Source::Kept(Kept::open(&dir, &session.user_id).map_err(text)?);
+        let live = if dir.join(LOGGED_OUT).is_file() {
+            Arc::new(Live::new(id, kept, core::Connection::LoggedOut))
+        } else {
+            let live = Arc::new(Live::new(id, kept, core::Connection::Connecting));
+            self.run(&live, None);
+            live
+        };
+        open.insert(id.to_owned(), live.clone());
+        Ok(live)
+    }
+
+    fn run(&self, live: &Arc<Live>, events: Option<mpsc::UnboundedReceiver<Event>>) {
+        *lock(&live.pump) = Some(tokio::spawn(keep_open(
+            Arc::downgrade(live),
+            self.dir(&live.id),
+            self.options(),
+            self.opener.clone(),
+            events,
+        )));
+    }
+
+    /// The accounts this device keeps, at once: every directory under the
+    /// root holding a saved login, as it last stood. They connect behind that
+    /// (`updates` says when), however long the network is away. One Facebook
+    /// has logged out stays, readable, for the person to remove.
     pub async fn restore(&self) -> Result<Vec<core::Account>, String> {
         let entries = match std::fs::read_dir(&self.root) {
             Ok(entries) => entries,
@@ -645,8 +806,8 @@ impl Accounts {
         ids.sort();
         let mut accounts = Vec::new();
         for id in ids {
-            match self.start(&id).await {
-                Ok(live) => accounts.push(account_of(&id, &live.client())),
+            match self.show(&id).await {
+                Ok(live) => accounts.push(account_of(&id, &live.source())),
                 Err(error) => tracing::warn!("messenger: restore {id}: {error}"),
             }
         }
@@ -677,7 +838,7 @@ impl Accounts {
             }
         };
         Ok(Some(core::AuthStep::Authorized {
-            account: account_of(id, &live.client()),
+            account: account_of(id, &live.source()),
         }))
     }
 
@@ -686,7 +847,7 @@ impl Accounts {
         valid_id(id)?;
         let live = self.open.lock().await.get(id).cloned();
         Ok(live.map(|live| core::AuthStep::Authorized {
-            account: account_of(id, &live.client()),
+            account: account_of(id, &live.source()),
         }))
     }
 
@@ -706,22 +867,17 @@ impl Accounts {
             .map(|(_, live)| live)
             .collect();
         for live in open {
-            if let Err(error) = live.client().close() {
+            if let Err(error) = live.stop().await {
                 tracing::warn!("messenger: close: {error}");
-            }
-            if let Some(pump) = lock(&live.pump).take() {
-                pump.abort();
             }
         }
     }
 
     async fn forget(&self, id: &str) -> Result<(), String> {
         valid_id(id)?;
-        if let Some(live) = self.open.lock().await.remove(id) {
-            let _ = live.client().close();
-            if let Some(pump) = lock(&live.pump).take() {
-                pump.abort();
-            }
+        let live = self.open.lock().await.remove(id);
+        if let Some(live) = live {
+            let _ = live.stop().await;
         }
         match tokio::fs::remove_dir_all(self.dir(id)).await {
             Ok(()) => Ok(()),
@@ -732,7 +888,7 @@ impl Accounts {
 
     pub async fn load_account(&self, id: &str) -> Result<core::Account, String> {
         let live = self.live(id).await?;
-        Ok(account_of(id, &live.client()))
+        Ok(account_of(id, &live.source()))
     }
 
     pub async fn chat_previews(&self, id: &str) -> Result<Vec<core::ChatPreview>, String> {
@@ -769,7 +925,7 @@ impl Accounts {
             HISTORY_LIMIT
         };
         let mut page = live
-            .client()
+            .source()
             .history(&chat, cursor.as_ref(), limit)
             .await
             .map_err(|error| error.to_string())?
@@ -807,7 +963,7 @@ impl Accounts {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
         let sent = live
-            .client()
+            .client()?
             .send_text(&chat, text, reply_to)
             .await
             .map_err(|error| error.to_string())?;
@@ -826,7 +982,7 @@ impl Accounts {
         if chat.encrypted_user().is_none() {
             return Ok(());
         }
-        live.client()
+        live.client()?
             .mark_read(&chat, message_ids)
             .map_err(|error| error.to_string())
     }
@@ -849,12 +1005,12 @@ impl Accounts {
     ) -> Result<(), String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
-        live.client()
+        live.client()?
             .react(&chat, message_id, add.then_some(emoji))
             .await
             .map_err(|error| error.to_string())?;
         // Messenger does not echo this device's own reaction.
-        let me = live.client().user_id().to_owned();
+        let me = live.source().user_id().to_owned();
         let event = Event::Reaction {
             chat_id: chat,
             message_id: message_id.to_owned(),
@@ -877,7 +1033,7 @@ impl Accounts {
         let path = dir.join(file_name(&key));
         if !path.is_file() {
             let bytes = live
-                .client()
+                .client()?
                 .download(&media)
                 .await
                 .map_err(|error| error.to_string())?;
@@ -993,7 +1149,7 @@ impl Accounts {
         let kind = upload_kind(upload.kind);
         let dimension = |value: i32| u32::try_from(value).unwrap_or(0);
         let sent = live
-            .client()
+            .client()?
             .send_media(
                 &chat,
                 Upload {
@@ -1012,7 +1168,7 @@ impl Accounts {
         let caption = upload.caption.trim();
         if !caption.is_empty() {
             let text = live
-                .client()
+                .client()?
                 .send_text(&chat, caption, None)
                 .await
                 .map_err(|error| error.to_string())?;
@@ -1072,5 +1228,249 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!((rows[0].count, rows[0].chosen), (2, true));
         assert_eq!((rows[1].count, rows[1].chosen), (1, false));
+    }
+
+    // Starting up, against a stand-in for Messenger: no test here connects.
+
+    /// An account's directory as a past run left it: the login, the overview
+    /// and one encrypted message.
+    fn saved_account(id: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("crm-chat-page-{}", uuid::Uuid::new_v4()));
+        let dir = root.join(id);
+        let cookie = |name: &str, value: &str| crate::Cookie {
+            name: name.into(),
+            value: value.into(),
+            domain: ".facebook.com".into(),
+            path: "/".into(),
+            expires: None,
+            secure: true,
+            http_only: true,
+        };
+        let jar = CookieJar::new(vec![cookie("c_user", "9"), cookie("xs", "x")]);
+        Session::from_cookies(jar, BrowserIdentity::default())
+            .and_then(|session| session.save(&dir))
+            .expect("a session");
+        overview("Ann", &[]).save(&dir).expect("an overview");
+        crate::e2ee::history::History::open(&dir)
+            .expect("a history")
+            .insert(Message {
+                id: "m1".into(),
+                chat_id: ChatId::encrypted_dialog("7"),
+                sender_id: "7".into(),
+                outgoing: false,
+                timestamp_ms: 5_000,
+                text: "kept".into(),
+                media: Vec::new(),
+                reply_to: None,
+                reactions: Vec::new(),
+                edited: false,
+                deleted: false,
+                service: false,
+            });
+        root
+    }
+
+    fn overview(name: &str, groups: &[(i64, &str)]) -> crate::kept::Overview {
+        crate::kept::Overview {
+            user_id: "9".into(),
+            name: name.into(),
+            chats: groups
+                .iter()
+                .map(|(key, title)| Chat {
+                    id: ChatId::mailbox(*key),
+                    kind: ChatKind::Group,
+                    title: (*title).into(),
+                    picture_url: None,
+                    last_activity_ms: 6_000,
+                    snippet: String::new(),
+                    unread: 0,
+                    muted: false,
+                    peer_id: None,
+                })
+                .collect(),
+            names: HashMap::from([("7".to_owned(), "Bob".to_owned())]),
+        }
+    }
+
+    /// Answers each connect in turn, the last one again and again, and
+    /// counts them. A connect that succeeds finds one more group.
+    struct Messenger {
+        answers: Mutex<Vec<Result<(), Error>>>,
+        asked: AtomicU64,
+        /// Says what happens on the connection that stands.
+        wire: Mutex<Option<mpsc::UnboundedSender<Event>>>,
+    }
+
+    impl Messenger {
+        fn new(answers: &[Result<(), Error>]) -> Arc<Self> {
+            Arc::new(Self {
+                answers: Mutex::new(answers.to_vec()),
+                asked: AtomicU64::new(0),
+                wire: Mutex::new(None),
+            })
+        }
+
+        fn asked(&self) -> u64 {
+            self.asked.load(Ordering::Relaxed)
+        }
+
+        fn say(&self, state: ConnectionState) {
+            let wire = lock(&self.wire);
+            let wire = wire.as_ref().expect("connected");
+            wire.send(Event::Connection { state }).expect("heard");
+        }
+
+        fn accounts(self: &Arc<Self>, root: &Path) -> Accounts {
+            let messenger = self.clone();
+            Accounts {
+                opener: Arc::new(move |dir, _| {
+                    messenger.asked.fetch_add(1, Ordering::Relaxed);
+                    let answer = {
+                        let mut answers = lock(&messenger.answers);
+                        if answers.len() > 1 {
+                            answers.remove(0)
+                        } else {
+                            answers[0].clone()
+                        }
+                    };
+                    let messenger = messenger.clone();
+                    Box::pin(async move {
+                        answer?;
+                        let (wire, events) = mpsc::unbounded_channel();
+                        *lock(&messenger.wire) = Some(wire);
+                        let mut kept = Kept::open(&dir, "9")?;
+                        kept.overview = overview("Ann", &[(3, "Team")]);
+                        Ok((Source::Kept(kept), events))
+                    })
+                }),
+                ..Accounts::new(root, ReceiptPolicy::None)
+            }
+        }
+    }
+
+    fn offline() -> Result<(), Error> {
+        Err(Error::Http("no network".into()))
+    }
+
+    fn turned_down() -> Result<(), Error> {
+        Err(Error::LoggedOut("the login page".into()))
+    }
+
+    /// The events up to `state`, which has to come.
+    async fn until(accounts: &Accounts, state: core::Connection) -> Vec<core::LiveEvent> {
+        let mut seen = Vec::new();
+        for _ in 0..50 {
+            seen.extend(accounts.updates("a", false).await.expect("updates"));
+            if seen.contains(&core::LiveEvent::Connection { state }) {
+                return seen;
+            }
+        }
+        panic!("never {state:?}");
+    }
+
+    async fn texts(accounts: &Accounts) -> Vec<String> {
+        let messages = accounts.messages("a", "a:e:7", None).await;
+        let messages = messages.expect("kept history");
+        messages.into_iter().map(|m| m.text).collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_offline_start_shows_what_is_kept_and_keeps_trying() {
+        let root = saved_account("a");
+        let messenger = Messenger::new(&[offline()]);
+        let accounts = messenger.accounts(&root);
+        let restored = accounts.restore().await.expect("restores");
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].title, "Ann");
+        assert_eq!(restored[0].chats[0].title, "Bob");
+        let first = accounts.updates("a", true).await.expect("updates");
+        assert!(matches!(
+            first[0],
+            core::LiveEvent::Connection { state } if state != core::Connection::Ready
+        ));
+        until(&accounts, core::Connection::WaitingForNetwork).await;
+        assert_eq!(texts(&accounts).await, ["kept"]);
+        let previews = accounts.chat_previews("a").await.expect("previews");
+        assert_eq!(previews[0].text, "kept");
+        let sent = accounts.send_message("a", "a:e:7", "hi", None).await;
+        assert_eq!(sent, Err("Messenger is not connected yet.".to_owned()));
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        // Every five minutes at the rarest, and never in a rush.
+        let asked = messenger.asked();
+        assert!((12..=20).contains(&asked), "asked {asked} times in an hour");
+        accounts.close().await;
+        std::fs::remove_dir_all(root).expect("cleans up");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_account_connects_once_the_network_is_back_and_after_a_drop() {
+        let root = saved_account("a");
+        let messenger = Messenger::new(&[offline(), offline(), Ok(())]);
+        let accounts = messenger.accounts(&root);
+        accounts.restore().await.expect("restores");
+        let seen = until(&accounts, core::Connection::Ready).await;
+        assert_eq!(messenger.asked(), 3);
+        assert!(seen.iter().any(|event| matches!(
+            event,
+            core::LiveEvent::Preview { preview } if preview.title == "Team"
+        )));
+        assert_eq!(
+            accounts.load_account("a").await.expect("loads").chats.len(),
+            2
+        );
+        messenger.say(ConnectionState::Disconnected {
+            reason: "closed".into(),
+        });
+        until(&accounts, core::Connection::WaitingForNetwork).await;
+        until(&accounts, core::Connection::Ready).await;
+        assert_eq!(messenger.asked(), 4);
+        accounts.close().await;
+        std::fs::remove_dir_all(root).expect("cleans up");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_login_facebook_turned_down_is_shown_and_never_tried_again() {
+        let root = saved_account("a");
+        let messenger = Messenger::new(&[turned_down()]);
+        let accounts = messenger.accounts(&root);
+        assert_eq!(accounts.restore().await.expect("restores").len(), 1);
+        until(&accounts, core::Connection::LoggedOut).await;
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        assert_eq!(messenger.asked(), 1);
+        accounts.close().await;
+        // Nor by the next start of the app.
+        let accounts = messenger.accounts(&root);
+        assert_eq!(accounts.restore().await.expect("restores").len(), 1);
+        let first = accounts.updates("a", true).await.expect("updates");
+        let state = core::Connection::LoggedOut;
+        assert_eq!(first, [core::LiveEvent::Connection { state }]);
+        assert_eq!(texts(&accounts).await, ["kept"]);
+        let sent = accounts.send_message("a", "a:e:7", "hi", None).await;
+        assert!(sent
+            .expect_err("not sent")
+            .contains("logged this account out"));
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        assert_eq!(messenger.asked(), 1);
+        // Removing it leaves nothing behind.
+        accounts.logout("a").await.expect("removes");
+        assert!(!root.join("a").exists());
+        std::fs::remove_dir_all(root).expect("cleans up");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_login_ended_while_connected_is_not_tried_again() {
+        let root = saved_account("a");
+        let messenger = Messenger::new(&[Ok(())]);
+        let accounts = messenger.accounts(&root);
+        accounts.restore().await.expect("restores");
+        until(&accounts, core::Connection::Ready).await;
+        messenger.say(ConnectionState::LoggedOut {
+            reason: "refused".into(),
+        });
+        until(&accounts, core::Connection::LoggedOut).await;
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        assert_eq!(messenger.asked(), 1);
+        accounts.close().await;
+        std::fs::remove_dir_all(root).expect("cleans up");
     }
 }
