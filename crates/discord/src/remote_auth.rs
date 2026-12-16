@@ -324,7 +324,7 @@ where
 #[derive(Debug, Clone)]
 pub enum QrPollState {
     Pending { url: String },
-    Authorized(Session),
+    Authorized(Box<Session>),
     Failed(String),
 }
 
@@ -332,7 +332,7 @@ pub enum QrPollState {
 enum InternalQrState {
     Starting,
     Pending { url: String },
-    Authorized(Session),
+    Authorized(Box<Session>),
     Failed(String),
 }
 
@@ -360,7 +360,7 @@ impl PendingQrLogin {
             .await;
             match outcome {
                 Ok(session) => {
-                    let _ = tx.send(InternalQrState::Authorized(session));
+                    let _ = tx.send(InternalQrState::Authorized(Box::new(session)));
                 }
                 Err(err) => {
                     let _ = tx.send(InternalQrState::Failed(err.to_string()));

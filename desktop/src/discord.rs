@@ -896,17 +896,10 @@ fn convert_preview(
         None => (String::new(), Receipt::None),
     };
     let draft = inner.drafts.get(&chat.id).cloned().unwrap_or_default();
-    let order = chat
-        .last_message_id
-        .clone()
-        .filter(|s| !s.is_empty() && s != "0")
-        .unwrap_or_else(|| {
-            if chat.date > 0 {
-                chat.date.to_string()
-            } else {
-                "1".to_owned()
-            }
-        });
+    // The sort key is the last activity's time, as WhatsApp's: one chat list
+    // holds every network's chats, so a key in snowflakes would rank
+    // Discord's above the others. "0" would mean a chat in no list.
+    let order = chat.date.max(1).to_string();
     let unread = if chat.unread {
         i32::try_from(chat.mentions.max(1)).unwrap_or(i32::MAX)
     } else {
@@ -1442,6 +1435,10 @@ async fn discord_updates(
     on_heap(async move {
         let rt = active_account(&app, &id).await?;
         let is_first = first == Some(true);
+        // Registered before the queue is read, so an event pushed in between
+        // still wakes this wait (`notify_waiters` keeps no permit).
+        let mut notified = std::pin::pin!(rt.notify.notified());
+        notified.as_mut().enable();
         let immediate = {
             let mut inner = rt.inner.lock().expect("discord account lock");
             if inner.closed {
@@ -1460,7 +1457,6 @@ async fn discord_updates(
             return Ok(immediate);
         }
 
-        let notified = rt.notify.notified();
         let _ = tokio::time::timeout(UPDATES_TIMEOUT, notified).await;
 
         let mut inner = rt.inner.lock().expect("discord account lock");
@@ -1990,7 +1986,7 @@ mod tests {
         assert!(!p_dialog.forum);
         assert_eq!(p_dialog.unread, 1);
         assert_eq!(p_dialog.draft, "hello draft");
-        assert_eq!(p_dialog.order, "1500000000000000004");
+        assert_eq!(p_dialog.order, "1776000000");
         assert!(p_dialog.photo.is_some());
 
         let forum = dmodel::ChatPreview {

@@ -76,6 +76,10 @@ enum Command {
         /// Optional Topic ID inside --forum to subscribe to lazily.
         #[arg(long)]
         topic: Option<String>,
+        /// Print only this chat's events (a Dialog or Group ID); other
+        /// chats' events, typing and read states are dropped unseen.
+        #[arg(long)]
+        chat: Option<String>,
     },
 
     /// Send a plain text message.
@@ -349,7 +353,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("Next older page: --before {next}");
             }
         }
-        Command::Listen { forum, topic } => {
+        Command::Listen { forum, topic, chat } => {
             let client = Client::open(&session_dir).await?;
             let acc = client.account().await?;
             println!(
@@ -363,7 +367,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut rx = client.events()?;
             loop {
                 match rx.recv().await {
-                    Ok(ev) => print_live_event(&ev),
+                    Ok(ev) => {
+                        let shown = match (chat.as_deref(), event_chat(&ev)) {
+                            (Some(only), Some(of)) => only == of,
+                            _ => true,
+                        };
+                        if shown {
+                            print_live_event(&ev);
+                        }
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
                         eprintln!("(skipped {n} lagged events)");
                     }
@@ -502,6 +514,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     Ok(())
+}
+
+/// The chat an event belongs to; `None` for the connection's own events.
+fn event_chat(event: &LiveEvent) -> Option<&str> {
+    match event {
+        LiveEvent::Connection { .. } => None,
+        LiveEvent::Message { chat_id, .. }
+        | LiveEvent::Edited { chat_id, .. }
+        | LiveEvent::Deleted { chat_id, .. }
+        | LiveEvent::ReactionAdded { chat_id, .. }
+        | LiveEvent::ReactionRemoved { chat_id, .. }
+        | LiveEvent::Read { chat_id, .. }
+        | LiveEvent::Typing { chat_id, .. } => Some(chat_id),
+    }
 }
 
 fn print_live_event(event: &LiveEvent) {

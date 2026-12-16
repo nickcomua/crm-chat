@@ -417,6 +417,8 @@ describe('message ids that are not numbers', () => {
   test('another network’s ids are its server’s', () => {
     expect(isServerId('3EB0D6039928C032B141B5')).toBe(true)
     expect(isServerId('1048576')).toBe(true)
+    // A Discord snowflake: digits past a double's safe range.
+    expect(isServerId('1500000000000000004')).toBe(true)
     // Telegram's temporary id for a message on its way.
     expect(isServerId('1048577')).toBe(false)
     expect(isServerId('')).toBe(false)

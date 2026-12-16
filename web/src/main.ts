@@ -2219,11 +2219,15 @@ export const comesAfter = (
 
 /**
  * The network's ids of messages it has; a message on its way has another.
- * Telegram's are numbers (multiples of 2^20); other networks' are their own
- * strings (WhatsApp's `3EB0…`), which a message gets only once it is sent.
+ * Telegram's are numbers (multiples of 2^20) within a double's safe range;
+ * other networks' are their own strings (WhatsApp's `3EB0…`, Discord's
+ * snowflakes, digits past that range), which a message gets only once it is
+ * sent.
  */
 export const isServerId = (id: string): boolean =>
-  /^\d+$/.test(id) ? Number(id) % 1_048_576 === 0 : id !== ''
+  /^\d+$/.test(id) && Number.isSafeInteger(Number(id))
+    ? Number(id) % 1_048_576 === 0
+    : id !== ''
 
 /** A loaded message in a chat. */
 export const lineIn = (
