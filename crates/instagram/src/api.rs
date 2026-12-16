@@ -53,6 +53,8 @@ pub const DELTAS: Operation = Operation {
 pub const CRN: &str = "comet.igweb.PolarisDirectInboxRoute";
 /// A constant of the web client's bundle, sent with every API call.
 pub const ASBD_ID: &str = "359341";
+/// Where Direct's composer uploads files (`rupload` on the page's domain).
+pub const UPLOAD_HOST: &str = "rupload.instagram.com";
 
 // ---- Variables ----
 
@@ -245,21 +247,21 @@ pub struct MailboxPage {
     pub threads_by_folder: Option<Connection<ThreadNode>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Connection<T> {
     #[serde(default = "Vec::new")]
     pub edges: Vec<Edge<T>>,
     pub page_info: Option<PageInfo>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Edge<T> {
     pub node: T,
     #[serde(default)]
     pub cursor: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct PageInfo {
     pub end_cursor: Option<String>,
     #[serde(default)]
@@ -359,7 +361,13 @@ pub struct ReadReceipt {
 /// A message, in history and in live changes alike.
 #[derive(Debug, Clone, Deserialize)]
 pub struct SlideMessage {
-    pub message_id: String,
+    /// `mid.$…`. Thread history carries it as both `message_id` and `id`;
+    /// the inbox's snippet messages carry only `id`. Read it with
+    /// [`SlideMessage::mid`].
+    #[serde(default)]
+    pub message_id: Option<String>,
+    #[serde(default)]
+    pub id: Option<String>,
     #[serde(default)]
     pub thread_fbid: Option<String>,
     #[serde(default)]
@@ -384,6 +392,28 @@ pub struct SlideMessage {
     pub slide_edit_history: Option<Vec<serde::de::IgnoredAny>>,
     #[serde(default)]
     pub sender: Option<Sender>,
+}
+
+impl SlideMessage {
+    /// The message id, whichever field carried it.
+    pub fn mid(&self) -> &str {
+        self.message_id
+            .as_deref()
+            .or(self.id.as_deref())
+            .unwrap_or_default()
+    }
+
+    /// The log line a reaction leaves. It duplicates the reaction already
+    /// shown on its target, so chats skip it.
+    pub fn is_reaction_log(&self) -> bool {
+        matches!(
+            self.content,
+            Some(Content::SlideMessageAdminText {
+                is_reaction_action_log: true,
+                ..
+            })
+        )
+    }
 }
 
 /// The author as a message carries it.
@@ -449,8 +479,23 @@ pub enum Content {
     },
     /// A GIF or sticker from the picker.
     SlideMessageAnimatedMediaContent,
+    /// A service line ("Liked a message", a rename, a call log).
+    SlideMessageAdminText {
+        /// Set on the log a reaction leaves; the reaction itself is on the
+        /// target message, so these lines carry nothing new.
+        #[serde(default)]
+        is_reaction_action_log: bool,
+        #[serde(default = "Vec::new")]
+        text_fragments: Vec<TextFragment>,
+    },
     #[serde(other)]
     Other,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TextFragment {
+    #[serde(default)]
+    pub plaintext: String,
 }
 
 /// One attachment of a photo, video, voice or file message. Fields vary
@@ -517,13 +562,75 @@ pub struct Uploaded {
     pub media_id: Option<serde_json::Number>,
 }
 
+impl Uploaded {
+    /// The upload's id. The web client prefers `media_id_str`, which keeps
+    /// ids past 2^53 exact.
+    pub fn media_id(&self) -> Option<String> {
+        self.media_id_str
+            .clone()
+            .filter(|id| !id.is_empty())
+            .or_else(|| self.media_id.as_ref().map(|id| id.to_string()))
+    }
+}
+
+/// One change the live session pushes (`slide_delta_processor`), as
+/// `IGDSlideDeltaProcessorQuery` returns it. Kinds this client does not
+/// show are `Other`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "__typename")]
+pub enum Mutation {
+    SlideUQPPNewMessage {
+        thread_fbid: String,
+        message: Box<SlideMessage>,
+    },
+    SlideUQPPEditMessage {
+        #[serde(default)]
+        thread_fbid: Option<String>,
+        message_id: String,
+        #[serde(default)]
+        text_body: Option<String>,
+    },
+    SlideUQPPDeleteMessage {
+        thread_fbid: String,
+        message_id: String,
+    },
+    SlideUQPPCreateReaction {
+        thread_fbid: String,
+        message_id: String,
+    },
+    SlideUQPPDeleteReaction {
+        thread_fbid: String,
+        message_id: String,
+    },
+    SlideUQPPReadReceipt {
+        thread_fbid: String,
+        read_receipt: ReadReceipt,
+    },
+    #[serde(other)]
+    Other,
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A new-message delta's message, as www.instagram.com received it
     /// (ids and names of the test accounts replaced).
     pub const PHOTO_MESSAGE: &str = r#"{"thread_fbid":"900000000000001","offline_threading_id":"7538679232622483861","message_id":"mid.$photo","sender_fbid":"18000000000000001","text_body":null,"timestamp_ms":"1797361191929","igd_snippet":"You sent a photo.","tombstone_reason":null,"content":{"__typename":"SlideMessageImageContent","attachments":[{"preview_cdn_url":"https://scontent.example/p.png","attachment_fbid":"1783166229412160","attachment_type":2,"__isSlideMessagingMediaAttachment":"XFBSlideAttachment","preview_cdn_fallback_url":null,"preview_height":240,"preview_width":320,"attachment_cdn_url":"https://scontent.example/a.png","attachment_cdn_fallback_url":null,"__typename":"XFBSlideAttachment"}],"__isSlideMessageContent":"SlideMessageImageContent"},"id":"mid.$photo","content_type":"IMAGES","reactions":[],"replied_to_message_id":null,"replied_to_message":null,"sender":{"name":"a","id":"18000000000000001","igid":"1001","user_dict":{"username":"alice","full_name":"Alice","interop_messaging_user_fbid":"18000000000000001","id":"1001"}},"slide_edit_history":[]}"#;
+
+    #[test]
+    fn reads_a_reaction_log_and_a_service_line() {
+        let reaction: SlideMessage = serde_json::from_str(
+            r#"{"message_id":"mid.$r","sender_fbid":"1","timestamp_ms":"1","content":{"__typename":"SlideMessageAdminText","is_reaction_action_log":true,"text_fragments":[{"plaintext":"Liked a message"}]}}"#,
+        )
+        .unwrap();
+        assert!(reaction.is_reaction_log());
+        let rename: SlideMessage = serde_json::from_str(
+            r#"{"message_id":"mid.$n","sender_fbid":"1","timestamp_ms":"1","content":{"__typename":"SlideMessageAdminText","text_fragments":[{"plaintext":"named the group"}]}}"#,
+        )
+        .unwrap();
+        assert!(!rename.is_reaction_log());
+    }
 
     #[test]
     fn reads_a_photo_message() {
@@ -537,6 +644,19 @@ mod tests {
             Some("https://scontent.example/a.png")
         );
         assert_eq!(message.sender.unwrap().igid.as_deref(), Some("1001"));
+    }
+
+    /// The live mutations as the A/B accounts received them (ids replaced).
+    #[test]
+    fn reads_live_mutations() {
+        let reaction: Mutation = serde_json::from_str(r#"{"__isSlideUQPPMutationWithThreadKey":"SlideUQPPCreateReaction","__typename":"SlideUQPPCreateReaction","message_id":"mid.$m","reacted_to_message_sender_fbid":"2","reaction":{"log_message_id":"mid.$l","reaction":"x","reaction_timestamp_ms":"1","sender_fbid":"1"},"thread_fbid":"9","uq_seq_id":"33"}"#).unwrap();
+        assert!(matches!(reaction, Mutation::SlideUQPPCreateReaction { ref message_id, .. } if message_id == "mid.$m"));
+        let read: Mutation = serde_json::from_str(r#"{"__typename":"SlideUQPPReadReceipt","read_receipt":{"participant_fbid":"1","read_action_timestamp_ms":"5","watermark_timestamp_ms":"4000"},"thread_fbid":"9","uq_seq_id":"34"}"#).unwrap();
+        assert!(matches!(read, Mutation::SlideUQPPReadReceipt { ref read_receipt, .. } if read_receipt.watermark_timestamp_ms == "4000"));
+        let message = format!(r#"{{"__typename":"SlideUQPPNewMessage","thread_fbid":"9","uq_seq_id":"32","message":{PHOTO_MESSAGE}}}"#);
+        assert!(matches!(serde_json::from_str::<Mutation>(&message).unwrap(), Mutation::SlideUQPPNewMessage { .. }));
+        let other: Mutation = serde_json::from_str(r#"{"__typename":"SlideUQPPThreadName","x":1}"#).unwrap();
+        assert!(matches!(other, Mutation::Other));
     }
 
     #[test]

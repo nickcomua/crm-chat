@@ -8,14 +8,17 @@
 //! `meta` holds what Instagram shares with Messenger (cookies, browser
 //! identity, HTTP, page configuration); the rest is Instagram's own.
 
+pub mod api;
+pub mod live;
 pub mod meta;
 pub mod model;
 pub mod session;
 
 mod client;
+mod convert;
 mod store;
 
-pub use client::{Client, Viewer};
+pub use client::{Client, Upload, UploadKind, Viewer};
 pub use meta::cookies::{Cookie, CookieJar};
 pub use meta::http::BrowserIdentity;
 pub use model::*;

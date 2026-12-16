@@ -1,11 +1,17 @@
 //! The Instagram account client: its directory, the web session, and the
 //! operations the page model needs.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use url::Url;
 
+use crate::api;
+use crate::convert::{self, People};
+use crate::model::{ChatPage, HistoryPage};
+
+use crate::meta::graphql::{Operation, PageRequests};
 use crate::meta::http::{Fetch, Http};
 use crate::meta::page::PageConfig;
 use crate::session::Session;
@@ -40,6 +46,113 @@ pub struct Client {
     dir: PathBuf,
     http: Http,
     page: Mutex<Option<PageConfig>>,
+    /// The page's request state, once `connect` loaded the inbox page.
+    requests: Mutex<Option<std::sync::Arc<PageRequests>>>,
+    /// Who is who, learned from every thread and message read.
+    people: Mutex<Option<People>>,
+    /// The mailbox id the first chat page named.
+    mailbox: Mutex<Option<String>>,
+    /// Each thread's legacy `thread_id`, by `thread_fbid`.
+    threads: Mutex<HashMap<String, String>>,
+    /// What the live session needs from the page.
+    live: Mutex<LiveConfig>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct LiveConfig {
+    app_id: String,
+    igid: String,
+    device_id: String,
+    region: Option<String>,
+    /// From the first chat page: where the sync resumes, and when.
+    seq_id: Option<i64>,
+    snapshot_at_ms: i64,
+}
+
+/// `IGDMqttWebDeviceID`: the page's device id for Direct's sync.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IgdDeviceId {
+    client_id: String,
+}
+
+/// `DGWWebConfig`: the gateway's app id.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DgwWebConfig {
+    app_id: String,
+}
+
+/// What an upload is sent as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UploadKind {
+    Image,
+    Video,
+    /// Any other file.
+    File,
+    /// A voice message.
+    Voice,
+}
+
+/// A file to send.
+#[derive(Debug, Clone)]
+pub struct Upload {
+    pub kind: UploadKind,
+    pub name: String,
+    pub mime: String,
+    pub data: Vec<u8>,
+}
+
+impl Upload {
+    /// A file as the composer sends it: images and videos as such, other
+    /// files as attachments.
+    pub fn file(name: &str, mime: &str, data: Vec<u8>) -> Self {
+        let kind = if mime.starts_with("image/") && mime != "image/svg+xml" {
+            if mime == "image/gif" {
+                UploadKind::File
+            } else {
+                UploadKind::Image
+            }
+        } else if mime.starts_with("video/") {
+            UploadKind::Video
+        } else {
+            UploadKind::File
+        };
+        Self {
+            kind,
+            name: name.to_owned(),
+            mime: mime.to_owned(),
+            data,
+        }
+    }
+
+    /// A voice message.
+    pub fn voice(name: &str, mime: &str, data: Vec<u8>) -> Self {
+        Self {
+            kind: UploadKind::Voice,
+            name: name.to_owned(),
+            mime: mime.to_owned(),
+            data,
+        }
+    }
+}
+
+fn empty_connection<T>() -> api::Connection<T> {
+    api::Connection {
+        edges: Vec::new(),
+        page_info: None,
+    }
+}
+
+/// A new message's client-side id, as Meta's web clients make it: the
+/// time in milliseconds over 22 random bits.
+fn offline_threading_id() -> String {
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let random = (uuid::Uuid::new_v4().as_u128() as u64) & ((1 << 22) - 1);
+    ((millis << 22) | random).to_string()
 }
 
 fn origin() -> Url {
@@ -69,6 +182,11 @@ impl Client {
             dir: dir.to_owned(),
             http: Http::new(session.cookies, session.identity, origin())?,
             page: Mutex::new(None),
+            requests: Mutex::new(None),
+            people: Mutex::new(None),
+            mailbox: Mutex::new(None),
+            threads: Mutex::new(HashMap::new()),
+            live: Mutex::new(LiveConfig::default()),
         })
     }
 
@@ -138,7 +256,580 @@ impl Client {
             name: data.full_name,
             igid: page.non_facebook_user_id.clone().unwrap_or_default(),
         };
+        let dpr = self
+            .http
+            .identity()
+            .hint("dpr")
+            .unwrap_or("1")
+            .to_owned();
+        let requests = PageRequests::new(
+            page.clone(),
+            viewer.igid.clone(),
+            "0".to_owned(),
+            vec![("__d".to_owned(), "www".to_owned())],
+            vec![("__crn".to_owned(), crate::api::CRN.to_owned())],
+            dpr,
+        );
+        {
+            let mut live = self.live.lock().expect("live lock");
+            live.app_id = crate::meta::page::define::<DgwWebConfig>(&html, "DGWWebConfig")
+                .map(|c| c.app_id)
+                .unwrap_or_default();
+            live.device_id = crate::meta::page::define::<IgdDeviceId>(&html, "IGDMqttWebDeviceID")
+                .map(|d| d.client_id)
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            live.igid = viewer.igid.clone();
+            live.region = page.messaging_region.clone();
+        }
+        *self.requests.lock().expect("requests lock") = Some(std::sync::Arc::new(requests));
         *self.page.lock().expect("page lock") = Some(page);
         Ok(viewer)
+    }
+
+    fn requests(&self) -> Result<std::sync::Arc<PageRequests>, Error> {
+        self.requests
+            .lock()
+            .expect("requests lock")
+            .clone()
+            .ok_or_else(|| Error::Session("not connected: call connect first".into()))
+    }
+
+    /// The headers Instagram's page adds to its API calls.
+    fn api_headers(&self, requests: &PageRequests, operation: Operation) -> Vec<(&'static str, String)> {
+        let mut headers = vec![
+            ("x-asbd-id", crate::api::ASBD_ID.to_owned()),
+            ("x-csrftoken", self.http.cookie("csrftoken").unwrap_or_default()),
+            ("x-root-field-name", String::new()),
+        ];
+        headers.retain(|(_, v)| !v.is_empty());
+        for (name, value) in &requests.page().relay_headers {
+            match name.to_ascii_lowercase().as_str() {
+                "x-ig-app-id" => headers.push(("x-ig-app-id", value.clone())),
+                "x-ig-d" => headers.push(("x-ig-d", value.clone())),
+                _ => {}
+            }
+        }
+        let _ = operation;
+        headers
+    }
+
+    /// Calls a persisted query or mutation as the inbox page does.
+    pub(crate) async fn graphql<V: serde::Serialize, R: serde::de::DeserializeOwned>(
+        &self,
+        operation: Operation,
+        variables: &V,
+    ) -> Result<R, Error> {
+        let requests = self.requests()?;
+        let endpoint = origin().join("/graphql/query").expect("graphql URL");
+        let headers = self.api_headers(&requests, operation);
+        let result = crate::meta::graphql::call(
+            &self.http,
+            &requests,
+            &endpoint,
+            &inbox_url(),
+            operation,
+            variables,
+            &headers,
+        )
+        .await;
+        self.save_cookies()?;
+        result
+    }
+
+    fn people(&self) -> Result<People, Error> {
+        self.requests()?;
+        let me = self
+            .people
+            .lock()
+            .expect("people lock")
+            .clone();
+        Ok(me.unwrap_or_else(|| People::new(String::new(), self.user_id())))
+    }
+
+    fn keep_people(&self, people: People) {
+        *self.people.lock().expect("people lock") = Some(people);
+    }
+
+    /// The newest chats of the main folder, and the cursor for more.
+    pub async fn chats(&self, cursor: Option<&str>, limit: u32) -> Result<ChatPage, Error> {
+        let mut people = self.people()?;
+        let connection = match cursor {
+            None => {
+                let device = uuid::Uuid::new_v4().to_string();
+                let data: api::InboxData = self
+                    .graphql(api::INBOX, &api::InboxVariables::new(&device))
+                    .await?;
+                let mailbox = data.get_slide_mailbox_for_iris_subscription;
+                if people.me.is_empty() {
+                    people.me = mailbox.id.clone();
+                }
+                *self.mailbox.lock().expect("mailbox lock") = Some(mailbox.id.clone());
+                {
+                    let mut live = self.live.lock().expect("live lock");
+                    live.seq_id = mailbox
+                        .iris_inactive_subscription_uq_seq_id
+                        .as_deref()
+                        .and_then(|s| s.parse().ok());
+                    live.snapshot_at_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as i64;
+                }
+                mailbox.threads_by_folder
+            }
+            Some(cursor) => {
+                let mailbox = self.mailbox_id()?;
+                let data: api::InboxPageData = self
+                    .graphql(
+                        api::INBOX_PAGE,
+                        &api::InboxPageVariables {
+                            count: limit.max(1),
+                            cursor,
+                            folder: "INBOX",
+                            id: &mailbox,
+                            newer_than_timestamp_ms: None,
+                            pinned_threads: true,
+                            max_unread: 5,
+                            thread_list_actions: true,
+                        },
+                    )
+                    .await?;
+                data.mailbox
+                    .and_then(|m| m.threads_by_folder)
+                    .ok_or_else(|| Error::Protocol("the chat-list page has no threads".into()))?
+            }
+        };
+        let mut chats = Vec::new();
+        for edge in &connection.edges {
+            if let Some(thread) = &edge.node.as_ig_direct_thread {
+                if let Some(viewer) = &thread.viewer {
+                    if let Some(interop) = &viewer.interop_messaging_user_fbid {
+                        people.me = interop.clone();
+                    }
+                }
+                self.threads
+                    .lock()
+                    .expect("threads lock")
+                    .insert(thread.thread_fbid.clone(), thread.thread_id.clone().unwrap_or_default());
+                chats.push(convert::chat_from(thread, &mut people));
+            }
+        }
+        self.keep_people(people);
+        let cursor = connection
+            .page_info
+            .filter(|p| p.has_next_page)
+            .and_then(|p| p.end_cursor);
+        Ok(ChatPage { chats, cursor })
+    }
+
+    fn mailbox_id(&self) -> Result<String, Error> {
+        self.mailbox
+            .lock()
+            .expect("mailbox lock")
+            .clone()
+            .ok_or_else(|| Error::Session("load the first chat page first".into()))
+    }
+
+    /// A page of `chat_id`'s messages, newest first; `cursor` (from a
+    /// previous page) goes further back.
+    pub async fn history(
+        &self,
+        chat_id: &str,
+        cursor: Option<&str>,
+        limit: u32,
+    ) -> Result<HistoryPage, Error> {
+        let mut people = self.people()?;
+        let connection = match cursor {
+            None => {
+                let data: api::ThreadData = self
+                    .graphql(api::THREAD, &api::ThreadVariables::new(chat_id, limit.max(1)))
+                    .await?;
+                let thread = data
+                    .get_slide_thread_nullable
+                    .and_then(|n| n.as_ig_direct_thread)
+                    .ok_or_else(|| Error::Protocol(format!("no thread {chat_id}")))?;
+                for user in &thread.users {
+                    people.learn(user);
+                }
+                if let Some(interop) = thread
+                    .viewer
+                    .as_ref()
+                    .and_then(|v| v.interop_messaging_user_fbid.clone())
+                {
+                    people.me = interop;
+                }
+                self.threads
+                    .lock()
+                    .expect("threads lock")
+                    .insert(thread.thread_fbid.clone(), thread.thread_id.clone().unwrap_or_default());
+                thread.slide_messages.unwrap_or_else(empty_connection)
+            }
+            Some(cursor) => {
+                let data: api::MessagesData = self
+                    .graphql(
+                        api::MESSAGES,
+                        &api::MessagesVariables {
+                            id: chat_id,
+                            first: limit.max(1),
+                            after: Some(cursor),
+                            before: None,
+                            last: None,
+                            newer_than_message_id: None,
+                            older_than_message_id: None,
+                            page_count: limit.max(1),
+                            story_reply_grouping: false,
+                        },
+                    )
+                    .await?;
+                data.thread
+                    .and_then(|n| n.as_ig_direct_thread)
+                    .and_then(|t| t.slide_messages)
+                    .unwrap_or_else(empty_connection)
+            }
+        };
+        let messages = connection
+            .edges
+            .iter()
+            .filter(|e| !e.node.is_reaction_log())
+            .map(|e| convert::message_from(&e.node, chat_id, &mut people))
+            .collect();
+        self.keep_people(people);
+        let cursor = connection
+            .page_info
+            .filter(|p| p.has_next_page)
+            .and_then(|p| p.end_cursor);
+        Ok(HistoryPage { messages, cursor })
+    }
+
+    /// Sends `text` to `chat_id`, as a reply to `reply_to` (a message id)
+    /// when given. Returns the new message's id.
+    pub async fn send_text(
+        &self,
+        chat_id: &str,
+        text: &str,
+        reply_to: Option<&str>,
+    ) -> Result<String, Error> {
+        let otid = offline_threading_id();
+        let data: api::SendTextData = self
+            .graphql(
+                api::SEND_TEXT,
+                &api::SendTextVariables {
+                    ig_thread_igid: Some(chat_id),
+                    offline_threading_id: &otid,
+                    recipient_igids: None,
+                    replied_to_client_context: None,
+                    replied_to_item_id: None,
+                    reply_to_message_id: reply_to,
+                    sampled: None,
+                    text: api::SensitiveString {
+                        sensitive_string_value: text,
+                    },
+                    mentions: Vec::new(),
+                    mentioned_user_ids: Vec::new(),
+                    commands: None,
+                    forwarded_from_thread_id: None,
+                    is_forwarded_from_own_message: None,
+                    send_attribution: "direct_thread",
+                },
+            )
+            .await?;
+        Ok(data
+            .xig_direct_text_send_with_slide_messaging_response
+            .message_id)
+    }
+
+    /// Sets (`emoji`) or removes (`None`) this account's reaction to a
+    /// message.
+    pub async fn react(&self, chat_id: &str, message_id: &str, emoji: Option<&str>) -> Result<(), Error> {
+        let data: api::ReactData = self
+            .graphql(
+                api::REACT,
+                &api::ReactVariables {
+                    input: api::ReactInput {
+                        emoji: emoji.unwrap_or(""),
+                        item_id: message_id,
+                        message_id,
+                        reaction_status: if emoji.is_some() { "created" } else { "deleted" },
+                        thread_id: chat_id,
+                    },
+                },
+            )
+            .await?;
+        if !data.xig_direct_reaction_send_with_slide_messaging_response.success {
+            return Err(Error::Protocol("Instagram did not accept the reaction".into()));
+        }
+        Ok(())
+    }
+
+    /// Marks `chat_id` read up to `message_id`.
+    pub async fn mark_read(&self, chat_id: &str, message_id: &str) -> Result<(), Error> {
+        let legacy = self
+            .threads
+            .lock()
+            .expect("threads lock")
+            .get(chat_id)
+            .cloned()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| Error::Session(format!("open chat {chat_id} before marking it read")))?;
+        let _: serde_json::Value = self
+            .graphql(
+                api::MARK_READ,
+                &api::MarkReadVariables {
+                    metadata: api::MarkReadMetadata { ig_thread_igid: &legacy },
+                    data: api::MarkReadData {
+                        item_id: message_id,
+                        message_id,
+                    },
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Uploads a file as the web client's resumable upload does, and
+    /// returns its `media_id`, the `attachment_fbid` a media send takes.
+    pub async fn upload(&self, upload: &Upload) -> Result<String, Error> {
+        let requests = self.requests()?;
+        let (consumer, param, value) = match upload.kind {
+            UploadKind::Image => ("messenger_image", "image_type", "FILE_ATTACHMENT"),
+            UploadKind::Video => ("messenger_video", "video_type", "FILE_ATTACHMENT"),
+            UploadKind::File => ("messenger_file", "file_type", "FILE_ATTACHMENT"),
+            UploadKind::Voice => ("messenger_audio", "audio_type", "fb_voice_message"),
+        };
+        let mut url = Url::parse(&format!(
+            "https://{}/{consumer}/{}",
+            api::UPLOAD_HOST,
+            uuid::Uuid::new_v4()
+        ))
+        .expect("upload URL");
+        url.query_pairs_mut().extend_pairs(requests.params());
+        let name: String = url::form_urlencoded::byte_serialize(upload.name.as_bytes()).collect();
+        let mut headers = vec![
+            ("referer", inbox_url().to_string()),
+            ("x-entity-name", name.replace('+', "%20")),
+            ("x-entity-type", upload.mime.clone()),
+            ("x-entity-length", upload.data.len().to_string()),
+            ("offset", "0".to_owned()),
+            ("ig-u-ds-user-id", self.user_id()),
+            (param, value.to_owned()),
+        ];
+        if upload.kind == UploadKind::Voice {
+            headers.push((
+                "waveform_data",
+                serde_json::json!({"amplitudes": [], "sampling_freq": 10}).to_string(),
+            ));
+        }
+        let response = self
+            .http
+            .send(
+                reqwest::Method::POST,
+                url,
+                Fetch::Api,
+                &headers,
+                Some(crate::meta::http::Body::Bytes {
+                    content_type: "application/octet-stream".to_owned(),
+                    data: upload.data.clone(),
+                }),
+            )
+            .await?;
+        self.save_cookies()?;
+        if response.status != 200 {
+            return Err(Error::Http(format!(
+                "upload: {}: {}",
+                response.status,
+                String::from_utf8_lossy(&response.body[..response.body.len().min(300)])
+            )));
+        }
+        let reply: api::Uploaded =
+            serde_json::from_slice(crate::meta::graphql::strip_guard(&response.body))
+                .map_err(|e| Error::Protocol(format!("upload reply: {e}")))?;
+        reply
+            .media_id()
+            .ok_or_else(|| Error::Protocol("the upload named no media id".into()))
+    }
+
+    /// Uploads `upload` and sends it to `chat_id`, as a reply to
+    /// `reply_to` when given. Returns the new message's id.
+    pub async fn send_media(
+        &self,
+        chat_id: &str,
+        upload: &Upload,
+        reply_to: Option<&str>,
+    ) -> Result<String, Error> {
+        let media = self.upload(upload).await?;
+        let otid = offline_threading_id();
+        let data: api::SendMediaData = self
+            .graphql(
+                api::SEND_MEDIA,
+                &api::SendMediaVariables {
+                    attachment_fbid: &media,
+                    thread_id: chat_id,
+                    offline_threading_id: &otid,
+                    reply_to_message_id: reply_to,
+                    forwarded_from_thread_id: None,
+                    is_forwarded_from_own_message: None,
+                },
+            )
+            .await?;
+        Ok(data
+            .xig_direct_media_send_with_slide_messaging_response
+            .message_id)
+    }
+
+    /// Fetches a message's media (a `Media::url` or `preview`) from the
+    /// CDN, as the page's `<img>` or `<audio>` does, without cookies.
+    pub async fn download(&self, url: &str) -> Result<Vec<u8>, Error> {
+        let url = Url::parse(url).map_err(|e| Error::Protocol(format!("bad media URL: {e}")))?;
+        let response = self.http.get(url, Fetch::Media).await?;
+        if !(200..300).contains(&response.status) {
+            return Err(Error::Http(format!("media answered {}", response.status)));
+        }
+        Ok(response.body)
+    }
+
+    /// Opens the live session from where the first chat page left off.
+    pub async fn live(&self) -> Result<crate::live::Live, Error> {
+        let config = self.live.lock().expect("live lock").clone();
+        let seq_id = config
+            .seq_id
+            .ok_or_else(|| Error::Session("load the first chat page first".into()))?;
+        if config.app_id.is_empty() {
+            return Err(Error::Protocol("the page names no gateway app id".into()));
+        }
+        crate::live::Live::connect(
+            &self.http,
+            crate::live::Params {
+                app_id: config.app_id,
+                igid: config.igid,
+                device_id: config.device_id,
+                region: config.region,
+                seq_id,
+                snapshot_at_ms: config.snapshot_at_ms,
+                doc_id: api::DELTAS.doc_id.to_owned(),
+            },
+        )
+        .await
+    }
+
+    /// The next live changes as page-model events; `None` once the gateway
+    /// closed (open a new session with `live`). A resnapshot reloads the
+    /// chat list and reports `Connection::Waiting` so the caller re-reads.
+    pub async fn updates(
+        &self,
+        live: &mut crate::live::Live,
+    ) -> Result<Option<Vec<crate::model::LiveEvent>>, Error> {
+        use crate::live::Update;
+        use crate::model::{Connection, LiveEvent};
+        let Some(updates) = live.next().await? else {
+            return Ok(None);
+        };
+        let mut events = Vec::new();
+        for update in updates {
+            match update {
+                Update::Subscribed => events.push(LiveEvent::Connection {
+                    state: Connection::Ready,
+                }),
+                Update::Resnapshot => events.push(LiveEvent::Connection {
+                    state: Connection::Waiting,
+                }),
+                Update::Mutation(value) => {
+                    let mutation: api::Mutation = match serde_json::from_value(value) {
+                        Ok(m) => m,
+                        Err(e) => {
+                            tracing::warn!(error = %e, "unreadable live change");
+                            continue;
+                        }
+                    };
+                    if let Some(event) = self.event_from(mutation).await? {
+                        events.push(event);
+                    }
+                }
+            }
+        }
+        Ok(Some(events))
+    }
+
+    async fn event_from(
+        &self,
+        mutation: api::Mutation,
+    ) -> Result<Option<crate::model::LiveEvent>, Error> {
+        use crate::model::LiveEvent;
+        Ok(match mutation {
+            api::Mutation::SlideUQPPNewMessage { thread_fbid, message } => {
+                if message.is_reaction_log() {
+                    return Ok(None);
+                }
+                let mut people = self.people()?;
+                if let Some(sender) = &message.sender {
+                    if let Some(user) = &sender.user_dict {
+                        people.learn(user);
+                    }
+                }
+                let message = convert::message_from(&message, &thread_fbid, &mut people);
+                self.keep_people(people);
+                Some(LiveEvent::Message { message })
+            }
+            api::Mutation::SlideUQPPEditMessage {
+                thread_fbid,
+                message_id,
+                text_body,
+            } => thread_fbid.map(|chat_id| LiveEvent::Edited {
+                chat_id,
+                message_id,
+                text: text_body.unwrap_or_default(),
+            }),
+            api::Mutation::SlideUQPPDeleteMessage {
+                thread_fbid,
+                message_id,
+            } => Some(LiveEvent::Deleted {
+                chat_id: thread_fbid,
+                message_id,
+            }),
+            api::Mutation::SlideUQPPCreateReaction {
+                thread_fbid,
+                message_id,
+            }
+            | api::Mutation::SlideUQPPDeleteReaction {
+                thread_fbid,
+                message_id,
+            } => {
+                // The change names one reaction; the event carries the
+                // message's full list, so read it again.
+                let page = self.history(&thread_fbid, None, 40).await?;
+                page.messages
+                    .into_iter()
+                    .find(|m| m.id == message_id)
+                    .map(|m| LiveEvent::Reactions {
+                        chat_id: thread_fbid,
+                        message_id,
+                        reactions: m.reactions,
+                    })
+            }
+            api::Mutation::SlideUQPPReadReceipt {
+                thread_fbid,
+                read_receipt,
+            } => {
+                let people = self.people()?;
+                Some(LiveEvent::Read {
+                    chat_id: thread_fbid,
+                    user_id: people.user_id(&read_receipt.participant_fbid),
+                    date: read_receipt
+                        .watermark_timestamp_ms
+                        .parse::<i64>()
+                        .unwrap_or(0)
+                        / 1000,
+                })
+            }
+            api::Mutation::Other => None,
+        })
+    }
+
+    /// A query's raw `data`, for development tools.
+    pub async fn graphql_raw(
+        &self,
+        operation: Operation,
+        variables: &serde_json::Value,
+    ) -> Result<serde_json::Value, Error> {
+        self.graphql(operation, variables).await
     }
 }

@@ -229,6 +229,9 @@ pub fn message_from(message: &api::SlideMessage, chat_id: &str, people: &mut Peo
         .clone()
         .or_else(|| match &message.content {
             Some(api::Content::SlideMessageText { text_body }) => text_body.clone(),
+            Some(api::Content::SlideMessageAdminText { text_fragments, .. }) => {
+                Some(text_fragments.iter().map(|f| f.plaintext.as_str()).collect())
+            }
             _ => None,
         })
         .unwrap_or_default();
@@ -257,7 +260,7 @@ pub fn message_from(message: &api::SlideMessage, chat_id: &str, people: &mut Peo
         })
     });
     Message {
-        id: message.message_id.clone(),
+        id: message.mid().to_owned(),
         chat_id: message
             .thread_fbid
             .clone()
@@ -297,7 +300,7 @@ mod tests {
     fn maps_a_received_photo() {
         let mut people = people();
         let raw: api::SlideMessage = serde_json::from_str(
-            &crate::api::tests_fixtures::PHOTO_MESSAGE.replace("18000000000000001", "17000000000000002"),
+            &crate::api::tests::PHOTO_MESSAGE.replace("18000000000000001", "17000000000000002"),
         )
         .unwrap();
         let message = message_from(&raw, "900000000000001", &mut people);
