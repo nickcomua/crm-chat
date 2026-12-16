@@ -126,6 +126,7 @@ pub(crate) const COMMAND_SOURCES: &[&str] = &[
     include_str!("networks.rs"),
     include_str!("whatsapp.rs"),
     include_str!("messenger.rs"),
+    include_str!("linkmedia.rs"),
 ];
 
 #[cfg(test)]

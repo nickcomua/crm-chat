@@ -21,6 +21,7 @@ import {
   savedIcon,
   showInChatIcon,
 } from './icons'
+import { withLinkItems } from './linkMedia'
 import { PlayLottie } from './lottie'
 import { type Model, customEmojiShown } from './main'
 import { Message } from './message'
@@ -1172,7 +1173,7 @@ export const viewerItems = (
         onNone: () => [],
         onSome: shown => (shown.chatId === chatId ? shown.items : []),
       })
-    : faceFor(model.faces, chatId).lines
+    : withLinkItems(faceFor(model.faces, chatId).lines)
   ).filter(
     line =>
       line.id !== undefined &&

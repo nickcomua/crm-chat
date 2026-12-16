@@ -17,6 +17,7 @@ import {
   playIcon,
   previousTrackIcon,
 } from './icons'
+import { withLinkItems } from './linkMedia'
 import { type Model, isServerId } from './main'
 import { type AudioTrack, Message } from './message'
 import { emojiText } from './richText'
@@ -74,7 +75,9 @@ export const adjacentTrack = (
   // The thread's messages, oldest first; or, for a track played from the
   // chat's profile (its Voice or Music tab), the profile's, which come
   // newest first.
-  const inThread = playableIn(faceFor(model.faces, track.chatId).lines)
+  const inThread = playableIn(
+    withLinkItems(faceFor(model.faces, track.chatId).lines),
+  )
   const profile = Option.getOrUndefined(model.profile)
   const playable = inThread.some(line => line.id === track.messageId)
     ? inThread
