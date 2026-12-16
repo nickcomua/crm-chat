@@ -1117,6 +1117,23 @@ test("the desktop app saves from the viewer's Save and the message menu too", ()
   }
 })
 
+test('a login the network ended says so, and its chats stay', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(signedIn, {
+        browserOnline: () => false,
+        connection: { a: 'LoggedOut' },
+        faces: [face('a:1', { order: '10' })],
+      }),
+    )
+      .expect(HtmlLocator.role('status', { name: 'Connection' }))
+      .toHaveText('Logged out. Remove the account and log in again.')
+      .expect(HtmlLocator.role('listitem'))
+      .toHaveCount(3)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('the list shows the connection, pinned chats first, and the Archive', () => {
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, {})

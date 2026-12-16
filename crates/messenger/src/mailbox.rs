@@ -9,6 +9,7 @@ use serde::Serialize;
 use tokio::sync::{mpsc, Notify};
 
 use crate::bootstrap::PageConfig;
+use crate::kept::Undo;
 use crate::ls::sp::{Attachment, AttachmentType, Contact, MessageRow, Row, Thread};
 use crate::ls::{program, Requests, Response, DB_E2EE_METADATA, DB_MAILBOX};
 use crate::meta::dgw::{Dgw, DgwEvent, DgwParams};
@@ -108,6 +109,10 @@ impl Mailbox {
             changed: Arc::new(Notify::new()),
         };
         tokio::spawn(pump(mailbox.clone(), dgw_events, events));
+        let half_open = Undo::new({
+            let dgw = mailbox.dgw.clone();
+            move || dgw.close()
+        });
         for database in [DB_MAILBOX, DB_E2EE_METADATA] {
             mailbox.sync(database);
         }
@@ -127,6 +132,7 @@ impl Mailbox {
                 return Err(Error::Http("the mailbox did not sync in 30 s".to_owned()));
             }
         }
+        half_open.done();
         Ok(mailbox)
     }
 
@@ -232,6 +238,15 @@ impl Mailbox {
     pub fn contact_name(&self, user_id: &str) -> Option<String> {
         let id: i64 = user_id.parse().ok()?;
         self.lock().name_of(id)
+    }
+
+    /// Everyone's names the mailbox knows, by user id.
+    pub fn names(&self) -> HashMap<String, String> {
+        self.lock()
+            .contacts
+            .iter()
+            .filter_map(|(id, contact)| Some((id.to_string(), contact.name.clone()?)))
+            .collect()
     }
 
     /// A message the mailbox has.
