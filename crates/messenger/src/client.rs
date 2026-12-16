@@ -160,6 +160,14 @@ impl Client {
         &self.page.name
     }
 
+    /// A person's name, when the mailbox knows them.
+    pub fn person_name(&self, user_id: &str) -> Option<String> {
+        if user_id == self.user_id() {
+            return Some(self.name().to_owned());
+        }
+        self.mailbox.contact_name(user_id)
+    }
+
     /// The encrypted-chat device number of this client.
     pub fn device(&self) -> u16 {
         self.e2ee.device()

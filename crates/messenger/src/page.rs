@@ -9,8 +9,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use crm_chat_core as core;
@@ -18,10 +18,15 @@ use tokio::sync::{mpsc, Notify};
 
 use crate::{
     BrowserIdentity, Chat, ChatId, ChatKind, Client, ClientOptions, ConnectionState, CookieJar,
-    Event, HistoryCursor, Media, MediaKind, Message, ReceiptPolicy, Session, Upload,
+    Error, Event, HistoryCursor, Media, MediaKind, Message, ReceiptPolicy, Session, Upload,
 };
 
 const POLL_WAIT: Duration = Duration::from_secs(25);
+/// How long a dropped connection waits before it is opened again: doubled
+/// each time, up to the last, until one has held for `STABLE`.
+const RETRY_FIRST: Duration = Duration::from_secs(5);
+const RETRY_LAST: Duration = Duration::from_secs(300);
+const STABLE: Duration = Duration::from_secs(60);
 const HISTORY_LIMIT: usize = 40;
 const OLDER_PAGE: usize = 100;
 const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
@@ -40,7 +45,8 @@ pub struct Accounts {
 /// One open account: the client, and what the page has not fetched yet.
 struct Live {
     id: String,
-    client: Client,
+    /// Replaced when a dropped connection comes back.
+    client: RwLock<Arc<Client>>,
     events: Mutex<Vec<core::LiveEvent>>,
     notify: Notify,
     connection: Mutex<core::Connection>,
@@ -52,6 +58,9 @@ struct Live {
     /// Per chat (Messenger's id): up to when the other side has read, in
     /// Unix seconds.
     read: Mutex<HashMap<String, i64>>,
+    /// When each message the page has seen was sent (ms): the page names an
+    /// older page by its oldest message's id alone.
+    times: Mutex<HashMap<String, i64>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -60,12 +69,12 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// An account id as the page makes them (a UUID): letters, digits, `-` and
 /// `_`, so it names one directory and nothing else.
-fn valid_id(id: &str) -> Result<(), String> {
+pub fn valid_id(id: &str) -> Result<(), String> {
     let ok = !id.is_empty()
         && id.len() <= 80
-        && id
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == '-' || character == '_');
+        && id.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        });
     if ok {
         Ok(())
     } else {
@@ -226,6 +235,13 @@ fn account_of(id: &str, client: &Client) -> core::Account {
 }
 
 impl Live {
+    fn client(&self) -> Arc<Client> {
+        self.client
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+    }
+
     fn push(&self, events: impl IntoIterator<Item = core::LiveEvent>) {
         let mut queue = lock(&self.events);
         let before = queue.len();
@@ -257,6 +273,7 @@ impl Live {
     /// own text; a second file of a message is not shown yet.
     fn message(&self, message: &Message) -> Result<core::Message, String> {
         lock(&self.reactions).insert(message.id.clone(), message.reactions.clone());
+        lock(&self.times).insert(message.id.clone(), message.timestamp_ms);
         let media = match message.media.first() {
             Some(media) => Some(core::Media {
                 kind: media_kind(media.kind),
@@ -281,7 +298,9 @@ impl Live {
             }),
             None => None,
         };
-        let me = self.client.user_id();
+        let client = self.client();
+        let me = client.user_id();
+        let name = |user: &str| client.person_name(user).unwrap_or_default();
         Ok(core::Message {
             id: message.id.clone(),
             text: message.text.clone(),
@@ -290,16 +309,12 @@ impl Live {
             media,
             sender: Some(core::Sender {
                 id: message.sender_id.clone(),
-                name: if message.outgoing {
-                    self.client.name().to_owned()
-                } else {
-                    String::new()
-                },
+                name: name(&message.sender_id),
             }),
             reply: message.reply_to.as_ref().map(|reply| core::Reply {
                 message_id: reply.message_id.clone(),
                 chat_id: String::new(),
-                sender: reply.sender_id.clone().unwrap_or_default(),
+                sender: reply.sender_id.as_deref().map(name).unwrap_or_default(),
                 text: reply.text.clone().unwrap_or_default(),
             }),
             edited: message.edited,
@@ -309,8 +324,27 @@ impl Live {
         })
     }
 
+    fn connection(&self, state: core::Connection) {
+        *lock(&self.connection) = state;
+        self.push([core::LiveEvent::Connection { state }]);
+    }
+
+    /// The chat list as it stands.
+    fn previews(&self) -> Vec<core::ChatPreview> {
+        let read = lock(&self.read).clone();
+        self.client()
+            .chats()
+            .iter()
+            .map(|chat| preview(&self.id, chat, read.get(&chat.id.0).copied().unwrap_or(0)))
+            .collect()
+    }
+
     fn preview_of(&self, chat_id: &ChatId) -> Option<core::LiveEvent> {
-        let chat = self.client.chats().into_iter().find(|chat| chat.id == *chat_id)?;
+        let chat = self
+            .client()
+            .chats()
+            .into_iter()
+            .find(|chat| chat.id == *chat_id)?;
         let read = lock(&self.read).get(&chat_id.0).copied().unwrap_or(0);
         Some(core::LiveEvent::Preview {
             preview: preview(&self.id, &chat, read),
@@ -396,7 +430,7 @@ impl Live {
                 vec![core::LiveEvent::Reactions {
                     chat_id: namespaced(id, &chat_id),
                     message_id,
-                    reactions: reactions(self.client.user_id(), &list),
+                    reactions: reactions(self.client().user_id(), &list),
                     comments: None,
                 }]
             }
@@ -405,7 +439,7 @@ impl Live {
                 reader_id,
                 up_to_ms,
             } => {
-                if reader_id == self.client.user_id() {
+                if reader_id == self.client().user_id() {
                     return Vec::new();
                 }
                 {
@@ -425,13 +459,76 @@ impl Live {
     }
 }
 
-async fn pump(live: std::sync::Weak<Live>, mut events: mpsc::UnboundedReceiver<Event>) {
-    while let Some(event) = events.recv().await {
-        let Some(live) = live.upgrade() else {
-            break;
+/// Passes the client's events on, and opens it again when its connection
+/// drops. Ends when Messenger has logged the account out, or with `live`.
+async fn keep_open(
+    live: std::sync::Weak<Live>,
+    dir: PathBuf,
+    options: ClientOptions,
+    mut events: mpsc::UnboundedReceiver<Event>,
+) {
+    let mut wait = RETRY_FIRST;
+    loop {
+        let opened = Instant::now();
+        loop {
+            let event = events.recv().await;
+            let Some(live) = live.upgrade() else {
+                return;
+            };
+            let Some(event) = event else {
+                break;
+            };
+            let state = match &event {
+                Event::Connection { state } => Some(state.clone()),
+                _ => None,
+            };
+            let page = live.apply(event);
+            live.push(page);
+            match state {
+                Some(ConnectionState::LoggedOut { .. }) => return,
+                Some(ConnectionState::Disconnected { .. }) => break,
+                _ => {}
+            }
+        }
+        // A connection that keeps dropping right away is asked for ever
+        // more rarely.
+        if opened.elapsed() > STABLE {
+            wait = RETRY_FIRST;
+        }
+        events = loop {
+            tokio::time::sleep(wait).await;
+            wait = (wait * 2).min(RETRY_LAST);
+            let Some(live) = live.upgrade() else {
+                return;
+            };
+            live.connection(core::Connection::Connecting);
+            // Both sockets go, and what the old client holds is written
+            // before the new one reads it.
+            let _ = live.client().close();
+            match Client::open(&dir, options.clone()).await {
+                Ok((client, events)) => {
+                    *live
+                        .client
+                        .write()
+                        .unwrap_or_else(|poison| poison.into_inner()) = Arc::new(client);
+                    live.connection(core::Connection::Ready);
+                    let previews = live.previews();
+                    live.push(
+                        previews
+                            .into_iter()
+                            .map(|preview| core::LiveEvent::Preview { preview }),
+                    );
+                    break events;
+                }
+                Err(error) => {
+                    tracing::warn!("messenger: reconnect: {error}");
+                    live.connection(core::Connection::WaitingForNetwork);
+                    if matches!(error, Error::LoggedOut(_) | Error::Session(_)) {
+                        return;
+                    }
+                }
+            }
         };
-        let events = live.apply(event);
-        live.push(events);
     }
 }
 
@@ -448,7 +545,9 @@ fn fresh_part_name() -> String {
 fn part_path(account: &Path, name: &str) -> Result<PathBuf, String> {
     let valid = !name.is_empty()
         && name.len() <= 48
-        && name.bytes().all(|byte| byte.is_ascii_digit() || byte == b'-');
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'-');
     if valid {
         Ok(account.join(PARTS).join(name))
     } else {
@@ -464,6 +563,12 @@ impl Accounts {
             root: root.into(),
             receipts,
             open: tokio::sync::Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn options(&self) -> ClientOptions {
+        ClientOptions {
+            receipts: self.receipts.clone(),
         }
     }
 
@@ -489,15 +594,13 @@ impl Accounts {
         if let Some(live) = open.get(id) {
             return Ok(live.clone());
         }
-        let options = ClientOptions {
-            receipts: self.receipts.clone(),
-        };
-        let (client, events) = Client::open(&self.dir(id), options)
+        let dir = self.dir(id);
+        let (client, events) = Client::open(&dir, self.options())
             .await
             .map_err(|error| error.to_string())?;
         let live = Arc::new(Live {
             id: id.to_owned(),
-            client,
+            client: RwLock::new(Arc::new(client)),
             events: Mutex::new(Vec::new()),
             notify: Notify::new(),
             connection: Mutex::new(core::Connection::Ready),
@@ -505,8 +608,14 @@ impl Accounts {
             files: Mutex::new(Vec::new()),
             reactions: Mutex::new(HashMap::new()),
             read: Mutex::new(HashMap::new()),
+            times: Mutex::new(HashMap::new()),
         });
-        *lock(&live.pump) = Some(tokio::spawn(pump(Arc::downgrade(&live), events)));
+        *lock(&live.pump) = Some(tokio::spawn(keep_open(
+            Arc::downgrade(&live),
+            dir,
+            self.options(),
+            events,
+        )));
         open.insert(id.to_owned(), live.clone());
         Ok(live)
     }
@@ -530,7 +639,7 @@ impl Accounts {
         let mut accounts = Vec::new();
         for id in ids {
             match self.start(&id).await {
-                Ok(live) => accounts.push(account_of(&id, &live.client)),
+                Ok(live) => accounts.push(account_of(&id, &live.client())),
                 Err(error) => tracing::warn!("messenger: restore {id}: {error}"),
             }
         }
@@ -561,7 +670,7 @@ impl Accounts {
             }
         };
         Ok(Some(core::AuthStep::Authorized {
-            account: account_of(id, &live.client),
+            account: account_of(id, &live.client()),
         }))
     }
 
@@ -570,7 +679,7 @@ impl Accounts {
         valid_id(id)?;
         let live = self.open.lock().await.get(id).cloned();
         Ok(live.map(|live| core::AuthStep::Authorized {
-            account: account_of(id, &live.client),
+            account: account_of(id, &live.client()),
         }))
     }
 
@@ -582,9 +691,15 @@ impl Accounts {
 
     /// Disconnects every open account, writing what each still holds.
     pub async fn close(&self) {
-        let open: Vec<Arc<Live>> = self.open.lock().await.drain().map(|(_, live)| live).collect();
+        let open: Vec<Arc<Live>> = self
+            .open
+            .lock()
+            .await
+            .drain()
+            .map(|(_, live)| live)
+            .collect();
         for live in open {
-            if let Err(error) = live.client.close() {
+            if let Err(error) = live.client().close() {
                 tracing::warn!("messenger: close: {error}");
             }
             if let Some(pump) = lock(&live.pump).take() {
@@ -596,7 +711,7 @@ impl Accounts {
     async fn forget(&self, id: &str) -> Result<(), String> {
         valid_id(id)?;
         if let Some(live) = self.open.lock().await.remove(id) {
-            let _ = live.client.close();
+            let _ = live.client().close();
             if let Some(pump) = lock(&live.pump).take() {
                 pump.abort();
             }
@@ -610,18 +725,11 @@ impl Accounts {
 
     pub async fn load_account(&self, id: &str) -> Result<core::Account, String> {
         let live = self.live(id).await?;
-        Ok(account_of(id, &live.client))
+        Ok(account_of(id, &live.client()))
     }
 
     pub async fn chat_previews(&self, id: &str) -> Result<Vec<core::ChatPreview>, String> {
-        let live = self.live(id).await?;
-        let read = lock(&live.read).clone();
-        Ok(live
-            .client
-            .chats()
-            .iter()
-            .map(|chat| preview(id, chat, read.get(&chat.id.0).copied().unwrap_or(0)))
-            .collect())
+        Ok(self.live(id).await?.previews())
     }
 
     /// A chat's newest messages, or up to a page older than `before`,
@@ -636,29 +744,25 @@ impl Accounts {
         let chat = local(id, chat_id)?;
         let cursor = match before {
             Some(before) => {
-                let message = live
-                    .client
-                    .history(&chat, None, OLDER_PAGE.max(HISTORY_LIMIT))
-                    .await
-                    .map_err(|error| error.to_string())?
-                    .messages
-                    .into_iter()
-                    .find(|message| message.id == before);
-                // An older message than this page holds: its time is all
-                // the page knows.
-                Some(match message {
-                    Some(message) => HistoryCursor {
-                        timestamp_ms: message.timestamp_ms,
-                        message_id: message.id,
-                    },
-                    None => return Ok(Vec::new()),
+                let sent = lock(&live.times).get(before).copied();
+                // Only a message this page was given names an older page.
+                let Some(timestamp_ms) = sent else {
+                    return Ok(Vec::new());
+                };
+                Some(HistoryCursor {
+                    timestamp_ms,
+                    message_id: before.to_owned(),
                 })
             }
             None => None,
         };
-        let limit = if before.is_some() { OLDER_PAGE } else { HISTORY_LIMIT };
+        let limit = if before.is_some() {
+            OLDER_PAGE
+        } else {
+            HISTORY_LIMIT
+        };
         let mut page = live
-            .client
+            .client()
             .history(&chat, cursor.as_ref(), limit)
             .await
             .map_err(|error| error.to_string())?
@@ -682,7 +786,8 @@ impl Accounts {
         if lock(&live.events).is_empty() {
             let _ = tokio::time::timeout(POLL_WAIT, notified).await;
         }
-        Ok(std::mem::take(&mut *lock(&live.events)))
+        let events = std::mem::take(&mut *lock(&live.events));
+        Ok(events)
     }
 
     pub async fn send_message(
@@ -695,7 +800,7 @@ impl Accounts {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
         let sent = live
-            .client
+            .client()
             .send_text(&chat, text, reply_to)
             .await
             .map_err(|error| error.to_string())?;
@@ -703,13 +808,18 @@ impl Accounts {
     }
 
     /// Read receipts, in encrypted dialogs (the mailbox's are not sent).
-    pub async fn mark_read(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<(), String> {
+    pub async fn mark_read(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+    ) -> Result<(), String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
         if chat.encrypted_user().is_none() {
             return Ok(());
         }
-        live.client
+        live.client()
             .mark_read(&chat, message_ids)
             .map_err(|error| error.to_string())
     }
@@ -732,12 +842,12 @@ impl Accounts {
     ) -> Result<(), String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
-        live.client
+        live.client()
             .react(&chat, message_id, add.then_some(emoji))
             .await
             .map_err(|error| error.to_string())?;
         // Messenger does not echo this device's own reaction.
-        let me = live.client.user_id().to_owned();
+        let me = live.client().user_id().to_owned();
         let event = Event::Reaction {
             chat_id: chat,
             message_id: message_id.to_owned(),
@@ -760,7 +870,7 @@ impl Accounts {
         let path = dir.join(format!("{file_id}-{}", key.len()));
         if !path.is_file() {
             let bytes = live
-                .client
+                .client()
                 .download(&media)
                 .await
                 .map_err(|error| error.to_string())?;
@@ -855,7 +965,9 @@ impl Accounts {
         let bytes = match &upload.part {
             Some(part) => {
                 let path = part_path(&self.dir(id), part)?;
-                let bytes = tokio::fs::read(&path).await.map_err(|error| error.to_string());
+                let bytes = tokio::fs::read(&path)
+                    .await
+                    .map_err(|error| error.to_string());
                 let _ = tokio::fs::remove_file(&path).await;
                 bytes?
             }
@@ -869,7 +981,7 @@ impl Accounts {
         let kind = upload_kind(upload.kind);
         let dimension = |value: i32| u32::try_from(value).unwrap_or(0);
         let sent = live
-            .client
+            .client()
             .send_media(
                 &chat,
                 Upload {
@@ -888,7 +1000,7 @@ impl Accounts {
         let caption = upload.caption.trim();
         if !caption.is_empty() {
             let text = live
-                .client
+                .client()
                 .send_text(&chat, caption, None)
                 .await
                 .map_err(|error| error.to_string())?;
@@ -923,9 +1035,18 @@ mod tests {
     #[test]
     fn reactions_are_counted_by_emoji() {
         let list = [
-            crate::Reaction { emoji: "👍".into(), sender_id: "1".into() },
-            crate::Reaction { emoji: "👍".into(), sender_id: "2".into() },
-            crate::Reaction { emoji: "❤".into(), sender_id: "2".into() },
+            crate::Reaction {
+                emoji: "👍".into(),
+                sender_id: "1".into(),
+            },
+            crate::Reaction {
+                emoji: "👍".into(),
+                sender_id: "2".into(),
+            },
+            crate::Reaction {
+                emoji: "❤".into(),
+                sender_id: "2".into(),
+            },
         ];
         let rows = reactions("1", &list);
         assert_eq!(rows.len(), 2);

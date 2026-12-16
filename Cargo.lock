@@ -764,6 +764,7 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "bytes",
+ "crm-chat-core",
  "futures-util",
  "hex",
  "hmac",
