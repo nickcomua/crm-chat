@@ -31,6 +31,8 @@ import {
   forwardIcon,
   pinIcon,
 } from './icons'
+import { linkMediaBlock } from './linkMediaView'
+import { linkPreviewCard } from './linkPreviewView'
 import { type Model, customEmojiShown, isServerId, loadedFile } from './main'
 import { albumCell, mediaBubble, mediaLayout } from './mediaView'
 import { Message } from './message'
@@ -594,6 +596,9 @@ const textBubble = (
 ): ReadonlyArray<View.Input<Message>> => [
   ...headerOf(chat, line, first, h),
   line.caption === undefined ? null : fixtureCaption(line.caption, h),
+  line.linkPreview?.aboveText === true
+    ? linkPreviewCard(model, line.linkPreview, h)
+    : null,
   h.span
     .class(
       line.deleted === true
@@ -603,6 +608,10 @@ const textBubble = (
     .children(
       ...richText(line.text, line.entities, customEmojiShown(model), h),
     ),
+  line.linkPreview?.aboveText === true
+    ? null
+    : linkPreviewCard(model, line.linkPreview, h),
+  linkMediaBlock(model, chat.id, line, h),
   timeOf(model, chat.id, line, h),
   earlierTexts(model, chat.id, line, h),
   translation(model, chat.id, line, h),

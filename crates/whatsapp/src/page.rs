@@ -361,6 +361,7 @@ impl Live {
                 entities: Vec::new(),
                 media: None,
                 poll: None,
+                link_preview: None,
             }],
             Update::Deleted {
                 chat_id,

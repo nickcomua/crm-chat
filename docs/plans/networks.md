@@ -90,7 +90,27 @@ TikTok's DM protocol and what it lacks: [tiktok-dm.md](tiktok-dm.md).
   Telegram's link preview, and a tap opens the link.
 - **Spotify is parked**: [KAM-140](https://linear.app/kaminazuma/issue/KAM-140/play-spotify-links-download-the-tracks-audio).
   librespot (Rust, MIT) can download Spotify's own audio with a Premium
-  account; a YouTube Music match is the alternative.
+  account; a YouTube Music match is the alternative. Until then a Spotify
+  link shows Telegram's card only.
+
+How it is built (Telegram messages; other networks' messages have no
+button yet):
+
+- The card is core's `LinkPreview` on the message (TDLib conversion in
+  `crates/telegram/src/link_preview.rs`, drawn by `web/src/linkPreviewView.ts`).
+- `link_media_sites` in `desktop/src/linkmedia.rs` says which links have a
+  button, from the URL; `telegram_link_media` downloads on the press, with
+  progress as a file's, and keeps the files beside kept secret media under
+  negative file ids (`crates/telegram/src/linked.rs`). History, the profile's
+  Media and Music tabs and their counts carry it as the message's
+  `linkMedia`; a forward sends the kept files as new media (an album for a
+  collection), with the message's text as the caption.
+- The page shows each item as a line of its own (`linkItems` in
+  `web/src/linkMedia.ts`), so the bubble, the viewer, the Player and the
+  profile treat it as Telegram's media.
+- Instagram links use the Instagram account in the app, read through
+  `crates/instagram`'s `Session` from `<app data>/instagram/<account>/`.
+  No shell signs Instagram accounts in yet, so today they go logged out.
 
 ## Foundation (landed)
 

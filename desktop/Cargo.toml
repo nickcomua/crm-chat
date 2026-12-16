@@ -19,5 +19,9 @@ crm-chat-telegram = { path = "../crates/telegram" }
 crm-chat-messenger = { path = "../crates/messenger" }
 crm-chat-tiktok = { path = "../crates/tiktok" }
 crm-chat-whatsapp = { path = "../crates/whatsapp" }
+crm-chat-linkmedia = { path = "../crates/linkmedia" }
+crm-chat-instagram = { path = "../crates/instagram" }
+tokio = { version = "1", features = ["fs"] }
+url = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

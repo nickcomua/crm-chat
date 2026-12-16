@@ -1,0 +1,258 @@
+//! Link media: the play and download button on TikTok, Instagram and
+//! YouTube (Shorts, Music) links in Telegram messages (`docs/plans/
+//! networks.md`, "Link media"). `crates/linkmedia` resolves and downloads;
+//! `crates/telegram`'s `linked.rs` keeps the files with the message, so
+//! they show, play, save and forward like Telegram's own media.
+//!
+//! Nothing is fetched until the person presses the button: recognising a
+//! link is the URL alone (`link_media_sites`).
+
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
+
+use crm_chat_core::{LinkMedia, Media, MediaKind, Message};
+use crm_chat_linkmedia as linkmedia;
+use tauri::Manager;
+
+use crate::{client, on_heap};
+
+/// The downloader, made on first use.
+fn downloader(app: &tauri::AppHandle) -> Result<linkmedia::Client, String> {
+    static CLIENT: OnceLock<linkmedia::Client> = OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let mut client = linkmedia::Client::new().map_err(|error| error.to_string())?;
+    if let Some(auth) = instagram_auth(app) {
+        client = client.with_instagram_auth(auth);
+    }
+    Ok(CLIENT.get_or_init(|| client).clone())
+}
+
+/// The person's Instagram login, when an Instagram account is in the app
+/// (`<app data>/instagram/<account>/session.json`, `crates/instagram`):
+/// private posts and fewer refusals. Read each time it is asked for, so a
+/// login made after the app started counts.
+fn instagram_auth(app: &tauri::AppHandle) -> Option<Arc<dyn linkmedia::InstagramAuth>> {
+    let root = app.path().app_data_dir().ok()?.join("instagram");
+    Some(Arc::new(InstagramLogin { root }))
+}
+
+struct InstagramLogin {
+    root: std::path::PathBuf,
+}
+
+impl linkmedia::InstagramAuth for InstagramLogin {
+    fn session(&self) -> Option<linkmedia::InstagramSession> {
+        let site = url::Url::parse(crm_chat_instagram::ORIGIN).ok()?;
+        std::fs::read_dir(&self.root)
+            .ok()?
+            .filter_map(Result::ok)
+            .filter_map(|entry| {
+                crm_chat_instagram::Session::load(&entry.path())
+                    .ok()
+                    .flatten()
+            })
+            .find_map(|session| {
+                Some(linkmedia::InstagramSession {
+                    cookies: session.cookies.header_for(&site)?,
+                    user_agent: Some(session.identity.user_agent.clone()),
+                })
+            })
+    }
+}
+
+/// Which of `urls` have a play or download button, by their site
+/// (`tikTok`, `instagram`, `youTube`, `youTubeMusic`); null for the rest.
+/// The URL alone decides: nothing is fetched.
+#[tauri::command]
+pub(crate) fn link_media_sites(urls: Vec<String>) -> Vec<Option<linkmedia::Site>> {
+    urls.iter().map(|url| linkmedia::recognize(url)).collect()
+}
+
+/// Downloads a message's link (the person pressed play or download) and
+/// keeps it with the message. Returns the message with `linkMedia`.
+/// Progress arrives as `Progress` updates for `progress_id`, an id the
+/// page chose (negative, apart from Telegram's files).
+#[tauri::command]
+pub(crate) async fn telegram_link_media(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_id: String,
+    url: String,
+    progress_id: i32,
+) -> Result<Message, String> {
+    on_heap(async move {
+        let telegram = client(&app)?;
+        let target = telegram.link_target(&id, &chat_id, &message_id)?;
+        if let Some(kept) = target.kept().await {
+            if kept.url == url {
+                return telegram.keep_link_media(&id, &target, kept).await;
+            }
+        }
+        let site = linkmedia::recognize(&url).ok_or("This link has no media to download.")?;
+        let downloader = downloader(&app)?;
+        let resolved = downloader.resolve(&url).await.map_err(public)?;
+        // The page watches this id for the download's progress.
+        let first = progress_id;
+        let total: u64 = resolved.items.iter().filter_map(|item| item.size).sum();
+        let staging = target.staging();
+        let mut media = Vec::with_capacity(resolved.items.len());
+        let mut done_before = 0u64;
+        for (index, item) in resolved.items.iter().enumerate() {
+            let report = |progress: linkmedia::Progress| {
+                let whole = if total > 0 {
+                    total
+                } else {
+                    progress.total.unwrap_or(0)
+                };
+                telegram.link_progress(
+                    &id,
+                    first,
+                    (done_before + progress.done) as i64,
+                    whole as i64,
+                    false,
+                );
+            };
+            let downloaded = downloader
+                .download(item, &staging, report)
+                .await
+                .map_err(public)?;
+            done_before += downloaded.size;
+            let (file_id, path) = target.file(index);
+            move_file(&downloaded.path, &path).await?;
+            media.push(media_of(item, &downloaded, file_id, &resolved));
+        }
+        let _ = tokio::fs::remove_dir_all(&staging).await;
+        telegram.link_progress(&id, first, done_before as i64, done_before as i64, true);
+        let kept = LinkMedia {
+            url,
+            site: site_name(site),
+            title: resolved.title.clone().unwrap_or_default(),
+            author: resolved
+                .author
+                .as_ref()
+                .map(|author| author.name.clone())
+                .unwrap_or_default(),
+            media,
+        };
+        telegram.keep_link_media(&id, &target, kept).await
+    })
+    .await
+}
+
+/// The page's name for a site, as `link_media_sites` gives it.
+fn site_name(site: linkmedia::Site) -> String {
+    serde_json::to_value(site)
+        .ok()
+        .and_then(|name| name.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// What the person sees when a download fails: the downloader's words,
+/// short (they name the site's refusal, never a secret).
+fn public(error: linkmedia::Error) -> String {
+    error.to_string().chars().take(200).collect()
+}
+
+async fn move_file(from: &Path, to: &Path) -> Result<(), String> {
+    let failed = |_| "could not save the media".to_owned();
+    if let Some(dir) = to.parent() {
+        tokio::fs::create_dir_all(dir).await.map_err(failed)?;
+    }
+    if tokio::fs::rename(from, to).await.is_err() {
+        tokio::fs::copy(from, to).await.map_err(failed)?;
+        let _ = tokio::fs::remove_file(from).await;
+    }
+    Ok(())
+}
+
+/// A downloaded item as message media: a video or photo shows in the
+/// bubble, a track plays in the Player.
+fn media_of(
+    item: &linkmedia::Item,
+    downloaded: &linkmedia::Downloaded,
+    file_id: i32,
+    resolved: &linkmedia::LinkMedia,
+) -> Media {
+    let kind = match item.kind {
+        linkmedia::ItemKind::Video => MediaKind::Video,
+        linkmedia::ItemKind::Photo => MediaKind::Photo,
+        linkmedia::ItemKind::Audio => MediaKind::Audio,
+    };
+    let name = match (kind, &resolved.title, &resolved.author) {
+        (MediaKind::Audio, Some(title), Some(author)) => format!("{} – {title}", author.name),
+        (MediaKind::Audio, Some(title), None) => title.clone(),
+        _ => item.file_name.clone(),
+    };
+    Media {
+        kind,
+        file_id,
+        thumb_file_id: None,
+        mini: None,
+        width: item.width.map_or(0, |width| width as i32),
+        height: item.height.map_or(0, |height| height as i32),
+        duration: item
+            .duration
+            .or(resolved.duration)
+            .map_or(0, |seconds| seconds.round() as i32),
+        name,
+        mime: downloaded.mime.clone(),
+        size: downloaded.size as i64,
+        caption: String::new(),
+        secret: false,
+        spoiler: false,
+        destruct: None,
+        kept: true,
+        destroyed: false,
+        waveform: Vec::new(),
+        set_id: None,
+        listened: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crm_chat_linkmedia::InstagramAuth;
+
+    #[test]
+    fn kept_media_names_its_site_as_the_page_does() {
+        assert_eq!(site_name(linkmedia::Site::TikTok), "tikTok");
+        assert_eq!(site_name(linkmedia::Site::Instagram), "instagram");
+        assert_eq!(site_name(linkmedia::Site::YouTube), "youTube");
+        assert_eq!(site_name(linkmedia::Site::YouTubeMusic), "youTubeMusic");
+    }
+
+    #[test]
+    fn instagram_links_use_an_instagram_account_in_the_app() {
+        let root = std::env::temp_dir().join(format!(
+            "crm-chat-linkmedia-ig-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or_default()
+        ));
+        let login = InstagramLogin { root: root.clone() };
+        // No Instagram account: the logged-out route.
+        assert!(login.session().is_none());
+        let cookies = crm_chat_instagram::CookieJar::import(
+            r#"{"sessionid":"s","csrftoken":"c","ds_user_id":"42"}"#,
+            ".instagram.com",
+        )
+        .unwrap();
+        let identity = crm_chat_instagram::BrowserIdentity::default();
+        let user_agent = identity.user_agent.clone();
+        crm_chat_instagram::Session::from_cookies(cookies, identity)
+            .unwrap()
+            .save(&root.join("account"))
+            .unwrap();
+        let session = login.session().expect("the account's session");
+        assert!(session.cookies.contains("sessionid=s"));
+        assert!(session.cookies.contains("ds_user_id=42"));
+        assert_eq!(session.user_agent, Some(user_agent));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

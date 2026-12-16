@@ -3,6 +3,7 @@ use std::pin::Pin;
 use tauri::Manager;
 
 mod files;
+mod linkmedia;
 mod messenger;
 #[cfg(desktop)]
 mod messenger_login;
@@ -1112,6 +1113,8 @@ pub fn run() {
             telegram_upload_part,
             telegram_upload_abort,
             telegram_keep,
+            linkmedia::link_media_sites,
+            linkmedia::telegram_link_media,
             telegram_open_secret,
             telegram_presence,
             telegram_saved_messages,
