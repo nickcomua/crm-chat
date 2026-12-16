@@ -1,0 +1,1315 @@
+//! Domain model for Discord accounts mapped into crm-chat's vocabulary (`GLOSSARY.md`).
+//!
+//! Mapping rules:
+//! - A Discord DM is a [`ChatKind::Dialog`].
+//! - A Discord group DM is a [`ChatKind::Group`].
+//! - A Discord server (guild) is a [`ChatKind::Forum`], and its text channels and threads
+//!   are its [`Topic`]s. A Discord channel is never called a `Channel`.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+use twilight_model::channel::message::{
+    EmojiReactionType, MessageFlags, Reaction as WireReaction,
+};
+use twilight_model::channel::{Attachment, AttachmentFlags, ChannelType, Message as WireMessage};
+use twilight_model::user::User as WireUser;
+
+use crate::proto::gateway::{
+    MessageAckEvent, ReadyGuild, ReadyPayload, WireGuildChannel, WirePrivateChannel,
+};
+use crate::proto::remote_auth::ScannedUser;
+use crate::snowflake;
+use crate::voice;
+
+/// The logged-in Discord account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Account {
+    pub id: String,
+    pub username: String,
+    pub display_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar_url: Option<String>,
+}
+
+/// Kind of chat in the chat list.
+///
+/// Discord servers are [`ChatKind::Forum`] (containing [`Topic`]s);
+/// DMs are [`ChatKind::Dialog`]; group DMs are [`ChatKind::Group`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChatKind {
+    Dialog,
+    Group,
+    Forum,
+}
+
+/// One row of the chat list: a Dialog, a Group, or a Forum (with its Topics).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatPreview {
+    pub id: String,
+    pub title: String,
+    pub kind: ChatKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_message_id: Option<String>,
+    /// Unix seconds of the newest known message (or 0 if none).
+    pub date: i64,
+    pub unread: bool,
+    pub mentions: u32,
+    pub muted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<String>,
+    /// Participant user IDs for a Dialog or Group.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recipient_ids: Vec<String>,
+    /// Topics inside a Forum; empty for Dialogs and Groups.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub topics: Vec<Topic>,
+}
+
+/// Kind of topic inside a Discord Forum (server).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TopicKind {
+    Text,
+    Announcement,
+    Thread,
+    VoiceText,
+}
+
+/// One text topic (channel or thread) inside a Discord Forum (server).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Topic {
+    pub id: String,
+    pub forum_id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    pub position: i32,
+    pub kind: TopicKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_message_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_read_message_id: Option<String>,
+    pub unread: bool,
+    pub mentions: u32,
+    pub muted: bool,
+}
+
+/// A message author.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sender {
+    pub id: String,
+    pub name: String,
+    pub username: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar_url: Option<String>,
+}
+
+/// Quoted message metadata when a message is a reply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reply {
+    pub message_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sender: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+}
+
+/// Kind of media carried by a message, aligned with crm-chat's page model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MediaKind {
+    Photo,
+    Video,
+    Animation,
+    Sticker,
+    Voice,
+    Audio,
+    Document,
+}
+
+/// Media attachment on a Discord message.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Media {
+    pub id: String,
+    pub kind: MediaKind,
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy_url: Option<String>,
+    pub filename: String,
+    pub mime: String,
+    pub size: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_secs: Option<f64>,
+    /// Discord voice message waveform samples (0..=255 per byte).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waveform: Vec<u8>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spoiler: bool,
+}
+
+/// One emoji reaction on a message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reaction {
+    pub emoji: String,
+    pub count: u32,
+    pub chosen: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_id: Option<String>,
+}
+
+/// One message in a Dialog, Group, or Forum Topic.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Message {
+    pub id: String,
+    /// Dialog ID, Group ID, or Forum ID.
+    pub chat_id: String,
+    /// Topic ID when inside a Forum; `None` for Dialogs and Groups.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub topic_id: Option<String>,
+    pub text: String,
+    pub outgoing: bool,
+    /// Unix seconds.
+    pub date: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edited: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edited_date: Option<i64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    pub sender: Sender,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply: Option<Reply>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<Media>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<Reaction>,
+}
+
+/// A page of messages returned by [`crate::Client::history`], newest first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HistoryPage {
+    pub messages: Vec<Message>,
+    /// Pass as `before` to fetch the next older page (`None` when the page is empty).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_before: Option<String>,
+}
+
+/// Gateway connection lifecycle state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ConnectionState {
+    Connecting,
+    Ready,
+    Reconnecting,
+    Disconnected,
+}
+
+/// Live events emitted from Discord's Gateway v9.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "_tag", rename_all_fields = "camelCase")]
+pub enum LiveEvent {
+    Connection {
+        state: ConnectionState,
+    },
+    Message {
+        chat_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        topic_id: Option<String>,
+        message: Box<Message>,
+    },
+    Edited {
+        chat_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        topic_id: Option<String>,
+        message_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        edited_date: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        media: Option<Vec<Media>>,
+    },
+    Deleted {
+        chat_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        topic_id: Option<String>,
+        message_ids: Vec<String>,
+    },
+    ReactionAdded {
+        chat_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        topic_id: Option<String>,
+        message_id: String,
+        user_id: String,
+        emoji: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        custom_id: Option<String>,
+    },
+    ReactionRemoved {
+        chat_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        topic_id: Option<String>,
+        message_id: String,
+        user_id: String,
+        emoji: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        custom_id: Option<String>,
+    },
+    Read {
+        chat_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        topic_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        last_read_message_id: Option<String>,
+        mention_count: u32,
+    },
+    Typing {
+        chat_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        topic_id: Option<String>,
+        user_id: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        user_name: String,
+        timestamp: i64,
+    },
+}
+
+/// Progress updates during QR Remote Auth login.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QrLoginEvent {
+    /// QR fingerprint is ready; user must scan `url` with the Discord phone app.
+    Qr { url: String, fingerprint: String },
+    /// Phone scanned the QR and displayed the confirmation prompt.
+    Scanned(ScannedUser),
+    /// Phone approved the login and the session was saved.
+    Authorized(Account),
+    /// User cancelled login on the phone.
+    Cancelled,
+}
+
+/// Media payload to upload via Discord's 2-step cloud attachment flow.
+#[derive(Debug, Clone)]
+pub struct UploadMedia {
+    pub filename: String,
+    pub mime: String,
+    pub bytes: Vec<u8>,
+    pub description: Option<String>,
+}
+
+/// Constructs a Discord CDN user avatar URL when an avatar hash is present.
+pub fn user_avatar_url(user_id: &str, avatar_hash: Option<&str>) -> Option<String> {
+    let hash = avatar_hash?;
+    let ext = if hash.starts_with("a_") { "gif" } else { "png" };
+    Some(format!(
+        "https://cdn.discordapp.com/avatars/{user_id}/{hash}.{ext}?size=128"
+    ))
+}
+
+/// Constructs a Discord CDN forum (guild) icon URL when an icon hash is present.
+pub fn forum_icon_url(forum_id: &str, icon_hash: Option<&str>) -> Option<String> {
+    let hash = icon_hash?;
+    let ext = if hash.starts_with("a_") { "gif" } else { "png" };
+    Some(format!(
+        "https://cdn.discordapp.com/icons/{forum_id}/{hash}.{ext}?size=128"
+    ))
+}
+
+/// Constructs a Discord CDN group icon URL when an icon hash is present.
+pub fn group_icon_url(group_id: &str, icon_hash: Option<&str>) -> Option<String> {
+    let hash = icon_hash?;
+    Some(format!(
+        "https://cdn.discordapp.com/channel-icons/{group_id}/{hash}.png?size=128"
+    ))
+}
+
+/// Formats a `twilight_model::user::User` into our [`Sender`] model.
+pub fn sender_from_wire(user: &WireUser) -> Sender {
+    let id = user.id.get().to_string();
+    let avatar_str = user.avatar.map(|h| h.to_string());
+    let name = user
+        .global_name
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&user.name)
+        .to_owned();
+    Sender {
+        avatar_url: user_avatar_url(&id, avatar_str.as_deref()),
+        id,
+        name,
+        username: user.name.clone(),
+    }
+}
+
+/// Converts a `twilight_model::user::User` into our [`Account`] model.
+pub fn account_from_wire(user: &WireUser) -> Account {
+    let id = user.id.get().to_string();
+    let avatar_str = user.avatar.map(|h| h.to_string());
+    let display_name = user
+        .global_name
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&user.name)
+        .to_owned();
+    Account {
+        avatar_url: user_avatar_url(&id, avatar_str.as_deref()),
+        id,
+        username: user.name.clone(),
+        display_name,
+    }
+}
+
+/// Converts a `twilight_model::channel::Attachment` into our [`Media`] model.
+pub fn media_from_wire(att: &Attachment, is_voice_message: bool) -> Media {
+    let mime = att
+        .content_type
+        .clone()
+        .unwrap_or_else(|| guess_mime(&att.filename).to_owned());
+    let mime_base = mime.split(';').next().unwrap_or(&mime).trim();
+    let kind = if is_voice_message || att.waveform.is_some() {
+        MediaKind::Voice
+    } else if mime_base == "image/gif" {
+        MediaKind::Animation
+    } else if mime_base.starts_with("image/") {
+        MediaKind::Photo
+    } else if mime_base.starts_with("video/") {
+        MediaKind::Video
+    } else if mime_base.starts_with("audio/") {
+        MediaKind::Audio
+    } else {
+        MediaKind::Document
+    };
+    let spoiler = att.filename.starts_with("SPOILER_")
+        || att
+            .flags
+            .is_some_and(|flags| flags.contains(AttachmentFlags::IS_SPOILER));
+    let waveform = att
+        .waveform
+        .as_deref()
+        .map(voice::decode_waveform)
+        .unwrap_or_default();
+
+    Media {
+        id: att.id.get().to_string(),
+        kind,
+        url: att.url.clone(),
+        proxy_url: (!att.proxy_url.is_empty()).then(|| att.proxy_url.clone()),
+        filename: att.filename.clone(),
+        mime,
+        size: att.size,
+        width: att.width.and_then(|v| u32::try_from(v).ok()),
+        height: att.height.and_then(|v| u32::try_from(v).ok()),
+        duration_secs: att.duration_secs,
+        waveform,
+        spoiler,
+    }
+}
+
+/// Converts a `twilight_model::channel::message::Reaction` into our [`Reaction`] model.
+pub fn reaction_from_wire(reaction: &WireReaction) -> Reaction {
+    let (emoji, custom_id) = emoji_parts(&reaction.emoji);
+    Reaction {
+        emoji,
+        count: u32::try_from(reaction.count).unwrap_or(u32::MAX),
+        chosen: reaction.me || reaction.me_burst,
+        custom_id,
+    }
+}
+
+/// Extracts `(emoji_name, optional_custom_id)` from `EmojiReactionType`.
+pub fn emoji_parts(emoji: &EmojiReactionType) -> (String, Option<String>) {
+    match emoji {
+        EmojiReactionType::Unicode { name } => (name.clone(), None),
+        EmojiReactionType::Custom { id, name, .. } => (
+            name.clone().unwrap_or_else(|| id.get().to_string()),
+            Some(id.get().to_string()),
+        ),
+    }
+}
+
+/// Converts a `twilight_model::channel::Message` into our domain [`Message`].
+///
+/// `forum_id_override` supplies the Forum ID when known from local state (for example
+/// on REST history responses where Discord omits `guild_id`).
+pub fn message_from_wire(
+    wire: &WireMessage,
+    self_user_id: &str,
+    forum_id_override: Option<&str>,
+) -> Message {
+    let channel_id = wire.channel_id.get().to_string();
+    let guild_id = wire
+        .guild_id
+        .map(|g| g.get().to_string())
+        .or_else(|| forum_id_override.map(ToOwned::to_owned));
+
+    let (chat_id, topic_id) = match guild_id {
+        Some(forum_id) => (forum_id, Some(channel_id)),
+        None => (channel_id, None),
+    };
+
+    let is_voice = wire
+        .flags
+        .is_some_and(|f| f.contains(MessageFlags::IS_VOICE_MESSAGE));
+    let mut media: Vec<Media> = wire
+        .attachments
+        .iter()
+        .map(|att| media_from_wire(att, is_voice))
+        .collect();
+
+    for sticker in &wire.sticker_items {
+        let sid = sticker.id.get().to_string();
+        media.push(Media {
+            id: sid.clone(),
+            kind: MediaKind::Sticker,
+            url: format!("https://media.discordapp.net/stickers/{sid}.png?size=160"),
+            proxy_url: None,
+            filename: format!("{}.png", sticker.name),
+            mime: "image/png".to_owned(),
+            size: 0,
+            width: Some(160),
+            height: Some(160),
+            duration_secs: None,
+            waveform: Vec::new(),
+            spoiler: false,
+        });
+    }
+
+    let reply = wire.reference.as_ref().and_then(|reference| {
+        let ref_msg_id = reference.message_id?.get().to_string();
+        let ref_target_id = reference.channel_id.map(|c| c.get().to_string());
+        let (sender, text) = wire
+            .referenced_message
+            .as_ref()
+            .map(|rm| {
+                let s = sender_from_wire(&rm.author).name;
+                (s, rm.content.clone())
+            })
+            .unwrap_or_default();
+        Some(Reply {
+            message_id: ref_msg_id,
+            target_id: ref_target_id,
+            sender,
+            text,
+        })
+    });
+
+    let sender = sender_from_wire(&wire.author);
+    let outgoing = sender.id == self_user_id;
+
+    Message {
+        id: wire.id.get().to_string(),
+        chat_id,
+        topic_id,
+        text: wire.content.clone(),
+        outgoing,
+        date: wire.timestamp.as_secs(),
+        edited: wire.edited_timestamp.is_some(),
+        edited_date: wire.edited_timestamp.map(|ts| ts.as_secs()),
+        pinned: wire.pinned,
+        sender,
+        reply,
+        media,
+        reactions: wire.reactions.iter().map(reaction_from_wire).collect(),
+    }
+}
+
+/// Guesses a reasonable MIME type from a filename extension.
+pub fn guess_mime(filename: &str) -> &'static str {
+    let ext = filename
+        .rsplit('.')
+        .next()
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "ogg" | "opus" => "audio/ogg",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "m4a" => "audio/mp4",
+        "pdf" => "application/pdf",
+        "txt" | "md" => "text/plain",
+        "json" => "application/json",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Read-state record cached per Dialog, Group, or Forum Topic.
+#[derive(Debug, Clone, Default)]
+pub struct CachedReadState {
+    pub last_read_message_id: Option<String>,
+    pub mention_count: u32,
+}
+
+/// In-memory synchronized state built from Gateway `READY` and kept fresh by live dispatches.
+#[derive(Debug, Default)]
+pub struct ClientStateCache {
+    pub account: Option<Account>,
+    pub users: HashMap<String, Sender>,
+    pub dialogs_and_groups: BTreeMap<String, ChatPreview>,
+    pub forums: BTreeMap<String, ChatPreview>,
+    /// Maps a Topic's snowflake ID to its owning Forum's snowflake ID.
+    pub topic_to_forum: HashMap<String, String>,
+    pub read_states: HashMap<String, CachedReadState>,
+    pub muted_forums: HashSet<String>,
+    pub muted_targets: HashSet<String>,
+}
+
+impl ClientStateCache {
+    /// Populates the state cache from a Gateway `READY` payload.
+    pub fn apply_ready(&mut self, ready: &ReadyPayload) {
+        let account = account_from_wire(&ready.user);
+        let self_id = account.id.clone();
+        self.users
+            .insert(self_id.clone(), sender_from_wire(&ready.user));
+        self.account = Some(account);
+
+        for user in &ready.users {
+            self.users
+                .insert(user.id.get().to_string(), sender_from_wire(user));
+        }
+
+        self.read_states.clear();
+        if let Some(read_state) = &ready.read_state {
+            for entry in read_state.entries() {
+                // Skip non-channel read states (read_state_type != 0 when specified).
+                if entry.read_state_type.is_some_and(|t| t != 0) {
+                    continue;
+                }
+                self.read_states.insert(
+                    entry.id.clone(),
+                    CachedReadState {
+                        last_read_message_id: entry
+                            .last_message_id
+                            .clone()
+                            .or_else(|| entry.last_acked_id.clone()),
+                        mention_count: u32::try_from(entry.mention_count.unwrap_or(0).max(0))
+                            .unwrap_or(u32::MAX),
+                    },
+                );
+            }
+        }
+
+        self.muted_forums.clear();
+        self.muted_targets.clear();
+        if let Some(settings) = &ready.user_guild_settings {
+            for entry in settings.entries() {
+                if let Some(guild_id) = &entry.guild_id {
+                    if entry.muted {
+                        self.muted_forums.insert(guild_id.clone());
+                    }
+                }
+                for ov in &entry.channel_overrides {
+                    if ov.muted {
+                        self.muted_targets.insert(ov.channel_id.clone());
+                    }
+                }
+            }
+        }
+
+        self.dialogs_and_groups.clear();
+        for ch in &ready.private_channels {
+            if let Some(chat) = self.build_private_chat(ch, &self_id) {
+                self.dialogs_and_groups.insert(chat.id.clone(), chat);
+            }
+        }
+
+        self.forums.clear();
+        self.topic_to_forum.clear();
+        for guild in &ready.guilds {
+            if guild.unavailable {
+                continue;
+            }
+            let forum = self.build_forum(guild);
+            for topic in &forum.topics {
+                self.topic_to_forum
+                    .insert(topic.id.clone(), forum.id.clone());
+            }
+            self.forums.insert(forum.id.clone(), forum);
+        }
+    }
+
+    /// Merges REST-fetched private channels (`GET /users/@me/channels`) into the cache.
+    pub fn merge_private_channels(&mut self, channels: &[WirePrivateChannel]) {
+        let self_id = self
+            .account
+            .as_ref()
+            .map(|a| a.id.clone())
+            .unwrap_or_default();
+        for ch in channels {
+            for user in &ch.recipients {
+                self.users
+                    .insert(user.id.get().to_string(), sender_from_wire(user));
+            }
+            if let Some(chat) = self.build_private_chat(ch, &self_id) {
+                self.dialogs_and_groups.insert(chat.id.clone(), chat);
+            }
+        }
+    }
+
+    fn build_private_chat(&self, ch: &WirePrivateChannel, self_id: &str) -> Option<ChatPreview> {
+        let kind = match ch.kind {
+            ChannelType::Private => ChatKind::Dialog,
+            ChannelType::Group => ChatKind::Group,
+            _ => return None,
+        };
+
+        let mut recipient_ids: Vec<String> = if !ch.recipient_ids.is_empty() {
+            ch.recipient_ids.clone()
+        } else {
+            ch.recipients
+                .iter()
+                .map(|u| u.id.get().to_string())
+                .collect()
+        };
+        recipient_ids.retain(|id| id != self_id);
+
+        let resolve_name = |uid: &str| -> String {
+            if let Some(u) = ch.recipients.iter().find(|u| u.id.get().to_string() == uid) {
+                return sender_from_wire(u).name;
+            }
+            self.users
+                .get(uid)
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| format!("User {uid}"))
+        };
+
+        let title = match kind {
+            ChatKind::Dialog => recipient_ids
+                .first()
+                .map(|uid| resolve_name(uid))
+                .unwrap_or_else(|| "Dialog".to_owned()),
+            ChatKind::Group => ch
+                .name
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| {
+                    let names: Vec<String> = recipient_ids.iter().map(|id| resolve_name(id)).collect();
+                    if names.is_empty() {
+                        format!("Group {}", ch.id)
+                    } else {
+                        names.join(", ")
+                    }
+                }),
+            ChatKind::Forum => unreachable!(),
+        };
+
+        let icon_url = match kind {
+            ChatKind::Dialog => recipient_ids.first().and_then(|uid| {
+                ch.recipients
+                    .iter()
+                    .find(|u| u.id.get().to_string() == *uid)
+                    .and_then(|u| sender_from_wire(u).avatar_url)
+                    .or_else(|| self.users.get(uid).and_then(|u| u.avatar_url.clone()))
+            }),
+            ChatKind::Group => group_icon_url(&ch.id, ch.icon.as_deref()),
+            ChatKind::Forum => None,
+        };
+
+        let rs = self.read_states.get(&ch.id);
+        let unread = is_unread(
+            ch.last_message_id.as_deref(),
+            rs.and_then(|r| r.last_read_message_id.as_deref()),
+        );
+        let mentions = rs.map_or(0, |r| r.mention_count);
+        let date = ch
+            .last_message_id
+            .as_deref()
+            .and_then(snowflake::timestamp_secs_str)
+            .unwrap_or(0);
+
+        Some(ChatPreview {
+            id: ch.id.clone(),
+            title,
+            kind,
+            last_message_id: ch.last_message_id.clone(),
+            date,
+            unread,
+            mentions,
+            muted: self.muted_targets.contains(&ch.id),
+            icon_url,
+            recipient_ids,
+            topics: Vec::new(),
+        })
+    }
+
+    fn build_forum(&self, guild: &ReadyGuild) -> ChatPreview {
+        let mut categories: HashMap<String, (i32, String)> = HashMap::new();
+        for ch in &guild.channels {
+            if is_hidden_channel(ch.name.as_deref()) {
+                continue;
+            }
+            if ch.kind == ChannelType::GuildCategory {
+                categories.insert(
+                    ch.id.clone(),
+                    (ch.position, ch.name.clone().unwrap_or_default()),
+                );
+            }
+        }
+
+        let forum_muted = self.muted_forums.contains(&guild.id);
+        let mut topics = Vec::new();
+        for ch in guild.channels.iter().chain(guild.threads.iter()) {
+            if is_hidden_channel(ch.name.as_deref()) {
+                continue;
+            }
+            let Some(kind) = topic_kind_of(ch.kind) else {
+                continue;
+            };
+            let category = ch
+                .parent_id
+                .as_ref()
+                .and_then(|pid| categories.get(pid).map(|(_, name)| name.clone()));
+            let rs = self.read_states.get(&ch.id);
+            let last_read = rs.and_then(|r| r.last_read_message_id.clone());
+            let unread = is_unread(ch.last_message_id.as_deref(), last_read.as_deref());
+            let mentions = rs.map_or(0, |r| r.mention_count);
+
+            topics.push(Topic {
+                id: ch.id.clone(),
+                forum_id: guild.id.clone(),
+                name: ch.name.clone().unwrap_or_else(|| ch.id.clone()),
+                description: ch.topic.clone().unwrap_or_default(),
+                category,
+                position: ch.position,
+                kind,
+                last_message_id: ch.last_message_id.clone(),
+                last_read_message_id: last_read,
+                unread,
+                mentions,
+                muted: forum_muted || self.muted_targets.contains(&ch.id),
+            });
+        }
+
+        topics.sort_by(|a, b| {
+            a.category
+                .cmp(&b.category)
+                .then_with(|| a.position.cmp(&b.position))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+
+        let newest_msg = topics
+            .iter()
+            .filter_map(|t| t.last_message_id.as_deref())
+            .filter_map(|id| snowflake::parse_id(id).ok().map(|n| (n, id)))
+            .max_by_key(|(n, _)| *n)
+            .map(|(_, id)| id.to_owned());
+        let date = newest_msg
+            .as_deref()
+            .and_then(snowflake::timestamp_secs_str)
+            .unwrap_or(0);
+        let unread = topics.iter().any(|t| t.unread && !t.muted);
+        let mentions = topics.iter().map(|t| t.mentions).sum();
+
+        ChatPreview {
+            id: guild.id.clone(),
+            title: guild.display_name(),
+            kind: ChatKind::Forum,
+            last_message_id: newest_msg,
+            date,
+            unread,
+            mentions,
+            muted: forum_muted,
+            icon_url: forum_icon_url(&guild.id, guild.icon_hash()),
+            recipient_ids: Vec::new(),
+            topics,
+        }
+    }
+
+    /// Updates cached unread/last-message state when a new message arrives.
+    pub fn on_message(&mut self, msg: &Message) {
+        self.users
+            .insert(msg.sender.id.clone(), msg.sender.clone());
+
+        let target_id = msg.topic_id.as_deref().unwrap_or(&msg.chat_id);
+        if msg.outgoing {
+            let entry = self.read_states.entry(target_id.to_owned()).or_default();
+            entry.last_read_message_id = Some(msg.id.clone());
+            entry.mention_count = 0;
+        }
+
+        if let Some(chat) = self.dialogs_and_groups.get_mut(&msg.chat_id) {
+            chat.last_message_id = Some(msg.id.clone());
+            chat.date = msg.date;
+            chat.unread = !msg.outgoing;
+        } else if let Some(forum) = self.forums.get_mut(&msg.chat_id) {
+            if let Some(topic_id) = &msg.topic_id {
+                if let Some(topic) = forum.topics.iter_mut().find(|t| t.id == *topic_id) {
+                    topic.last_message_id = Some(msg.id.clone());
+                    if msg.outgoing {
+                        topic.last_read_message_id = Some(msg.id.clone());
+                        topic.unread = false;
+                        topic.mentions = 0;
+                    } else {
+                        topic.unread = true;
+                    }
+                }
+            }
+            forum.last_message_id = Some(msg.id.clone());
+            forum.date = forum.date.max(msg.date);
+            forum.unread = forum.topics.iter().any(|t| t.unread && !t.muted);
+        }
+    }
+
+    /// Updates cached read state on `MESSAGE_ACK`.
+    pub fn on_ack(&mut self, ack: &MessageAckEvent) -> (String, Option<String>) {
+        let entry = self.read_states.entry(ack.channel_id.clone()).or_default();
+        if ack.message_id.is_some() {
+            entry.last_read_message_id = ack.message_id.clone();
+        }
+        if let Some(m) = ack.mention_count {
+            entry.mention_count = m;
+        } else {
+            entry.mention_count = 0;
+        }
+
+        if let Some(chat) = self.dialogs_and_groups.get_mut(&ack.channel_id) {
+            chat.unread = is_unread(
+                chat.last_message_id.as_deref(),
+                entry.last_read_message_id.as_deref(),
+            );
+            chat.mentions = entry.mention_count;
+            return (chat.id.clone(), None);
+        }
+
+        if let Some(forum_id) = self.topic_to_forum.get(&ack.channel_id).cloned() {
+            if let Some(forum) = self.forums.get_mut(&forum_id) {
+                if let Some(topic) = forum.topics.iter_mut().find(|t| t.id == ack.channel_id) {
+                    topic.last_read_message_id = entry.last_read_message_id.clone();
+                    topic.unread = is_unread(
+                        topic.last_message_id.as_deref(),
+                        topic.last_read_message_id.as_deref(),
+                    );
+                    topic.mentions = entry.mention_count;
+                }
+                forum.unread = forum.topics.iter().any(|t| t.unread && !t.muted);
+                forum.mentions = forum.topics.iter().map(|t| t.mentions).sum();
+            }
+            return (forum_id, Some(ack.channel_id.clone()));
+        }
+
+        (ack.channel_id.clone(), None)
+    }
+
+    /// Resolves `(chat_id, topic_id)` for a raw Discord channel ID and optional guild ID.
+    pub fn resolve_route(
+        &self,
+        channel_id: &str,
+        guild_id: Option<&str>,
+    ) -> (String, Option<String>) {
+        if let Some(gid) = guild_id {
+            return (gid.to_owned(), Some(channel_id.to_owned()));
+        }
+        if let Some(forum_id) = self.topic_to_forum.get(channel_id) {
+            return (forum_id.clone(), Some(channel_id.to_owned()));
+        }
+        (channel_id.to_owned(), None)
+    }
+
+    /// Upserts a newly created/updated guild topic in local cache.
+    pub fn upsert_guild_topic(&mut self, ch: &WireGuildChannel) {
+        if is_hidden_channel(ch.name.as_deref()) {
+            return;
+        }
+        let Some(forum_id) = ch.guild_id.as_deref() else {
+            return;
+        };
+        let Some(kind) = topic_kind_of(ch.kind) else {
+            return;
+        };
+        let Some(forum) = self.forums.get_mut(forum_id) else {
+            return;
+        };
+        self.topic_to_forum
+            .insert(ch.id.clone(), forum_id.to_owned());
+        if let Some(existing) = forum.topics.iter_mut().find(|t| t.id == ch.id) {
+            if let Some(name) = &ch.name {
+                existing.name = name.clone();
+            }
+            if let Some(desc) = &ch.topic {
+                existing.description = desc.clone();
+            }
+            existing.position = ch.position;
+            if ch.last_message_id.is_some() {
+                existing.last_message_id = ch.last_message_id.clone();
+            }
+        } else {
+            forum.topics.push(Topic {
+                id: ch.id.clone(),
+                forum_id: forum_id.to_owned(),
+                name: ch.name.clone().unwrap_or_else(|| ch.id.clone()),
+                description: ch.topic.clone().unwrap_or_default(),
+                category: None,
+                position: ch.position,
+                kind,
+                last_message_id: ch.last_message_id.clone(),
+                last_read_message_id: None,
+                unread: false,
+                mentions: 0,
+                muted: forum.muted || self.muted_targets.contains(&ch.id),
+            });
+        }
+    }
+
+    /// Returns all chats (Dialogs, Groups, Forums) sorted by newest activity first.
+    pub fn all_chats(&self) -> Vec<ChatPreview> {
+        let mut chats: Vec<ChatPreview> = self
+            .dialogs_and_groups
+            .values()
+            .chain(self.forums.values())
+            .cloned()
+            .collect();
+        chats.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| a.title.cmp(&b.title)));
+        chats
+    }
+
+    /// Returns all Topics belonging to a Forum.
+    pub fn forum_topics(&self, forum_id: &str) -> Vec<Topic> {
+        self.forums
+            .get(forum_id)
+            .map(|f| f.topics.clone())
+            .unwrap_or_default()
+    }
+}
+
+/// Discord replaces inaccessible guild channel names with `"___hidden___"` in
+/// `READY` payloads when the user lacks `VIEW_CHANNEL`.
+fn is_hidden_channel(name: Option<&str>) -> bool {
+    name == Some("___hidden___")
+}
+
+fn topic_kind_of(kind: ChannelType) -> Option<TopicKind> {
+    match kind {
+        ChannelType::GuildText => Some(TopicKind::Text),
+        ChannelType::GuildAnnouncement => Some(TopicKind::Announcement),
+        ChannelType::PublicThread
+        | ChannelType::PrivateThread
+        | ChannelType::AnnouncementThread => Some(TopicKind::Thread),
+        ChannelType::GuildVoice | ChannelType::GuildStageVoice => Some(TopicKind::VoiceText),
+        _ => None,
+    }
+}
+
+fn is_unread(last_message_id: Option<&str>, last_read_message_id: Option<&str>) -> bool {
+    let Some(last) = last_message_id.and_then(|s| snowflake::parse_id(s).ok()) else {
+        return false;
+    };
+    let read = last_read_message_id
+        .and_then(|s| snowflake::parse_id(s).ok())
+        .unwrap_or(0);
+    last > read
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_ready_into_dialogs_groups_and_forums_with_topics() {
+        let raw = r#"{
+          "v": 9,
+          "session_id": "s1",
+          "user": {
+            "id": "10",
+            "username": "me",
+            "discriminator": "0",
+            "global_name": "Me",
+            "avatar": null
+          },
+          "users": [
+            { "id": "20", "username": "alice", "discriminator": "0", "global_name": "Alice", "avatar": null },
+            { "id": "30", "username": "bob", "discriminator": "0", "global_name": "Bob", "avatar": null }
+          ],
+          "private_channels": [
+            { "id": "100", "type": 1, "last_message_id": "500000000000000000", "recipient_ids": ["20"] },
+            { "id": "101", "type": 3, "name": "Crew", "last_message_id": "600000000000000000", "recipient_ids": ["20", "30"] }
+          ],
+          "guilds": [
+            {
+              "id": "200",
+              "properties": { "id": "200", "name": "Dev Server", "icon": null },
+              "channels": [
+                { "id": "201", "type": 4, "name": "Channels", "position": 0 },
+                { "id": "202", "type": 0, "name": "general", "topic": "Main", "position": 1, "parent_id": "201", "last_message_id": "700000000000000000" },
+                { "id": "203", "type": 5, "name": "news", "position": 2, "parent_id": "201", "last_message_id": "400000000000000000" }
+              ]
+            }
+          ],
+          "read_state": {
+            "version": 1,
+            "partial": false,
+            "entries": [
+              { "id": "100", "last_message_id": "400000000000000000", "mention_count": 1 },
+              { "id": "202", "last_message_id": "700000000000000000", "mention_count": 0 }
+            ]
+          }
+        }"#;
+        let ready: ReadyPayload = serde_json::from_str(raw).unwrap();
+        let mut cache = ClientStateCache::default();
+        cache.apply_ready(&ready);
+
+        let chats = cache.all_chats();
+        assert_eq!(chats.len(), 3);
+
+        let dialog = chats.iter().find(|c| c.id == "100").unwrap();
+        assert_eq!(dialog.kind, ChatKind::Dialog);
+        assert_eq!(dialog.title, "Alice");
+        assert!(dialog.unread);
+        assert_eq!(dialog.mentions, 1);
+
+        let group = chats.iter().find(|c| c.id == "101").unwrap();
+        assert_eq!(group.kind, ChatKind::Group);
+        assert_eq!(group.title, "Crew");
+
+        let forum = chats.iter().find(|c| c.id == "200").unwrap();
+        assert_eq!(forum.kind, ChatKind::Forum);
+        assert_eq!(forum.title, "Dev Server");
+        assert_eq!(forum.topics.len(), 2);
+        assert_eq!(forum.topics[0].name, "general");
+        assert_eq!(forum.topics[0].category.as_deref(), Some("Channels"));
+        assert!(!forum.topics[0].unread);
+        assert_eq!(forum.topics[1].name, "news");
+        assert_eq!(forum.topics[1].kind, TopicKind::Announcement);
+        assert!(forum.topics[1].unread);
+    }
+
+    #[test]
+    fn converts_twilight_message_with_voice_reply_and_reactions() {
+        let raw = r#"{
+          "id": "900000000000000001",
+          "channel_id": "202",
+          "guild_id": "200",
+          "author": {
+            "id": "20",
+            "username": "alice",
+            "discriminator": "0",
+            "global_name": "Alice",
+            "avatar": null
+          },
+          "content": "",
+          "timestamp": "2026-01-15T12:00:00.000000+00:00",
+          "edited_timestamp": null,
+          "tts": false,
+          "mention_everyone": false,
+          "mentions": [],
+          "mention_roles": [],
+          "attachments": [
+            {
+              "id": "900000000000000002",
+              "filename": "voice-message.ogg",
+              "size": 12345,
+              "url": "https://cdn.discordapp.com/attachments/202/900/voice-message.ogg?ex=1&is=2&hm=3",
+              "proxy_url": "https://media.discordapp.net/attachments/202/900/voice-message.ogg",
+              "content_type": "audio/ogg",
+              "duration_secs": 3.5,
+              "waveform": "AAECAw=="
+            }
+          ],
+          "embeds": [],
+          "reactions": [
+            {
+              "count": 2,
+              "count_details": { "burst": 0, "normal": 2 },
+              "me": true,
+              "me_burst": false,
+              "emoji": { "id": null, "name": "🔥" },
+              "burst_colors": []
+            }
+          ],
+          "pinned": false,
+          "type": 19,
+          "flags": 8192,
+          "message_reference": {
+            "type": 0,
+            "message_id": "899999999999999999",
+            "channel_id": "202",
+            "guild_id": "200"
+          },
+          "referenced_message": {
+            "id": "899999999999999999",
+            "channel_id": "202",
+            "author": {
+              "id": "10",
+              "username": "me",
+              "discriminator": "0",
+              "global_name": "Me",
+              "avatar": null
+            },
+            "content": "ping",
+            "timestamp": "2026-01-15T11:59:00.000000+00:00",
+            "edited_timestamp": null,
+            "tts": false,
+            "mention_everyone": false,
+            "mentions": [],
+            "mention_roles": [],
+            "attachments": [],
+            "embeds": [],
+            "pinned": false,
+            "type": 0
+          }
+        }"#;
+
+        let wire: WireMessage = serde_json::from_str(raw).expect("twilight message parse");
+        let msg = message_from_wire(&wire, "10", None);
+        assert_eq!(msg.chat_id, "200");
+        assert_eq!(msg.topic_id.as_deref(), Some("202"));
+        assert!(!msg.outgoing);
+        assert_eq!(msg.media.len(), 1);
+        assert_eq!(msg.media[0].kind, MediaKind::Voice);
+        assert_eq!(msg.media[0].duration_secs, Some(3.5));
+        assert_eq!(msg.media[0].waveform, vec![0, 1, 2, 3]);
+        assert_eq!(msg.reactions.len(), 1);
+        assert_eq!(msg.reactions[0].emoji, "🔥");
+        assert!(msg.reactions[0].chosen);
+        let reply = msg.reply.expect("reply");
+        assert_eq!(reply.message_id, "899999999999999999");
+        assert_eq!(reply.sender, "Me");
+        assert_eq!(reply.text, "ping");
+    }
+
+    #[test]
+    fn updates_read_states_and_routes_on_live_messages_and_acks() {
+        let ready: ReadyPayload = serde_json::from_str(
+            r#"{
+              "v": 9,
+              "session_id": "s2",
+              "user": { "id": "10", "username": "me", "discriminator": "0", "avatar": null },
+              "users": [
+                { "id": "20", "username": "alice", "discriminator": "0", "avatar": null }
+              ],
+              "private_channels": [
+                { "id": "100", "type": 1, "last_message_id": "500", "recipient_ids": ["20"] }
+              ],
+              "guilds": [
+                {
+                  "id": "200",
+                  "properties": { "id": "200", "name": "Club", "icon": null },
+                  "channels": [
+                    { "id": "202", "type": 0, "name": "general", "position": 0, "last_message_id": "500" }
+                  ]
+                }
+              ],
+              "read_state": {
+                "version": 1,
+                "entries": [
+                  { "id": "100", "last_message_id": "500", "mention_count": 0 },
+                  { "id": "202", "last_message_id": "500", "mention_count": 0 }
+                ]
+              }
+            }"#,
+        )
+        .unwrap();
+
+        let mut cache = ClientStateCache::default();
+        cache.apply_ready(&ready);
+        assert_eq!(cache.resolve_route("202", None), ("200".into(), Some("202".into())));
+        assert_eq!(cache.resolve_route("100", None), ("100".into(), None));
+
+        // Incoming message in forum topic marks topic and forum unread.
+        cache.on_message(&Message {
+            id: "600".into(),
+            chat_id: "200".into(),
+            topic_id: Some("202".into()),
+            text: "hi".into(),
+            outgoing: false,
+            date: 1_700_000_000,
+            edited: false,
+            edited_date: None,
+            pinned: false,
+            sender: Sender {
+                id: "20".into(),
+                name: "alice".into(),
+                username: "alice".into(),
+                avatar_url: None,
+            },
+            reply: None,
+            media: Vec::new(),
+            reactions: Vec::new(),
+        });
+        assert!(cache.forum_topics("200")[0].unread);
+        assert!(cache.forums.get("200").unwrap().unread);
+
+        // Ack clears unread on both the topic and the owning forum.
+        let routed = cache.on_ack(&MessageAckEvent {
+            channel_id: "202".into(),
+            message_id: Some("600".into()),
+            mention_count: Some(0),
+        });
+        assert_eq!(routed, ("200".into(), Some("202".into())));
+        assert!(!cache.forum_topics("200")[0].unread);
+        assert!(!cache.forums.get("200").unwrap().unread);
+
+        // Upserting a newly created topic adds it to the forum and topic_to_forum map.
+        cache.upsert_guild_topic(&WireGuildChannel {
+            id: "205".into(),
+            kind: ChannelType::GuildText,
+            guild_id: Some("200".into()),
+            name: Some("random".into()),
+            topic: Some("Off-topic".into()),
+            position: 1,
+            parent_id: None,
+            last_message_id: None,
+        });
+        assert_eq!(cache.forum_topics("200").len(), 2);
+        assert_eq!(cache.resolve_route("205", None), ("200".into(), Some("205".into())));
+    }
+
+    #[test]
+    fn hides_inaccessible_hidden_channels() {
+        let ready: ReadyPayload = serde_json::from_str(
+            r#"{
+              "v": 9,
+              "session_id": "s3",
+              "user": { "id": "10", "username": "me", "discriminator": "0", "avatar": null },
+              "users": [],
+              "private_channels": [],
+              "guilds": [
+                {
+                  "id": "300",
+                  "properties": { "id": "300", "name": "Server", "icon": null },
+                  "channels": [
+                    { "id": "301", "type": 4, "name": "___hidden___", "position": 0 },
+                    { "id": "302", "type": 0, "name": "___hidden___", "position": 1, "parent_id": "301" },
+                    { "id": "303", "type": 0, "name": "general", "position": 2 }
+                  ]
+                }
+              ]
+            }"#,
+        )
+        .unwrap();
+
+        let mut cache = ClientStateCache::default();
+        cache.apply_ready(&ready);
+        let topics = cache.forum_topics("300");
+        assert_eq!(topics.len(), 1);
+        assert_eq!(topics[0].id, "303");
+        assert_eq!(topics[0].name, "general");
+        assert!(!cache.topic_to_forum.contains_key("302"));
+
+        cache.upsert_guild_topic(&WireGuildChannel {
+            id: "304".into(),
+            kind: ChannelType::GuildText,
+            guild_id: Some("300".into()),
+            name: Some("___hidden___".into()),
+            topic: None,
+            position: 3,
+            parent_id: None,
+            last_message_id: None,
+        });
+        assert_eq!(cache.forum_topics("300").len(), 1);
+    }
+}

@@ -14,7 +14,10 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 # Keep the `devtools` feature off so release builds cannot open the web inspector.
 tauri = { version = "2", features = [] }
+base64 = "0.22"
 crm-chat-core = { path = "../crates/core" }
+crm-chat-discord = { path = "../crates/discord" }
 crm-chat-telegram = { path = "../crates/telegram" }
 crm-chat-whatsapp = { path = "../crates/whatsapp" }
 serde_json = "1"
+tokio = { version = "1", features = ["fs", "sync", "time"] }

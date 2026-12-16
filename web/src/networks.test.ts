@@ -93,9 +93,10 @@ const telegramOnly = UiStruct.evolve(both, {
 const rows = HtmlLocator.role('listitem')
 
 describe('the network table', () => {
-  test('Telegram has every feature, the others start with none', () => {
+  test('Telegram has every feature, Discord enables voice, the rest start with none', () => {
     expect(can('telegram', 'polls')).toBe(true)
     expect(can('telegram', 'ghost')).toBe(true)
+    expect(can('discord', 'voice')).toBe(true)
     for (const network of NETWORKS.filter(known => known !== 'telegram')) {
       expect(can(network, 'polls')).toBe(false)
       expect(can(network, 'stickers')).toBe(false)
@@ -369,6 +370,36 @@ describe('Add account', () => {
           Message.FailedAuthenticate({ error: 'Try again', sourceId: '' }),
         )
         .expect(HtmlLocator.role('region', { name: 'Telegram login' }))
+        .toExist()
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('Discord starts QR login in the apps once its client is present', () => {
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(
+        UiStruct.evolve(both, {
+          inApp: () => true,
+          networks: () => ['telegram', 'discord'],
+        }),
+      )
+        .click(HtmlLocator.role('button', { name: 'Menu' }))
+        .click(HtmlLocator.role('button', { name: 'Add account' }))
+        .click(HtmlLocator.role('button', { name: 'Discord' }))
+        .resolve(
+          BeginNetworkLogin,
+          Message.SucceededAuthenticate({
+            result: {
+              _tag: 'Qr',
+              id: 'dc-login-1',
+              image: 'data:image/png;base64,AA==',
+            },
+            sourceId: '',
+          }),
+        )
+        .expect(HtmlLocator.role('region', { name: 'Discord login' }))
+        .toExist()
+        .expect(HtmlLocator.role('img', { name: 'Discord login QR code' }))
         .toExist()
     }).pipe(Effect.scoped, Effect.runSync)
   })

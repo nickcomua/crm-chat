@@ -77,7 +77,10 @@ pub(crate) type Handler = Box<dyn Fn(Invoke<Wry>) -> bool + Send + Sync>;
 /// commands. A network's worker adds its line, e.g.
 /// `(Network::WhatsApp, crate::whatsapp::commands()),`.
 fn clients() -> Vec<(Network, Handler)> {
-    vec![(Network::WhatsApp, crate::whatsapp::commands())]
+    vec![
+        (Network::WhatsApp, crate::whatsapp::commands()),
+        (Network::Discord, crate::discord::commands()),
+    ]
 }
 
 /// The network a command is for, by its prefix.
@@ -121,6 +124,7 @@ pub(crate) const COMMAND_SOURCES: &[&str] = &[
     include_str!("lib.rs"),
     include_str!("networks.rs"),
     include_str!("whatsapp.rs"),
+    include_str!("discord.rs"),
 ];
 
 #[cfg(test)]

@@ -2779,7 +2779,12 @@ export const update = AppDef.update({
   // Telegram's login as before; another network's view (networkLogin.ts).
   ClickedNetwork: ($, { network }) => {
     const { model } = $
-    if (model.status === 'Busy' || model.login._tag !== 'Choosing') {
+    const retrying =
+      model.login._tag === 'Network' && model.login.network === network
+    if (
+      model.status === 'Busy' ||
+      (model.login._tag !== 'Choosing' && !retrying)
+    ) {
       return $
     }
     if (network !== 'telegram') {
