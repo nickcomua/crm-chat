@@ -8,22 +8,27 @@ JavaScript, not a live test; the next section says what was proven live.
 
 ## State
 
-**Sending is blocked.** On 2026-12-16 the first text sent by the CLI from
-test account A was answered with `x-tt-verify-idv-decision-conf`: TikTok
-wants that account to pass an identity check. All live use stopped there, and
-nothing was retried. Everything that had to follow a send is untested.
+**Sending is refused.** On 2026-12-16 each test account tried to write to the
+other, with no retry, before the crate signed its sends:
+
+- Account A, twice: `x-tt-verify-idv-decision-conf`, an identity check.
+- Account B, once: no identity check, but send status 3 with
+  `status_code 7195`, `decision_detail "ban"`, scene `sending_ban` and the
+  text "may be in violation of our Community Guidelines, and has not been
+  sent".
+
+Messages the owner sent by hand between the same accounts arrived. The crate
+has since gained the two things the page's request had and ours lacked: the
+ticket guard signature and the browser description (both below). Neither is
+shown to be the cause, and no send has been tried with them yet.
 
 | Feature | Code | Live |
 | --- | --- | --- |
-| Inbox and history | `Im::inbox`, `Im::history` | **Works**, from both accounts, each seeing the other's messages (3 messages, one page; paging further back not exercised) |
-| Push socket | `push::Push` | **Connects** and stayed open 55 s with heartbeats. No event has arrived on it yet: the send it was waiting for was refused |
-| Send text | `Im::send_text` | **Refused** with the identity check (account A, one try) |
+| Inbox and history | `Im::inbox`, `Im::history` | **Works**, from both accounts, each seeing the other's messages (6 messages, one page; paging further back not exercised) |
+| Push socket | `push::Push` | **Connects** and stayed open 55 s with heartbeats. No event has arrived on it yet: the sends it was waiting for were refused |
+| Send text | `Im::send_text` | **Refused** for both accounts, see above |
 | Reply, react, mark read, read positions | `Im::send_text`, `react`, `mark_read`, `read_positions` | Not run |
 | Received photo | `Im::download` | Not run; the test chat has no photo. Decryption has a unit test on a file made by the test |
-
-A possible cause, not confirmed: the page signs each send with its ticket
-guard headers (below) and this client does not. TikTok may also simply want
-the account checked after its login moved to another client.
 
 ## Protocol
 
@@ -39,7 +44,8 @@ the account checked after its login moved to another client.
   `auth_type 1` (session cookie), `inbox_type 0`, and a `headers` map the
   page fills: `from_appID 1988`, `app_name tiktok_web`, `channel web`,
   `app_language`, `locale`, `user_agent`, `Web-Sdk-Ms-Token` (the
-  `msToken` cookie), `referer`. Sends also carry the query
+  `msToken` cookie), `referer`, over the page's usual description of the
+  browser (`Browser::common_query`). Sends also carry the query
   `aid=1988&version_code=1.0.0&app_name=tiktok_web&device_platform=web_pc`.
 - **Commands used.**
 
@@ -62,8 +68,20 @@ the account checked after its login moved to another client.
   `cmd 501`. The page sends the text frame `hi` every 15 s as a heartbeat.
 - **Ticket guard.** For sends (`cmd 100` only), the page adds
   `tt-ticket-guard-*` headers made with a key it keeps. When that fails, its
-  SDK logs "request sent without ZTI signature" and sends anyway. The crate
-  has no such key and sends without them.
+  SDK logs "request sent without ZTI signature" and sends anyway.
+  The browser makes a P-256 key and registers it at login; TikTok answers
+  with a ticket and its own signature on it (`ts_sign`). The page keeps them
+  in IndexedDB (wrapped as `{"data": "…"}`; newer logins store
+  `encrypt_ticket`, sealed with a key derived from constants in the script), under `security-sdk/s_sdk_crypt_sdk` and
+  `security-sdk/s_sdk_sign_data_key/tt_fetch`. Into the request's `headers`
+  map (not the HTTP headers) go the public key (base64 of the uncompressed
+  point), versions `2`, `0` and web `1`, and `client-data`: base64 of
+  `{"ts_sign", "req_content":"ticket,path,timestamp", "req_sign",
+  "timestamp"}`, where `req_sign` is the base64 of the DER ECDSA-SHA256
+  signature of `ticket=…&path=/v1/message/send&timestamp=…`.
+  `guard::Guard` does this with the key saved in `session.json`. The CLI
+  reads that key from the `login --browser` profile, offline (`read-key`).
+  **A QR login has no key yet, so its sends go out unsigned.**
 - **Verification.** An HTTP answer carrying
   `x-tt-verify-idv-decision-conf` means TikTok wants an identity check. The
   page hands it to a check of its own, then sends the same message again

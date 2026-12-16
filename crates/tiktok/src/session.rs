@@ -3,6 +3,7 @@
 //! `sessionid` cookie), who the account is, and the sync cursors.
 
 use crate::error::{Error, Result};
+use crate::guard::Guard;
 use crate::web::{Browser, Jar};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -44,6 +45,9 @@ pub struct Session {
     /// 3 requests); sync resumes from here.
     #[serde(default)]
     pub cursors: BTreeMap<i32, i64>,
+    /// Signs sent messages, when the login gave a key and ticket for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard: Option<Guard>,
 }
 
 pub fn path(dir: &Path) -> PathBuf {
@@ -108,6 +112,7 @@ mod tests {
             me: Me { user_id: "1".into(), unique_id: "me".into(), nickname: "Me".into(), sec_uid: String::new() },
             domains: Domains::default(),
             cursors: [(0, 42)].into_iter().collect(),
+            guard: None,
         };
         session.save(&dir).unwrap();
         assert_eq!(Session::load(&dir).unwrap(), session);

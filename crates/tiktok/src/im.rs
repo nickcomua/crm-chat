@@ -3,6 +3,7 @@
 //! `push`. Protocol notes: `docs/plans/tiktok-dm.md`.
 
 use crate::error::{Error, Result};
+use crate::guard::Guard;
 use crate::proto as pb;
 use crate::session::{Domains, Me};
 use crate::web::{Request, Web};
@@ -21,6 +22,8 @@ const REFER_PC: i32 = 3;
 const AUTH_SESSION: i32 = 1;
 /// The page that sends the requests.
 const REFERER: &str = "https://www.tiktok.com/messages";
+/// The command that sends a message.
+const SEND: i32 = 100;
 const PROTOBUF: &str = "application/x-protobuf";
 
 /// `message_type` of text (and replies, which are text with a reference).
@@ -197,6 +200,7 @@ pub struct Im {
     web: Arc<Web>,
     me: Me,
     domains: Domains,
+    guard: Option<Guard>,
     sequence: AtomicI64,
 }
 
@@ -208,7 +212,13 @@ impl Im {
     pub fn new(web: Arc<Web>, me: Me, domains: Domains) -> Self {
         let start = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis()
             % 100_000) as i64;
-        Im { web, me, domains, sequence: AtomicI64::new(start * 10) }
+        Im { web, me, domains, guard: None, sequence: AtomicI64::new(start * 10) }
+    }
+
+    /// Signs sent messages with the login's key (`Session::guard`), as the page does.
+    pub fn with_guard(mut self, guard: Option<Guard>) -> Self {
+        self.guard = guard;
+        self
     }
 
     pub fn web(&self) -> &Arc<Web> {
@@ -231,7 +241,11 @@ impl Im {
     pub(crate) fn request_headers(&self) -> BTreeMap<String, String> {
         let browser = self.web.browser();
         let ms_token = self.web.cookie("msToken").unwrap_or_default();
-        let mut h = BTreeMap::new();
+        // The page starts from its description of the browser, then sets its own.
+        let mut h: BTreeMap<String, String> =
+            browser.common_query(true).into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
+        h.remove("from_page");
+        h.insert("data_collection_enabled".into(), "true".into());
         h.insert("from_appID".into(), "1988".into());
         h.insert("app_language".into(), browser.language.clone());
         h.insert("locale".into(), browser.language.clone());
@@ -267,7 +281,11 @@ impl Im {
 
     /// Posts one command and returns the answer's body, or TikTok's refusal.
     async fn call(&self, cmd: i32, path: &str, body: pb::RequestBody, whale_query: bool) -> Result<pb::ResponseBody> {
-        let request = self.envelope(cmd, body);
+        let mut request = self.envelope(cmd, body);
+        // The page signs only sends.
+        if let (SEND, Some(guard)) = (cmd, &self.guard) {
+            request.headers.extend(guard.headers(&format!("/{path}"))?.into_iter().map(|(k, v)| (k.to_owned(), v)));
+        }
         let url = format!("{}/{path}", self.domains.im_api.trim_end_matches('/'));
         let query = if whale_query {
             "aid=1988&version_code=1.0.0&app_name=tiktok_web&device_platform=web_pc".to_owned()
@@ -408,7 +426,7 @@ impl Im {
             ..Default::default()
         };
         let answer = self
-            .call(100, "v1/message/send", pb::RequestBody { send_message_body: Some(body), ..Default::default() }, true)
+            .call(SEND, "v1/message/send", pb::RequestBody { send_message_body: Some(body), ..Default::default() }, true)
             .await?
             .send_message_body
             .ok_or_else(|| Error::Protocol("send: no body".into()))?;
