@@ -6,6 +6,7 @@
 use std::sync::{Arc, OnceLock};
 
 use crm_chat_messenger::page::Accounts;
+use crm_chat_messenger::ReceiptPolicy;
 use tauri::Manager;
 
 use crate::networks::Handler;
@@ -30,9 +31,33 @@ fn accounts(app: &tauri::AppHandle) -> Result<Arc<Accounts>, String> {
         .app_data_dir()
         .map_err(|_| "could not resolve the desktop data directory".to_owned())?
         .join("messenger");
-    Ok(Arc::clone(
-        ACCOUNTS.get_or_init(|| Arc::new(Accounts::new(root))),
-    ))
+    Ok(Arc::clone(ACCOUNTS.get_or_init(|| {
+        Arc::new(Accounts::new(root, ReceiptPolicy::All))
+    })))
+}
+
+/// Opens Facebook's login page in a window (`messenger_login.rs`).
+#[cfg(desktop)]
+fn begin(app: &tauri::AppHandle, id: &str) -> Result<crm_chat_core::AuthStep, String> {
+    crate::messenger_login::begin(app, id)
+}
+
+#[cfg(desktop)]
+async fn poll(app: &tauri::AppHandle, id: &str) -> Result<crm_chat_core::AuthStep, String> {
+    crate::messenger_login::poll(app, &*accounts(app)?, id).await
+}
+
+/// A second window's cookies cannot be read on Android (Tauri answers none),
+/// so the login is the desktop app's for now.
+#[cfg(mobile)]
+fn begin(_app: &tauri::AppHandle, _id: &str) -> Result<crm_chat_core::AuthStep, String> {
+    Err("Logging in to Messenger is only in the desktop app for now.".to_owned())
+}
+
+#[cfg(mobile)]
+async fn poll(app: &tauri::AppHandle, id: &str) -> Result<crm_chat_core::AuthStep, String> {
+    let step = accounts(app)?.poll(id).await?;
+    step.map_or_else(|| begin(app, id), Ok)
 }
 
 #[tauri::command]
@@ -47,7 +72,7 @@ pub(crate) async fn messenger_begin_login(
     app: tauri::AppHandle,
     id: String,
 ) -> Result<crm_chat_core::AuthStep, String> {
-    on_heap(async move { accounts(&app)?.begin_login(&id).await }).await
+    on_heap(async move { begin(&app, &id) }).await
 }
 
 #[tauri::command]
@@ -55,12 +80,17 @@ pub(crate) async fn messenger_poll(
     app: tauri::AppHandle,
     id: String,
 ) -> Result<crm_chat_core::AuthStep, String> {
-    on_heap(async move { accounts(&app)?.poll(&id).await }).await
+    on_heap(async move { poll(&app, &id).await }).await
 }
 
 #[tauri::command]
 pub(crate) async fn messenger_logout(app: tauri::AppHandle, id: String) -> Result<(), String> {
-    on_heap(async move { accounts(&app)?.logout(&id).await }).await
+    on_heap(async move {
+        #[cfg(desktop)]
+        crate::messenger_login::end(&app, &id);
+        accounts(&app)?.logout(&id).await
+    })
+    .await
 }
 
 #[tauri::command]
@@ -69,14 +99,6 @@ pub(crate) async fn messenger_load_account(
     id: String,
 ) -> Result<crm_chat_core::Account, String> {
     on_heap(async move { accounts(&app)?.load_account(&id).await }).await
-}
-
-#[tauri::command]
-pub(crate) async fn messenger_saved_messages(
-    app: tauri::AppHandle,
-    id: String,
-) -> Result<crm_chat_core::Chat, String> {
-    on_heap(async move { accounts(&app)?.saved_messages(&id).await }).await
 }
 
 #[tauri::command]
@@ -229,7 +251,6 @@ pub(crate) fn commands() -> Handler {
         messenger_logout,
         messenger_load_account,
         messenger_chat_previews,
-        messenger_saved_messages,
         messenger_messages,
         messenger_updates,
         messenger_send_message,

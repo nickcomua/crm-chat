@@ -255,6 +255,9 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                     id: "a1".to_owned(),
                     link: "tg://login?token=x".to_owned(),
                 },
+                crate::AuthStep::Window {
+                    id: "a1".to_owned(),
+                },
             ]),
         ),
         (
