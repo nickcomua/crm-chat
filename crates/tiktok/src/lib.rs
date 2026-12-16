@@ -8,6 +8,7 @@
 //! TikTok's CDN with a key the message carries.
 
 mod error;
+pub mod im;
 pub mod login;
 pub mod proto;
 mod qr;

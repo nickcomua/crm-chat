@@ -16,6 +16,8 @@ qrcode = { version = "0.15", default-features = false }
 # rustls with ring and the webpki roots: no aws-lc and no platform verifier
 # to set up, so the Android build stays plain.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "gzip", "brotli", "deflate"] }
+# AES-256-GCM for received photos (already in the tree through rustls).
+ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -23,6 +25,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"
 # WebSockets: the im-ws push channel, and the CLI login window's DevTools link.
 # No TLS feature: TLS for im-ws is set up by hand with rustls.
 tokio-tungstenite = "0.30"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 url = "2"
 webpki-roots = "1"
 
