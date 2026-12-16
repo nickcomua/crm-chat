@@ -93,7 +93,18 @@ network with no entry contacts nothing.
 - **Messenger** (`crates/messenger`): _to be listed._ Its login is the
   network's own page in an in-app window.
 - **Discord** (`crates/discord`): _to be listed._
-- **TikTok** (`crates/tiktok`): _to be listed._
+- **TikTok** (`crates/tiktok`):
+  - `https://www.tiktok.com`: the pages that say who is logged in and which
+    IM hosts the account uses, and the QR login (`login.rs`). While a QR code
+    is shown, `login-us.www.tiktok.com`, `login-eu.www.tiktok.com` and
+    `web-sg.tiktok.com` are asked whether it was scanned.
+  - `https://im-api.tiktok.com`: chats, history, sends, reactions and read
+    marks (`im.rs`). Accounts in some regions use `im-api-sg.tiktok.com`; the
+    page names the host (`Domains` in `session.rs`).
+  - `wss://im-ws.tiktok.com/ws/v2`, or `im-ws-sg.tiktok.com`: the socket new
+    messages are pushed over (`push.rs`).
+  - Photos: the CDN addresses each message carries (`Im::download`). The
+    files are encrypted, and the key is in the message.
 - **Link media** (`crates/linkmedia`): _to be listed_, per site: TikTok,
   Instagram, YouTube Shorts, YouTube Music. Contacted only on play or
   download.
