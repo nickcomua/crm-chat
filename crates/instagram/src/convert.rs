@@ -257,7 +257,7 @@ pub fn message_from(message: &api::SlideMessage, chat_id: &str, people: &mut Peo
         })
     });
     Message {
-        id: message.message_id.clone(),
+        id: message.mid().to_owned(),
         chat_id: message
             .thread_fbid
             .clone()

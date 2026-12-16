@@ -92,6 +92,11 @@ async fn main() -> ExitCode {
         "whoami" => whoami(&dir).await,
         "page" => page(&args, &dir).await,
         "raw" => raw(&args, &dir).await,
+        "chats" => chats(&args, &dir).await,
+        "history" => history(&args, &dir).await,
+        "send" => send(&args, &dir).await,
+        "react" => react(&args, &dir).await,
+        "read" => read(&args, &dir).await,
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -225,6 +230,118 @@ fn uuid_like() -> String {
         .unwrap_or_default()
         .as_nanos();
     format!("{nanos:032x}")
+}
+
+/// Opens the account, loads the inbox page and the first chat page.
+async fn connected(dir: &Path) -> Result<(Client, crm_chat_instagram::model::ChatPage)> {
+    let client = Client::open(dir)?;
+    client.connect().await?;
+    let page = client.chats(None, 20).await?;
+    Ok((client, page))
+}
+
+/// `chats [--more]`: the newest chats (and the next page with `--more`).
+async fn chats(args: &Args, dir: &Path) -> Result<()> {
+    let (client, mut page) = connected(dir).await?;
+    loop {
+        for chat in &page.chats {
+            println!(
+                "{}\t{:?}\t{}\t{}{}\t{}",
+                chat.id,
+                chat.kind,
+                chat.title,
+                if chat.unread { "unread " } else { "" },
+                chat.date,
+                chat.text.replace('\n', " ")
+            );
+        }
+        match (&page.cursor, args.rest.iter().any(|a| a == "--more")) {
+            (Some(cursor), true) => page = client.chats(Some(cursor), 20).await?,
+            _ => break,
+        }
+    }
+    Ok(())
+}
+
+fn print_message(m: &crm_chat_instagram::model::Message) {
+    let mut line = format!(
+        "{}\t{}\t{}\t{}",
+        m.id,
+        m.date,
+        if m.outgoing { "out" } else { "in " },
+        m.text.replace('\n', " ")
+    );
+    for media in &m.media {
+        line += &format!(
+            " [{:?} {}x{} {}s {}]",
+            media.kind,
+            media.width,
+            media.height,
+            media.duration,
+            media.url.split('?').next().unwrap_or_default()
+        );
+    }
+    if let Some(reply) = &m.reply {
+        line += &format!(" (reply to {}: {})", reply.message_id, reply.text);
+    }
+    for r in &m.reactions {
+        line += &format!(" {{{} x{}{}}}", r.emoji, r.count, if r.chosen { " mine" } else { "" });
+    }
+    println!("{line}");
+}
+
+/// `history CHAT [PAGES]`: a chat's newest messages, PAGES pages deep.
+async fn history(args: &Args, dir: &Path) -> Result<()> {
+    let chat = args.rest.first().ok_or("usage: history CHAT [PAGES]")?;
+    let pages: u32 = args.rest.get(1).map(|p| p.parse()).transpose()?.unwrap_or(1);
+    let (client, _) = connected(dir).await?;
+    let mut cursor = None;
+    for _ in 0..pages {
+        let page = client.history(chat, cursor.as_deref(), 20).await?;
+        page.messages.iter().for_each(print_message);
+        cursor = page.cursor;
+        if cursor.is_none() {
+            break;
+        }
+        println!("-- more");
+    }
+    Ok(())
+}
+
+/// `send CHAT TEXT [--reply MESSAGE]`.
+async fn send(args: &Args, dir: &Path) -> Result<()> {
+    let (Some(chat), Some(text)) = (args.rest.first(), args.rest.get(1)) else {
+        return Err("usage: send CHAT TEXT [--reply MESSAGE]".into());
+    };
+    let (client, _) = connected(dir).await?;
+    let id = client.send_text(chat, text, args.flag("--reply")).await?;
+    println!("sent {id}");
+    Ok(())
+}
+
+/// `react CHAT MESSAGE [EMOJI]`: sets, or without EMOJI removes, a reaction.
+async fn react(args: &Args, dir: &Path) -> Result<()> {
+    let (Some(chat), Some(message)) = (args.rest.first(), args.rest.get(1)) else {
+        return Err("usage: react CHAT MESSAGE [EMOJI]".into());
+    };
+    let (client, _) = connected(dir).await?;
+    client
+        .react(chat, message, args.rest.get(2).map(String::as_str))
+        .await?;
+    println!("ok");
+    Ok(())
+}
+
+/// `read CHAT MESSAGE`: marks the chat read up to MESSAGE.
+async fn read(args: &Args, dir: &Path) -> Result<()> {
+    let (Some(chat), Some(message)) = (args.rest.first(), args.rest.get(1)) else {
+        return Err("usage: read CHAT MESSAGE".into());
+    };
+    let (client, _) = connected(dir).await?;
+    client.history(chat, None, 1).await?;
+    client.mark_read(chat, message).await?;
+    println!("ok");
+    Ok(())
 }
 
 async fn whoami(dir: &Path) -> Result<()> {

@@ -245,21 +245,21 @@ pub struct MailboxPage {
     pub threads_by_folder: Option<Connection<ThreadNode>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Connection<T> {
     #[serde(default = "Vec::new")]
     pub edges: Vec<Edge<T>>,
     pub page_info: Option<PageInfo>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Edge<T> {
     pub node: T,
     #[serde(default)]
     pub cursor: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct PageInfo {
     pub end_cursor: Option<String>,
     #[serde(default)]
@@ -359,7 +359,13 @@ pub struct ReadReceipt {
 /// A message, in history and in live changes alike.
 #[derive(Debug, Clone, Deserialize)]
 pub struct SlideMessage {
-    pub message_id: String,
+    /// `mid.$…`. Thread history carries it as both `message_id` and `id`;
+    /// the inbox's snippet messages carry only `id`. Read it with
+    /// [`SlideMessage::mid`].
+    #[serde(default)]
+    pub message_id: Option<String>,
+    #[serde(default)]
+    pub id: Option<String>,
     #[serde(default)]
     pub thread_fbid: Option<String>,
     #[serde(default)]
@@ -384,6 +390,16 @@ pub struct SlideMessage {
     pub slide_edit_history: Option<Vec<serde::de::IgnoredAny>>,
     #[serde(default)]
     pub sender: Option<Sender>,
+}
+
+impl SlideMessage {
+    /// The message id, whichever field carried it.
+    pub fn mid(&self) -> &str {
+        self.message_id
+            .as_deref()
+            .or(self.id.as_deref())
+            .unwrap_or_default()
+    }
 }
 
 /// The author as a message carries it.
