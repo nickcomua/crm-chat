@@ -8,6 +8,21 @@
 //! `meta` holds what Instagram shares with Messenger (cookies, browser
 //! identity, HTTP, page configuration); the rest is Instagram's own.
 
+/// A line for the app's log (logcat on Android, stderr on the desktop):
+/// steps, kinds of errors and counts only, never cookies, ids, names or
+/// contents. The shell has no `tracing` subscriber, so a `tracing` line is
+/// seen in the examples only.
+macro_rules! diag {
+    ($($arg:tt)*) => {{
+        #[cfg(not(test))]
+        eprintln!("crm-chat: instagram: {}", format_args!($($arg)*));
+        #[cfg(test)]
+        let _ = || {
+            let _ = format_args!($($arg)*);
+        };
+    }};
+}
+
 pub mod api;
 pub mod live;
 pub mod meta;
@@ -49,4 +64,18 @@ pub enum Error {
     /// captcha): open this URL in the login window.
     #[error("checkpoint: Instagram asks for a check at {0}")]
     Checkpoint(String),
+}
+
+impl Error {
+    /// What kind of error it is, for the app's log: its text may carry ids.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Session(_) => "session",
+            Self::LoggedOut(_) => "logged out",
+            Self::Http(_) => "http",
+            Self::Protocol(_) => "protocol",
+            Self::Io(_) => "io",
+            Self::Checkpoint(_) => "checkpoint",
+        }
+    }
 }

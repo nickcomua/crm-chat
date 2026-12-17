@@ -14,7 +14,7 @@
 //! (`Connection::LoggedOut`, and a `logged-out` mark so later starts do not
 //! try it again).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -142,6 +142,14 @@ impl Overview {
                 }
             })
             .unwrap_or_default()
+    }
+
+    /// Each chat's date, by chat id.
+    fn dates(&self) -> HashMap<String, i64> {
+        self.chats
+            .iter()
+            .map(|chat| (chat.id.clone(), chat.date))
+            .collect()
     }
 
     fn chat_mut(&mut self, chat_id: &str) -> Option<&mut Chat> {
@@ -284,6 +292,11 @@ struct Live {
     /// The cursor of the page older than a chat's message, by `chat\nmessage`:
     /// the page names an older page by its oldest message alone.
     cursors: Mutex<HashMap<String, String>>,
+    /// The chats the page has opened (`messages`): a new connection brings
+    /// them the messages that came while there was none.
+    opened: Mutex<HashSet<String>>,
+    /// Ends the live session, for the next to start at once (`network_changed`).
+    restart: Arc<Notify>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -581,6 +594,8 @@ impl Live {
             parts: Mutex::new(HashMap::new()),
             shares: Mutex::new(HashMap::new()),
             cursors: Mutex::new(HashMap::new()),
+            opened: Mutex::new(HashSet::new()),
+            restart: Arc::new(Notify::new()),
         }
     }
 
@@ -698,7 +713,8 @@ impl Live {
 
     /// Reads the chat list from Instagram, as far as `CHAT_PAGES` pages, and
     /// shows it. Its first page is where the live session starts from.
-    async fn sync(&self, client: &Client, viewer: &Viewer) -> Result<(), Error> {
+    /// Returns each chat's date as it was, for `catch_up`.
+    async fn sync(&self, client: &Client, viewer: &Viewer) -> Result<HashMap<String, i64>, Error> {
         let mut chats = Vec::new();
         let mut cursor: Option<String> = None;
         for _ in 0..CHAT_PAGES {
@@ -715,15 +731,127 @@ impl Live {
                 chats.len()
             );
         }
-        {
+        let listed = chats.len();
+        let before = {
             let mut overview = lock(&self.overview);
+            let before = overview.dates();
             overview.user_id = viewer.user_id.clone();
             overview.username = viewer.username.clone();
             overview.name = viewer.name.clone();
             overview.replace_chats(chats);
-        }
+            before
+        };
         self.save(true);
-        Ok(())
+        diag!("connected: {listed} chats listed");
+        Ok(before)
+    }
+
+    /// A new live session with the same client: the chat list's first
+    /// page, where the session starts from, and what the opened chats
+    /// missed. Returns each chat's date as it was, for `catch_up`.
+    async fn refresh(&self, client: &Client) -> Result<HashMap<String, i64>, Error> {
+        let page = client.chats(None, CHAT_PAGE).await?;
+        let before = {
+            let mut overview = lock(&self.overview);
+            let before = overview.dates();
+            overview.merge_chats(page.chats);
+            before
+        };
+        self.save(false);
+        diag!("reconnected");
+        Ok(before)
+    }
+
+    /// The chats the page has opened that moved since `before` (each
+    /// chat's date before the list was read again).
+    fn moved(&self, before: &HashMap<String, i64>) -> Vec<String> {
+        let opened = lock(&self.opened);
+        lock(&self.overview)
+            .chats
+            .iter()
+            .filter(|chat| {
+                opened.contains(&chat.id)
+                    && before.get(&chat.id).is_none_or(|date| chat.date > *date)
+            })
+            .map(|chat| chat.id.clone())
+            .collect()
+    }
+
+    /// Brings the page what came while there was no connection, in the
+    /// chats it has opened. A live session starts from the chat list it
+    /// connects with, so it never brings those messages: the list says the
+    /// chat is unread, the open chat lacks them, and opening it marks an
+    /// older message read, which leaves the chat unread at Instagram.
+    /// Runs once the client serves commands: the page marks read what it
+    /// brings.
+    async fn catch_up(&self, client: &Client, before: &HashMap<String, i64>) {
+        let moved = self.moved(before);
+        let mut caught = 0;
+        for chat_id in &moved {
+            match client.history(chat_id, None, HISTORY_LIMIT).await {
+                Ok(page) => {
+                    let events = self.missed(&page.messages);
+                    caught += events.len();
+                    self.push(events);
+                    self.push(self.preview_of(chat_id));
+                }
+                Err(error) => diag!("catching up an open chat failed: {}", error.kind()),
+            }
+        }
+        if !moved.is_empty() {
+            diag!(
+                "{} open chats moved while away: {caught} messages caught up",
+                moved.len()
+            );
+        }
+    }
+
+    /// The page's live events for the messages of a chat's newest page
+    /// (newest first, as Instagram gives them) that the page has not seen,
+    /// oldest first.
+    fn missed(&self, newest_first: &[Message]) -> Vec<core::LiveEvent> {
+        let unseen: Vec<&Message> = {
+            let times = lock(&self.times);
+            newest_first
+                .iter()
+                .filter(|message| !times.contains_key(&message.id))
+                .collect()
+        };
+        unseen
+            .into_iter()
+            .rev()
+            .flat_map(|message| self.message_events(message))
+            .collect()
+    }
+
+    /// A new message as the page's live events: one per page message.
+    fn message_events(&self, message: &Message) -> Vec<core::LiveEvent> {
+        let chat_id = namespaced(&self.id, &message.chat_id);
+        match self.page_messages(message) {
+            Ok(parts) => parts
+                .into_iter()
+                .map(|part| {
+                    if message.outgoing {
+                        // Sent from here or from another of the account's
+                        // devices: it keeps its id.
+                        core::LiveEvent::Sent {
+                            chat_id: chat_id.clone(),
+                            old_id: part.id.clone(),
+                            message: part,
+                        }
+                    } else {
+                        core::LiveEvent::Message {
+                            chat_id: chat_id.clone(),
+                            message: part,
+                        }
+                    }
+                })
+                .collect(),
+            Err(error) => {
+                tracing::warn!("instagram page: {error}");
+                Vec::new()
+            }
+        }
     }
 
     /// A new connection stands: its client serves the commands, and the
@@ -994,32 +1122,7 @@ impl Live {
                     }
                 }
                 self.save(false);
-                let chat_id = namespaced(&id, &message.chat_id);
-                let mut events: Vec<core::LiveEvent> = match self.page_messages(&message) {
-                    Ok(parts) => parts
-                        .into_iter()
-                        .map(|part| {
-                            if message.outgoing {
-                                // Sent from here or from another of the
-                                // account's devices: it keeps its id.
-                                core::LiveEvent::Sent {
-                                    chat_id: chat_id.clone(),
-                                    old_id: part.id.clone(),
-                                    message: part,
-                                }
-                            } else {
-                                core::LiveEvent::Message {
-                                    chat_id: chat_id.clone(),
-                                    message: part,
-                                }
-                            }
-                        })
-                        .collect(),
-                    Err(error) => {
-                        tracing::warn!("instagram page: {error}");
-                        Vec::new()
-                    }
-                };
+                let mut events = self.message_events(&message);
                 events.extend(self.preview_of(&message.chat_id));
                 events
             }
@@ -1093,6 +1196,9 @@ enum Ended {
     Failed(Error),
     /// The live session closed or asked to start over.
     Dropped,
+    /// The device's network may have changed (`network_changed`): a new
+    /// live session starts at once, with the same client.
+    Restarted(Arc<Client>),
 }
 
 fn ended(error: Error) -> Ended {
@@ -1102,15 +1208,26 @@ fn ended(error: Error) -> Ended {
     }
 }
 
+/// Where a session starts from.
+enum Start {
+    /// Nothing: connect, and read the whole chat list.
+    Connect,
+    /// A connection that has read the chat list already (a login).
+    Connected(Connected),
+    /// A client that works: read the chat list's first page again.
+    Again(Arc<Client>),
+}
+
 /// Connects the account (unless `connected` already did), reads its chat
 /// list, passes its live changes on, and connects again whenever that
 /// fails or drops, however long the network is away. Ends when Instagram
 /// has turned the session down, or with `live`.
-async fn keep_open(live: std::sync::Weak<Live>, open: Opener, mut connected: Option<Connected>) {
+async fn keep_open(live: std::sync::Weak<Live>, open: Opener, connected: Option<Connected>) {
     let mut wait = RETRY_FIRST;
+    let mut start = connected.map_or(Start::Connect, Start::Connected);
     loop {
         let opened = Instant::now();
-        let end = session(&live, &open, connected.take()).await;
+        let end = session(&live, &open, std::mem::replace(&mut start, Start::Connect)).await;
         let Some(account) = live.upgrade() else {
             return;
         };
@@ -1118,6 +1235,7 @@ async fn keep_open(live: std::sync::Weak<Live>, open: Opener, mut connected: Opt
         match end {
             Ended::LoggedOut(error) => {
                 tracing::warn!("instagram: logged out: {error}");
+                diag!("logged out: {}", error.kind());
                 // Instagram turned the session down: later starts do not
                 // try it again either. A session file gone is not that.
                 if matches!(error, Error::LoggedOut(_)) {
@@ -1129,33 +1247,50 @@ async fn keep_open(live: std::sync::Weak<Live>, open: Opener, mut connected: Opt
                 account.connection(core::Connection::LoggedOut);
                 return;
             }
+            Ended::Restarted(client) => {
+                start = Start::Again(client);
+                continue;
+            }
             Ended::Failed(error) => {
                 tracing::warn!("instagram: connection: {error}");
+                diag!("the connection failed: {}", error.kind());
                 *lock(&account.problem) = Some(error.to_string());
             }
-            Ended::Dropped => {}
+            Ended::Dropped => diag!("the live session dropped"),
         }
         account.connection(core::Connection::WaitingForNetwork);
+        let restart = account.restart.clone();
         drop(account);
         // A connection that keeps dropping right away is tried ever more
-        // rarely.
+        // rarely; a changed network is tried at once.
         if opened.elapsed() > STABLE {
             wait = RETRY_FIRST;
         }
-        tokio::time::sleep(wait).await;
+        tokio::select! {
+            () = tokio::time::sleep(wait) => {}
+            () = restart.notified() => {}
+        }
         wait = (wait * 2).min(RETRY_LAST);
     }
 }
 
 /// One connection, from connecting to its end.
-async fn session(
-    live: &std::sync::Weak<Live>,
-    open: &Opener,
-    connected: Option<Connected>,
-) -> Ended {
-    let client = match connected {
-        Some((client, _)) => client,
-        None => {
+async fn session(live: &std::sync::Weak<Live>, open: &Opener, start: Start) -> Ended {
+    // Each chat's date before the list was read again: what the chats the
+    // page has open missed meanwhile comes once the client serves commands.
+    let (client, before) = match start {
+        Start::Connected((client, _)) => (client, None),
+        Start::Again(client) => {
+            let Some(account) = live.upgrade() else {
+                return Ended::Dropped;
+            };
+            account.connection(core::Connection::Updating);
+            match account.refresh(&client).await {
+                Ok(before) => (client, Some(before)),
+                Err(error) => return ended(error),
+            }
+        }
+        Start::Connect => {
             let Some(account) = live.upgrade() else {
                 return Ended::Dropped;
             };
@@ -1168,10 +1303,10 @@ async fn session(
                         return Ended::Dropped;
                     };
                     account.connection(core::Connection::Updating);
-                    if let Err(error) = account.sync(&client, &viewer).await {
-                        return ended(error);
+                    match account.sync(&client, &viewer).await {
+                        Ok(before) => (client, Some(before)),
+                        Err(error) => return ended(error),
                     }
-                    client
                 }
                 Err(error) => return ended(error),
             }
@@ -1181,12 +1316,27 @@ async fn session(
         Ok(stream) => stream,
         Err(error) => return ended(error),
     };
-    match live.upgrade() {
-        Some(account) => account.connected(client.clone()),
+    let restart = match live.upgrade() {
+        Some(account) => {
+            account.connected(client.clone());
+            account.restart.clone()
+        }
         None => return Ended::Dropped,
+    };
+    let restarted = restart.notified();
+    tokio::pin!(restarted);
+    restarted.as_mut().enable();
+    if let (Some(before), Some(account)) = (before, live.upgrade()) {
+        account.catch_up(&client, &before).await;
     }
     loop {
-        let next = client.updates(&mut stream).await;
+        let next = tokio::select! {
+            next = client.updates(&mut stream) => next,
+            () = &mut restarted => {
+                stream.close().await;
+                return Ended::Restarted(client);
+            }
+        };
         let Some(account) = live.upgrade() else {
             stream.close().await;
             return Ended::Dropped;
@@ -1563,6 +1713,7 @@ impl Accounts {
             .history(chat, cursor.as_deref(), limit)
             .await
             .map_err(shown)?;
+        lock(&live.opened).insert(chat.to_owned());
         if let (Some(oldest), Some(cursor)) = (page.messages.last(), page.cursor) {
             lock(&live.cursors).insert(format!("{chat}\n{}", oldest.id), cursor);
         }
@@ -1631,16 +1782,23 @@ impl Accounts {
         let Some(newest) = newest else {
             return Ok(());
         };
-        let client = live.client()?;
-        if let Err(error) = client.mark_read(chat, &newest).await {
+        let client = live
+            .client()
+            .inspect_err(|_| diag!("mark read: not connected"))?;
+        let marked = match client.mark_read(chat, &newest).await {
             // Marking read needs the chat's older id, which reading it
             // teaches the client.
-            if !matches!(error, Error::Session(_)) {
-                return Err(error.to_string());
-            }
-            client.history(chat, None, 1).await.map_err(shown)?;
-            client.mark_read(chat, &newest).await.map_err(shown)?;
+            Err(Error::Session(_)) => match client.history(chat, None, 1).await {
+                Ok(_) => client.mark_read(chat, &newest).await,
+                Err(error) => Err(error),
+            },
+            marked => marked,
+        };
+        match &marked {
+            Ok(()) => diag!("marked a chat read"),
+            Err(error) => diag!("mark read failed: {}", error.kind()),
         }
+        marked.map_err(shown)?;
         {
             let mut overview = lock(&live.overview);
             overview.unread.insert(chat.to_owned(), 0);
@@ -1650,6 +1808,18 @@ impl Accounts {
         }
         live.save(false);
         live.push(live.preview_of(chat));
+        Ok(())
+    }
+
+    /// The device's network may have changed, or the page was away long
+    /// enough for a phone to have dropped the connection: the live session
+    /// starts over at once, and the chats the page has open get what came
+    /// meanwhile. A dead connection would otherwise wait for a read to fail,
+    /// and the messages of that while reach the chat list only.
+    pub async fn network_changed(&self, id: &str) -> Result<(), String> {
+        let live = self.live(id).await?;
+        diag!("network changed: the live session starts over");
+        live.restart.notify_waiters();
         Ok(())
     }
 
@@ -2251,6 +2421,53 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_new_connection_brings_an_open_chat_what_it_missed() {
+        let root = temp_root();
+        let live = live(&root);
+        // The page has opened chat 901 and shows m1.
+        let mut seen = message("m1", "901", Vec::new());
+        seen.text = "seen".into();
+        live.page_messages(&seen).unwrap();
+        lock(&live.opened).insert("901".to_owned());
+        // No connection while b wrote in both chats and the account
+        // answered from another device; then the list is read again.
+        let before = lock(&live.overview).dates();
+        lock(&live.overview).replace_chats(vec![chat("901", 300, true), chat("900", 300, true)]);
+        assert_eq!(live.moved(&before), ["901"]);
+        // A chat that did not move needs nothing.
+        let now = lock(&live.overview).dates();
+        assert!(live.moved(&now).is_empty());
+
+        // Instagram's newest page, newest first.
+        let mut theirs = message("m3", "901", Vec::new());
+        theirs.text = "while away".into();
+        let mut mine = message("m2", "901", Vec::new());
+        mine.text = "from my phone".into();
+        mine.outgoing = true;
+        let events = live.missed(&[theirs, mine, seen]);
+        let got: Vec<(&str, &str)> = events
+            .iter()
+            .map(|event| match event {
+                core::LiveEvent::Message { chat_id, message } => {
+                    (chat_id.as_str(), message.id.as_str())
+                }
+                core::LiveEvent::Sent {
+                    chat_id, message, ..
+                } => (chat_id.as_str(), message.id.as_str()),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(got, [("acc:901", "m2"), ("acc:901", "m3")]);
+        assert!(matches!(events[0], core::LiveEvent::Sent { .. }));
+        assert!(matches!(events[1], core::LiveEvent::Message { .. }));
+        // The page has them now: marking read reaches m3, and they come
+        // only once.
+        assert!(lock(&live.times).contains_key("m3"));
+        let again = message("m3", "901", Vec::new());
+        assert!(live.missed(&[again]).is_empty());
+    }
+
     // Starting up, against a stand-in for Instagram: no test here connects.
 
     /// An account's directory as a past run left it: the login and the
@@ -2313,6 +2530,28 @@ mod tests {
         let error = accounts.messages("acc", "acc:900", None).await.unwrap_err();
         assert!(error.contains("not connected"), "{error}");
         assert!(!root.join("acc").join(LOGGED_OUT).exists());
+        accounts.close().await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_changed_network_is_tried_at_once() {
+        let root = temp_root();
+        saved_account(&root, "acc");
+        let (accounts, asked) = failing(&root, Error::Http("no route to host".into()));
+        accounts.restore().await.unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
+        // The page is back, or the network changed: no waiting out the
+        // retry.
+        let asked_at = Instant::now();
+        accounts.network_changed("acc").await.unwrap();
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(asked.load(Ordering::Relaxed), 2);
+        assert!(asked_at.elapsed() < RETRY_FIRST);
+        assert!(accounts.network_changed("other").await.is_err());
         accounts.close().await;
         std::fs::remove_dir_all(root).unwrap();
     }
