@@ -14,6 +14,12 @@
 //! - `whoami`: shows the saved login.
 //! - `chats`: connects and prints the chat list.
 //! - `history CHAT [--before TS:ID]`: a page of a chat's history.
+//! - `backup status|code|pin|finish`: the encrypted backup of old messages:
+//!   whether there is one and how many PIN attempts are left; or opens it
+//!   with the recovery code or the PIN, read from stdin, which **adds a
+//!   device to the account's backup**; or finishes a restore that was cut
+//!   off. Refuses, without connecting, while `backup::LIVE` is `false`.
+//!   `history` shows older messages after it.
 //! - `run --peer ID`: connects and prints events; reads commands from
 //!   stdin, one per line, for the encrypted dialog with `ID` only:
 //!   `send TEXT`, `reply MSG TEXT`, `react MSG EMOJI`, `unreact MSG`,
@@ -27,6 +33,7 @@ mod browser;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+use crm_chat_messenger::backup::{BackupError, Method, Secret, LIVE};
 use crm_chat_messenger::{
     BrowserIdentity, ChatId, Client, ClientOptions, CookieJar, Event, HistoryCursor, MediaKind,
     Message, ReceiptPolicy, Session, Upload,
@@ -83,8 +90,9 @@ async fn main() {
         Some("whoami") => whoami(&args).await,
         Some("chats") => chats(&args).await,
         Some("history") => history(&args).await,
+        Some("backup") => backup(&args).await,
         Some("run") => run(&args).await,
-        _ => Err("usage: cli [--account NAME] login|whoami|chats|history|run …".to_owned()),
+        _ => Err("usage: cli [--account NAME] login|whoami|chats|history|backup|run …".to_owned()),
     };
     if let Err(error) = result {
         eprintln!("error: {error}");
@@ -241,6 +249,44 @@ async fn history(args: &Args) -> Result<(), String> {
         );
     }
     client.close().map_err(|e| e.to_string())
+}
+
+/// One attempt, never repeated: run it again to try again.
+async fn backup(args: &Args) -> Result<(), String> {
+    if !LIVE {
+        return Err(BackupError::Off.to_string());
+    }
+    // Read before connecting. The terminal shows what is typed.
+    let secret = |what: &str| {
+        eprintln!("Type the {what}, then Enter:");
+        let mut line = String::new();
+        std::io::stdin()
+            .read_line(&mut line)
+            .map_err(|error| error.to_string())?;
+        Ok::<_, String>(Secret::from(line))
+    };
+    let method = match args.command.get(1).map(String::as_str) {
+        Some("status") => None,
+        Some("code") => Some(Method::Code(secret("recovery code")?)),
+        Some("pin") => Some(Method::Pin(secret("PIN")?)),
+        Some("finish") => Some(Method::Finish),
+        _ => return Err("backup status|code|pin|finish".to_owned()),
+    };
+    let (client, _events) = open(args, ReceiptPolicy::None).await?;
+    let done = match method {
+        None => client.backup_check().await.map(|status| {
+            let attempts = status.attempts.map_or("unknown".to_owned(), |n| n.to_string());
+            println!("backup found; PIN: {}; attempts left: {attempts}", status.pin);
+            if let Some(refusal) = status.pin_refusal() {
+                println!("{refusal}");
+            }
+        }),
+        Some(method) => client.backup_restore(method).await.map(|()| {
+            println!("restored: `history CHAT --before …` now shows older messages");
+        }),
+    };
+    client.close().map_err(|e| e.to_string())?;
+    done.map_err(|error| error.to_string())
 }
 
 fn guess_mime(path: &str) -> &'static str {

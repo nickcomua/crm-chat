@@ -892,6 +892,18 @@ async fn a_page_that_is_wrong_changes_nothing() {
 }
 
 #[tokio::test]
+async fn scrolling_does_not_ask_again_and_again_for_a_page_that_failed() {
+    let mut world = World::new().await;
+    world.backup.pause = std::time::Duration::from_secs(60);
+    assert_eq!(world.code(CODE).await, Ok(()));
+    world.change(|server| server.loses = vec![PAGE]);
+    for _ in 0..5 {
+        assert_eq!(world.older(None).await, Err(BackupError::Network));
+    }
+    assert_eq!(world.count(PAGE), 1);
+}
+
+#[tokio::test]
 async fn a_chat_the_backup_does_not_have_is_asked_for_once() {
     let world = World::new().await;
     assert_eq!(world.code(CODE).await, Ok(()));

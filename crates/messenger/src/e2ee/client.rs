@@ -24,7 +24,7 @@ use super::payload::{self, Content, Outgoing, UploadedMedia};
 use super::proto::wa_wa5;
 use super::socket::{node_summary, Socket, SocketEvent};
 use super::stanza::{Jid, Stanza};
-use super::store::{DeviceState, DeviceStore};
+use super::store::{DeviceState, DeviceStore, StoredKeyPair};
 use crate::bootstrap::{CryptoAuthToken, PageConfig};
 use crate::kept::Undo;
 use crate::meta::graphql::GraphQl;
@@ -627,8 +627,18 @@ impl E2ee {
         self.inner.history.lock().expect("history lock").recent()
     }
 
-    /// A page of what this device saw of a chat, newest first. Older
-    /// encrypted history needs the backup PIN (not implemented).
+    /// The messages this device keeps, for the backup to add older ones.
+    pub(crate) fn kept(&self) -> &Mutex<History> {
+        &self.inner.history
+    }
+
+    /// This device's identity key.
+    pub(crate) fn identity(&self) -> Option<StoredKeyPair> {
+        self.inner.store.with(|state| state.identity.clone())
+    }
+
+    /// A page of what this device keeps of a chat, newest first. Older
+    /// messages are in the encrypted backup (`backup`).
     pub fn history(
         &self,
         chat: &ChatId,

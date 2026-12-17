@@ -16,9 +16,10 @@ use std::time::Duration;
 
 use base64::Engine;
 use crm_chat_core as core;
-use tokio::sync::{mpsc, Notify};
+use tokio::sync::{mpsc, watch, Notify};
 use tokio::time::Instant;
 
+use crate::backup::{self, Backup, Secret, Standing};
 use crate::diag::diag;
 use crate::kept::Kept;
 use crate::store::write_private;
@@ -149,6 +150,11 @@ struct Live {
     /// When each message the page has seen was sent (ms): the page names an
     /// older page by its oldest message's id alone.
     times: Mutex<HashMap<String, i64>>,
+    /// Held (shared) by what writes into the account's directory on the
+    /// person's behalf; `forget` waits for it.
+    work: tokio::sync::RwLock<()>,
+    /// The account is being removed: that work stops.
+    ended: watch::Sender<bool>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -336,7 +342,29 @@ impl Live {
             reactions: Mutex::new(HashMap::new()),
             read: Mutex::new(HashMap::new()),
             times: Mutex::new(HashMap::new()),
+            work: tokio::sync::RwLock::new(()),
+            ended: watch::Sender::new(false),
         }
+    }
+
+    /// Does `work` unless the account is removed first.
+    async fn until_removed<T>(
+        &self,
+        work: impl Future<Output = Result<T, String>>,
+    ) -> Result<T, String> {
+        let mut ended = self.ended.subscribe();
+        let _work = self.work.read().await;
+        tokio::select! {
+            biased;
+            _ = ended.wait_for(|ended| *ended) => Err("This account was removed.".into()),
+            done = work => done,
+        }
+    }
+
+    /// Stops what `until_removed` does, and waits until it has stopped.
+    async fn end_work(&self) {
+        self.ended.send_replace(true);
+        drop(self.work.write().await);
     }
 
     fn source(&self) -> Arc<Source> {
@@ -449,7 +477,8 @@ impl Live {
             outgoing: message.outgoing,
             date: seconds(message.timestamp_ms),
             media,
-            sender: Some(core::Sender {
+            // An older message that cannot be read may not say whose it is.
+            sender: (!message.sender_id.is_empty()).then(|| core::Sender {
                 id: message.sender_id.clone(),
                 name: name(&message.sender_id),
             }),
@@ -918,6 +947,7 @@ impl Accounts {
         valid_id(id)?;
         let live = self.open.lock().await.remove(id);
         if let Some(live) = live {
+            live.end_work().await;
             let _ = live.stop().await;
         }
         match tokio::fs::remove_dir_all(self.dir(id)).await {
@@ -965,14 +995,77 @@ impl Accounts {
         } else {
             HISTORY_LIMIT
         };
+        let source = live.source();
         let mut page = live
-            .source()
-            .history(&chat, cursor.as_ref(), limit)
-            .await
-            .map_err(|error| error.to_string())?
+            .until_removed(async {
+                let page = source.history(&chat, cursor.as_ref(), limit).await;
+                page.map_err(|error| error.to_string())
+            })
+            .await?
             .messages;
         page.reverse();
         page.iter().map(|message| live.message(message)).collect()
+    }
+
+    /// Whether this chat's earlier messages can come from the account's
+    /// encrypted backup. Asks nobody.
+    pub async fn backup(&self, id: &str, chat_id: &str) -> Result<core::BackupState, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        if chat.encrypted_user().is_none()
+            || *lock(&live.connection) == core::Connection::LoggedOut
+        {
+            return Ok(core::BackupState::Off);
+        }
+        Ok(match Backup::new(&self.dir(id)).standing() {
+            Standing::Off => core::BackupState::Off,
+            Standing::None => core::BackupState::Missing,
+            Standing::Unfinished => core::BackupState::Unfinished,
+            Standing::Ready => core::BackupState::Ready,
+        })
+    }
+
+    /// Asks Messenger whether there is a backup with a PIN, and how many
+    /// attempts are left. Uses none, and changes nothing.
+    pub async fn backup_check(&self, id: &str) -> Result<core::BackupCheck, String> {
+        let live = self.live(id).await?;
+        let client = live.client()?;
+        let status = live
+            .until_removed(async {
+                let status = client.backup_check().await;
+                status.map_err(|error| error.to_string())
+            })
+            .await?;
+        Ok(core::BackupCheck {
+            pin: status.pin,
+            attempts: status.attempts,
+            refusal: status.pin_refusal().map(|error| error.to_string()),
+        })
+    }
+
+    /// Opens the backup with the PIN or the recovery code, and adds this
+    /// device to it. One call is one attempt. `messages` brings the older
+    /// messages from then on.
+    pub async fn backup_restore(
+        &self,
+        id: &str,
+        method: core::BackupMethod,
+        secret: Option<String>,
+    ) -> Result<(), String> {
+        // Wiped when it is dropped, whatever happens next.
+        let secret = Secret::from(secret.unwrap_or_default());
+        let method = match method {
+            core::BackupMethod::Code => backup::Method::Code(secret),
+            core::BackupMethod::Pin => backup::Method::Pin(secret),
+            core::BackupMethod::Finish => backup::Method::Finish,
+        };
+        let live = self.live(id).await?;
+        let client = live.client()?;
+        live.until_removed(async {
+            let done = client.backup_restore(method).await;
+            done.map_err(|error| error.to_string())
+        })
+        .await
     }
 
     /// The account's live events: waits up to 25 s for one, then returns
@@ -1496,6 +1589,63 @@ mod tests {
         assert!((12..=20).contains(&asked), "asked {asked} times in an hour");
         accounts.close().await;
         std::fs::remove_dir_all(root).expect("cleans up");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_chat_says_whether_its_earlier_messages_can_be_restored() {
+        let root = saved_account("a");
+        let messenger = Messenger::new(&[offline()]);
+        let accounts = messenger.accounts(&root);
+        accounts.restore().await.expect("restores");
+        let state = |chat: &'static str| accounts.backup("a", chat);
+        assert_eq!(state("a:e:7").await, Ok(core::BackupState::Missing));
+        assert_eq!(state("a:m:3").await, Ok(core::BackupState::Off));
+        // Nothing can be asked before Messenger is reached.
+        let said = Err("Messenger is not connected yet.".to_owned());
+        assert_eq!(accounts.backup_check("a").await.map(|_| ()), said);
+        let pin = Some("123456".to_owned());
+        let method = core::BackupMethod::Pin;
+        assert_eq!(accounts.backup_restore("a", method, pin).await, said);
+
+        // Not restored: the chat begins where this device's messages do.
+        assert_eq!(texts(&accounts).await, ["kept"]);
+        let older = || accounts.messages("a", "a:e:7", Some("m1"));
+        assert_eq!(older().await, Ok(Vec::new()));
+        crate::backup::made_up_device(&root.join("a"));
+        assert_eq!(state("a:e:7").await, Ok(core::BackupState::Ready));
+        // Offline there may be more, which is no beginning of the chat.
+        assert!(older().await.is_err());
+        // The keys go with the account.
+        accounts.logout("a").await.expect("removes");
+        assert!(!root.join("a").exists());
+        std::fs::remove_dir_all(root).expect("cleans up");
+    }
+
+    #[tokio::test]
+    async fn removing_an_account_stops_its_work_first() {
+        let kept = saved_account("a");
+        let source = Source::Kept(Kept::open(&kept.join("a"), "9").expect("opens"));
+        let live = Arc::new(Live::new("a", source, core::Connection::Ready));
+        let stopped = Arc::new(AtomicU64::new(0));
+        let work = tokio::spawn({
+            let (live, stopped) = (live.clone(), stopped.clone());
+            async move {
+                let guard = crate::kept::Undo::new(move || {
+                    stopped.fetch_add(1, Ordering::Relaxed);
+                });
+                let done = live.until_removed(std::future::pending::<Result<(), String>>());
+                let done = done.await;
+                drop(guard);
+                done
+            }
+        });
+        tokio::task::yield_now().await;
+        live.end_work().await;
+        assert!(work.await.expect("ends").is_err());
+        assert_eq!(stopped.load(Ordering::Relaxed), 1);
+        let late = live.until_removed(async { Ok(()) }).await;
+        assert!(late.is_err(), "nothing starts after");
+        std::fs::remove_dir_all(kept).expect("cleans up");
     }
 
     #[tokio::test(start_paused = true)]

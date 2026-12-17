@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
+use crate::backup::{Backup, BackupError, Method, Service, Status};
 use crate::bootstrap::PageConfig;
 use crate::diag::diag;
 use crate::e2ee::client::{E2ee, E2eeOptions};
@@ -82,6 +83,7 @@ pub struct Client {
     graphql: GraphQl,
     mailbox: Mailbox,
     e2ee: E2ee,
+    backup: Backup,
 }
 
 impl Client {
@@ -161,6 +163,7 @@ impl Client {
             graphql,
             mailbox,
             e2ee,
+            backup: Backup::new(dir),
         };
         client.save_cookies()?;
         client.overview().save(dir)?;
@@ -239,9 +242,46 @@ impl Client {
             }
             Transport::Encrypted => {
                 readable(chat)?;
-                Ok(self.e2ee.history(chat, before, limit))
+                let page = self.e2ee.history(chat, before, limit);
+                if !page.messages.is_empty() {
+                    return Ok(page);
+                }
+                let older = self
+                    .backup
+                    .older(&self.backup_service(), self.e2ee.kept(), chat, before)
+                    .await;
+                match older {
+                    // What came from a backup that is gone stays here.
+                    Ok(()) | Err(BackupError::Gone) => {
+                        Ok(self.e2ee.history(chat, before, limit))
+                    }
+                    Err(error) => Err(error.into()),
+                }
             }
         }
+    }
+
+    fn backup_service(&self) -> Service<'_> {
+        Service {
+            graphql: &self.graphql,
+            app_id: &self.page.app_id,
+            registration_id: self.page.session_id.as_deref(),
+        }
+    }
+
+    /// Asks Messenger whether the encrypted chats have a backup with a PIN,
+    /// and how many attempts are left. Changes nothing.
+    pub async fn backup_check(&self) -> Result<Status, BackupError> {
+        self.backup.check(&self.backup_service()).await
+    }
+
+    /// Opens the backup and adds this device to it: one attempt, never
+    /// repeated. Older messages then come with [`Client::history`].
+    pub async fn backup_restore(&self, method: Method) -> Result<(), BackupError> {
+        let identity = self.e2ee.identity().ok_or(BackupError::Storage)?;
+        self.backup
+            .restore(&self.backup_service(), &identity, method)
+            .await
     }
 
     /// The other person of an encrypted dialog.

@@ -136,6 +136,42 @@ pub enum AuthStep {
     },
 }
 
+/// Whether a chat's earlier messages can come from the network's encrypted
+/// backup, as far as this device knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BackupState {
+    /// Not for this chat, or not in this version: nothing is offered.
+    Off,
+    /// The person can restore them.
+    Missing,
+    /// A restore was begun, and its last answer never came.
+    Unfinished,
+    /// They come as the person scrolls up.
+    Ready,
+}
+
+/// What the network says of an account's backup before it is opened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BackupCheck {
+    /// The backup has a PIN.
+    pub pin: bool,
+    /// How many times a PIN can still be tried, when the network says so.
+    pub attempts: Option<u32>,
+    /// Why a PIN would not be sent now, for the person.
+    pub refusal: Option<String>,
+}
+
+/// How a person opens their backup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BackupMethod {
+    Code,
+    Pin,
+    /// Finishes a restore that was begun, with nothing typed.
+    Finish,
+}
+
 #[cfg(test)]
 mod json_expected;
 

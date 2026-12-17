@@ -227,6 +227,36 @@ pub(crate) async fn messenger_react(
     .await
 }
 
+/// Whether a chat's earlier messages can come from the encrypted backup.
+#[tauri::command]
+pub(crate) async fn messenger_backup(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+) -> Result<crm_chat_core::BackupState, String> {
+    on_heap(async move { accounts(&app)?.backup(&id, &chat_id).await }).await
+}
+
+#[tauri::command]
+pub(crate) async fn messenger_backup_check(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<crm_chat_core::BackupCheck, String> {
+    on_heap(async move { accounts(&app)?.backup_check(&id).await }).await
+}
+
+/// `secret` is the PIN or the recovery code: it is never logged, and wiped
+/// after use.
+#[tauri::command]
+pub(crate) async fn messenger_backup_restore(
+    app: tauri::AppHandle,
+    id: String,
+    method: crm_chat_core::BackupMethod,
+    secret: Option<String>,
+) -> Result<(), String> {
+    on_heap(async move { accounts(&app)?.backup_restore(&id, method, secret).await }).await
+}
+
 pub(crate) fn commands() -> Handler {
     Box::new(tauri::generate_handler![
         messenger_restore,
@@ -246,5 +276,8 @@ pub(crate) fn commands() -> Handler {
         messenger_upload_abort,
         messenger_send_media,
         messenger_react,
+        messenger_backup,
+        messenger_backup_check,
+        messenger_backup_restore,
     ])
 }

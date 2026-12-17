@@ -29,6 +29,9 @@ pub struct PageConfig {
     pub haste_session: String,
     pub hsi: String,
     pub spin_t: i64,
+    /// Messenger's id of this page's session: a device added to the backup
+    /// is registered under it.
+    pub session_id: Option<String>,
 }
 
 /// The encrypted chats' login token, valid for about two weeks.
@@ -57,6 +60,9 @@ struct MessengerWebInitData {
     app_id: serde_json::Number,
     #[serde(default)]
     crypto_auth_token: Option<CryptoAuthToken>,
+    /// A string in the pages seen; a number is taken too.
+    #[serde(default)]
+    session_id: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -121,6 +127,11 @@ impl PageConfig {
             haste_session: site.haste_session,
             hsi: site.hsi,
             spin_t: site.__spin_t,
+            session_id: match init.session_id {
+                serde_json::Value::String(id) if !id.is_empty() => Some(id),
+                serde_json::Value::Number(id) => Some(id.to_string()),
+                _ => None,
+            },
         })
     }
 
@@ -176,7 +187,7 @@ mod tests {
             r#"["DTSGInitialData",[],{"token":"NAf:10:1"},258],["LSD",[],{"token":"ump"},323],"#,
             r#"["SiteData",[],{"server_revision":1059155391,"haste_session":"20802.HYP","hsi":"77","__spin_t":1797357934},1],"#,
             r#"["CurrentUserInitialData",[],{"ACCOUNT_ID":"100","USER_ID":"100","NAME":"A B"},1],"#,
-            r#"["MessengerWebInitData",[],{"appId":2220391788200892,"cryptoAuthToken":{"encrypted_serialized_cat":"AXr","expiration_time_in_seconds":1798567534},"userId":100},1],"#,
+            r#"["MessengerWebInitData",[],{"appId":2220391788200892,"cryptoAuthToken":{"encrypted_serialized_cat":"AXr","expiration_time_in_seconds":1798567534},"sessionId":"512","userId":100},1],"#,
             r#"["MqttWebConfig",[],{"fbid":"100","endpoint":"wss:\/\/edge-chat.facebook.com\/chat?region=atn"},1],"#,
             r#"["IntlCurrentLocale",[],{"code":"uk_UA"},1],"#,
             r#""requestPayload":"{\"database\":95,\"epoch_id\":0,\"version\":29441062292203199}""#
@@ -189,6 +200,12 @@ mod tests {
         assert_eq!(config.region_hint.as_deref(), Some("ATN"));
         assert_eq!(config.locale, "uk_UA");
         assert_eq!(config.cat.unwrap().encrypted_serialized_cat, "AXr");
+        assert_eq!(config.session_id.as_deref(), Some("512"));
+        let number = html.replace(r#""sessionId":"512""#, r#""sessionId":512"#);
+        let config = PageConfig::parse(&number).unwrap();
+        assert_eq!(config.session_id.as_deref(), Some("512"));
+        let none = html.replace(r#""sessionId":"512","#, "");
+        assert_eq!(PageConfig::parse(&none).unwrap().session_id, None);
     }
 
     #[test]

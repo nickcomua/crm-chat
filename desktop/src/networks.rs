@@ -48,6 +48,13 @@
 //!   offset, data)` → part name, `<network>_upload_abort(id, part)`,
 //!   `<network>_send_media(id, chat_id, upload)` → `Message`.
 //!
+//! Messenger alone has commands of its own besides, for the encrypted
+//! backup of old messages (`crates/messenger/src/backup`):
+//! `messenger_backup(id, chat_id)` → `BackupState` (asks nobody; `"off"`
+//! while the crate's `backup::LIVE` is), `messenger_backup_check(id)` →
+//! `BackupCheck`, and `messenger_backup_restore(id, method, secret)`, one
+//! attempt per call. Older messages then come with `messenger_messages`.
+//!
 //! The rest (reactions, edits, deletes, replies' targets, profiles, search)
 //! follow Telegram's commands in `lib.rs` one for one, as the network gains
 //! them.

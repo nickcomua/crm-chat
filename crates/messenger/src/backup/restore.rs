@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use wacore_libsignal::protocol::PrivateKey;
 
@@ -26,6 +27,7 @@ const PAGE: usize = 40;
 /// How many pages in a row may bring nothing to show (unsent messages,
 /// events) before the person has to ask again.
 const EMPTY_PAGES: usize = 20;
+const PAUSE: Duration = Duration::from_secs(30);
 
 /// Where this device stands with the backup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,8 +78,11 @@ pub enum Method {
 pub(crate) struct Backup {
     dir: PathBuf,
     roots: &'static [&'static str],
-    /// One page is fetched at a time.
-    paging: tokio::sync::Mutex<()>,
+    /// One page is fetched at a time. After a failed one: when, and why.
+    paging: tokio::sync::Mutex<Option<(Instant, BackupError)>>,
+    /// How long a failed page is not asked for again, however often the
+    /// person scrolls up.
+    pub(super) pause: Duration,
 }
 
 /// The directories a restore is running for. Not in [`Backup`]: a new
@@ -122,7 +127,8 @@ impl Backup {
         Self {
             dir: dir.to_owned(),
             roots: vault::ROOTS,
-            paging: tokio::sync::Mutex::new(()),
+            paging: tokio::sync::Mutex::new(None),
+            pause: PAUSE,
         }
     }
 
@@ -130,6 +136,7 @@ impl Backup {
     pub fn with_roots(dir: &Path, roots: &'static [&'static str]) -> Self {
         Self {
             roots,
+            pause: Duration::ZERO,
             ..Self::new(dir)
         }
     }
@@ -319,7 +326,28 @@ impl Backup {
         let Some(peer) = chat.encrypted_user() else {
             return Ok(());
         };
-        let _paging = self.paging.lock().await;
+        let mut failed = self.paging.lock().await;
+        if let Some((at, error)) = &*failed {
+            if at.elapsed() < self.pause {
+                return Err(error.clone());
+            }
+        }
+        let done = self.fetch(service, history, chat, peer, before).await;
+        *failed = match &done {
+            Ok(()) | Err(BackupError::Gone) => None,
+            Err(error) => Some((Instant::now(), error.clone())),
+        };
+        done
+    }
+
+    async fn fetch(
+        &self,
+        service: &Service<'_>,
+        history: &Mutex<History>,
+        chat: &ChatId,
+        peer: &str,
+        before: Option<&HistoryCursor>,
+    ) -> Result<(), BackupError> {
         let history = || history.lock().unwrap_or_else(|poison| poison.into_inner());
         for _ in 0..EMPTY_PAGES {
             let Some(saved) = ready(&self.dir) else {

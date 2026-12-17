@@ -52,6 +52,27 @@ pub(crate) use restore::{ready_device, Backup};
 pub use restore::{Method, Standing, Status};
 pub use secret::Secret;
 
+/// Leaves a made-up restored device in `dir`.
+#[cfg(test)]
+pub(crate) fn made_up_device(dir: &std::path::Path) {
+    let pair = crate::e2ee::store::StoredKeyPair::generate;
+    let device = state::Device {
+        id: "6000".into(),
+        backup_id: "3000".into(),
+        device_key: pair(),
+        storage_key: pair(),
+        auth_key: pair(),
+        mailbox_root_key: vec![1; 32],
+        ocmf_client_state: vec![1; 32],
+        epochs: std::collections::BTreeMap::new(),
+    };
+    let saved = state::Saved {
+        device,
+        pending: None,
+    };
+    saved.save(dir).expect("saves");
+}
+
 /// **The switch.** While this is `false`, no build contacts the backup
 /// service: every request stops in `requests.rs`, the app offers no
 /// "Restore earlier messages", and the CLI's `backup` commands refuse.

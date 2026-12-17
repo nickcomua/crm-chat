@@ -4,7 +4,7 @@
 //! nothing of the network.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -49,6 +49,7 @@ impl Overview {
 pub(crate) struct Kept {
     pub overview: Overview,
     history: History,
+    dir: PathBuf,
 }
 
 impl Kept {
@@ -56,6 +57,7 @@ impl Kept {
         Ok(Self {
             overview: Overview::load(dir, user_id),
             history: History::open(dir)?,
+            dir: dir.to_owned(),
         })
     }
 
@@ -75,12 +77,27 @@ impl Kept {
         match chat.transport() {
             Transport::Encrypted => {
                 readable(chat)?;
-                Ok(self.history.page(chat, before, limit))
+                let page = self.history.page(chat, before, limit);
+                let older = before.is_some() && page.messages.is_empty();
+                if older && self.backup_has_more(chat) {
+                    return Err(Error::Http(
+                        "older messages show once Messenger is connected".to_owned(),
+                    ));
+                }
+                Ok(page)
             }
             Transport::Mailbox => Err(Error::Http(
                 "this chat's messages show once Messenger is connected".to_owned(),
             )),
         }
+    }
+}
+
+impl Kept {
+    /// The restored backup was not read to this chat's beginning.
+    fn backup_has_more(&self, chat: &ChatId) -> bool {
+        crate::backup::ready_device(&self.dir)
+            .is_some_and(|device| !self.history.reach(chat, &device).done)
     }
 }
 
