@@ -7,7 +7,7 @@
 
 import type { Html } from 'effect/ui/html'
 
-import { connectionLabel } from './chatFace'
+import { connectionEnded, connectionLabel } from './chatFace'
 import type { Model } from './main'
 import type { Message } from './message'
 import { type Network, accountOfChat, networkName } from './networks'
@@ -25,7 +25,7 @@ export const troublesIn = (
 ): ReadonlyArray<{ readonly id: string; readonly text: string }> =>
   accountsOf(model, network).flatMap(account => {
     const state = model.connection[account.id]
-    if (state === 'LoggedOut') {
+    if (connectionEnded(state)) {
       // The selected account's is the connection's line.
       return account.id === model.selectedAccountId
         ? []
