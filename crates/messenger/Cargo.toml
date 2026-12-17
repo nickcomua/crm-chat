@@ -49,6 +49,7 @@ hkdf = "0.13"
 ml-kem = { version = "0.3", default-features = false, features = ["zeroize"] }
 pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
 ring = "0.17"
+subtle = { version = "2", default-features = false }
 zeroize = { version = "1", features = ["derive"] }
 
 [dev-dependencies]

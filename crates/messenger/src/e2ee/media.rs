@@ -20,6 +20,9 @@ pub struct EncryptedMedia {
     pub file_enc_sha256: Vec<u8>,
     /// Which key derivation the file uses (`WhatsApp Image Keys`, …).
     pub media_type: MediaType,
+    /// The upload's id, by which the backup names a fresh link to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object_id: Option<String>,
 }
 
 /// The HKDF info string of a file kind.
@@ -161,6 +164,7 @@ pub async fn upload(
             file_sha256: encrypted.file_sha256.to_vec(),
             file_enc_sha256: encrypted.file_enc_sha256.to_vec(),
             media_type,
+            object_id: answer.object_id.clone(),
         },
         answer.object_id,
     ))

@@ -440,6 +440,7 @@ impl Inner {
             edited: row.edit_count > 0,
             deleted: row.is_unsent,
             service: row.is_admin_message,
+            unreadable: false,
         }
     }
 
@@ -918,6 +919,7 @@ mod tests {
             edited: false,
             deleted: false,
             service: false,
+            unreadable: false,
         };
         let list = crate::kept::chat_list(chats.clone(), vec![(chat.id.clone(), last)], |_| None);
         assert_eq!(list.len(), 1);

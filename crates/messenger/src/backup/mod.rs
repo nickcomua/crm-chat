@@ -33,15 +33,23 @@
 //! - The PIN and the recovery code are neither kept nor logged, and are
 //!   wiped from memory after use.
 
+mod archive;
 mod crypto;
 mod enrol;
 mod epochs;
+mod minos;
 mod opaque;
 mod requests;
+mod restore;
 mod secret;
 mod state;
+#[cfg(test)]
+mod tests;
 mod vault;
 
+pub(crate) use requests::Service;
+pub(crate) use restore::{ready_device, Backup};
+pub use restore::{Method, Standing, Status};
 pub use secret::Secret;
 
 /// **The switch.** While this is `false`, no build contacts the backup

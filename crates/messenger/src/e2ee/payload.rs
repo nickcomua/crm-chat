@@ -278,6 +278,7 @@ fn media_content(
                 file_sha256: integral.file_sha256.unwrap_or_default(),
                 file_enc_sha256: integral.file_enc_sha256.unwrap_or_default(),
                 media_type,
+                object_id: ancillary.object_id.filter(|id| !id.is_empty()),
             }),
             mime: ancillary.mimetype.unwrap_or_default(),
             name: name.unwrap_or_default(),

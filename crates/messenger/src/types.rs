@@ -165,6 +165,10 @@ pub struct Message {
     pub deleted: bool,
     /// A service line ("You are now friends").
     pub service: bool,
+    /// Restored from the backup, but not readable by this version: `text`
+    /// says so. Without a `sender_id`, it is not known whose it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unreadable: bool,
 }
 
 /// A page of a chat's history, newest first.

@@ -1361,6 +1361,7 @@ mod tests {
                 edited: false,
                 deleted: false,
                 service: false,
+                unreadable: false,
             });
         root
     }

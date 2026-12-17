@@ -573,6 +573,7 @@ impl E2ee {
             edited: false,
             deleted: false,
             service: false,
+            unreadable: false,
         };
         if let Outgoing::Reaction { target, emoji, .. } = outgoing {
             self.inner.history.lock().expect("history lock").react(
@@ -801,6 +802,7 @@ impl E2ee {
                 edited: false,
                 deleted: false,
                 service: false,
+                unreadable: false,
             }),
             Content::Media { media, caption } => self.new_message(Message {
                 id,
@@ -815,6 +817,7 @@ impl E2ee {
                 edited: false,
                 deleted: false,
                 service: false,
+                unreadable: false,
             }),
             Content::Reaction { target, emoji } => {
                 self.inner.history.lock().expect("history lock").react(
