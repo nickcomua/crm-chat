@@ -588,6 +588,8 @@ export const LiveEvent = UiSchema.TaggedEnum({
   Status: { chatId: Schema.String, presence: Presence },
   // Someone's activity in a chat: "typing…", or `Cancel` (activity.ts).
   Activity: ChatActivity.fields,
+  // Why the account's chats could not be loaded; '' once they were.
+  Trouble: { text: Schema.String },
   // "Go to the first message": `loaded` of the chat's messages are on this
   // device, of about `total` (0: Telegram did not say); `wait` seconds
   // Telegram asked to wait, 0 when not waiting.

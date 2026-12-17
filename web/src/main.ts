@@ -67,7 +67,7 @@ import {
   senderSearchFields,
 } from './messageInfo'
 import { canLogIn } from './networkLogin'
-import { Network, accountOfChat, canHere } from './networks'
+import { Network, accountOfChat, canHere, networkName } from './networks'
 import * as Overlays from './overlays'
 import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
 import { PollState, initialPolls } from './poll'
@@ -268,6 +268,9 @@ export const Model = Schema.Struct({
   replacedIds: Schema.Array(Schema.String),
   // Each account's connection to Telegram.
   connection: Schema.Record(Schema.String, Connection),
+  // Why each account's chats could not be loaded, '' once they were
+  // (accountTrouble.ts).
+  trouble: Schema.Record(Schema.String, Schema.String),
   // Each account's Telegram folders, in its order.
   folders: Schema.Record(Schema.String, Schema.Array(Folder)),
   // The pinned message each chat's bar shows, by chat id.
@@ -668,22 +671,26 @@ export const SubmitAnswer = Command.make(
 export const Restore = Command.make('Restore', {}, () =>
   Effect.tryPromise(async () => {
     const networks = await shellNetworks()
+    const unread: Array<Network> = []
     // Telegram's accounts, then each other network's this shell has.
     const restored = await Promise.all(
       networks.map(network =>
         network === 'telegram'
           ? restoreAccounts(telegramApp.apiId, telegramApp.apiHash)
-          : restoreNetwork(network).catch(() => []),
+          : restoreNetwork(network).catch(() => {
+              unread.push(network)
+              return []
+            }),
       ),
     )
     const accounts = restored.flat()
     const faces = await Promise.all(
       accounts.map(account => accountFaces(account.id)),
     )
-    return { accounts, faces: faces.flat(), networks }
+    return { accounts, faces: faces.flat(), networks, unread }
   }).pipe(
-    Effect.map(({ accounts, faces, networks }) =>
-      Message.CompletedRestore({ accounts, faces, networks }),
+    Effect.map(({ accounts, faces, networks, unread }) =>
+      Message.CompletedRestore({ accounts, faces, networks, unread }),
     ),
     Effect.catch(() =>
       Effect.succeed(Message.CompletedRestore({ accounts: [] })),
@@ -2016,6 +2023,10 @@ const applyLive = (
       return $.evolve({
         connection: connection => ({ ...connection, [accountId]: event.state }),
       })
+    case 'Trouble':
+      return $.evolve({
+        trouble: trouble => ({ ...trouble, [accountId]: event.text }),
+      })
     case 'Folders':
       return $.evolve({
         folders: folders => ({ ...folders, [accountId]: event.folders }),
@@ -2500,9 +2511,11 @@ const loggedOut = (
   const remaining = model.accounts.filter(account => account.id !== accountId)
   const { [accountId]: _connection, ...connection } = model.connection
   const { [accountId]: _folders, ...folders } = model.folders
+  const { [accountId]: _trouble, ...trouble } = model.trouble
   const next = $.evolve({
     accounts: remaining,
     connection,
+    trouble,
     folders,
     faces: faces => faces.filter(face => !face.id.startsWith(`${accountId}:`)),
   })
@@ -3760,8 +3773,14 @@ export const update = AppDef.update({
   FailedLogOut: ($, { error }) =>
     $.evolve({ loggingOut: Option.none(), notice: error }),
   ClickedDismissMenu: $ => $.evolve(closedMenus),
-  CompletedRestore: ($, { accounts, faces, networks }) => {
-    const known = networks === undefined ? $ : $.evolve({ networks })
+  CompletedRestore: ($, { accounts, faces, networks, unread = [] }) => {
+    const known = $.evolve({
+      networks: current => networks ?? current,
+      notice: current =>
+        unread.length === 0
+          ? current
+          : `Could not open the saved ${unread.map(network => networkName[network]).join(', ')} accounts. Restart the app to try again.`,
+    })
     const { model } = known
     const first = accounts[0]
     if (first !== undefined && model.login._tag === 'Editing') {
@@ -5202,6 +5221,7 @@ export const initialModel: Model = {
   invite: Option.none(),
   replacedIds: [],
   connection: {},
+  trouble: {},
   folders: {},
   pinnedBar: {},
   archiveOpen: false,

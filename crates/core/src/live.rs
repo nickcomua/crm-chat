@@ -91,6 +91,9 @@ pub enum LiveEvent {
     /// Someone's activity in a chat: "typing…", "recording a voice
     /// message…", or `Cancel` (`typing.rs`).
     Activity(crate::typing::ChatActivity),
+    /// Why the account's chats could not be loaded, as a sentence for the
+    /// person; empty once they were.
+    Trouble { text: String },
     /// How far a download or upload is: `done` of `total` bytes.
     Progress {
         file_id: i32,

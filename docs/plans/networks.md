@@ -126,3 +126,19 @@ button yet):
   the networks.
 - `docs/plans/network-access.md` is rewritten for several networks, with a
   list of each network's hosts to fill as the clients land.
+
+## Messenger's chat list
+
+Two Lightspeed databases make it (`crates/messenger/src/mailbox.rs`): the
+mailbox (1) has groups and unencrypted chats with their messages, the
+encrypted chats' metadata (95) has the encrypted ones, which most one-to-one
+chats are. Its `updateOrInsertThread` rows (thread type 15, or 16 for a
+group) have no message, and a thread key that is not the other person's id:
+`verifyHybridThreadExists` gives that. So a new login lists every encrypted
+dialog, without its earlier messages: those need the backup PIN, which is not
+implemented. Encrypted groups are listed but cannot be read yet. Each first
+sync asks for 15 threads per page, and older pages are not fetched.
+
+When an account cannot be loaded, the log has `crm-chat: messenger: …` with
+the step and kind of error (`diag.rs`: no ids or contents), and the page shows
+`LiveEvent::Trouble`'s sentence over the chat list.

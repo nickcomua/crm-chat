@@ -20,7 +20,7 @@ const FILE: &str = "overview.json";
 pub(crate) struct Overview {
     pub user_id: String,
     pub name: String,
-    /// The mailbox's chats; the encrypted ones come from their messages.
+    /// The chats the server told of, the encrypted ones too.
     pub chats: Vec<Chat>,
     /// People's names, by user id.
     pub names: HashMap<String, String>,
@@ -73,7 +73,10 @@ impl Kept {
         limit: usize,
     ) -> Result<HistoryPage, Error> {
         match chat.transport() {
-            Transport::Encrypted => Ok(self.history.page(chat, before, limit)),
+            Transport::Encrypted => {
+                readable(chat)?;
+                Ok(self.history.page(chat, before, limit))
+            }
             Transport::Mailbox => Err(Error::Http(
                 "this chat's messages show once Messenger is connected".to_owned(),
             )),
@@ -81,14 +84,33 @@ impl Kept {
     }
 }
 
-/// The chat list: the mailbox's chats and the encrypted dialogs, each with
-/// its newest message, newest first.
+/// Says so for an encrypted group: its messages are not read yet, and an
+/// empty chat would pass for one nobody wrote in.
+pub(crate) fn readable(chat: &ChatId) -> Result<(), Error> {
+    if chat.encrypted_user().is_some() {
+        return Ok(());
+    }
+    Err(Error::Protocol(
+        "encrypted groups cannot be read here yet".to_owned(),
+    ))
+}
+
+/// The chat list: the chats the server told of, and the encrypted dialogs
+/// with their newest message on this device (the server has none), newest
+/// first.
 pub(crate) fn chat_list(
     mut chats: Vec<Chat>,
     encrypted: Vec<(ChatId, Message)>,
     name_of: impl Fn(&str) -> Option<String>,
 ) -> Vec<Chat> {
     for (chat_id, last) in encrypted {
+        if let Some(chat) = chats.iter_mut().find(|chat| chat.id == chat_id) {
+            chat.last_activity_ms = chat.last_activity_ms.max(last.timestamp_ms);
+            chat.snippet = last.text;
+            // The page counts what came here.
+            chat.unread = 0;
+            continue;
+        }
         let peer = chat_id.encrypted_user().unwrap_or_default().to_owned();
         chats.push(Chat {
             id: chat_id,

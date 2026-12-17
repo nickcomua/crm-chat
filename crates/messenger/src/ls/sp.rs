@@ -6,11 +6,13 @@
 
 use super::program::{Args, Call};
 
-/// A chat as the mailbox has it (`deleteThenInsertThread`).
+/// A chat as the mailbox has it (`deleteThenInsertThread`), or an encrypted
+/// one as its metadata has it (`updateOrInsertThread`).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Thread {
     pub thread_key: i64,
-    /// 1 one-to-one, 2 group, others for pages, communities, …
+    /// 1 one-to-one, 2 group, 15 encrypted one-to-one, 16 encrypted group,
+    /// others for pages, communities, …
     pub thread_type: i64,
     pub name: Option<String>,
     pub snippet: Option<String>,
@@ -24,6 +26,22 @@ pub struct Thread {
     pub member_count: Option<i64>,
     pub unread_count: Option<i64>,
     pub cannot_reply_reason: Option<String>,
+}
+
+impl Thread {
+    /// An encrypted dialog, in the encrypted chats' metadata.
+    pub const ENCRYPTED_DIALOG: i64 = 15;
+    /// An encrypted group.
+    pub const ENCRYPTED_GROUP: i64 = 16;
+
+    /// Whether its messages go over the encrypted-chat socket: this row only
+    /// says that the chat exists.
+    pub fn is_encrypted(&self) -> bool {
+        matches!(
+            self.thread_type,
+            Self::ENCRYPTED_DIALOG | Self::ENCRYPTED_GROUP
+        )
+    }
 }
 
 /// A person (`deleteThenInsertContact`, `verifyContactRowExists`).
@@ -120,6 +138,12 @@ pub struct ReactionRow {
 pub enum Row {
     Thread(Thread),
     Contact(Contact),
+    /// Who an encrypted thread is with on the encrypted-chat socket: the
+    /// other person's id, or the group's. Its thread key is another number.
+    EncryptedChat {
+        thread_key: i64,
+        chat: i64,
+    },
     Participant {
         thread_key: i64,
         contact_id: i64,
@@ -189,6 +213,28 @@ fn row(call: &Call) -> Option<Row> {
             unread_count: a.i64(89),
             cannot_reply_reason: a.text(30),
         }),
+        // The same columns up to the 20th; the later ones differ.
+        "updateOrInsertThread" => Row::Thread(Thread {
+            thread_key: a.i64(7)?,
+            thread_type: a.i64(9).unwrap_or(0),
+            name: a.text(3),
+            snippet: a.text(2),
+            snippet_sender: a.i64(18),
+            picture_url: a.text(4),
+            last_activity_ms: a.i64(0).unwrap_or(0),
+            last_read_ms: a.i64(1).unwrap_or(0),
+            folder: a.text(10),
+            mute_expire_ms: a.i64(14).unwrap_or(0),
+            ..Thread::default()
+        }),
+        "verifyHybridThreadExists" => Row::EncryptedChat {
+            thread_key: a.i64(0)?,
+            chat: a.i64(1)?,
+        },
+        "updateThreadAuthorityAndMappingWithOTIDFromJID" => Row::EncryptedChat {
+            chat: a.i64(0)?,
+            thread_key: a.i64(1)?,
+        },
         "deleteThenInsertContact" => Row::Contact(Contact {
             id: a.i64(0)?,
             name: a.text(9),

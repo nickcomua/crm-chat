@@ -160,6 +160,8 @@ export const Message = UiSchema.TaggedEnum({
     faces: Schema.optional(Schema.Array(StoredFace)),
     // The networks the shell has a client for.
     networks: Schema.optional(Schema.Array(Network)),
+    // The networks whose saved accounts could not be read.
+    unread: Schema.optional(Schema.Array(Network)),
   },
   SucceededAuthenticate: { result: AuthResult, sourceId: Schema.String },
   FailedAuthenticate: { error: Schema.String, sourceId: Schema.String },

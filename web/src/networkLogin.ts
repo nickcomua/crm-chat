@@ -140,7 +140,7 @@ const windowLogin =
       h.p
         .class(noteClass)
         .children(
-          `You give your password to ${site} only. The window closes once you are in.`,
+          `You give your password to ${site} only. The window closes once you are in, and your chats load here: that can take a minute.`,
         ),
     )
 
