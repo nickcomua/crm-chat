@@ -26,7 +26,11 @@
   craneLib,
   gradle,
   jdk,
+  # The dependency layer's source, and what the library compiles (only the
+  # crates it needs real; flake.nix srcWith) with the same vendored crates.
   src,
+  libSrc ? src,
+  cargoVendorDir ? null,
   website,
   android,
   # What the menu says this build is (web/src/build.ts), added to the APK
@@ -112,6 +116,11 @@
       cargoArgs
       // {
         cargoArtifacts = deps;
+        src = libSrc;
+        cargoVendorDir =
+          if cargoVendorDir != null
+          then cargoVendorDir
+          else craneLib.vendorCargoDeps {inherit src;};
         # With the dependency build's timestamps (the store's), which are
         # not newer than its build scripts' last run.
         preBuild = ''

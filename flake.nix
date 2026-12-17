@@ -125,6 +125,40 @@
           root = ./.;
           fileset = cargoFiles;
         };
+        # Each Rust chain's source: the real files of the crates it compiles
+        # (`dirs`, plus `extra` files) over crane's dummy workspace, where
+        # every other member is a stub made from its manifest alone. Cargo
+        # still sees the whole workspace, but a change in a crate the chain
+        # does not compile does not rebuild it. The dummy source and the
+        # vendored dependencies are the dependency layers' own, so their
+        # artifacts stay valid; naming cargoVendorDir also keeps crane from
+        # reading Cargo.lock out of this derivation at evaluation time.
+        dummySrc = craneLib.mkDummySrc {inherit src;};
+        cargoVendorDir = craneLib.vendorCargoDeps {inherit src;};
+        srcWith = name: dirs: extra: let
+          real = pkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = pkgs.lib.fileset.unions (
+              [./Cargo.toml ./Cargo.lock]
+              ++ map (pkgs.lib.fileset.intersection cargoFiles) dirs
+              ++ extra
+            );
+          };
+        in
+          # Named "source" like the full source, so every chain builds in
+          # /build/source: cargo tells path crates apart by their path, and a
+          # layer built elsewhere would not be reused (and binaries would
+          # carry another path).
+          pkgs.runCommand "source" {chain = name;} ''
+            cp -r ${dummySrc} $out
+            chmod -R u+w $out
+            ${pkgs.lib.concatMapStrings (dir: ''
+                rm -rf $out/${pkgs.lib.path.removePrefix ./. dir}
+              '')
+              dirs}
+            cp -r ${real}/. $out/
+            chmod -R u+w $out
+          '';
         commonArgs = {
           inherit src;
           pname = "crm-chat";
@@ -168,7 +202,28 @@
               cargo build -p crm-chat-integration-desktop --locked
             '';
           });
-        appSrc = pkgs.lib.fileset.toSource {
+        # What the desktop app and the Android library compile: everything
+        # but the browser client and the integration helper.
+        appDirs = [
+          ./desktop
+          ./crates/core
+          ./crates/telegram
+          ./crates/whatsapp
+          ./crates/discord
+          ./crates/instagram
+          ./crates/messenger
+          ./crates/tiktok
+          ./crates/linkmedia
+          ./third_party/tdlib-rs
+        ];
+        appFiles = [
+          ./desktop/tauri.conf.json
+          ./desktop/capabilities
+          ./desktop/icons
+        ];
+        appSrc = srcWith "app" appDirs appFiles;
+        # clippy checks every member.
+        clippySrc = pkgs.lib.fileset.toSource {
           root = ./.;
           fileset = pkgs.lib.fileset.unions [
             cargoFiles
@@ -183,6 +238,7 @@
             craneLib = craneLibAndroid;
             gradle = pkgs.gradle_9;
             jdk = pkgs.jdk21;
+            # The dependency layer's source; libSrc is what the library compiles.
             src = pkgs.lib.fileset.toSource {
               root = ./.;
               fileset = pkgs.lib.fileset.unions [
@@ -193,6 +249,8 @@
                 ./desktop/icons
               ];
             };
+            libSrc = srcWith "android" appDirs (appFiles ++ [./desktop/tauri.android.conf.json]);
+            inherit cargoVendorDir;
             # The page without the browser's wasm TDLib: the app calls the
             # Rust client through Tauri commands. Unstamped: the APK carries
             # the build's name (buildStamp). On aarch64 the website has no
@@ -312,6 +370,7 @@
             pname = "crm-chat-unwrapped";
             version = "0.1.0";
             src = appSrc;
+            inherit cargoVendorDir;
             inherit cargoArtifacts;
             doInstallCargoArtifacts = false;
             nativeBuildInputs =
@@ -385,6 +444,8 @@
           // {
             pname = "crm-chat-core-wasm32";
             version = "0.1.0";
+            src = srcWith "core" [./crates/core] [];
+            inherit cargoVendorDir;
             doInstallCargoArtifacts = false;
             cargoArtifacts = craneLib.buildDepsOnly (
               commonArgs
@@ -461,6 +522,13 @@
           telegramWebArgs
           // {
             cargoArtifacts = craneLibWeb.buildDepsOnly telegramWebArgs;
+            src = srcWith "telegram-web" [
+              ./crates/core
+              ./crates/telegram
+              ./crates/telegram-web
+              ./third_party/tdlib-rs
+            ] [];
+            inherit cargoVendorDir;
             doInstallCargoArtifacts = false;
             buildPhaseCargoCommand = ''
               cargo build --release --locked -p crm-chat-telegram-web
@@ -480,13 +548,13 @@
             pname = "crm-chat-cargo-tests";
             version = "0.1.0";
             cargoArtifacts = cargoTestArtifacts;
-            src = pkgs.lib.fileset.toSource {
-              root = ./.;
-              fileset = pkgs.lib.fileset.unions [
-                cargoFiles
-                ./web/src/generated/core.ts
-              ];
-            };
+            src = srcWith "tests" [
+              ./crates/core
+              ./crates/telegram
+              ./integration/desktop
+              ./third_party/tdlib-rs
+            ] [./web/src/generated/core.ts];
+            inherit cargoVendorDir;
             doInstallCargoArtifacts = false;
             buildPhaseCargoCommand = ''
               export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.openssl pkgs.zlib]}
@@ -1001,7 +1069,7 @@
             commonArgs
             // {
               inherit cargoArtifacts;
-              src = appSrc;
+              src = clippySrc;
               TAURI_CONFIG = builtins.toJSON {build.frontendDist = "${frontendStub}";};
               cargoClippyExtraArgs = "--all-targets -- --deny warnings";
             }
