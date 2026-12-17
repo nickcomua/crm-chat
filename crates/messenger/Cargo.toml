@@ -39,6 +39,17 @@ prost = "0.14"
 hmac = "0.13"
 async-trait = "0.1"
 sha2 = "0.11"
+# Restoring old encrypted chats (`src/backup/`): the PIN login's group, the
+# backup's ciphers, and the PIN vault's key signatures.
+aes = "0.9"
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
+chacha20 = { version = "0.10", default-features = false, features = ["xchacha"] }
+curve25519-dalek = { version = "5", default-features = false, features = ["alloc", "precomputed-tables", "zeroize"] }
+hkdf = "0.13"
+ml-kem = { version = "0.3", default-features = false, features = ["zeroize"] }
+pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
+ring = "0.17"
+zeroize = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full", "test-util"] }

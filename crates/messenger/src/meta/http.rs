@@ -240,52 +240,23 @@ impl Http {
         let mut body = body;
         for _ in 0..10 {
             let mut headers = self.base_headers(&url, fetch);
-            for (name, value) in extra {
-                if let (Ok(name), Ok(value)) = (
-                    HeaderName::from_bytes(name.as_bytes()),
-                    HeaderValue::from_str(value),
-                ) {
-                    headers.insert(name, value);
-                }
-            }
+            put_headers(&mut headers, extra);
             let mut request = self
                 .client
                 .request(method.clone(), url.clone())
                 .headers(headers);
             request = match body.take() {
-                Some(Body::Form(pairs)) => {
-                    let encoded = url::form_urlencoded::Serializer::new(String::new())
-                        .extend_pairs(pairs.iter())
-                        .finish();
-                    request
-                        .header("content-type", "application/x-www-form-urlencoded")
-                        .body(encoded)
-                }
+                Some(Body::Form(pairs)) => request
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(encode(&pairs)),
                 Some(Body::Bytes { content_type, data }) => {
                     request.header("content-type", content_type).body(data)
                 }
                 Some(Body::Multipart(form)) => request.multipart(form),
                 None => request,
             };
-            let response = request.send().await.map_err(|e| {
-                // First what happened: the rest stays out of the log (`diag`).
-                let what = if e.is_timeout() {
-                    "timed out"
-                } else if e.is_connect() {
-                    "could not connect"
-                } else {
-                    "the request failed"
-                };
-                Error::Http(format!("{what}: {url}: {e}"))
-            })?;
-            {
-                let mut jar = self.jar.lock().expect("cookie jar lock");
-                for value in response.headers().get_all("set-cookie") {
-                    if let Ok(value) = value.to_str() {
-                        jar.apply_set_cookie(&url, value);
-                    }
-                }
-            }
+            let response = request.send().await.map_err(|e| failed(&url, &e))?;
+            self.keep_cookies(&url, response.headers());
             let status = response.status();
             if status.is_redirection() {
                 let Some(location) = response
@@ -306,10 +277,7 @@ impl Http {
                 continue;
             }
             let headers = response.headers().clone();
-            let body = response
-                .bytes()
-                .await
-                .map_err(|e| Error::Http(format!("the answer was cut short: {url}: {e}")))?;
+            let body = response.bytes().await.map_err(|e| cut_short(&url, &e))?;
             return Ok(Response {
                 status: status.as_u16(),
                 url,
@@ -320,9 +288,93 @@ impl Http {
         Err(Error::Http(format!("{url}: too many redirects")))
     }
 
+    /// Posts a form as the page does, once, for requests that must not
+    /// reach the server twice: over a connection of its own, so that no
+    /// stale one fails and is tried again, with the client's own retries
+    /// off, and without following a redirect.
+    pub async fn post_once(
+        &self,
+        url: Url,
+        extra: &[(&str, String)],
+        form: Vec<(String, String)>,
+    ) -> Result<Response, Error> {
+        let client = reqwest::Client::builder()
+            .tls_backend_preconfigured(tls_config())
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .pool_max_idle_per_host(0)
+            .timeout(ONCE_TIMEOUT)
+            .build()
+            .map_err(|e| Error::Http(format!("could not build the HTTP client: {e}")))?;
+        let mut headers = self.base_headers(&url, Fetch::Api);
+        put_headers(&mut headers, extra);
+        let response = client
+            .post(url.clone())
+            .headers(headers)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(encode(&form))
+            .send()
+            .await
+            .map_err(|e| failed(&url, &e))?;
+        self.keep_cookies(&url, response.headers());
+        let (status, headers) = (response.status().as_u16(), response.headers().clone());
+        let body = response.bytes().await.map_err(|e| cut_short(&url, &e))?;
+        Ok(Response {
+            status,
+            url,
+            headers,
+            body,
+        })
+    }
+
+    fn keep_cookies(&self, url: &Url, headers: &HeaderMap) {
+        let mut jar = self.jar.lock().expect("cookie jar lock");
+        for value in headers.get_all("set-cookie") {
+            if let Ok(value) = value.to_str() {
+                jar.apply_set_cookie(url, value);
+            }
+        }
+    }
+
     pub async fn get(&self, url: Url, fetch: Fetch) -> Result<Response, Error> {
         self.send(reqwest::Method::GET, url, fetch, &[], None).await
     }
+}
+
+/// How long one request sent with [`Http::post_once`] may take.
+const ONCE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn put_headers(headers: &mut HeaderMap, extra: &[(&str, String)]) {
+    for (name, value) in extra {
+        if let (Ok(name), Ok(value)) = (
+            HeaderName::from_bytes(name.as_bytes()),
+            HeaderValue::from_str(value),
+        ) {
+            headers.insert(name, value);
+        }
+    }
+}
+
+fn encode(form: &[(String, String)]) -> String {
+    url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(form)
+        .finish()
+}
+
+/// First what happened: the rest stays out of the log (`diag`).
+fn failed(url: &Url, e: &reqwest::Error) -> Error {
+    let what = if e.is_timeout() {
+        "timed out"
+    } else if e.is_connect() {
+        "could not connect"
+    } else {
+        "the request failed"
+    };
+    Error::Http(format!("{what}: {url}: {e}"))
+}
+
+fn cut_short(url: &Url, e: &reqwest::Error) -> Error {
+    Error::Http(format!("the answer was cut short: {url}: {e}"))
 }
 
 /// A request body.

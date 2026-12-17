@@ -3,6 +3,7 @@
 //!
 //! Design: `docs/plans/networks.md`.
 
+pub mod backup;
 pub mod bootstrap;
 pub mod client;
 mod diag;

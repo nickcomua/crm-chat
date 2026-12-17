@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::http::{Body, Fetch, Http};
+use super::http::{Body, Fetch, Http, Response};
 use super::page::jazoest;
 use crate::Error;
 
@@ -39,6 +39,12 @@ struct Envelope<T> {
 struct GraphQlError {
     #[serde(default)]
     message: String,
+}
+
+struct Request {
+    url: url::Url,
+    headers: [(&'static str, String); 3],
+    form: Vec<(String, String)>,
 }
 
 /// Sends page POSTs with the request counter the page keeps.
@@ -90,12 +96,13 @@ impl GraphQl {
         .collect()
     }
 
-    /// Runs `operation` with `variables` and decodes its `data`.
-    pub async fn query<V: Serialize, T: DeserializeOwned>(
-        &self,
-        operation: &Operation,
-        variables: &V,
-    ) -> Result<T, Error> {
+    /// The site the queries go to.
+    pub fn origin(&self) -> &url::Url {
+        self.http.origin()
+    }
+
+    /// The address, headers and form of a query.
+    fn request<V: Serialize>(&self, operation: &Operation, variables: &V) -> Request {
         let mut form = self.request_params();
         form.extend(
             [
@@ -116,17 +123,42 @@ impl GraphQl {
             .origin()
             .join("/api/graphql/")
             .expect("a fixed path joins");
+        Request {
+            url,
+            headers: [
+                ("x-fb-friendly-name", operation.name.to_owned()),
+                ("x-fb-lsd", self.tokens.lsd.clone()),
+                ("x-asbd-id", "359341".to_owned()),
+            ],
+            form,
+        }
+    }
+
+    /// Sends `operation` once: never again, whatever becomes of it (see
+    /// [`Http::post_once`]). Returns the answer as it came.
+    pub async fn query_once<V: Serialize>(
+        &self,
+        operation: &Operation,
+        variables: &V,
+    ) -> Result<Response, Error> {
+        let Request { url, headers, form } = self.request(operation, variables);
+        self.http.post_once(url, &headers, form).await
+    }
+
+    /// Runs `operation` with `variables` and decodes its `data`.
+    pub async fn query<V: Serialize, T: DeserializeOwned>(
+        &self,
+        operation: &Operation,
+        variables: &V,
+    ) -> Result<T, Error> {
+        let Request { url, headers, form } = self.request(operation, variables);
         let response = self
             .http
             .send(
                 reqwest::Method::POST,
                 url,
                 Fetch::Api,
-                &[
-                    ("x-fb-friendly-name", operation.name.to_owned()),
-                    ("x-fb-lsd", self.tokens.lsd.clone()),
-                    ("x-asbd-id", "359341".to_owned()),
-                ],
+                &headers,
                 Some(Body::Form(form)),
             )
             .await?;
