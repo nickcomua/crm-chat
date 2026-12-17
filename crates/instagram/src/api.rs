@@ -381,6 +381,10 @@ pub struct SlideMessage {
     pub igd_snippet: Option<String>,
     #[serde(default)]
     pub content: Option<Content>,
+    /// What kind of message it is: `TEXT`, `REACTION_LOG_XMAT`, … The
+    /// chat list's messages carry this, but not the content's fields.
+    #[serde(default)]
+    pub content_type: Option<String>,
     #[serde(default = "Vec::new")]
     pub reactions: Vec<MessageReaction>,
     #[serde(default)]
@@ -406,13 +410,14 @@ impl SlideMessage {
     /// The log line a reaction leaves. It duplicates the reaction already
     /// shown on its target, so chats skip it.
     pub fn is_reaction_log(&self) -> bool {
-        matches!(
-            self.content,
-            Some(Content::SlideMessageAdminText {
-                is_reaction_action_log: true,
-                ..
-            })
-        )
+        self.content_type.as_deref() == Some("REACTION_LOG_XMAT")
+            || matches!(
+                self.content,
+                Some(Content::SlideMessageAdminText {
+                    is_reaction_action_log: true,
+                    ..
+                })
+            )
     }
 }
 
@@ -668,6 +673,12 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert!(reaction.is_reaction_log());
+        // As the chat list carries it: the kind, not the content's fields.
+        let listed: SlideMessage = serde_json::from_str(
+            r#"{"message_id":"mid.$r","sender_fbid":"1","timestamp_ms":"1","content_type":"REACTION_LOG_XMAT","content":{"__typename":"SlideMessageAdminText"}}"#,
+        )
+        .unwrap();
+        assert!(listed.is_reaction_log());
         let rename: SlideMessage = serde_json::from_str(
             r#"{"message_id":"mid.$n","sender_fbid":"1","timestamp_ms":"1","content":{"__typename":"SlideMessageAdminText","text_fragments":[{"plaintext":"named the group"}]}}"#,
         )

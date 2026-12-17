@@ -122,7 +122,17 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
         .map(|r| seconds(&r.watermark_timestamp_ms))
         .max()
         .unwrap_or_default();
-    let unread_by_receipt = match (last, my_watermark) {
+    // Unread when someone else's newest message is past this account's
+    // read mark. A reaction's log line doesn't count: the chat doesn't show
+    // it, so opening the chat marks an older message read and it would
+    // stay unread for good.
+    let newest_shown = thread
+        .slide_messages
+        .iter()
+        .flat_map(|c| &c.edges)
+        .map(|e| &e.node)
+        .find(|m| !m.is_reaction_log());
+    let unread_by_receipt = match (newest_shown, my_watermark) {
         (Some(m), Some(watermark)) => m.sender_fbid != people.me && millis(&m.timestamp_ms) > watermark,
         _ => false,
     };
@@ -485,6 +495,22 @@ mod tests {
         for (from, to) in cases {
             assert_eq!(share_url(from).as_deref(), to, "{from}");
         }
+    }
+
+    #[test]
+    fn a_reaction_after_the_read_mark_leaves_the_chat_read() {
+        let mut people = people();
+        let thread = |messages: &str| -> api::Thread {
+            serde_json::from_str(&format!(
+                r#"{{"thread_fbid":"9","is_group":false,"users":[],"slide_read_receipts":[{{"participant_fbid":"18000000000000001","watermark_timestamp_ms":"2000","read_action_timestamp_ms":"2000"}}],"slide_messages":{{"edges":[{messages}]}}}}"#
+            ))
+            .unwrap()
+        };
+        let reaction = r#"{"node":{"message_id":"mid.$l","sender_fbid":"17000000000000002","timestamp_ms":"3000","content_type":"REACTION_LOG_XMAT","igd_snippet":"Reacted to your message","content":{"__typename":"SlideMessageAdminText"}}}"#;
+        let read = r#"{"node":{"message_id":"mid.$t","sender_fbid":"17000000000000002","timestamp_ms":"1999","content_type":"TEXT","text_body":"hi"}}"#;
+        let new = r#"{"node":{"message_id":"mid.$n","sender_fbid":"17000000000000002","timestamp_ms":"2500","content_type":"TEXT","text_body":"new"}}"#;
+        assert!(!chat_from(&thread(&format!("{reaction},{read}")), &mut people).unread);
+        assert!(chat_from(&thread(&format!("{reaction},{new}")), &mut people).unread);
     }
 
     #[test]
