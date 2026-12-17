@@ -222,6 +222,25 @@
           ./desktop/icons
         ];
         appSrc = srcWith "app" appDirs appFiles;
+        # The app's library crates (tdlib-rs, core, telegram and the other
+        # networks) with the app's own crate a stub: the source of the layers
+        # between the dependencies and the desktop app or Android library.
+        appLibsSrc = srcWith "app-libs" (pkgs.lib.remove ./desktop appDirs) [];
+        # Those crates compiled exactly as the desktop app compiles them (the
+        # dependency layer's command, now with real sources), so the app's
+        # build finds them fresh and compiles only crm-chat-desktop: a change
+        # to the page no longer recompiles tdlib-rs and every network.
+        cargoArtifactsApp = craneLib.mkCargoDerivation (commonArgs
+          // {
+            pname = "crm-chat-libs";
+            src = appLibsSrc;
+            inherit cargoArtifacts cargoVendorDir;
+            doCheck = false;
+            buildPhaseCargoCommand = ''
+              cargoWithProfile build --locked -p crm-chat-desktop --features tauri/custom-protocol
+            '';
+            installPhaseCommand = "mkdir -p $out";
+          });
         # clippy checks every member.
         clippySrc = pkgs.lib.fileset.toSource {
           root = ./.;
@@ -250,6 +269,7 @@
               ];
             };
             libSrc = srcWith "android" appDirs (appFiles ++ [./desktop/tauri.android.conf.json]);
+            libsSrc = appLibsSrc;
             inherit cargoVendorDir;
             # The page without the browser's wasm TDLib: the app calls the
             # Rust client through Tauri commands. Unstamped: the APK carries
@@ -371,7 +391,7 @@
             version = "0.1.0";
             src = appSrc;
             inherit cargoVendorDir;
-            inherit cargoArtifacts;
+            cargoArtifacts = cargoArtifactsApp;
             doInstallCargoArtifacts = false;
             nativeBuildInputs =
               commonArgs.nativeBuildInputs

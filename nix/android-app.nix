@@ -31,6 +31,9 @@
   src,
   libSrc ? src,
   cargoVendorDir ? null,
+  # The library crates real and the app's crate a stub, for a layer between
+  # the dependencies and the library. null: no such layer.
+  libsSrc ? null,
   website,
   android,
   # What the menu says this build is (web/src/build.ts), added to the APK
@@ -111,23 +114,41 @@
           cp -r $ANDROID_GEN $out/android-gen
         '';
       });
+    vendorDir =
+      if cargoVendorDir != null
+      then cargoVendorDir
+      else craneLib.vendorCargoDeps {inherit src;};
+    # Starts from the glue the dependency build wrote, with its timestamps
+    # (the store's), which are not newer than its build scripts' last run.
+    restoreGlue = ''
+      ${cargoArgs.preBuild}
+      cp -r --preserve=timestamps ${deps}/android-gen/. $ANDROID_GEN/
+      chmod -R u+w $ANDROID_GEN
+    '';
+    # The library crates compiled as the final build compiles them, with
+    # the app's own crate a stub (libsSrc), so the final build compiles
+    # only crm-chat-desktop.
+    libs = craneLib.mkCargoDerivation (cargoArgs
+      // {
+        pname = "crm-chat-android-libs-${abi}";
+        src = libsSrc;
+        cargoArtifacts = deps;
+        cargoVendorDir = vendorDir;
+        preBuild = restoreGlue;
+        buildPhaseCargoCommand = "cargoWithProfile build $cargoExtraArgs";
+        installPhaseCommand = "mkdir -p $out";
+      });
   in
     craneLib.mkCargoDerivation (
       cargoArgs
       // {
-        cargoArtifacts = deps;
+        cargoArtifacts =
+          if libsSrc != null
+          then libs
+          else deps;
         src = libSrc;
-        cargoVendorDir =
-          if cargoVendorDir != null
-          then cargoVendorDir
-          else craneLib.vendorCargoDeps {inherit src;};
-        # With the dependency build's timestamps (the store's), which are
-        # not newer than its build scripts' last run.
-        preBuild = ''
-          ${cargoArgs.preBuild}
-          cp -r --preserve=timestamps ${deps}/android-gen/. $ANDROID_GEN/
-          chmod -R u+w $ANDROID_GEN
-        '';
+        cargoVendorDir = vendorDir;
+        preBuild = restoreGlue;
         doInstallCargoArtifacts = false;
         # Android binaries: the host's strip and patchelf must not touch them.
         dontFixup = true;
