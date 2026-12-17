@@ -26,6 +26,7 @@ import {
 import {
   App,
   LoadFile,
+  LoadPresence,
   MarkRead,
   Message,
   type Model,
@@ -193,6 +194,86 @@ test('the apps ask which links have a button; the browser does not', () => {
       Message.KeptSecret({ chatId: 'a:1', line: line('1048576') }),
     )
     expect(pendingArgs(s, 'RecogniseLinks')).toEqual([])
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a link that came for another account gets its button on opening', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const other = UiStruct.evolve(withLine(line('1')), {
+      accounts: [
+        account,
+        {
+          id: 'b',
+          title: 'Work',
+          network: 'telegram',
+          chats: [{ id: 'b:1', title: 'Bob', kind: 'Dialog' as const }],
+        },
+      ],
+      linkMedia: initialLinkMedia,
+      faces: [face('b:1', { history: 'Loaded', lines: [line('1')] })],
+    })
+    s.given(other).send(
+      Message.ReceivedLive({
+        accountId: 'b',
+        events: [{ _tag: 'NewLine', chatId: 'b:1', line: line('2') }],
+      }),
+    )
+    expect(pendingArgs(s, 'RecogniseLinks')).toEqual([])
+    s.send(Message.ClickedChat({ id: 'b:1' }))
+    expect(pendingArgs(s, 'RecogniseLinks')).toEqual([{ urls: [SHORT] }])
+    s.resolve(
+      RecogniseLinks,
+      Message.RecognisedLinks({ urls: [SHORT], sites: ['youTube'] }),
+    )
+    s.resolve(LoadPresence, Message.CompletedQuietly()).resolve(
+      MarkRead,
+      Message.CompletedQuietly(),
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a link or preview that an edit brings gets its button', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const plain = UiStruct.evolve(
+      withLine(line('1', { text: 'look', entities: [] })),
+      { linkMedia: initialLinkMedia },
+    )
+    s.given(plain).send(
+      Message.ReceivedLive({
+        accountId: 'a',
+        events: [
+          {
+            _tag: 'Edited',
+            chatId: 'a:1',
+            messageId: '1',
+            text: 'look',
+            linkPreview: { url: SHORT },
+          },
+        ],
+      }),
+    )
+    expect(pendingArgs(s, 'RecogniseLinks')).toEqual([{ urls: [SHORT] }])
+    s.resolve(
+      RecogniseLinks,
+      Message.RecognisedLinks({ urls: [SHORT], sites: ['youTube'] }),
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const plain = UiStruct.evolve(
+      withLine(line('1', { text: 'look', entities: [] })),
+      { linkMedia: initialLinkMedia },
+    )
+    s.given(plain).send(
+      Message.EditedMessage({ chatId: 'a:1', line: line('1') }),
+    )
+    expect(pendingArgs(s, 'RecogniseLinks')).toEqual([{ urls: [SHORT] }])
+    s.resolve(
+      RecogniseLinks,
+      Message.RecognisedLinks({ urls: [SHORT], sites: ['youTube'] }),
+    )
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

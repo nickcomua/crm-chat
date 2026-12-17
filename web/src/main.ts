@@ -493,7 +493,9 @@ const openChatStep = (
           )
       : presence
   return known
-    ? markOpenRead(next, id, face.lines)
+    ? // Messages that came while another account was selected have not
+      // loaded their files or asked about their links yet.
+      markOpenRead(loadLineAssets(next, accountId, face.lines), id, face.lines)
     : load
       ? historyLoading(next, id).run(
           LoadHistory.make({ accountId, chatId: id }),
@@ -1991,7 +1993,18 @@ const applyLive = (
             }),
           ),
       })
-      return askCustomEmoji(edited, accountId, [{ entities }])
+      // An edit can bring a link, its preview or another file: Telegram
+      // sends a link's preview this way, after the message.
+      return accountId === $.model.selectedAccountId
+        ? loadLineAssets(
+            edited,
+            accountId,
+            edited.model.faces
+              .filter(face => face.id === chatId)
+              .flatMap(face => face.lines)
+              .filter(line => line.id === messageId),
+          )
+        : askCustomEmoji(edited, accountId, [{ entities }])
     }
     case 'WasEdited': {
       const { chatId, messageId } = event
@@ -4291,21 +4304,25 @@ export const update = AppDef.update({
         $.evolve({ editing: Option.none(), draft: draftFor($.model, chatId) }),
     }),
   EditedMessage: ($, { chatId, line }) =>
-    $.evolve({
-      faces: faces =>
-        mapLines(faces, chatId, lines =>
-          lines.map(known =>
-            known.id === line.id
-              ? {
-                  ...line,
-                  ...(known.media === undefined
-                    ? {}
-                    : { media: line.media ?? known.media }),
-                }
-              : known,
+    loadLineAssets(
+      $.evolve({
+        faces: faces =>
+          mapLines(faces, chatId, lines =>
+            lines.map(known =>
+              known.id === line.id
+                ? {
+                    ...line,
+                    ...(known.media === undefined
+                      ? {}
+                      : { media: line.media ?? known.media }),
+                  }
+                : known,
+            ),
           ),
-        ),
-    }),
+      }),
+      $.model.selectedAccountId,
+      [line],
+    ),
   ClickedCopyText: ($, { chatId, messageId }) => {
     const line = lineIn($.model, chatId, messageId)
     const next = $.evolve({ messageMenu: Option.none() })
