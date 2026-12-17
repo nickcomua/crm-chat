@@ -2,12 +2,14 @@
  * A link's preview card, as Telegram draws it in a text bubble: an accent
  * bar, the site, the title and description, and the picture or media
  * Telegram fetched for the link (crates/telegram `link_preview.rs`). A tap
- * opens the link the way a link in the text does.
+ * opens the link the way a link in the text does; on a link the app can
+ * play (linkMedia.ts), it plays it in the chat as the button below does.
  */
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import type { LinkPreview, Media } from './chatFace'
+import type { ChatLine, Media } from './chatFace'
+import { downloadableLink, siteName } from './linkMedia'
 import type { Model } from './main'
 import { stillOf } from './mediaView'
 import { Message } from './message'
@@ -22,10 +24,12 @@ const picture = (
   model: Model,
   media: Media,
   large: boolean,
+  plays: boolean,
   h: Html.H<Message>,
 ): View.Input<Message> => {
   const { image, blurred } = stillOf(model, media)
   const playable =
+    plays ||
     media.kind === 'video' ||
     media.kind === 'animation' ||
     media.kind === 'videoNote'
@@ -69,19 +73,47 @@ const picture = (
 /** The card, or nothing for a line without a preview. */
 export const linkPreviewCard = (
   model: Model,
-  preview: LinkPreview | undefined,
+  chatId: string,
+  line: ChatLine,
   h: Html.H<Message>,
 ): View.Input<Message> => {
+  const preview = line.linkPreview
   if (preview === undefined) {
     return null
   }
-  const media = preview.media ?? []
-  const first = media[0]
+  const kept = (line.linkMedia?.media.length ?? 0) > 0
+  // The link the card shows, not another one in the text.
+  const link =
+    model.inApp && !kept
+      ? downloadableLink(model.linkMedia, { ...line, entities: [] })
+      : undefined
+  const play =
+    link === undefined || line.id === undefined
+      ? undefined
+      : {
+          site: link.site,
+          message: Message.ClickedLinkMedia({
+            chatId,
+            messageId: line.id,
+            url: link.url,
+          }),
+        }
+  // Once downloaded, the media itself is under the card.
+  const first = kept ? undefined : preview.media?.[0]
   const large = preview.large === true
   const site = preview.site ?? ''
   const title = preview.title ?? ''
   const description = preview.description ?? ''
-  const shown = first === undefined ? null : picture(model, first, large, h)
+  const shown =
+    first === undefined
+      ? null
+      : picture(
+          model,
+          first,
+          large,
+          play !== undefined && play.site !== 'youTubeMusic',
+          h,
+        )
   const text = [
     site === ''
       ? null
@@ -114,8 +146,14 @@ export const linkPreviewCard = (
       target: '_blank',
       rel: 'noopener noreferrer',
       'data-url': preview.url,
+      ...(play === undefined
+        ? {}
+        : {
+            role: 'button',
+            'aria-label': `Play ${siteName[play.site]} link here`,
+          }),
     })
-    .on('click', Message.ClickedLink({ url: preview.url }), {
+    .on('click', play?.message ?? Message.ClickedLink({ url: preview.url }), {
       preventDefault: true,
     })
     .children(

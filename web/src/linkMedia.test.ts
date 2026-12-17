@@ -463,3 +463,52 @@ test('a link preview card shows its site, title and description', () => {
       .toExist()
   }).pipe(Effect.scoped, Effect.runSync)
 })
+
+const preview = {
+  url: SHORT,
+  site: 'YouTube',
+  title: 'A short',
+  large: true,
+  media: [video(21, { kind: 'photo', mime: 'image/jpeg' })],
+}
+
+test("a playable link's card plays it here, and opens it elsewhere", () => {
+  const card = HtmlLocator.role('button', { name: 'Play YouTube link here' })
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(withLine(line('1048576', { linkPreview: preview })))
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
+      .click(card)
+    expect(pendingArgs(s, 'DownloadLinkMedia')).toEqual([
+      {
+        accountId: 'a',
+        chatId: 'a:1',
+        messageId: '1048576',
+        url: SHORT,
+        progressId: progressIdFor('a:1', '1048576'),
+      },
+    ])
+    s.resolve(
+      DownloadLinkMedia,
+      Message.FailedLinkMedia({
+        chatId: 'a:1',
+        messageId: '1048576',
+        error: 'no',
+      }),
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
+  // The browser has no downloader: the card is a link there.
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(withLine(line('1048576', { linkPreview: preview }), false))
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
+      .expect(card)
+      .toBeAbsent()
+      .expect(HtmlLocator.role('link', { name: /YouTube\s*A short/ }))
+      .toExist()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
