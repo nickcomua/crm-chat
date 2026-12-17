@@ -1069,6 +1069,24 @@ fn stays_local(url: &tauri::Url) -> bool {
         || (cfg!(debug_assertions) && url.host_str() == Some("127.0.0.1"))
 }
 
+/// What the menu says this build is (web/src/build.ts). The Nix package's
+/// wrapper sets CRM_CHAT_BUILD, so a new commit re-wraps the app instead of
+/// rebuilding it. Only the app's own page gets it, not the login windows'
+/// sites.
+fn build_stamp() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    let plugin = tauri::plugin::Builder::<tauri::Wry>::new("build-stamp");
+    match std::env::var("CRM_CHAT_BUILD") {
+        Ok(stamp) if !stamp.is_empty() => plugin
+            .js_init_script(format!(
+                "if (location.protocol === 'tauri:' || location.hostname === 'tauri.localhost') \
+                 {{ globalThis.crmChatBuild = {}; }}",
+                serde_json::Value::String(stamp)
+            ))
+            .build(),
+        _ => plugin.build(),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1092,6 +1110,7 @@ pub fn run() {
                 })
                 .build(),
         )
+        .plugin(build_stamp())
         .plugin(login_window::plugin())
         .manage(TelegramState {
             client: std::sync::Mutex::new(None),

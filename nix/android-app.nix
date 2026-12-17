@@ -21,12 +21,17 @@
 {
   lib,
   stdenv,
+  runCommand,
+  zip,
   craneLib,
   gradle,
   jdk,
   src,
   website,
   android,
+  # What the menu says this build is (web/src/build.ts), added to the APK
+  # last as assets/crm-chat-build.txt so a new commit rebuilds nothing else.
+  buildStamp ? "",
   # libtdjson.so per ABI, at <abi>/libtdjson.so.
   tdlibAndroid,
   abis,
@@ -144,8 +149,8 @@
   # app, with WebView debugging on (MainActivity.kt) for the scenarios.
   debugTask = "assembleUniversalDebug";
   csv = f: lib.concatMapStringsSep "," f abis;
-in
-  stdenv.mkDerivation (finalAttrs: {
+  # The APK as Gradle builds it, without the build's name.
+  apk = stdenv.mkDerivation (finalAttrs: {
     pname = "crm-chat-android";
     inherit version;
 
@@ -242,4 +247,30 @@ in
       binaryBytecode # Gradle dependencies from Maven
       binaryNativeCode # the Android SDK's build tools
     ];
-  })
+  });
+
+  # Adds assets/crm-chat-build.txt to an APK. It is unsigned, or re-signed
+  # by android-sign, which aligns and signs it again.
+  stamp = name: drv: file: attrs:
+    runCommand name ({
+        nativeBuildInputs = [zip];
+        inherit buildStamp;
+      }
+      // attrs) ''
+      mkdir -p $out assets
+      cp ${drv}/${file} $out/${file}
+      chmod u+w $out/${file}
+      printf '%s\n' "$buildStamp" > assets/crm-chat-build.txt
+      # A fixed time, so the same stamp gives the same APK.
+      touch -d @315532800 assets/crm-chat-build.txt
+      TZ=UTC zip -X -q $out/${file} assets/crm-chat-build.txt
+    '';
+in
+  stamp "crm-chat-android-${version}" apk "crm-chat-unsigned.apk" {
+    passthru = {
+      inherit (apk) rustLibs identifier testIdentifier mitmCache;
+      unstamped = apk;
+      debuggable = stamp "crm-chat-android-test-${version}" apk.debuggable "crm-chat-test.apk" {};
+    };
+    inherit (apk) meta;
+  }

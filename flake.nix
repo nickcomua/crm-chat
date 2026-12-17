@@ -170,12 +170,18 @@
               ];
             };
             # The page without the browser's wasm TDLib: the app calls the
-            # Rust client through Tauri commands.
-            website = website.overrideAttrs {
-              pname = "crm-chat-website-app";
-              preBuild = "";
-            };
-            inherit android;
+            # Rust client through Tauri commands. Unstamped: the APK carries
+            # the build's name (buildStamp). On aarch64 the website has no
+            # wasm TDLib either, so it is the same build.
+            website =
+              if system == "x86_64-linux"
+              then
+                websiteBuild.overrideAttrs {
+                  pname = "crm-chat-website-app";
+                  preBuild = "";
+                }
+              else websiteBuild;
+            inherit android buildStamp;
           }
           // (
             if system == "x86_64-linux"
@@ -202,7 +208,27 @@
           aapt2Path = tools.aapt2;
         };
 
-        website = pkgs.buildNpmPackage {
+        # What the menu says this build is (web/src/build.ts): the version,
+        # the commit (with "-dirty" for uncommitted changes) and its date.
+        # Only the last, cheap steps carry it: stampSite, the desktop app's
+        # wrapper and the APK's asset. So a commit that changes nothing else
+        # rebuilds no site, app or Rust crate.
+        buildStamp = let
+          date = self.lastModifiedDate or "";
+          day =
+            if date == ""
+            then ""
+            else " · ${builtins.substring 0 4 date}-${builtins.substring 4 2 date}-${builtins.substring 6 2 date}";
+        in "0.1.0 · ${self.shortRev or self.dirtyShortRev or "dev"}${day}";
+        # A site build with its build.js naming this build.
+        stampSite = name: site:
+          pkgs.runCommand name {passthru.unstamped = site;} ''
+            cp -r ${site} $out
+            chmod u+w $out $out/build.js
+            printf 'globalThis.crmChatBuild = %s\n' ${pkgs.lib.escapeShellArg (builtins.toJSON buildStamp)} > $out/build.js
+          '';
+        # The site, unstamped: what the apps embed and the checks build.
+        websiteBuild = pkgs.buildNpmPackage {
           pname = "crm-chat-website";
           version = "0.1.0";
           src = pkgs.lib.fileset.toSource {
@@ -227,15 +253,6 @@
           npmConfigHook = pkgs.importNpmLock.npmConfigHook;
           # cwebp: the build writes the emoji images as WebP (vite.config.ts).
           nativeBuildInputs = [pkgs.libwebp];
-          # What the menu says this build is: the version, the commit (with
-          # "-dirty" for uncommitted changes) and its date.
-          env.CRM_CHAT_BUILD = let
-            date = self.lastModifiedDate or "";
-            day =
-              if date == ""
-              then ""
-              else " · ${builtins.substring 0 4 date}-${builtins.substring 4 2 date}-${builtins.substring 6 2 date}";
-          in "0.1.0 · ${self.shortRev or self.dirtyShortRev or "dev"}${day}";
           npmFlags = [
             "--include=dev"
             "--legacy-peer-deps"
@@ -251,21 +268,24 @@
             runHook postInstall
           '';
         };
+        website = stampSite "crm-chat-website-stamped-0.1.0" websiteBuild;
         # The same site for GitHub Pages, which serves it under /crm-chat/.
         # The check workflow deploys it from main.
-        websitePages = website.overrideAttrs {
+        websitePages = stampSite "crm-chat-website-pages-stamped-0.1.0" (websiteBuild.overrideAttrs {
           pname = "crm-chat-website-pages";
           CRM_CHAT_BASE = "/crm-chat/";
-        };
+        });
         # Serves a site the way GitHub Pages does, for integration-test-login.
         pagesServe = pkgs.writeShellScript "crm-chat-pages-serve" ''
           exec ${pkgs.nodejs}/bin/node ${./integration/static-serve.mjs} "$1" "$2" /crm-chat/
         '';
 
-        desktop = craneLib.mkCargoDerivation (
+        # The desktop app's binary. The wrapper and the build's name come
+        # after it (desktop), so a new commit does not rebuild it.
+        desktopBuild = craneLib.mkCargoDerivation (
           commonArgs
           // {
-            pname = "crm-chat";
+            pname = "crm-chat-unwrapped";
             version = "0.1.0";
             src = appSrc;
             inherit cargoArtifacts;
@@ -275,12 +295,11 @@
               ++ [
                 pkgs.cargo-tauri
                 pkgs.jq
-                pkgs.makeWrapper
                 pkgs.patchelf
               ];
             buildPhaseCargoCommand = ''
               mkdir -p web/dist
-              cp -a ${website}/. web/dist/
+              cp -a ${websiteBuild}/. web/dist/
               jq 'del(.build.beforeBuildCommand)' desktop/tauri.conf.json > desktop/tauri.conf.json.new
               mv desktop/tauri.conf.json.new desktop/tauri.conf.json
               cargo tauri build --no-bundle
@@ -304,29 +323,38 @@
                   pkgs.zlib
                 ]
               }" $out/bin/.crm-chat-desktop-unwrapped
-              # WebKitGTK plays audio and video through GStreamer. Without its
-              # plugins the web process crashes as soon as a chat shows a
-              # player (no appsink or autoaudiosink); libav decodes H.264/AAC.
-              # WebKitGTK 2.54's accelerated compositing crashed its web
-              # process pushing video frames (CoordinatedPlatformLayerBufferVideo)
-              # once a chat had many videos and GIFs; without it, video is
-              # painted the plain way. A default the user can override.
-              makeWrapper $out/bin/.crm-chat-desktop-unwrapped $out/bin/crm-chat-desktop \
-                --set-default WEBKIT_DISABLE_COMPOSITING_MODE 1 \
-                --prefix XDG_DATA_DIRS : "${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}" \
-                --prefix GIO_EXTRA_MODULES : "${pkgs.glib-networking}/lib/gio/modules" \
-                --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${
-                pkgs.lib.makeSearchPathOutput "lib" "lib/gstreamer-1.0" (with pkgs.gst_all_1; [
-                  gstreamer
-                  gst-plugins-base
-                  gst-plugins-good
-                  gst-plugins-bad
-                  gst-libav
-                ])
-              }"
             '';
           }
         );
+        desktop =
+          pkgs.runCommand "crm-chat-0.1.0" {
+            nativeBuildInputs = [pkgs.makeWrapper];
+            passthru.unwrapped = desktopBuild;
+          } ''
+            mkdir -p $out/bin
+            ln -s ${desktopBuild}/bin/.crm-chat-desktop-unwrapped $out/bin/.crm-chat-desktop-unwrapped
+            # WebKitGTK plays audio and video through GStreamer. Without its
+            # plugins the web process crashes as soon as a chat shows a
+            # player (no appsink or autoaudiosink); libav decodes H.264/AAC.
+            # WebKitGTK 2.54's accelerated compositing crashed its web
+            # process pushing video frames (CoordinatedPlatformLayerBufferVideo)
+            # once a chat had many videos and GIFs; without it, video is
+            # painted the plain way. A default the user can override.
+            makeWrapper $out/bin/.crm-chat-desktop-unwrapped $out/bin/crm-chat-desktop \
+              --set-default WEBKIT_DISABLE_COMPOSITING_MODE 1 \
+              --set CRM_CHAT_BUILD ${pkgs.lib.escapeShellArg buildStamp} \
+              --prefix XDG_DATA_DIRS : "${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}" \
+              --prefix GIO_EXTRA_MODULES : "${pkgs.glib-networking}/lib/gio/modules" \
+              --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${
+              pkgs.lib.makeSearchPathOutput "lib" "lib/gstreamer-1.0" (with pkgs.gst_all_1; [
+                gstreamer
+                gst-plugins-base
+                gst-plugins-good
+                gst-plugins-bad
+                gst-libav
+              ])
+            }"
+          '';
 
         wasm32 = craneLib.mkCargoDerivation (
           commonArgs
@@ -936,7 +964,7 @@
               cargoClippyExtraArgs = "--all-targets -- --deny warnings";
             }
           );
-          typescript = website.overrideAttrs {
+          typescript = websiteBuild.overrideAttrs {
             pname = "crm-chat-typescript";
             # Typecheck, lint, and vitest do not read the wasm binary. Drop the
             # website preBuild so this check does not wait on the wasm build.

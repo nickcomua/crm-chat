@@ -21,6 +21,9 @@
   </head>
   <body>
     <div id="root"></div>
+    <!-- Names the build for the menu (web/src/build.ts). A plain script
+         outside the bundle: the Nix build stamps it last. -->
+    <script src="/build.js"></script>
     <script type="module" src="./src/entry.ts"></script>
   </body>
 </html>
