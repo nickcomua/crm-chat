@@ -284,6 +284,12 @@ fn print_message(m: &crm_chat_instagram::model::Message) {
             media.url.split('?').next().unwrap_or_default()
         );
     }
+    if let Some(share) = &m.share {
+        line += &format!(
+            " [card {} by {:?} {}x{}]",
+            share.url, share.title, share.width, share.height
+        );
+    }
     if let Some(reply) = &m.reply {
         line += &format!(" (reply to {}: {})", reply.message_id, reply.text);
     }

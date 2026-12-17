@@ -110,7 +110,10 @@ button yet):
   profile treat it as Telegram's media.
 - Instagram links use the Instagram account in the app, read through
   `crates/instagram`'s `Session` from `<app data>/instagram/<account>/`.
-  No shell signs Instagram accounts in yet, so today they go logged out.
+  Without one they go logged out.
+- A reel, post, story or link shared in an Instagram chat is a link card
+  (`Share` in `crates/instagram`). Its download is kept in the account's
+  `linked/` directory, with the message.
 
 ## Foundation (landed)
 
