@@ -146,7 +146,7 @@ async fn run(args: Args) -> Result<(), String> {
                 if matches!(update, Update::Connection(Connection::Ready)) {
                     ready = true;
                 }
-                if matches!(update, Update::Connection(Connection::LoggedOut { .. } | Connection::Replaced | Connection::Banned { .. } | Connection::Outdated)) && one_shot {
+                if matches!(update, Update::Connection(Connection::LoggedOut { .. } | Connection::Replaced | Connection::Banned { .. } | Connection::Outdated | Connection::Refused { .. })) && one_shot {
                     print_update(&update);
                     break;
                 }

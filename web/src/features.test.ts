@@ -1134,6 +1134,26 @@ test('a login the network ended says so, and its chats stay', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test.each([
+  ['Replaced', /in use somewhere else/],
+  ['Banned', /temporarily banned/],
+  ['Outdated', /too old to connect/],
+  ['Refused', /was refused/],
+] as const)('a connection the network ended as %s says why', (state, why) => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(signedIn, {
+        browserOnline: () => false,
+        connection: { a: state },
+        faces: [face('a:1', { order: '10' })],
+      }),
+    )
+      .expect(HtmlLocator.role('status', { name: 'Connection' }))
+      .toHaveText(why)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('the list shows the connection, pinned chats first, and the Archive', () => {
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, {})

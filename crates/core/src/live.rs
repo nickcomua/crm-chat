@@ -133,6 +133,15 @@ pub enum Connection {
     /// The network ended this login: it is not tried again, and the account
     /// has to log in anew. What this device kept stays readable.
     LoggedOut,
+    /// Another client with this login took over. Like the three below, it is
+    /// not tried again until the app starts anew; the login stands.
+    Replaced,
+    /// The network banned the account for a while.
+    Banned,
+    /// The network no longer takes this version of the app.
+    Outdated,
+    /// The network turned the connection down for some other reason.
+    Refused,
 }
 
 /// One of the account's Telegram folders (Telegram's "chat folders").

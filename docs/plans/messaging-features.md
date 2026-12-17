@@ -19,7 +19,9 @@ are typed (tdlib-rs); there is no raw JSON.
   answers at once with the current state, which TDLib may have reported
   before the page listened. The chat list shows "Waiting for network…",
   "Connecting…" or "Updating…" until it is `Ready`; the browser's own
-  connectivity shows "Waiting for network…" too.
+  connectivity shows "Waiting for network…" too. A connection the network
+  ended (`LoggedOut`, `Replaced`, `Banned`, `Outdated`, `Refused`) says why
+  and what to do, without a spinner: nothing is tried again by itself.
 - A chat's history has a state: `Loading` (placeholder bubbles and "Loading
   messages…"), `Failed` ("Could not load messages" with Retry) or `Loaded`
   ("No messages here yet" when empty). The chat list says "Loading chats…"

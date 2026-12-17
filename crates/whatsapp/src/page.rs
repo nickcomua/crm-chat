@@ -321,10 +321,11 @@ impl Live {
                     Connection::Ready => core::Connection::Ready,
                     Connection::Reconnecting => core::Connection::Connecting,
                     Connection::LoggedOut { .. } => core::Connection::LoggedOut,
-                    Connection::Replaced
-                    | Connection::Banned { .. }
-                    | Connection::Outdated
-                    | Connection::Closed => core::Connection::WaitingForNetwork,
+                    Connection::Replaced => core::Connection::Replaced,
+                    Connection::Banned { .. } => core::Connection::Banned,
+                    Connection::Outdated => core::Connection::Outdated,
+                    Connection::Refused { .. } => core::Connection::Refused,
+                    Connection::Closed => core::Connection::WaitingForNetwork,
                 };
                 *lock(&self.connection) = state;
                 vec![core::LiveEvent::Connection { state }]
@@ -613,7 +614,13 @@ impl Accounts {
     /// holds (Signal sessions, app state) before the process ends. Sessions
     /// stay linked.
     pub async fn close(&self) {
-        let open: Vec<Arc<Live>> = self.open.lock().await.drain().map(|(_, live)| live).collect();
+        let open: Vec<Arc<Live>> = self
+            .open
+            .lock()
+            .await
+            .drain()
+            .map(|(_, live)| live)
+            .collect();
         for live in open {
             live.whatsapp.close().await;
             if let Some(pump) = lock(&live.pump).take() {
@@ -645,7 +652,10 @@ impl Accounts {
     /// The chat with oneself: WhatsApp's "Message yourself".
     pub async fn saved_messages(&self, id: &str) -> Result<core::Chat, String> {
         let live = self.live(id).await?;
-        let chat = live.whatsapp.saved_chat().map_err(|error| error.to_string())?;
+        let chat = live
+            .whatsapp
+            .saved_chat()
+            .map_err(|error| error.to_string())?;
         Ok(core::Chat {
             id: namespaced(id, &chat.id),
             title: chat.title,
@@ -991,7 +1001,8 @@ mod tests {
     use whatsapp_rust::prelude::Event;
     use whatsapp_rust::wacore::net::DisconnectReason;
     use whatsapp_rust::wacore::types::events::{
-        ClientOutdated, ConnectFailureReason, Disconnected, LoggedOut, TempBanReason, TemporaryBan,
+        ClientOutdated, ConnectFailure, ConnectFailureReason, Disconnected, LoggedOut,
+        StreamReplaced, TempBanReason, TemporaryBan,
     };
 
     const SAM: &str = "15552223333@s.whatsapp.net";
@@ -1108,10 +1119,25 @@ mod tests {
             .expire(Duration::from_secs(3600))
             .build();
         let heard = after(&accounts, &live, Event::TemporaryBan(Box::new(ban))).await;
-        assert_eq!(heard, state(core::Connection::WaitingForNetwork));
+        assert_eq!(heard, state(core::Connection::Banned));
         let outdated = ClientOutdated::builder().build();
         let heard = after(&accounts, &live, Event::ClientOutdated(outdated)).await;
-        assert_eq!(heard, state(core::Connection::WaitingForNetwork));
+        assert_eq!(heard, state(core::Connection::Outdated));
+        let replaced = StreamReplaced::builder().build();
+        let heard = after(&accounts, &live, Event::StreamReplaced(replaced)).await;
+        assert_eq!(heard, state(core::Connection::Replaced));
+        let refused = |reason| {
+            let failure = ConnectFailure::builder().reason(reason).build();
+            Event::ConnectFailure(failure)
+        };
+        let unknown = refused(ConnectFailureReason::Unknown(0));
+        let heard = after(&accounts, &live, unknown).await;
+        assert_eq!(heard, state(core::Connection::Refused));
+        // A busy server is tried again: what it said before stands until the
+        // connection itself ends.
+        let busy = refused(ConnectFailureReason::ServiceUnavailable);
+        live.whatsapp.inner.on_connection(&busy).expect("applies");
+        assert_eq!(*lock(&live.connection), core::Connection::Refused);
         accounts.close().await;
         drop(live);
         // The next start connects: nothing marks the login as ended.

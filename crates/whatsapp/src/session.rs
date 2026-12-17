@@ -307,7 +307,8 @@ impl Inner {
             | Event::LoggedOut(_)
             | Event::StreamReplaced(_)
             | Event::TemporaryBan(_)
-            | Event::ClientOutdated(_) => self.on_connection(&event),
+            | Event::ClientOutdated(_)
+            | Event::ConnectFailure(_) => self.on_connection(&event),
             Event::SelfPushNameUpdated(name) => {
                 let mut own = self.own();
                 own.name = name.new_name.clone();
@@ -342,6 +343,12 @@ impl Inner {
                 reason: format!("{:?} for {} s", ban.code, ban.expire.as_secs()),
             },
             Event::ClientOutdated(_) => Connection::Outdated,
+            // A busy server is tried again, and its `Disconnected` says so.
+            Event::ConnectFailure(failure) if !failure.reason.should_reconnect() => {
+                Connection::Refused {
+                    reason: format!("{:?}", failure.reason),
+                }
+            }
             _ => return Ok(()),
         };
         self.emit(Update::Connection(connection));
@@ -553,6 +560,7 @@ impl EventHandler for Forward {
             EventKind::PairingCodeError,
             EventKind::PairingQrCodesExhausted,
             EventKind::ClientOutdated,
+            EventKind::ConnectFailure,
             EventKind::Messages,
             EventKind::Receipt,
             EventKind::GroupUpdate,

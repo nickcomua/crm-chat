@@ -289,8 +289,28 @@ export const Connection = Schema.Literals([
   'Ready',
   // The network ended this login: the account has to log in again.
   'LoggedOut',
+  // The network ended the connection, not the login: it is not tried again
+  // until the app starts anew.
+  'Replaced',
+  'Banned',
+  'Outdated',
+  'Refused',
 ])
 export type Connection = typeof Connection.Type
+
+/** Whether the network ended the connection: nothing is tried any more. */
+export const connectionEnded = (state: Connection | undefined): boolean => {
+  switch (state) {
+    case 'LoggedOut':
+    case 'Replaced':
+    case 'Banned':
+    case 'Outdated':
+    case 'Refused':
+      return true
+    default:
+      return false
+  }
+}
 
 /** What the chat list's title says for a connection, '' once ready. */
 export const connectionLabel = (state: Connection | undefined): string => {
@@ -306,6 +326,14 @@ export const connectionLabel = (state: Connection | undefined): string => {
       return 'Updating…'
     case 'LoggedOut':
       return 'Logged out. Remove the account and log in again.'
+    case 'Replaced':
+      return 'This login is in use somewhere else. Restart the app to connect here.'
+    case 'Banned':
+      return 'This account is temporarily banned. Restart the app when the ban ends.'
+    case 'Outdated':
+      return 'This version of the app is too old to connect. Update the app.'
+    case 'Refused':
+      return 'The connection was refused. Restart the app to try again.'
     case 'Ready':
       return ''
   }

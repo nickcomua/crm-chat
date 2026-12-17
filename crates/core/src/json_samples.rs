@@ -341,6 +341,18 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                 crate::LiveEvent::Connection {
                     state: crate::Connection::LoggedOut,
                 },
+                crate::LiveEvent::Connection {
+                    state: crate::Connection::Replaced,
+                },
+                crate::LiveEvent::Connection {
+                    state: crate::Connection::Banned,
+                },
+                crate::LiveEvent::Connection {
+                    state: crate::Connection::Outdated,
+                },
+                crate::LiveEvent::Connection {
+                    state: crate::Connection::Refused,
+                },
                 crate::LiveEvent::Folders {
                     folders: vec![crate::Folder {
                         id: 2,

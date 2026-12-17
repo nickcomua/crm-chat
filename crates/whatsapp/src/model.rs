@@ -271,6 +271,9 @@ pub enum Connection {
     /// WhatsApp no longer takes this version of the client: the login stands,
     /// and works again once the app is updated.
     Outdated,
+    /// WhatsApp turned the connection down for another reason, and the client
+    /// gave up.
+    Refused { reason: String },
     /// The client is closed.
     Closed,
 }

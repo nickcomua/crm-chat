@@ -12,6 +12,7 @@ import type { Html } from 'effect/ui/html'
 import {
   type BackfillStatus,
   type ChatLine,
+  connectionEnded,
   connectionLabel,
   faceFor,
   fileKey,
@@ -1240,9 +1241,9 @@ export const noticeToast = (model: Model, h: Html.H<Message>) =>
 /** The connection to Telegram while it is not ready, as its apps show it. */
 export const connectionStatus = (model: Model, h: Html.H<Message>) => {
   const state = model.connection[model.selectedAccountId]
-  const loggedOut = state === 'LoggedOut'
+  const ended = connectionEnded(state)
   const label =
-    !model.browserOnline && !loggedOut
+    !model.browserOnline && !ended
       ? 'Waiting for network…'
       : connectionLabel(state)
   if (label === '' || model.fixturePreview) {
@@ -1250,7 +1251,7 @@ export const connectionStatus = (model: Model, h: Html.H<Message>) => {
   }
   return h.div
     .class(
-      'tg-connection flex items-center justify-center gap-2 px-3 py-1 text-[13px] font-medium text-tg-muted',
+      'tg-connection flex items-center justify-center gap-2 px-3 py-1 text-center text-[13px] font-medium text-tg-muted',
     )
     .attrs({
       role: 'status',
@@ -1258,8 +1259,8 @@ export const connectionStatus = (model: Model, h: Html.H<Message>) => {
       'aria-live': 'polite',
     })
     .children(
-      // Nothing is on its way for a login that ended.
-      loggedOut
+      // Nothing is on its way for a connection that ended.
+      ended
         ? null
         : h.span
             .class(

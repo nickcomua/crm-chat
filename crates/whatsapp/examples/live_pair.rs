@@ -371,7 +371,8 @@ async fn wait_quietly(side: &mut Side) -> Result<usize, String> {
             connection @ (Connection::LoggedOut { .. }
             | Connection::Replaced
             | Connection::Banned { .. }
-            | Connection::Outdated),
+            | Connection::Outdated
+            | Connection::Refused { .. }),
         ) = &update
         {
             return Err(format!("{}: {connection:?}", side.name));
