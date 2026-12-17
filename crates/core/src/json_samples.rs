@@ -632,6 +632,12 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                 schedule: Some(crate::Schedule::WhenOnline),
             }),
         ),
+        (
+            "trouble",
+            json(&crate::LiveEvent::Trouble {
+                text: "Messenger could not be reached.".to_owned(),
+            }),
+        ),
         ("decoded_upload", format!("{upload:?}")),
         ("decoded_new_poll", format!("{new_poll:?}")),
         ("decoded_options", format!("{options:?}")),

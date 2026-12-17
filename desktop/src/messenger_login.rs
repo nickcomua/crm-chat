@@ -222,6 +222,30 @@ pub(crate) fn end(app: &tauri::AppHandle, id: &str) {
 mod tests {
     use super::*;
 
+    /// As Android's `CookieManagerCompat.getCookieInfo` writes them, and as
+    /// `getCookie` does on an older WebView (names and values only).
+    #[test]
+    fn the_session_is_read_from_androids_cookies() {
+        let parse = |line: &'static str| tauri::webview::Cookie::parse(line).expect("parses");
+        let full = jar(vec![
+            parse("c_user=9; domain=.facebook.com; path=/; expires=Fri, 17 Dec 2100 10:00:00 GMT; secure; samesite=none"),
+            parse("xs=1%3Ab; domain=.facebook.com; path=/; expires=Fri, 17 Dec 2100 10:00:00 GMT; secure; httponly"),
+        ]);
+        let bare = jar(vec![parse("c_user=9"), parse("xs=1%3Ab")]);
+        for jar in [&full, &bare] {
+            for site in [
+                "https://www.facebook.com/messages/",
+                "wss://gateway.facebook.com/ws",
+            ] {
+                assert_eq!(
+                    jar.header_for(&url(site)).as_deref(),
+                    Some("c_user=9; xs=1%3Ab")
+                );
+            }
+        }
+        assert!(full.cookies()[1].http_only && full.cookies()[1].expires.is_some());
+    }
+
     fn url(text: &str) -> Url {
         text.parse().expect("url")
     }

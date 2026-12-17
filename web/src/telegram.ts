@@ -1713,6 +1713,10 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
             }),
           ]
         : []
+    case 'Trouble':
+      return typeof value['text'] === 'string'
+        ? [LiveEvent.Trouble({ text: value['text'] })]
+        : []
     case 'Progress': {
       const { fileId, done, total } = value
       return typeof fileId === 'number' &&

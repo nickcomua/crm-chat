@@ -19,6 +19,7 @@ use crm_chat_core as core;
 use tokio::sync::{mpsc, Notify};
 use tokio::time::Instant;
 
+use crate::diag::diag;
 use crate::kept::Kept;
 use crate::store::write_private;
 use crate::{
@@ -135,6 +136,8 @@ struct Live {
     events: Mutex<Vec<core::LiveEvent>>,
     notify: Notify,
     connection: Mutex<core::Connection>,
+    /// Why the last connect failed, for the person; empty once one stands.
+    trouble: Mutex<String>,
     pump: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// The media the page has seen, by file id (its index here).
     files: Mutex<Vec<(String, Media)>>,
@@ -327,6 +330,7 @@ impl Live {
             events: Mutex::new(Vec::new()),
             notify: Notify::new(),
             connection: Mutex::new(connection),
+            trouble: Mutex::new(String::new()),
             pump: Mutex::new(None),
             files: Mutex::new(Vec::new()),
             reactions: Mutex::new(HashMap::new()),
@@ -359,6 +363,7 @@ impl Live {
             .source
             .write()
             .unwrap_or_else(|poison| poison.into_inner()) = Arc::new(source);
+        self.trouble(String::new());
         self.connection(core::Connection::Ready);
         let previews = self.previews();
         self.push(
@@ -464,6 +469,14 @@ impl Live {
     fn connection(&self, state: core::Connection) {
         *lock(&self.connection) = state;
         self.push([core::LiveEvent::Connection { state }]);
+    }
+
+    /// Tells the person why the chats are not here, or that they are.
+    fn trouble(&self, text: String) {
+        let before = std::mem::replace(&mut *lock(&self.trouble), text.clone());
+        if before != text {
+            self.push([core::LiveEvent::Trouble { text }]);
+        }
     }
 
     /// The chat list as it stands.
@@ -587,6 +600,10 @@ impl Live {
                 self.preview_of(&chat_id).into_iter().collect()
             }
             Event::Chat { chat } => {
+                // As the list has it: with what this device keeps of it.
+                if let Some(row) = self.preview_of(&chat.id) {
+                    return vec![row];
+                }
                 let read = lock(&self.read).get(&chat.id.0).copied().unwrap_or(0);
                 vec![core::LiveEvent::Preview {
                     preview: preview(id, &chat, read),
@@ -624,19 +641,25 @@ async fn keep_open(
                         events
                     }
                     Err(error @ (Error::LoggedOut(_) | Error::Session(_))) => {
-                        tracing::warn!("messenger: logged out: {error}");
+                        diag!("not connected, and not tried again: {}", error.reason());
+                        live.trouble(String::new());
                         // Facebook turned the login down: later starts do
                         // not try it again either.
                         if matches!(error, Error::LoggedOut(_)) {
                             if let Err(error) = write_private(&dir.join(LOGGED_OUT), b"") {
-                                tracing::warn!("messenger: {error}");
+                                diag!("could not keep that it is logged out: {}", error.reason());
                             }
                         }
                         live.connection(core::Connection::LoggedOut);
                         return;
                     }
                     Err(error) => {
-                        tracing::warn!("messenger: connect: {error}");
+                        diag!(
+                            "not connected, next try in {} s: {}",
+                            wait.as_secs(),
+                            error.reason()
+                        );
+                        live.trouble(format!("{} The app keeps trying.", error.for_person()));
                         live.connection(core::Connection::WaitingForNetwork);
                         drop(live);
                         tokio::time::sleep(wait).await;
@@ -658,11 +681,15 @@ async fn keep_open(
             let page = live.apply(event);
             live.push(page);
             match state {
-                Some(ConnectionState::LoggedOut { .. }) => {
+                Some(ConnectionState::LoggedOut { reason }) => {
+                    diag!("the login ended: {}", Error::LoggedOut(reason).reason());
                     let _ = live.source().close();
                     return;
                 }
-                Some(ConnectionState::Disconnected { .. }) => break,
+                Some(ConnectionState::Disconnected { reason }) => {
+                    diag!("the connection dropped: {}", Error::Http(reason).reason());
+                    break;
+                }
                 _ => {}
             }
         }
@@ -748,7 +775,13 @@ impl Accounts {
         }
         let (source, events) = (self.opener)(self.dir(id), self.options())
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| {
+                diag!("the new login did not open: {}", error.reason());
+                format!(
+                    "Facebook logged you in, but your chats could not be loaded. {} Log in again to retry.",
+                    error.for_person()
+                )
+            })?;
         let live = Arc::new(Live::new(id, source, core::Connection::Ready));
         self.run(&live, Some(events));
         open.insert(id.to_owned(), live.clone());
@@ -806,10 +839,17 @@ impl Accounts {
             .collect();
         ids.sort();
         let mut accounts = Vec::new();
+        let mut unread = 0;
         for id in ids {
             match self.show(&id).await {
                 Ok(live) => accounts.push(account_of(&id, &live.source())),
-                Err(error) => tracing::warn!("messenger: restore {id}: {error}"),
+                Err(_) => unread += 1,
+            }
+        }
+        if unread > 0 {
+            diag!("{unread} saved accounts could not be read");
+            if accounts.is_empty() {
+                return Err("The saved Messenger accounts could not be read.".into());
             }
         }
         Ok(accounts)
@@ -943,6 +983,10 @@ impl Accounts {
         if first {
             let state = *lock(&live.connection);
             let mut events = vec![core::LiveEvent::Connection { state }];
+            let text = lock(&live.trouble).clone();
+            if !text.is_empty() {
+                events.push(core::LiveEvent::Trouble { text });
+            }
             events.append(&mut lock(&live.events));
             return Ok(events);
         }
@@ -1229,6 +1273,56 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!((rows[0].count, rows[0].chosen), (2, true));
         assert_eq!((rows[1].count, rows[1].chosen), (1, false));
+    }
+
+    #[tokio::test]
+    async fn a_login_that_does_not_open_says_why_without_ids() {
+        let root = std::env::temp_dir().join(format!("crm-chat-page-{}", uuid::Uuid::new_v4()));
+        let shape = Error::Protocol("the messages page has no Lightspeed version".into());
+        let messenger = Messenger::new(&[
+            Err(shape),
+            Err(Error::Http(
+                "could not connect: https://x/?id=100099".into(),
+            )),
+        ]);
+        let accounts = messenger.accounts(&root);
+        let mut said = Vec::new();
+        for _ in 0..2 {
+            let jar = CookieJar::import("c_user=100099; xs=x", ".facebook.com").expect("a jar");
+            let login = accounts.finish_login("a", jar, BrowserIdentity::default());
+            said.push(login.await.expect_err("does not open"));
+        }
+        assert!(said[0].contains("your chats could not be loaded"));
+        assert!(said[0].contains("the messages page has no Lightspeed version"));
+        assert!(said[1].contains("http: could not connect)"), "{}", said[1]);
+        assert!(!said[1].contains("100099"));
+        assert!(!root.join("a").exists());
+        std::fs::remove_dir_all(root).expect("cleans up");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_connect_is_told_until_one_stands() {
+        let root = saved_account("a");
+        let messenger = Messenger::new(&[offline(), Ok(())]);
+        let accounts = messenger.accounts(&root);
+        accounts.restore().await.expect("restores");
+        until(&accounts, core::Connection::WaitingForNetwork).await;
+        let trouble = |events: &[core::LiveEvent]| {
+            let mut texts = events.iter().filter_map(|event| match event {
+                core::LiveEvent::Trouble { text } => Some(text.clone()),
+                _ => None,
+            });
+            texts.next()
+        };
+        // A page that starts listening now hears it too.
+        let first = accounts.updates("a", true).await.expect("updates");
+        assert!(trouble(&first)
+            .expect("told")
+            .contains("could not be reached"));
+        let seen = until(&accounts, core::Connection::Ready).await;
+        assert_eq!(trouble(&seen).as_deref(), Some(""));
+        accounts.close().await;
+        std::fs::remove_dir_all(root).expect("cleans up");
     }
 
     // Starting up, against a stand-in for Messenger: no test here connects.

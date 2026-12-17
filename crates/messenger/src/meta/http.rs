@@ -267,10 +267,17 @@ impl Http {
                 Some(Body::Multipart(form)) => request.multipart(form),
                 None => request,
             };
-            let response = request
-                .send()
-                .await
-                .map_err(|e| Error::Http(format!("{url}: {e}")))?;
+            let response = request.send().await.map_err(|e| {
+                // First what happened: the rest stays out of the log (`diag`).
+                let what = if e.is_timeout() {
+                    "timed out"
+                } else if e.is_connect() {
+                    "could not connect"
+                } else {
+                    "the request failed"
+                };
+                Error::Http(format!("{what}: {url}: {e}"))
+            })?;
             {
                 let mut jar = self.jar.lock().expect("cookie jar lock");
                 for value in response.headers().get_all("set-cookie") {
@@ -302,7 +309,7 @@ impl Http {
             let body = response
                 .bytes()
                 .await
-                .map_err(|e| Error::Http(format!("{url}: {e}")))?;
+                .map_err(|e| Error::Http(format!("the answer was cut short: {url}: {e}")))?;
             return Ok(Response {
                 status: status.as_u16(),
                 url,

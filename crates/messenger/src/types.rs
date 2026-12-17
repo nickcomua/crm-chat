@@ -35,6 +35,10 @@ impl ChatId {
         Self(format!("e:{user_id}"))
     }
 
+    pub fn encrypted_group(group_id: &str) -> Self {
+        Self(format!("eg:{group_id}"))
+    }
+
     pub fn thread_key(&self) -> Option<i64> {
         self.0.strip_prefix("m:")?.parse().ok()
     }

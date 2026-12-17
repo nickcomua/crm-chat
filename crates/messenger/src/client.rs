@@ -7,10 +7,11 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 use crate::bootstrap::PageConfig;
+use crate::diag::diag;
 use crate::e2ee::client::{E2ee, E2eeOptions};
 use crate::e2ee::media::MediaType;
 use crate::e2ee::payload::{Outgoing, UploadedMedia};
-use crate::kept::{chat_list, Overview, Undo};
+use crate::kept::{chat_list, readable, Overview, Undo};
 use crate::mailbox::Mailbox;
 use crate::meta::graphql::{GraphQl, PageTokens};
 use crate::meta::http::{Fetch, Http};
@@ -35,6 +36,14 @@ pub struct ClientOptions {
 struct ClientState {
     /// The gateway's device id for this client (a UUID).
     gateway_device_id: String,
+}
+
+/// A step of opening the account: says in the log that it failed, and why.
+fn step<T>(what: &str, done: Result<T, Error>) -> Result<T, Error> {
+    if let Err(error) = &done {
+        diag!("opening: {what}: {}", error.reason());
+    }
+    done
 }
 
 const STATE_FILE: &str = "state.json";
@@ -90,12 +99,10 @@ impl Client {
             session.identity.clone(),
             url::Url::parse("https://www.facebook.com/").expect("a fixed URL parses"),
         )?;
-        let page = PageConfig::load(&http).await?;
+        let page = step("the messages page", PageConfig::load(&http).await)?;
         if page.user_id != session.user_id {
-            return Err(Error::LoggedOut(format!(
-                "the cookies belong to {}, not {}",
-                page.user_id, session.user_id
-            )));
+            let other = "the cookies belong to another account".to_owned();
+            return step("the messages page", Err(Error::LoggedOut(other)));
         }
         let graphql = GraphQl::new(
             http.clone(),
@@ -114,8 +121,8 @@ impl Client {
             state.gateway_device_id = uuid::Uuid::new_v4().to_string();
         }
         let (events, events_rx) = mpsc::unbounded_channel();
-        let mailbox =
-            Mailbox::start(&http, &page, &state.gateway_device_id, events.clone()).await?;
+        let mailbox = Mailbox::start(&http, &page, &state.gateway_device_id, events.clone()).await;
+        let mailbox = step("the chat list", mailbox)?;
         let half_open = Undo::new({
             let mailbox = mailbox.clone();
             move || mailbox.close()
@@ -130,8 +137,21 @@ impl Client {
                 receipts: options.receipts,
             },
         )
-        .await?;
+        .await;
+        let e2ee = step("the encrypted chats", e2ee)?;
         half_open.done();
+        let counts = mailbox.counts();
+        diag!(
+            "connected: {} chats listed, {} of them encrypted{}; {} not listed",
+            counts.listed,
+            counts.encrypted,
+            if counts.encrypted_synced {
+                ""
+            } else {
+                " (their list has not come)"
+            },
+            counts.left_out,
+        );
         state.save(dir)?;
         let client = Client {
             dir: dir.to_owned(),
@@ -185,8 +205,8 @@ impl Client {
         self.overview().save(&self.dir)
     }
 
-    /// The chat list: the mailbox's chats and the encrypted dialogs this
-    /// device has seen, newest first.
+    /// The chat list: every chat the server tells of, and the encrypted
+    /// dialogs this device has messages of, newest first.
     pub fn chats(&self) -> Vec<Chat> {
         chat_list(self.mailbox.chats(), self.e2ee.recent(), |id| {
             self.mailbox.contact_name(id)
@@ -217,10 +237,14 @@ impl Client {
                     .ok_or_else(|| Error::Protocol(format!("not a mailbox chat: {chat}")))?;
                 self.mailbox.history(key, before, limit).await
             }
-            Transport::Encrypted => Ok(self.e2ee.history(chat, before, limit)),
+            Transport::Encrypted => {
+                readable(chat)?;
+                Ok(self.e2ee.history(chat, before, limit))
+            }
         }
     }
 
+    /// The other person of an encrypted dialog.
     fn peer(chat: &ChatId) -> Result<&str, Error> {
         chat.encrypted_user().ok_or_else(|| {
             Error::Protocol(format!(

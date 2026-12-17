@@ -4,6 +4,7 @@ import { Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
+import { accountTroubles, emptyListText } from './accountTrouble'
 import { activityLabel } from './activity'
 import {
   Presence,
@@ -1101,6 +1102,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                 ),
             ),
           connectionStatus(model, h),
+          accountTroubles(model, tabNetwork(activeFolder(model)), h),
           h.div
             .class(
               `flex gap-[0.4rem] overflow-x-auto px-3 pt-[0.15rem] pb-[0.55rem] ${SIDE_SCROLL}${model.archiveOpen ? ' hidden' : ''}`,
@@ -1164,18 +1166,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                     .class('px-4 py-6 text-sm text-[#9a9aa8]')
                     .attr('role', 'status')
                     .children(
-                      // Telegram may still be sending the list.
-                      model.connection[model.selectedAccountId] ===
-                        'Updating' ||
-                        model.connection[model.selectedAccountId] ===
-                          'Connecting' ||
-                        model.connection[model.selectedAccountId] === undefined
-                        ? model.fixturePreview
-                          ? 'No chats'
-                          : 'Loading chats…'
-                        : model.archiveOpen
-                          ? 'No archived chats'
-                          : 'No chats',
+                      emptyListText(model, tabNetwork(activeFolder(model))),
                     ),
             onNonEmpty: items =>
               VirtualList(h, {

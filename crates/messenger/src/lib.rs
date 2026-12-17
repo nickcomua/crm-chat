@@ -5,6 +5,7 @@
 
 pub mod bootstrap;
 pub mod client;
+mod diag;
 pub mod e2ee;
 mod kept;
 pub mod ls;

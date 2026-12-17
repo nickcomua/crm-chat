@@ -11,6 +11,7 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
+import { encryptedChat } from './accountTrouble'
 import { bubbleClass, tailClass } from './bubble'
 import {
   type ChatFace,
@@ -939,6 +940,19 @@ export const threadView = (
   h: Html.H<Message>,
 ) => {
   if (face.lines.length === 0) {
+    const encrypted = encryptedChat(model, chat.id)
+    if (encrypted === 'Group') {
+      return h.div
+        .class('flex min-h-0 flex-1 items-center justify-center')
+        .children(
+          h.p
+            .class(`${statePill} max-w-80 text-center`)
+            .attr('role', 'status')
+            .children(
+              'This group is end-to-end encrypted. The app cannot read such groups yet.',
+            ),
+        )
+    }
     if (face.history === 'Loading') {
       return loadingBubbles(h)
     }
@@ -961,12 +975,14 @@ export const threadView = (
       .class('flex min-h-0 flex-1 items-center justify-center')
       .children(
         h.p
-          .class(statePill)
+          .class(`${statePill} max-w-80 text-center`)
           .attr('role', 'status')
           .children(
-            face.history === 'Loaded'
-              ? 'No messages here yet'
-              : 'No messages yet',
+            encrypted === 'Dialog' && face.history === 'Loaded'
+              ? 'This chat is end-to-end encrypted. Its earlier messages are not on this device; new ones show here.'
+              : face.history === 'Loaded'
+                ? 'No messages here yet'
+                : 'No messages yet',
           ),
       )
   }

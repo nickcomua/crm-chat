@@ -131,13 +131,17 @@ impl PageConfig {
             .join("/messages/")
             .expect("a fixed path joins");
         let response = http.get(url, Fetch::Document).await?;
-        if response.url.path().starts_with("/login")
-            || response.url.path().starts_with("/checkpoint")
-        {
-            return Err(Error::LoggedOut(format!(
-                "facebook.com sent the login to {}",
-                response.url
-            )));
+        // The address itself may carry ids: say only what Facebook asks for.
+        let path = response.url.path();
+        let asks = if path.starts_with("/checkpoint") {
+            Some("facebook.com asks for a check of the account")
+        } else if path.starts_with("/login") {
+            Some("facebook.com asks to log in")
+        } else {
+            None
+        };
+        if let Some(asks) = asks {
+            return Err(Error::LoggedOut(asks.to_owned()));
         }
         if response.status != 200 {
             return Err(Error::Http(format!(
