@@ -12,6 +12,7 @@ import type { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
 import { encryptedChat } from './accountTrouble'
+import { restoreOffer } from './backup'
 import { bubbleClass, tailClass } from './bubble'
 import {
   type ChatFace,
@@ -972,7 +973,7 @@ export const threadView = (
         )
     }
     return h.div
-      .class('flex min-h-0 flex-1 items-center justify-center')
+      .class('flex min-h-0 flex-1 flex-col items-center justify-center')
       .children(
         h.p
           .class(`${statePill} max-w-80 text-center`)
@@ -984,6 +985,7 @@ export const threadView = (
                 ? 'No messages here yet'
                 : 'No messages yet',
           ),
+        restoreOffer(model, chat.id, face, h),
       )
   }
   const rows = rowsOf(face.lines)
@@ -1054,7 +1056,12 @@ export const threadView = (
                           ? 'pb-2'
                           : 'pb-1',
                     )
-                    .children(...rowView(model, chat, rows, index, h)),
+                    .children(
+                      index === 0
+                        ? restoreOffer(model, chat.id, face, h)
+                        : null,
+                      ...rowView(model, chat, rows, index, h),
+                    ),
                 ),
               ),
           ),

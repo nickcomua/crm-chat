@@ -157,7 +157,7 @@ mod tests {
 
     #[test]
     fn only_a_vouched_vault_is_spoken_to() {
-        let vault = Vault::check(made_up::ROOTS, &made_up::init()).ok().expect("vouched");
+        let vault = Vault::check(made_up::ROOTS, &made_up::init()).expect("vouched");
         let signature = made_up::sign(b"answer");
         assert_eq!(vault.signed(b"answer", &signature), Ok(()));
         assert_eq!(vault.signed(b"other", &signature), Err(Broken));

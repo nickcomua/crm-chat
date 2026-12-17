@@ -821,7 +821,7 @@ impl E2ee {
                 outgoing: from_me,
                 timestamp_ms,
                 text: caption,
-                media: vec![media],
+                media: vec![*media],
                 reply_to,
                 reactions: Vec::new(),
                 edited: false,

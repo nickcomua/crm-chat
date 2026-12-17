@@ -57,7 +57,7 @@ next to Telegram ones. Research reports with sources were collected on
 | WhatsApp | `oxidezap/whatsapp-rust` (Rust port of whatsmeow) | MIT | M | QR and phone-code pairing, Signal, app state and history sync, media. Pre-1.0. Linked device logs out after 14 days without the phone. |
 | Discord | Own client: `twilight-model` types plus user-account payloads (READY, read states, lazy guilds), QR remote auth | ISC / MIT references (arikawa, discord.py-self) | M–L | Third-party clients break Discord's terms; browser-like TLS and `X-Super-Properties` lower the risk. No E2EE for messages. |
 | Instagram | Own client from the web client's new 2026 DM protocol; mautrix/meta `instameow` as reference | AGPL (reference only) | L | Cookie login. Instagram dropped E2EE on 2026-05-08. Protocol churns often. |
-| Messenger | Own client over Meta's gateway WebSocket; E2EE 1:1 chats on the WhatsApp protocol (whatsapp-rust's Signal stack) | AGPL (reference only) | XL | 1:1 chats are E2EE by default, so encryption is required. Old encrypted history needs the backup PIN. |
+| Messenger | Own client over Meta's gateway WebSocket; E2EE 1:1 chats on the WhatsApp protocol (whatsapp-rust's Signal stack) | AGPL (reference only) | XL | 1:1 chats are E2EE by default, so encryption is required. Old encrypted history comes from the encrypted backup, with its PIN or recovery code (built, switched off: see below). |
 | TikTok | Own client for the web IM protocol (`im-api`, `im-ws`, protobuf) with web request signing | MIT references (ReLttk, xgnarly-decoded) | L | No E2EE. Highest ban and captcha risk; signing changes often; may need a browser-like TLS fingerprint. |
 
 Reports: kept outside the repository (agent scratchpad), one per network.
@@ -138,10 +138,59 @@ encrypted chats' metadata (95) has the encrypted ones, which most one-to-one
 chats are. Its `updateOrInsertThread` rows (thread type 15, or 16 for a
 group) have no message, and a thread key that is not the other person's id:
 `verifyHybridThreadExists` gives that. So a new login lists every encrypted
-dialog, without its earlier messages: those need the backup PIN, which is not
-implemented. Encrypted groups are listed but cannot be read yet. Each first
+dialog, without its earlier messages: those are in the encrypted backup (next
+section). Encrypted groups are listed but cannot be read yet. Each first
 sync asks for 15 threads per page, and older pages are not fetched.
 
 When an account cannot be loaded, the log has `crm-chat: messenger: …` with
 the step and kind of error (`diag.rs`: no ids or contents), and the page shows
 `LiveEvent::Trouble`'s sentence over the chat list.
+
+## Messenger's encrypted backup
+
+Older encrypted messages are in the backup Meta keeps for the person and
+cannot open itself. `crates/messenger/src/backup` opens it with the PIN or the
+40-character recovery code, adds this app to it as one more device, and pages
+old messages into the local history (`e2ee/history.rs`) as the person scrolls
+up. Its module docs have the steps, the formats and what is uncertain.
+
+**It is off, and nothing of it has spoken to Meta.** `backup::LIVE` in
+`crates/messenger/src/backup/mod.rs` is `false`: no request leaves
+(`requests.rs` is the only sender and checks it), the page shows no "Restore
+earlier messages", and the CLI's `backup` commands refuse. Turning it on needs
+the account owner's word first. It is tested against a stand-in server on this
+machine (`backup/tests.rs`), published test vectors (OPAQUE, HPKE's and the
+message format's drafts) and made-up vault certificates.
+
+Rules the code keeps:
+
+- One press is one attempt. A PIN login is never repeated, not after a dropped
+  connection either; the person presses again.
+- The attempts left are asked first. With 3 or fewer, or when Messenger does
+  not say, the PIN is not sent.
+- Only the new device is added. No PIN, recovery method or setting changes,
+  and no message is uploaded.
+- The PIN and the code are not stored or logged. The backup's keys are in
+  `backup.json` in the account's directory (this user only), and go with it on
+  logout. The device stays listed in the backup at Facebook.
+
+The page (`web/src/backup.ts`) asks `messenger_backup` whether to offer it,
+where an encrypted chat's local messages begin. `messenger_backup_check` and
+`messenger_backup_restore` do the rest; then `messenger_messages` has the
+older pages. `preview.html?screen=backup` (and `backup-code`, `backup-pin`,
+`backup-unfinished`) shows it.
+
+The first live try, once approved, with the CLI and one account:
+
+1. Set `LIVE` to `true` in a local build only. Run `backup status`: it reads,
+   and proves the first two requests. Stop if it fails or logs out.
+2. `backup code`, with the recovery code: it uses no PIN attempt. It adds the
+   device. If its answer is lost, `backup finish` repeats that one request.
+3. `history e:<person> --before …` for old messages.
+4. The PIN only after that works, on an account not restored yet (a restored
+   one asks nothing): check the attempts, then `backup pin`, once.
+
+Not built: the oldest message format ("Echo") and expired media links (such
+messages say they cannot be read here yet, such files do not load),
+encrypted groups, correcting a mistyped recovery code, new vault roots, and
+taking the device out of the backup again.

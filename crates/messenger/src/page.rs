@@ -26,7 +26,7 @@ use crate::store::write_private;
 use crate::{
     BrowserIdentity, Chat, ChatId, ChatKind, Client, ClientOptions, ConnectionState, CookieJar,
     Error, Event, HistoryCursor, HistoryPage, Media, MediaKind, Message, ReceiptPolicy, Session,
-    Upload,
+    Transport, Upload,
 };
 
 const POLL_WAIT: Duration = Duration::from_secs(25);
@@ -56,7 +56,7 @@ pub struct Accounts {
 /// Where an account's chats come from: the client once Messenger has been
 /// reached, before that what this device kept.
 enum Source {
-    Kept(Kept),
+    Kept(Box<Kept>),
     Client(Arc<Client>),
 }
 
@@ -828,7 +828,7 @@ impl Accounts {
         let dir = self.dir(id);
         let text = |error: Error| error.to_string();
         let session = Session::load(&dir).map_err(text)?.ok_or("no saved login")?;
-        let kept = Source::Kept(Kept::open(&dir, &session.user_id).map_err(text)?);
+        let kept = Source::Kept(Box::new(Kept::open(&dir, &session.user_id).map_err(text)?));
         let live = if dir.join(LOGGED_OUT).is_file() {
             Arc::new(Live::new(id, kept, core::Connection::LoggedOut))
         } else {
@@ -999,7 +999,15 @@ impl Accounts {
         let mut page = live
             .until_removed(async {
                 let page = source.history(&chat, cursor.as_ref(), limit).await;
-                page.map_err(|error| error.to_string())
+                page.map_err(|error| match error {
+                    // The encrypted chats' are sentences for the person.
+                    Error::Http(text) | Error::Protocol(text) | Error::Io(text)
+                        if chat.transport() == Transport::Encrypted =>
+                    {
+                        text
+                    }
+                    error => error.to_string(),
+                })
             })
             .await?
             .messages;
@@ -1529,7 +1537,7 @@ mod tests {
                         *lock(&messenger.wire) = Some(wire);
                         let mut kept = Kept::open(&dir, "9")?;
                         kept.overview = overview("Ann", &[(3, "Team")]);
-                        Ok((Source::Kept(kept), events))
+                        Ok((Source::Kept(Box::new(kept)), events))
                     })
                 }),
                 ..Accounts::new(root, ReceiptPolicy::None)
@@ -1614,7 +1622,8 @@ mod tests {
         crate::backup::made_up_device(&root.join("a"));
         assert_eq!(state("a:e:7").await, Ok(core::BackupState::Ready));
         // Offline there may be more, which is no beginning of the chat.
-        assert!(older().await.is_err());
+        let said = "Older messages show once Messenger is connected.";
+        assert_eq!(older().await, Err(said.to_owned()));
         // The keys go with the account.
         accounts.logout("a").await.expect("removes");
         assert!(!root.join("a").exists());
@@ -1624,7 +1633,7 @@ mod tests {
     #[tokio::test]
     async fn removing_an_account_stops_its_work_first() {
         let kept = saved_account("a");
-        let source = Source::Kept(Kept::open(&kept.join("a"), "9").expect("opens"));
+        let source = Source::Kept(Box::new(Kept::open(&kept.join("a"), "9").expect("opens")));
         let live = Arc::new(Live::new("a", source, core::Connection::Ready));
         let stopped = Arc::new(AtomicU64::new(0));
         let work = tokio::spawn({

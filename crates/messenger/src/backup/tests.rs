@@ -827,7 +827,7 @@ async fn restored_messages_go_before_the_ones_here() {
 async fn edits_reactions_and_unsent_messages_come_as_they_stand() {
     let world = World::new().await;
     world.change(|server| {
-        server.messages.truncate(0);
+        server.messages.clear();
         let text = |n: i64| said(PEER, &id(n), at(n), What::Text("first"));
         let more = |what: What<'_>| said(PEER, &id(50), at(50), what);
         let [one, two, three] = [id(1), id(2), id(3)];

@@ -81,7 +81,7 @@ impl Kept {
                 let older = before.is_some() && page.messages.is_empty();
                 if older && self.backup_has_more(chat) {
                     return Err(Error::Http(
-                        "older messages show once Messenger is connected".to_owned(),
+                        "Older messages show once Messenger is connected.".to_owned(),
                     ));
                 }
                 Ok(page)

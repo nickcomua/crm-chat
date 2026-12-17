@@ -224,7 +224,7 @@ impl Archive<'_> {
         let (text, media) = match said.content {
             Content::Text(text) => (text, Vec::new()),
             Content::Media { media, caption } => {
-                (caption, vec![with_link(media, &archived.attachment_data)])
+                (caption, vec![with_link(*media, &archived.attachment_data)])
             }
             // About another message, which has it among its own additions.
             Content::Reaction { .. } | Content::Revoke { .. } | Content::Edit { .. } => {

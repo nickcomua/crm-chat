@@ -2,6 +2,7 @@ import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
 import { activityMessages } from './activity'
+import { backupMessages } from './backupSchema'
 import {
   ChatLine,
   CustomEmoji,
@@ -63,6 +64,8 @@ export const Message = UiSchema.TaggedEnum({
   // Typing status (typing.ts), and joining chats and links to them (join.ts).
   ...activityMessages,
   ...joinMessages,
+  // Restoring Messenger's encrypted chats from their backup (backup.ts).
+  ...backupMessages,
   UpdatedPhone: { value: Secret },
   ClickedCountry: {},
   SelectedCountry: { iso: Schema.String },
@@ -181,7 +184,10 @@ export const Message = UiSchema.TaggedEnum({
     // With the newest page: the chat's pinned message, if any.
     pinned: Schema.optional(ChatLine),
   },
-  FailedOlderHistory: { id: Schema.String },
+  FailedOlderHistory: {
+    id: Schema.String,
+    error: Schema.optional(Schema.String),
+  },
   PausedTyping: {},
   ReceivedLive: { accountId: Schema.String, events: Schema.Array(LiveEvent) },
   LoadedFile: { key: Schema.String, url: Schema.String },

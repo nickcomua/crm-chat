@@ -1,4 +1,5 @@
 import * as Option from 'effect/Option'
+import * as Redacted from 'effect/Redacted'
 import { UiStruct } from 'effect/ui'
 
 import { type ChatLine, type Media, fileKey } from './chatFace'
@@ -514,6 +515,60 @@ const previewModel = (screen: string): Model => {
       accounts: [
         { id: 'preview', title: 'You', network: 'telegram', chats: [] },
       ],
+    })
+  }
+  // `?screen=backup`: an encrypted Messenger chat that begins where this
+  // device's messages do; `backup-code`, `backup-pin` and
+  // `backup-unfinished` with the dialog.
+  if (screen.startsWith('backup')) {
+    const model = shell(base)
+    const ada = model.faces.find(face => face.id === 'ada')
+    const id = 'messenger:e:7'
+    return UiStruct.evolve(model, {
+      accounts: () => [
+        {
+          id: 'messenger',
+          title: 'You',
+          network: 'messenger' as const,
+          chats: [{ id, title: 'Ada', kind: 'Dialog' as const }],
+        },
+      ],
+      selectedAccountId: () => 'messenger',
+      maybeOpenChatId: Option.some(id),
+      faces: () =>
+        ada === undefined
+          ? []
+          : [
+              {
+                ...ada,
+                id,
+                history: 'Loaded' as const,
+                older: 'Complete' as const,
+              },
+            ],
+      backups: () => ({
+        messenger:
+          screen === 'backup-unfinished'
+            ? ('unfinished' as const)
+            : ('missing' as const),
+      }),
+      backupDialog: () =>
+        screen === 'backup'
+          ? Option.none()
+          : Option.some({
+              accountId: 'messenger',
+              chatId: id,
+              method:
+                screen === 'backup-pin' ? ('pin' as const) : ('code' as const),
+              secret: Redacted.make(''),
+              shown: false,
+              busy: 'No' as const,
+              check:
+                screen === 'backup-pin'
+                  ? Option.some({ pin: true, attempts: 8, refusal: null })
+                  : Option.none(),
+              error: '',
+            }),
     })
   }
   // `?screen=topics`, `topic` and `comments` (topicsPreview.ts).

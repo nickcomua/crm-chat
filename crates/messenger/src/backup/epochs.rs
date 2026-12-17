@@ -400,7 +400,7 @@ mod tests {
         let all: Epochs = chain.epochs.iter().cloned().collect();
         for base in 0..4 {
             let epochs = device().epochs(&info(&chain, base, &storage));
-            assert!(epochs.ok().expect("opens") == all, "from epoch {base}");
+            assert!(epochs.expect("opens") == all, "from epoch {base}");
         }
     }
 

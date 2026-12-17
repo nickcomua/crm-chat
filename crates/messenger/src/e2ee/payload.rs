@@ -28,7 +28,7 @@ use crate::Error;
 pub enum Content {
     Text(String),
     Media {
-        media: Media,
+        media: Box<Media>,
         caption: String,
     },
     /// A reaction to `target`; `None` takes it back.
@@ -270,7 +270,7 @@ fn media_content(
         MediaKind::Document => MediaType::Document,
     };
     Ok(Content::Media {
-        media: Media {
+        media: Box::new(Media {
             kind,
             source: MediaSource::Encrypted(EncryptedMedia {
                 direct_path: integral.direct_path.unwrap_or_default(),
@@ -287,7 +287,7 @@ fn media_content(
             height,
             duration_ms,
             preview_url: None,
-        },
+        }),
         caption,
     })
 }

@@ -410,7 +410,7 @@ mod tests {
         );
         assert_eq!(hex::encode(login.message()), "e06a32011e1b1704eb686b263e5d132fff4e9f6429cd93b98db107485006792cf25889a4b888e8e3a71713011f44031d683fcc101d0bd7653499cdaf3001d120000968656c6c6f20626f62a4084c7296b1a3d5a5e4a24358750489575acfd8fcfa6e787492b98265a5e651");
         let answer = bytes("66f6b5fa1a4eb6bd7a0c93ed2639a31cba0d02e2df744003641d5a30a4a1236466e130c6eb5b41f851b235b03a0eafeaa883f64147bc62cb749c22c762389c3c013a73890048d3f84fa1314ec4baefe33b8c337b1fdc81c6cd1396755deb9a73fa3bd68c61abd44a7a43e776e73093416782cd902e9a49fa47a0bce5ba31ab23fa4663bf977c640dec7cc62988e8d17774619dc518ee1a9b6c3cbc0447300545f35b828a443879e87a7b00fd2ba0ac9a420eb8410c9be3eea44ffef8ddc868ad4642b43b1bd0acbb0094774069c7e264488079dae9ca77fb4ed835889ef8ffb29b5214e3ddc73db786480b79fa2da787f2080b82cbe922c2a9592b44597d9a702e000f1a6f61519cc0f05129f5019bdc8ba0d02893636bdd3574589bdf63ef7076dc4fb28dba73977952a94b088aab4da50d0d40d14e8c746816541b30f89c19a2fab668592b44f9cdb7d781b82de92de70a");
-        let finished = login.finish(&answer).ok().expect("finishes");
+        let finished = login.finish(&answer).expect("finishes");
         assert_eq!(hex::encode(finished.message), "4f4fcf2579b9357486e57de3b99c6d5c04bdaa3c6acaf2d8587f5f23e2c4e445a7e0f60ee0e0f5bf50cbbaa298ecfc182f738c76757dc1da419b698e46412cbb");
         assert_eq!(hex::encode(finished.session_key), "fc9a303ff0d71b7039f29fa74ad74d0594edf57c9930560da08c77d0b4f07d2ad3d80a801ab47bf685b63ae96416d137be13d41c35b886d89a7aaef6638d7c65");
         assert_eq!(hex::encode(finished.export_key), "65538518ef4f8b71ede1b4d38cd65c3ae69d7a932919c5606364a4bffb53bc8b671c488c894f767e718764d3dc1f7ce0b0810809cf50f58a3fb552958f427a7b");
@@ -437,7 +437,7 @@ mod tests {
     fn matches_the_go_library_with_the_vaults_hardening() {
         let login = hardened_login(b"123456");
         assert_eq!(hex::encode(login.message()), "468a106e1660cb9d5e31738a39ce55857361f41f3b6eecbb478b1d6ac499cd4ecac7868692900d272fbd402256e10cb21d400c7d40b894d359eac6879c493b2200008c4c0f8cb1eb17cd4b8d78ac0379e303cd14108cc2c6180beec136480273df11");
-        let finished = login.finish(&bytes(HARDENED_ANSWER)).ok().expect("finishes");
+        let finished = login.finish(&bytes(HARDENED_ANSWER)).expect("finishes");
         assert_eq!(hex::encode(finished.message), "ec0bb97ee4375937d25bf32fe4af18131110724ee6fea6d057177297fb94ec01da07d36e82cd108477ec1f2ade5c6cf6a3e022f7d4ffc876234dba41d4f6c7c9");
         assert_eq!(hex::encode(finished.session_key), "4565a413bf7748533adec41b73090e633aaae620386d6986405dee5fa9c200d78740f121a2d276a61a723866da4372e77201489adb2edff3a1bd8f59182433f7");
         assert_eq!(hex::encode(finished.export_key), "94e67b1fafc8188df43fe92983d604ee147cb6dcba438bd19fe97782af020de6c4f46d4073fe7b734278ef3fd6c216765fc42d83a2946af7bf69446d6265de75");
@@ -470,7 +470,7 @@ mod tests {
         let record = server::Record::new(b"004217");
         let login = Login::begin(b"004217");
         let answer = record.answer(login.message());
-        let finished = login.finish(&answer.message).ok().expect("finishes");
+        let finished = login.finish(&answer.message).expect("finishes");
         assert_eq!(finished.message, answer.expects);
         assert_eq!(*finished.session_key, answer.session_key);
         assert_eq!(*finished.export_key, answer.export_key);

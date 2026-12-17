@@ -40,8 +40,11 @@ import {
 } from './chatFace'
 
 export { fileKey }
+import { encryptedChat } from './accountTrouble'
 import { ActivityState, noActivity, received } from './activity'
 import { PlayAudio } from './audioPlayer'
+import * as Backup from './backup'
+import { BackupDialog, BackupState } from './backupSchema'
 import * as Commands from './commands'
 import { countryByIso, defaultCountryIso, dialFor } from './countries'
 import * as Deleted from './deleted'
@@ -305,6 +308,10 @@ export const Model = Schema.Struct({
   details: Schema.Option(DetailsState),
   // The open chat's kept deleted messages, listed (deletedView.ts).
   deletedList: Schema.Option(DeletedState),
+  // Messenger's encrypted backup: where each account stands with it, and
+  // the dialog that restores earlier messages (backup.ts).
+  backups: Schema.Record(Schema.String, BackupState),
+  backupDialog: Schema.Option(BackupDialog),
   // The composer answers this message, or edits it.
   reply: Schema.Option(
     Schema.Struct({ chatId: Schema.String, messageId: Schema.String }),
@@ -747,11 +754,14 @@ export const LoadHistory = Command.make(
           ...(pinned === undefined ? {} : { pinned: lineFrom(pinned) }),
         }),
       ),
-      Effect.catch(() =>
+      Effect.catch(error =>
         Effect.succeed(
           before === undefined
             ? Message.FailedHistory({ id: chatId })
-            : Message.FailedOlderHistory({ id: chatId }),
+            : Message.FailedOlderHistory({
+                id: chatId,
+                error: desktopFailure(error.cause),
+              }),
         ),
       ),
     ),
@@ -2525,10 +2535,13 @@ const loggedOut = (
   const { [accountId]: _connection, ...connection } = model.connection
   const { [accountId]: _folders, ...folders } = model.folders
   const { [accountId]: _trouble, ...trouble } = model.trouble
+  const { [accountId]: _backup, ...backups } = model.backups
   const next = $.evolve({
     accounts: remaining,
     connection,
     trouble,
+    backups,
+    backupDialog: Option.filter(dialog => dialog.accountId !== accountId),
     folders,
     faces: faces => faces.filter(face => !face.id.startsWith(`${accountId}:`)),
   })
@@ -2727,6 +2740,22 @@ export const update = AppDef.update({
   ...Details.detailsUpdates,
   ...SenderSearch.senderSearchUpdates,
   ...Deleted.deletedUpdates,
+  // Messenger's earlier encrypted messages, from their backup (backup.ts).
+  ...Backup.backupUpdates({
+    loadOlder: ($, accountId, chatId) => {
+      const face = $.model.faces.find(item => item.id === chatId)
+      return face?.oldestId === undefined || face.lines.length === 0
+        ? historyLoading($, chatId).run(LoadHistory.make({ accountId, chatId }))
+        : $.evolve({
+            faces: faces =>
+              faces.map(item =>
+                item.id === chatId
+                  ? { ...item, older: 'Loading' as const }
+                  : item,
+              ),
+          }).run(LoadHistory.make({ accountId, chatId, before: face.oldestId }))
+    },
+  }),
   UpdatedPhone: ($, { value }) => $.evolve({ phone: value }),
   ClickedCountry: $ => $.evolve({ countryOpen: open => !open }),
   SelectedCountry: ($, { iso }) =>
@@ -4030,10 +4059,19 @@ export const update = AppDef.update({
     )
     const counting =
       running.length === 0 ? withFiles : withFiles.run(...running)
-    return older === true ? counting : markOpenRead(counting, id, lines)
+    const shown = older === true ? counting : markOpenRead(counting, id, lines)
+    return older !== true || complete === true
+      ? Backup.askBackupState(shown, id)
+      : shown
   },
-  FailedOlderHistory: ($, { id }) =>
+  FailedOlderHistory: ($, { id, error }) =>
     $.evolve({
+      // Messages from an encrypted backup say why they do not come; the
+      // other chats ask again as the person scrolls.
+      notice: notice =>
+        error !== undefined && encryptedChat($.model, id) !== undefined
+          ? error
+          : notice,
       faces: current =>
         current.map(face =>
           face.id === id ? { ...face, older: 'Idle' as const } : face,
@@ -5253,6 +5291,8 @@ export const initialModel: Model = {
   },
   details: Option.none(),
   deletedList: Option.none(),
+  backups: {},
+  backupDialog: Option.none(),
   reply: Option.none(),
   editing: Option.none(),
   messageMenu: Option.none(),
@@ -5374,6 +5414,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   )
   if (Option.isSome(ownBack)) {
     return ownBack
+  }
+  if (Option.isSome(model.backupDialog)) {
+    return Backup.backupBack(model)
   }
   if (Option.isSome(model.deleting)) {
     return Option.some(Message.ClosedDeleteDialog())
@@ -5508,6 +5551,7 @@ export const view = (h: Html.H<Message>, model: Model) =>
             Details.detailsDialog(model, h),
             deletedPanel(model, h),
             Join.inviteDialog(model, h),
+            Backup.backupDialog(model, h),
             Overlays.noticeToast(model, h),
             Polls.pollDialog(model, h),
             Polls.stopPollDialog(model, h),
