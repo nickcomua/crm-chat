@@ -774,6 +774,24 @@
         # tauri-build only checks that frontendDist exists. Clippy does not need
         # the website, which would pull the wasm TDLib build into this check.
         frontendStub = pkgs.writeTextDir "index.html" "<!doctype html><title></title>\n";
+        # What every dev shell has (devShells below).
+        devShellArgs = {
+          npmDeps = webNodeModules;
+          packages = [
+            rustToolchain
+            pkgs.nodejs
+            pkgs.secretspec
+            pkgs.cargo-tauri
+            pkgs.pkg-config
+            pkgs.webkitgtk_4_1
+            pkgs.openssl
+            tdlib
+            pkgs.importNpmLock.hooks.linkNodeModulesHook
+          ];
+        };
+        # The Vite dev server serves /tdlib/* from here; only the website
+        # build copies the wasm into public/tdlib.
+        withTelegramWeb = {CRM_CHAT_TELEGRAM_WEB = telegramWeb;};
       in {
         formatter = pkgs.alejandra;
         packages =
@@ -981,39 +999,31 @@
             '';
           };
         };
-        devShells.default = pkgs.mkShell {
-          npmDeps = webNodeModules;
-          packages = [
-            rustToolchain
-            pkgs.nodejs
-            pkgs.secretspec
-            pkgs.cargo-tauri
-            pkgs.pkg-config
-            pkgs.webkitgtk_4_1
-            pkgs.openssl
-            tdlib
-            pkgs.importNpmLock.hooks.linkNodeModulesHook
-          ];
-          # The Vite dev server serves /tdlib/* from here; only the website
-          # build copies the wasm into public/tdlib.
-          CRM_CHAT_TELEGRAM_WEB = telegramWeb;
-        };
-        # `nix develop .#android`: the Tauri CLI's Android commands
-        # (`cargo tauri android dev`, `init`) with the same SDK, NDK, Rust
-        # target and TDLib as the Nix build. The CLI runs the project's Gradle
-        # wrapper, which fetches from the network; the .#android package does
-        # not.
-        devShells.android = pkgs.mkShell {
-          packages = [
-            rustToolchainAndroid
-            pkgs.cargo-tauri
-            pkgs.nodejs
-            pkgs.jdk21
-          ];
-          ANDROID_HOME = android.home;
-          NDK_HOME = android.ndk;
-          JAVA_HOME = pkgs.jdk21.home;
-          TDLIB_ANDROID_DIR = tdlibAndroid;
+        devShells = {
+          # On aarch64 nothing else uses the browser's Telegram client, and
+          # building it takes ~13 minutes after any Rust change, so `nix develop`
+          # leaves it out there; `nix develop .#web` has it, for the dev server.
+          default =
+            pkgs.mkShell (devShellArgs
+              // pkgs.lib.optionalAttrs (system == "x86_64-linux") withTelegramWeb);
+          web = pkgs.mkShell (devShellArgs // withTelegramWeb);
+          # `nix develop .#android`: the Tauri CLI's Android commands
+          # (`cargo tauri android dev`, `init`) with the same SDK, NDK, Rust
+          # target and TDLib as the Nix build. The CLI runs the project's Gradle
+          # wrapper, which fetches from the network; the .#android package does
+          # not.
+          android = pkgs.mkShell {
+            packages = [
+              rustToolchainAndroid
+              pkgs.cargo-tauri
+              pkgs.nodejs
+              pkgs.jdk21
+            ];
+            ANDROID_HOME = android.home;
+            NDK_HOME = android.ndk;
+            JAVA_HOME = pkgs.jdk21.home;
+            TDLIB_ANDROID_DIR = tdlibAndroid;
+          };
         };
         apps =
           pkgs.lib.optionalAttrs (system == "x86_64-linux") {
@@ -1063,7 +1073,7 @@
     packages = nixpkgs.lib.mapAttrs (_: v: v.packages) perSystem;
     checks = nixpkgs.lib.mapAttrs (_: v: v.checks) perSystem;
     devShells = nixpkgs.lib.mapAttrs (system: v:
-      {inherit (v.devShells) default;}
+      {inherit (v.devShells) default web;}
       // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {inherit (v.devShells) android;})
     perSystem;
     apps = nixpkgs.lib.mapAttrs (_: v: v.apps) perSystem;

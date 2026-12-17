@@ -25,7 +25,7 @@ const devTdlibPlugin = (): Plugin => ({
     const root = process.env.CRM_CHAT_TELEGRAM_WEB
     if (root === undefined) {
       server.config.logger.warn(
-        'CRM_CHAT_TELEGRAM_WEB is unset; Telegram login will fail',
+        'CRM_CHAT_TELEGRAM_WEB is unset (on aarch64 use `nix develop .#web`); Telegram login will fail',
       )
       return
     }
