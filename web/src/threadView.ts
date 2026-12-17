@@ -597,7 +597,7 @@ const textBubble = (
   ...headerOf(chat, line, first, h),
   line.caption === undefined ? null : fixtureCaption(line.caption, h),
   line.linkPreview?.aboveText === true
-    ? linkPreviewCard(model, line.linkPreview, h)
+    ? linkPreviewCard(model, chat.id, line, h)
     : null,
   h.span
     .class(
@@ -610,7 +610,7 @@ const textBubble = (
     ),
   line.linkPreview?.aboveText === true
     ? null
-    : linkPreviewCard(model, line.linkPreview, h),
+    : linkPreviewCard(model, chat.id, line, h),
   linkMediaBlock(model, chat.id, line, h),
   timeOf(model, chat.id, line, h),
   earlierTexts(model, chat.id, line, h),

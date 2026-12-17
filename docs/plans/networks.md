@@ -80,7 +80,7 @@ TikTok's DM protocol and what it lacks: [tiktok-dm.md](tiktok-dm.md).
   that sites change and the extractors need fixing; their terms forbid
   downloading.
 - **Only when asked.** Nothing is fetched from a link's site until the person
-  presses play or download on it, so a link arriving in a chat contacts no
+  presses play or download on it, or taps its preview card in an app, so a link arriving in a chat contacts no
   one. `network-access.md` is rewritten to say so.
 - **Kept as regular media.** Downloaded link media is kept with its message,
   plays in the bubble (video, photos as an album) and in the Player (music),
