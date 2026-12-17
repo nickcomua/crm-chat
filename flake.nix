@@ -143,7 +143,31 @@
             tdlib
           ];
         };
-        cargoArtifacts = craneLib.buildDepsOnly commonArgs;
+        # The crates.io and git dependencies in the release profile, for
+        # clippy (`cargo check --all-targets`) and the desktop app. The build
+        # step matches `cargo tauri build`'s (the app's package, with
+        # tauri/custom-protocol), so the app does not rebuild tauri. No
+        # `cargo test --release`: the tests run in the dev profile, from
+        # cargoTestArtifacts.
+        cargoArtifacts = craneLib.buildDepsOnly (commonArgs
+          // {
+            doCheck = false;
+            cargoCheckExtraArgs = "--all-targets";
+            cargoBuildExtraArgs = "-p crm-chat-desktop --features tauri/custom-protocol";
+          });
+        # cargoTests' commands without running them, in the same dev profile
+        # (no --release), so cargoTests compiles only the workspace's crates.
+        cargoTestArtifacts = craneLib.buildDepsOnly (commonArgs
+          // {
+            pname = "crm-chat-tests";
+            CARGO_PROFILE = "";
+            doCheck = false;
+            buildPhaseCargoCommand = ''
+              cargo test --no-run -p crm-chat-core -p crm-chat-telegram --locked
+              cargo test --no-run -p crm-chat-integration-desktop --locked
+              cargo build -p crm-chat-integration-desktop --locked
+            '';
+          });
         appSrc = pkgs.lib.fileset.toSource {
           root = ./.;
           fileset = pkgs.lib.fileset.unions [
@@ -455,7 +479,7 @@
           // {
             pname = "crm-chat-cargo-tests";
             version = "0.1.0";
-            inherit cargoArtifacts;
+            cargoArtifacts = cargoTestArtifacts;
             src = pkgs.lib.fileset.toSource {
               root = ./.;
               fileset = pkgs.lib.fileset.unions [

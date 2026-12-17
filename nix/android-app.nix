@@ -87,10 +87,10 @@
       "AR_${envTarget}" = "${ndkBin}/llvm-ar";
       TDLIB_ANDROID_DIR = tdlibAndroid;
       # Tauri's and wry's build scripts write the Kotlin glue and Gradle
-      # snippets only while these are set. Set them in the dependency build
-      # too: tauri's script reruns only when a file it recorded is missing, as
-      # these are in the final build's fresh directory, and it records them
-      # only if they were written.
+      # snippets only while these are set. They run in the dependency build,
+      # which keeps what they wrote (deps below); the final build starts from
+      # that copy, so the scripts find the files they recorded and neither
+      # they nor tauri, wry and tauri-runtime-wry run or compile again.
       preBuild = ''
         export ANDROID_GEN=$NIX_BUILD_TOP/android-gen
         mkdir -p $ANDROID_GEN/kotlin $ANDROID_GEN/project/app
@@ -101,11 +101,24 @@
         export TAURI_ANDROID_PROJECT_PATH=$ANDROID_GEN/project
       '';
     };
+    deps = craneLib.buildDepsOnly (cargoArgs
+      // {
+        postInstall = ''
+          cp -r $ANDROID_GEN $out/android-gen
+        '';
+      });
   in
     craneLib.mkCargoDerivation (
       cargoArgs
       // {
-        cargoArtifacts = craneLib.buildDepsOnly cargoArgs;
+        cargoArtifacts = deps;
+        # With the dependency build's timestamps (the store's), which are
+        # not newer than its build scripts' last run.
+        preBuild = ''
+          ${cargoArgs.preBuild}
+          cp -r --preserve=timestamps ${deps}/android-gen/. $ANDROID_GEN/
+          chmod -R u+w $ANDROID_GEN
+        '';
         doInstallCargoArtifacts = false;
         # Android binaries: the host's strip and patchelf must not touch them.
         dontFixup = true;
