@@ -3,6 +3,7 @@ package app.crmchat.android
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.net.Uri
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -11,7 +12,9 @@ import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -217,6 +220,19 @@ class LoginPlugin(activity: Activity) : Plugin(activity) {
         site.text = uri.host ?: ""
       }
 
+      // Why a button of the page does nothing: the request behind it failed.
+      override fun onReceivedError(
+        view: WebView,
+        request: WebResourceRequest,
+        error: WebResourceError,
+      ) = failed(request, "error ${error.errorCode}")
+
+      override fun onReceivedHttpError(
+        view: WebView,
+        request: WebResourceRequest,
+        answer: WebResourceResponse,
+      ) = failed(request, "HTTP ${answer.statusCode}")
+
       // Unhandled, a dead renderer ends the app (RenderGuard.kt).
       override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
         dialog.dismiss()
@@ -339,6 +355,12 @@ class LoginPlugin(activity: Activity) : Plugin(activity) {
   private companion object {
     /** In every login window's label (`login_window.rs`), and so its profile's name. */
     const val LOGIN = "-login-"
+
+    /** Logs a request that failed: its site and the start of its path, nothing it carried. */
+    fun failed(request: WebResourceRequest, why: String) {
+      val path = request.url.pathSegments.take(2).joinToString("/")
+      Log.w("crm-chat", "login window: ${request.method} ${request.url.host}/$path: $why")
+    }
 
     fun allows(url: Uri, sites: List<String>): Boolean {
       if (url.scheme == "about") {
