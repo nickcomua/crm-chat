@@ -1,8 +1,9 @@
 //! Link media: the play and download button on TikTok, Instagram and
-//! YouTube (Shorts, Music) links in Telegram messages (`docs/plans/
-//! networks.md`, "Link media"). `crates/linkmedia` resolves and downloads;
-//! `crates/telegram`'s `linked.rs` keeps the files with the message, so
-//! they show, play, save and forward like Telegram's own media.
+//! YouTube (Shorts, Music) links in Telegram and Instagram messages
+//! (`docs/plans/networks.md`, "Link media"). `crates/linkmedia` resolves
+//! and downloads; the account's client (`crates/telegram`'s `linked.rs`,
+//! `crates/instagram`'s `page.rs`) keeps the files with the message, so
+//! they show, play and save like the network's own media.
 //!
 //! Nothing is fetched until the person presses the button: recognising a
 //! link is the URL alone (`link_media_sites`).
@@ -93,55 +94,93 @@ pub(crate) async fn telegram_link_media(
                 return telegram.keep_link_media(&id, &target, kept).await;
             }
         }
-        let site = linkmedia::recognize(&url).ok_or("This link has no media to download.")?;
-        let downloader = downloader(&app)?;
-        let resolved = downloader.resolve(&url).await.map_err(public)?;
-        // The page watches this id for the download's progress.
-        let first = progress_id;
-        let total: u64 = resolved.items.iter().filter_map(|item| item.size).sum();
-        let staging = target.staging();
-        let mut media = Vec::with_capacity(resolved.items.len());
-        let mut done_before = 0u64;
-        for (index, item) in resolved.items.iter().enumerate() {
-            let report = |progress: linkmedia::Progress| {
-                let whole = if total > 0 {
-                    total
-                } else {
-                    progress.total.unwrap_or(0)
-                };
-                telegram.link_progress(
-                    &id,
-                    first,
-                    (done_before + progress.done) as i64,
-                    whole as i64,
-                    false,
-                );
-            };
-            let downloaded = downloader
-                .download(item, &staging, report)
-                .await
-                .map_err(public)?;
-            done_before += downloaded.size;
-            let (file_id, path) = target.file(index);
-            move_file(&downloaded.path, &path).await?;
-            media.push(media_of(item, &downloaded, file_id, &resolved));
-        }
-        let _ = tokio::fs::remove_dir_all(&staging).await;
-        telegram.link_progress(&id, first, done_before as i64, done_before as i64, true);
-        let kept = LinkMedia {
+        let kept = fetch(
+            &app,
             url,
-            site: site_name(site),
-            title: resolved.title.clone().unwrap_or_default(),
-            author: resolved
-                .author
-                .as_ref()
-                .map(|author| author.name.clone())
-                .unwrap_or_default(),
-            media,
-        };
+            &target.staging(),
+            |index| Ok(target.file(index)),
+            // The page watches this id for the download's progress.
+            |done, total, complete| {
+                telegram.link_progress(&id, progress_id, done, total, complete);
+            },
+        )
+        .await?;
         telegram.keep_link_media(&id, &target, kept).await
     })
     .await
+}
+
+/// `telegram_link_media` for a message of an Instagram account.
+pub(crate) async fn instagram(
+    app: &tauri::AppHandle,
+    accounts: &crm_chat_instagram::page::Accounts,
+    id: &str,
+    chat_id: &str,
+    message_id: &str,
+    url: String,
+    progress_id: i32,
+) -> Result<Message, String> {
+    let target = accounts.link_target(id, chat_id, message_id).await?;
+    if let Some(message) = target.kept(&url)? {
+        return Ok(message);
+    }
+    let kept = fetch(
+        app,
+        url,
+        &target.staging(),
+        |index| target.file(index),
+        |done, total, complete| target.progress(progress_id, done, total, complete),
+    )
+    .await?;
+    target.keep(kept)
+}
+
+/// Downloads a link's media: each file through `staging` to the id and
+/// place `file` gives it, reporting bytes done, the total and the end.
+async fn fetch(
+    app: &tauri::AppHandle,
+    url: String,
+    staging: &Path,
+    file: impl Fn(usize) -> Result<(i32, std::path::PathBuf), String> + Sync,
+    report: impl Fn(i64, i64, bool) + Sync,
+) -> Result<LinkMedia, String> {
+    let site = linkmedia::recognize(&url).ok_or("This link has no media to download.")?;
+    let downloader = downloader(app)?;
+    let resolved = downloader.resolve(&url).await.map_err(public)?;
+    let total: u64 = resolved.items.iter().filter_map(|item| item.size).sum();
+    let mut media = Vec::with_capacity(resolved.items.len());
+    let mut done_before = 0u64;
+    for (index, item) in resolved.items.iter().enumerate() {
+        let moved = |progress: linkmedia::Progress| {
+            let whole = if total > 0 {
+                total
+            } else {
+                progress.total.unwrap_or(0)
+            };
+            report((done_before + progress.done) as i64, whole as i64, false);
+        };
+        let downloaded = downloader
+            .download(item, staging, moved)
+            .await
+            .map_err(public)?;
+        done_before += downloaded.size;
+        let (file_id, path) = file(index)?;
+        move_file(&downloaded.path, &path).await?;
+        media.push(media_of(item, &downloaded, file_id, &resolved));
+    }
+    let _ = tokio::fs::remove_dir_all(staging).await;
+    report(done_before as i64, done_before as i64, true);
+    Ok(LinkMedia {
+        url,
+        site: site_name(site),
+        title: resolved.title.clone().unwrap_or_default(),
+        author: resolved
+            .author
+            .as_ref()
+            .map(|author| author.name.clone())
+            .unwrap_or_default(),
+        media,
+    })
 }
 
 /// The page's name for a site, as `link_media_sites` gives it.

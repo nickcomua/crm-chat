@@ -92,6 +92,22 @@ pub struct Media {
     pub waveform: Vec<u8>,
 }
 
+/// What a message shares: a reel, post, story, profile or web link, shown
+/// as a card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Share {
+    pub url: String,
+    /// Who made it, or the link's title.
+    pub title: String,
+    pub description: String,
+    pub reel: bool,
+    /// The card's picture: a signed URL that expires, and its size (0 when
+    /// Instagram gives none).
+    pub picture: Option<String>,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// The message a reply answers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reply {
@@ -122,13 +138,15 @@ pub struct Message {
     /// Unix seconds.
     pub date: i64,
     pub media: Vec<Media>,
+    #[serde(default)]
+    pub share: Option<Share>,
     pub reply: Option<Reply>,
     pub reactions: Vec<Reaction>,
     pub edited: bool,
     /// The id this client gave it when sending, to match the echo.
     pub client_id: Option<String>,
     /// What the message was, when it carries something this client does
-    /// not read (a GIF or sticker, a shared post or reel, a story reply):
+    /// not read (a GIF or sticker):
     /// Instagram's own words for it when it gave some.
     #[serde(default)]
     pub unsupported: Option<String>,

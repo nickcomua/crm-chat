@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use crate::model::{self, Chat, ChatKind, Connection, Media, MediaKind, Message, Reaction};
+use crate::model::{self, Chat, ChatKind, Connection, Media, MediaKind, Message, Reaction, Share};
 use crate::store::write_private;
 use crate::{BrowserIdentity, Client, CookieJar, Error, Session, Upload, Viewer};
 
@@ -218,6 +218,8 @@ struct MediaAt {
     message_id: String,
     index: usize,
     preview: bool,
+    /// The picture of the message's card, not its own media.
+    share: bool,
 }
 
 /// The files the page has been given, by file id (the place here). The ids
@@ -276,6 +278,9 @@ struct Live {
     times: Mutex<HashMap<String, i64>>,
     /// How many page messages each Instagram message became (an album).
     parts: Mutex<HashMap<String, usize>>,
+    /// The page messages that share a link, by message id: a link's
+    /// downloaded media is answered with its message.
+    shares: Mutex<HashMap<String, core::Message>>,
     /// The cursor of the page older than a chat's message, by `chat\nmessage`:
     /// the page names an older page by its oldest message alone.
     cursors: Mutex<HashMap<String, String>>,
@@ -390,6 +395,9 @@ fn snippet(message: &Message) -> String {
     }
     if let Some(media) = message.media.first() {
         return media_label(media.kind).to_owned();
+    }
+    if let Some(share) = &message.share {
+        return crate::convert::share_label(share).to_owned();
     }
     message.unsupported.clone().unwrap_or_default()
 }
@@ -571,6 +579,7 @@ impl Live {
             reactions: Mutex::new(HashMap::new()),
             times: Mutex::new(HashMap::new()),
             parts: Mutex::new(HashMap::new()),
+            shares: Mutex::new(HashMap::new()),
             cursors: Mutex::new(HashMap::new()),
         }
     }
@@ -780,12 +789,24 @@ impl Live {
             ..core::Message::default()
         };
         if message.media.is_empty() {
-            return Ok(vec![core::Message {
+            let shown = core::Message {
                 id: message.id.clone(),
                 reply,
                 reactions: reactions(&message.reactions),
+                link_preview: match &message.share {
+                    Some(share) => Some(self.card(message, share)?),
+                    None => None,
+                },
+                link_media: match &message.share {
+                    Some(_) => self.kept(&message.id)?,
+                    None => None,
+                },
                 ..base
-            }]);
+            };
+            if message.share.is_some() {
+                lock(&self.shares).insert(message.id.clone(), shown.clone());
+            }
+            return Ok(vec![shown]);
         }
         message
             .media
@@ -814,6 +835,84 @@ impl Live {
             .collect()
     }
 
+    /// A share as the page's link card.
+    fn card(&self, message: &Message, share: &Share) -> Result<core::LinkPreview, String> {
+        let media = match &share.picture {
+            Some(url) => {
+                let file_id = lock(&self.files).id(File {
+                    key: format!("{}#share", message.id),
+                    url: url.clone(),
+                    from: Some(MediaAt {
+                        chat_id: message.chat_id.clone(),
+                        message_id: message.id.clone(),
+                        index: 0,
+                        preview: false,
+                        share: true,
+                    }),
+                })?;
+                vec![core::Media {
+                    kind: core::MediaKind::Photo,
+                    file_id,
+                    thumb_file_id: None,
+                    mini: None,
+                    width: i32::try_from(share.width).unwrap_or(0),
+                    height: i32::try_from(share.height).unwrap_or(0),
+                    duration: 0,
+                    name: String::new(),
+                    mime: "image/jpeg".into(),
+                    size: 0,
+                    caption: String::new(),
+                    secret: false,
+                    spoiler: false,
+                    destruct: None,
+                    kept: false,
+                    waveform: Vec::new(),
+                    destroyed: false,
+                    set_id: None,
+                    listened: false,
+                }]
+            }
+            None => Vec::new(),
+        };
+        let parsed = url::Url::parse(&share.url).ok();
+        let host = parsed
+            .as_ref()
+            .and_then(url::Url::host_str)
+            .map(|host| host.trim_start_matches("www.").to_owned())
+            .unwrap_or_default();
+        let site = if host == "instagram.com" {
+            "Instagram".to_owned()
+        } else {
+            host
+        };
+        Ok(core::LinkPreview {
+            url: share.url.clone(),
+            site,
+            title: share.title.clone(),
+            description: share.description.clone(),
+            large: !media.is_empty(),
+            media,
+            ..core::LinkPreview::default()
+        })
+    }
+
+    /// The media downloaded from a message's link, its files numbered for
+    /// this run (ids start over with the app; the files keep their names).
+    fn kept(&self, message_id: &str) -> Result<Option<core::LinkMedia>, String> {
+        let record = linked_dir(&self.dir).join(format!("{}.json", file_name(message_id)));
+        let Some(mut kept) = std::fs::read(record)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<core::LinkMedia>(&bytes).ok())
+        else {
+            return Ok(None);
+        };
+        let mut files = lock(&self.files);
+        for (index, media) in kept.media.iter_mut().enumerate() {
+            media.file_id = files.id(linked_file(message_id, index))?;
+        }
+        Ok(Some(kept))
+    }
+
     fn media(
         &self,
         message: &Message,
@@ -826,6 +925,7 @@ impl Live {
             message_id: message.id.clone(),
             index,
             preview,
+            share: false,
         };
         let key = format!("{}#{index}", message.id);
         let mut files = lock(&self.files);
@@ -1136,6 +1236,89 @@ fn file_name(key: &str) -> String {
     use sha2::Digest;
     hex::encode(sha2::Sha256::digest(key.as_bytes()))
 }
+
+/// Where an account keeps what was downloaded from its messages' links:
+/// a record per message (its `LinkMedia`); the files are with the others.
+fn linked_dir(account: &Path) -> PathBuf {
+    account.join("linked")
+}
+
+/// The `index`th file downloaded from a message's link. It has no address:
+/// it is on this device or not at all.
+fn linked_file(message_id: &str, index: usize) -> File {
+    File {
+        key: format!("{message_id}#link{index}"),
+        url: String::new(),
+        from: None,
+    }
+}
+
+/// A message whose link the shell downloads (`Accounts::link_target`).
+pub struct LinkTarget {
+    live: Arc<Live>,
+    message_id: String,
+}
+
+impl LinkTarget {
+    /// The `index`th file's id, and where it goes.
+    pub fn file(&self, index: usize) -> Result<(i32, PathBuf), String> {
+        let file = linked_file(&self.message_id, index);
+        let path = self.live.dir.join(FILES).join(file_name(&file.key));
+        Ok((lock(&self.live.files).id(file)?, path))
+    }
+
+    /// A scratch directory for the downloads in progress.
+    pub fn staging(&self) -> PathBuf {
+        linked_dir(&self.live.dir).join(format!("{}.part", file_name(&self.message_id)))
+    }
+
+    /// The message with the media already downloaded from `url`, if any.
+    pub fn kept(&self, url: &str) -> Result<Option<core::Message>, String> {
+        match self.live.kept(&self.message_id)? {
+            Some(kept) if kept.url == url => self.message(kept).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    /// Reports how far the download is, under the id the page chose. Only
+    /// the newest report waits for the page.
+    pub fn progress(&self, file_id: i32, done: i64, total: i64, complete: bool) {
+        lock(&self.live.events).retain(|event| {
+            !matches!(event, core::LiveEvent::Progress { file_id: known, .. } if *known == file_id)
+        });
+        self.live.push([core::LiveEvent::Progress {
+            file_id,
+            done,
+            total,
+            upload: false,
+            complete,
+        }]);
+    }
+
+    /// Keeps the downloaded media, its files already in place, and answers
+    /// with the message that has it.
+    pub fn keep(&self, media: core::LinkMedia) -> Result<core::Message, String> {
+        let failed = |_| "could not save the media".to_owned();
+        let dir = linked_dir(&self.live.dir);
+        private_dir(&dir)?;
+        let bytes = serde_json::to_vec(&media).map_err(|_| failed(()))?;
+        write_private(
+            &dir.join(format!("{}.json", file_name(&self.message_id))),
+            &bytes,
+        )
+        .map_err(|_| failed(()))?;
+        self.message(media)
+    }
+
+    fn message(&self, media: core::LinkMedia) -> Result<core::Message, String> {
+        let mut shares = lock(&self.live.shares);
+        let message = shares.get_mut(&self.message_id).ok_or(NO_SHARE)?;
+        message.link_media = Some(media);
+        Ok(message.clone())
+    }
+}
+
+const NO_SHARE: &str = "Open the chat again, then try once more.";
 
 /// Part `name` of an account, when it is a name `fresh_part_name` makes.
 fn part_path(account: &Path, name: &str) -> Result<PathBuf, String> {
@@ -1514,6 +1697,24 @@ impl Accounts {
         Ok(())
     }
 
+    /// The message a link's media is downloaded for; the page has shown it.
+    pub async fn link_target(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<LinkTarget, String> {
+        let live = self.live(id).await?;
+        local(id, chat_id)?;
+        if !lock(&live.shares).contains_key(message_id) {
+            return Err(NO_SHARE.into());
+        }
+        Ok(LinkTarget {
+            live,
+            message_id: message_id.to_owned(),
+        })
+    }
+
     /// Where a file is on this device, downloading it first. A media URL
     /// that has expired is read again from the chat's newest messages.
     pub async fn file_path(&self, id: &str, file_id: i32) -> Result<String, String> {
@@ -1721,6 +1922,9 @@ async fn fresh_url(client: &Client, from: &MediaAt) -> Option<String> {
         .messages
         .into_iter()
         .find(|m| m.id == from.message_id)?;
+    if from.share {
+        return message.share?.picture;
+    }
     let media = message.media.into_iter().nth(from.index)?;
     if from.preview {
         media.preview
@@ -1758,6 +1962,7 @@ mod tests {
             text: String::new(),
             date: 1_797_000_000,
             media,
+            share: None,
             reply: None,
             reactions: Vec::new(),
             edited: false,
@@ -1905,6 +2110,63 @@ mod tests {
         assert_eq!(snippet(&gif), "GIF or sticker");
         let photo = message("mid.$p", "900", vec![media(MediaKind::Photo, "u")]);
         assert_eq!(snippet(&photo), "Photo");
+    }
+
+    #[test]
+    fn a_shared_reel_is_a_link_card_and_keeps_its_download() {
+        const REEL: &str = "https://www.instagram.com/reel/AbC/";
+        let root = temp_root();
+        let mut reel = message("mid.$r", "9", Vec::new());
+        reel.share = Some(Share {
+            url: REEL.into(),
+            title: "bob".into(),
+            description: String::new(),
+            reel: true,
+            picture: Some("https://cdn.example/r.jpg".into()),
+            width: 640,
+            height: 1136,
+        });
+        assert_eq!(snippet(&reel), "Reel");
+        let first = Arc::new(live(&root));
+        let shown = first.page_messages(&reel).unwrap().remove(0);
+        assert_eq!(shown.text, "");
+        let card = shown.link_preview.unwrap();
+        assert_eq!((card.url.as_str(), card.site.as_str()), (REEL, "Instagram"));
+        assert_eq!(card.title, "bob");
+        assert_eq!((card.media[0].width, card.media[0].height), (640, 1136));
+        assert!(shown.link_media.is_none());
+
+        let target = LinkTarget {
+            live: Arc::clone(&first),
+            message_id: "mid.$r".into(),
+        };
+        assert!(target.kept(REEL).unwrap().is_none());
+        target.progress(-5, 1, 10, false);
+        target.progress(-5, 4, 10, false);
+        assert_eq!(lock(&first.events).len(), 1);
+        let (file_id, path) = target.file(0).unwrap();
+        let mut video = card.media[0].clone();
+        video.kind = core::MediaKind::Video;
+        video.file_id = file_id;
+        let kept = target
+            .keep(core::LinkMedia {
+                url: REEL.into(),
+                site: "instagram".into(),
+                media: vec![video],
+                ..core::LinkMedia::default()
+            })
+            .unwrap();
+        assert_eq!(kept.id, "mid.$r");
+        assert!(target.kept(REEL).unwrap().is_some());
+
+        // After a restart the message still has it, at the same place.
+        let again = live(&root);
+        lock(&again.files).id(linked_file("other", 0)).unwrap();
+        let shown = again.page_messages(&reel).unwrap().remove(0);
+        let media = &shown.link_media.unwrap().media[0];
+        let file = lock(&again.files).get(media.file_id).unwrap();
+        assert_eq!(root.join(FILES).join(file_name(&file.key)), path);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

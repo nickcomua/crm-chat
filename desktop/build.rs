@@ -166,6 +166,7 @@ fn main() {
             "instagram_upload_abort",
             "instagram_send_media",
             "instagram_react",
+            "instagram_link_media",
             "tiktok_restore",
             "tiktok_begin_login",
             "tiktok_poll",

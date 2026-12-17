@@ -226,6 +226,33 @@ pub(crate) async fn instagram_react(
     .await
 }
 
+/// Downloads a message's link and keeps it with the message
+/// (`telegram_link_media` in `linkmedia.rs`).
+#[tauri::command]
+pub(crate) async fn instagram_link_media(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_id: String,
+    url: String,
+    progress_id: i32,
+) -> Result<crm_chat_core::Message, String> {
+    on_heap(async move {
+        let accounts = accounts(&app)?;
+        crate::linkmedia::instagram(
+            &app,
+            &accounts,
+            &id,
+            &chat_id,
+            &message_id,
+            url,
+            progress_id,
+        )
+        .await
+    })
+    .await
+}
+
 pub(crate) fn commands() -> Handler {
     Box::new(tauri::generate_handler![
         instagram_restore,
@@ -245,5 +272,6 @@ pub(crate) fn commands() -> Handler {
         instagram_upload_abort,
         instagram_send_media,
         instagram_react,
+        instagram_link_media,
     ])
 }

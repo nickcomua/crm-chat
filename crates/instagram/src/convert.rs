@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use crate::api;
-use crate::model::{Chat, ChatKind, Media, MediaKind, Message, Reaction, Reply, User};
+use crate::model::{Chat, ChatKind, Media, MediaKind, Message, Reaction, Reply, Share, User};
 
 /// Who is who, by interop id: the account itself and everyone seen in
 /// threads.
@@ -97,6 +97,8 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
             m.text_body
                 .clone()
                 .or_else(|| m.igd_snippet.clone())
+                .filter(|text| !text.is_empty())
+                .or_else(|| share_from(m.content.as_ref()?).map(|s| share_label(&s).to_owned()))
                 .unwrap_or_default()
         })
         .unwrap_or_default();
@@ -148,10 +150,96 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
     }
 }
 
+/// A share as a chat-list row names it.
+pub fn share_label(share: &Share) -> &'static str {
+    if share.reel {
+        "Reel"
+    } else {
+        "Shared link"
+    }
+}
+
+fn filled(text: &Option<String>) -> Option<String> {
+    text.as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
+/// A card's link as the page shows and downloads it: out of Instagram's
+/// redirect, and a post's or reel's without its tracking parameters (so
+/// the same reel is the same link). Web links only.
+fn share_url(target: &str) -> Option<String> {
+    let mut url = url::Url::parse(target).ok()?;
+    if url.host_str() == Some("l.instagram.com") {
+        let to = url.query_pairs().find(|(key, _)| key == "u")?.1.into_owned();
+        url = url::Url::parse(&to).ok()?;
+    }
+    if !matches!(url.scheme(), "https" | "http") {
+        return None;
+    }
+    let instagram = matches!(url.host_str(), Some("www.instagram.com" | "instagram.com"));
+    let kind = url.path_segments().and_then(|mut path| path.next());
+    if instagram && matches!(kind, Some("reel" | "reels" | "p" | "tv")) {
+        url.set_query(None);
+        url.set_fragment(None);
+    }
+    Some(url.into())
+}
+
+/// What a message shares, when it is a card with a link.
+fn share_from(content: &api::Content) -> Option<Share> {
+    let api::Content::SlideMessageXMAContent { xma: Some(xma) } = content else {
+        return None;
+    };
+    let url = share_url(xma.target_url.as_deref()?)?;
+    let mut lines = [
+        &xma.header_title_text,
+        &xma.title_text,
+        &xma.subtitle_text,
+        &xma.caption_body_text,
+    ]
+    .into_iter()
+    .filter_map(filled);
+    let title = lines.next().unwrap_or_default();
+    let description = lines.collect::<Vec<_>>().join("\n");
+    let image = xma.preview_image.as_ref();
+    Some(Share {
+        reel: image
+            .and_then(|i| i.preview_image_decoration_type.as_deref())
+            == Some("REEL")
+            || url.contains("instagram.com/reel"),
+        url,
+        title,
+        description,
+        picture: image.and_then(|i| filled(&i.url)),
+        width: image.and_then(|i| i.width).unwrap_or_default(),
+        height: image.and_then(|i| i.height).unwrap_or_default(),
+    })
+}
+
+/// What a card without a link says: Instagram's words for a post that is
+/// gone or that this account may not see.
+fn card_words(content: &api::Content) -> Option<String> {
+    let api::Content::SlideMessageXMAContent { xma: Some(xma) } = content else {
+        return None;
+    };
+    let words: Vec<String> = [&xma.title_text, &xma.caption_body_text]
+        .into_iter()
+        .filter_map(filled)
+        .collect();
+    (!words.is_empty()).then(|| words.join("\n"))
+}
+
 /// What a message this client cannot show was, in words.
 fn unsupported(message: &api::SlideMessage) -> Option<String> {
     let fallback = match message.content.as_ref()? {
         api::Content::SlideMessageAnimatedMediaContent => "GIF or sticker",
+        api::Content::SlideMessageXMAContent { .. }
+            if share_from(message.content.as_ref()?).is_none() =>
+        {
+            "Shared post"
+        }
         api::Content::Other => "Message",
         _ => return None,
     };
@@ -261,6 +349,13 @@ pub fn message_from(message: &api::SlideMessage, chat_id: &str, people: &mut Peo
             _ => None,
         })
         .unwrap_or_default();
+    let share = message.content.as_ref().and_then(share_from);
+    let text = match message.content.as_ref() {
+        Some(content) if text.is_empty() && share.is_none() => {
+            card_words(content).unwrap_or_default()
+        }
+        _ => text,
+    };
     let reply = message.replied_to_message.as_ref().map(|r| Reply {
         message_id: r
             .message_id
@@ -296,6 +391,7 @@ pub fn message_from(message: &api::SlideMessage, chat_id: &str, people: &mut Peo
         text,
         date: seconds(&message.timestamp_ms),
         media: message.content.as_ref().map(media_from).unwrap_or_default(),
+        share,
         reply,
         reactions: reactions_from(&message.reactions, people),
         edited: message
@@ -337,6 +433,58 @@ mod tests {
         assert_eq!((message.media[0].width, message.media[0].height), (320, 240));
         assert_eq!(message.date, 1_797_361_191);
         assert_eq!(message.client_id.as_deref(), Some("7538679232622483861"));
+    }
+
+    #[test]
+    fn a_shared_reel_is_a_card() {
+        let mut people = people();
+        let raw: api::SlideMessage =
+            serde_json::from_str(crate::api::tests::REEL_MESSAGE).unwrap();
+        let message = message_from(&raw, "900000000000001", &mut people);
+        assert_eq!(message.unsupported, None);
+        assert_eq!(message.text, "https://www.instagram.com/reel/DhBEiNEouMO/");
+        assert_eq!(
+            message.share,
+            Some(Share {
+                url: "https://www.instagram.com/reel/DhBEiNEouMO/".into(),
+                title: "isekaifinds".into(),
+                description: String::new(),
+                reel: true,
+                picture: Some("https://scontent.example/r.jpg".into()),
+                width: 640,
+                height: 1136,
+            })
+        );
+    }
+
+    #[test]
+    fn a_card_without_a_link_says_instagrams_words() {
+        let mut people = people();
+        let mut card = |xma: &str| {
+            let raw: api::SlideMessage = serde_json::from_str(&format!(
+                r#"{{"message_id":"mid.$x","sender_fbid":"1","timestamp_ms":"1","content":{{"__typename":"SlideMessageXMAContent","xma":{xma}}}}}"#
+            ))
+            .unwrap();
+            message_from(&raw, "9", &mut people)
+        };
+        let gone = card(r#"{"title_text":"Message unavailable","caption_body_text":"It was deleted."}"#);
+        assert_eq!(gone.text, "Message unavailable\nIt was deleted.");
+        assert_eq!(gone.share, None);
+        assert_eq!(card("null").unsupported.as_deref(), Some("Shared post"));
+        assert_eq!(card(r#"{"target_url":"javascript:alert(1)"}"#).share, None);
+    }
+
+    #[test]
+    fn links_lose_redirects_and_tracking() {
+        let cases = [
+            ("https://www.instagram.com/p/AbC/?id=1&x=2", Some("https://www.instagram.com/p/AbC/")),
+            ("https://l.instagram.com/?u=https%3A%2F%2Fa.example%2Fb%3Fc%3D1&e=x", Some("https://a.example/b?c=1")),
+            ("https://www.instagram.com/stories/bob/12/?x=1", Some("https://www.instagram.com/stories/bob/12/?x=1")),
+            ("instagram://reel", None),
+        ];
+        for (from, to) in cases {
+            assert_eq!(share_url(from).as_deref(), to, "{from}");
+        }
     }
 
     #[test]

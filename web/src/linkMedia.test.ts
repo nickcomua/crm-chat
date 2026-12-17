@@ -35,6 +35,7 @@ import {
 } from './main'
 import { viewerItems } from './mediaView'
 import { RecordButton } from './recordButton'
+import { showable } from './telegram'
 
 const SHORT = 'https://youtube.com/shorts/BGQWPY4IigY'
 const SITE = 'https://example.com/a'
@@ -195,6 +196,17 @@ test('the apps ask which links have a button; the browser does not', () => {
     )
     expect(pendingArgs(s, 'RecogniseLinks')).toEqual([])
   }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a reel shared without text shows as its card', () => {
+  const shared = line('1', {
+    text: '',
+    entities: [],
+    linkPreview: { url: SHORT, title: 'bob' },
+  })
+  expect(showable(shared)).toBe(true)
+  expect(linksOf(shared)).toEqual([SHORT])
+  expect(showable(line('1', { text: '', entities: [] }))).toBe(false)
 })
 
 test('a link that came for another account gets its button on opening', () => {

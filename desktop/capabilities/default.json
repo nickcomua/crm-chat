@@ -172,6 +172,7 @@
     "allow-instagram-upload-abort",
     "allow-instagram-send-media",
     "allow-instagram-react",
+    "allow-instagram-link-media",
     "allow-tiktok-restore",
     "allow-tiktok-begin-login",
     "allow-tiktok-poll",

@@ -317,12 +317,15 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
 })
 
 /**
- * Whether a line has anything to show in the thread: text, media or a
- * poll. A scheduled message shows only in the chat's scheduled list.
+ * Whether a line has anything to show in the thread: text, media, a poll
+ * or a link's card (Instagram shares a reel without text). A scheduled message shows only in the chat's scheduled list.
  */
 export const showable = (line: ChatLine): boolean =>
   line.scheduled === undefined &&
-  (line.text !== '' || line.media !== undefined || line.poll !== undefined)
+  (line.text !== '' ||
+    line.media !== undefined ||
+    line.poll !== undefined ||
+    line.linkPreview !== undefined)
 
 export const loadMessages = async (
   id: string,

@@ -477,6 +477,11 @@ pub enum Content {
         #[serde(default = "Vec::new")]
         attachments: Vec<MediaAttachment>,
     },
+    /// A card: a shared reel, post, story or profile, or a link in the text.
+    SlideMessageXMAContent {
+        #[serde(default, deserialize_with = "lenient")]
+        xma: Option<Xma>,
+    },
     /// A GIF or sticker from the picker.
     SlideMessageAnimatedMediaContent,
     /// A service line ("Liked a message", a rename, a call log).
@@ -490,6 +495,44 @@ pub enum Content {
     },
     #[serde(other)]
     Other,
+}
+
+/// A card's contents. Instagram has several kinds (`SlideMessagePortraitXMA`
+/// for a reel or story, `SlideMessageStandardXMA` for a post or link, and
+/// placeholders for what is gone); each fills some of these.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Xma {
+    /// What a tap opens.
+    pub target_url: Option<String>,
+    /// The author of what is shared.
+    pub header_title_text: Option<String>,
+    pub title_text: Option<String>,
+    pub subtitle_text: Option<String>,
+    pub caption_body_text: Option<String>,
+    #[serde(deserialize_with = "lenient")]
+    pub preview_image: Option<XmaImage>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct XmaImage {
+    pub url: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// `REEL` on a reel's still.
+    pub preview_image_decoration_type: Option<String>,
+}
+
+/// A part of a card this client can do without: one of an unexpected shape
+/// is left out, rather than failing the page of history it is in.
+fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -657,6 +700,26 @@ pub(crate) mod tests {
         assert!(matches!(serde_json::from_str::<Mutation>(&message).unwrap(), Mutation::SlideUQPPNewMessage { .. }));
         let other: Mutation = serde_json::from_str(r#"{"__typename":"SlideUQPPThreadName","x":1}"#).unwrap();
         assert!(matches!(other, Mutation::Other));
+    }
+
+    /// A reel's link sent between the A/B accounts (URLs shortened).
+    pub const REEL_MESSAGE: &str = r#"{"thread_fbid":"900000000000001","message_id":"mid.$reel","sender_fbid":"17000000000000002","text_body":"https://www.instagram.com/reel/DhBEiNEouMO/","timestamp_ms":"1797530318479","igd_snippet":"","content_type":"MESSAGE_INLINE_SHARE","content":{"__typename":"SlideMessageXMAContent","__isSlideMessageContent":"SlideMessageXMAContent","xma_text_body":"https://www.instagram.com/reel/DhBEiNEouMO/","xma":{"__typename":"SlideMessagePortraitXMA","collapsible_id":null,"eyebrow_text":null,"favicon":null,"header_icon":{"url":"https://scontent.example/i.jpg"},"header_subtitle_text":null,"header_title_text":"isekaifinds","is_quoted":null,"preview_image":{"fallback_url":"https://i.example/f","height":1136,"preview_image_decoration_type":"REEL","url":"https://scontent.example/r.jpg","width":640},"target_id":"1","target_url":"https://www.instagram.com/reel/DhBEiNEouMO/?id=1_2&is_sponsored=false","verified_type":"NOT_VERIFIED"}},"reactions":[],"replied_to_message_id":null,"replied_to_message":null,"slide_edit_history":[]}"#;
+
+    #[test]
+    fn a_card_of_an_unexpected_shape_is_left_out() {
+        let content: Content = serde_json::from_str(
+            r#"{"__typename":"SlideMessageXMAContent","xma":{"target_url":"https://a.example/","preview_image":{"width":"wide"}}}"#,
+        )
+        .unwrap();
+        let Content::SlideMessageXMAContent { xma: Some(xma) } = content else {
+            panic!("no card");
+        };
+        assert_eq!(xma.target_url.as_deref(), Some("https://a.example/"));
+        assert!(xma.preview_image.is_none());
+        let content: Content =
+            serde_json::from_str(r#"{"__typename":"SlideMessageXMAContent","xma":{"target_url":7}}"#)
+                .unwrap();
+        assert!(matches!(content, Content::SlideMessageXMAContent { xma: None }));
     }
 
     #[test]
