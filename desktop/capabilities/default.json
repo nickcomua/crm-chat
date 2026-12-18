@@ -168,6 +168,7 @@
     "allow-instagram-updates",
     "allow-instagram-send-message",
     "allow-instagram-mark-read",
+    "allow-instagram-network-changed",
     "allow-instagram-set-draft",
     "allow-instagram-file",
     "allow-instagram-file-path",

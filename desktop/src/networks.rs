@@ -43,6 +43,10 @@
 //!   (waits up to 25 s for one), `<network>_send_message(id, chat_id, text,
 //!   reply_to, options)` → `Message`, `<network>_mark_read(id, chat_id,
 //!   message_ids)`, `<network>_set_draft(id, chat_id, text)`.
+//! - `<network>_network_changed(id)`: the device's network may have changed,
+//!   or the page was hidden long enough for a phone to drop connections:
+//!   reconnect now. Optional: a network without it waits for its own
+//!   connection to fail.
 //! - Files: `<network>_file(id, file_id)` → base64,
 //!   `<network>_file_path(id, file_id)`, `<network>_upload_part(id, part,
 //!   offset, data)` → part name, `<network>_upload_abort(id, part)`,
