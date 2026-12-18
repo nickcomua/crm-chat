@@ -9,77 +9,7 @@ use serde::{Deserialize, Serialize};
 use tdlib_rs::enums::{self, MessageContent};
 use tdlib_rs::{functions, types};
 
-/// The eight media kinds a message can carry and the page can send.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum MediaKind {
-    Photo,
-    Video,
-    Animation,
-    Sticker,
-    Voice,
-    VideoNote,
-    Audio,
-    Document,
-}
-
-/// A message's media. `file_id` is the full file, `thumb_file_id` a small
-/// preview image when Telegram has one, and `mini` a tiny inline JPEG
-/// (base64) to blur in while either downloads.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Media {
-    pub kind: MediaKind,
-    pub file_id: i32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub thumb_file_id: Option<i32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mini: Option<String>,
-    pub width: i32,
-    pub height: i32,
-    /// Seconds, for video, animation, voice, video notes and audio.
-    pub duration: i32,
-    /// File name, or "performer – title" for audio.
-    pub name: String,
-    pub mime: String,
-    pub size: i64,
-    /// Caption text; "" when there is none.
-    pub caption: String,
-    /// Self-destructing ("secret") media: shown only after a tap.
-    pub secret: bool,
-    /// Sent with a spoiler.
-    pub spoiler: bool,
-    /// Self-destruct timer of secret media.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub destruct: Option<Destruct>,
-    /// This client saved its own copy (`file_id` is then the copy's).
-    #[serde(default)]
-    pub kept: bool,
-    /// A voice note's loudness over time, 0–31 per sample, as Telegram
-    /// clients draw it. Empty when the sender sent none.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub waveform: Vec<u8>,
-    /// Telegram destroyed it; only this client's copy is left.
-    #[serde(default)]
-    pub destroyed: bool,
-    /// A sticker's pack, to open it from the sticker.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub set_id: Option<String>,
-    /// A voice or round video message someone has played: for an incoming
-    /// one this account, for an outgoing one the other side.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub listened: bool,
-}
-
-/// A secret message's self-destruct timer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Destruct {
-    /// Seconds from opening to destruction; 0 means once viewed.
-    pub after: i32,
-    /// Seconds left once opened and counting; 0 before that.
-    pub left: i32,
-}
+pub use crm_chat_core::{Destruct, Media, MediaKind, Upload, UploadThumbnail};
 
 /// Files larger than this are not sent to the page in one piece.
 pub const MAX_FILE_BYTES: i64 = 64 * 1024 * 1024;
@@ -173,167 +103,172 @@ fn no_caption() -> types::FormattedText {
 
 /// The media a message carries, if it is one of the eight kinds.
 pub fn media_from_content(content: &MessageContent) -> Option<Media> {
-    let none = no_caption();
     Some(match content {
-        MessageContent::MessagePhoto(message) => {
-            // Sizes go from small to large; show the largest, preview the smallest.
-            let photo = &message.photo;
-            let largest = photo.sizes.last()?;
-            let smallest = photo.sizes.first();
-            Media {
-                kind: MediaKind::Photo,
-                file_id: largest.photo.id,
-                thumb_file_id: smallest
-                    .filter(|size| size.photo.id != largest.photo.id)
-                    .map(|size| size.photo.id),
-                mini: mini(photo.minithumbnail.as_ref()),
-                width: largest.width,
-                height: largest.height,
-                duration: 0,
-                name: String::new(),
-                mime: "image/jpeg".into(),
-                size: file_size(&largest.photo),
-                caption: message.caption.text.clone(),
-                secret: message.is_secret,
-                spoiler: message.has_spoiler,
-                destruct: None,
-                kept: false,
-                destroyed: false,
-                waveform: Vec::new(),
-                set_id: None,
-                listened: false,
-            }
-        }
-        MessageContent::MessageVideo(message) => {
-            let video = &message.video;
-            Media {
-                secret: message.is_secret,
-                spoiler: message.has_spoiler,
-                ..media(
-                    MediaKind::Video,
-                    &video.video,
-                    video.thumbnail.as_ref(),
-                    video.minithumbnail.as_ref(),
-                    (video.width, video.height, video.duration),
-                    video.file_name.clone(),
-                    video.mime_type.clone(),
-                    &message.caption,
-                )
-            }
-        }
-        MessageContent::MessageAnimation(message) => {
-            let animation = &message.animation;
-            Media {
-                secret: message.is_secret,
-                spoiler: message.has_spoiler,
-                ..media(
-                    MediaKind::Animation,
-                    &animation.animation,
-                    animation.thumbnail.as_ref(),
-                    animation.minithumbnail.as_ref(),
-                    (animation.width, animation.height, animation.duration),
-                    animation.file_name.clone(),
-                    animation.mime_type.clone(),
-                    &message.caption,
-                )
-            }
-        }
-        MessageContent::MessageSticker(message) => {
-            let sticker = &message.sticker;
-            let mime = match sticker.format {
-                enums::StickerFormat::Webp => "image/webp",
-                enums::StickerFormat::Webm => "video/webm",
-                // Animated (Lottie) stickers: the page shows the thumbnail.
-                enums::StickerFormat::Tgs => "application/x-tgsticker",
-            };
-            Media {
-                set_id: (sticker.set_id != 0).then(|| sticker.set_id.to_string()),
-                thumb_file_id: crate::stickers::still(sticker.thumbnail.as_ref()),
-                ..media(
-                    MediaKind::Sticker,
-                    &sticker.sticker,
-                    sticker.thumbnail.as_ref(),
-                    None,
-                    (sticker.width, sticker.height, 0),
-                    sticker.emoji.clone(),
-                    mime.into(),
-                    &none,
-                )
-            }
-        }
-        MessageContent::MessageVoiceNote(message) => {
-            let voice = &message.voice_note;
-            let waveform = decode_waveform(&voice.waveform);
-            Media {
-                waveform,
-                listened: message.is_listened,
-                ..media(
-                    MediaKind::Voice,
-                    &voice.voice,
-                    None,
-                    None,
-                    (0, 0, voice.duration),
-                    String::new(),
-                    if voice.mime_type.is_empty() {
-                        "audio/ogg".into()
-                    } else {
-                        voice.mime_type.clone()
-                    },
-                    &message.caption,
-                )
-            }
-        }
-        MessageContent::MessageVideoNote(message) => {
-            let note = &message.video_note;
-            Media {
-                secret: message.is_secret,
-                listened: message.is_viewed,
-                ..media(
-                    MediaKind::VideoNote,
-                    &note.video,
-                    note.thumbnail.as_ref(),
-                    note.minithumbnail.as_ref(),
-                    (note.length, note.length, note.duration),
-                    String::new(),
-                    "video/mp4".into(),
-                    &none,
-                )
-            }
-        }
-        MessageContent::MessageAudio(message) => {
-            let audio = &message.audio;
-            let name = match (audio.performer.trim(), audio.title.trim()) {
-                ("", "") => audio.file_name.clone(),
-                ("", title) => title.to_owned(),
-                (performer, "") => performer.to_owned(),
-                (performer, title) => format!("{performer} – {title}"),
-            };
-            media(
-                MediaKind::Audio,
-                &audio.audio,
-                audio.album_cover_thumbnail.as_ref(),
-                audio.album_cover_minithumbnail.as_ref(),
-                (0, 0, audio.duration),
-                name,
-                audio.mime_type.clone(),
-                &message.caption,
-            )
-        }
-        MessageContent::MessageDocument(message) => {
-            let document = &message.document;
-            media(
-                MediaKind::Document,
-                &document.document,
-                document.thumbnail.as_ref(),
-                document.minithumbnail.as_ref(),
-                (0, 0, 0),
-                document.file_name.clone(),
-                document.mime_type.clone(),
-                &message.caption,
-            )
-        }
+        MessageContent::MessagePhoto(message) => Media {
+            secret: message.is_secret,
+            spoiler: message.has_spoiler,
+            ..photo(&message.photo, &message.caption)?
+        },
+        MessageContent::MessageVideo(message) => Media {
+            secret: message.is_secret,
+            spoiler: message.has_spoiler,
+            ..video(&message.video, &message.caption)
+        },
+        MessageContent::MessageAnimation(message) => Media {
+            secret: message.is_secret,
+            spoiler: message.has_spoiler,
+            ..animation(&message.animation, &message.caption)
+        },
+        MessageContent::MessageSticker(message) => sticker(&message.sticker),
+        MessageContent::MessageVoiceNote(message) => Media {
+            listened: message.is_listened,
+            ..voice(&message.voice_note, &message.caption)
+        },
+        MessageContent::MessageVideoNote(message) => Media {
+            secret: message.is_secret,
+            listened: message.is_viewed,
+            ..video_note(&message.video_note)
+        },
+        MessageContent::MessageAudio(message) => audio(&message.audio, &message.caption),
+        MessageContent::MessageDocument(message) => document(&message.document, &message.caption),
         _ => return None,
     })
+}
+
+/// A photo: sizes go from small to large; show the largest, preview the
+/// smallest.
+pub(crate) fn photo(photo: &types::Photo, caption: &types::FormattedText) -> Option<Media> {
+    let largest = photo.sizes.last()?;
+    let smallest = photo.sizes.first();
+    Some(Media {
+        thumb_file_id: smallest
+            .filter(|size| size.photo.id != largest.photo.id)
+            .map(|size| size.photo.id),
+        ..media(
+            MediaKind::Photo,
+            &largest.photo,
+            None,
+            photo.minithumbnail.as_ref(),
+            (largest.width, largest.height, 0),
+            String::new(),
+            "image/jpeg".into(),
+            caption,
+        )
+    })
+}
+
+pub(crate) fn video(video: &types::Video, caption: &types::FormattedText) -> Media {
+    media(
+        MediaKind::Video,
+        &video.video,
+        video.thumbnail.as_ref(),
+        video.minithumbnail.as_ref(),
+        (video.width, video.height, video.duration),
+        video.file_name.clone(),
+        video.mime_type.clone(),
+        caption,
+    )
+}
+
+pub(crate) fn animation(animation: &types::Animation, caption: &types::FormattedText) -> Media {
+    media(
+        MediaKind::Animation,
+        &animation.animation,
+        animation.thumbnail.as_ref(),
+        animation.minithumbnail.as_ref(),
+        (animation.width, animation.height, animation.duration),
+        animation.file_name.clone(),
+        animation.mime_type.clone(),
+        caption,
+    )
+}
+
+pub(crate) fn sticker(sticker: &types::Sticker) -> Media {
+    let mime = match sticker.format {
+        enums::StickerFormat::Webp => "image/webp",
+        enums::StickerFormat::Webm => "video/webm",
+        // Animated (Lottie) stickers: the page shows the thumbnail.
+        enums::StickerFormat::Tgs => "application/x-tgsticker",
+    };
+    Media {
+        set_id: (sticker.set_id != 0).then(|| sticker.set_id.to_string()),
+        thumb_file_id: crate::stickers::still(sticker.thumbnail.as_ref()),
+        ..media(
+            MediaKind::Sticker,
+            &sticker.sticker,
+            sticker.thumbnail.as_ref(),
+            None,
+            (sticker.width, sticker.height, 0),
+            sticker.emoji.clone(),
+            mime.into(),
+            &no_caption(),
+        )
+    }
+}
+
+pub(crate) fn voice(voice: &types::VoiceNote, caption: &types::FormattedText) -> Media {
+    Media {
+        waveform: decode_waveform(&voice.waveform),
+        ..media(
+            MediaKind::Voice,
+            &voice.voice,
+            None,
+            None,
+            (0, 0, voice.duration),
+            String::new(),
+            if voice.mime_type.is_empty() {
+                "audio/ogg".into()
+            } else {
+                voice.mime_type.clone()
+            },
+            caption,
+        )
+    }
+}
+
+pub(crate) fn video_note(note: &types::VideoNote) -> Media {
+    media(
+        MediaKind::VideoNote,
+        &note.video,
+        note.thumbnail.as_ref(),
+        note.minithumbnail.as_ref(),
+        (note.length, note.length, note.duration),
+        String::new(),
+        "video/mp4".into(),
+        &no_caption(),
+    )
+}
+
+pub(crate) fn audio(audio: &types::Audio, caption: &types::FormattedText) -> Media {
+    let name = match (audio.performer.trim(), audio.title.trim()) {
+        ("", "") => audio.file_name.clone(),
+        ("", title) => title.to_owned(),
+        (performer, "") => performer.to_owned(),
+        (performer, title) => format!("{performer} – {title}"),
+    };
+    media(
+        MediaKind::Audio,
+        &audio.audio,
+        audio.album_cover_thumbnail.as_ref(),
+        audio.album_cover_minithumbnail.as_ref(),
+        (0, 0, audio.duration),
+        name,
+        audio.mime_type.clone(),
+        caption,
+    )
+}
+
+pub(crate) fn document(document: &types::Document, caption: &types::FormattedText) -> Media {
+    media(
+        MediaKind::Document,
+        &document.document,
+        document.thumbnail.as_ref(),
+        document.minithumbnail.as_ref(),
+        (0, 0, 0),
+        document.file_name.clone(),
+        document.mime_type.clone(),
+        caption,
+    )
 }
 
 /// Downloads a file (if TDLib does not have it yet) and returns its bytes.
@@ -366,61 +301,9 @@ pub async fn local_path(file_id: i32, client_id: i32) -> Result<String, String> 
     Ok(file.local.path)
 }
 
-/// A file the page chose to send.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Upload {
-    pub kind: MediaKind,
-    pub name: String,
-    /// The file's bytes, base64, when they come in this call.
-    #[serde(default)]
-    pub data: String,
-    /// The part the page streamed the file's bytes to beforehand
-    /// (`telegram_upload_part`, see `parts.rs`), instead of `data`.
-    #[serde(default)]
-    pub part: Option<String>,
-    #[serde(default)]
-    pub caption: String,
-    #[serde(default)]
-    pub width: i32,
-    #[serde(default)]
-    pub height: i32,
-    #[serde(default)]
-    pub duration: i32,
-    /// Sends it as secret media: destroyed this many seconds after the
-    /// recipient opens it (0 = once viewed). Photos, videos, voice and
-    /// video notes only.
-    #[serde(default)]
-    pub self_destruct: Option<i32>,
-    /// A voice note's waveform, Telegram's packed base64 (see
-    /// `encode_waveform`); empty for none.
-    #[serde(default)]
-    pub waveform: String,
-    /// A JPEG still for a video, round video or GIF, as Telegram clients
-    /// send one: without it the video shows as an empty box.
-    #[serde(default)]
-    pub thumbnail: Option<UploadThumbnail>,
-    /// The message this one replies to, in the same chat.
-    #[serde(default)]
-    pub reply_to: Option<String>,
-    /// Without sound, or scheduled (`schedule.rs`); an album's first
-    /// upload's apply to it all.
-    #[serde(default)]
-    pub options: crate::SendOptions,
-}
-
-/// A thumbnail the page made for an upload.
-#[derive(Debug, Clone, Deserialize)]
-pub struct UploadThumbnail {
-    /// JPEG bytes, base64.
-    pub data: String,
-    pub width: i32,
-    pub height: i32,
-}
-
 /// Keeps a name's letters, digits, dots, dashes and underscores, so a page
 /// cannot pick a path.
-fn safe_name(name: &str) -> String {
+pub(crate) fn safe_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
@@ -455,6 +338,12 @@ pub struct Staged {
     pub thumbnail: Option<(i32, i32)>,
     /// The upload's own directory, under the account's `UPLOADS`.
     pub dir: std::path::PathBuf,
+    /// A track's title and performer, when known (downloaded link music,
+    /// `linked.rs`); Telegram reads them from the file otherwise.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub performer: String,
 }
 
 /// Where a staged file's bytes come from.
@@ -547,6 +436,8 @@ pub async fn stage(upload: Upload, account: &std::path::Path) -> Result<Staged, 
         waveform: upload.waveform,
         thumbnail: thumb.map(|(_, width, height)| (width, height)),
         dir,
+        title: String::new(),
+        performer: String::new(),
     })
 }
 
@@ -670,8 +561,8 @@ pub fn content(staged: &Staged) -> enums::InputMessageContent {
                     audio: file,
                     album_cover_thumbnail: None,
                     duration,
-                    title: String::new(),
-                    performer: String::new(),
+                    title: staged.title.clone(),
+                    performer: staged.performer.clone(),
                 },
                 caption,
             })

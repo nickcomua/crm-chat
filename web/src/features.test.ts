@@ -100,6 +100,7 @@ const face = (id: string, extra: Partial<StoredFace> = {}): StoredFace => ({
 const account = {
   id: 'a',
   title: 'Me',
+  network: 'telegram',
   chats: [
     { id: 'a:1', title: 'Ann', kind: 'Dialog' },
     { id: 'a:2', title: 'Team', kind: 'Group' },
@@ -1114,6 +1115,43 @@ test("the desktop app saves from the viewer's Save and the message menu too", ()
   } finally {
     Reflect.deleteProperty(globalThis, '__TAURI_INTERNALS__')
   }
+})
+
+test('a login the network ended says so, and its chats stay', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(signedIn, {
+        browserOnline: () => false,
+        connection: { a: 'LoggedOut' },
+        faces: [face('a:1', { order: '10' })],
+      }),
+    )
+      .expect(HtmlLocator.role('status', { name: 'Connection' }))
+      .toHaveText('Logged out. Remove the account and log in again.')
+      .expect(HtmlLocator.role('listitem'))
+      .toHaveCount(3)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test.each([
+  ['Replaced', /in use somewhere else/],
+  ['Banned', /temporarily banned/],
+  ['Outdated', /too old to connect/],
+  ['Refused', /was refused/],
+] as const)('a connection the network ended as %s says why', (state, why) => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(signedIn, {
+        browserOnline: () => false,
+        connection: { a: state },
+        faces: [face('a:1', { order: '10' })],
+      }),
+    )
+      .expect(HtmlLocator.role('status', { name: 'Connection' }))
+      .toHaveText(why)
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('the list shows the connection, pinned chats first, and the Archive', () => {
@@ -2454,6 +2492,7 @@ test('the Call button says calls are not supported yet', () => {
 const work = {
   id: 'b',
   title: 'Work',
+  network: 'telegram',
   chats: [{ id: 'b:1', title: 'Boss', kind: 'Dialog' }],
 } satisfies typeof import('./telegram').Account.Type
 

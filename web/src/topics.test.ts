@@ -78,6 +78,7 @@ const topic = (
 const account = {
   id: 'a',
   title: 'Me',
+  network: 'telegram',
   chats: [
     { id: 'a:5', title: 'Makers', kind: 'Group' },
     { id: 'a:6', title: 'News', kind: 'Channel' },

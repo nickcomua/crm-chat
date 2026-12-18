@@ -40,15 +40,26 @@ import {
 } from './chatFace'
 
 export { fileKey }
+import { encryptedChat } from './accountTrouble'
 import { ActivityState, noActivity, received } from './activity'
 import { PlayAudio } from './audioPlayer'
+import * as Backup from './backup'
+import { BackupDialog, BackupState } from './backupSchema'
 import * as Commands from './commands'
 import { countryByIso, defaultCountryIso, dialFor } from './countries'
 import * as Deleted from './deleted'
 import { deletedPanel } from './deletedView'
 import * as Details from './details'
+import { diag } from './diag'
 import * as Join from './join'
 import { InviteDialog, Membership } from './joinLink'
+import {
+  LinkMediaState,
+  initialLinkMedia,
+  linkOwner,
+  sharedItems,
+} from './linkMedia'
+import * as LinkMedia from './linkMediaUpdates'
 import { Login } from './login'
 import { loginScreen } from './loginView'
 import { mediaViewer, viewerItems } from './mediaView'
@@ -59,6 +70,8 @@ import {
   chatSearchKey,
   senderSearchFields,
 } from './messageInfo'
+import { canLogIn } from './networkLogin'
+import { Network, accountOfChat, canHere, networkName } from './networks'
 import * as Overlays from './overlays'
 import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
 import { PollState, initialPolls } from './poll'
@@ -76,8 +89,10 @@ import {
   StickerPack,
   accountFaces,
   beginLogin,
+  beginNetworkLogin,
   desktopFailure,
   fileUrl,
+  inApp,
   kindForFile,
   lineFrom,
   liveUpdates,
@@ -93,6 +108,7 @@ import {
   pollAccount,
   removeConnection,
   restoreAccounts,
+  restoreNetwork,
   saveDraft,
   savesNatively,
   sendMedia,
@@ -103,6 +119,7 @@ import {
   submitPassword,
   savedMessages,
   setBackgroundDownload,
+  shellNetworks,
 } from './telegram'
 import { telegramApp } from './telegramApp'
 import { topicModel } from './topicSchema'
@@ -143,6 +160,8 @@ export const Model = Schema.Struct({
   // The Send button's menu, the schedule picker and a chat's scheduled
   // messages (schedule.ts).
   schedule: ScheduleState,
+  // Links' play and download buttons and their downloads (linkMedia.ts).
+  linkMedia: LinkMediaState,
   phone: Secret,
   countryIso: Schema.String,
   countryOpen: Schema.Boolean,
@@ -157,6 +176,10 @@ export const Model = Schema.Struct({
   error: Schema.String,
   accounts: Schema.Array(Account),
   selectedAccountId: Schema.String,
+  // The page runs in the desktop or Android app, not a browser.
+  inApp: Schema.Boolean,
+  // The networks this shell has a client for (networks.ts).
+  networks: Schema.Array(Network),
   query: Schema.String,
   draft: Schema.String,
   maybeOpenChatId: Schema.Option(Schema.String),
@@ -249,6 +272,9 @@ export const Model = Schema.Struct({
   replacedIds: Schema.Array(Schema.String),
   // Each account's connection to Telegram.
   connection: Schema.Record(Schema.String, Connection),
+  // Why each account's chats could not be loaded, '' once they were
+  // (accountTrouble.ts).
+  trouble: Schema.Record(Schema.String, Schema.String),
   // Each account's Telegram folders, in its order.
   folders: Schema.Record(Schema.String, Schema.Array(Folder)),
   // The pinned message each chat's bar shows, by chat id.
@@ -283,6 +309,10 @@ export const Model = Schema.Struct({
   details: Schema.Option(DetailsState),
   // The open chat's kept deleted messages, listed (deletedView.ts).
   deletedList: Schema.Option(DeletedState),
+  // Messenger's encrypted backup: where each account stands with it, and
+  // the dialog that restores earlier messages (backup.ts).
+  backups: Schema.Record(Schema.String, BackupState),
+  backupDialog: Schema.Option(BackupDialog),
   // The composer answers this message, or edits it.
   reply: Schema.Option(
     Schema.Struct({ chatId: Schema.String, messageId: Schema.String }),
@@ -403,6 +433,15 @@ export const Model = Schema.Struct({
   pendingSave: Schema.Array(
     Schema.Struct({ fileId: Schema.Number, name: Schema.String }),
   ),
+  // Mark-reads that failed, tried once more when their account is
+  // connected again: at most one per chat.
+  unsentReads: Schema.Array(
+    Schema.Struct({
+      accountId: Schema.String,
+      chatId: Schema.String,
+      messageIds: Schema.Array(Schema.String),
+    }),
+  ),
   // Forums' topic lists, and the topics and comment threads the page
   // knows, by their chat ids (topics.ts).
   ...topicModel,
@@ -471,13 +510,34 @@ const openChatStep = (
           )
       : presence
   return known
-    ? markOpenRead(next, id, face.lines)
+    ? // Messages that came while another account was selected have not
+      // loaded their files or asked about their links yet.
+      markOpenRead(loadLineAssets(next, accountId, face.lines), id, face.lines)
     : load
       ? historyLoading(next, id).run(
           LoadHistory.make({ accountId, chatId: id }),
         )
       : historyLoading(next, id)
 }
+
+/**
+ * Another account: what played was the last one's, and its files are that
+ * account's, so the player stops.
+ */
+const selectAccount = (
+  $: Component.Step<Model, Message, never>,
+  id: string,
+): Component.Step<Model, Message, never> =>
+  storeDraft($).evolve({
+    selectedAccountId: id,
+    query: '',
+    draft: '',
+    maybeOpenChatId: Option.none(),
+    ...closedMenus,
+    ...leftChat,
+    audio: Option.none(),
+    viewer: Option.none(),
+  })
 
 /** What belongs to the open chat and goes when another one opens. */
 const leftChat = {
@@ -570,6 +630,39 @@ export const BeginLogin = Command.make(
       ),
     ),
 )
+/**
+ * Begins logging in to a network other than Telegram as a new account: its
+ * first QR code, or its login window (networkLogin.ts).
+ */
+export const BeginNetworkLogin = Command.make(
+  'BeginNetworkLogin',
+  {
+    args: { network: Network },
+  },
+  ({ network }) =>
+    Effect.gen(function* () {
+      const random = yield* SecureRandom.SecureRandom
+      const id = yield* random.uuidV4()
+      return yield* Effect.tryPromise(() =>
+        network === 'telegram'
+          ? Promise.reject(new Error('Telegram has its own login'))
+          : beginNetworkLogin(network, id),
+      )
+    }).pipe(
+      Effect.provide(BrowserCrypto.layerSecureRandom),
+      Effect.map(result =>
+        Message.SucceededAuthenticate({ result, sourceId: '' }),
+      ),
+      Effect.catch(error =>
+        Effect.succeed(
+          Message.FailedAuthenticate({
+            error: loginError(error.cause),
+            sourceId: '',
+          }),
+        ),
+      ),
+    ),
+)
 export const SubmitAnswer = Command.make(
   'SubmitAnswer',
   {
@@ -596,17 +689,27 @@ export const SubmitAnswer = Command.make(
 )
 export const Restore = Command.make('Restore', {}, () =>
   Effect.tryPromise(async () => {
-    const accounts = await restoreAccounts(
-      telegramApp.apiId,
-      telegramApp.apiHash,
+    const networks = await shellNetworks()
+    const unread: Array<Network> = []
+    // Telegram's accounts, then each other network's this shell has.
+    const restored = await Promise.all(
+      networks.map(network =>
+        network === 'telegram'
+          ? restoreAccounts(telegramApp.apiId, telegramApp.apiHash)
+          : restoreNetwork(network).catch(() => {
+              unread.push(network)
+              return []
+            }),
+      ),
     )
+    const accounts = restored.flat()
     const faces = await Promise.all(
       accounts.map(account => accountFaces(account.id)),
     )
-    return { accounts, faces: faces.flat() }
+    return { accounts, faces: faces.flat(), networks, unread }
   }).pipe(
-    Effect.map(({ accounts, faces }) =>
-      Message.CompletedRestore({ accounts, faces }),
+    Effect.map(({ accounts, faces, networks, unread }) =>
+      Message.CompletedRestore({ accounts, faces, networks, unread }),
     ),
     Effect.catch(() =>
       Effect.succeed(Message.CompletedRestore({ accounts: [] })),
@@ -661,11 +764,14 @@ export const LoadHistory = Command.make(
           ...(pinned === undefined ? {} : { pinned: lineFrom(pinned) }),
         }),
       ),
-      Effect.catch(() =>
+      Effect.catch(error =>
         Effect.succeed(
           before === undefined
             ? Message.FailedHistory({ id: chatId })
-            : Message.FailedOlderHistory({ id: chatId }),
+            : Message.FailedOlderHistory({
+                id: chatId,
+                error: desktopFailure(error.cause),
+              }),
         ),
       ),
     ),
@@ -926,15 +1032,37 @@ export const MarkRead = Command.make(
       accountId: Schema.String,
       chatId: Schema.String,
       messageIds: Schema.Array(Schema.String),
+      // The one retry after the account reconnected.
+      retry: Schema.optional(Schema.Boolean),
     },
   },
-  ({ accountId, chatId, messageIds }) =>
+  ({ accountId, chatId, messageIds, retry }) =>
     Effect.tryPromise(() => markRead(accountId, chatId, messageIds)).pipe(
       Effect.match({
         onSuccess: () => Message.CompletedQuietly(),
-        onFailure: () => Message.CompletedQuietly(),
+        // markRead logs it; the page tries once more after a reconnect.
+        onFailure: () =>
+          Message.FailedMarkRead({
+            accountId,
+            chatId,
+            messageIds,
+            retried: retry === true,
+          }),
       }),
     ),
+)
+/**
+ * Says in the phone's log why the open chat of a network other than
+ * Telegram was not marked read (`markOpenRead`): no ids, no text.
+ */
+export const NoteReadSkipped = Command.make(
+  'NoteReadSkipped',
+  { args: { network: Network, reason: Schema.String } },
+  ({ network, reason }) =>
+    Effect.sync(() => {
+      diag(`${network}: mark read skipped: ${reason}`)
+      return Message.CompletedQuietly()
+    }),
 )
 /** Saved Messages for an account, which may not be in its chat list yet. */
 export const LoadSavedMessages = Command.make(
@@ -1287,6 +1415,10 @@ const lineFiles = (lines: ReadonlyArray<ChatLine>) =>
             ? { fileId: line.media.fileId, mime: line.media.mime }
             : undefined,
         ]),
+    // A link preview's picture, or the stills of its media.
+    ...(line.linkPreview?.media ?? []).map(autoFile),
+    // Media downloaded from a link: its stills.
+    ...(line.linkMedia?.media ?? []).map(autoFile),
   ])
 
 // The emoji panel's Recent section, as Telegram's: this many, kept here.
@@ -1333,13 +1465,17 @@ const askCustomEmoji = (
   }).run(Commands.LoadCustomEmoji.make({ accountId, ids }))
 }
 
-/** Starts what lines show: their files and their custom emoji. */
+/** Starts what lines show: their files, their custom emoji, and (in the
+ * apps) which of their links have a play or download button. */
 const loadLineAssets = (
   $: Component.Step<Model, Message, never>,
   accountId: string,
   lines: ReadonlyArray<ChatLine>,
 ): Component.Step<Model, Message, never> =>
-  askCustomEmoji(loadFiles($, accountId, lineFiles(lines)), accountId, lines)
+  LinkMedia.recogniseLinks(
+    askCustomEmoji(loadFiles($, accountId, lineFiles(lines)), accountId, lines),
+    lines,
+  )
 
 /** A custom emoji's files: an animated one's still, then its animation. */
 const customEmojiFiles = (emoji: CustomEmoji): Array<WantedFile> =>
@@ -1398,20 +1534,79 @@ const markOpenRead = (
   const ids = lines.flatMap(line =>
     !line.mine && line.id !== undefined ? [line.id] : [],
   )
-  // Ghost mode sends no read receipts.
-  return model.fixturePreview ||
-    model.selectedAccountId === '' ||
-    ids.length === 0 ||
-    isGhost(model, chatId) ||
-    !Option.contains(model.maybeOpenChatId, chatId)
+  // Lines of a chat that is not open are read when it opens.
+  if (model.fixturePreview || !Option.contains(model.maybeOpenChatId, chatId)) {
+    return $
+  }
+  const skipped = readSkipped(model, chatId, lines, ids)
+  if (skipped === undefined) {
+    // A newer read replaces one waiting for a retry.
+    const fresh = $.model.unsentReads.some(read => read.chatId === chatId)
+      ? $.evolve({
+          unsentReads: reads => reads.filter(read => read.chatId !== chatId),
+        })
+      : $
+    return fresh.run(
+      MarkRead.make({
+        accountId: model.selectedAccountId,
+        chatId,
+        messageIds: ids.slice(-100),
+      }),
+    )
+  }
+  // Telegram's own unread count shows a skip; the other networks' rows
+  // stay unread with nothing in the log but this.
+  const network = accountOfChat(model.accounts, chatId)?.network
+  return network === undefined || network === 'telegram' || skipped === ''
     ? $
-    : $.run(
-        MarkRead.make({
-          accountId: model.selectedAccountId,
-          chatId,
-          messageIds: ids.slice(-100),
-        }),
-      )
+    : $.run(NoteReadSkipped.make({ network, reason: skipped }))
+}
+
+/**
+ * Why the open chat's `lines` are not marked read, or nothing when they
+ * are: '' when there is nothing to read (only this account's own lines).
+ */
+const readSkipped = (
+  model: Model,
+  chatId: string,
+  lines: ReadonlyArray<ChatLine>,
+  ids: ReadonlyArray<string>,
+): string | undefined => {
+  if (!lines.some(line => !line.mine)) {
+    return ''
+  }
+  if (model.selectedAccountId === '') {
+    return 'no account selected'
+  }
+  // Ghost mode sends no read receipts.
+  if (model.settings.ghost) {
+    return 'ghost mode is on everywhere'
+  }
+  if (model.settings.ghostChats.includes(chatId)) {
+    return 'ghost mode is on in this chat'
+  }
+  if (Topics.ghostThread(model, chatId)) {
+    return 'ghost mode is on in the chat of this thread'
+  }
+  return ids.length > 0 ? undefined : 'incoming lines without ids'
+}
+
+/**
+ * An account connected again: its mark-reads that failed are tried once
+ * more. Their chats were opened, so they count as read even if closed
+ * since.
+ */
+const retryReads = (
+  $: Component.Step<Model, Message, never>,
+  accountId: string,
+): Component.Step<Model, Message, never> => {
+  const reads = $.model.unsentReads.filter(read => read.accountId === accountId)
+  return reads.length === 0 || $.model.fixturePreview
+    ? $
+    : $.evolve({
+        unsentReads: unsent =>
+          unsent.filter(read => read.accountId !== accountId),
+      }).run(...reads.map(read => MarkRead.make({ ...read, retry: true })))
 }
 // Telegram's albums hold at most ten photos and videos.
 const ALBUM_MAX = 10
@@ -1860,7 +2055,7 @@ const applyLive = (
       })
     }
     case 'Edited': {
-      const { chatId, messageId, text, media, entities } = event
+      const { chatId, messageId, text, media, entities, linkPreview } = event
       const edited = $.evolve({
         faces: faces =>
           mapLines(faces, chatId, lines =>
@@ -1894,11 +2089,23 @@ const applyLive = (
                 edited: line.text !== text ? true : line.edited,
                 ...earlier,
                 ...(media === undefined ? {} : { media }),
+                ...(linkPreview === undefined ? {} : { linkPreview }),
               }
             }),
           ),
       })
-      return askCustomEmoji(edited, accountId, [{ entities }])
+      // An edit can bring a link, its preview or another file: Telegram
+      // sends a link's preview this way, after the message.
+      return accountId === $.model.selectedAccountId
+        ? loadLineAssets(
+            edited,
+            accountId,
+            edited.model.faces
+              .filter(face => face.id === chatId)
+              .flatMap(face => face.lines)
+              .filter(line => line.id === messageId),
+          )
+        : askCustomEmoji(edited, accountId, [{ entities }])
     }
     case 'WasEdited': {
       const { chatId, messageId } = event
@@ -1926,9 +2133,15 @@ const applyLive = (
         [{ reactions }],
       )
     }
-    case 'Connection':
-      return $.evolve({
+    case 'Connection': {
+      const next = $.evolve({
         connection: connection => ({ ...connection, [accountId]: event.state }),
+      })
+      return event.state === 'Ready' ? retryReads(next, accountId) : next
+    }
+    case 'Trouble':
+      return $.evolve({
+        trouble: trouble => ({ ...trouble, [accountId]: event.text }),
       })
     case 'Folders':
       return $.evolve({
@@ -2022,9 +2235,7 @@ const applyLive = (
                     },
               ),
       })
-      return accountId === $.model.selectedAccountId
-        ? loadFiles(next, accountId, avatarFiles([event.face]))
-        : next
+      return loadFiles(next, accountId, avatarFiles([event.face]))
     }
     case 'Opened': {
       // A voice or round video message played: by the other side for one
@@ -2125,9 +2336,44 @@ const startLogin = (
     BeginLogin.make({ phone: phoneForLogin(model), qr }),
   )
 }
-/** Telegram's ids of messages it has; a message on its way has another. */
+const isNumberId = (id: string): boolean => /^\d+$/.test(id)
+
+/** The account a network's login view began, once it has one. */
+const networkLoginId = (login: Login): string | undefined =>
+  login._tag === 'Network' ? login.id : undefined
+
+/**
+ * Whether `line` comes after `other` in its thread: by id where ids are
+ * numbers (Telegram), else by time (other networks' ids are their own
+ * strings). Anything comes after nothing.
+ */
+export const comesAfter = (
+  line: ChatLine,
+  other: ChatLine | undefined,
+): boolean => {
+  if (other === undefined) {
+    return true
+  }
+  return line.id !== undefined &&
+    other.id !== undefined &&
+    isNumberId(line.id) &&
+    isNumberId(other.id)
+    ? Number(line.id) > Number(other.id)
+    : (line.date ?? 0) > (other.date ?? 0)
+}
+
+/**
+ * The network's ids of messages it has; a message on its way has another.
+ * Telegram's are numbers (multiples of 2^20) within a double's safe range;
+ * other networks' are their own strings (WhatsApp's `3EB0…`, Discord's
+ * snowflakes, digits past that range), which a message gets only once it is
+ * sent.
+ */
 export const isServerId = (id: string): boolean =>
-  /^\d+$/.test(id) && Number(id) % 1_048_576 === 0
+  /^\d+$/.test(id) && Number.isSafeInteger(Number(id))
+    ? Number(id) % 1_048_576 === 0
+    : // A downloaded link's item is this client's, not the network's.
+      id !== '' && linkOwner(id) === undefined
 
 /** A loaded message in a chat. */
 export const lineIn = (
@@ -2321,15 +2567,12 @@ const changeChat = (
             }),
           ],
   })
-  return model.fixturePreview || model.selectedAccountId === ''
+  const accountId =
+    accountOfChat(model.accounts, chatId)?.id ?? model.selectedAccountId
+  return model.fixturePreview || accountId === ''
     ? next
     : next.run(
-        Commands.ChangeChat.make({
-          accountId: model.selectedAccountId,
-          chatId,
-          change,
-          archived,
-        }),
+        Commands.ChangeChat.make({ accountId, chatId, change, archived }),
       )
 }
 
@@ -2384,9 +2627,14 @@ const loggedOut = (
   const remaining = model.accounts.filter(account => account.id !== accountId)
   const { [accountId]: _connection, ...connection } = model.connection
   const { [accountId]: _folders, ...folders } = model.folders
+  const { [accountId]: _trouble, ...trouble } = model.trouble
+  const { [accountId]: _backup, ...backups } = model.backups
   const next = $.evolve({
     accounts: remaining,
     connection,
+    trouble,
+    backups,
+    backupDialog: Option.filter(dialog => dialog.accountId !== accountId),
     folders,
     faces: faces => faces.filter(face => !face.id.startsWith(`${accountId}:`)),
   })
@@ -2568,6 +2816,15 @@ export const update = AppDef.update({
   // Polls (pollView.ts), the Send button's menu and scheduled messages
   // (schedule.ts).
   ...Polls.pollUpdates,
+  // Links' play and download buttons (linkMediaUpdates.ts).
+  ...LinkMedia.linkMediaUpdates({
+    replaceLine: (step, chatId, line) =>
+      loadLineAssets(
+        step.evolve({ faces: faces => replaceLine(faces, chatId, line) }),
+        step.model.selectedAccountId,
+        [line],
+      ),
+  }),
   ...Scheduling.scheduleUpdates,
   // Forum topics and channel posts' comments (topics.ts).
   ...Topics.topicUpdates(threadSteps),
@@ -2576,6 +2833,22 @@ export const update = AppDef.update({
   ...Details.detailsUpdates,
   ...SenderSearch.senderSearchUpdates,
   ...Deleted.deletedUpdates,
+  // Messenger's earlier encrypted messages, from their backup (backup.ts).
+  ...Backup.backupUpdates({
+    loadOlder: ($, accountId, chatId) => {
+      const face = $.model.faces.find(item => item.id === chatId)
+      return face?.oldestId === undefined || face.lines.length === 0
+        ? historyLoading($, chatId).run(LoadHistory.make({ accountId, chatId }))
+        : $.evolve({
+            faces: faces =>
+              faces.map(item =>
+                item.id === chatId
+                  ? { ...item, older: 'Loading' as const }
+                  : item,
+              ),
+          }).run(LoadHistory.make({ accountId, chatId, before: face.oldestId }))
+    },
+  }),
   UpdatedPhone: ($, { value }) => $.evolve({ phone: value }),
   ClickedCountry: $ => $.evolve({ countryOpen: open => !open }),
   SelectedCountry: ($, { iso }) =>
@@ -2666,17 +2939,47 @@ export const update = AppDef.update({
       }),
     )
   },
+  // Add account (and Back from a network's login): which network.
   ClickedAddAccount: $ => {
     const { model } = $
     if (model.status === 'Busy') {
       return $
     }
     const next = $.evolve({
+      login: Login.Choosing(),
+      error: '',
+      ...closedMenus,
+    })
+    // A network's login given up: the account it began goes.
+    const begun = networkLoginId(model.login)
+    return begun === undefined || model.fixturePreview
+      ? next
+      : next.run(Disconnect.make({ id: begun }))
+  },
+  // Telegram's login as before; another network's view (networkLogin.ts).
+  ClickedNetwork: ($, { network }) => {
+    const { model } = $
+    const retrying =
+      model.login._tag === 'Network' && model.login.network === network
+    if (
+      model.status === 'Busy' ||
+      (model.login._tag !== 'Choosing' && !retrying)
+    ) {
+      return $
+    }
+    if (network !== 'telegram') {
+      const next = $.evolve({ login: Login.Network({ network }), error: '' })
+      return model.fixturePreview || !canLogIn(model, network)
+        ? next
+        : next
+            .evolve({ status: 'Busy' })
+            .run(BeginNetworkLogin.make({ network }))
+    }
+    const next = $.evolve({
       login: Login.Editing(),
       authEntry: 'Qr',
       passkeyNote: false,
       error: '',
-      ...closedMenus,
     })
     if (model.fixturePreview) {
       return next
@@ -2704,21 +3007,13 @@ export const update = AppDef.update({
     ) {
       return next.run(Disconnect.make({ id: model.login.id }))
     }
+    const begun = networkLoginId(model.login)
+    if (!model.fixturePreview && begun !== undefined) {
+      return next.run(Disconnect.make({ id: begun }))
+    }
     return next
   },
-  // Another account: what played was the last one's, and its files are
-  // that account's, so the player stops.
-  SelectedAccount: ($, { id }) =>
-    storeDraft($).evolve({
-      selectedAccountId: id,
-      query: '',
-      draft: '',
-      maybeOpenChatId: Option.none(),
-      ...closedMenus,
-      ...leftChat,
-      audio: Option.none(),
-      viewer: Option.none(),
-    }),
+  SelectedAccount: ($, { id }) => selectAccount($, id),
   ClickedRefresh: $ => {
     const { model } = $
     return model.fixturePreview ||
@@ -2730,7 +3025,14 @@ export const update = AppDef.update({
           error: '',
         }).run(Refresh.make({ id: model.selectedAccountId }))
   },
-  ClickedChat: ($, { id }) => openChatStep($, id),
+  // Every account's chats share the list: one of another account's opens
+  // with that account selected.
+  ClickedChat: ($, { id }) => {
+    const owner = accountOfChat($.model.accounts, id)
+    return owner === undefined || owner.id === $.model.selectedAccountId
+      ? openChatStep($, id)
+      : openChatStep(selectAccount($, owner.id), id)
+  },
   ClickedSavedMessages: $ => {
     const { model } = $
     const saved = Option.flatMap(
@@ -2814,7 +3116,7 @@ export const update = AppDef.update({
       onNone: () =>
         $.model.recordMode === 'Video'
           ? $.evolve({ recordMode: 'Voice' })
-          : canRecordVideoNotes()
+          : canRecordVideoNotes() && canHere($.model, 'roundVideo')
             ? $.evolve({ recordMode: 'Video' })
             : $.evolve({ notice: 'Video messages cannot be recorded here' }),
     }),
@@ -3295,7 +3597,7 @@ export const update = AppDef.update({
       ),
     )
   },
-  LoadedSharedMedia: ($, { chatId, tab, topic, lines, next, more }) => {
+  LoadedSharedMedia: ($, { chatId, tab, topic, lines: page, next, more }) => {
     const current = Option.getOrUndefined($.model.profile)
     if (
       current === undefined ||
@@ -3305,6 +3607,8 @@ export const update = AppDef.update({
     ) {
       return $
     }
+    // Downloaded link media shows as the tab's own items (linkMedia.ts).
+    const lines = sharedItems(tab, page)
     const items = more ? [...current.items, ...lines] : lines
     return loadLineAssets(
       $.evolve({
@@ -3483,6 +3787,17 @@ export const update = AppDef.update({
       presence: current => ({ ...current, [chatId]: presence }),
     }),
   CompletedQuietly: $ => $,
+  // Tried once more when the account is connected again (`retryReads`);
+  // a retry that fails too is left, logged, for the next opening.
+  FailedMarkRead: ($, { accountId, chatId, messageIds, retried }) =>
+    retried
+      ? $
+      : $.evolve({
+          unsentReads: reads => [
+            ...reads.filter(read => read.chatId !== chatId),
+            { accountId, chatId, messageIds },
+          ],
+        }),
   // Put the text back so it is not lost, unless something new was typed.
   FailedSend: ($, { id, text, error }) =>
     $.evolve({
@@ -3604,31 +3919,47 @@ export const update = AppDef.update({
   FailedLogOut: ($, { error }) =>
     $.evolve({ loggingOut: Option.none(), notice: error }),
   ClickedDismissMenu: $ => $.evolve(closedMenus),
-  CompletedRestore: ($, { accounts, faces }) => {
-    const { model } = $
+  CompletedRestore: ($, { accounts, faces, networks, unread = [] }) => {
+    const known = $.evolve({
+      networks: current => networks ?? current,
+      notice: current =>
+        unread.length === 0
+          ? current
+          : `Could not open the saved ${unread.map(network => networkName[network]).join(', ')} accounts. Restart the app to try again.`,
+    })
+    const { model } = known
     const first = accounts[0]
     if (first !== undefined && model.login._tag === 'Editing') {
-      return $.evolve({
-        starting: false,
-        login: Login.Closed(),
-        // readAccount already filled these previews. Leaving status Busy
-        // until a second Refresh kept the list on "Loading chats…" and
-        // kind labels whenever that refresh never finished.
-        status: 'Ready',
-        error: '',
-        accounts,
-        selectedAccountId: first.id,
-        faces: current =>
-          faces === undefined ? current : mergeFaces(current, faces),
-      }).pipe(next =>
-        loadFiles(
-          next,
-          first.id,
-          avatarFiles(
-            (faces ?? []).filter(face => face.id.startsWith(`${first.id}:`)),
+      return known
+        .evolve({
+          starting: false,
+          login: Login.Closed(),
+          // readAccount already filled these previews. Leaving status Busy
+          // until a second Refresh kept the list on "Loading chats…" and
+          // kind labels whenever that refresh never finished.
+          status: 'Ready',
+          error: '',
+          accounts,
+          selectedAccountId: first.id,
+          faces: current =>
+            faces === undefined ? current : mergeFaces(current, faces),
+        })
+        .pipe(next =>
+          // Every account's chats share the list: each one's avatars.
+          accounts.reduce(
+            (step, account) =>
+              loadFiles(
+                step,
+                account.id,
+                avatarFiles(
+                  (faces ?? []).filter(face =>
+                    face.id.startsWith(`${account.id}:`),
+                  ),
+                ),
+              ),
+            next,
           ),
-        ),
-      )
+        )
     }
     if (
       first === undefined &&
@@ -3636,11 +3967,11 @@ export const update = AppDef.update({
       model.authEntry === 'Qr' &&
       !model.fixturePreview
     ) {
-      return $.evolve({ starting: false, status: 'Busy', error: '' }).run(
-        BeginLogin.make({ phone: phoneForLogin(model), qr: true }),
-      )
+      return known
+        .evolve({ starting: false, status: 'Busy', error: '' })
+        .run(BeginLogin.make({ phone: phoneForLogin(model), qr: true }))
     }
-    return $.evolve({ starting: false, status: 'Ready' })
+    return known.evolve({ starting: false, status: 'Ready' })
   },
   SucceededAuthenticate: ($, { result, sourceId }) => {
     const { model } = $
@@ -3669,9 +4000,37 @@ export const update = AppDef.update({
         ...closedMenus,
       }).run(Refresh.make({ id: result.account.id }))
     }
+    if (result._tag === 'Window') {
+      // Only a network's login view has a window; given up meanwhile, the
+      // account it began goes.
+      if (model.login._tag !== 'Network') {
+        return sourceId === '' ? $.run(Disconnect.make({ id: result.id })) : $
+      }
+      return $.evolve({
+        login: Login.Network({
+          network: model.login.network,
+          id: result.id,
+        }),
+        status: 'Ready',
+        error: '',
+      })
+    }
     if (result._tag === 'Qr') {
       if (model.login._tag === 'Closed') {
         return $
+      }
+      // Another network's code stays in its own view, refreshed as the
+      // network turns its codes over.
+      if (model.login._tag === 'Network') {
+        return $.evolve({
+          login: Login.Network({
+            network: model.login.network,
+            id: result.id,
+            image: result.image,
+          }),
+          status: 'Ready',
+          error: '',
+        })
       }
       return $.evolve({
         login: Login.Qr(result),
@@ -3747,13 +4106,13 @@ export const update = AppDef.update({
           if (older !== true) {
             // Live messages that arrived while this page loaded, and are
             // newer than it, stay after it.
-            const newest = Number(lines.at(-1)?.id ?? 0)
+            const newest = lines.at(-1)
             const pageIds = new Set(lines.map(line => line.id))
             const arrived = face.lines.filter(
               line =>
                 line.id !== undefined &&
                 !pageIds.has(line.id) &&
-                Number(line.id) > newest,
+                comesAfter(line, newest),
             )
             return {
               ...face,
@@ -3766,11 +4125,16 @@ export const update = AppDef.update({
           // An older page must move the cursor back. One that doesn't (an
           // empty page, or the same messages again) ends paging, so a client
           // that ignores `before` cannot make the thread request forever.
+          const known = new Set(face.lines.map(line => line.id))
           const moved =
             oldestId !== undefined &&
             face.oldestId !== undefined &&
-            Number(oldestId) < Number(face.oldestId)
-          const known = new Set(face.lines.map(line => line.id))
+            (isNumberId(oldestId) && isNumberId(face.oldestId)
+              ? Number(oldestId) < Number(face.oldestId)
+              : // Other networks' ids are not numbers: the page moved when
+                // it brought messages this thread does not have yet.
+                oldestId !== face.oldestId &&
+                lines.some(line => !known.has(line.id)))
           return {
             ...face,
             lines: moved
@@ -3799,10 +4163,19 @@ export const update = AppDef.update({
     )
     const counting =
       running.length === 0 ? withFiles : withFiles.run(...running)
-    return older === true ? counting : markOpenRead(counting, id, lines)
+    const shown = older === true ? counting : markOpenRead(counting, id, lines)
+    return older !== true || complete === true
+      ? Backup.askBackupState(shown, id)
+      : shown
   },
-  FailedOlderHistory: ($, { id }) =>
+  FailedOlderHistory: ($, { id, error }) =>
     $.evolve({
+      // Messages from an encrypted backup say why they do not come; the
+      // other chats ask again as the person scrolls.
+      notice: notice =>
+        error !== undefined && encryptedChat($.model, id) !== undefined
+          ? error
+          : notice,
       faces: current =>
         current.map(face =>
           face.id === id ? { ...face, older: 'Idle' as const } : face,
@@ -4073,21 +4446,25 @@ export const update = AppDef.update({
         $.evolve({ editing: Option.none(), draft: draftFor($.model, chatId) }),
     }),
   EditedMessage: ($, { chatId, line }) =>
-    $.evolve({
-      faces: faces =>
-        mapLines(faces, chatId, lines =>
-          lines.map(known =>
-            known.id === line.id
-              ? {
-                  ...line,
-                  ...(known.media === undefined
-                    ? {}
-                    : { media: line.media ?? known.media }),
-                }
-              : known,
+    loadLineAssets(
+      $.evolve({
+        faces: faces =>
+          mapLines(faces, chatId, lines =>
+            lines.map(known =>
+              known.id === line.id
+                ? {
+                    ...line,
+                    ...(known.media === undefined
+                      ? {}
+                      : { media: line.media ?? known.media }),
+                  }
+                : known,
+            ),
           ),
-        ),
-    }),
+      }),
+      $.model.selectedAccountId,
+      [line],
+    ),
   ClickedCopyText: ($, { chatId, messageId }) => {
     const line = lineIn($.model, chatId, messageId)
     const next = $.evolve({ messageMenu: Option.none() })
@@ -4461,6 +4838,7 @@ export const update = AppDef.update({
   // The chat opens on the history around the found message.
   // A found message, or "Show in chat" from the profile or the media
   // viewer (both cover the chat on a phone, so they close).
+  // A downloaded link's item is shown at its message.
   ClickedFoundMessage: ($, { chatId, messageId }) =>
     jumpTo(
       openChatStep(
@@ -4473,7 +4851,7 @@ export const update = AppDef.update({
         false,
       ),
       chatId,
-      messageId,
+      linkOwner(messageId) ?? messageId,
     ),
   // "Forwarded from" goes to the original message, else the sender's
   // chat, else says why it cannot: the client decides.
@@ -4956,6 +5334,7 @@ export const update = AppDef.update({
 export const initialModel: Model = {
   login: Login.Editing(),
   polls: initialPolls,
+  linkMedia: initialLinkMedia,
   schedule: initialSchedule,
   phone: Redacted.make(''),
   countryIso: defaultCountryIso,
@@ -4969,6 +5348,8 @@ export const initialModel: Model = {
   error: '',
   accounts: [],
   selectedAccountId: '',
+  inApp: false,
+  networks: ['telegram'],
   query: '',
   draft: '',
   maybeOpenChatId: Option.none(),
@@ -4999,6 +5380,7 @@ export const initialModel: Model = {
   invite: Option.none(),
   replacedIds: [],
   connection: {},
+  trouble: {},
   folders: {},
   pinnedBar: {},
   archiveOpen: false,
@@ -5013,6 +5395,8 @@ export const initialModel: Model = {
   },
   details: Option.none(),
   deletedList: Option.none(),
+  backups: {},
+  backupDialog: Option.none(),
   reply: Option.none(),
   editing: Option.none(),
   messageMenu: Option.none(),
@@ -5036,6 +5420,7 @@ export const initialModel: Model = {
   browserOnline: true,
   hiddenSince: Option.none(),
   pendingSave: [],
+  unsentReads: [],
   emojiTab: 'Recent',
   recentEmoji: [],
   customEmoji: {},
@@ -5111,6 +5496,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
     if (model.countryOpen) {
       return Option.some(Message.ClickedCountry())
     }
+    if (model.login._tag === 'Network' && model.status !== 'Busy') {
+      return Option.some(Message.ClickedAddAccount())
+    }
     // Back is the login card's Cancel, while the card shows it.
     return model.status !== 'Busy' &&
       (model.login._tag !== 'Editing' ||
@@ -5131,6 +5519,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   )
   if (Option.isSome(ownBack)) {
     return ownBack
+  }
+  if (Option.isSome(model.backupDialog)) {
+    return Backup.backupBack(model)
   }
   if (Option.isSome(model.deleting)) {
     return Option.some(Message.ClosedDeleteDialog())
@@ -5265,6 +5656,7 @@ export const view = (h: Html.H<Message>, model: Model) =>
             Details.detailsDialog(model, h),
             deletedPanel(model, h),
             Join.inviteDialog(model, h),
+            Backup.backupDialog(model, h),
             Overlays.noticeToast(model, h),
             Polls.pollDialog(model, h),
             Polls.stopPollDialog(model, h),
@@ -5594,13 +5986,13 @@ const noticeSubscription = (model: Model) =>
       ]
 
 export const subscriptions = ({ model }: { readonly model: Model }) => {
-  const id =
-    model.fixturePreview ||
-    (model.login._tag !== 'Qr' &&
-      model.login._tag !== 'Code' &&
-      model.login._tag !== 'Password')
-      ? ''
-      : model.login.id
+  const id = model.fixturePreview
+    ? ''
+    : model.login._tag === 'Qr' ||
+        model.login._tag === 'Code' ||
+        model.login._tag === 'Password'
+      ? model.login.id
+      : (networkLoginId(model.login) ?? '')
   const typing = [
     ...typingSubscription(model),
     ...liveSubscriptions(model),
@@ -5673,6 +6065,7 @@ export const App = AppDef.make({
         recentEmoji: () => storedRecentEmoji(),
         starting: () => true,
         status: () => 'Busy' as const,
+        inApp: () => inApp(),
       }),
     ).pipe(next =>
       next.model.settings.streamer

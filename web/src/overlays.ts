@@ -12,6 +12,7 @@ import type { Html } from 'effect/ui/html'
 import {
   type BackfillStatus,
   type ChatLine,
+  connectionEnded,
   connectionLabel,
   faceFor,
   fileKey,
@@ -45,6 +46,7 @@ import {
 import { type Model, isServerId, lineIn } from './main'
 import { animatedSticker, avatar } from './mediaView'
 import { Message } from './message'
+import { accountOfChat, canHere, canInChat } from './networks'
 import { retractIcon, stopPollIcon } from './pollView'
 import { emojiText, veiled } from './richText'
 import {
@@ -479,15 +481,26 @@ export const logOutDialog = (model: Model, h: Html.H<Message>) => {
   )
 }
 
-/** Telegram's order: pinned first, then its sort key, else the last date. */
+/**
+ * Telegram's order: pinned first, then its sort key, else the last date.
+ * Telegram's key is the last message's date in its upper 32 bits; the other
+ * networks' keys are dates in units of their own (seconds, milliseconds), so
+ * their chats take the same key made from their date.
+ */
 const byOrder = (model: Model) => {
   const faces = new Map(model.faces.map(face => [face.id, face]))
   const key = (chat: Chat) => {
     const face = faces.get(chat.id)
+    const date = face?.date ?? 0
+    const network =
+      accountOfChat(model.accounts, chat.id)?.network ?? 'telegram'
     return {
       pinned: face?.pinned === true,
-      order: face?.order === undefined ? 0n : BigInt(face.order),
-      date: face?.date ?? 0,
+      order:
+        network !== 'telegram' && date > 0
+          ? BigInt(Math.trunc(date)) << 32n
+          : BigInt(face?.order ?? 0),
+      date,
     }
   }
   return (a: Chat, b: Chat): number => {
@@ -607,6 +620,44 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
   const archived = face.archived === true
   const muted = face.muted === true
   const unread = face.unread > 0 || face.markedUnread === true
+  // What the chat's network has (networks.ts).
+  const items = [
+    canInChat(model, chatId, 'pinChats')
+      ? item(
+          pinned ? unpinIcon(h) : pinIcon(h),
+          pinned ? 'Unpin' : 'Pin',
+          Message.ClickedPinChat({ chatId, pinned: !pinned }),
+          h,
+        )
+      : null,
+    canInChat(model, chatId, 'archive')
+      ? item(
+          archiveIcon(h),
+          archived ? 'Unarchive' : 'Archive',
+          Message.ClickedArchiveChat({ chatId, archived: !archived }),
+          h,
+        )
+      : null,
+    canInChat(model, chatId, 'mute')
+      ? item(
+          muted ? bellIcon(h) : bellOffIcon(h),
+          muted ? 'Unmute' : 'Mute',
+          Message.ClickedMuteChat({ chatId, muted: !muted }),
+          h,
+        )
+      : null,
+    canInChat(model, chatId, 'markUnread')
+      ? item(
+          unreadIcon(h),
+          unread ? 'Mark as read' : 'Mark as unread',
+          Message.ClickedMarkRead({ chatId, read: unread }),
+          h,
+        )
+      : null,
+  ].filter(entry => entry !== null)
+  if (items.length === 0) {
+    return null
+  }
   return h.div.children(
     h.button
       .class(backdropClass)
@@ -617,32 +668,7 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       .class(`${menuClass} fixed z-100 w-[13.5rem]`)
       .style(placed(x, y, '13.5rem', '12rem'))
       .attrs({ role: 'menu', 'aria-label': 'Chat actions' })
-      .children(
-        item(
-          pinned ? unpinIcon(h) : pinIcon(h),
-          pinned ? 'Unpin' : 'Pin',
-          Message.ClickedPinChat({ chatId, pinned: !pinned }),
-          h,
-        ),
-        item(
-          archiveIcon(h),
-          archived ? 'Unarchive' : 'Archive',
-          Message.ClickedArchiveChat({ chatId, archived: !archived }),
-          h,
-        ),
-        item(
-          muted ? bellIcon(h) : bellOffIcon(h),
-          muted ? 'Unmute' : 'Mute',
-          Message.ClickedMuteChat({ chatId, muted: !muted }),
-          h,
-        ),
-        item(
-          unreadIcon(h),
-          unread ? 'Mark as read' : 'Mark as unread',
-          Message.ClickedMarkRead({ chatId, read: unread }),
-          h,
-        ),
-      ),
+      .children(...items),
   )
 }
 
@@ -820,16 +846,19 @@ export const composerPanel = (model: Model, h: Html.H<Message>) => {
             })
             .on('click', Message.ClickedComposerTab({ tab: 'Emoji' }))
             .children('Emoji'),
-          h.button
-            .class(tabClass(model.composerTool === 'Stickers'))
-            .attrs({
-              type: 'button',
-              role: 'tab',
-              'aria-selected':
-                model.composerTool === 'Stickers' ? 'true' : 'false',
-            })
-            .on('click', Message.ClickedComposerTab({ tab: 'Stickers' }))
-            .children('Stickers'),
+          // Stickers where the chat's network has them (networks.ts).
+          canHere(model, 'stickers')
+            ? h.button
+                .class(tabClass(model.composerTool === 'Stickers'))
+                .attrs({
+                  type: 'button',
+                  role: 'tab',
+                  'aria-selected':
+                    model.composerTool === 'Stickers' ? 'true' : 'false',
+                })
+                .on('click', Message.ClickedComposerTab({ tab: 'Stickers' }))
+                .children('Stickers')
+            : null,
         ),
       model.composerTool === 'Emoji'
         ? emojiPicker(model, h)
@@ -1212,15 +1241,17 @@ export const noticeToast = (model: Model, h: Html.H<Message>) =>
 /** The connection to Telegram while it is not ready, as its apps show it. */
 export const connectionStatus = (model: Model, h: Html.H<Message>) => {
   const state = model.connection[model.selectedAccountId]
-  const label = !model.browserOnline
-    ? 'Waiting for network…'
-    : connectionLabel(state)
+  const ended = connectionEnded(state)
+  const label =
+    !model.browserOnline && !ended
+      ? 'Waiting for network…'
+      : connectionLabel(state)
   if (label === '' || model.fixturePreview) {
     return null
   }
   return h.div
     .class(
-      'tg-connection flex items-center justify-center gap-2 px-3 py-1 text-[13px] font-medium text-tg-muted',
+      'tg-connection flex items-center justify-center gap-2 px-3 py-1 text-center text-[13px] font-medium text-tg-muted',
     )
     .attrs({
       role: 'status',
@@ -1228,11 +1259,14 @@ export const connectionStatus = (model: Model, h: Html.H<Message>) => {
       'aria-live': 'polite',
     })
     .children(
-      h.span
-        .class(
-          'size-3.5 animate-spin-slow rounded-full border-2 border-tg-muted border-t-transparent motion-reduce:animate-none',
-        )
-        .attr('aria-hidden', 'true'),
+      // Nothing is on its way for a connection that ended.
+      ended
+        ? null
+        : h.span
+            .class(
+              'size-3.5 animate-spin-slow rounded-full border-2 border-tg-muted border-t-transparent motion-reduce:animate-none',
+            )
+            .attr('aria-hidden', 'true'),
       label,
     )
 }

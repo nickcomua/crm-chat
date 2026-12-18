@@ -4,8 +4,9 @@
 //! Messages also lists the chats its messages were saved from (Telegram's
 //! Saved Messages topics), and each of those filters it.
 
-use serde::{Deserialize, Serialize};
 use tdlib_rs::{enums, functions, types};
+
+pub use crm_chat_core::{ChatProfile, SavedTopic, SharedCount, SharedKind, SharedPage};
 
 use super::{chat_tdlib_id, enrich, message_from_td, public_error, rich, Client, Message};
 
@@ -14,88 +15,16 @@ const SHARED_PAGE: i32 = 60;
 /// Saved Messages topics asked for at once.
 const TOPICS_PAGE: i32 = 100;
 
-/// A tab of shared media, as Telegram's profile has them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum SharedKind {
-    /// Photos and videos.
-    Media,
-    Files,
-    Links,
-    Music,
-    /// Voice and round video messages.
-    Voice,
-    Gifs,
-}
-
-impl SharedKind {
-    pub const ALL: [SharedKind; 6] = [
-        SharedKind::Media,
-        SharedKind::Files,
-        SharedKind::Links,
-        SharedKind::Music,
-        SharedKind::Voice,
-        SharedKind::Gifs,
-    ];
-
-    fn filter(self) -> enums::SearchMessagesFilter {
-        match self {
-            SharedKind::Media => enums::SearchMessagesFilter::PhotoAndVideo,
-            SharedKind::Files => enums::SearchMessagesFilter::Document,
-            SharedKind::Links => enums::SearchMessagesFilter::Url,
-            SharedKind::Music => enums::SearchMessagesFilter::Audio,
-            SharedKind::Voice => enums::SearchMessagesFilter::VoiceAndVideoNote,
-            SharedKind::Gifs => enums::SearchMessagesFilter::Animation,
-        }
+/// The TDLib search filter of a shared media tab.
+fn shared_filter(kind: SharedKind) -> enums::SearchMessagesFilter {
+    match kind {
+        SharedKind::Media => enums::SearchMessagesFilter::PhotoAndVideo,
+        SharedKind::Files => enums::SearchMessagesFilter::Document,
+        SharedKind::Links => enums::SearchMessagesFilter::Url,
+        SharedKind::Music => enums::SearchMessagesFilter::Audio,
+        SharedKind::Voice => enums::SearchMessagesFilter::VoiceAndVideoNote,
+        SharedKind::Gifs => enums::SearchMessagesFilter::Animation,
     }
-}
-
-/// A page of a shared media tab, newest first, and where the next starts.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SharedPage {
-    pub messages: Vec<Message>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next: Option<String>,
-}
-
-/// How many messages a tab has.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SharedCount {
-    pub kind: SharedKind,
-    pub count: i32,
-}
-
-/// A chat Saved Messages has messages from (a Saved Messages topic).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SavedTopic {
-    pub id: String,
-    pub title: String,
-    /// `notes` (one's own), `hidden` (from someone who hides their
-    /// account when forwarded) or `chat`.
-    pub kind: String,
-    /// The small photo of the chat it is from.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub photo: Option<i32>,
-    pub text: String,
-    pub date: i32,
-    pub pinned: bool,
-    /// Telegram's sort key, a decimal string.
-    pub order: String,
-}
-
-/// Who or what a chat is, beyond its title.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatProfile {
-    pub username: String,
-    pub phone: String,
-    /// A user's bio or a group's or channel's description.
-    pub bio: String,
-    /// Members of a group or subscribers of a channel; 0 for a person.
-    pub members: i32,
 }
 
 /// A Saved Messages topic as this client keeps it, from TDLib's updates.
@@ -119,7 +48,9 @@ fn topic_of(topic: Option<&str>) -> Result<Option<enums::MessageTopic>, String> 
 
 impl Client {
     /// A page of one tab of a chat's shared media, newest first; `from` is
-    /// the `next` of the page before; `topic` filters Saved Messages.
+    /// the `next` of the page before; `topic` filters Saved Messages. The
+    /// Media and Music tabs also list messages whose link's media this
+    /// client downloaded (`linked.rs`), in their place by date.
     pub async fn shared_media(
         &self,
         id: &str,
@@ -142,17 +73,58 @@ impl Client {
             from,
             0,
             SHARED_PAGE,
-            Some(kind.filter()),
+            Some(shared_filter(kind)),
             client_id,
         )
         .await
         .map_err(public_error)?;
         let mut messages: Vec<Message> = found.messages.into_iter().map(message_from_td).collect();
+        let next = (found.next_from_message_id != 0).then_some(found.next_from_message_id);
+        if topic.is_none() {
+            self.add_linked(id, td_chat_id, kind, from, next, &mut messages, client_id)
+                .await;
+        }
         enrich::enrich(&mut messages, td_chat_id, client_id).await;
         Ok(SharedPage {
             messages,
-            next: (found.next_from_message_id != 0).then(|| found.next_from_message_id.to_string()),
+            next: next.map(|next| next.to_string()),
         })
+    }
+
+    /// Adds a page's messages with downloaded link media (`linked::in_page`)
+    /// and keeps the page newest first.
+    #[allow(clippy::too_many_arguments)]
+    async fn add_linked(
+        &self,
+        id: &str,
+        td_chat_id: i64,
+        kind: SharedKind,
+        from: i64,
+        next: Option<i64>,
+        messages: &mut Vec<Message>,
+        client_id: i32,
+    ) {
+        let saved = crate::linked::all(&self.root.join(id), td_chat_id).await;
+        let wanted = crate::linked::in_page(&saved, kind, from, next);
+        if wanted.is_empty() {
+            return;
+        }
+        for message_id in wanted {
+            if messages
+                .iter()
+                .any(|message| message.id == message_id.to_string())
+            {
+                continue;
+            }
+            // A deleted message's download is not listed.
+            if let Ok(enums::Message::Message(message)) =
+                functions::get_message(td_chat_id, message_id, client_id).await
+            {
+                messages.push(message_from_td(message));
+            }
+        }
+        crate::linked::attach(messages, &saved);
+        messages.sort_by_key(|message| std::cmp::Reverse(message.id.parse::<i64>().unwrap_or(0)));
     }
 
     /// How many messages each tab of a chat's shared media has, as
@@ -171,7 +143,7 @@ impl Client {
             let count = functions::get_chat_message_count(
                 td_chat_id,
                 topic.clone(),
-                kind.filter(),
+                shared_filter(kind),
                 false,
                 client_id,
             )
@@ -183,6 +155,19 @@ impl Client {
                     kind,
                     count: count.count,
                 });
+            }
+        }
+        // The Media and Music tabs also count downloaded link media's items.
+        if topic.is_none() {
+            let saved = crate::linked::all(&self.root.join(id), td_chat_id).await;
+            for count in &mut counts {
+                let items: usize = saved
+                    .iter()
+                    .map(|(_, link)| crate::linked::items_in(link, count.kind))
+                    .sum();
+                count.count = count
+                    .count
+                    .saturating_add(i32::try_from(items).unwrap_or(i32::MAX));
             }
         }
         Ok(counts)
@@ -384,7 +369,7 @@ mod tests {
             serde_json::json!(["media", "files", "links", "music", "voice", "gifs"])
         );
         assert!(matches!(
-            SharedKind::Voice.filter(),
+            shared_filter(SharedKind::Voice),
             enums::SearchMessagesFilter::VoiceAndVideoNote
         ));
         assert!(matches!(

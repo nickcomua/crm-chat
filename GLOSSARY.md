@@ -1,6 +1,6 @@
 # CRM Chat
 
-The product being rebuilt as a local Telegram client. Three shells open one page.
+A local messaging client for Telegram and other networks. Three shells open one page.
 
 ## Language
 
@@ -24,6 +24,16 @@ _Avoid_: mobile app, phone app, Tauri Android app
 The one UI every shell opens.
 _Avoid_: screen, view, frontend
 
+## Networks
+
+**Network**:
+A messaging service an account belongs to: Telegram, WhatsApp, Instagram, Messenger, Discord or TikTok.
+_Avoid_: platform, messenger, service, provider
+
+**Account**:
+One person's login on one network. A shell can hold several accounts, on any networks.
+_Avoid_: session, login, user, profile
+
 ## Chats
 
 **Chat**:
@@ -31,7 +41,7 @@ A dialog, a group, or a channel.
 _Avoid_: conversation, thread, peer, dialog
 
 **Chat list**:
-The list of chats the page shows.
+The list of chats the page shows, from every account on every network.
 _Avoid_: dialog list, sidebar, inbox
 
 **Dialog**:
@@ -118,8 +128,16 @@ _Avoid_: jumbo emoji, emoji sticker
 Bold, italic, links, spoilers and the other marks Telegram keeps on a message's text.
 _Avoid_: markup, rich text, styles
 
+**Link preview**:
+Telegram's card for a link in a message: the site, a title, a picture, and sometimes Telegram's own copy of the media.
+_Avoid_: embed, unfurl, web page
+
+**Link media**:
+The video, music or photos behind a link in a message, downloaded by this client when asked and then kept as that message's media.
+_Avoid_: embed, attachment, download
+
 **Player**:
-The one thing playing (a voice message, an audio file or a round video message), and the bar over the chat that shows it.
+The one thing playing (a voice message, an audio file, a round video message or link media's music), and the bar over the chat that shows it.
 _Avoid_: audio player, media bar, now playing
 
 **Profile**:

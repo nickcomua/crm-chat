@@ -3,36 +3,34 @@
 //! online status, which ghost mode keeps quiet (the page decides; typing
 //! status is `typing.rs`).
 
-use serde::Serialize;
 use tdlib_rs::enums::{self, ChatList};
 use tdlib_rs::{functions, types};
 
+pub use crm_chat_core::{MessageActions, Translation};
+
 use super::{chat_tdlib_id, enrich, message_from_td, public_error, Client, Message};
-
-/// What can be done to one message, as Telegram allows it, and the emoji
-/// reactions the chat takes (most used first).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MessageActions {
-    pub can_edit: bool,
-    pub can_delete_for_all: bool,
-    pub can_delete_for_self: bool,
-    pub can_forward: bool,
-    pub can_reply: bool,
-    pub can_save: bool,
-    pub can_translate: bool,
-    pub can_pin: bool,
-    pub reactions: Vec<String>,
-}
-
-/// A message's text in another language.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Translation {
-    pub text: String,
-}
 
 /// Reactions offered at most, as one row in Telegram's menu.
 const REACTION_ROW: usize = 8;
+
+/// Telegram's forward of messages, in order, as TDLib queued them.
+pub(crate) async fn forward(
+    from: i64,
+    ids: Vec<i64>,
+    to: i64,
+    client_id: i32,
+) -> Result<Vec<Message>, String> {
+    let enums::Messages::Messages(sent) =
+        functions::forward_messages(to, None, from, ids, None, false, false, client_id)
+            .await
+            .map_err(public_error)?;
+    Ok(sent
+        .messages
+        .into_iter()
+        .flatten()
+        .map(message_from_td)
+        .collect())
+}
 
 fn message_id(message_id: &str) -> Result<i64, String> {
     message_id
@@ -108,7 +106,9 @@ impl Client {
     }
 
     /// Forwards messages to another chat of the same account, as Telegram
-    /// does (with "Forwarded from"). Returns them as TDLib queued them.
+    /// does (with "Forwarded from"). A message with downloaded link media
+    /// goes as copies of its files instead (`linked::send_copies`), in its
+    /// place among the others. Returns them as TDLib queued them.
     pub async fn forward_messages(
         &self,
         id: &str,
@@ -133,16 +133,28 @@ impl Client {
                 .await
                 .map_err(public_error)?;
         }
-        let enums::Messages::Messages(sent) =
-            functions::forward_messages(to, None, from, ids, None, false, false, client_id)
+        let account_dir = self.root.join(id);
+        let mut sent = Vec::new();
+        let mut plain = Vec::new();
+        for message in ids {
+            let linked = crate::linked::read(&account_dir, from, message)
                 .await
-                .map_err(public_error)?;
-        let mut sent = sent
-            .messages
-            .into_iter()
-            .flatten()
-            .map(message_from_td)
-            .collect::<Vec<_>>();
+                .filter(|link| !link.media.is_empty());
+            let Some(link) = linked else {
+                plain.push(message);
+                continue;
+            };
+            if !plain.is_empty() {
+                sent.extend(forward(from, std::mem::take(&mut plain), to, client_id).await?);
+            }
+            sent.extend(
+                crate::linked::send_copies(&account_dir, from, message, &link, to, client_id)
+                    .await?,
+            );
+        }
+        if !plain.is_empty() {
+            sent.extend(forward(from, plain, to, client_id).await?);
+        }
         enrich::enrich(&mut sent, to, client_id).await;
         Ok(sent)
     }

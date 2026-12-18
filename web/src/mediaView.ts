@@ -21,9 +21,11 @@ import {
   savedIcon,
   showInChatIcon,
 } from './icons'
+import { withLinkItems } from './linkMedia'
 import { PlayLottie } from './lottie'
 import { type Model, customEmojiShown } from './main'
 import { Message } from './message'
+import { accountOfChat } from './networks'
 import { trackOf } from './player'
 import { richText } from './richText'
 import { PlayRoundVideo, type RoundEvent } from './roundVideo'
@@ -34,11 +36,12 @@ import { ZoomPhoto } from './viewerZoom'
 const loaded = (
   model: Model,
   fileId: number | undefined,
+  accountId: string = model.selectedAccountId,
 ): string | undefined => {
   if (fileId === undefined) {
     return undefined
   }
-  const url = model.files[fileKey(model.selectedAccountId, fileId)]
+  const url = model.files[fileKey(accountId, fileId)]
   return url === undefined || url === '' || url === 'failed' ? undefined : url
 }
 
@@ -62,7 +65,12 @@ export const avatar = (
   h: Html.H<Message>,
 ) => {
   const face = faceFor(model.faces, chat.id)
-  const photo = loaded(model, face.photo)
+  // Every account's chats share the list: the photo is its account's file.
+  const photo = loaded(
+    model,
+    face.photo,
+    accountOfChat(model.accounts, chat.id)?.id,
+  )
   const blur = photo === undefined ? miniUrl(face.mini) : undefined
   const image = photo ?? blur
   return h.div
@@ -1165,7 +1173,7 @@ export const viewerItems = (
         onNone: () => [],
         onSome: shown => (shown.chatId === chatId ? shown.items : []),
       })
-    : faceFor(model.faces, chatId).lines
+    : withLinkItems(faceFor(model.faces, chatId).lines)
   ).filter(
     line =>
       line.id !== undefined &&

@@ -11,6 +11,8 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
+import { encryptedChat } from './accountTrouble'
+import { restoreOffer } from './backup'
 import { bubbleClass, tailClass } from './bubble'
 import {
   type ChatFace,
@@ -31,9 +33,12 @@ import {
   forwardIcon,
   pinIcon,
 } from './icons'
+import { linkMediaBlock } from './linkMediaView'
+import { linkPreviewCard } from './linkPreviewView'
 import { type Model, customEmojiShown, isServerId, loadedFile } from './main'
 import { albumCell, mediaBubble, mediaLayout } from './mediaView'
 import { Message } from './message'
+import { selectedNetwork } from './networks'
 import type { Poll } from './poll'
 import { pollView } from './pollView'
 import { customEmojiView, emojiText, richText } from './richText'
@@ -154,6 +159,28 @@ const messageTail = (mine: boolean, h: Html.H<Message>) =>
  * time: a spinner while it is on its way, one check once Telegram has it,
  * two once the other side has read it.
  */
+/**
+ * Whether the other side has read one of this account's messages.
+ * Telegram's `readOutbox` is the newest read message's id. A network whose
+ * message ids are not numbers (WhatsApp's `3EB0…`) gives the time instead,
+ * in Unix seconds, up to which the other side has read.
+ */
+export const isRead = (
+  readOutbox: string | undefined,
+  line: ChatLine,
+): boolean => {
+  if (
+    readOutbox === undefined ||
+    !/^\d+$/.test(readOutbox) ||
+    line.id === undefined
+  ) {
+    return false
+  }
+  return /^\d+$/.test(line.id)
+    ? BigInt(line.id) <= BigInt(readOutbox)
+    : line.date !== undefined && line.date <= Number(readOutbox)
+}
+
 const deliveryMark = (
   model: Model,
   chatId: string,
@@ -170,11 +197,7 @@ const deliveryMark = (
       )
       .attrs({ role: 'img', 'aria-label': 'Sending' })
   }
-  const readOutbox = faceFor(model.faces, chatId).readOutbox
-  const read =
-    readOutbox !== undefined &&
-    /^\d+$/.test(readOutbox) &&
-    BigInt(line.id) <= BigInt(readOutbox)
+  const read = isRead(faceFor(model.faces, chatId).readOutbox, line)
   return h.span
     .class('tg-delivery ml-0.5 inline-flex align-[-3px] [&_svg]:size-[15px]')
     .attrs({ role: 'img', 'aria-label': read ? 'Read' : 'Sent' })
@@ -575,6 +598,9 @@ const textBubble = (
 ): ReadonlyArray<View.Input<Message>> => [
   ...headerOf(chat, line, first, h),
   line.caption === undefined ? null : fixtureCaption(line.caption, h),
+  line.linkPreview?.aboveText === true
+    ? linkPreviewCard(model, chat.id, line, h)
+    : null,
   h.span
     .class(
       line.deleted === true
@@ -584,6 +610,10 @@ const textBubble = (
     .children(
       ...richText(line.text, line.entities, customEmojiShown(model), h),
     ),
+  line.linkPreview?.aboveText === true
+    ? null
+    : linkPreviewCard(model, chat.id, line, h),
+  linkMediaBlock(model, chat.id, line, h),
   timeOf(model, chat.id, line, h),
   earlierTexts(model, chat.id, line, h),
   translation(model, chat.id, line, h),
@@ -680,20 +710,37 @@ const selectMark = (selected: boolean, h: Html.H<Message>) =>
 const failedActionClass =
   'cursor-pointer border-0 bg-transparent font-semibold text-tg-primary'
 
-/** Under a message Telegram refused: why, and Retry or Delete. */
-const failedRow = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
+/**
+ * Under a message its network refused: why, and Retry or Delete. Telegram's
+ * reasons are codes, which only the banner shows; the other networks' are
+ * sentences the person has to act on, so they stay with the message.
+ */
+const failedRow = (
+  model: Model,
+  chatId: string,
+  line: ChatLine,
+  h: Html.H<Message>,
+) => {
   const messageId = line.id ?? ''
+  const reason =
+    selectedNetwork(model) === 'telegram' ? undefined : line.failed?.error
   return h.div
-    .class('tg-failed mt-1 flex items-center gap-2 text-[13px] text-tg-danger')
+    .class(
+      'tg-failed mt-1 flex max-w-[30rem] items-center gap-2 text-[13px] text-tg-danger',
+    )
     .attr('role', 'alert')
     .children(
       h.span
         .class(
-          'inline-flex size-[18px] items-center justify-center rounded-full bg-tg-danger text-[12px] font-bold text-white',
+          'inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-tg-danger text-[12px] font-bold text-white',
         )
         .attr('aria-hidden', 'true')
         .children('!'),
-      h.span.children('Not sent'),
+      h.span.children(
+        reason === undefined || reason === ''
+          ? 'Not sent'
+          : `Not sent: ${reason}.`,
+      ),
       line.failed?.retry === true
         ? h.button
             .class(failedActionClass)
@@ -833,7 +880,7 @@ const rowView = (
             })
             .on('click', Message.ToggledSelected({ messageId })),
       bubble,
-      line.failed === undefined ? null : failedRow(chat.id, line, h),
+      line.failed === undefined ? null : failedRow(model, chat.id, line, h),
     ),
   ]
 }
@@ -894,6 +941,19 @@ export const threadView = (
   h: Html.H<Message>,
 ) => {
   if (face.lines.length === 0) {
+    const encrypted = encryptedChat(model, chat.id)
+    if (encrypted === 'Group') {
+      return h.div
+        .class('flex min-h-0 flex-1 items-center justify-center')
+        .children(
+          h.p
+            .class(`${statePill} max-w-80 text-center`)
+            .attr('role', 'status')
+            .children(
+              'This group is end-to-end encrypted. The app cannot read such groups yet.',
+            ),
+        )
+    }
     if (face.history === 'Loading') {
       return loadingBubbles(h)
     }
@@ -913,16 +973,19 @@ export const threadView = (
         )
     }
     return h.div
-      .class('flex min-h-0 flex-1 items-center justify-center')
+      .class('flex min-h-0 flex-1 flex-col items-center justify-center')
       .children(
         h.p
-          .class(statePill)
+          .class(`${statePill} max-w-80 text-center`)
           .attr('role', 'status')
           .children(
-            face.history === 'Loaded'
-              ? 'No messages here yet'
-              : 'No messages yet',
+            encrypted === 'Dialog' && face.history === 'Loaded'
+              ? 'This chat is end-to-end encrypted. Its earlier messages are not on this device; new ones show here.'
+              : face.history === 'Loaded'
+                ? 'No messages here yet'
+                : 'No messages yet',
           ),
+        restoreOffer(model, chat.id, face, h),
       )
   }
   const rows = rowsOf(face.lines)
@@ -993,7 +1056,12 @@ export const threadView = (
                           ? 'pb-2'
                           : 'pb-1',
                     )
-                    .children(...rowView(model, chat, rows, index, h)),
+                    .children(
+                      index === 0
+                        ? restoreOffer(model, chat.id, face, h)
+                        : null,
+                      ...rowView(model, chat, rows, index, h),
+                    ),
                 ),
               ),
           ),

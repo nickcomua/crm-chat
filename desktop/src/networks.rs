@@ -1,0 +1,168 @@
+//! Where each network's commands live in the desktop and Android shells.
+//!
+//! The page routes every account's command by the account's network
+//! (`web/src/telegram.ts`): it calls `<network>_<command>`, the network's
+//! lowercase name (`crm_chat_core::Network::as_str`) and the command.
+//! Telegram's commands are in `lib.rs` (`telegram_messages`); a WhatsApp
+//! account's are `whatsapp_messages`, and so on for Instagram, Messenger,
+//! Discord and TikTok.
+//!
+//! # The contract
+//!
+//! A network's command takes the same arguments as Telegram's command of
+//! the same name (camelCase in the page, snake_case here, as Tauri maps
+//! them) and answers with the same JSON, the page model in `crates/core`.
+//! The account is always `id`. So `whatsapp_messages(id, chat_id, before)`
+//! answers `Vec<crm_chat_core::Message>` as `telegram_messages` does, and
+//! `whatsapp_updates(id, first)` answers `Vec<crm_chat_core::LiveEvent>`.
+//! Chat ids are namespaced by their account (`<account id>:<chat>`), as
+//! Telegram's are, so chats of every account share the one chat list. An
+//! error is a string, which the page shows.
+//!
+//! Message ids are the network's own strings. Telegram's are numbers; where
+//! a network's are not (WhatsApp's `3EB0…`), the page orders and pages a
+//! thread by the messages' times, and a chat's `readOutbox` is the time, in
+//! Unix seconds, up to which the other side has read this account's
+//! messages (`isRead` in `web/src/threadView.ts`). A message sent from here
+//! is answered by the send command and then reported as `LiveEvent::Sent`
+//! (its `old_id` its own id when it keeps it), which clears the page's
+//! "sending" mark.
+//!
+//! A network does not need every command: the page asks only for what the
+//! network has (`web/src/networks.ts`, its row in `featuresOf`). These it
+//! always calls:
+//!
+//! - `<network>_restore()` → `Vec<Account>`: the accounts this device keeps
+//!   on the network, at start. It takes no account id.
+//! - `<network>_begin_login(id)` → `AuthStep`, `<network>_poll(id)` →
+//!   `AuthStep` while a QR code shows or the network's login window is open
+//!   (`AuthStep::Window`), and `<network>_logout(id)`.
+//! - `<network>_load_account(id)` → `Account`, `<network>_chat_previews(id)`
+//!   → `Vec<ChatPreview>`, `<network>_messages(id, chat_id, before)` →
+//!   `Vec<Message>`, `<network>_updates(id, first)` → `Vec<LiveEvent>`
+//!   (waits up to 25 s for one), `<network>_send_message(id, chat_id, text,
+//!   reply_to, options)` → `Message`, `<network>_mark_read(id, chat_id,
+//!   message_ids)`, `<network>_set_draft(id, chat_id, text)`.
+//! - `<network>_network_changed(id)`: the device's network may have changed,
+//!   or the page was hidden long enough for a phone to drop connections:
+//!   reconnect now. Optional: a network without it waits for its own
+//!   connection to fail.
+//! - Files: `<network>_file(id, file_id)` → base64,
+//!   `<network>_file_path(id, file_id)`, `<network>_upload_part(id, part,
+//!   offset, data)` → part name, `<network>_upload_abort(id, part)`,
+//!   `<network>_send_media(id, chat_id, upload)` → `Message`.
+//!
+//! Messenger alone has commands of its own besides, for the encrypted
+//! backup of old messages (`crates/messenger/src/backup`):
+//! `messenger_backup(id, chat_id)` → `BackupState` (asks nobody; `"off"`
+//! while the crate's `backup::LIVE` is), `messenger_backup_check(id)` →
+//! `BackupCheck`, and `messenger_backup_restore(id, method, secret)`, one
+//! attempt per call. Older messages then come with `messenger_messages`.
+//!
+//! The rest (reactions, edits, deletes, replies' targets, profiles, search)
+//! follow Telegram's commands in `lib.rs` one for one, as the network gains
+//! them.
+//!
+//! # Adding a network
+//!
+//! 1. Its commands go in `desktop/src/<network>.rs`, each a
+//!    `#[tauri::command]` named `<network>_<command>`, calling the
+//!    network's crate (`crates/<network>`). The module ends with
+//!    `pub(crate) fn commands() -> Handler { Box::new(tauri::generate_handler![...]) }`.
+//! 2. `mod <network>;` in `lib.rs`, and its line in `clients` below.
+//! 3. Each command in `build.rs`'s app manifest and as
+//!    `allow-<network>-<command>` in `capabilities/default.json`; the
+//!    `every_command_is_allowed` test lists what is missing once the module
+//!    is in `COMMAND_SOURCES`.
+//!
+//! Its login view and what it can do are in the page: `web/src/networkLogin.ts`
+//! and `web/src/networks.ts`.
+
+use crm_chat_core::Network;
+use tauri::ipc::Invoke;
+use tauri::Wry;
+
+/// One network's commands: a `tauri::generate_handler!`.
+pub(crate) type Handler = Box<dyn Fn(Invoke<Wry>) -> bool + Send + Sync>;
+
+/// The networks besides Telegram whose client this shell has, with their
+/// commands. A network's worker adds its line, e.g.
+/// `(Network::WhatsApp, crate::whatsapp::commands()),`.
+fn clients() -> Vec<(Network, Handler)> {
+    vec![
+        (Network::WhatsApp, crate::whatsapp::commands()),
+        (Network::Discord, crate::discord::commands()),
+        (Network::Messenger, crate::messenger::commands()),
+        (Network::Instagram, crate::instagram::commands()),
+        (Network::TikTok, crate::tiktok::commands()),
+    ]
+}
+
+/// The network a command is for, by its prefix.
+fn network_of(command: &str) -> Option<Network> {
+    Network::ALL.into_iter().find(|network| {
+        command
+            .strip_prefix(network.as_str())
+            .is_some_and(|rest| rest.starts_with('_'))
+    })
+}
+
+/// The shell's one invoke handler: a network's commands go to that
+/// network's handler, everything else to `telegram` (Telegram's commands and
+/// the shell's own, such as `open_link` and `networks`).
+pub(crate) fn handler(telegram: Handler) -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
+    let clients = clients();
+    move |invoke| {
+        let network = network_of(invoke.message.command());
+        match clients.iter().find(|(known, _)| Some(*known) == network) {
+            Some((_, commands)) => commands(invoke),
+            None => telegram(invoke),
+        }
+    }
+}
+
+/// The networks this shell has a client for: Telegram, then the others in
+/// `clients`. The page offers a network's login and restores its accounts
+/// only when it is here.
+#[tauri::command]
+pub(crate) async fn networks() -> Vec<Network> {
+    std::iter::once(Network::Telegram)
+        .chain(clients().into_iter().map(|(network, _)| network))
+        .collect()
+}
+
+/// The sources whose `#[tauri::command]`s the shell defines, for the
+/// `every_command_is_allowed` test in `lib.rs`. A network's module joins
+/// this list.
+#[cfg(test)]
+pub(crate) const COMMAND_SOURCES: &[&str] = &[
+    include_str!("lib.rs"),
+    include_str!("networks.rs"),
+    include_str!("whatsapp.rs"),
+    include_str!("discord.rs"),
+    include_str!("messenger.rs"),
+    include_str!("instagram.rs"),
+    include_str!("tiktok.rs"),
+    include_str!("linkmedia.rs"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::{network_of, Network};
+
+    #[test]
+    fn a_command_goes_to_its_network() {
+        assert_eq!(network_of("telegram_messages"), Some(Network::Telegram));
+        assert_eq!(network_of("whatsapp_messages"), Some(Network::WhatsApp));
+        assert_eq!(network_of("tiktok_send_message"), Some(Network::TikTok));
+        assert_eq!(network_of("open_link"), None);
+        assert_eq!(network_of("networks"), None);
+        assert_eq!(network_of("discordant_thing"), None);
+    }
+
+    #[test]
+    fn telegram_is_always_here() {
+        let listed = tauri::async_runtime::block_on(super::networks());
+        assert_eq!(listed.first(), Some(&Network::Telegram));
+    }
+}

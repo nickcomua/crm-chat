@@ -26,7 +26,7 @@ import {
 import type { Chat } from './generated/core'
 import type { Model } from './main'
 import { Message } from './message'
-import { TdMessage, desktopFailure, invoke, lineFrom } from './telegram'
+import { TdMessage, accountCall, desktopFailure, lineFrom } from './telegram'
 import {
   CommentThread,
   type ForumTopic,
@@ -187,9 +187,10 @@ export const forumTopics = async (
 }> => {
   const page = Option.getOrThrowWith(
     decodePage(
-      await invoke(
-        'telegram_forum_topics',
-        next === undefined ? { id, chatId } : { id, chatId, next },
+      await accountCall(
+        id,
+        'forum_topics',
+        next === undefined ? { chatId } : { chatId, next },
       ),
     ),
     failed,
@@ -209,9 +210,7 @@ export const forumTopic = async (
 ): Promise<ForumTopic> =>
   topicFrom(
     Option.getOrThrowWith(
-      decodeTopic(
-        await invoke('telegram_forum_topic', { id, chatId, topicId }),
-      ),
+      decodeTopic(await accountCall(id, 'forum_topic', { chatId, topicId })),
       failed,
     ),
   )
@@ -224,7 +223,7 @@ export const commentThread = async (
 ): Promise<CommentThread> =>
   Option.getOrThrowWith(
     decodeThread(
-      await invoke('telegram_comment_thread', { id, chatId, messageId }),
+      await accountCall(id, 'comment_thread', { chatId, messageId }),
     ),
     failed,
   )

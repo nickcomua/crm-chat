@@ -1,0 +1,770 @@
+//! Instagram Direct's web API: the persisted queries and mutations
+//! www.instagram.com calls, with typed variables and responses. Names and
+//! `doc_id`s come from the web client's bundles and its traffic
+//! (2026-12-15); the shapes from its requests and responses.
+
+use serde::{Deserialize, Serialize};
+
+use crate::meta::graphql::Operation;
+
+/// The chat list's first page (the main folder) and the sync cursor.
+pub const INBOX: Operation = Operation {
+    name: "PolarisDirectInboxQuery",
+    doc_id: "30045970898424867",
+};
+/// Further pages of a folder of the chat list.
+pub const INBOX_PAGE: Operation = Operation {
+    name: "IGDThreadListOffMsysPaginationQuery",
+    doc_id: "29321173247509160",
+};
+/// A thread with its newest messages.
+pub const THREAD: Operation = Operation {
+    name: "IGDThreadDetailQuery",
+    doc_id: "29251507271144508",
+};
+/// A page of a thread's messages.
+pub const MESSAGES: Operation = Operation {
+    name: "IGDMessageListOffMsysQuery",
+    doc_id: "40498074069838002",
+};
+pub const SEND_TEXT: Operation = Operation {
+    name: "IGDirectTextSendMutation",
+    doc_id: "28737274835943013",
+};
+pub const SEND_MEDIA: Operation = Operation {
+    name: "IGDirectMediaSendMutation",
+    doc_id: "28887524104237595",
+};
+pub const REACT: Operation = Operation {
+    name: "IGDirectReactionSendMutation",
+    doc_id: "28788023287533800",
+};
+pub const MARK_READ: Operation = Operation {
+    name: "useIGDMarkThreadAsReadMutation",
+    doc_id: "27399783383056109",
+};
+/// The query the gateway runs for each change it pushes (`sync_params`).
+pub const DELTAS: Operation = Operation {
+    name: "IGDSlideDeltaProcessorQuery",
+    doc_id: "40989118524019642",
+};
+
+/// Where the requests come from, as the page's router names it.
+pub const CRN: &str = "comet.igweb.PolarisDirectInboxRoute";
+/// A constant of the web client's bundle, sent with every API call.
+pub const ASBD_ID: &str = "359341";
+/// Where Direct's composer uploads files (`rupload` on the page's domain).
+pub const UPLOAD_HOST: &str = "rupload.instagram.com";
+
+// ---- Variables ----
+
+#[derive(Serialize)]
+pub struct InboxVariables<'a> {
+    pub device_id_for_iris_subscription: &'a str,
+    #[serde(rename = "__relay_internal__pv__IGDIsProfessionalAccountGKrelayprovider")]
+    pub professional: bool,
+    #[serde(rename = "__relay_internal__pv__IGDPinnedThreadsRenderEnabledGKrelayprovider")]
+    pub pinned_threads: bool,
+    #[serde(rename = "__relay_internal__pv__IGDMaxUnreadMessagesCountrelayprovider")]
+    pub max_unread: u32,
+    #[serde(rename = "__relay_internal__pv__IGDThreadListActionsEnabledGKrelayprovider")]
+    pub thread_list_actions: bool,
+}
+
+impl<'a> InboxVariables<'a> {
+    pub fn new(device_id: &'a str) -> Self {
+        Self {
+            device_id_for_iris_subscription: device_id,
+            professional: false,
+            pinned_threads: true,
+            max_unread: 5,
+            thread_list_actions: true,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct InboxPageVariables<'a> {
+    pub count: u32,
+    pub cursor: &'a str,
+    /// `INBOX` (the main list), `PENDING` (message requests)…
+    pub folder: &'a str,
+    /// The mailbox's id: the account's interop id.
+    pub id: &'a str,
+    pub newer_than_timestamp_ms: Option<&'a str>,
+    #[serde(rename = "__relay_internal__pv__IGDPinnedThreadsRenderEnabledGKrelayprovider")]
+    pub pinned_threads: bool,
+    #[serde(rename = "__relay_internal__pv__IGDMaxUnreadMessagesCountrelayprovider")]
+    pub max_unread: u32,
+    #[serde(rename = "__relay_internal__pv__IGDThreadListActionsEnabledGKrelayprovider")]
+    pub thread_list_actions: bool,
+}
+
+#[derive(Serialize)]
+pub struct ThreadVariables<'a> {
+    pub min_uq_seq_id: Option<&'a str>,
+    pub thread_fbid: &'a str,
+    #[serde(rename = "__relay_internal__pv__IGDEnableOffMsysChatThemesQErelayprovider")]
+    pub chat_themes: bool,
+    #[serde(rename = "__relay_internal__pv__IGDInitialMessagePageCountrelayprovider")]
+    pub page_count: u32,
+    #[serde(rename = "__relay_internal__pv__IGDStoryReplyGroupingEnabledrelayprovider")]
+    pub story_reply_grouping: bool,
+    #[serde(rename = "__relay_internal__pv__IGDHideSeenWhenReadReceiptsOffGKrelayprovider")]
+    pub hide_seen: bool,
+    #[serde(rename = "__relay_internal__pv__IGDSafetyNoticesWebEnabledrelayprovider")]
+    pub safety_notices: bool,
+}
+
+impl<'a> ThreadVariables<'a> {
+    pub fn new(thread_fbid: &'a str, page_count: u32) -> Self {
+        Self {
+            min_uq_seq_id: None,
+            thread_fbid,
+            chat_themes: false,
+            page_count,
+            story_reply_grouping: false,
+            hide_seen: false,
+            safety_notices: true,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct MessagesVariables<'a> {
+    /// The thread's `thread_fbid`.
+    pub id: &'a str,
+    pub first: u32,
+    pub after: Option<&'a str>,
+    pub before: Option<&'a str>,
+    pub last: Option<u32>,
+    pub newer_than_message_id: Option<&'a str>,
+    pub older_than_message_id: Option<&'a str>,
+    #[serde(rename = "__relay_internal__pv__IGDInitialMessagePageCountrelayprovider")]
+    pub page_count: u32,
+    #[serde(rename = "__relay_internal__pv__IGDStoryReplyGroupingEnabledrelayprovider")]
+    pub story_reply_grouping: bool,
+}
+
+/// Text the API keeps out of its logs.
+#[derive(Serialize)]
+pub struct SensitiveString<'a> {
+    pub sensitive_string_value: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct SendTextVariables<'a> {
+    /// The thread's `thread_fbid`; `None` for a first message to
+    /// `recipient_igids`.
+    pub ig_thread_igid: Option<&'a str>,
+    pub offline_threading_id: &'a str,
+    /// Instagram user ids, for a thread that does not exist yet.
+    pub recipient_igids: Option<Vec<&'a str>>,
+    pub replied_to_client_context: Option<&'a str>,
+    pub replied_to_item_id: Option<&'a str>,
+    /// The answered message's `mid.$…` id.
+    pub reply_to_message_id: Option<&'a str>,
+    pub sampled: Option<bool>,
+    pub text: SensitiveString<'a>,
+    pub mentions: Vec<String>,
+    pub mentioned_user_ids: Vec<String>,
+    pub commands: Option<Vec<String>>,
+    pub forwarded_from_thread_id: Option<&'a str>,
+    pub is_forwarded_from_own_message: Option<bool>,
+    pub send_attribution: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct SendMediaVariables<'a> {
+    /// The upload's `media_id`.
+    pub attachment_fbid: &'a str,
+    /// The thread's `thread_fbid`.
+    pub thread_id: &'a str,
+    pub offline_threading_id: &'a str,
+    pub reply_to_message_id: Option<&'a str>,
+    pub forwarded_from_thread_id: Option<&'a str>,
+    pub is_forwarded_from_own_message: Option<bool>,
+}
+
+#[derive(Serialize)]
+pub struct ReactVariables<'a> {
+    pub input: ReactInput<'a>,
+}
+
+#[derive(Serialize)]
+pub struct ReactInput<'a> {
+    pub emoji: &'a str,
+    pub item_id: &'a str,
+    pub message_id: &'a str,
+    /// `created` or `deleted`.
+    pub reaction_status: &'a str,
+    /// The thread's `thread_fbid`.
+    pub thread_id: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct MarkReadVariables<'a> {
+    pub metadata: MarkReadMetadata<'a>,
+    pub data: MarkReadData<'a>,
+}
+
+#[derive(Serialize)]
+pub struct MarkReadMetadata<'a> {
+    /// The thread's long legacy id (`thread_id`), not its `thread_fbid`.
+    pub ig_thread_igid: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct MarkReadData<'a> {
+    pub item_id: &'a str,
+    pub message_id: &'a str,
+}
+
+// ---- Responses ----
+
+#[derive(Debug, Deserialize)]
+pub struct InboxData {
+    pub get_slide_mailbox_for_iris_subscription: Mailbox,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Mailbox {
+    /// The account's interop id.
+    pub id: String,
+    /// Where the gateway's sync continues from.
+    pub iris_inactive_subscription_uq_seq_id: Option<String>,
+    pub threads_by_folder: Connection<ThreadNode>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct InboxPageData {
+    #[serde(rename = "fetch__SlideMailbox")]
+    pub mailbox: Option<MailboxPage>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MailboxPage {
+    pub threads_by_folder: Option<Connection<ThreadNode>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Connection<T> {
+    #[serde(default = "Vec::new")]
+    pub edges: Vec<Edge<T>>,
+    pub page_info: Option<PageInfo>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Edge<T> {
+    pub node: T,
+    #[serde(default)]
+    pub cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct PageInfo {
+    pub end_cursor: Option<String>,
+    #[serde(default)]
+    pub has_next_page: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ThreadNode {
+    pub as_ig_direct_thread: Option<Thread>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ThreadData {
+    pub get_slide_thread_nullable: Option<ThreadNode>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MessagesData {
+    #[serde(rename = "fetch__SlideThread")]
+    pub thread: Option<MessagesThreadNode>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MessagesThreadNode {
+    pub as_ig_direct_thread: Option<MessagesThread>,
+}
+
+/// The part of a thread the message-list query asks for.
+#[derive(Debug, Deserialize)]
+pub struct MessagesThread {
+    pub slide_messages: Option<Connection<SlideMessage>>,
+}
+
+/// An Instagram Direct thread.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Thread {
+    /// The id sends, reactions and history use.
+    pub thread_fbid: String,
+    /// The long legacy id marking read uses.
+    #[serde(default)]
+    pub thread_id: Option<String>,
+    #[serde(default)]
+    pub thread_title: Option<String>,
+    #[serde(default)]
+    pub is_group: bool,
+    #[serde(default)]
+    pub is_muted: Option<bool>,
+    #[serde(default)]
+    pub is_pin: Option<bool>,
+    #[serde(default)]
+    pub marked_as_unread: Option<bool>,
+    #[serde(default)]
+    pub last_activity_timestamp_ms: Option<String>,
+    /// `INBOX`, `PENDING` (a message request), …
+    #[serde(default)]
+    pub system_folder: Option<String>,
+    #[serde(default)]
+    pub folder: Option<String>,
+    #[serde(default = "Vec::new")]
+    pub users: Vec<User>,
+    #[serde(default)]
+    pub viewer: Option<Viewer>,
+    #[serde(default)]
+    pub slide_messages: Option<Connection<SlideMessage>>,
+    #[serde(default = "Vec::new")]
+    pub slide_read_receipts: Vec<ReadReceipt>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct User {
+    /// Instagram's user id.
+    pub id: String,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub full_name: Option<String>,
+    #[serde(default)]
+    pub profile_pic_url: Option<String>,
+    #[serde(default)]
+    pub interop_messaging_user_fbid: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Viewer {
+    pub id: String,
+    #[serde(default)]
+    pub interop_messaging_user_fbid: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReadReceipt {
+    /// The reader's interop id.
+    pub participant_fbid: String,
+    pub watermark_timestamp_ms: String,
+}
+
+/// A message, in history and in live changes alike.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SlideMessage {
+    /// `mid.$…`. Thread history carries it as both `message_id` and `id`;
+    /// the inbox's snippet messages carry only `id`. Read it with
+    /// [`SlideMessage::mid`].
+    #[serde(default)]
+    pub message_id: Option<String>,
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub thread_fbid: Option<String>,
+    #[serde(default)]
+    pub offline_threading_id: Option<String>,
+    /// The author's interop id.
+    pub sender_fbid: String,
+    #[serde(default)]
+    pub text_body: Option<String>,
+    pub timestamp_ms: String,
+    #[serde(default)]
+    pub igd_snippet: Option<String>,
+    #[serde(default)]
+    pub content: Option<Content>,
+    /// What kind of message it is: `TEXT`, `REACTION_LOG_XMAT`, … The
+    /// chat list's messages carry this, but not the content's fields.
+    #[serde(default)]
+    pub content_type: Option<String>,
+    #[serde(default = "Vec::new")]
+    pub reactions: Vec<MessageReaction>,
+    #[serde(default)]
+    pub replied_to_message_id: Option<String>,
+    #[serde(default)]
+    pub replied_to_message: Option<Box<RepliedMessage>>,
+    /// Earlier versions; only their number is used (edited or not).
+    #[serde(default)]
+    pub slide_edit_history: Option<Vec<serde::de::IgnoredAny>>,
+    #[serde(default)]
+    pub sender: Option<Sender>,
+}
+
+impl SlideMessage {
+    /// The message id, whichever field carried it.
+    pub fn mid(&self) -> &str {
+        self.message_id
+            .as_deref()
+            .or(self.id.as_deref())
+            .unwrap_or_default()
+    }
+
+    /// The log line a reaction leaves. It duplicates the reaction already
+    /// shown on its target, so chats skip it.
+    pub fn is_reaction_log(&self) -> bool {
+        self.content_type.as_deref() == Some("REACTION_LOG_XMAT")
+            || matches!(
+                self.content,
+                Some(Content::SlideMessageAdminText {
+                    is_reaction_action_log: true,
+                    ..
+                })
+            )
+    }
+}
+
+/// The author as a message carries it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Sender {
+    /// The interop id.
+    pub id: String,
+    /// Instagram's user id.
+    #[serde(default)]
+    pub igid: Option<String>,
+    #[serde(default)]
+    pub user_dict: Option<User>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RepliedMessage {
+    #[serde(default)]
+    pub message_id: Option<String>,
+    #[serde(default)]
+    pub sender_fbid: Option<String>,
+    #[serde(default)]
+    pub text_body: Option<String>,
+    #[serde(default)]
+    pub igd_snippet: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct MessageReaction {
+    pub reaction: String,
+    /// The reacting user's interop id.
+    pub sender_fbid: String,
+    #[serde(default)]
+    pub reaction_timestamp_ms: Option<String>,
+}
+
+/// What a message holds besides its text.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "__typename")]
+pub enum Content {
+    SlideMessageText {
+        #[serde(default)]
+        text_body: Option<String>,
+    },
+    SlideMessageImageContent {
+        #[serde(default = "Vec::new")]
+        attachments: Vec<MediaAttachment>,
+    },
+    SlideMessageVideosContent {
+        #[serde(default = "Vec::new", alias = "attachments")]
+        video_attachments: Vec<MediaAttachment>,
+    },
+    SlideMessageAudiosContent {
+        #[serde(default = "Vec::new")]
+        audio_attachments: Vec<MediaAttachment>,
+    },
+    SlideMessageFilesContent {
+        #[serde(default = "Vec::new", alias = "attachments")]
+        file_attachments: Vec<MediaAttachment>,
+    },
+    SlideMessageMultiMediaContent {
+        #[serde(default = "Vec::new")]
+        attachments: Vec<MediaAttachment>,
+    },
+    /// A card: a shared reel, post, story or profile, or a link in the text.
+    SlideMessageXMAContent {
+        #[serde(default, deserialize_with = "lenient")]
+        xma: Option<Xma>,
+    },
+    /// A GIF or sticker from the picker.
+    SlideMessageAnimatedMediaContent,
+    /// A service line ("Liked a message", a rename, a call log).
+    SlideMessageAdminText {
+        /// Set on the log a reaction leaves; the reaction itself is on the
+        /// target message, so these lines carry nothing new.
+        #[serde(default)]
+        is_reaction_action_log: bool,
+        #[serde(default = "Vec::new")]
+        text_fragments: Vec<TextFragment>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+/// A card's contents. Instagram has several kinds (`SlideMessagePortraitXMA`
+/// for a reel or story, `SlideMessageStandardXMA` for a post or link, and
+/// placeholders for what is gone); each fills some of these.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Xma {
+    /// What a tap opens.
+    pub target_url: Option<String>,
+    /// The author of what is shared.
+    pub header_title_text: Option<String>,
+    pub title_text: Option<String>,
+    pub subtitle_text: Option<String>,
+    pub caption_body_text: Option<String>,
+    #[serde(deserialize_with = "lenient")]
+    pub preview_image: Option<XmaImage>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct XmaImage {
+    pub url: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// `REEL` on a reel's still.
+    pub preview_image_decoration_type: Option<String>,
+}
+
+/// A part of a card this client can do without: one of an unexpected shape
+/// is left out, rather than failing the page of history it is in.
+fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TextFragment {
+    #[serde(default)]
+    pub plaintext: String,
+}
+
+/// One attachment of a photo, video, voice or file message. Fields vary
+/// by kind; the URL is a signed CDN link that expires.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct MediaAttachment {
+    #[serde(default)]
+    pub attachment_fbid: Option<String>,
+    #[serde(default)]
+    pub attachment_cdn_url: Option<String>,
+    #[serde(default)]
+    pub preview_cdn_url: Option<String>,
+    #[serde(default)]
+    pub preview_width: Option<u32>,
+    #[serde(default)]
+    pub preview_height: Option<u32>,
+    #[serde(default)]
+    pub original_width: Option<u32>,
+    #[serde(default)]
+    pub original_height: Option<u32>,
+    #[serde(default)]
+    pub playable_duration_ms: Option<u64>,
+    #[serde(default)]
+    pub waveform_data: Option<Vec<f32>>,
+    #[serde(default)]
+    pub filename: Option<String>,
+    #[serde(default)]
+    pub mimetype: Option<String>,
+    #[serde(default)]
+    pub filesize: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SendTextData {
+    pub xig_direct_text_send_with_slide_messaging_response: SentMessage,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SendMediaData {
+    pub xig_direct_media_send_with_slide_messaging_response: SentMessage,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SentMessage {
+    pub message_id: String,
+    pub timestamp_ms: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReactData {
+    pub xig_direct_reaction_send_with_slide_messaging_response: Success,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Success {
+    #[serde(default)]
+    pub success: bool,
+}
+
+/// `rupload.instagram.com`'s answer to an upload.
+#[derive(Debug, Deserialize)]
+pub struct Uploaded {
+    pub media_id_str: Option<String>,
+    pub media_id: Option<serde_json::Number>,
+}
+
+impl Uploaded {
+    /// The upload's id. The web client prefers `media_id_str`, which keeps
+    /// ids past 2^53 exact.
+    pub fn media_id(&self) -> Option<String> {
+        self.media_id_str
+            .clone()
+            .filter(|id| !id.is_empty())
+            .or_else(|| self.media_id.as_ref().map(|id| id.to_string()))
+    }
+}
+
+/// One change the live session pushes (`slide_delta_processor`), as
+/// `IGDSlideDeltaProcessorQuery` returns it. Kinds this client does not
+/// show are `Other`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "__typename")]
+pub enum Mutation {
+    SlideUQPPNewMessage {
+        thread_fbid: String,
+        message: Box<SlideMessage>,
+    },
+    SlideUQPPEditMessage {
+        #[serde(default)]
+        thread_fbid: Option<String>,
+        message_id: String,
+        #[serde(default)]
+        text_body: Option<String>,
+    },
+    SlideUQPPDeleteMessage {
+        thread_fbid: String,
+        message_id: String,
+    },
+    SlideUQPPCreateReaction {
+        thread_fbid: String,
+        message_id: String,
+    },
+    SlideUQPPDeleteReaction {
+        thread_fbid: String,
+        message_id: String,
+    },
+    SlideUQPPReadReceipt {
+        thread_fbid: String,
+        read_receipt: ReadReceipt,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// A new-message delta's message, as www.instagram.com received it
+    /// (ids and names of the test accounts replaced).
+    pub const PHOTO_MESSAGE: &str = r#"{"thread_fbid":"900000000000001","offline_threading_id":"7538679232622483861","message_id":"mid.$photo","sender_fbid":"18000000000000001","text_body":null,"timestamp_ms":"1797361191929","igd_snippet":"You sent a photo.","tombstone_reason":null,"content":{"__typename":"SlideMessageImageContent","attachments":[{"preview_cdn_url":"https://scontent.example/p.png","attachment_fbid":"1783166229412160","attachment_type":2,"__isSlideMessagingMediaAttachment":"XFBSlideAttachment","preview_cdn_fallback_url":null,"preview_height":240,"preview_width":320,"attachment_cdn_url":"https://scontent.example/a.png","attachment_cdn_fallback_url":null,"__typename":"XFBSlideAttachment"}],"__isSlideMessageContent":"SlideMessageImageContent"},"id":"mid.$photo","content_type":"IMAGES","reactions":[],"replied_to_message_id":null,"replied_to_message":null,"sender":{"name":"a","id":"18000000000000001","igid":"1001","user_dict":{"username":"alice","full_name":"Alice","interop_messaging_user_fbid":"18000000000000001","id":"1001"}},"slide_edit_history":[]}"#;
+
+    #[test]
+    fn reads_a_reaction_log_and_a_service_line() {
+        let reaction: SlideMessage = serde_json::from_str(
+            r#"{"message_id":"mid.$r","sender_fbid":"1","timestamp_ms":"1","content":{"__typename":"SlideMessageAdminText","is_reaction_action_log":true,"text_fragments":[{"plaintext":"Liked a message"}]}}"#,
+        )
+        .unwrap();
+        assert!(reaction.is_reaction_log());
+        // As the chat list carries it: the kind, not the content's fields.
+        let listed: SlideMessage = serde_json::from_str(
+            r#"{"message_id":"mid.$r","sender_fbid":"1","timestamp_ms":"1","content_type":"REACTION_LOG_XMAT","content":{"__typename":"SlideMessageAdminText"}}"#,
+        )
+        .unwrap();
+        assert!(listed.is_reaction_log());
+        let rename: SlideMessage = serde_json::from_str(
+            r#"{"message_id":"mid.$n","sender_fbid":"1","timestamp_ms":"1","content":{"__typename":"SlideMessageAdminText","text_fragments":[{"plaintext":"named the group"}]}}"#,
+        )
+        .unwrap();
+        assert!(!rename.is_reaction_log());
+    }
+
+    #[test]
+    fn reads_a_photo_message() {
+        let message: SlideMessage = serde_json::from_str(PHOTO_MESSAGE).unwrap();
+        let Some(Content::SlideMessageImageContent { attachments }) = &message.content else {
+            panic!("not a photo: {:?}", message.content);
+        };
+        assert_eq!(attachments[0].preview_width, Some(320));
+        assert_eq!(
+            attachments[0].attachment_cdn_url.as_deref(),
+            Some("https://scontent.example/a.png")
+        );
+        assert_eq!(message.sender.unwrap().igid.as_deref(), Some("1001"));
+    }
+
+    /// The live mutations as the A/B accounts received them (ids replaced).
+    #[test]
+    fn reads_live_mutations() {
+        let reaction: Mutation = serde_json::from_str(r#"{"__isSlideUQPPMutationWithThreadKey":"SlideUQPPCreateReaction","__typename":"SlideUQPPCreateReaction","message_id":"mid.$m","reacted_to_message_sender_fbid":"2","reaction":{"log_message_id":"mid.$l","reaction":"x","reaction_timestamp_ms":"1","sender_fbid":"1"},"thread_fbid":"9","uq_seq_id":"33"}"#).unwrap();
+        assert!(matches!(reaction, Mutation::SlideUQPPCreateReaction { ref message_id, .. } if message_id == "mid.$m"));
+        let read: Mutation = serde_json::from_str(r#"{"__typename":"SlideUQPPReadReceipt","read_receipt":{"participant_fbid":"1","read_action_timestamp_ms":"5","watermark_timestamp_ms":"4000"},"thread_fbid":"9","uq_seq_id":"34"}"#).unwrap();
+        assert!(matches!(read, Mutation::SlideUQPPReadReceipt { ref read_receipt, .. } if read_receipt.watermark_timestamp_ms == "4000"));
+        let message = format!(r#"{{"__typename":"SlideUQPPNewMessage","thread_fbid":"9","uq_seq_id":"32","message":{PHOTO_MESSAGE}}}"#);
+        assert!(matches!(serde_json::from_str::<Mutation>(&message).unwrap(), Mutation::SlideUQPPNewMessage { .. }));
+        let other: Mutation = serde_json::from_str(r#"{"__typename":"SlideUQPPThreadName","x":1}"#).unwrap();
+        assert!(matches!(other, Mutation::Other));
+    }
+
+    /// A reel's link sent between the A/B accounts (URLs shortened).
+    pub const REEL_MESSAGE: &str = r#"{"thread_fbid":"900000000000001","message_id":"mid.$reel","sender_fbid":"17000000000000002","text_body":"https://www.instagram.com/reel/DhBEiNEouMO/","timestamp_ms":"1797530318479","igd_snippet":"","content_type":"MESSAGE_INLINE_SHARE","content":{"__typename":"SlideMessageXMAContent","__isSlideMessageContent":"SlideMessageXMAContent","xma_text_body":"https://www.instagram.com/reel/DhBEiNEouMO/","xma":{"__typename":"SlideMessagePortraitXMA","collapsible_id":null,"eyebrow_text":null,"favicon":null,"header_icon":{"url":"https://scontent.example/i.jpg"},"header_subtitle_text":null,"header_title_text":"isekaifinds","is_quoted":null,"preview_image":{"fallback_url":"https://i.example/f","height":1136,"preview_image_decoration_type":"REEL","url":"https://scontent.example/r.jpg","width":640},"target_id":"1","target_url":"https://www.instagram.com/reel/DhBEiNEouMO/?id=1_2&is_sponsored=false","verified_type":"NOT_VERIFIED"}},"reactions":[],"replied_to_message_id":null,"replied_to_message":null,"slide_edit_history":[]}"#;
+
+    #[test]
+    fn a_card_of_an_unexpected_shape_is_left_out() {
+        let content: Content = serde_json::from_str(
+            r#"{"__typename":"SlideMessageXMAContent","xma":{"target_url":"https://a.example/","preview_image":{"width":"wide"}}}"#,
+        )
+        .unwrap();
+        let Content::SlideMessageXMAContent { xma: Some(xma) } = content else {
+            panic!("no card");
+        };
+        assert_eq!(xma.target_url.as_deref(), Some("https://a.example/"));
+        assert!(xma.preview_image.is_none());
+        let content: Content =
+            serde_json::from_str(r#"{"__typename":"SlideMessageXMAContent","xma":{"target_url":7}}"#)
+                .unwrap();
+        assert!(matches!(content, Content::SlideMessageXMAContent { xma: None }));
+    }
+
+    #[test]
+    fn unknown_content_is_other() {
+        let content: Content = serde_json::from_str(
+            r#"{"__typename":"SlideMessageMusicStickerXMAContent","x":1}"#,
+        )
+        .unwrap();
+        assert!(matches!(content, Content::Other));
+    }
+
+    #[test]
+    fn writes_the_send_variables_as_the_page_does() {
+        let variables = SendTextVariables {
+            ig_thread_igid: Some("969165749460935"),
+            offline_threading_id: "7538678842823979700",
+            recipient_igids: None,
+            replied_to_client_context: None,
+            replied_to_item_id: None,
+            reply_to_message_id: None,
+            sampled: None,
+            text: SensitiveString {
+                sensitive_string_value: "hi",
+            },
+            mentions: vec![],
+            mentioned_user_ids: vec![],
+            commands: None,
+            forwarded_from_thread_id: None,
+            is_forwarded_from_own_message: None,
+            send_attribution: "igd_web_chat_tab:in_thread",
+        };
+        assert_eq!(
+            serde_json::to_string(&variables).unwrap(),
+            r#"{"ig_thread_igid":"969165749460935","offline_threading_id":"7538678842823979700","recipient_igids":null,"replied_to_client_context":null,"replied_to_item_id":null,"reply_to_message_id":null,"sampled":null,"text":{"sensitive_string_value":"hi"},"mentions":[],"mentioned_user_ids":[],"commands":null,"forwarded_from_thread_id":null,"is_forwarded_from_own_message":null,"send_attribution":"igd_web_chat_tab:in_thread"}"#
+        );
+    }
+}

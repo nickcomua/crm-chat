@@ -2,6 +2,7 @@ import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
 import { activityMessages } from './activity'
+import { backupMessages } from './backupSchema'
 import {
   ChatLine,
   CustomEmoji,
@@ -15,7 +16,9 @@ import {
   StoredFace,
 } from './chatFace'
 import { joinMessages } from './joinLink'
+import { linkMediaMessages } from './linkMedia'
 import { messageInfoMessages } from './messageInfo'
+import { Network } from './networks'
 import { pollMessages } from './poll'
 import { scheduleMessages } from './scheduled'
 import {
@@ -51,6 +54,8 @@ const Files = Schema.Array(Schema.instanceOf(File))
 export const Message = UiSchema.TaggedEnum({
   // Polls (poll.ts), and sending without sound or scheduled (scheduled.ts).
   ...pollMessages,
+  // Links' play and download buttons (linkMedia.ts).
+  ...linkMediaMessages,
   // Details, "Messages from" and Deleted messages (messageInfo.ts).
   ...messageInfoMessages,
   ...scheduleMessages,
@@ -59,6 +64,8 @@ export const Message = UiSchema.TaggedEnum({
   // Typing status (typing.ts), and joining chats and links to them (join.ts).
   ...activityMessages,
   ...joinMessages,
+  // Restoring Messenger's encrypted chats from their backup (backup.ts).
+  ...backupMessages,
   UpdatedPhone: { value: Secret },
   ClickedCountry: {},
   SelectedCountry: { iso: Schema.String },
@@ -77,6 +84,8 @@ export const Message = UiSchema.TaggedEnum({
   ClickedQrLogin: {},
   SubmittedAnswer: {},
   ClickedAddAccount: {},
+  // Add account's network: Telegram's login, or the network's view.
+  ClickedNetwork: { network: Network },
   ClickedCancel: {},
   SelectedAccount: { id: Schema.String },
   ClickedRefresh: {},
@@ -152,6 +161,10 @@ export const Message = UiSchema.TaggedEnum({
   CompletedRestore: {
     accounts: Schema.Array(Account),
     faces: Schema.optional(Schema.Array(StoredFace)),
+    // The networks the shell has a client for.
+    networks: Schema.optional(Schema.Array(Network)),
+    // The networks whose saved accounts could not be read.
+    unread: Schema.optional(Schema.Array(Network)),
   },
   SucceededAuthenticate: { result: AuthResult, sourceId: Schema.String },
   FailedAuthenticate: { error: Schema.String, sourceId: Schema.String },
@@ -171,7 +184,10 @@ export const Message = UiSchema.TaggedEnum({
     // With the newest page: the chat's pinned message, if any.
     pinned: Schema.optional(ChatLine),
   },
-  FailedOlderHistory: { id: Schema.String },
+  FailedOlderHistory: {
+    id: Schema.String,
+    error: Schema.optional(Schema.String),
+  },
   PausedTyping: {},
   ReceivedLive: { accountId: Schema.String, events: Schema.Array(LiveEvent) },
   LoadedFile: { key: Schema.String, url: Schema.String },
@@ -221,6 +237,14 @@ export const Message = UiSchema.TaggedEnum({
   StartedCountdown: { key: Schema.String, endsAt: Schema.Number },
   Ticked: { now: Schema.Number },
   FailedOpenSecret: { error: Schema.String },
+  // Marking a chat read failed; `retried` when it was the retry after the
+  // account reconnected.
+  FailedMarkRead: {
+    accountId: Schema.String,
+    chatId: Schema.String,
+    messageIds: Schema.Array(Schema.String),
+    retried: Schema.Boolean,
+  },
   ClickedSaveFile: { fileId: Schema.Number, name: Schema.String },
   // Files picked with the paper clip.
   ChoseAttachment: { files: Files },

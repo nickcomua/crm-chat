@@ -1,0 +1,955 @@
+//! The mailbox: Messenger's chats over Lightspeed, kept in memory as the
+//! server describes them. Groups and older unencrypted chats come with their
+//! messages. Of an encrypted chat the server only says that it exists, in a
+//! database of its own (`DB_E2EE_METADATA`): its messages go over the
+//! encrypted-chat socket (`e2ee`).
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::Serialize;
+use tokio::sync::{mpsc, Notify};
+
+use crate::bootstrap::PageConfig;
+use crate::diag::diag;
+use crate::kept::Undo;
+use crate::ls::sp::{Attachment, AttachmentType, Contact, MessageRow, Row, Thread};
+use crate::ls::{program, Requests, Response, DB_E2EE_METADATA, DB_MAILBOX};
+use crate::meta::dgw::{Dgw, DgwEvent, DgwParams};
+use crate::meta::http::Http;
+use crate::types::{
+    Chat, ChatId, ChatKind, ConnectionState, Event, HistoryCursor, HistoryPage, Media, MediaKind,
+    MediaSource, Message, Reaction, ReplyTo, Transport,
+};
+use crate::Error;
+
+const GATEWAY: &str = "wss://gateway.facebook.com/ws/lightspeed";
+
+/// The mailbox of one account, live while its gateway socket is open.
+#[derive(Clone)]
+pub struct Mailbox {
+    dgw: Dgw,
+    inner: Arc<Mutex<Inner>>,
+    changed: Arc<Notify>,
+}
+
+#[derive(Default)]
+struct Inner {
+    requests: Option<Requests>,
+    me: i64,
+    threads: HashMap<i64, Thread>,
+    /// Per encrypted thread: the other person's id, or the group's.
+    encrypted: HashMap<i64, i64>,
+    contacts: HashMap<i64, Contact>,
+    participants: HashMap<i64, BTreeSet<i64>>,
+    /// Per thread, by (timestamp, id).
+    messages: HashMap<i64, BTreeMap<(i64, String), MessageRow>>,
+    attachments: HashMap<String, Vec<Attachment>>,
+    /// Per message: actor → emoji.
+    reactions: HashMap<String, BTreeMap<i64, String>>,
+    cursors: HashMap<i64, String>,
+    has_more_before: HashMap<i64, bool>,
+    /// Sync requests not answered yet, by request id: the database, and
+    /// whether the request resumed from a cursor.
+    pending_syncs: HashMap<u64, (i64, bool)>,
+    synced: BTreeSet<i64>,
+}
+
+/// The web client's messages-range task: older messages of one thread.
+#[derive(Serialize)]
+struct MessagesRangeQuery<'a> {
+    thread_key: i64,
+    direction: i64,
+    reference_timestamp_ms: i64,
+    reference_message_id: &'a str,
+    sync_group: i64,
+    cursor: Option<&'a str>,
+}
+
+/// How long the chat list waits for the encrypted chats after the mailbox;
+/// later ones join it as they come.
+const ENCRYPTED_WAIT: Duration = Duration::from_secs(10);
+
+/// How many chats the server told of, for the log.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// Chats in the list, the encrypted ones too.
+    pub listed: usize,
+    pub encrypted: usize,
+    /// Threads not in the list: requests, spam, other folders, and encrypted
+    /// ones without an address.
+    pub left_out: usize,
+    /// Whether the encrypted chats have been heard of at all.
+    pub encrypted_synced: bool,
+}
+
+impl Mailbox {
+    /// Connects the gateway socket and syncs the mailbox from its start: what
+    /// the mailbox holds lives in memory only, so a cursor kept from the last
+    /// session would leave the chat list empty but for what changed since.
+    pub async fn start(
+        http: &Http,
+        page: &PageConfig,
+        device_id: &str,
+        events: mpsc::UnboundedSender<Event>,
+    ) -> Result<Self, Error> {
+        let params = DgwParams {
+            endpoint: url::Url::parse(GATEWAY).expect("a fixed URL parses"),
+            app_id: page.app_id.clone(),
+            user_id: page.user_id.clone(),
+            auth_type: "1:0".to_owned(),
+            device_id: device_id.to_owned(),
+            region_hint: page.region_hint.clone(),
+        };
+        let url = params.url();
+        let mut headers = vec![
+            ("Origin".to_owned(), "https://www.facebook.com".to_owned()),
+            ("Cache-Control".to_owned(), "no-cache".to_owned()),
+            ("Pragma".to_owned(), "no-cache".to_owned()),
+            ("User-Agent".to_owned(), http.identity().user_agent.clone()),
+            (
+                "Accept-Language".to_owned(),
+                http.identity().accept_language.clone(),
+            ),
+        ];
+        if let Some(cookie) = http.cookie_header(&url) {
+            headers.push(("Cookie".to_owned(), cookie));
+        }
+        let (dgw, dgw_events) = Dgw::connect(&url, &headers).await?;
+        let inner = Arc::new(Mutex::new(Inner {
+            requests: Some(Requests::new(
+                page.app_id.clone(),
+                page.ls_version,
+                page.locale.clone(),
+            )),
+            me: page.user_id.parse().unwrap_or(0),
+            ..Inner::default()
+        }));
+        let mailbox = Self {
+            dgw,
+            inner,
+            changed: Arc::new(Notify::new()),
+        };
+        tokio::spawn(pump(mailbox.clone(), dgw_events, events));
+        let half_open = Undo::new({
+            let dgw = mailbox.dgw.clone();
+            move || dgw.close()
+        });
+        for database in [DB_MAILBOX, DB_E2EE_METADATA] {
+            mailbox.sync(database);
+        }
+        // Wait for the mailbox's first answer: the chat list.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let notified = mailbox.changed.notified();
+            if mailbox.lock().synced.contains(&DB_MAILBOX) {
+                break;
+            }
+            if mailbox.dgw.is_closed() {
+                return Err(Error::Http(
+                    "the gateway closed before the mailbox synced".to_owned(),
+                ));
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return Err(Error::Http("the mailbox did not sync in 30 s".to_owned()));
+            }
+        }
+        // Most one-to-one chats are encrypted, and listed by their own
+        // database. A chat list without them is better than none.
+        let deadline = tokio::time::Instant::now() + ENCRYPTED_WAIT;
+        loop {
+            let notified = mailbox.changed.notified();
+            if mailbox.lock().synced.contains(&DB_E2EE_METADATA) || mailbox.dgw.is_closed() {
+                break;
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                diag!("the encrypted chats' list has not come yet");
+                break;
+            }
+        }
+        half_open.done();
+        Ok(mailbox)
+    }
+
+    /// How many chats there are, and how many are not listed.
+    pub fn counts(&self) -> Counts {
+        self.lock().counts()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().expect("mailbox lock")
+    }
+
+    fn sync(&self, database: i64) {
+        let (request_id, bytes) = {
+            let mut inner = self.lock();
+            let cursor = inner.cursors.get(&database).cloned();
+            let (request_id, bytes) = inner
+                .requests
+                .as_mut()
+                .expect("requests")
+                .sync(database, cursor.as_deref());
+            inner
+                .pending_syncs
+                .insert(request_id, (database, cursor.is_some()));
+            (request_id, bytes)
+        };
+        tracing::debug!(database, request_id, "lightspeed sync");
+        let stream = self.dgw.open(b"{}".to_vec());
+        self.dgw.send(stream, bytes);
+    }
+
+    /// The chats the mailbox knows, newest first.
+    pub fn chats(&self) -> Vec<Chat> {
+        self.lock().chats()
+    }
+
+    /// A page of a thread's history, newest first, older than `before`.
+    /// Fetches older messages from the server when the mailbox has too few.
+    pub async fn history(
+        &self,
+        thread_key: i64,
+        before: Option<&HistoryCursor>,
+        limit: usize,
+    ) -> Result<HistoryPage, Error> {
+        for attempt in 0..3 {
+            let (page, more_on_server, oldest) = {
+                let inner = self.lock();
+                let (page, oldest) = inner.page(thread_key, before, limit);
+                let more = inner
+                    .has_more_before
+                    .get(&thread_key)
+                    .copied()
+                    .unwrap_or(true);
+                (page, more, oldest)
+            };
+            if page.messages.len() >= limit || !more_on_server || attempt == 2 {
+                return Ok(page);
+            }
+            let Some((timestamp_ms, message_id)) = oldest else {
+                return Ok(page);
+            };
+            let notified = self.changed.notified();
+            self.fetch_before(thread_key, timestamp_ms, &message_id);
+            let _ = tokio::time::timeout(Duration::from_secs(15), notified).await;
+            // Let the rest of the answer arrive.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        unreachable!("the loop returns on its last attempt")
+    }
+
+    fn fetch_before(&self, thread_key: i64, timestamp_ms: i64, message_id: &str) {
+        let bytes = {
+            let mut inner = self.lock();
+            let cursor = inner.cursors.get(&DB_MAILBOX).cloned();
+            let sync_group = inner.threads.get(&thread_key).map_or(1, |_| 1);
+            let requests = inner.requests.as_mut().expect("requests");
+            let task = requests.task(
+                "228",
+                &format!("mrq.{thread_key}"),
+                &MessagesRangeQuery {
+                    thread_key,
+                    direction: 0,
+                    reference_timestamp_ms: timestamp_ms,
+                    reference_message_id: message_id,
+                    sync_group,
+                    cursor: cursor.as_deref(),
+                },
+            );
+            requests.tasks(&[task]).1
+        };
+        let stream = self.dgw.open(b"{}".to_vec());
+        self.dgw.send(stream, bytes);
+    }
+
+    pub fn close(&self) {
+        self.dgw.close();
+    }
+
+    /// A person's name, when the mailbox knows them.
+    pub fn contact_name(&self, user_id: &str) -> Option<String> {
+        let id: i64 = user_id.parse().ok()?;
+        self.lock().name_of(id)
+    }
+
+    /// Everyone's names the mailbox knows, by user id.
+    pub fn names(&self) -> HashMap<String, String> {
+        self.lock()
+            .contacts
+            .iter()
+            .filter_map(|(id, contact)| Some((id.to_string(), contact.name.clone()?)))
+            .collect()
+    }
+
+    /// A message the mailbox has.
+    pub fn message(&self, message_id: &str) -> Option<Message> {
+        let inner = self.lock();
+        inner
+            .messages
+            .values()
+            .flat_map(|m| m.values())
+            .find(|m| m.message_id == message_id)
+            .map(|m| inner.message(m))
+    }
+}
+
+/// Threads the page lists: the inbox and the archive, not message
+/// requests or spam.
+fn shown(thread: &Thread) -> bool {
+    matches!(
+        thread.folder.as_deref(),
+        Some("inbox") | Some("archived") | None
+    )
+}
+
+impl Inner {
+    fn name_of(&self, id: i64) -> Option<String> {
+        self.contacts.get(&id).and_then(|c| c.name.clone())
+    }
+
+    fn chats(&self) -> Vec<Chat> {
+        let mut chats: Vec<Chat> = self
+            .threads
+            .values()
+            .filter(|t| shown(t))
+            .filter_map(|t| self.chat(t))
+            .collect();
+        chats.sort_by_key(|c| std::cmp::Reverse(c.last_activity_ms));
+        chats
+    }
+
+    fn counts(&self) -> Counts {
+        let chats = self.chats();
+        let encrypted = chats
+            .iter()
+            .filter(|c| c.id.transport() == Transport::Encrypted)
+            .count();
+        Counts {
+            listed: chats.len(),
+            encrypted,
+            left_out: self.threads.len() - chats.len(),
+            encrypted_synced: self.synced.contains(&DB_E2EE_METADATA),
+        }
+    }
+
+    /// The other person's id of an encrypted dialog, or an encrypted group's.
+    fn encrypted_chat(&self, thread: &Thread) -> Option<i64> {
+        let known = self.encrypted.get(&thread.thread_key).copied();
+        if known.is_some() || thread.thread_type != Thread::ENCRYPTED_DIALOG {
+            return known;
+        }
+        let mut others = self
+            .participants
+            .get(&thread.thread_key)?
+            .iter()
+            .filter(|id| **id != self.me);
+        others.next().copied().filter(|_| others.next().is_none())
+    }
+
+    /// A thread's row of the chat list; none for an encrypted one whose
+    /// address the server has not said.
+    fn chat(&self, thread: &Thread) -> Option<Chat> {
+        let (id, kind, peer) = if thread.is_encrypted() {
+            let chat = self.encrypted_chat(thread)?;
+            if thread.thread_type == Thread::ENCRYPTED_DIALOG {
+                let id = ChatId::encrypted_dialog(&chat.to_string());
+                (id, ChatKind::Dialog, chat)
+            } else {
+                let id = ChatId::encrypted_group(&chat.to_string());
+                (id, ChatKind::Group, chat)
+            }
+        } else {
+            let kind = match thread.thread_type {
+                1 => ChatKind::Dialog,
+                _ => ChatKind::Group,
+            };
+            (ChatId::mailbox(thread.thread_key), kind, thread.thread_key)
+        };
+        let title = thread.name.clone().unwrap_or_else(|| match kind {
+            ChatKind::Dialog => self.name_of(peer).unwrap_or_else(|| peer.to_string()),
+            _ => {
+                let names: Vec<String> = self
+                    .participants
+                    .get(&thread.thread_key)
+                    .into_iter()
+                    .flatten()
+                    .filter(|id| **id != self.me)
+                    .take(4)
+                    .filter_map(|id| {
+                        self.contacts
+                            .get(id)
+                            .and_then(|c| c.first_name.clone().or_else(|| c.name.clone()))
+                    })
+                    .collect();
+                if names.is_empty() {
+                    "Group".to_owned()
+                } else {
+                    names.join(", ")
+                }
+            }
+        });
+        let unread = thread.unread_count.unwrap_or_else(|| {
+            i64::from(thread.last_activity_ms > thread.last_read_ms && thread.last_read_ms >= 0)
+        });
+        Some(Chat {
+            id,
+            kind,
+            title,
+            picture_url: thread.picture_url.clone(),
+            last_activity_ms: thread.last_activity_ms,
+            snippet: thread.snippet.clone().unwrap_or_default(),
+            unread,
+            muted: thread.mute_expire_ms != 0,
+            peer_id: (kind == ChatKind::Dialog).then(|| peer.to_string()),
+        })
+    }
+
+    fn message(&self, row: &MessageRow) -> Message {
+        let media = self
+            .attachments
+            .get(&row.message_id)
+            .into_iter()
+            .flatten()
+            .filter_map(media)
+            .collect();
+        let reactions = self
+            .reactions
+            .get(&row.message_id)
+            .into_iter()
+            .flatten()
+            .map(|(actor, emoji)| Reaction {
+                emoji: emoji.clone(),
+                sender_id: actor.to_string(),
+            })
+            .collect();
+        Message {
+            id: row.message_id.clone(),
+            chat_id: ChatId::mailbox(row.thread_key),
+            sender_id: row.sender_id.to_string(),
+            outgoing: row.sender_id == self.me,
+            timestamp_ms: row.timestamp_ms,
+            text: row.text.clone().unwrap_or_default(),
+            media,
+            reply_to: row.reply_source_id.clone().map(|id| ReplyTo {
+                message_id: id,
+                sender_id: row.reply_to_user_id.map(|u| u.to_string()),
+                text: row.reply_text.clone().or_else(|| row.reply_snippet.clone()),
+            }),
+            reactions,
+            edited: row.edit_count > 0,
+            deleted: row.is_unsent,
+            service: row.is_admin_message,
+            unreadable: false,
+        }
+    }
+
+    /// The page and the oldest message the mailbox has for the thread.
+    fn page(
+        &self,
+        thread_key: i64,
+        before: Option<&HistoryCursor>,
+        limit: usize,
+    ) -> (HistoryPage, Option<(i64, String)>) {
+        let Some(messages) = self.messages.get(&thread_key) else {
+            return (
+                HistoryPage {
+                    messages: Vec::new(),
+                    before: None,
+                },
+                None,
+            );
+        };
+        let oldest = messages.keys().next().cloned();
+        let older = messages.iter().rev().filter(|((ts, id), _)| match before {
+            Some(b) => (*ts, id.as_str()) < (b.timestamp_ms, b.message_id.as_str()),
+            None => true,
+        });
+        let rows: Vec<&MessageRow> = older.take(limit).map(|(_, m)| m).collect();
+        let more = rows.len() == limit
+            || self
+                .has_more_before
+                .get(&thread_key)
+                .copied()
+                .unwrap_or(true);
+        let before = rows.last().filter(|_| more).map(|m| HistoryCursor {
+            timestamp_ms: m.timestamp_ms,
+            message_id: m.message_id.clone(),
+        });
+        (
+            HistoryPage {
+                messages: rows.into_iter().map(|m| self.message(m)).collect(),
+                before,
+            },
+            oldest,
+        )
+    }
+
+    /// Applies a program's rows; returns the events they make when live.
+    /// `listed` once a chat list has been given out: a chat that comes or
+    /// changes after that is an event, whatever it came with.
+    fn apply(&mut self, rows: Vec<Row>, live: bool, listed: bool) -> Vec<Event> {
+        let mut events = Vec::new();
+        let mut changed = BTreeSet::new();
+        let mut new_messages = Vec::new();
+        for row in rows {
+            match row {
+                Row::Thread(mut thread) => {
+                    changed.insert(thread.thread_key);
+                    if thread.is_encrypted() {
+                        // An update of the row leaves out what it keeps.
+                        if let Some(old) = self.threads.remove(&thread.thread_key) {
+                            thread.name = thread.name.or(old.name);
+                            thread.picture_url = thread.picture_url.or(old.picture_url);
+                        }
+                    }
+                    self.threads.insert(thread.thread_key, thread);
+                }
+                Row::EncryptedChat { thread_key, chat } => {
+                    self.encrypted.insert(thread_key, chat);
+                }
+                Row::Contact(contact) => {
+                    let entry = self.contacts.entry(contact.id).or_default();
+                    entry.id = contact.id;
+                    if contact.name.is_some() {
+                        entry.name = contact.name;
+                    }
+                    if contact.first_name.is_some() {
+                        entry.first_name = contact.first_name;
+                    }
+                    if contact.picture_url.is_some() {
+                        entry.picture_url = contact.picture_url;
+                    }
+                    if contact.username.is_some() {
+                        entry.username = contact.username;
+                    }
+                }
+                Row::Participant {
+                    thread_key,
+                    contact_id,
+                } => {
+                    self.participants
+                        .entry(thread_key)
+                        .or_default()
+                        .insert(contact_id);
+                }
+                Row::Message(message) => {
+                    let thread = self.messages.entry(message.thread_key).or_default();
+                    let newest = thread.keys().next_back().map(|(ts, _)| *ts).unwrap_or(0);
+                    let key = (message.timestamp_ms, message.message_id.clone());
+                    let known = thread.contains_key(&key);
+                    // The server replaces an optimistic copy by its own.
+                    if let Some(otid) = &message.offline_threading_id {
+                        thread.retain(|(_, id), m| {
+                            id == &message.message_id
+                                || m.offline_threading_id.as_deref() != Some(otid.as_str())
+                        });
+                    }
+                    if live && !known && message.timestamp_ms >= newest {
+                        new_messages.push(message.message_id.clone());
+                    }
+                    thread.insert(key, message);
+                }
+                Row::Attachment(attachment) => {
+                    let list = self
+                        .attachments
+                        .entry(attachment.message_id.clone())
+                        .or_default();
+                    list.retain(|a| a.index != attachment.index);
+                    list.push(attachment);
+                    list.sort_by_key(|a| a.index);
+                }
+                Row::Reaction(reaction) => {
+                    self.reactions
+                        .entry(reaction.message_id.clone())
+                        .or_default()
+                        .insert(reaction.actor_id, reaction.reaction.clone());
+                    if live {
+                        events.push(Event::Reaction {
+                            chat_id: ChatId::mailbox(reaction.thread_key),
+                            message_id: reaction.message_id,
+                            sender_id: reaction.actor_id.to_string(),
+                            emoji: Some(reaction.reaction),
+                        });
+                    }
+                }
+                Row::ReactionRemoved {
+                    thread_key,
+                    message_id,
+                    actor_id,
+                } => {
+                    if let Some(reactions) = self.reactions.get_mut(&message_id) {
+                        reactions.remove(&actor_id);
+                    }
+                    if live {
+                        events.push(Event::Reaction {
+                            chat_id: ChatId::mailbox(thread_key),
+                            message_id,
+                            sender_id: actor_id.to_string(),
+                            emoji: None,
+                        });
+                    }
+                }
+                Row::MessageDeleted {
+                    thread_key,
+                    message_id,
+                } => {
+                    let mut known = false;
+                    if let Some(thread) = self.messages.get_mut(&thread_key) {
+                        let before = thread.len();
+                        thread.retain(|(_, id), _| id != &message_id);
+                        known = thread.len() != before;
+                    }
+                    if live && known {
+                        events.push(Event::Deleted {
+                            chat_id: ChatId::mailbox(thread_key),
+                            message_id,
+                        });
+                    }
+                }
+                Row::MessageEdited {
+                    message_id,
+                    text,
+                    edit_count,
+                } => {
+                    let mut chat = None;
+                    for (thread_key, thread) in &mut self.messages {
+                        if let Some(message) =
+                            thread.values_mut().find(|m| m.message_id == message_id)
+                        {
+                            message.text = Some(text.clone());
+                            message.edit_count = edit_count;
+                            chat = Some(*thread_key);
+                        }
+                    }
+                    if let (true, Some(thread_key)) = (live, chat) {
+                        events.push(Event::Edited {
+                            chat_id: ChatId::mailbox(thread_key),
+                            message_id,
+                            text,
+                        });
+                    }
+                }
+                Row::ReadReceipt {
+                    thread_key,
+                    contact_id,
+                    watermark_ms,
+                } => {
+                    if live {
+                        events.push(Event::Read {
+                            chat_id: ChatId::mailbox(thread_key),
+                            reader_id: contact_id.to_string(),
+                            up_to_ms: watermark_ms,
+                        });
+                    }
+                }
+                Row::ThreadRead {
+                    thread_key,
+                    watermark_ms,
+                } => {
+                    if let Some(thread) = self.threads.get_mut(&thread_key) {
+                        thread.last_read_ms = thread.last_read_ms.max(watermark_ms);
+                        thread.unread_count = Some(0);
+                    }
+                    if live {
+                        events.push(Event::Read {
+                            chat_id: ChatId::mailbox(thread_key),
+                            reader_id: self.me.to_string(),
+                            up_to_ms: watermark_ms,
+                        });
+                    }
+                }
+                Row::SyncCursor { database, cursor } => {
+                    self.cursors.insert(database, cursor);
+                }
+                Row::MessageRange {
+                    thread_key,
+                    has_more_before,
+                } => {
+                    self.has_more_before.insert(thread_key, has_more_before);
+                }
+            }
+        }
+        if listed {
+            // Told once every row is in: who the chat is with may follow it.
+            let chats = changed
+                .iter()
+                .filter_map(|key| self.threads.get(key))
+                .filter(|thread| shown(thread))
+                .filter_map(|thread| self.chat(thread));
+            events.extend(chats.map(|chat| Event::Chat { chat }));
+        }
+        for message_id in new_messages {
+            let row = self
+                .messages
+                .values()
+                .flat_map(|m| m.values())
+                .find(|m| m.message_id == message_id)
+                .cloned();
+            if let Some(row) = row {
+                events.push(Event::Message {
+                    message: self.message(&row),
+                });
+            }
+        }
+        events
+    }
+}
+
+fn media(attachment: &Attachment) -> Option<Media> {
+    let url = attachment
+        .url
+        .clone()
+        .or_else(|| attachment.preview_url.clone())?;
+    let voice = attachment
+        .filename
+        .as_deref()
+        .is_some_and(|name| name.starts_with("audioclip"));
+    let kind = match attachment.kind {
+        AttachmentType::Photo => MediaKind::Photo,
+        AttachmentType::Video => MediaKind::Video,
+        AttachmentType::Animated => MediaKind::Animation,
+        AttachmentType::Sticker => MediaKind::Sticker,
+        AttachmentType::Audio if voice => MediaKind::Voice,
+        AttachmentType::Audio => MediaKind::Audio,
+        AttachmentType::File => MediaKind::Document,
+        AttachmentType::Other => return None,
+    };
+    Some(Media {
+        kind,
+        source: MediaSource::Url { url },
+        mime: attachment.mime.clone().unwrap_or_default(),
+        name: attachment.filename.clone().unwrap_or_default(),
+        size: attachment.filesize.unwrap_or(0),
+        width: attachment.width.unwrap_or(0),
+        height: attachment.height.unwrap_or(0),
+        duration_ms: attachment.duration_ms.unwrap_or(0),
+        preview_url: attachment.preview_url.clone(),
+    })
+}
+
+async fn pump(
+    mailbox: Mailbox,
+    mut dgw_events: mpsc::UnboundedReceiver<DgwEvent>,
+    events: mpsc::UnboundedSender<Event>,
+) {
+    while let Some(event) = dgw_events.recv().await {
+        match event {
+            DgwEvent::Data { stream, data } => {
+                let response: Response = match serde_json::from_slice(&data) {
+                    Ok(response) => response,
+                    Err(e) => {
+                        tracing::debug!(stream, "not a lightspeed response: {e}");
+                        continue;
+                    }
+                };
+                tracing::debug!(stream, request_id = ?response.request_id, sp = ?response.sp, "lightspeed response");
+                if !response.payload.starts_with('{') {
+                    continue;
+                }
+                let calls = match program::parse(&response.payload) {
+                    Ok(calls) => calls,
+                    Err(e) => {
+                        diag!("an answer was not read: {}", e.reason());
+                        continue;
+                    }
+                };
+                let rows = crate::ls::sp::rows(&calls);
+                let out = {
+                    let mut inner = mailbox.lock();
+                    let answered = response
+                        .request_id
+                        .and_then(|id| inner.pending_syncs.remove(&id));
+                    let listed = inner.synced.contains(&DB_MAILBOX);
+                    let out = inner.apply(rows, listed && answered.is_none(), listed);
+                    if let Some((database, _)) = answered {
+                        inner.synced.insert(database);
+                    }
+                    (out, answered)
+                };
+                let (out, answered) = out;
+                // A first sync answers with a snapshot and a cursor; the
+                // server pushes changes only to a sync resumed from it.
+                if let Some((database, false)) = answered {
+                    mailbox.sync(database);
+                }
+                mailbox.changed.notify_waiters();
+                for event in out {
+                    let _ = events.send(event);
+                }
+            }
+            DgwEvent::Opened { stream, params } => {
+                if params != br#"{"code":200}"# {
+                    diag!("the gateway refused a stream");
+                    tracing::warn!(
+                        stream,
+                        "gateway refused a stream: {}",
+                        String::from_utf8_lossy(&params)
+                    );
+                }
+            }
+            DgwEvent::Ended { .. } => {}
+            DgwEvent::Closed { reason, deauth } => {
+                let state = if deauth {
+                    ConnectionState::LoggedOut { reason }
+                } else {
+                    ConnectionState::Disconnected { reason }
+                };
+                let _ = events.send(Event::Connection { state });
+                mailbox.changed.notify_waiters();
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ME: i64 = 9;
+    const BOB: i64 = 7;
+
+    /// A call: its name, how many arguments, and those that are set.
+    type Named<'a> = (&'a str, usize, &'a [(usize, &'a str)]);
+
+    fn program(calls: &[Named]) -> Vec<Row> {
+        let calls: Vec<String> = calls
+            .iter()
+            .map(|(name, len, set)| {
+                let mut args = vec!["[9]".to_owned(); *len];
+                for (index, value) in *set {
+                    args[*index] = match value.parse::<i64>() {
+                        Ok(_) => format!(r#"[19,"{value}"]"#),
+                        Err(_) => format!(r#""{value}""#),
+                    };
+                }
+                format!(r#"[5,"{name}",{}]"#, args.join(","))
+            })
+            .collect();
+        let text = format!(r#"{{"name":null,"step":[1,{}]}}"#, calls.join(","));
+        crate::ls::sp::rows(&program::parse(&text).expect("a program"))
+    }
+
+    /// The two answers to a first sync of an account whose only chat is an
+    /// encrypted dialog: calls and argument positions as the server sent
+    /// them to a test account (2026-12-17), with made-up values.
+    fn mailbox_answer() -> Vec<Row> {
+        program(&[
+            ("truncateTablesForSyncGroup", 1, &[(0, "1")]),
+            ("updateThreadsRangesV2", 5, &[(0, "inbox"), (1, "0")]),
+            ("upsertInboxThreadsRange", 5, &[(0, "1"), (1, "1")]),
+        ])
+    }
+
+    fn encrypted_answer(kind: &str) -> Vec<Row> {
+        program(&[
+            ("hybridThreadDelete", 1, &[(0, "500")]),
+            (
+                "updateOrInsertThread",
+                113,
+                &[
+                    (0, "1700000002000"),
+                    (1, "1700000001000"),
+                    (7, "500"),
+                    (9, kind),
+                    (10, "inbox"),
+                    (14, "0"),
+                    (21, "9"),
+                    (83, "95"),
+                ],
+            ),
+            ("addParticipantIdToGroupThread", 15, &[(0, "500"), (1, "9")]),
+            ("addParticipantIdToGroupThread", 15, &[(0, "500"), (1, "7")]),
+            (
+                "verifyContactRowExists",
+                20,
+                &[(0, "7"), (1, "1"), (3, "Bob Test")],
+            ),
+            (
+                "verifyHybridThreadExists",
+                13,
+                &[(0, "500"), (1, "7"), (2, kind)],
+            ),
+            (
+                "updateThreadAuthorityAndMappingWithOTIDFromJID",
+                2,
+                &[(0, "7"), (1, "500")],
+            ),
+        ])
+    }
+
+    fn inner() -> Inner {
+        Inner {
+            me: ME,
+            ..Inner::default()
+        }
+    }
+
+    #[test]
+    fn a_new_login_lists_the_encrypted_dialogs_it_has_no_messages_of() {
+        let mut inner = inner();
+        inner.apply(mailbox_answer(), false, false);
+        assert!(inner.chats().is_empty());
+        inner.synced.insert(DB_MAILBOX);
+        // They come after the list was given out: an event each.
+        let events = inner.apply(encrypted_answer("15"), false, true);
+        let chats = inner.chats();
+        assert_eq!(chats.len(), 1);
+        let chat = &chats[0];
+        assert_eq!(chat.id, ChatId::encrypted_dialog(&BOB.to_string()));
+        assert_eq!(
+            (chat.kind, chat.title.as_str()),
+            (ChatKind::Dialog, "Bob Test")
+        );
+        assert_eq!(chat.last_activity_ms, 1_700_000_002_000);
+        assert_eq!(events, [Event::Chat { chat: chat.clone() }]);
+        assert_eq!((inner.counts().listed, inner.counts().encrypted), (1, 1));
+        // Its newest message on this device joins the row, not a second one.
+        let last = Message {
+            id: "m1".into(),
+            chat_id: chat.id.clone(),
+            sender_id: BOB.to_string(),
+            outgoing: false,
+            timestamp_ms: 1_700_000_003_000,
+            text: "hello".into(),
+            media: Vec::new(),
+            reply_to: None,
+            reactions: Vec::new(),
+            edited: false,
+            deleted: false,
+            service: false,
+            unreadable: false,
+        };
+        let list = crate::kept::chat_list(chats.clone(), vec![(chat.id.clone(), last)], |_| None);
+        assert_eq!(list.len(), 1);
+        assert_eq!(
+            (list[0].title.as_str(), list[0].snippet.as_str()),
+            ("Bob Test", "hello")
+        );
+        assert_eq!(list[0].last_activity_ms, 1_700_000_003_000);
+    }
+
+    #[test]
+    fn an_encrypted_group_is_listed_and_says_it_cannot_be_read() {
+        let mut inner = inner();
+        inner.apply(encrypted_answer("16"), false, false);
+        let chats = inner.chats();
+        assert_eq!(chats[0].id, ChatId::encrypted_group("7"));
+        assert_eq!(chats[0].kind, ChatKind::Group);
+        assert!(crate::kept::readable(&chats[0].id).is_err());
+    }
+
+    #[test]
+    fn an_encrypted_thread_without_an_address_is_counted_not_listed() {
+        let mut inner = inner();
+        let thread = &[(7, "500"), (9, "15"), (10, "inbox")];
+        inner.apply(
+            program(&[("updateOrInsertThread", 113, thread)]),
+            false,
+            false,
+        );
+        assert!(inner.chats().is_empty());
+        assert_eq!(inner.counts().left_out, 1);
+    }
+}

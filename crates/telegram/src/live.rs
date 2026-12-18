@@ -6,190 +6,38 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
-use serde::Serialize;
 use tdlib_rs::enums::{self, Update};
 use tdlib_rs::functions;
 
-use super::{
-    chat_preview, content_text, message_from_td, reactions_of, rt, ChatPreview, Message, Reaction,
-    Shared,
-};
+pub use crm_chat_core::{Connection, Folder, LiveEvent, Presence};
+
+use super::{chat_preview, content_text, message_from_td, reactions_of, rt, Shared};
 use crate::history::Change;
-use crate::media::{media_from_content, Media};
+use crate::media::media_from_content;
 
 /// The longest a poll waits for the first update.
 pub const POLL_WAIT: Duration = Duration::from_secs(25);
 /// Updates kept per account while nobody polls; older ones are dropped.
 const QUEUE_LIMIT: usize = 2_000;
 
-/// One change the page applies. Chat ids are namespaced like everywhere else
-/// (`account:chat`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "_tag", rename_all_fields = "camelCase")]
-pub enum LiveEvent {
-    /// A new message, incoming or sent from any device.
-    Message { chat_id: String, message: Message },
-    /// Telegram refused a message this account sent; `message` carries the
-    /// failure (and its new id).
-    SendFailed {
-        chat_id: String,
-        old_id: String,
-        message: Message,
-    },
-    /// A message this account sent got its server id.
-    Sent {
-        chat_id: String,
-        old_id: String,
-        message: Message,
-    },
-    Edited {
-        chat_id: String,
-        message_id: String,
-        text: String,
-        /// The new text's formatting and custom emoji.
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        entities: Vec<crate::Entity>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        media: Option<Media>,
-        /// A poll's new counts, votes or closing (`polls.rs`).
-        #[serde(skip_serializing_if = "Option::is_none")]
-        poll: Option<crate::Poll>,
-    },
-    Deleted {
-        chat_id: String,
-        message_ids: Vec<String>,
-        /// Of those, the ones this client keeps a copy of (`history.rs`):
-        /// they stay, marked deleted.
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        kept: Vec<String>,
-    },
-    /// A message was edited (its text or caption may follow as `Edited`).
-    WasEdited { chat_id: String, message_id: String },
-    /// A message's reactions changed, or a channel post's number of
-    /// comments (`comments`, when the update has it).
-    Reactions {
-        chat_id: String,
-        message_id: String,
-        reactions: Vec<Reaction>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        comments: Option<i32>,
-    },
-    /// A forum topic changed: its name, icon or state (`info`, from
-    /// `updateForumTopicInfo`), or whether it is pinned, read or muted
-    /// (`state`, from `updateForumTopic`) (`threads.rs`).
-    Topic {
-        chat_id: String,
-        topic_id: i32,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        info: Option<crate::threads::TopicInfo>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        state: Option<crate::threads::TopicState>,
-    },
-    /// The client's connection to Telegram.
-    Connection { state: Connection },
-    /// The account's Telegram folders, in its order.
-    Folders { folders: Vec<Folder> },
-    /// A message was pinned or unpinned in its chat.
-    Pinned {
-        chat_id: String,
-        message_id: String,
-        pinned: bool,
-    },
-    /// Secret media was opened (here or on another device): its timer runs.
-    Opened { chat_id: String, message_id: String },
-    /// The chat-list row changed (last message, unread, receipt, draft).
-    Preview { preview: ChatPreview },
-    /// A user's presence; `chat_id` is their private chat.
-    Status { chat_id: String, status: Presence },
-    /// Someone's activity in a chat: "typing…", "recording a voice
-    /// message…", or `Cancel` (`typing.rs`).
-    Activity(crate::typing::ChatActivity),
-    /// How far a download or upload is: `done` of `total` bytes.
-    Progress {
-        file_id: i32,
-        done: i64,
-        total: i64,
-        upload: bool,
-        complete: bool,
-    },
-    /// "Go to the first message": `loaded` of a chat's messages are on this
-    /// device, of about `total` (0 when Telegram does not say); `wait`
-    /// seconds Telegram asked to wait, 0 when not waiting (`backfill.rs`).
-    HistoryProgress {
-        chat_id: String,
-        loaded: u64,
-        total: u64,
-        wait: u64,
-    },
-    /// The background download of every chat: `done` of `total` chats,
-    /// the one it is on ("" between chats), a flood wait in seconds, and
-    /// whether this pass is through every chat.
-    Backfill {
-        done: u32,
-        total: u32,
-        current: String,
-        wait: u64,
-        finished: bool,
-    },
-}
-
-/// How the client is connected, as Telegram apps say it in their title:
-/// "Waiting for network…", "Connecting…", "Updating…", or nothing once
-/// `Ready`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub enum Connection {
-    WaitingForNetwork,
-    ConnectingToProxy,
-    Connecting,
-    Updating,
-    Ready,
-}
-
-impl From<&enums::ConnectionState> for Connection {
-    fn from(state: &enums::ConnectionState) -> Self {
-        match state {
-            enums::ConnectionState::WaitingForNetwork => Self::WaitingForNetwork,
-            enums::ConnectionState::ConnectingToProxy => Self::ConnectingToProxy,
-            enums::ConnectionState::Connecting => Self::Connecting,
-            enums::ConnectionState::Updating => Self::Updating,
-            enums::ConnectionState::Ready => Self::Ready,
-        }
+/// TDLib's connection state as the page names it.
+pub(crate) fn connection_of(state: &enums::ConnectionState) -> Connection {
+    match state {
+        enums::ConnectionState::WaitingForNetwork => Connection::WaitingForNetwork,
+        enums::ConnectionState::ConnectingToProxy => Connection::ConnectingToProxy,
+        enums::ConnectionState::Connecting => Connection::Connecting,
+        enums::ConnectionState::Updating => Connection::Updating,
+        enums::ConnectionState::Ready => Connection::Ready,
     }
 }
 
-/// One of the account's Telegram folders (Telegram's "chat folders").
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Folder {
-    pub id: i32,
-    pub title: String,
-    /// Telegram's icon name for it ("Custom", "Unread", "Bots", …).
-    pub icon: String,
-}
-
-impl From<&tdlib_rs::types::ChatFolderInfo> for Folder {
-    fn from(info: &tdlib_rs::types::ChatFolderInfo) -> Self {
-        Self {
-            id: info.id,
-            title: info.name.text.text.clone(),
-            icon: info.icon.name.clone(),
-        }
+/// One of TDLib's chat folders as the page shows it.
+pub(crate) fn folder_of(info: &tdlib_rs::types::ChatFolderInfo) -> Folder {
+    Folder {
+        id: info.id,
+        title: info.name.text.text.clone(),
+        icon: info.icon.name.clone(),
     }
-}
-
-/// A user's last-seen state, as Telegram shares it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "_tag", rename_all_fields = "camelCase")]
-pub enum Presence {
-    Online,
-    /// Unix seconds.
-    Offline {
-        was_online: i32,
-    },
-    Recently,
-    LastWeek,
-    LastMonth,
-    /// Never shared, a bot, or a deleted account.
-    Hidden,
 }
 
 pub fn presence(status: &enums::UserStatus) -> Presence {
@@ -260,6 +108,24 @@ pub(crate) fn report(shared: &Shared, client_id: i32, event: LiveEvent) {
         .send_modify(|tick| *tick = tick.wrapping_add(1));
 }
 
+/// Queues a file's progress; only its newest reaches the page.
+pub(crate) fn file_progress(shared: &Shared, client_id: i32, event: LiveEvent) {
+    let LiveEvent::Progress { file_id, .. } = event else {
+        return;
+    };
+    shared
+        .live
+        .lock()
+        .expect("live")
+        .entry(client_id)
+        .or_default()
+        .progress
+        .insert(file_id, event);
+    shared
+        .live_tick
+        .send_modify(|tick| *tick = tick.wrapping_add(1));
+}
+
 fn account_for(shared: &Shared, client_id: i32) -> Option<String> {
     shared
         .ids
@@ -280,7 +146,7 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
     let mut kept = Vec::new();
     let event = match update {
         Update::ConnectionState(update) => {
-            let state = Connection::from(&update.state);
+            let state = connection_of(&update.state);
             shared
                 .connection
                 .lock()
@@ -292,7 +158,7 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
             let folders = update
                 .chat_folders
                 .iter()
-                .map(Folder::from)
+                .map(folder_of)
                 .collect::<Vec<_>>();
             shared
                 .folders
@@ -388,6 +254,7 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
             let media = media_from_content(&update.new_content);
             let entities = crate::rich::content_entities(&update.new_content);
             let poll = crate::polls::poll_of(&update.new_content);
+            let link_preview = crate::link_preview::link_preview_of(&update.new_content);
             let text = content_text(update.new_content);
             let shown = media
                 .as_ref()
@@ -405,6 +272,7 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
                 text,
                 entities,
                 poll,
+                link_preview,
             })
         }
         Update::MessageEdited(update) => Some(LiveEvent::WasEdited {
@@ -428,14 +296,14 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
         Update::ForumTopicInfo(update) => Some(LiveEvent::Topic {
             chat_id: chat(update.info.chat_id),
             topic_id: update.info.forum_topic_id,
-            info: Some(crate::threads::TopicInfo::from(&update.info)),
+            info: Some(crate::threads::topic_info_of(&update.info)),
             state: None,
         }),
         Update::ForumTopic(update) => Some(LiveEvent::Topic {
             chat_id: chat(update.chat_id),
             topic_id: update.forum_topic_id,
             info: None,
-            state: Some(crate::threads::TopicState::from(&update)),
+            state: Some(crate::threads::topic_state_of(&update)),
         }),
         // A forum seen as topics or as messages (here or in another app).
         Update::ChatViewAsTopics(update) => {
@@ -576,16 +444,7 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
             }
             let progress = progress(&update.file);
             if let Some(event) = progress {
-                let mut queues = shared.live.lock().expect("live");
-                queues
-                    .entry(client_id)
-                    .or_default()
-                    .progress
-                    .insert(update.file.id, event);
-                drop(queues);
-                shared
-                    .live_tick
-                    .send_modify(|tick| *tick = tick.wrapping_add(1));
+                file_progress(shared, client_id, event);
             }
             return;
         }

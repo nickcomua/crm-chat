@@ -20,6 +20,7 @@ import type { Html } from 'effect/ui/html'
 import type { ChatLine, LiveEvent, StoredFace } from './chatFace'
 import { type Model, mediaLabel, sendDraft } from './main'
 import { Message } from './message'
+import { canInChat } from './networks'
 import { richText } from './richText'
 import type { ScheduleState } from './scheduled'
 import {
@@ -277,7 +278,8 @@ export const applyScheduleLive = (step: Step, event: LiveEvent): Step => {
       }))
     }
     case 'Edited': {
-      const { chatId, messageId, text, entities, media, poll } = event
+      const { chatId, messageId, text, entities, media, poll, linkPreview } =
+        event
       return evolveList(step, chatId, list => ({
         ...list,
         lines: list.lines.map(line =>
@@ -288,6 +290,7 @@ export const applyScheduleLive = (step: Step, event: LiveEvent): Step => {
                 ...(entities === undefined ? {} : { entities }),
                 ...(media === undefined ? {} : { media }),
                 ...(poll === undefined ? {} : { poll }),
+                ...(linkPreview === undefined ? {} : { linkPreview }),
               }
             : line,
         ),
@@ -597,7 +600,13 @@ export const sendMenu = (model: Model, h: Html.H<Message>) => {
   ) {
     return null
   }
-  const online = offersWhenOnline(model, menu.chatId)
+  // What the chat's network takes (networks.ts).
+  const silent = canInChat(model, menu.chatId, 'silent')
+  const scheduled = canInChat(model, menu.chatId, 'scheduled')
+  if (!silent && !scheduled) {
+    return null
+  }
+  const online = scheduled && offersWhenOnline(model, menu.chatId)
   return h.div.children(
     h.button
       .class('fixed inset-0 z-90 cursor-default border-0 bg-transparent')
@@ -612,18 +621,22 @@ export const sendMenu = (model: Model, h: Html.H<Message>) => {
       })
       .attrs({ role: 'menu', 'aria-label': 'Send options' })
       .children(
-        menuItem(
-          'Send without sound',
-          silentIcon(h),
-          Message.ClickedSendSilently(),
-          h,
-        ),
-        menuItem(
-          'Schedule message',
-          calendarIcon(h),
-          Message.ClickedScheduleMessage(),
-          h,
-        ),
+        silent
+          ? menuItem(
+              'Send without sound',
+              silentIcon(h),
+              Message.ClickedSendSilently(),
+              h,
+            )
+          : null,
+        scheduled
+          ? menuItem(
+              'Schedule message',
+              calendarIcon(h),
+              Message.ClickedScheduleMessage(),
+              h,
+            )
+          : null,
         online
           ? menuItem(
               'Send when online',

@@ -2,7 +2,18 @@ use std::future::Future;
 use std::pin::Pin;
 use tauri::Manager;
 
+mod discord;
 mod files;
+mod instagram;
+mod instagram_login;
+mod linkmedia;
+mod login_window;
+mod messenger;
+mod messenger_login;
+mod networks;
+mod tiktok;
+mod tiktok_login;
+mod whatsapp;
 
 /// A command's work as a heap future.
 ///
@@ -13,7 +24,9 @@ mod files;
 /// overflowed it at startup. Boxed, a command's own future holds only its
 /// arguments and a pointer; the work is built when the task first runs, on
 /// the async runtime.
-fn on_heap<F: Future>(work: F) -> Pin<Box<F>> {
+fn on_heap<'a, F: Future + Send + 'a>(
+    work: F,
+) -> Pin<Box<dyn Future<Output = F::Output> + Send + 'a>> {
     Box::pin(work)
 }
 
@@ -238,7 +251,7 @@ async fn telegram_file_path(
 
 /// The Downloads folder: the desktop's own (XDG's user-dirs on Linux), or
 /// `~/Downloads` where none is set.
-fn downloads(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+pub(crate) fn downloads(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     let path = app.path();
     path.download_dir()
         .or_else(|_| path.home_dir().map(|home| home.join("Downloads")))
@@ -258,16 +271,25 @@ async fn telegram_save_file(
 ) -> Result<String, String> {
     on_heap(async move {
         let source = client(&app)?.file_path(&id, file_id).await?;
-        let folder = downloads(&app)?;
-        let saved = tauri::async_runtime::spawn_blocking(move || {
-            files::save_copy(std::path::Path::new(&source), &folder, &name)
-        })
-        .await
-        .map_err(|_| "Could not save the file.".to_owned())?
-        .map_err(|error| format!("Could not save the file: {error}"))?;
-        Ok(files::shown(&saved))
+        save_to_downloads(&app, source, name).await
     })
     .await
+}
+
+/// Copies the file at `source` to the Downloads folder as `name`.
+async fn save_to_downloads(
+    app: &tauri::AppHandle,
+    source: String,
+    name: String,
+) -> Result<String, String> {
+    let folder = downloads(app)?;
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        files::save_copy(std::path::Path::new(&source), &folder, &name)
+    })
+    .await
+    .map_err(|_| "Could not save the file.".to_owned())?
+    .map_err(|error| format!("Could not save the file: {error}"))?;
+    Ok(files::shown(&saved))
 }
 
 /// A `tdfile:` request (files.rs): TDLib's copy of a file too big for the
@@ -280,9 +302,15 @@ async fn file_response(
     let Some(wanted) = files::wanted(request.uri().path()) else {
         return files::status(tauri::http::StatusCode::BAD_REQUEST);
     };
-    let path = match client(&app) {
-        Ok(client) => client.file_path(&wanted.account, wanted.file_id).await,
-        Err(error) => Err(error),
+    let path = if let Some(discord_path) =
+        discord::file_path_if_owned(&app, &wanted.account, wanted.file_id).await
+    {
+        discord_path
+    } else {
+        match client(&app) {
+            Ok(client) => client.file_path(&wanted.account, wanted.file_id).await,
+            Err(error) => Err(error),
+        }
     };
     let Ok(path) = path else {
         return files::status(tauri::http::StatusCode::NOT_FOUND);
@@ -1041,24 +1069,63 @@ fn stays_local(url: &tauri::Url) -> bool {
         || (cfg!(debug_assertions) && url.host_str() == Some("127.0.0.1"))
 }
 
+/// What the menu says this build is (web/src/build.ts). The Nix package's
+/// wrapper sets CRM_CHAT_BUILD, so a new commit re-wraps the app instead of
+/// rebuilding it. Only the app's own page gets it, not the login windows'
+/// sites.
+fn build_stamp() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    let plugin = tauri::plugin::Builder::<tauri::Wry>::new("build-stamp");
+    match std::env::var("CRM_CHAT_BUILD") {
+        Ok(stamp) if !stamp.is_empty() => plugin
+            .js_init_script(format!(
+                "if (location.protocol === 'tauri:' || location.hostname === 'tauri.localhost') \
+                 {{ globalThis.crmChatBuild = {}; }}",
+                serde_json::Value::String(stamp)
+            ))
+            .build(),
+        _ => plugin.build(),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("stay-local")
-                .on_navigation(|_, url| stays_local(url))
+                .on_navigation(|webview, url| {
+                    // Android's login windows hold themselves to their sites
+                    // (LoginPlugin.kt).
+                    #[cfg(desktop)]
+                    for login in [
+                        &messenger_login::LOGIN,
+                        &instagram_login::LOGIN,
+                        &tiktok_login::LOGIN,
+                    ] {
+                        if login.owns(webview.label()) {
+                            return login.allows(url);
+                        }
+                    }
+                    let _ = webview;
+                    stays_local(url)
+                })
                 .build(),
         )
+        .plugin(build_stamp())
+        .plugin(login_window::plugin())
         .manage(TelegramState {
             client: std::sync::Mutex::new(None),
         })
+        .manage(discord::DiscordState::new())
         .register_asynchronous_uri_scheme_protocol(files::SCHEME, |context, request, responder| {
             let app = context.app_handle().clone();
             tauri::async_runtime::spawn(async move {
                 responder.respond(file_response(app, request).await);
             });
         })
-        .invoke_handler(tauri::generate_handler![
+        // Each network's commands go to its client (networks.rs); these are
+        // Telegram's and the shell's own.
+        .invoke_handler(networks::handler(Box::new(tauri::generate_handler![
+            networks::networks,
             telegram_begin_login,
             telegram_submit_code,
             telegram_submit_password,
@@ -1079,6 +1146,8 @@ pub fn run() {
             telegram_upload_part,
             telegram_upload_abort,
             telegram_keep,
+            linkmedia::link_media_sites,
+            linkmedia::telegram_link_media,
             telegram_open_secret,
             telegram_presence,
             telegram_saved_messages,
@@ -1139,9 +1208,20 @@ pub fn run() {
             telegram_recent_stickers,
             telegram_set_sticker_pack_installed,
             telegram_send_sticker
-        ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        ])))
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // The networks' clients write what they still hold before the app
+            // ends, so their sessions stay whole.
+            if let tauri::RunEvent::Exit = event {
+                tauri::async_runtime::block_on(whatsapp::close());
+                tauri::async_runtime::block_on(messenger::close());
+                tauri::async_runtime::block_on(instagram::close());
+                tauri::async_runtime::block_on(discord::close(app));
+                tauri::async_runtime::block_on(tiktok::close());
+            }
+        });
 }
 
 #[cfg(test)]
@@ -1159,14 +1239,16 @@ mod tests {
         assert!(!allowed("http://tauri.localhost.example.com/"));
         assert!(!allowed("file:///etc/passwd"));
     }
-    /// The names of the Tauri commands this crate defines.
+    /// The names of the Tauri commands this crate defines, in every module
+    /// that has some (`networks::COMMAND_SOURCES`).
     fn defined() -> Vec<String> {
-        let source = include_str!("lib.rs");
-        source
-            .split("#[tauri::command]")
-            .skip(1)
+        super::networks::COMMAND_SOURCES
+            .iter()
+            .flat_map(|source| source.split("#[tauri::command]").skip(1))
             .filter_map(|after| {
-                let after = after.trim_start().strip_prefix("async fn ")?;
+                let after = after.trim_start();
+                let after = after.strip_prefix("pub(crate) ").unwrap_or(after);
+                let after = after.strip_prefix("async fn ")?;
                 Some(after.split('(').next()?.trim().to_owned())
             })
             .collect()

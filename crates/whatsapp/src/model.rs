@@ -1,0 +1,339 @@
+//! What this crate gives its caller: the account, its chats, their messages
+//! and media, and the live updates. The shapes follow the page model in
+//! `crates/telegram` (`Chat`, `ChatPreview`, `Message`, `Media`, `Reply`,
+//! `Reaction`, `AuthStep`, `LiveEvent`) so that mapping them is one step.
+//!
+//! Ids are WhatsApp's own: a chat id is the chat's JID without a device
+//! (`15551234567@s.whatsapp.net`, `1203…@g.us`, `1203…@newsletter`, or
+//! `…@lid` for a person known only by their LID), and a message id is the
+//! message's WhatsApp id, unique within its chat.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+/// What the chat with oneself is called. WhatsApp's apps say "Message
+/// yourself"; the page's word is Saved Messages.
+pub const SAVED_MESSAGES: &str = "Saved Messages";
+
+/// What kind of chat it is, in the glossary's words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChatKind {
+    /// A one-to-one chat with another person.
+    Dialog,
+    /// A group, including a community's groups and its announcement group.
+    Group,
+    /// A WhatsApp Channel (a newsletter): a broadcast chat.
+    Channel,
+    /// "Message yourself": the dialog with this account's own number.
+    Saved,
+}
+
+/// The logged-in account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Account {
+    /// The account's phone-number JID, without a device.
+    pub id: String,
+    /// The account's LID, when the server has given one.
+    pub lid: Option<String>,
+    /// The account's WhatsApp name (its push name), "" until known.
+    pub name: String,
+    /// The phone number, with a leading `+`.
+    pub phone: String,
+}
+
+/// One row of the chat list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Chat {
+    pub id: String,
+    pub title: String,
+    pub kind: ChatKind,
+    /// The last message's text, or what it carries ("Photo", "Voice
+    /// message"); "" when the chat has no message here yet.
+    pub text: String,
+    /// The last message's time (Unix seconds), or the chat's own time.
+    pub date: i64,
+    /// Unread incoming messages, as WhatsApp counts them.
+    pub unread: u32,
+    /// Marked unread by hand.
+    pub marked_unread: bool,
+    /// Pinned to the top of the chat list.
+    pub pinned: bool,
+    /// In WhatsApp's archive rather than the main list.
+    pub archived: bool,
+    /// Notifications are off.
+    pub muted: bool,
+    /// A community's group (or its announcement group): the community's id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub community: Option<String>,
+    /// A community itself. The phone shows a community as a folder of its
+    /// groups; this client keeps it out of the chat list's messages (it has
+    /// none of its own) and reports it so the page can decide later.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_community: bool,
+    /// What is typed but not sent, on this device (WhatsApp syncs none).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub draft: String,
+    /// The other side has read this account's messages up to this time
+    /// (Unix seconds); 0 when none is read.
+    #[serde(default)]
+    pub read_outbox: i64,
+}
+
+/// A message's author.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sender {
+    /// The author's JID (phone number or LID), without a device.
+    pub id: String,
+    /// The author's name as this account knows it: the address-book name,
+    /// else their WhatsApp name, else their phone number.
+    pub name: String,
+}
+
+/// The message a reply answers, as WhatsApp quotes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reply {
+    pub message_id: String,
+    /// The quoted message's author.
+    pub sender: String,
+    /// The quoted text, or what the quoted message carries.
+    pub text: String,
+}
+
+/// One emoji on a message: how many put it there, and whether this account
+/// did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reaction {
+    pub emoji: String,
+    pub count: u32,
+    pub chosen: bool,
+}
+
+/// How far an outgoing message got: WhatsApp's ticks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Receipt {
+    /// Incoming, or not known.
+    None,
+    /// The server has it (one tick).
+    Sent,
+    /// It reached the other side's phone (two ticks).
+    Delivered,
+    /// The other side read it (two blue ticks).
+    Read,
+    /// The other side played the voice or video message.
+    Played,
+}
+
+impl Receipt {
+    pub(crate) fn code(self) -> i64 {
+        match self {
+            Receipt::None => 0,
+            Receipt::Sent => 1,
+            Receipt::Delivered => 2,
+            Receipt::Read => 3,
+            Receipt::Played => 4,
+        }
+    }
+
+    pub(crate) fn from_code(code: i64) -> Receipt {
+        match code {
+            1 => Receipt::Sent,
+            2 => Receipt::Delivered,
+            3 => Receipt::Read,
+            4 => Receipt::Played,
+            _ => Receipt::None,
+        }
+    }
+}
+
+/// The media kinds of the page model (`crates/telegram`'s `MediaKind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MediaKind {
+    Photo,
+    Video,
+    /// A video WhatsApp plays as a looping GIF.
+    Animation,
+    Sticker,
+    /// A voice message (WhatsApp's push-to-talk audio, Opus in OGG).
+    Voice,
+    /// A round video message (WhatsApp's video note).
+    VideoNote,
+    Audio,
+    Document,
+}
+
+/// A message's media. The bytes stay on WhatsApp's CDN, encrypted, until
+/// [`crate::WhatsApp::download`] fetches and decrypts them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Media {
+    pub kind: MediaKind,
+    pub mime: String,
+    /// Bytes of the decrypted file.
+    pub size: u64,
+    pub width: u32,
+    pub height: u32,
+    /// Seconds, for video, voice and audio.
+    pub duration: u32,
+    /// A document's file name, "" otherwise.
+    pub name: String,
+    /// The small JPEG preview WhatsApp sends inside the message, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail: Option<Vec<u8>>,
+    /// A voice message's loudness over time as WhatsApp sends it (64
+    /// samples, 0–100). Empty when the sender sent none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waveform: Vec<u8>,
+    /// Shown once, then gone ("view once").
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub view_once: bool,
+}
+
+/// One message. `text` is the text or the media's caption.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Message {
+    pub id: String,
+    pub chat_id: String,
+    pub text: String,
+    pub outgoing: bool,
+    /// Unix seconds.
+    pub date: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender: Option<Sender>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<Media>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<Reply>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<Reaction>,
+    /// Messages sent together as an album share this id: the album's first
+    /// message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album: Option<String>,
+    pub edited: bool,
+    /// Deleted for everyone; this client kept what it had received.
+    pub deleted: bool,
+    pub forwarded: bool,
+    /// An outgoing message's ticks.
+    pub receipt: Receipt,
+    /// Something this client does not show yet (a poll, a location, a
+    /// contact card…): its WhatsApp name, so the page can say so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsupported: Option<String>,
+}
+
+/// One step of logging in. A linked device logs in by being linked from the
+/// phone: WhatsApp → Settings → Linked devices → Link a device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "_tag", rename_all_fields = "camelCase")]
+pub enum LoginStep {
+    /// A QR code to scan with the phone. `link` is the text the QR code
+    /// holds; `png` is the same code drawn as a PNG file. A new code comes
+    /// every 20 seconds (the first lasts 60).
+    Qr {
+        link: String,
+        png: PathBuf,
+        expires_in: u64,
+    },
+    /// The 8-character code to type on the phone after "Link with phone
+    /// number instead".
+    PairCode { code: String, expires_in: u64 },
+    /// No QR code is left and none is coming: call
+    /// [`crate::WhatsApp::login_again`] for new ones (WhatsApp Web's "Click
+    /// to reload the QR code").
+    QrExpired,
+    /// The phone linked this device.
+    LoggedIn { account: Account },
+    /// Linking failed.
+    Failed { error: String },
+}
+
+/// The connection to WhatsApp.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "_tag", rename_all_fields = "camelCase")]
+pub enum Connection {
+    /// Connected and logged in.
+    Ready,
+    /// Lost; the client reconnects by itself.
+    Reconnecting,
+    /// Logged out: unlinked from the phone, or the phone was away too long.
+    /// The account must be linked again.
+    LoggedOut { reason: String },
+    /// Another client with this session took over.
+    Replaced,
+    /// WhatsApp banned the account for a while.
+    Banned { reason: String },
+    /// WhatsApp no longer takes this version of the client: the login stands,
+    /// and works again once the app is updated.
+    Outdated,
+    /// WhatsApp turned the connection down for another reason, and the client
+    /// gave up.
+    Refused { reason: String },
+    /// The client is closed.
+    Closed,
+}
+
+/// One change for the page. Chat ids are WhatsApp chat ids (see the module
+/// docs); the page namespaces them by account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "_tag", rename_all_fields = "camelCase")]
+pub enum Update {
+    Login(LoginStep),
+    Connection(Connection),
+    /// A new message: incoming, or sent from another of the account's
+    /// devices.
+    Message {
+        message: Box<Message>,
+    },
+    /// A message sent from this client reached WhatsApp's server.
+    Sent {
+        message: Box<Message>,
+    },
+    /// A message's text or caption changed.
+    Edited {
+        chat_id: String,
+        message_id: String,
+        text: String,
+    },
+    /// Messages were deleted for everyone (or for this account on another
+    /// device). This client keeps them, marked deleted.
+    Deleted {
+        chat_id: String,
+        message_ids: Vec<String>,
+    },
+    /// A message's reactions changed.
+    Reactions {
+        chat_id: String,
+        message_id: String,
+        reactions: Vec<Reaction>,
+    },
+    /// Outgoing messages got further: delivered, read or played.
+    Receipt {
+        chat_id: String,
+        message_ids: Vec<String>,
+        receipt: Receipt,
+    },
+    /// A chat-list row changed or is new.
+    Chat {
+        chat: Chat,
+    },
+    /// A chat left the list (deleted on another device, or merged into the
+    /// same person's chat under their phone number).
+    ChatRemoved {
+        chat_id: String,
+    },
+    /// History arrived from the phone: after linking, or for
+    /// [`crate::WhatsApp::load_older`]. `progress` is the phone's percentage
+    /// when it says one.
+    History {
+        chats: u32,
+        messages: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        progress: Option<u32>,
+    },
+}

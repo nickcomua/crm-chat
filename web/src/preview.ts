@@ -1,4 +1,5 @@
 import * as Option from 'effect/Option'
+import * as Redacted from 'effect/Redacted'
 import { UiStruct } from 'effect/ui'
 
 import { type ChatLine, type Media, fileKey } from './chatFace'
@@ -23,6 +24,7 @@ const previewQrImage =
 const previewAccount = {
   id: 'preview',
   title: 'You',
+  network: 'telegram' as const,
   chats: [...fixtureChats],
 }
 
@@ -466,9 +468,107 @@ const previewModel = (screen: string): Model => {
   if (screen === 'chats') {
     return shell(base)
   }
+  // `?screen=networks`: the fixture chats on six accounts, one per network,
+  // so every row carries its network's mark and the tabs list the networks;
+  // `networks-whatsapp` with WhatsApp's tab chosen.
+  if (screen === 'networks' || screen === 'networks-whatsapp') {
+    const networks = ['telegram', 'whatsapp', 'instagram', 'discord'] as const
+    const accounts = [
+      ...networks.map((network, index) => ({
+        id: network,
+        title: 'You',
+        network,
+        chats: fixtureChats.filter((_, at) => at % 6 === index),
+      })),
+      {
+        id: 'messenger',
+        title: 'You',
+        network: 'messenger' as const,
+        chats: fixtureChats.filter((_, at) => at % 6 === 4),
+      },
+      {
+        id: 'tiktok',
+        title: 'You',
+        network: 'tiktok' as const,
+        chats: fixtureChats.filter((_, at) => at % 6 === 5),
+      },
+    ]
+    return UiStruct.evolve(shell(base), {
+      accounts: () => accounts,
+      selectedAccountId: () => 'telegram',
+      folder: () => (screen === 'networks' ? 'All' : 'n:whatsapp'),
+    })
+  }
+  // `?screen=add-account`: Add account's network list; `network-login` is
+  // WhatsApp's login view. `&app=1` as in the desktop and Android apps.
+  if (screen === 'add-account' || screen === 'network-login') {
+    return UiStruct.evolve(shell(base), {
+      inApp: () => readParam('app') === '1',
+      login: () =>
+        screen === 'add-account'
+          ? Login.Choosing()
+          : Login.Network({ network: 'whatsapp' }),
+    })
+  }
   if (screen === 'empty') {
     return UiStruct.evolve(shell(base), {
-      accounts: [{ id: 'preview', title: 'You', chats: [] }],
+      accounts: [
+        { id: 'preview', title: 'You', network: 'telegram', chats: [] },
+      ],
+    })
+  }
+  // `?screen=backup`: an encrypted Messenger chat that begins where this
+  // device's messages do; `backup-code`, `backup-pin` and
+  // `backup-unfinished` with the dialog.
+  if (screen.startsWith('backup')) {
+    const model = shell(base)
+    const ada = model.faces.find(face => face.id === 'ada')
+    const id = 'messenger:e:7'
+    return UiStruct.evolve(model, {
+      accounts: () => [
+        {
+          id: 'messenger',
+          title: 'You',
+          network: 'messenger' as const,
+          chats: [{ id, title: 'Ada', kind: 'Dialog' as const }],
+        },
+      ],
+      selectedAccountId: () => 'messenger',
+      maybeOpenChatId: Option.some(id),
+      faces: () =>
+        ada === undefined
+          ? []
+          : [
+              {
+                ...ada,
+                id,
+                history: 'Loaded' as const,
+                older: 'Complete' as const,
+              },
+            ],
+      backups: () => ({
+        messenger:
+          screen === 'backup-unfinished'
+            ? ('unfinished' as const)
+            : ('missing' as const),
+      }),
+      backupDialog: () =>
+        screen === 'backup'
+          ? Option.none()
+          : Option.some({
+              accountId: 'messenger',
+              chatId: id,
+              method:
+                screen === 'backup-pin' ? ('pin' as const) : ('code' as const),
+              secret: Redacted.make(''),
+              shown: false,
+              busy: 'No' as const,
+              check:
+                screen === 'backup-pin'
+                  ? Option.some({ pin: true, attempts: 8, refusal: null })
+                  : Option.none(),
+              error: '',
+            }),
     })
   }
   // `?screen=topics`, `topic` and `comments` (topicsPreview.ts).

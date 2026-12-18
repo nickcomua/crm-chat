@@ -31,6 +31,21 @@
   version = "6.0.13";
   # emsdk's emscripten-releases-tags.json: "6.0.13".
   releasesHash = "eb132757325583b787fe9414b09afea9442b72ad";
+  # emsdk publishes one binary release per Linux architecture.
+  inherit (stdenv.hostPlatform) system;
+  binariesBySystem = {
+    x86_64-linux = {
+      file = "wasm-binaries.tar.xz";
+      hash = "sha256-zaaAEBL/MxmlOREYJu0CqavX7/E1wu8mHIlByvWjdj4=";
+    };
+    aarch64-linux = {
+      file = "wasm-binaries-arm64.tar.xz";
+      hash = "sha256-GM0bnfDvG2w1ZI0kz/yFljdKnAL5Q86OHSz0aN5QM7U=";
+    };
+  };
+  binaries =
+    binariesBySystem.${system}
+    or (throw "emscripten: no emsdk binary release for ${system}");
   # The zlib port, pinned to the version tools/ports/zlib.py names. The build
   # is offline, so it is seeded into the ports cache with the
   # `.emscripten_url` marker emscripten checks before downloading.
@@ -45,8 +60,8 @@ in
     inherit version;
 
     src = fetchurl {
-      url = "https://storage.googleapis.com/webassembly/emscripten-releases-builds/linux/${releasesHash}/wasm-binaries.tar.xz";
-      hash = "sha256-zaaAEBL/MxmlOREYJu0CqavX7/E1wu8mHIlByvWjdj4=";
+      url = "https://storage.googleapis.com/webassembly/emscripten-releases-builds/linux/${releasesHash}/${binaries.file}";
+      inherit (binaries) hash;
     };
 
     nativeBuildInputs = [autoPatchelfHook python3 nodejs];
@@ -123,6 +138,6 @@ in
       description = "Emscripten ${version} (emsdk release) with a prebuilt, frozen system library cache";
       homepage = "https://emscripten.org/";
       license = lib.licenses.mit;
-      platforms = ["x86_64-linux"];
+      platforms = ["x86_64-linux" "aarch64-linux"];
     };
   }

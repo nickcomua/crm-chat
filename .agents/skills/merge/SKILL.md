@@ -7,8 +7,6 @@ description: >-
   or landing changes, not for review, preparation, running checks alone, or
   skill setup.
 disable-model-invocation: true
-metadata:
-  delta-action: land
 ---
 
 # Merge workflow for `crm-chat`
@@ -19,22 +17,32 @@ Once invoked for an explicit merge request (including `/merge`), proceed directl
 
 ## Repository policy and constraints
 
-- `main` moves only by pull-request merge; a GitHub ruleset blocks direct pushes even for admins (`docs/project-context.md`, `docs/adr/0001-repo-cutover.md`). Never push directly to `main`, and never push to a `local` backlink remote. Publish only to `origin`.
+- `main` moves only by pull-request merge; a GitHub ruleset blocks direct pushes even for admins (`docs/project-context.md`, `docs/adr/0001-repo-cutover.md`). Never push directly to `main`. Publish only to the GitHub remote (`<remote>`, below); never push to any other remote, such as a local mirror.
 - Do not open or update a pull request until the full local CI pass succeeds on this machine (`AGENTS.md`, `docs/project-context.md`, `.github/workflows/check.yml`). A partial test, lint, or build run is not a substitute.
 - Do not commit secrets, dotenv files, BWS tokens, or Telegram credentials (`docs/secrets.md`, `docs/project-context.md`).
 - Keep all terminal commands non-interactive: prefix Git commands that can open an editor (`commit`, `merge`, `rebase`) with `GIT_EDITOR=true`, use `git --no-optional-locks status`, and never start an interactive rebase.
 - The feature branch is kept rebased on `main`, never merged with it. After a rebase, publish the feature branch with `git push --force-with-lease`; never force-push `main`.
 
+## Find the GitHub remote
+
+Do not assume the GitHub remote is named `origin`. Before any fetch or push, find the remote whose URL is `github.com/nickcomua/crm-chat` (HTTPS or SSH, with or without `.git`):
+
+```sh
+git remote -v | awk '$2 ~ /github\.com[:\/]nickcomua\/crm-chat(\.git)?$/ && $3 == "(push)" { print $1; exit }'
+```
+
+Throughout this skill, `<remote>` stands for that name. Substitute it literally in every command; shell variables do not carry over between separate tool calls. If no remote matches, stop and report that nothing has merged.
+
 ## 0. Rebase onto `main` first
 
 Before anything else (preflight, committing, CI), rebase the current branch onto the latest `main`:
 
-1. `git fetch origin main`
+1. `git fetch <remote> main`
 2. If `HEAD` is on `main` or detached, create the feature branch first (`git checkout -b nick/<short-slug>`) so the rebase never moves `main`.
-3. `GIT_EDITOR=true git rebase --autostash origin/main` (`--autostash` carries uncommitted work across the rebase and restores it afterwards).
+3. `GIT_EDITOR=true git rebase --autostash <remote>/main` (`--autostash` carries uncommitted work across the rebase and restores it afterwards).
 4. Resolve conflicts as described in Step 3's conflict rules, then `GIT_EDITOR=true git rebase --continue`. If the intended result is ambiguous, `git rebase --abort`, report that nothing has merged, and stop.
 
-Continue with Step 1 only once the branch contains `origin/main` (`git merge-base --is-ancestor origin/main HEAD`).
+Continue with Step 1 only once the branch contains `<remote>/main` (`git merge-base --is-ancestor <remote>/main HEAD`).
 
 ## 1. Preflight checks
 
@@ -44,15 +52,15 @@ Run read-only checks to confirm the environment and target rules before changing
    - `git --version`
    - `nix --version`
    - `gh auth status` (must be authenticated to `github.com` with repo access)
-2. Verify remotes and target ruleset on `origin`:
-   - `git remote -v` — confirm `origin` points to `nickcomua/crm-chat`.
+2. Verify the remote and the target ruleset:
+   - `git remote get-url <remote>` — confirm it points to `nickcomua/crm-chat` on `github.com`.
    - `gh api repos/nickcomua/crm-chat --jq '{default_branch, allow_merge_commit, allow_squash_merge, allow_rebase_merge, delete_branch_on_merge}'`
    - `gh api repos/nickcomua/crm-chat/rules/branches/main` — verify current required status checks (currently `check`), strict up-to-date policy, allowed merge methods, and review/thread-resolution requirements.
 3. Inspect current working tree and branch state:
    - `git --no-optional-locks status`
    - `git rev-parse --abbrev-ref HEAD`
 
-Stop and report that changes have not merged if required tools or `gh` authentication are missing, `origin` is misconfigured, or there are no changes to merge relative to `origin/main`.
+Stop and report that changes have not merged if required tools or `gh` authentication are missing, no remote points to `github.com/nickcomua/crm-chat`, or there are no changes to merge relative to `<remote>/main`.
 
 ## 2. Prepare branch and commits
 
@@ -64,16 +72,16 @@ Stop and report that changes have not merged if required tools or `gh` authentic
    - Stage and commit the requested changes with `GIT_EDITOR=true git commit -m "<clear subject>"`.
    - Nix flakes evaluate Git-tracked files only (`flake.nix`), so every added file that belongs to the change must be tracked and committed before running local CI.
 
-## 3. Sync with `origin/main` and handle conflicts
+## 3. Sync with `<remote>/main` and handle conflicts
 
 1. Fetch the latest `main`:
-   - `git fetch origin main`
-2. Check whether the feature branch contains `origin/main`:
-   - `git merge-base --is-ancestor origin/main HEAD`
-   - Because `main` enforces a strict up-to-date required status-check policy, update the branch whenever it is behind `origin/main` (Step 0 normally did this already; `main` may have moved since):
-     - `GIT_EDITOR=true git rebase --autostash origin/main`, never a merge of `main` into the branch. A branch already pushed is then published with `git push --force-with-lease` (Step 5).
+   - `git fetch <remote> main`
+2. Check whether the feature branch contains `<remote>/main`:
+   - `git merge-base --is-ancestor <remote>/main HEAD`
+   - Because `main` enforces a strict up-to-date required status-check policy, update the branch whenever it is behind `<remote>/main` (Step 0 normally did this already; `main` may have moved since):
+     - `GIT_EDITOR=true git rebase --autostash <remote>/main`, never a merge of `main` into the branch. A branch already pushed is then published with `git push --force-with-lease` (Step 5).
 3. **Conflict resolution preference — automatic when intent is clear**:
-   - If conflicts occur, inspect every conflicted file and resolve them automatically when the intended result is clear, preserving unrelated changes from `origin/main`.
+   - If conflicts occur, inspect every conflicted file and resolve them automatically when the intended result is clear, preserving unrelated changes from `<remote>/main`.
    - If the intended result is ambiguous, resolving requires choosing between competing behaviors, resolution would be unsafe, or checks fail after resolution, abort/leave a clean report and stop—report that changes have not merged, describe the conflicting files and ambiguity, and wait for the user's decision.
    - After resolving clear conflicts, continue the rebase (`GIT_EDITOR=true git rebase --continue`).
 
@@ -104,12 +112,13 @@ Verification rules and fallbacks:
 
 1. Record the exact commit being verified and merged:
    - `head_sha=$(git rev-parse HEAD)`
-2. Push the feature branch to `origin`:
-   - `git push -u origin HEAD`, or `git push --force-with-lease -u origin HEAD` when the branch was already pushed and has since been rebased.
+2. Push the feature branch to `<remote>`:
+   - `git push -u <remote> HEAD`, or `git push --force-with-lease -u <remote> HEAD` when the branch was already pushed and has since been rebased.
 3. Find an existing open pull request for this branch targeting `main`, or create one:
    - `gh pr list --head "$(git rev-parse --abbrev-ref HEAD)" --base main --state open --json number,url,headRefOid`
    - If none exists, create one non-interactively:
-     - `gh pr create --base main --head "$(git rev-parse --abbrev-ref HEAD)" --title "<concise PR title>" --body "<summary of changes and local CI verification>"`
+     - `gh pr create --base main --head "$(git rev-parse --abbrev-ref HEAD)" --title "<concise PR title>" --body "<body>"`, where the body summarizes the changes and the local CI verification and ends with this exact final line:
+       `🤖 Generated with [Claude Code](https://claude.com/claude-code)`
    - Confirm the PR's `headRefOid` matches `$head_sha`.
 
 ## 6. Verify all required remote checks and PR gates
@@ -128,7 +137,7 @@ Never assume checks will pass or merge while required checks are pending, failin
    - All review threads are resolved and any required approvals (including any extra approval required by ruleset rules) are satisfied.
    - `mergeStateStatus` is `CLEAN` (not `BEHIND`, `DIRTY`, `BLOCKED`, or `UNSTABLE`).
 4. If `mergeStateStatus` is `BEHIND` because `main` advanced while checks ran:
-   - Return to Step 3 to update with `origin/main`, re-run the full Step 4 local CI pass, push the updated tip, and re-verify Step 6 on the new `$head_sha`.
+   - Return to Step 3 to update with `<remote>/main`, re-run the full Step 4 local CI pass, push the updated tip, and re-verify Step 6 on the new `$head_sha`.
 5. If a remote check fails, an unresolved review thread exists, or an approval gate blocks merging:
    - If it is a fixable code/CI failure within scope, fix it locally, re-run Step 4, push, and re-verify Step 6.
    - Otherwise, stop and report clearly that the changes have **not** been merged and state the exact blocker.
@@ -141,6 +150,6 @@ Never assume checks will pass or merge while required checks are pending, failin
    - Remote head branch deletion is handled automatically by the repository's `delete_branch_on_merge` setting; do not fail the workflow if the remote branch is already gone after merge.
 2. Verify the merged state at the destination:
    - `gh pr view <pr-number> --json state,mergedAt,mergeCommit,baseRefName,url` — confirm `state` is `"MERGED"`, `baseRefName` is `"main"`, and `mergeCommit.oid` is present.
-   - `git fetch origin main`
-   - `git merge-base --is-ancestor "<merge-commit-oid>" origin/main` — confirm the merge commit is on `origin/main`.
-3. Report the merged PR URL, target branch (`main`), merge commit SHA, and verified local and remote checks. If any step failed before reaching verified `MERGED` state on `origin/main`, report explicitly that the changes have **not** been merged and explain why.
+   - `git fetch <remote> main`
+   - `git merge-base --is-ancestor "<merge-commit-oid>" <remote>/main` — confirm the merge commit is on `<remote>/main`.
+3. Report the merged PR URL, target branch (`main`), merge commit SHA, and verified local and remote checks. If any step failed before reaching verified `MERGED` state on `<remote>/main`, report explicitly that the changes have **not** been merged and explain why.

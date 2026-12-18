@@ -1,0 +1,92 @@
+syntax = "proto2";
+package wa_msg_application;
+
+import "WACommon.proto";
+message MessageApplication {
+  optional MessageApplication_Payload payload = 1;
+  optional MessageApplication_Metadata metadata = 2;
+}
+
+message MessageApplication_Metadata {
+  oneof ephemeral {
+    MessageApplication_EphemeralSetting chatEphemeralSetting = 1;
+    MessageApplication_Metadata_EphemeralSettingMap ephemeralSettingList = 2;
+    bytes ephemeralSharedSecret = 3;
+  }
+  optional uint32 forwardingScore = 5;
+  optional bool isForwarded = 6;
+  optional .wa_common.SubProtocol businessMetadata = 7;
+  optional bytes frankingKey = 8;
+  optional int32 frankingVersion = 9;
+  optional MessageApplication_Metadata_QuotedMessage quotedMessage = 10;
+  optional MessageApplicationMetadataThreadType threadType = 11;
+  optional string readonlyMetadataDataclass = 12;
+  optional string groupId = 13;
+  optional uint32 groupSize = 14;
+  optional uint32 groupIndex = 15;
+  optional string botResponseId = 16;
+  optional string collapsibleId = 17;
+  optional string secondaryOtid = 18;
+}
+
+message MessageApplication_Metadata_QuotedMessage {
+  optional string stanzaId = 1;
+  optional string remoteJid = 2;
+  optional string participant = 3;
+  optional MessageApplication_Payload payload = 4;
+}
+
+message MessageApplication_Metadata_EphemeralSettingMap {
+  optional string chatJid = 1;
+  optional MessageApplication_EphemeralSetting ephemeralSetting = 2;
+}
+
+message MessageApplication_Payload {
+  oneof content {
+    MessageApplication_Content coreContent = 1;
+    MessageApplication_Signal signal = 2;
+    MessageApplication_ApplicationData applicationData = 3;
+    MessageApplication_SubProtocolPayload subProtocol = 4;
+  }
+}
+
+message MessageApplication_SubProtocolPayload {
+  oneof subProtocol {
+    .wa_common.SubProtocol consumerMessage = 2;
+    .wa_common.SubProtocol businessMessage = 3;
+    .wa_common.SubProtocol paymentMessage = 4;
+    .wa_common.SubProtocol multiDevice = 5;
+    .wa_common.SubProtocol voip = 6;
+    .wa_common.SubProtocol armadillo = 7;
+  }
+  optional .wa_common.FutureProofBehavior futureProof = 1;
+}
+
+message MessageApplication_ApplicationData {
+}
+
+message MessageApplication_Signal {
+}
+
+message MessageApplication_Content {
+}
+
+message MessageApplication_EphemeralSetting {
+  optional uint32 ephemeralExpiration = 2;
+  optional int64 ephemeralSettingTimestamp = 3;
+  optional MessageApplicationEphemeralSettingEphemeralityType ephemeralityType = 5;
+  optional bool isEphemeralSettingReset = 4;
+}
+
+enum MessageApplicationMetadataThreadType {
+  MESSAGE_APPLICATION_METADATA_THREAD_TYPE_DEFAULT = 0;
+  MESSAGE_APPLICATION_METADATA_THREAD_TYPE_VANISH_MODE = 1;
+  MESSAGE_APPLICATION_METADATA_THREAD_TYPE_DISAPPEARING_MESSAGES = 2;
+}
+
+enum MessageApplicationEphemeralSettingEphemeralityType {
+  MESSAGE_APPLICATION_EPHEMERAL_SETTING_EPHEMERALITY_TYPE_UNKNOWN = 0;
+  MESSAGE_APPLICATION_EPHEMERAL_SETTING_EPHEMERALITY_TYPE_SEEN_ONCE = 1;
+  MESSAGE_APPLICATION_EPHEMERAL_SETTING_EPHEMERALITY_TYPE_SEEN_BASED_WITH_TIMER = 2;
+  MESSAGE_APPLICATION_EPHEMERAL_SETTING_EPHEMERALITY_TYPE_SEND_BASED_WITH_TIMER = 3;
+}

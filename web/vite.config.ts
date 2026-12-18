@@ -25,7 +25,7 @@ const devTdlibPlugin = (): Plugin => ({
     const root = process.env.CRM_CHAT_TELEGRAM_WEB
     if (root === undefined) {
       server.config.logger.warn(
-        'CRM_CHAT_TELEGRAM_WEB is unset; Telegram login will fail',
+        'CRM_CHAT_TELEGRAM_WEB is unset (on aarch64 use `nix develop .#web`); Telegram login will fail',
       )
       return
     }
@@ -165,8 +165,8 @@ export default defineConfig({
   // (/crm-chat/). The desktop shell, `vite dev` and `vite preview` serve the
   // site at the root.
   base: process.env.CRM_CHAT_BASE ?? '/',
-  // What the menu says this build is (the Nix build sets it: version,
-  // commit, date); `vite dev` is a development build.
+  // What the menu says this build is when nothing stamped it at run time
+  // (web/src/build.ts; the Nix builds do); `vite dev` is a development build.
   define: {
     __CRM_CHAT_BUILD__: JSON.stringify(process.env.CRM_CHAT_BUILD ?? 'dev'),
   },

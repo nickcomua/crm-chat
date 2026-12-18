@@ -1,0 +1,289 @@
+//! A window that shows a network's own login page (Messenger's, Instagram's,
+//! TikTok's), on the desktop and on Android.
+//!
+//! The window has none of the shell's commands (the capability names the
+//! main window only), goes to the network's own sites only, and keeps
+//! nothing on this device. The network's login module opens it, and reads
+//! its address, cookies and browser until the person is in.
+//!
+//! On the desktop it is a second webview window. On Android Tauri cannot
+//! read another window's cookies, so it is a WebView of the app's own, over
+//! the page (`LoginPlugin.kt`); this module is its only caller.
+
+use std::time::Duration;
+
+use serde::de::DeserializeOwned;
+use tauri::webview::Cookie;
+use tauri::Url;
+
+/// How long a window's page may take to answer a question.
+const ANSWER_WAIT: Duration = Duration::from_secs(5);
+
+/// A network's login.
+pub(crate) struct LoginPage {
+    /// The window's label before the account's id. Contains `-login-`.
+    pub label: &'static str,
+    pub title: &'static str,
+    pub page: &'static str,
+    /// The sites the window may go to, each with its subdomains.
+    pub sites: &'static [&'static str],
+}
+
+impl LoginPage {
+    fn label(&self, id: &str) -> String {
+        format!("{}{id}", self.label)
+    }
+
+    /// Whether the window may show `url`.
+    pub(crate) fn allows(&self, url: &Url) -> bool {
+        if url.scheme() == "about" {
+            return true;
+        }
+        url.scheme() == "https"
+            && url.host_str().is_some_and(|host| {
+                self.sites.iter().any(|site| {
+                    host.strip_suffix(site)
+                        .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+                })
+            })
+    }
+
+    /// Whether a window is one of this network's logins.
+    #[cfg(any(desktop, test))]
+    pub(crate) fn owns(&self, label: &str) -> bool {
+        label.starts_with(self.label)
+    }
+}
+
+/// Asks the window's page. `None` when it does not answer, as it may not
+/// between two pages: the next poll asks again.
+pub(crate) fn ask<T: DeserializeOwned>(
+    window: &LoginWindow,
+    script: &str,
+) -> Result<Option<T>, String> {
+    let answer = window.ask(script)?;
+    Ok(answer.and_then(|json| serde_json::from_str(&json).ok()))
+}
+
+pub(crate) use shell::{plugin, LoginWindow};
+
+#[cfg(desktop)]
+mod shell {
+    use tauri::{Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+    use super::{Cookie, LoginPage, Url, ANSWER_WAIT};
+
+    /// An open login window. Its questions wait for the window's thread, so
+    /// never ask them on that thread.
+    #[derive(Clone)]
+    pub(crate) struct LoginWindow(WebviewWindow);
+
+    /// Nothing to set up on the desktop.
+    pub(crate) fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+        tauri::plugin::Builder::new("login-window").build()
+    }
+
+    fn text(error: tauri::Error) -> String {
+        error.to_string()
+    }
+
+    impl LoginWindow {
+        /// Opens an account's login, or brings the one it has to the front.
+        pub(crate) fn open(
+            app: &tauri::AppHandle,
+            login: &LoginPage,
+            id: &str,
+        ) -> Result<(), String> {
+            if let Some(Self(window)) = Self::get(app, login, id)? {
+                let _ = window.set_focus();
+                return Ok(());
+            }
+            let page = login.page.parse().expect("a fixed URL parses");
+            WebviewWindowBuilder::new(app, login.label(id), WebviewUrl::External(page))
+                .title(login.title)
+                .inner_size(480.0, 760.0)
+                .devtools(false)
+                // Each account logs in from a clean browser.
+                .incognito(true)
+                .build()
+                .map(|_| ())
+                .map_err(text)
+        }
+
+        /// An account's login window, while it is open.
+        pub(crate) fn get(
+            app: &tauri::AppHandle,
+            login: &LoginPage,
+            id: &str,
+        ) -> Result<Option<Self>, String> {
+            Ok(app.get_webview_window(&login.label(id)).map(Self))
+        }
+
+        pub(crate) fn url(&self) -> Result<Url, String> {
+            self.0.url().map_err(text)
+        }
+
+        /// The cookies the window would send to `site`.
+        pub(crate) fn cookies(&self, site: &str) -> Result<Vec<Cookie<'static>>, String> {
+            let site = site.parse().expect("a fixed URL parses");
+            self.0.cookies_for_url(site).map_err(text)
+        }
+
+        /// What `script` evaluates to in the window's page, as JSON.
+        pub(super) fn ask(&self, script: &str) -> Result<Option<String>, String> {
+            let (said, hears) = std::sync::mpsc::channel();
+            self.0
+                .eval_with_callback(script, move |json| {
+                    let _ = said.send(json);
+                })
+                .map_err(text)?;
+            Ok(hears.recv_timeout(ANSWER_WAIT).ok())
+        }
+
+        pub(crate) fn close(&self) {
+            let _ = self.0.destroy();
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+mod shell {
+    use serde::de::DeserializeOwned;
+    use serde::Deserialize;
+    use serde_json::{json, Value};
+    use tauri::plugin::PluginHandle;
+    use tauri::{Manager, Wry};
+
+    use super::{Cookie, LoginPage, Url, ANSWER_WAIT};
+
+    /// `LoginPlugin.kt`.
+    struct Windows(PluginHandle<Wry>);
+
+    #[derive(Deserialize)]
+    struct State {
+        url: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct Cookies {
+        cookies: Vec<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct Answer {
+        answer: Option<String>,
+    }
+
+    /// An open login window. Its questions wait for the app's main thread,
+    /// so never ask them on that thread.
+    #[derive(Clone)]
+    pub(crate) struct LoginWindow {
+        app: tauri::AppHandle,
+        label: String,
+    }
+
+    pub(crate) fn plugin() -> tauri::plugin::TauriPlugin<Wry> {
+        tauri::plugin::Builder::new("login-window")
+            .setup(|app, api| {
+                let windows = api.register_android_plugin("app.crmchat.android", "LoginPlugin")?;
+                app.manage(Windows(windows));
+                Ok(())
+            })
+            .build()
+    }
+
+    fn run<T: DeserializeOwned + Send + 'static>(
+        app: &tauri::AppHandle,
+        command: &'static str,
+        arguments: Value,
+    ) -> Result<T, String> {
+        let windows = app
+            .try_state::<Windows>()
+            .ok_or("The app cannot open a login window.")?;
+        windows
+            .0
+            .run_mobile_plugin(command, arguments)
+            .map_err(|error| error.to_string())
+    }
+
+    impl LoginWindow {
+        /// Opens an account's login, unless it is open.
+        pub(crate) fn open(
+            app: &tauri::AppHandle,
+            login: &LoginPage,
+            id: &str,
+        ) -> Result<(), String> {
+            run(
+                app,
+                "open",
+                json!({
+                    "label": login.label(id),
+                    "title": login.title,
+                    "url": login.page,
+                    "sites": login.sites,
+                }),
+            )
+        }
+
+        /// An account's login window, while it is open.
+        pub(crate) fn get(
+            app: &tauri::AppHandle,
+            login: &LoginPage,
+            id: &str,
+        ) -> Result<Option<Self>, String> {
+            let window = Self {
+                app: app.clone(),
+                label: login.label(id),
+            };
+            Ok(window.state()?.url.is_some().then_some(window))
+        }
+
+        fn state(&self) -> Result<State, String> {
+            run(&self.app, "state", json!({ "label": self.label }))
+        }
+
+        /// The page on screen; a blank one once the window is closed.
+        pub(crate) fn url(&self) -> Result<Url, String> {
+            let url = self.state()?.url;
+            let url = url.as_deref().unwrap_or("about:blank");
+            url.parse()
+                .map_err(|_| "an address that does not parse".to_owned())
+        }
+
+        /// The cookies the window would send to `site`.
+        pub(crate) fn cookies(&self, site: &str) -> Result<Vec<Cookie<'static>>, String> {
+            let arguments = json!({ "label": self.label, "url": site });
+            let found: Cookies = run(&self.app, "cookies", arguments)?;
+            Ok(found
+                .cookies
+                .into_iter()
+                .filter_map(|cookie| Cookie::parse(cookie).ok())
+                .collect())
+        }
+
+        /// What `script` evaluates to in the window's page, as JSON.
+        pub(super) fn ask(&self, script: &str) -> Result<Option<String>, String> {
+            // The page may go away before it answers, so do not wait for good.
+            let (said, hears) = std::sync::mpsc::channel();
+            let (app, arguments) = (
+                self.app.clone(),
+                json!({ "label": self.label, "script": script }),
+            );
+            tauri::async_runtime::spawn(async move {
+                let Some(windows) = app.try_state::<Windows>() else {
+                    return;
+                };
+                let answer = windows.0.run_mobile_plugin_async("ask", arguments).await;
+                let _ = said.send(answer.map_err(|error| error.to_string()));
+            });
+            match hears.recv_timeout(ANSWER_WAIT) {
+                Ok(answer) => answer.map(|answer: Answer| answer.answer),
+                Err(_) => Ok(None),
+            }
+        }
+
+        pub(crate) fn close(&self) {
+            let _ = run::<()>(&self.app, "close", json!({ "label": self.label }));
+        }
+    }
+}

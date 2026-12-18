@@ -20,6 +20,8 @@ mod polls_schedule;
 mod threads;
 
 const LOGIN_PROBE: &str = "login-probe";
+/// Other networks log in on a page in a window; Telegram has no such step.
+const LOGIN_WINDOW: &str = "Telegram asked for a login window, which it does not have";
 
 struct RemovedOnDrop(PathBuf);
 
@@ -162,6 +164,7 @@ fn shape() -> Result<(), String> {
     let account = crm_chat_telegram::Account {
         id: "account-1".to_owned(),
         title: "Telegram account".to_owned(),
+        network: crm_chat_telegram::Network::Telegram,
         chats: vec![
             crm_chat_telegram::Chat {
                 id: "account-1:7".to_owned(),
@@ -229,6 +232,7 @@ async fn qr_login(
         AuthStep::Code { .. } => {
             return Err("Telegram asked for a phone code during a QR login".into());
         }
+        AuthStep::Window { .. } => return Err(LOGIN_WINDOW.into()),
     };
     let confirmed = client.confirm_qr(approver, &link).await;
     drop(link);
@@ -243,6 +247,7 @@ async fn qr_login(
             Ok(AuthStep::Code { .. }) => {
                 return Err("Telegram asked for a phone code during a QR login".into());
             }
+            Ok(AuthStep::Window { .. }) => return Err(LOGIN_WINDOW.into()),
             Ok(AuthStep::Qr { .. }) => {}
             Err(error)
                 if error == "Telegram is still starting"
@@ -366,6 +371,7 @@ async fn login(slot: &str) -> Result<(), String> {
                 step = client.submit_password(slot, &password).await?;
             }
             AuthStep::Qr { .. } => return Err("QR login is not used by this command".into()),
+            AuthStep::Window { .. } => return Err(LOGIN_WINDOW.into()),
             AuthStep::Authorized { .. } => {
                 println!("login-test-account: saved account {slot}");
                 return Ok(());
@@ -1555,6 +1561,7 @@ mod tests {
         let account = crm_chat_telegram::Account {
             id: "account-1".to_owned(),
             title: "Ada".to_owned(),
+            network: crm_chat_telegram::Network::Telegram,
             chats: Vec::new(),
         };
         assert_eq!(
@@ -1568,6 +1575,7 @@ mod tests {
         let account = crm_chat_telegram::Account {
             id: "account-1".to_owned(),
             title: "Ada".to_owned(),
+            network: crm_chat_telegram::Network::Telegram,
             chats: vec![crm_chat_telegram::Chat {
                 id: "account-1:7".to_owned(),
                 title: "Ada".to_owned(),

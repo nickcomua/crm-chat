@@ -6,12 +6,13 @@
 //! around a found message and after it, so the open chat can jump there
 //! and scroll on.
 
-use serde::Serialize;
 use tdlib_rs::{enums, functions, types};
 
+pub use crm_chat_core::{FoundChat, FoundMessage};
+
 use super::{
-    chat_row, chat_tdlib_id, enrich, message_from_td, public_error, ChatPreview, Client, Message,
-    Sender, OLDER_PAGE,
+    chat_row, chat_tdlib_id, enrich, message_from_td, public_error, Client, Message, Sender,
+    OLDER_PAGE,
 };
 
 /// Results per search, as Telegram's apps show at first.
@@ -20,23 +21,6 @@ const SEARCH_LIMIT: i32 = 50;
 const MEMBER_LIMIT: i32 = 50;
 /// Messages on each side of a found one.
 const AROUND: i32 = 20;
-
-/// A chat a name search found: a row for the list, and whether it is only
-/// Telegram's (a public chat the account has not joined).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct FoundChat {
-    #[serde(flatten)]
-    pub row: ChatPreview,
-    pub global: bool,
-}
-
-/// A message a search found, with its chat.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FoundMessage {
-    pub chat_id: String,
-    pub message: Message,
-}
 
 impl Client {
     /// Chats whose name matches: the account's first, then Telegram's.

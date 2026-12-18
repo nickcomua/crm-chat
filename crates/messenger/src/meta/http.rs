@@ -1,0 +1,385 @@
+//! HTTP to Meta's sites as the browser that logged in: the same user agent
+//! and client hints, the account's cookies, and every `Set-Cookie` kept.
+//! Shared with Instagram.
+
+use std::sync::{Arc, Mutex};
+
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use serde::{Deserialize, Serialize};
+use url::Url;
+
+use super::cookies::CookieJar;
+use crate::Error;
+
+/// What the login browser sent about itself. Requests and the gateway
+/// socket repeat it, so the session keeps looking like that browser.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserIdentity {
+    pub user_agent: String,
+    /// `sec-ch-ua`, `sec-ch-ua-mobile`, `sec-ch-ua-platform` as the browser
+    /// sent them; empty for a browser without client hints (WebKit).
+    #[serde(default)]
+    pub client_hints: Vec<(String, String)>,
+    #[serde(default = "default_language")]
+    pub accept_language: String,
+}
+
+fn default_language() -> String {
+    "en-US,en;q=0.9".to_owned()
+}
+
+impl Default for BrowserIdentity {
+    /// Chromium 158 on Linux, the browser the development login uses.
+    fn default() -> Self {
+        Self {
+            user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36".to_owned(),
+            client_hints: vec![
+                (
+                    "sec-ch-ua".to_owned(),
+                    r#""Not.A/Brand";v="24", "Chromium";v="158""#.to_owned(),
+                ),
+                ("sec-ch-ua-mobile".to_owned(), "?0".to_owned()),
+                ("sec-ch-ua-platform".to_owned(), r#""Linux""#.to_owned()),
+            ],
+            accept_language: default_language(),
+        }
+    }
+}
+
+impl BrowserIdentity {
+    /// The headers every request carries.
+    pub fn headers(&self) -> Vec<(String, String)> {
+        let mut headers = vec![
+            ("user-agent".to_owned(), self.user_agent.clone()),
+            ("accept-language".to_owned(), self.accept_language.clone()),
+        ];
+        headers.extend(self.client_hints.iter().cloned());
+        headers
+    }
+}
+
+/// What kind of request the browser would be making, for its `accept` and
+/// `sec-fetch-*` headers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fetch {
+    /// A top-level page load.
+    Document,
+    /// `fetch`/XHR from the page on www.facebook.com.
+    Api,
+    /// An image, video or file from the CDN.
+    Media,
+    /// `fetch` from the page to another facebook.com host without
+    /// credentials (the browser's default for a cross-origin fetch): no
+    /// cookies.
+    CrossOrigin,
+}
+
+/// One account's HTTP client. Cheap to clone; clones share the cookie jar.
+#[derive(Clone)]
+pub struct Http {
+    client: reqwest::Client,
+    jar: Arc<Mutex<CookieJar>>,
+    identity: BrowserIdentity,
+    origin: Url,
+}
+
+/// The rustls configuration every connection uses: ring, Mozilla's roots.
+pub fn tls_config() -> rustls::ClientConfig {
+    let mut config = tls_config_http1();
+    // Offer HTTP/2 first, as Chrome does.
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    config
+}
+
+/// The same, offering HTTP/1.1 only: for WebSocket upgrades.
+pub fn tls_config_http1() -> rustls::ClientConfig {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .expect("ring supports the default TLS versions")
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    config
+}
+
+/// A response's body and final URL.
+pub struct Response {
+    pub status: u16,
+    pub url: Url,
+    pub headers: HeaderMap,
+    pub body: bytes::Bytes,
+}
+
+impl Response {
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+}
+
+impl Http {
+    /// `origin` is the site the page lives on (`https://www.facebook.com`).
+    pub fn new(jar: CookieJar, identity: BrowserIdentity, origin: Url) -> Result<Self, Error> {
+        let client = reqwest::Client::builder()
+            .tls_backend_preconfigured(tls_config())
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| Error::Http(format!("could not build the HTTP client: {e}")))?;
+        Ok(Self {
+            client,
+            jar: Arc::new(Mutex::new(jar)),
+            identity,
+            origin,
+        })
+    }
+
+    pub fn identity(&self) -> &BrowserIdentity {
+        &self.identity
+    }
+
+    pub fn origin(&self) -> &Url {
+        &self.origin
+    }
+
+    /// A copy of the cookies as they are now.
+    pub fn cookies(&self) -> CookieJar {
+        self.jar.lock().expect("cookie jar lock").clone()
+    }
+
+    pub fn cookie(&self, name: &str) -> Option<String> {
+        self.jar
+            .lock()
+            .expect("cookie jar lock")
+            .get(name)
+            .map(str::to_owned)
+    }
+
+    /// The `Cookie` header for `url`.
+    pub fn cookie_header(&self, url: &Url) -> Option<String> {
+        self.jar.lock().expect("cookie jar lock").header_for(url)
+    }
+
+    fn base_headers(&self, url: &Url, fetch: Fetch) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        let mut put = |name: &str, value: &str| {
+            if let (Ok(name), Ok(value)) = (
+                HeaderName::from_bytes(name.as_bytes()),
+                HeaderValue::from_str(value),
+            ) {
+                headers.insert(name, value);
+            }
+        };
+        for (name, value) in self.identity.headers() {
+            put(&name, &value);
+        }
+        let same_site = url.host_str() == self.origin.host_str();
+        match fetch {
+            Fetch::Document => {
+                put("accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8");
+                put("sec-fetch-dest", "document");
+                put("sec-fetch-mode", "navigate");
+                put("sec-fetch-site", "none");
+                put("sec-fetch-user", "?1");
+                put("upgrade-insecure-requests", "1");
+            }
+            Fetch::Api => {
+                put("accept", "*/*");
+                put("origin", self.origin.as_str().trim_end_matches('/'));
+                put("referer", self.origin.as_str());
+                put("sec-fetch-dest", "empty");
+                put("sec-fetch-mode", "cors");
+                put(
+                    "sec-fetch-site",
+                    if same_site {
+                        "same-origin"
+                    } else {
+                        "same-site"
+                    },
+                );
+            }
+            Fetch::CrossOrigin => {
+                put("accept", "*/*");
+                put("origin", self.origin.as_str().trim_end_matches('/'));
+                put("referer", self.origin.as_str());
+                put("sec-fetch-dest", "empty");
+                put("sec-fetch-mode", "cors");
+                put("sec-fetch-site", "same-site");
+            }
+            Fetch::Media => {
+                put("accept", "*/*");
+                put("referer", self.origin.as_str());
+                put("sec-fetch-dest", "empty");
+                put("sec-fetch-mode", "cors");
+                put("sec-fetch-site", "cross-site");
+            }
+        }
+        if fetch != Fetch::CrossOrigin {
+            if let Some(cookie) = self.cookie_header(url) {
+                put("cookie", &cookie);
+            }
+        }
+        headers
+    }
+
+    /// Sends a request and keeps the cookies it sets. Follows up to ten
+    /// redirects by hand, so cookies set on the way are kept too.
+    pub async fn send(
+        &self,
+        method: reqwest::Method,
+        url: Url,
+        fetch: Fetch,
+        extra: &[(&str, String)],
+        body: Option<Body>,
+    ) -> Result<Response, Error> {
+        let mut url = url;
+        let mut method = method;
+        let mut body = body;
+        for _ in 0..10 {
+            let mut headers = self.base_headers(&url, fetch);
+            put_headers(&mut headers, extra);
+            let mut request = self
+                .client
+                .request(method.clone(), url.clone())
+                .headers(headers);
+            request = match body.take() {
+                Some(Body::Form(pairs)) => request
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(encode(&pairs)),
+                Some(Body::Bytes { content_type, data }) => {
+                    request.header("content-type", content_type).body(data)
+                }
+                Some(Body::Multipart(form)) => request.multipart(form),
+                None => request,
+            };
+            let response = request.send().await.map_err(|e| failed(&url, &e))?;
+            self.keep_cookies(&url, response.headers());
+            let status = response.status();
+            if status.is_redirection() {
+                let Some(location) = response
+                    .headers()
+                    .get("location")
+                    .and_then(|l| l.to_str().ok())
+                else {
+                    return Err(Error::Http(format!("{url}: redirect without a location")));
+                };
+                url = url
+                    .join(location)
+                    .map_err(|e| Error::Http(format!("{url}: bad redirect {location}: {e}")))?;
+                if status != reqwest::StatusCode::TEMPORARY_REDIRECT
+                    && status != reqwest::StatusCode::PERMANENT_REDIRECT
+                {
+                    method = reqwest::Method::GET;
+                }
+                continue;
+            }
+            let headers = response.headers().clone();
+            let body = response.bytes().await.map_err(|e| cut_short(&url, &e))?;
+            return Ok(Response {
+                status: status.as_u16(),
+                url,
+                headers,
+                body,
+            });
+        }
+        Err(Error::Http(format!("{url}: too many redirects")))
+    }
+
+    /// Posts a form as the page does, once, for requests that must not
+    /// reach the server twice: over a connection of its own, so that no
+    /// stale one fails and is tried again, with the client's own retries
+    /// off, and without following a redirect.
+    pub async fn post_once(
+        &self,
+        url: Url,
+        extra: &[(&str, String)],
+        form: Vec<(String, String)>,
+    ) -> Result<Response, Error> {
+        let client = reqwest::Client::builder()
+            .tls_backend_preconfigured(tls_config())
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .pool_max_idle_per_host(0)
+            .timeout(ONCE_TIMEOUT)
+            .build()
+            .map_err(|e| Error::Http(format!("could not build the HTTP client: {e}")))?;
+        let mut headers = self.base_headers(&url, Fetch::Api);
+        put_headers(&mut headers, extra);
+        let response = client
+            .post(url.clone())
+            .headers(headers)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(encode(&form))
+            .send()
+            .await
+            .map_err(|e| failed(&url, &e))?;
+        self.keep_cookies(&url, response.headers());
+        let (status, headers) = (response.status().as_u16(), response.headers().clone());
+        let body = response.bytes().await.map_err(|e| cut_short(&url, &e))?;
+        Ok(Response {
+            status,
+            url,
+            headers,
+            body,
+        })
+    }
+
+    fn keep_cookies(&self, url: &Url, headers: &HeaderMap) {
+        let mut jar = self.jar.lock().expect("cookie jar lock");
+        for value in headers.get_all("set-cookie") {
+            if let Ok(value) = value.to_str() {
+                jar.apply_set_cookie(url, value);
+            }
+        }
+    }
+
+    pub async fn get(&self, url: Url, fetch: Fetch) -> Result<Response, Error> {
+        self.send(reqwest::Method::GET, url, fetch, &[], None).await
+    }
+}
+
+/// How long one request sent with [`Http::post_once`] may take.
+const ONCE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn put_headers(headers: &mut HeaderMap, extra: &[(&str, String)]) {
+    for (name, value) in extra {
+        if let (Ok(name), Ok(value)) = (
+            HeaderName::from_bytes(name.as_bytes()),
+            HeaderValue::from_str(value),
+        ) {
+            headers.insert(name, value);
+        }
+    }
+}
+
+fn encode(form: &[(String, String)]) -> String {
+    url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(form)
+        .finish()
+}
+
+/// First what happened: the rest stays out of the log (`diag`).
+fn failed(url: &Url, e: &reqwest::Error) -> Error {
+    let what = if e.is_timeout() {
+        "timed out"
+    } else if e.is_connect() {
+        "could not connect"
+    } else {
+        "the request failed"
+    };
+    Error::Http(format!("{what}: {url}: {e}"))
+}
+
+fn cut_short(url: &Url, e: &reqwest::Error) -> Error {
+    Error::Http(format!("the answer was cut short: {url}: {e}"))
+}
+
+/// A request body.
+pub enum Body {
+    Form(Vec<(String, String)>),
+    Bytes { content_type: String, data: Vec<u8> },
+    Multipart(reqwest::multipart::Form),
+}

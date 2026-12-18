@@ -1,0 +1,1170 @@
+//! WhatsApp accounts as the page sees them: the page model in `crm-chat-core`,
+//! for the desktop and Android shells' `whatsapp_*` commands
+//! (`desktop/src/whatsapp.rs`, contract in `desktop/src/networks.rs`).
+//!
+//! Each account lives in its own directory under the root the shell gives
+//! (`<app data>/whatsapp/<account id>/`), named by the id the page chose
+//! when it began the login. Chat ids are namespaced by the account
+//! (`<account id>:<WhatsApp chat JID>`), so every account's chats share
+//! the one chat list. Media is named by a number (`file_id`) this store
+//! hands out per message.
+//!
+//! Message ids are WhatsApp's own (`3EB0…`), not numbers: the page reads a
+//! chat's `readOutbox` as a time (Unix seconds) for such ids, the moment up
+//! to which the other side has read this account's messages.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use base64::Engine;
+use crm_chat_core as core;
+use tokio::sync::{mpsc, Notify};
+
+use crate::model::{self, ChatKind, Connection, LoginStep, MediaKind, Update};
+use crate::{Options, WhatsApp};
+
+/// How long `updates` waits for something to happen.
+const POLL_WAIT: Duration = Duration::from_secs(25);
+/// How long `begin_login` waits for WhatsApp's first QR code.
+const FIRST_QR_WAIT: Duration = Duration::from_secs(30);
+/// The newest messages a chat opens with, and an older page's size, as
+/// Telegram's (`crates/telegram`).
+const HISTORY_LIMIT: usize = 40;
+const OLDER_PAGE: usize = 100;
+/// The most `file` hands the page at once, as base64.
+const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+/// The most a file to send may be. WhatsApp allows more; the page streams
+/// it in pieces, and sending reads it whole.
+const MAX_UPLOAD_BYTES: u64 = 100 * 1024 * 1024;
+/// The most one piece of a streamed file may carry, decoded.
+const MAX_PIECE_BYTES: usize = 8 * 1024 * 1024;
+/// Where an account keeps its downloaded media, and the pieces of files the
+/// page streams before sending them.
+const FILES: &str = "files";
+const PARTS: &str = "crm-chat-parts";
+
+/// Every WhatsApp account this device keeps.
+pub struct Accounts {
+    root: PathBuf,
+    open: tokio::sync::Mutex<HashMap<String, Arc<Live>>>,
+}
+
+/// One open account: the client, and what the page has not fetched yet.
+struct Live {
+    id: String,
+    whatsapp: WhatsApp,
+    events: Mutex<Vec<core::LiveEvent>>,
+    notify: Notify,
+    login: Mutex<Login>,
+    connection: Mutex<core::Connection>,
+    pump: Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+/// Where linking stands.
+#[derive(Debug, Default)]
+struct Login {
+    /// The current QR code's text.
+    link: Option<String>,
+    /// WhatsApp gave out its last QR code: new ones need a reconnect.
+    expired: bool,
+    linked: bool,
+    failed: Option<String>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// An account id as the page makes them (a UUID): letters, digits, `-` and
+/// `_`, so it names one directory and nothing else.
+fn valid_id(id: &str) -> Result<(), String> {
+    let ok = !id.is_empty()
+        && id.len() <= 80
+        && id.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        });
+    if ok {
+        Ok(())
+    } else {
+        Err("account id is not a local identifier".into())
+    }
+}
+
+fn namespaced(account: &str, chat: &str) -> String {
+    format!("{account}:{chat}")
+}
+
+/// A page chat id's WhatsApp part, when it is this account's.
+fn local<'a>(account: &str, chat_id: &'a str) -> Result<&'a str, String> {
+    chat_id
+        .strip_prefix(account)
+        .and_then(|rest| rest.strip_prefix(':'))
+        .filter(|rest| !rest.is_empty())
+        .ok_or_else(|| "chat is not this account's".to_owned())
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    base64::engine::general_purpose::STANDARD.decode(text).ok()
+}
+
+fn clamp(value: i64) -> i32 {
+    i32::try_from(value.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).unwrap_or_default()
+}
+
+fn kind(kind: ChatKind) -> core::ChatKind {
+    match kind {
+        ChatKind::Dialog => core::ChatKind::Dialog,
+        ChatKind::Group => core::ChatKind::Group,
+        ChatKind::Channel => core::ChatKind::Channel,
+        ChatKind::Saved => core::ChatKind::Saved,
+    }
+}
+
+fn media_kind(kind: MediaKind) -> core::MediaKind {
+    match kind {
+        MediaKind::Photo => core::MediaKind::Photo,
+        MediaKind::Video => core::MediaKind::Video,
+        MediaKind::Animation => core::MediaKind::Animation,
+        MediaKind::Sticker => core::MediaKind::Sticker,
+        MediaKind::Voice => core::MediaKind::Voice,
+        MediaKind::VideoNote => core::MediaKind::VideoNote,
+        MediaKind::Audio => core::MediaKind::Audio,
+        MediaKind::Document => core::MediaKind::Document,
+    }
+}
+
+/// A chat-list row.
+fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
+    // The sort key: newest activity first. Pinned chats come first by
+    // their own flag.
+    let order = chat.date.max(0).to_string();
+    core::ChatPreview {
+        id: namespaced(account, &chat.id),
+        text: chat.text.clone(),
+        date: clamp(chat.date),
+        unread: i32::try_from(chat.unread).unwrap_or(i32::MAX),
+        receipt: core::Receipt::None,
+        draft: chat.draft.clone(),
+        photo: None,
+        mini: None,
+        title: chat.title.clone(),
+        kind: kind(chat.kind),
+        pinned: chat.pinned,
+        archived: chat.archived,
+        order,
+        muted: chat.muted,
+        folders: Vec::new(),
+        marked_unread: chat.marked_unread,
+        read_outbox: chat.read_outbox.to_string(),
+        auto_delete: 0,
+        can_delete_for_all: false,
+        forum: false,
+        thread: None,
+        scheduled: false,
+    }
+}
+
+fn account_of(id: &str, whatsapp: &WhatsApp) -> Option<core::Account> {
+    let account = whatsapp.account()?;
+    let chats = whatsapp
+        .chats()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|chat| !chat.is_community)
+        .map(|chat| core::Chat {
+            id: namespaced(id, &chat.id),
+            title: chat.title,
+            kind: kind(chat.kind),
+        })
+        .collect();
+    Some(core::Account {
+        id: id.to_owned(),
+        title: if account.name.is_empty() {
+            account.phone
+        } else {
+            account.name
+        },
+        network: core::Network::WhatsApp,
+        chats,
+    })
+}
+
+impl Live {
+    fn new(id: &str, whatsapp: WhatsApp) -> Self {
+        let linked = whatsapp.account().is_some();
+        let connection = if whatsapp.logged_out() {
+            core::Connection::LoggedOut
+        } else {
+            core::Connection::Connecting
+        };
+        Self {
+            id: id.to_owned(),
+            whatsapp,
+            events: Mutex::new(Vec::new()),
+            notify: Notify::new(),
+            login: Mutex::new(Login {
+                linked,
+                ..Login::default()
+            }),
+            connection: Mutex::new(connection),
+            pump: Mutex::new(None),
+        }
+    }
+
+    fn push(&self, events: impl IntoIterator<Item = core::LiveEvent>) {
+        let mut queue = lock(&self.events);
+        let before = queue.len();
+        queue.extend(events);
+        if queue.len() > before {
+            drop(queue);
+            self.notify.notify_one();
+        }
+    }
+
+    /// A message as the page draws it, its media numbered.
+    fn message(&self, message: &model::Message) -> Result<core::Message, String> {
+        let media = match &message.media {
+            Some(media) => {
+                let file_id = self
+                    .whatsapp
+                    .inner
+                    .store
+                    .write(|db| db.file_id(&message.chat_id, &message.id))
+                    .map_err(|error| error.to_string())?;
+                Some(core::Media {
+                    kind: media_kind(media.kind),
+                    file_id: i32::try_from(file_id).map_err(|_| "too many files".to_owned())?,
+                    thumb_file_id: None,
+                    mini: media.thumbnail.as_deref().map(base64_encode),
+                    width: i32::try_from(media.width).unwrap_or(0),
+                    height: i32::try_from(media.height).unwrap_or(0),
+                    duration: i32::try_from(media.duration).unwrap_or(0),
+                    name: media.name.clone(),
+                    mime: media.mime.clone(),
+                    size: i64::try_from(media.size).unwrap_or(i64::MAX),
+                    caption: message.text.clone(),
+                    secret: false,
+                    spoiler: false,
+                    destruct: None,
+                    kept: false,
+                    waveform: Vec::new(),
+                    destroyed: false,
+                    set_id: None,
+                    listened: false,
+                })
+            }
+            None => None,
+        };
+        // What this client cannot draw yet still says what it was.
+        let text = match (&message.unsupported, message.text.is_empty(), &media) {
+            (Some(kind), true, None) => format!("{}: not supported here yet", label(kind)),
+            _ => message.text.clone(),
+        };
+        Ok(core::Message {
+            id: message.id.clone(),
+            text,
+            outgoing: message.outgoing,
+            date: clamp(message.date),
+            media,
+            sender: message.sender.as_ref().map(|sender| core::Sender {
+                id: sender.id.clone(),
+                name: sender.name.clone(),
+            }),
+            reply: message.reply.as_ref().map(|reply| core::Reply {
+                message_id: reply.message_id.clone(),
+                chat_id: String::new(),
+                sender: reply.sender.clone(),
+                text: reply.text.clone(),
+            }),
+            album: message.album.clone(),
+            edited: message.edited,
+            reactions: reactions(&message.reactions),
+            deleted: message.deleted,
+            ..core::Message::default()
+        })
+    }
+
+    fn preview_of(&self, chat_id: &str) -> Option<core::LiveEvent> {
+        let chat = self.whatsapp.chat(chat_id).ok()?;
+        (!chat.is_community).then(|| core::LiveEvent::Preview {
+            preview: preview(&self.id, &chat),
+        })
+    }
+
+    /// One of the client's updates, as the page's live events.
+    fn apply(&self, update: Update) -> Vec<core::LiveEvent> {
+        let id = &self.id;
+        match update {
+            Update::Login(step) => {
+                let mut login = lock(&self.login);
+                match step {
+                    LoginStep::Qr { link, .. } => {
+                        login.link = Some(link);
+                        login.expired = false;
+                    }
+                    LoginStep::QrExpired => login.expired = true,
+                    LoginStep::LoggedIn { .. } => login.linked = true,
+                    LoginStep::Failed { error } => login.failed = Some(error),
+                    LoginStep::PairCode { .. } => {}
+                }
+                Vec::new()
+            }
+            Update::Connection(connection) => {
+                let state = match connection {
+                    Connection::Ready => core::Connection::Ready,
+                    Connection::Reconnecting => core::Connection::Connecting,
+                    Connection::LoggedOut { .. } => core::Connection::LoggedOut,
+                    Connection::Replaced => core::Connection::Replaced,
+                    Connection::Banned { .. } => core::Connection::Banned,
+                    Connection::Outdated => core::Connection::Outdated,
+                    Connection::Refused { .. } => core::Connection::Refused,
+                    Connection::Closed => core::Connection::WaitingForNetwork,
+                };
+                *lock(&self.connection) = state;
+                vec![core::LiveEvent::Connection { state }]
+            }
+            Update::Message { message } => match self.message(&message) {
+                Ok(page) => vec![core::LiveEvent::Message {
+                    chat_id: namespaced(id, &message.chat_id),
+                    message: page,
+                }],
+                Err(error) => {
+                    log::warn!("whatsapp page: {error}");
+                    Vec::new()
+                }
+            },
+            Update::Sent { message } => match self.message(&message) {
+                Ok(page) => vec![core::LiveEvent::Sent {
+                    chat_id: namespaced(id, &message.chat_id),
+                    old_id: message.id.clone(),
+                    message: page,
+                }],
+                Err(error) => {
+                    log::warn!("whatsapp page: {error}");
+                    Vec::new()
+                }
+            },
+            Update::Edited {
+                chat_id,
+                message_id,
+                text,
+            } => vec![core::LiveEvent::Edited {
+                chat_id: namespaced(id, &chat_id),
+                message_id,
+                text,
+                entities: Vec::new(),
+                media: None,
+                poll: None,
+                link_preview: None,
+            }],
+            Update::Deleted {
+                chat_id,
+                message_ids,
+            } => vec![core::LiveEvent::Deleted {
+                chat_id: namespaced(id, &chat_id),
+                // This client keeps what it received, marked deleted.
+                kept: message_ids.clone(),
+                message_ids,
+            }],
+            Update::Reactions {
+                chat_id,
+                message_id,
+                reactions: list,
+            } => vec![core::LiveEvent::Reactions {
+                chat_id: namespaced(id, &chat_id),
+                message_id,
+                reactions: reactions(&list),
+                comments: None,
+            }],
+            // Ticks follow the chat's `readOutbox`.
+            Update::Receipt { chat_id, .. } => self.preview_of(&chat_id).into_iter().collect(),
+            Update::Chat { chat } => {
+                if chat.is_community {
+                    Vec::new()
+                } else {
+                    vec![core::LiveEvent::Preview {
+                        preview: preview(id, &chat),
+                    }]
+                }
+            }
+            Update::ChatRemoved { .. } => Vec::new(),
+            // A history chunk may touch any chat: every row again.
+            Update::History { .. } => self
+                .whatsapp
+                .chats()
+                .unwrap_or_default()
+                .iter()
+                .filter(|chat| !chat.is_community)
+                .map(|chat| core::LiveEvent::Preview {
+                    preview: preview(id, chat),
+                })
+                .collect(),
+        }
+    }
+}
+
+fn reactions(list: &[model::Reaction]) -> Vec<core::Reaction> {
+    list.iter()
+        .map(|reaction| core::Reaction {
+            emoji: reaction.emoji.clone(),
+            count: i32::try_from(reaction.count).unwrap_or(i32::MAX),
+            chosen: reaction.chosen,
+            custom: None,
+        })
+        .collect()
+}
+
+/// What an unsupported message was, in words.
+fn label(kind: &str) -> &'static str {
+    match kind {
+        "location" | "liveLocation" => "Location",
+        "contact" | "contacts" => "Contact",
+        "poll" => "Poll",
+        "event" => "Event",
+        "groupInvite" => "Group invite",
+        "call" => "Call",
+        _ => "Message",
+    }
+}
+
+async fn pump(live: std::sync::Weak<Live>, mut updates: mpsc::UnboundedReceiver<Update>) {
+    while let Some(update) = updates.recv().await {
+        let Some(live) = live.upgrade() else {
+            break;
+        };
+        let events = live.apply(update);
+        live.push(events);
+    }
+}
+
+fn fresh_part_name() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or_default();
+    format!("{nanos}-{}", NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+/// Part `name` of an account, when it is a name `fresh_part_name` makes.
+fn part_path(account: &Path, name: &str) -> Result<PathBuf, String> {
+    let valid = !name.is_empty()
+        && name.len() <= 48
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'-');
+    if valid {
+        Ok(account.join(PARTS).join(name))
+    } else {
+        Err("FILE_INVALID".into())
+    }
+}
+
+impl Accounts {
+    /// The accounts under `root`; none is opened until `restore` or
+    /// `begin_login`.
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            open: tokio::sync::Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn dir(&self, id: &str) -> PathBuf {
+        self.root.join(id)
+    }
+
+    async fn live(&self, id: &str) -> Result<Arc<Live>, String> {
+        valid_id(id)?;
+        self.open
+            .lock()
+            .await
+            .get(id)
+            .cloned()
+            .ok_or_else(|| "WhatsApp account is not open".to_owned())
+    }
+
+    /// Opens an account's client (connecting it) and starts passing its
+    /// updates on.
+    async fn start(&self, id: &str) -> Result<Arc<Live>, String> {
+        valid_id(id)?;
+        let mut open = self.open.lock().await;
+        if let Some(live) = open.get(id) {
+            return Ok(live.clone());
+        }
+        let (whatsapp, updates) = WhatsApp::open(self.dir(id), Options::default())
+            .await
+            .map_err(|error| error.to_string())?;
+        let live = Arc::new(Live::new(id, whatsapp));
+        *lock(&live.pump) = Some(tokio::spawn(pump(Arc::downgrade(&live), updates)));
+        open.insert(id.to_owned(), live.clone());
+        Ok(live)
+    }
+
+    /// The accounts this device keeps, connecting: every directory under the
+    /// root holding a linked session. One WhatsApp logged out stays, readable
+    /// and not connecting, for the person to remove.
+    pub async fn restore(&self) -> Result<Vec<core::Account>, String> {
+        let entries = match std::fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error.to_string()),
+        };
+        let mut ids: Vec<String> = entries
+            .flatten()
+            .filter(|entry| entry.path().join(crate::session::SESSION_DB).is_file())
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|id| valid_id(id).is_ok())
+            .collect();
+        ids.sort();
+        let mut accounts = Vec::new();
+        for id in ids {
+            match self.start(&id).await {
+                Ok(live) => match account_of(&id, &live.whatsapp) {
+                    Some(account) => accounts.push(account),
+                    // Never linked (a login given up): nothing to keep.
+                    None => {
+                        let _ = self.forget(&id).await;
+                    }
+                },
+                Err(error) => log::warn!("whatsapp: restore {id}: {error}"),
+            }
+        }
+        Ok(accounts)
+    }
+
+    /// Starts linking a new account `id`: WhatsApp's first QR code, to scan
+    /// with the phone (Settings → Linked devices → Link a device).
+    pub async fn begin_login(&self, id: &str) -> Result<core::AuthStep, String> {
+        let live = self.start(id).await?;
+        let deadline = tokio::time::Instant::now() + FIRST_QR_WAIT;
+        loop {
+            if let Some(step) = self.login_step(&live)? {
+                return Ok(step);
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err("WhatsApp sent no QR code".into());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// Where linking stands, at once: the current QR code, or the account
+    /// once the phone linked it.
+    pub async fn poll(&self, id: &str) -> Result<core::AuthStep, String> {
+        let live = self.live(id).await?;
+        let expired = std::mem::take(&mut lock(&live.login).expired);
+        if expired {
+            // WhatsApp Web's "Click to reload the QR code", done for the
+            // person while they look at the code.
+            let whatsapp = live.whatsapp.clone();
+            tokio::spawn(async move {
+                if let Err(error) = whatsapp.login_again().await {
+                    log::warn!("whatsapp: new QR codes: {error}");
+                }
+            });
+        }
+        self.login_step(&live)?
+            .ok_or_else(|| "WhatsApp sent no QR code".to_owned())
+    }
+
+    fn login_step(&self, live: &Live) -> Result<Option<core::AuthStep>, String> {
+        let login = lock(&live.login);
+        if let Some(error) = &login.failed {
+            return Err(error.clone());
+        }
+        if login.linked {
+            drop(login);
+            return Ok(account_of(&live.id, &live.whatsapp)
+                .map(|account| core::AuthStep::Authorized { account }));
+        }
+        Ok(login.link.as_ref().map(|link| core::AuthStep::Qr {
+            id: live.id.clone(),
+            link: link.clone(),
+        }))
+    }
+
+    /// Unlinks the account from the phone (or gives up linking it) and
+    /// forgets everything this device kept of it.
+    pub async fn logout(&self, id: &str) -> Result<(), String> {
+        valid_id(id)?;
+        let live = self.open.lock().await.remove(id);
+        if let Some(live) = live {
+            if live.whatsapp.account().is_some() {
+                if let Err(error) = live.whatsapp.logout().await {
+                    log::warn!("whatsapp: logout: {error}");
+                }
+            }
+            live.whatsapp.close().await;
+            if let Some(pump) = lock(&live.pump).take() {
+                pump.abort();
+            }
+        }
+        self.forget(id).await
+    }
+
+    /// Disconnects every open account, letting each write what it still
+    /// holds (Signal sessions, app state) before the process ends. Sessions
+    /// stay linked.
+    pub async fn close(&self) {
+        let open: Vec<Arc<Live>> = self
+            .open
+            .lock()
+            .await
+            .drain()
+            .map(|(_, live)| live)
+            .collect();
+        for live in open {
+            live.whatsapp.close().await;
+            if let Some(pump) = lock(&live.pump).take() {
+                pump.abort();
+            }
+        }
+    }
+
+    async fn forget(&self, id: &str) -> Result<(), String> {
+        valid_id(id)?;
+        if let Some(live) = self.open.lock().await.remove(id) {
+            live.whatsapp.close().await;
+            if let Some(pump) = lock(&live.pump).take() {
+                pump.abort();
+            }
+        }
+        match tokio::fs::remove_dir_all(self.dir(id)).await {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    pub async fn load_account(&self, id: &str) -> Result<core::Account, String> {
+        let live = self.live(id).await?;
+        account_of(id, &live.whatsapp).ok_or_else(|| "WhatsApp account is not linked".into())
+    }
+
+    /// The chat with oneself: WhatsApp's "Message yourself".
+    pub async fn saved_messages(&self, id: &str) -> Result<core::Chat, String> {
+        let live = self.live(id).await?;
+        let chat = live
+            .whatsapp
+            .saved_chat()
+            .map_err(|error| error.to_string())?;
+        Ok(core::Chat {
+            id: namespaced(id, &chat.id),
+            title: chat.title,
+            kind: kind(chat.kind),
+        })
+    }
+
+    pub async fn chat_previews(&self, id: &str) -> Result<Vec<core::ChatPreview>, String> {
+        let live = self.live(id).await?;
+        Ok(live
+            .whatsapp
+            .chats()
+            .map_err(|error| error.to_string())?
+            .iter()
+            .filter(|chat| !chat.is_community)
+            .map(|chat| preview(id, chat))
+            .collect())
+    }
+
+    /// A chat's newest messages, or up to a page older than `before`,
+    /// oldest first.
+    pub async fn messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        before: Option<&str>,
+    ) -> Result<Vec<core::Message>, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        let limit = if before.is_some() {
+            OLDER_PAGE
+        } else {
+            HISTORY_LIMIT
+        };
+        let mut page = live
+            .whatsapp
+            .history(chat, before, limit)
+            .map_err(|error| error.to_string())?;
+        page.reverse();
+        page.iter().map(|message| live.message(message)).collect()
+    }
+
+    /// The account's live events: waits up to 25 s for one, then returns
+    /// everything queued. The page's first poll gets the connection state at
+    /// once.
+    pub async fn updates(&self, id: &str, first: bool) -> Result<Vec<core::LiveEvent>, String> {
+        let live = self.live(id).await?;
+        if first {
+            let state = *lock(&live.connection);
+            let mut events = vec![core::LiveEvent::Connection { state }];
+            events.append(&mut lock(&live.events));
+            return Ok(events);
+        }
+        let notified = live.notify.notified();
+        if lock(&live.events).is_empty() {
+            let _ = tokio::time::timeout(POLL_WAIT, notified).await;
+        }
+        let events = std::mem::take(&mut *lock(&live.events));
+        Ok(events)
+    }
+
+    pub async fn send_message(
+        &self,
+        id: &str,
+        chat_id: &str,
+        text: &str,
+        reply_to: Option<&str>,
+    ) -> Result<core::Message, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        let sent = live
+            .whatsapp
+            .send_text(chat, text, reply_to)
+            .await
+            .map_err(|error| error.to_string())?;
+        live.message(&sent)
+    }
+
+    pub async fn mark_read(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.whatsapp
+            .mark_read(chat, message_ids)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    pub async fn set_draft(&self, id: &str, chat_id: &str, text: &str) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.whatsapp
+            .set_draft(chat, text)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Puts (`add`) or takes back this account's reaction on a message. A
+    /// WhatsApp account has one reaction per message: a new one replaces
+    /// the old.
+    pub async fn react(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+        emoji: &str,
+        add: bool,
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.whatsapp
+            .react(chat, message_id, if add { emoji } else { "" })
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Where a message's media is on this device, downloading it first.
+    pub async fn file_path(&self, id: &str, file_id: i32) -> Result<String, String> {
+        let live = self.live(id).await?;
+        let (chat, message) = live
+            .whatsapp
+            .inner
+            .store
+            .read(|db| db.file(i64::from(file_id)))
+            .map_err(|error| error.to_string())?
+            .ok_or("FILE_NOT_FOUND")?;
+        let path = live
+            .whatsapp
+            .download(&chat, &message, &self.dir(id).join(FILES))
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(path.to_string_lossy().into_owned())
+    }
+
+    /// A message's media as base64, up to 64 MB.
+    pub async fn file(&self, id: &str, file_id: i32) -> Result<String, String> {
+        let path = self.file_path(id, file_id).await?;
+        let size = tokio::fs::metadata(&path)
+            .await
+            .map_err(|error| error.to_string())?
+            .len();
+        if size > MAX_FILE_BYTES {
+            return Err("FILE_TOO_LARGE".into());
+        }
+        let bytes = tokio::fs::read(&path)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(base64_encode(&bytes))
+    }
+
+    /// Writes one piece of a file the page streams before sending it (base64
+    /// `data` at `offset`; a new part when `part` is None). Returns the
+    /// part's name.
+    pub async fn upload_part(
+        &self,
+        id: &str,
+        part: Option<&str>,
+        offset: u64,
+        data: &str,
+    ) -> Result<String, String> {
+        self.live(id).await?;
+        let bytes = base64_decode(data).ok_or("FILE_INVALID")?;
+        if bytes.len() > MAX_PIECE_BYTES {
+            return Err("FILE_INVALID".into());
+        }
+        let name = match part {
+            Some(name) => name.to_owned(),
+            None => fresh_part_name(),
+        };
+        let path = part_path(&self.dir(id), &name)?;
+        let result = tokio::task::spawn_blocking(move || -> Result<(), String> {
+            use std::io::Write;
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+            }
+            let length = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+            if length != offset {
+                let _ = std::fs::remove_file(&path);
+                return Err("FILE_INVALID".into());
+            }
+            if offset + bytes.len() as u64 > MAX_UPLOAD_BYTES {
+                let _ = std::fs::remove_file(&path);
+                return Err("FILE_TOO_LARGE".into());
+            }
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .map_err(|error| error.to_string())?;
+            file.write_all(&bytes).map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+        result.map(|()| name)
+    }
+
+    /// Removes a part the page gave up on.
+    pub async fn upload_abort(&self, id: &str, part: &str) -> Result<(), String> {
+        valid_id(id)?;
+        let path = part_path(&self.dir(id), part)?;
+        match tokio::fs::remove_file(path).await {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    /// Sends a photo, a voice message (Ogg Opus) or any other file. A
+    /// photo WhatsApp would not take (not JPEG or PNG) and a video go as
+    /// files.
+    pub async fn send_media(
+        &self,
+        id: &str,
+        chat_id: &str,
+        upload: core::Upload,
+    ) -> Result<core::Message, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        let staged = self
+            .dir(id)
+            .join(PARTS)
+            .join(format!("send-{}", fresh_part_name()));
+        tokio::fs::create_dir_all(&staged)
+            .await
+            .map_err(|error| error.to_string())?;
+        // The file under its own name, so a document keeps it.
+        let name = {
+            let name = std::path::Path::new(&upload.name)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if name.is_empty() || name.starts_with('.') {
+                "file".to_owned()
+            } else {
+                name
+            }
+        };
+        let path = staged.join(&name);
+        let result = async {
+            match &upload.part {
+                Some(part) => tokio::fs::rename(part_path(&self.dir(id), part)?, &path)
+                    .await
+                    .map_err(|error| error.to_string())?,
+                None => {
+                    let bytes = base64_decode(&upload.data).ok_or("FILE_INVALID")?;
+                    tokio::fs::write(&path, bytes)
+                        .await
+                        .map_err(|error| error.to_string())?;
+                }
+            }
+            let reply = upload.reply_to.as_deref();
+            let sent = match upload.kind {
+                core::MediaKind::Photo => match live
+                    .whatsapp
+                    .send_photo(chat, &path, &upload.caption, reply)
+                    .await
+                {
+                    Err(crate::Error::Unsupported(_)) => {
+                        live.whatsapp
+                            .send_file(chat, &path, &upload.caption, reply)
+                            .await
+                    }
+                    other => other,
+                },
+                core::MediaKind::Voice => live.whatsapp.send_voice(chat, &path, reply).await,
+                _ => {
+                    live.whatsapp
+                        .send_file(chat, &path, &upload.caption, reply)
+                        .await
+                }
+            }
+            .map_err(|error| error.to_string())?;
+            live.message(&sent)
+        }
+        .await;
+        let _ = tokio::fs::remove_dir_all(&staged).await;
+        if result.is_err() {
+            if let Some(part) = &upload.part {
+                if let Ok(path) = part_path(&self.dir(id), part) {
+                    let _ = tokio::fs::remove_file(path).await;
+                }
+            }
+        }
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_and_chat_names() {
+        assert!(valid_id("0b9c3c5e-7d1a-4c55-9f41-0d5f3f2a9b1e").is_ok());
+        assert!(valid_id("../etc").is_err());
+        assert!(valid_id("").is_err());
+        assert_eq!(
+            namespaced("acc", "1@s.whatsapp.net"),
+            "acc:1@s.whatsapp.net"
+        );
+        assert_eq!(local("acc", "acc:1@s.whatsapp.net"), Ok("1@s.whatsapp.net"));
+        assert!(local("acc", "other:1@s.whatsapp.net").is_err());
+        assert!(local("acc", "acc:").is_err());
+        assert!(part_path(Path::new("/x"), "123-4").is_ok());
+        assert!(part_path(Path::new("/x"), "../../a").is_err());
+    }
+
+    #[test]
+    fn a_chat_row() {
+        let chat = model::Chat {
+            id: "15552223333@s.whatsapp.net".into(),
+            title: "Sam".into(),
+            kind: ChatKind::Dialog,
+            text: "hi".into(),
+            date: 1_700_000_000,
+            unread: 2,
+            marked_unread: false,
+            pinned: true,
+            archived: false,
+            muted: false,
+            community: None,
+            is_community: false,
+            draft: "soon".into(),
+            read_outbox: 1_699_999_000,
+        };
+        let row = preview("acc", &chat);
+        assert_eq!(row.id, "acc:15552223333@s.whatsapp.net");
+        assert_eq!((row.unread, row.date), (2, 1_700_000_000));
+        assert_eq!(row.read_outbox, "1699999000");
+        assert_eq!(row.draft, "soon");
+        assert_eq!(row.order, "1700000000");
+        assert_eq!(row.kind, core::ChatKind::Dialog);
+    }
+
+    // The end of a connection, from whatsapp-rust's own events: no test here
+    // connects.
+
+    use crate::session::{Inner, MESSAGES_DB, SESSION_DB};
+    use crate::store::MessageRow;
+    use whatsapp_rust::prelude::Event;
+    use whatsapp_rust::wacore::net::DisconnectReason;
+    use whatsapp_rust::wacore::types::events::{
+        ClientOutdated, ConnectFailure, ConnectFailureReason, Disconnected, LoggedOut,
+        StreamReplaced, TempBanReason, TemporaryBan,
+    };
+
+    const SAM: &str = "15552223333@s.whatsapp.net";
+
+    fn root() -> PathBuf {
+        let name = format!(
+            "crm-chat-whatsapp-{}-{}",
+            std::process::id(),
+            fresh_part_name()
+        );
+        std::env::temp_dir().join(name)
+    }
+
+    /// A linked account of a past run, with one chat, open but not connected.
+    fn linked(root: &Path) -> Arc<Live> {
+        let dir = root.join("a");
+        std::fs::create_dir_all(&dir).expect("a directory");
+        std::fs::write(dir.join(SESSION_DB), b"").expect("a session");
+        let (updates, receiver) = mpsc::unbounded_channel();
+        let inner = Inner::new(dir, Options::default(), updates).expect("opens");
+        inner.link_for_test("15551112222@s.whatsapp.net", "Ann");
+        inner
+            .store
+            .write(|db| {
+                db.ensure_chat(SAM, ChatKind::Dialog)?;
+                db.insert_message(&MessageRow {
+                    chat: SAM.into(),
+                    id: "m1".into(),
+                    sender: String::new(),
+                    from_me: false,
+                    ts: 1_700_000_000,
+                    receipt: model::Receipt::None,
+                    edited_text: None,
+                    deleted: false,
+                    server_id: None,
+                    body: Vec::new(),
+                })
+            })
+            .expect("a message");
+        let whatsapp = WhatsApp {
+            inner: Arc::new(inner),
+        };
+        let live = Arc::new(Live::new("a", whatsapp));
+        *lock(&live.pump) = Some(tokio::spawn(pump(Arc::downgrade(&live), receiver)));
+        live
+    }
+
+    /// What the page hears of `event`.
+    async fn after(accounts: &Accounts, live: &Live, event: Event) -> Vec<core::LiveEvent> {
+        live.whatsapp.inner.on_connection(&event).expect("applies");
+        accounts.updates("a", false).await.expect("updates")
+    }
+
+    async fn open(root: &Path) -> (Accounts, Arc<Live>) {
+        let accounts = Accounts::new(root);
+        let live = linked(root);
+        accounts.open.lock().await.insert("a".into(), live.clone());
+        (accounts, live)
+    }
+
+    fn state(state: core::Connection) -> Vec<core::LiveEvent> {
+        vec![core::LiveEvent::Connection { state }]
+    }
+
+    #[tokio::test]
+    async fn a_login_whatsapp_ended_shows_logged_out_and_is_not_tried_again() {
+        let root = root();
+        let (accounts, live) = open(&root).await;
+        let ended = LoggedOut::builder()
+            .on_connect(true)
+            .reason(ConnectFailureReason::LoggedOut)
+            .build();
+        let heard = after(&accounts, &live, Event::LoggedOut(Box::new(ended))).await;
+        assert_eq!(heard, state(core::Connection::LoggedOut));
+        accounts.close().await;
+        drop(live);
+
+        // The app starts again.
+        let accounts = Accounts::new(&root);
+        let restored = accounts.restore().await.expect("restores");
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].title, "Ann");
+        assert_eq!(restored[0].chats.len(), 1);
+        let first = accounts.updates("a", true).await.expect("updates");
+        assert_eq!(first[0], state(core::Connection::LoggedOut)[0]);
+        let chat = format!("a:{SAM}");
+        let messages = accounts.messages("a", &chat, None).await.expect("messages");
+        assert_eq!(messages[0].id, "m1");
+        let sent = accounts.send_message("a", &chat, "hi", None).await;
+        assert!(sent
+            .expect_err("not sent")
+            .contains("logged this account out"));
+        // whatsapp-rust, which would connect, never opened its session.
+        let session = std::fs::metadata(root.join("a").join(SESSION_DB)).expect("a session");
+        assert_eq!(session.len(), 0);
+
+        // Removing it leaves nothing behind.
+        accounts.logout("a").await.expect("removes");
+        assert!(!root.join("a").exists());
+        std::fs::remove_dir_all(root).expect("cleans up");
+    }
+
+    #[tokio::test]
+    async fn a_temporary_failure_is_not_a_logout() {
+        let root = root();
+        let (accounts, live) = open(&root).await;
+        let dropped = Disconnected::builder()
+            .reason(DisconnectReason::StreamEnded)
+            .build();
+        let heard = after(&accounts, &live, Event::Disconnected(dropped)).await;
+        assert_eq!(heard, state(core::Connection::Connecting));
+        let ban = TemporaryBan::builder()
+            .code(TempBanReason::from(101))
+            .expire(Duration::from_secs(3600))
+            .build();
+        let heard = after(&accounts, &live, Event::TemporaryBan(Box::new(ban))).await;
+        assert_eq!(heard, state(core::Connection::Banned));
+        let outdated = ClientOutdated::builder().build();
+        let heard = after(&accounts, &live, Event::ClientOutdated(outdated)).await;
+        assert_eq!(heard, state(core::Connection::Outdated));
+        let replaced = StreamReplaced::builder().build();
+        let heard = after(&accounts, &live, Event::StreamReplaced(replaced)).await;
+        assert_eq!(heard, state(core::Connection::Replaced));
+        let refused = |reason| {
+            let failure = ConnectFailure::builder().reason(reason).build();
+            Event::ConnectFailure(failure)
+        };
+        let unknown = refused(ConnectFailureReason::Unknown(0));
+        let heard = after(&accounts, &live, unknown).await;
+        assert_eq!(heard, state(core::Connection::Refused));
+        // A busy server is tried again: what it said before stands until the
+        // connection itself ends.
+        let busy = refused(ConnectFailureReason::ServiceUnavailable);
+        live.whatsapp.inner.on_connection(&busy).expect("applies");
+        assert_eq!(*lock(&live.connection), core::Connection::Refused);
+        accounts.close().await;
+        drop(live);
+        // The next start connects: nothing marks the login as ended.
+        assert!(root.join("a").join(MESSAGES_DB).is_file());
+        let (updates, _receiver) = mpsc::unbounded_channel();
+        let inner = Inner::new(root.join("a"), Options::default(), updates).expect("opens");
+        assert!(!inner.logged_out());
+        drop(inner);
+        std::fs::remove_dir_all(root).expect("cleans up");
+    }
+
+    #[tokio::test]
+    async fn linking_again_takes_the_logout_back() {
+        let root = root();
+        let (accounts, live) = open(&root).await;
+        let ended = LoggedOut::builder()
+            .on_connect(false)
+            .reason(ConnectFailureReason::AccountLocked)
+            .build();
+        after(&accounts, &live, Event::LoggedOut(Box::new(ended))).await;
+        let inner = &live.whatsapp.inner;
+        assert!(inner.logged_out());
+        inner.forget_session().expect("forgets");
+        assert!(!inner.logged_out());
+        assert!(live.whatsapp.account().is_none());
+        accounts.close().await;
+        drop(live);
+        std::fs::remove_dir_all(root).expect("cleans up");
+    }
+}

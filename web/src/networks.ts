@@ -1,0 +1,177 @@
+// The networks an account can be on, and what the page offers on each.
+//
+// Every account belongs to one network (crates/core's `Network`). The shells
+// route an account's commands by it: `telegram_messages` for a Telegram
+// account, `whatsapp_messages` for a WhatsApp one (telegram.ts,
+// desktop/src/networks.rs). The page draws the same chat list, thread and
+// composer for every network; this table says which of the page's actions a
+// network has, and the views hide the rest.
+
+import * as Schema from 'effect/Schema'
+
+import type { Network as CoreNetwork } from './generated/core'
+
+export const NETWORKS = [
+  'telegram',
+  'whatsapp',
+  'instagram',
+  'messenger',
+  'discord',
+  'tiktok',
+] as const satisfies ReadonlyArray<CoreNetwork>
+
+export const Network = Schema.Literals(NETWORKS)
+export type Network = typeof Network.Type
+
+/** Every network of the core is listed above: a missing one fails here. */
+export const listsEveryNetwork: [Exclude<CoreNetwork, Network>] extends [never]
+  ? true
+  : never = true
+
+/** Each network's name, as the network writes it. */
+export const networkName: Readonly<Record<Network, string>> = {
+  telegram: 'Telegram',
+  whatsapp: 'WhatsApp',
+  instagram: 'Instagram',
+  messenger: 'Messenger',
+  discord: 'Discord',
+  tiktok: 'TikTok',
+}
+
+/**
+ * The page's actions a network may not have. What every network has (the
+ * chat list, history, text, photos, videos, files, replies, reactions, and
+ * what a message's own actions allow, `MessageActions`) is not listed.
+ */
+export const FEATURES = [
+  // Create poll.
+  'polls',
+  // The composer's Stickers tab.
+  'stickers',
+  // Schedule message, and a chat's scheduled messages.
+  'scheduled',
+  // Send without sound.
+  'silent',
+  // The Archive, and Archive in a chat's menu.
+  'archive',
+  // Pin in a chat's menu: a pinned chat.
+  'pinChats',
+  // Mute and Unmute.
+  'mute',
+  // Mark as unread.
+  'markUnread',
+  // Saved Messages.
+  'savedMessages',
+  // Recording a voice message.
+  'voice',
+  // Recording a round video message.
+  'roundVideo',
+  // Auto-delete.
+  'autoDelete',
+  // Go to first message: the chat's whole history comes to this device.
+  'firstMessage',
+  // Ghost mode here: no read receipts, typing or online status.
+  'ghost',
+] as const
+export type Feature = (typeof FEATURES)[number]
+
+const every: ReadonlyArray<Feature> = FEATURES
+
+/**
+ * What each network has. Telegram has everything the page does. The others
+ * start with nothing past the basics; each network's worker turns on what its
+ * client does as it lands.
+ */
+const featuresOf: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
+  telegram: every,
+  // WhatsApp: voice messages (Opus in Ogg, as the page records them) and
+  // "Message yourself" as Saved Messages. Next: polls, stickers, archive,
+  // pinChats, mute, markUnread, autoDelete (disappearing messages), ghost
+  // (read receipts).
+  whatsapp: ['voice', 'savedMessages'],
+  // Instagram: voice messages. Next: mute, markUnread, stickers, ghost.
+  instagram: ['voice'],
+  // Messenger: voice messages. Next: mute, markUnread, archive, polls,
+  // stickers.
+  messenger: ['voice'],
+  // Discord: voice messages (the page's Opus in Ogg, sent as Discord's
+  // voice message). Next: mute, markUnread, pinChats, stickers, polls.
+  discord: ['voice'],
+  // TikTok: text, replies and reactions. The client cannot send photos,
+  // videos, files or voice messages yet: the shell says so
+  // (crates/tiktok/src/page.rs). Next: those, then mute, pinChats, stickers.
+  tiktok: [],
+}
+
+/** Whether a network has one of the page's actions. */
+export const can = (network: Network, feature: Feature): boolean =>
+  featuresOf[network].includes(feature)
+
+type Listed = {
+  readonly id: string
+  readonly network: Network
+  readonly chats: ReadonlyArray<{ readonly id: string }>
+}
+
+type Accounts = {
+  readonly accounts: ReadonlyArray<Listed>
+  readonly selectedAccountId: string
+}
+
+/**
+ * The selected account's network. The open chat is always the selected
+ * account's: opening another account's chat selects that account.
+ */
+export const selectedNetwork = (model: Accounts): Network =>
+  model.accounts.find(account => account.id === model.selectedAccountId)
+    ?.network ?? 'telegram'
+
+/** Whether the selected account's network has one of the page's actions. */
+export const canHere = (model: Accounts, feature: Feature): boolean =>
+  can(selectedNetwork(model), feature)
+
+/** Whether a chat's network has one of the page's actions. */
+export const canInChat = (
+  model: Accounts,
+  chatId: string,
+  feature: Feature,
+): boolean =>
+  can(
+    accountOfChat(model.accounts, chatId)?.network ?? selectedNetwork(model),
+    feature,
+  )
+
+/**
+ * The account a chat belongs to. Chat ids are namespaced by their account
+ * (`account:chat`), on every network.
+ */
+export const accountOfChat = <A extends Listed>(
+  accounts: ReadonlyArray<A>,
+  chatId: string,
+): A | undefined =>
+  accounts.find(account => chatId.startsWith(`${account.id}:`)) ??
+  accounts.find(account => account.chats.some(chat => chat.id === chatId))
+
+/** The networks the accounts are on, in `NETWORKS` order. */
+export const networksOf = (
+  accounts: ReadonlyArray<{ readonly network: Network }>,
+): ReadonlyArray<Network> =>
+  NETWORKS.filter(network =>
+    accounts.some(account => account.network === network),
+  )
+
+/**
+ * Whether chat rows carry their network's badge: once the accounts are on
+ * more than one network. A list of one network's chats has nothing to tell
+ * apart, and looks as that network's own app does.
+ */
+export const showsBadges = (
+  accounts: ReadonlyArray<{ readonly network: Network }>,
+): boolean => networksOf(accounts).length > 1
+
+/** A chat-list tab for a network's chats: `n:whatsapp`. */
+export const networkTab = (network: Network): string => `n:${network}`
+
+/** The network a chat-list tab is for, if it is a network's tab. */
+export const tabNetwork = (tab: string): Network | undefined =>
+  NETWORKS.find(network => networkTab(network) === tab)

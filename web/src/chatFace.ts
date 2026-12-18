@@ -55,6 +55,39 @@ export const Media = Schema.Struct({
 })
 export type Media = typeof Media.Type
 
+/**
+ * A link's preview card, as Telegram draws it under a text message
+ * (crates/core `LinkPreview`). Its media download like a message's.
+ */
+export const LinkPreview = Schema.Struct({
+  url: Schema.String,
+  displayUrl: Schema.optional(Schema.String),
+  site: Schema.optional(Schema.String),
+  title: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.String),
+  author: Schema.optional(Schema.String),
+  media: Schema.optional(Schema.Array(Media)),
+  // The media full width, rather than a small picture beside the text.
+  large: Schema.optional(Schema.Boolean),
+  mediaAbove: Schema.optional(Schema.Boolean),
+  aboveText: Schema.optional(Schema.Boolean),
+})
+export type LinkPreview = typeof LinkPreview.Type
+
+/**
+ * A TikTok, Instagram or YouTube link's media this client downloaded and
+ * keeps with the message (crates/core `LinkMedia`, linkMedia.ts): a video
+ * or a post's photos and videos, or a track.
+ */
+export const LinkMedia = Schema.Struct({
+  url: Schema.String,
+  site: Schema.String,
+  title: Schema.optional(Schema.String),
+  author: Schema.optional(Schema.String),
+  media: Schema.Array(Media),
+})
+export type LinkMedia = typeof LinkMedia.Type
+
 /** One emoji reaction: how many reacted, and whether this account did. */
 export const Reaction = Schema.Struct({
   emoji: Schema.String,
@@ -177,6 +210,10 @@ export const ChatLine = Schema.Struct({
   poll: Schema.optional(Poll),
   // A scheduled message: when it goes out. Never in the thread.
   scheduled: Schema.optional(Schedule),
+  // The card Telegram shows for a link in the text.
+  linkPreview: Schema.optional(LinkPreview),
+  // Media this client downloaded from a link in the text.
+  linkMedia: Schema.optional(LinkMedia),
 })
 export type ChatLine = typeof ChatLine.Type
 
@@ -250,8 +287,30 @@ export const Connection = Schema.Literals([
   'Connecting',
   'Updating',
   'Ready',
+  // The network ended this login: the account has to log in again.
+  'LoggedOut',
+  // The network ended the connection, not the login: it is not tried again
+  // until the app starts anew.
+  'Replaced',
+  'Banned',
+  'Outdated',
+  'Refused',
 ])
 export type Connection = typeof Connection.Type
+
+/** Whether the network ended the connection: nothing is tried any more. */
+export const connectionEnded = (state: Connection | undefined): boolean => {
+  switch (state) {
+    case 'LoggedOut':
+    case 'Replaced':
+    case 'Banned':
+    case 'Outdated':
+    case 'Refused':
+      return true
+    default:
+      return false
+  }
+}
 
 /** What the chat list's title says for a connection, '' once ready. */
 export const connectionLabel = (state: Connection | undefined): string => {
@@ -265,6 +324,16 @@ export const connectionLabel = (state: Connection | undefined): string => {
       return 'Connecting…'
     case 'Updating':
       return 'Updating…'
+    case 'LoggedOut':
+      return 'Logged out. Remove the account and log in again.'
+    case 'Replaced':
+      return 'This login is in use somewhere else. Restart the app to connect here.'
+    case 'Banned':
+      return 'This account is temporarily banned. Restart the app when the ban ends.'
+    case 'Outdated':
+      return 'This version of the app is too old to connect. Update the app.'
+    case 'Refused':
+      return 'The connection was refused. Restart the app to try again.'
     case 'Ready':
       return ''
   }
@@ -501,6 +570,8 @@ export const LiveEvent = UiSchema.TaggedEnum({
     media: Schema.optional(Media),
     // A poll's new counts, votes or closing.
     poll: Schema.optional(Poll),
+    // Telegram often adds a link's preview after the message arrives.
+    linkPreview: Schema.optional(LinkPreview),
   },
   // `kept`: of those, the ones this client keeps, marked deleted.
   Deleted: {
@@ -545,6 +616,8 @@ export const LiveEvent = UiSchema.TaggedEnum({
   Status: { chatId: Schema.String, presence: Presence },
   // Someone's activity in a chat: "typing…", or `Cancel` (activity.ts).
   Activity: ChatActivity.fields,
+  // Why the account's chats could not be loaded; '' once they were.
+  Trouble: { text: Schema.String },
   // "Go to the first message": `loaded` of the chat's messages are on this
   // device, of about `total` (0: Telegram did not say); `wait` seconds
   // Telegram asked to wait, 0 when not waiting.
