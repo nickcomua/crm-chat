@@ -1571,8 +1571,28 @@ export const markRead = async (
   chatId: string,
   messageIds: ReadonlyArray<string>,
 ): Promise<void> => {
-  await accountCall(id, 'mark_read', { chatId, messageIds })
+  const network = networkOf(id)
+  // Telegram reads all the time and shows its own count; the other
+  // networks' reads go in the phone's log (a count, no ids), as do their
+  // failures, which the page would otherwise swallow.
+  if (network !== 'telegram') {
+    diag(`${network}: mark read asked with ${messageIds.length} ids`)
+  }
+  try {
+    await accountCall(id, 'mark_read', { chatId, messageIds })
+  } catch (error) {
+    if (network !== 'telegram') {
+      diag(`${network}: mark read failed: ${withoutIds(error)}`)
+    }
+    throw error
+  }
 }
+
+/** An error's text for the log: digits masked (ids), at most 120 chars. */
+const withoutIds = (error: unknown): string =>
+  (error instanceof Error ? error.message : String(error))
+    .replace(/\d/g, '#')
+    .slice(0, 120)
 
 const decodeBackfill = Schema.decodeUnknownOption(BackfillStatus)
 

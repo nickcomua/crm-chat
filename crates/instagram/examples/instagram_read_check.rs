@@ -8,7 +8,7 @@
 //! it only when nothing else has the accounts open:
 //!
 //! ```text
-//! cargo run -p crm-chat-instagram --example instagram_read_check -- [read | live | gap ROOT CHAT]
+//! cargo run -p crm-chat-instagram --example instagram_read_check -- [read | live | kept | gap ROOT CHAT]
 //! ```
 //!
 //! `read` opens the chat at `a` as the page does and marks it read with the
@@ -16,7 +16,8 @@
 //! a fresh chat list from Instagram, and `a`'s read mark, whether it is
 //! read there too. `live` first has `b` send a message while `a` is open,
 //! and checks that it reaches the open chat before reading it the same way.
-//! `gap` is the phone in the background: see `gap` below.
+//! `kept` is the phone after a restart: see `kept` below. `gap` is the
+//! phone in the background: see `gap` below.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -278,6 +279,54 @@ async fn run(root: &Path, live: bool) -> Checked<bool> {
     Ok(ok)
 }
 
+/// `kept`: the phone's case. One run of the app opens the chat at `a`
+/// (history) and gets `b`'s new message live, then ends with the chat
+/// unread. The next run (the app restarted) has the page's kept lines and
+/// opens the chat without loading it: it marks it read with the ids of
+/// those lines, which this run has never seen.
+async fn kept(root: &Path) -> Checked<bool> {
+    let accounts = open(root, &["a", "b"]).await?;
+    let chat = the_chat(&accounts).await?;
+    let (at_a, at_b) = (format!("a:{chat}"), format!("b:{chat}"));
+    let mut lines = accounts.messages("a", &at_a, None).await?;
+    println!("     run 1: a has {} messages of the chat", lines.len());
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_secs();
+    let sent = accounts
+        .send_message("b", &at_b, &format!("kept check {stamp}"), None)
+        .await?;
+    let (got, row) = gets(&accounts, &at_a, &lines, WAIT, |got, row| {
+        row.is_some() && got.iter().any(|m| m.id == sent.id)
+    })
+    .await?;
+    let mut ok = check(
+        &format!("run 1: the row turns unread ({row:?}) and the message comes live"),
+        row.is_some_and(|n| n > 0) && got.iter().any(|m| m.id == sent.id),
+    );
+    lines.extend(got);
+    accounts.close().await;
+    let (unread, _) = instagram_says(&root.join("a"), &chat).await?;
+    ok &= check("between the runs Instagram says unread", unread);
+
+    let accounts = open(root, &["a"]).await?;
+    let local = accounts
+        .chat_previews("a")
+        .await?
+        .into_iter()
+        .find(|row| row.id == at_a)
+        .map(|row| row.unread);
+    ok &= check(
+        &format!("run 2: the app's own count starts unread ({local:?})"),
+        local.is_some_and(|n| n > 0),
+    );
+    ok &= read(&accounts, root, &chat, &lines).await?;
+    accounts.close().await;
+    Ok(ok)
+}
+
 /// `gap ROOT CHAT`: `a` alone (ROOT holds only `a`) opens the chat, then
 /// waits while this process is frozen (`kill -STOP`, as Android freezes an
 /// app in the background) and `b` sends to the chat from elsewhere. Once
@@ -338,9 +387,10 @@ async fn main() -> std::process::ExitCode {
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] | ["read"] => run(&root, false).await,
         ["live"] => run(&root, true).await,
+        ["kept"] => kept(&root).await,
         ["gap", root, chat] => gap(Path::new(root), chat).await,
         _ => {
-            eprintln!("usage: instagram_read_check [read | live | gap ROOT CHAT]");
+            eprintln!("usage: instagram_read_check [read | live | kept | gap ROOT CHAT]");
             return std::process::ExitCode::from(2);
         }
     };

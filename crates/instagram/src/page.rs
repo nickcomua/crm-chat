@@ -344,6 +344,26 @@ fn base_id(message_id: &str) -> &str {
         .map_or(message_id, |(base, _)| base)
 }
 
+/// The message to mark a chat read up to, of the ids the page sends: its
+/// lines' ids in the thread's order, oldest first. A message this run has
+/// seen has its time in `times`; the lines the page kept from an earlier
+/// run have none. The page's last line is then the newest: ranking it
+/// below an older message whose time is known (a page of older history
+/// loaded since the restart) would mark that one read, and Instagram would
+/// keep the chat unread.
+fn newest_read<'a>(times: &HashMap<String, i64>, message_ids: &'a [String]) -> Option<&'a str> {
+    let last = base_id(message_ids.last()?);
+    if !times.contains_key(last) {
+        return Some(last);
+    }
+    message_ids
+        .iter()
+        .map(|message| base_id(message))
+        .filter_map(|message| times.get(message).map(|at| (*at, message)))
+        .max_by_key(|(at, _)| *at)
+        .map(|(_, message)| message)
+}
+
 fn part_id(message_id: &str, index: usize) -> String {
     if index == 0 {
         message_id.to_owned()
@@ -1769,17 +1789,17 @@ impl Accounts {
         chat_id: &str,
         message_ids: &[String],
     ) -> Result<(), String> {
-        let live = self.live(id).await?;
-        let chat = local(id, chat_id)?;
-        let newest = {
-            let times = lock(&live.times);
-            message_ids
-                .iter()
-                .map(|message| base_id(message))
-                .max_by_key(|message| times.get(*message).copied().unwrap_or(i64::MIN))
-                .map(str::to_owned)
-        };
+        // Every way out says why in the log, without ids: the phone's log
+        // is where a chat that stays unread is told apart.
+        let live = self
+            .live(id)
+            .await
+            .inspect_err(|_| diag!("mark read: the account is not open"))?;
+        let chat =
+            local(id, chat_id).inspect_err(|_| diag!("mark read: not this account's chat"))?;
+        let newest = newest_read(&lock(&live.times), message_ids).map(str::to_owned);
         let Some(newest) = newest else {
+            diag!("mark read: no message ids");
             return Ok(());
         };
         let client = live
@@ -2466,6 +2486,70 @@ mod tests {
         assert!(lock(&live.times).contains_key("m3"));
         let again = message("m3", "901", Vec::new());
         assert!(live.missed(&[again]).is_empty());
+    }
+
+    fn ids(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| (*id).to_owned()).collect()
+    }
+
+    #[test]
+    fn marking_read_reaches_the_newest_line_the_page_kept() {
+        let root = temp_root();
+        let live = live(&root);
+        // The page kept m1..m3 from an earlier run (the phone's app
+        // restarted): this run has seen none of them.
+        let kept = ids(&["m1", "m2", "m3"]);
+        assert_eq!(newest_read(&lock(&live.times), &kept), Some("m3"));
+        // Scrolling up loads an older page: m1 and m0 get times, m3 not.
+        // The newest is still m3, not the older m1.
+        for (id, date) in [("m0", 1_796_000_000), ("m1", 1_796_000_100)] {
+            let mut older = message(id, "901", Vec::new());
+            older.date = date;
+            live.page_messages(&older).unwrap();
+        }
+        let shown = ids(&["m0", "m1", "m2", "m3"]);
+        assert_eq!(newest_read(&lock(&live.times), &shown), Some("m3"));
+        // Once the run has seen them all, times decide, an album's parts
+        // count as their message, and nothing comes of no ids.
+        let mut newest = message("m3", "901", Vec::new());
+        newest.date = 1_797_000_300;
+        live.page_messages(&newest).unwrap();
+        let mut album = message("m2", "901", Vec::new());
+        album.date = 1_797_000_400;
+        live.page_messages(&album).unwrap();
+        let shown = ids(&["m0", "m1", "m2#1", "m3"]);
+        assert_eq!(newest_read(&lock(&live.times), &shown), Some("m2"));
+        assert_eq!(newest_read(&lock(&live.times), &[]), None);
+    }
+
+    #[tokio::test]
+    async fn marking_read_with_kept_lines_goes_to_instagram() {
+        // An account opened as after a restart: the page sends the ids of
+        // the lines it kept, which this run has never seen. It gets past
+        // choosing the newest to the client, which is not connected here.
+        let root = temp_root();
+        let accounts = Accounts::new(&root);
+        accounts
+            .open
+            .lock()
+            .await
+            .insert("acc".to_owned(), Arc::new(live(&root)));
+        let error = accounts
+            .mark_read("acc", "acc:901", &ids(&["m1", "m3"]))
+            .await
+            .unwrap_err();
+        assert!(error.contains("not connected"), "{error}");
+        // No ids, another account's chat, an account not open: refused,
+        // each with its own log line.
+        assert!(accounts.mark_read("acc", "acc:901", &[]).await.is_ok());
+        assert!(accounts
+            .mark_read("acc", "other:901", &ids(&["m1"]))
+            .await
+            .is_err());
+        assert!(accounts
+            .mark_read("other", "other:901", &ids(&["m1"]))
+            .await
+            .is_err());
     }
 
     // Starting up, against a stand-in for Instagram: no test here connects.

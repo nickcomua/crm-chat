@@ -50,6 +50,7 @@ import { countryByIso, defaultCountryIso, dialFor } from './countries'
 import * as Deleted from './deleted'
 import { deletedPanel } from './deletedView'
 import * as Details from './details'
+import { diag } from './diag'
 import * as Join from './join'
 import { InviteDialog, Membership } from './joinLink'
 import {
@@ -431,6 +432,15 @@ export const Model = Schema.Struct({
   // Saves waiting for their file to download.
   pendingSave: Schema.Array(
     Schema.Struct({ fileId: Schema.Number, name: Schema.String }),
+  ),
+  // Mark-reads that failed, tried once more when their account is
+  // connected again: at most one per chat.
+  unsentReads: Schema.Array(
+    Schema.Struct({
+      accountId: Schema.String,
+      chatId: Schema.String,
+      messageIds: Schema.Array(Schema.String),
+    }),
   ),
   // Forums' topic lists, and the topics and comment threads the page
   // knows, by their chat ids (topics.ts).
@@ -1022,15 +1032,37 @@ export const MarkRead = Command.make(
       accountId: Schema.String,
       chatId: Schema.String,
       messageIds: Schema.Array(Schema.String),
+      // The one retry after the account reconnected.
+      retry: Schema.optional(Schema.Boolean),
     },
   },
-  ({ accountId, chatId, messageIds }) =>
+  ({ accountId, chatId, messageIds, retry }) =>
     Effect.tryPromise(() => markRead(accountId, chatId, messageIds)).pipe(
       Effect.match({
         onSuccess: () => Message.CompletedQuietly(),
-        onFailure: () => Message.CompletedQuietly(),
+        // markRead logs it; the page tries once more after a reconnect.
+        onFailure: () =>
+          Message.FailedMarkRead({
+            accountId,
+            chatId,
+            messageIds,
+            retried: retry === true,
+          }),
       }),
     ),
+)
+/**
+ * Says in the phone's log why the open chat of a network other than
+ * Telegram was not marked read (`markOpenRead`): no ids, no text.
+ */
+export const NoteReadSkipped = Command.make(
+  'NoteReadSkipped',
+  { args: { network: Network, reason: Schema.String } },
+  ({ network, reason }) =>
+    Effect.sync(() => {
+      diag(`${network}: mark read skipped: ${reason}`)
+      return Message.CompletedQuietly()
+    }),
 )
 /** Saved Messages for an account, which may not be in its chat list yet. */
 export const LoadSavedMessages = Command.make(
@@ -1502,20 +1534,79 @@ const markOpenRead = (
   const ids = lines.flatMap(line =>
     !line.mine && line.id !== undefined ? [line.id] : [],
   )
-  // Ghost mode sends no read receipts.
-  return model.fixturePreview ||
-    model.selectedAccountId === '' ||
-    ids.length === 0 ||
-    isGhost(model, chatId) ||
-    !Option.contains(model.maybeOpenChatId, chatId)
+  // Lines of a chat that is not open are read when it opens.
+  if (model.fixturePreview || !Option.contains(model.maybeOpenChatId, chatId)) {
+    return $
+  }
+  const skipped = readSkipped(model, chatId, lines, ids)
+  if (skipped === undefined) {
+    // A newer read replaces one waiting for a retry.
+    const fresh = $.model.unsentReads.some(read => read.chatId === chatId)
+      ? $.evolve({
+          unsentReads: reads => reads.filter(read => read.chatId !== chatId),
+        })
+      : $
+    return fresh.run(
+      MarkRead.make({
+        accountId: model.selectedAccountId,
+        chatId,
+        messageIds: ids.slice(-100),
+      }),
+    )
+  }
+  // Telegram's own unread count shows a skip; the other networks' rows
+  // stay unread with nothing in the log but this.
+  const network = accountOfChat(model.accounts, chatId)?.network
+  return network === undefined || network === 'telegram' || skipped === ''
     ? $
-    : $.run(
-        MarkRead.make({
-          accountId: model.selectedAccountId,
-          chatId,
-          messageIds: ids.slice(-100),
-        }),
-      )
+    : $.run(NoteReadSkipped.make({ network, reason: skipped }))
+}
+
+/**
+ * Why the open chat's `lines` are not marked read, or nothing when they
+ * are: '' when there is nothing to read (only this account's own lines).
+ */
+const readSkipped = (
+  model: Model,
+  chatId: string,
+  lines: ReadonlyArray<ChatLine>,
+  ids: ReadonlyArray<string>,
+): string | undefined => {
+  if (!lines.some(line => !line.mine)) {
+    return ''
+  }
+  if (model.selectedAccountId === '') {
+    return 'no account selected'
+  }
+  // Ghost mode sends no read receipts.
+  if (model.settings.ghost) {
+    return 'ghost mode is on everywhere'
+  }
+  if (model.settings.ghostChats.includes(chatId)) {
+    return 'ghost mode is on in this chat'
+  }
+  if (Topics.ghostThread(model, chatId)) {
+    return 'ghost mode is on in the chat of this thread'
+  }
+  return ids.length > 0 ? undefined : 'incoming lines without ids'
+}
+
+/**
+ * An account connected again: its mark-reads that failed are tried once
+ * more. Their chats were opened, so they count as read even if closed
+ * since.
+ */
+const retryReads = (
+  $: Component.Step<Model, Message, never>,
+  accountId: string,
+): Component.Step<Model, Message, never> => {
+  const reads = $.model.unsentReads.filter(read => read.accountId === accountId)
+  return reads.length === 0 || $.model.fixturePreview
+    ? $
+    : $.evolve({
+        unsentReads: unsent =>
+          unsent.filter(read => read.accountId !== accountId),
+      }).run(...reads.map(read => MarkRead.make({ ...read, retry: true })))
 }
 // Telegram's albums hold at most ten photos and videos.
 const ALBUM_MAX = 10
@@ -2042,10 +2133,12 @@ const applyLive = (
         [{ reactions }],
       )
     }
-    case 'Connection':
-      return $.evolve({
+    case 'Connection': {
+      const next = $.evolve({
         connection: connection => ({ ...connection, [accountId]: event.state }),
       })
+      return event.state === 'Ready' ? retryReads(next, accountId) : next
+    }
     case 'Trouble':
       return $.evolve({
         trouble: trouble => ({ ...trouble, [accountId]: event.text }),
@@ -3694,6 +3787,17 @@ export const update = AppDef.update({
       presence: current => ({ ...current, [chatId]: presence }),
     }),
   CompletedQuietly: $ => $,
+  // Tried once more when the account is connected again (`retryReads`);
+  // a retry that fails too is left, logged, for the next opening.
+  FailedMarkRead: ($, { accountId, chatId, messageIds, retried }) =>
+    retried
+      ? $
+      : $.evolve({
+          unsentReads: reads => [
+            ...reads.filter(read => read.chatId !== chatId),
+            { accountId, chatId, messageIds },
+          ],
+        }),
   // Put the text back so it is not lost, unless something new was typed.
   FailedSend: ($, { id, text, error }) =>
     $.evolve({
@@ -5316,6 +5420,7 @@ export const initialModel: Model = {
   browserOnline: true,
   hiddenSince: Option.none(),
   pendingSave: [],
+  unsentReads: [],
   emojiTab: 'Recent',
   recentEmoji: [],
   customEmoji: {},

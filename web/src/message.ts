@@ -237,6 +237,14 @@ export const Message = UiSchema.TaggedEnum({
   StartedCountdown: { key: Schema.String, endsAt: Schema.Number },
   Ticked: { now: Schema.Number },
   FailedOpenSecret: { error: Schema.String },
+  // Marking a chat read failed; `retried` when it was the retry after the
+  // account reconnected.
+  FailedMarkRead: {
+    accountId: Schema.String,
+    chatId: Schema.String,
+    messageIds: Schema.Array(Schema.String),
+    retried: Schema.Boolean,
+  },
   ClickedSaveFile: { fileId: Schema.Number, name: Schema.String },
   // Files picked with the paper clip.
   ChoseAttachment: { files: Files },
