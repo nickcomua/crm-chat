@@ -21,12 +21,24 @@
 {
   lib,
   stdenv,
+  runCommand,
+  zip,
   craneLib,
   gradle,
   jdk,
+  # The dependency layer's source, and what the library compiles (only the
+  # crates it needs real; flake.nix srcWith) with the same vendored crates.
   src,
+  libSrc ? src,
+  cargoVendorDir ? null,
+  # The library crates real and the app's crate a stub, for a layer between
+  # the dependencies and the library. null: no such layer.
+  libsSrc ? null,
   website,
   android,
+  # What the menu says this build is (web/src/build.ts), added to the APK
+  # last as assets/crm-chat-build.txt so a new commit rebuilds nothing else.
+  buildStamp ? "",
   # libtdjson.so per ABI, at <abi>/libtdjson.so.
   tdlibAndroid,
   abis,
@@ -82,10 +94,10 @@
       "AR_${envTarget}" = "${ndkBin}/llvm-ar";
       TDLIB_ANDROID_DIR = tdlibAndroid;
       # Tauri's and wry's build scripts write the Kotlin glue and Gradle
-      # snippets only while these are set. Set them in the dependency build
-      # too: tauri's script reruns only when a file it recorded is missing, as
-      # these are in the final build's fresh directory, and it records them
-      # only if they were written.
+      # snippets only while these are set. They run in the dependency build,
+      # which keeps what they wrote (deps below); the final build starts from
+      # that copy, so the scripts find the files they recorded and neither
+      # they nor tauri, wry and tauri-runtime-wry run or compile again.
       preBuild = ''
         export ANDROID_GEN=$NIX_BUILD_TOP/android-gen
         mkdir -p $ANDROID_GEN/kotlin $ANDROID_GEN/project/app
@@ -96,11 +108,47 @@
         export TAURI_ANDROID_PROJECT_PATH=$ANDROID_GEN/project
       '';
     };
+    deps = craneLib.buildDepsOnly (cargoArgs
+      // {
+        postInstall = ''
+          cp -r $ANDROID_GEN $out/android-gen
+        '';
+      });
+    vendorDir =
+      if cargoVendorDir != null
+      then cargoVendorDir
+      else craneLib.vendorCargoDeps {inherit src;};
+    # Starts from the glue the dependency build wrote, with its timestamps
+    # (the store's), which are not newer than its build scripts' last run.
+    restoreGlue = ''
+      ${cargoArgs.preBuild}
+      cp -r --preserve=timestamps ${deps}/android-gen/. $ANDROID_GEN/
+      chmod -R u+w $ANDROID_GEN
+    '';
+    # The library crates compiled as the final build compiles them, with
+    # the app's own crate a stub (libsSrc), so the final build compiles
+    # only crm-chat-desktop.
+    libs = craneLib.mkCargoDerivation (cargoArgs
+      // {
+        pname = "crm-chat-android-libs-${abi}";
+        src = libsSrc;
+        cargoArtifacts = deps;
+        cargoVendorDir = vendorDir;
+        preBuild = restoreGlue;
+        buildPhaseCargoCommand = "cargoWithProfile build $cargoExtraArgs";
+        installPhaseCommand = "mkdir -p $out";
+      });
   in
     craneLib.mkCargoDerivation (
       cargoArgs
       // {
-        cargoArtifacts = craneLib.buildDepsOnly cargoArgs;
+        cargoArtifacts =
+          if libsSrc != null
+          then libs
+          else deps;
+        src = libSrc;
+        cargoVendorDir = vendorDir;
+        preBuild = restoreGlue;
         doInstallCargoArtifacts = false;
         # Android binaries: the host's strip and patchelf must not touch them.
         dontFixup = true;
@@ -144,8 +192,8 @@
   # app, with WebView debugging on (MainActivity.kt) for the scenarios.
   debugTask = "assembleUniversalDebug";
   csv = f: lib.concatMapStringsSep "," f abis;
-in
-  stdenv.mkDerivation (finalAttrs: {
+  # The APK as Gradle builds it, without the build's name.
+  apk = stdenv.mkDerivation (finalAttrs: {
     pname = "crm-chat-android";
     inherit version;
 
@@ -242,4 +290,30 @@ in
       binaryBytecode # Gradle dependencies from Maven
       binaryNativeCode # the Android SDK's build tools
     ];
-  })
+  });
+
+  # Adds assets/crm-chat-build.txt to an APK. It is unsigned, or re-signed
+  # by android-sign, which aligns and signs it again.
+  stamp = name: drv: file: attrs:
+    runCommand name ({
+        nativeBuildInputs = [zip];
+        inherit buildStamp;
+      }
+      // attrs) ''
+      mkdir -p $out assets
+      cp ${drv}/${file} $out/${file}
+      chmod u+w $out/${file}
+      printf '%s\n' "$buildStamp" > assets/crm-chat-build.txt
+      # A fixed time, so the same stamp gives the same APK.
+      touch -d @315532800 assets/crm-chat-build.txt
+      TZ=UTC zip -X -q $out/${file} assets/crm-chat-build.txt
+    '';
+in
+  stamp "crm-chat-android-${version}" apk "crm-chat-unsigned.apk" {
+    passthru = {
+      inherit (apk) rustLibs identifier testIdentifier mitmCache;
+      unstamped = apk;
+      debuggable = stamp "crm-chat-android-test-${version}" apk.debuggable "crm-chat-test.apk" {};
+    };
+    inherit (apk) meta;
+  }

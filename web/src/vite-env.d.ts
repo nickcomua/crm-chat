@@ -8,5 +8,5 @@ declare module 'virtual:apple-emoji' {
   export const categories: ReadonlyArray<readonly [string, string]>
 }
 
-/** What this build is: version, commit and date (vite.config.ts `define`). */
+/** What this build is when nothing stamped it (web/src/build.ts). */
 declare const __CRM_CHAT_BUILD__: string

@@ -125,6 +125,40 @@
           root = ./.;
           fileset = cargoFiles;
         };
+        # Each Rust chain's source: the real files of the crates it compiles
+        # (`dirs`, plus `extra` files) over crane's dummy workspace, where
+        # every other member is a stub made from its manifest alone. Cargo
+        # still sees the whole workspace, but a change in a crate the chain
+        # does not compile does not rebuild it. The dummy source and the
+        # vendored dependencies are the dependency layers' own, so their
+        # artifacts stay valid; naming cargoVendorDir also keeps crane from
+        # reading Cargo.lock out of this derivation at evaluation time.
+        dummySrc = craneLib.mkDummySrc {inherit src;};
+        cargoVendorDir = craneLib.vendorCargoDeps {inherit src;};
+        srcWith = name: dirs: extra: let
+          real = pkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = pkgs.lib.fileset.unions (
+              [./Cargo.toml ./Cargo.lock]
+              ++ map (pkgs.lib.fileset.intersection cargoFiles) dirs
+              ++ extra
+            );
+          };
+        in
+          # Named "source" like the full source, so every chain builds in
+          # /build/source: cargo tells path crates apart by their path, and a
+          # layer built elsewhere would not be reused (and binaries would
+          # carry another path).
+          pkgs.runCommand "source" {chain = name;} ''
+            cp -r ${dummySrc} $out
+            chmod -R u+w $out
+            ${pkgs.lib.concatMapStrings (dir: ''
+                rm -rf $out/${pkgs.lib.path.removePrefix ./. dir}
+              '')
+              dirs}
+            cp -r ${real}/. $out/
+            chmod -R u+w $out
+          '';
         commonArgs = {
           inherit src;
           pname = "crm-chat";
@@ -143,8 +177,72 @@
             tdlib
           ];
         };
-        cargoArtifacts = craneLib.buildDepsOnly commonArgs;
-        appSrc = pkgs.lib.fileset.toSource {
+        # The crates.io and git dependencies in the release profile, for
+        # clippy (`cargo check --all-targets`) and the desktop app. The build
+        # step matches `cargo tauri build`'s (the app's package, with
+        # tauri/custom-protocol), so the app does not rebuild tauri. No
+        # `cargo test --release`: the tests run in the dev profile, from
+        # cargoTestArtifacts.
+        cargoArtifacts = craneLib.buildDepsOnly (commonArgs
+          // {
+            doCheck = false;
+            cargoCheckExtraArgs = "--all-targets";
+            cargoBuildExtraArgs = "-p crm-chat-desktop --features tauri/custom-protocol";
+          });
+        # cargoTests' commands without running them, in the same dev profile
+        # (no --release), so cargoTests compiles only the workspace's crates.
+        cargoTestArtifacts = craneLib.buildDepsOnly (commonArgs
+          // {
+            pname = "crm-chat-tests";
+            CARGO_PROFILE = "";
+            doCheck = false;
+            buildPhaseCargoCommand = ''
+              cargo test --no-run -p crm-chat-core -p crm-chat-telegram --locked
+              cargo test --no-run -p crm-chat-integration-desktop --locked
+              cargo build -p crm-chat-integration-desktop --locked
+            '';
+          });
+        # What the desktop app and the Android library compile: everything
+        # but the browser client and the integration helper.
+        appDirs = [
+          ./desktop
+          ./crates/core
+          ./crates/telegram
+          ./crates/whatsapp
+          ./crates/discord
+          ./crates/instagram
+          ./crates/messenger
+          ./crates/tiktok
+          ./crates/linkmedia
+          ./third_party/tdlib-rs
+        ];
+        appFiles = [
+          ./desktop/tauri.conf.json
+          ./desktop/capabilities
+          ./desktop/icons
+        ];
+        appSrc = srcWith "app" appDirs appFiles;
+        # The app's library crates (tdlib-rs, core, telegram and the other
+        # networks) with the app's own crate a stub: the source of the layers
+        # between the dependencies and the desktop app or Android library.
+        appLibsSrc = srcWith "app-libs" (pkgs.lib.remove ./desktop appDirs) [];
+        # Those crates compiled exactly as the desktop app compiles them (the
+        # dependency layer's command, now with real sources), so the app's
+        # build finds them fresh and compiles only crm-chat-desktop: a change
+        # to the page no longer recompiles tdlib-rs and every network.
+        cargoArtifactsApp = craneLib.mkCargoDerivation (commonArgs
+          // {
+            pname = "crm-chat-libs";
+            src = appLibsSrc;
+            inherit cargoArtifacts cargoVendorDir;
+            doCheck = false;
+            buildPhaseCargoCommand = ''
+              cargoWithProfile build --locked -p crm-chat-desktop --features tauri/custom-protocol
+            '';
+            installPhaseCommand = "mkdir -p $out";
+          });
+        # clippy checks every member.
+        clippySrc = pkgs.lib.fileset.toSource {
           root = ./.;
           fileset = pkgs.lib.fileset.unions [
             cargoFiles
@@ -159,6 +257,7 @@
             craneLib = craneLibAndroid;
             gradle = pkgs.gradle_9;
             jdk = pkgs.jdk21;
+            # The dependency layer's source; libSrc is what the library compiles.
             src = pkgs.lib.fileset.toSource {
               root = ./.;
               fileset = pkgs.lib.fileset.unions [
@@ -169,13 +268,22 @@
                 ./desktop/icons
               ];
             };
+            libSrc = srcWith "android" appDirs (appFiles ++ [./desktop/tauri.android.conf.json]);
+            libsSrc = appLibsSrc;
+            inherit cargoVendorDir;
             # The page without the browser's wasm TDLib: the app calls the
-            # Rust client through Tauri commands.
-            website = website.overrideAttrs {
-              pname = "crm-chat-website-app";
-              preBuild = "";
-            };
-            inherit android;
+            # Rust client through Tauri commands. Unstamped: the APK carries
+            # the build's name (buildStamp). On aarch64 the website has no
+            # wasm TDLib either, so it is the same build.
+            website =
+              if system == "x86_64-linux"
+              then
+                websiteBuild.overrideAttrs {
+                  pname = "crm-chat-website-app";
+                  preBuild = "";
+                }
+              else websiteBuild;
+            inherit android buildStamp;
           }
           // (
             if system == "x86_64-linux"
@@ -202,7 +310,27 @@
           aapt2Path = tools.aapt2;
         };
 
-        website = pkgs.buildNpmPackage {
+        # What the menu says this build is (web/src/build.ts): the version,
+        # the commit (with "-dirty" for uncommitted changes) and its date.
+        # Only the last, cheap steps carry it: stampSite, the desktop app's
+        # wrapper and the APK's asset. So a commit that changes nothing else
+        # rebuilds no site, app or Rust crate.
+        buildStamp = let
+          date = self.lastModifiedDate or "";
+          day =
+            if date == ""
+            then ""
+            else " · ${builtins.substring 0 4 date}-${builtins.substring 4 2 date}-${builtins.substring 6 2 date}";
+        in "0.1.0 · ${self.shortRev or self.dirtyShortRev or "dev"}${day}";
+        # A site build with its build.js naming this build.
+        stampSite = name: site:
+          pkgs.runCommand name {passthru.unstamped = site;} ''
+            cp -r ${site} $out
+            chmod u+w $out $out/build.js
+            printf 'globalThis.crmChatBuild = %s\n' ${pkgs.lib.escapeShellArg (builtins.toJSON buildStamp)} > $out/build.js
+          '';
+        # The site, unstamped: what the apps embed and the checks build.
+        websiteBuild = pkgs.buildNpmPackage {
           pname = "crm-chat-website";
           version = "0.1.0";
           src = pkgs.lib.fileset.toSource {
@@ -227,15 +355,6 @@
           npmConfigHook = pkgs.importNpmLock.npmConfigHook;
           # cwebp: the build writes the emoji images as WebP (vite.config.ts).
           nativeBuildInputs = [pkgs.libwebp];
-          # What the menu says this build is: the version, the commit (with
-          # "-dirty" for uncommitted changes) and its date.
-          env.CRM_CHAT_BUILD = let
-            date = self.lastModifiedDate or "";
-            day =
-              if date == ""
-              then ""
-              else " · ${builtins.substring 0 4 date}-${builtins.substring 4 2 date}-${builtins.substring 6 2 date}";
-          in "0.1.0 · ${self.shortRev or self.dirtyShortRev or "dev"}${day}";
           npmFlags = [
             "--include=dev"
             "--legacy-peer-deps"
@@ -251,36 +370,39 @@
             runHook postInstall
           '';
         };
+        website = stampSite "crm-chat-website-stamped-0.1.0" websiteBuild;
         # The same site for GitHub Pages, which serves it under /crm-chat/.
         # The check workflow deploys it from main.
-        websitePages = website.overrideAttrs {
+        websitePages = stampSite "crm-chat-website-pages-stamped-0.1.0" (websiteBuild.overrideAttrs {
           pname = "crm-chat-website-pages";
           CRM_CHAT_BASE = "/crm-chat/";
-        };
+        });
         # Serves a site the way GitHub Pages does, for integration-test-login.
         pagesServe = pkgs.writeShellScript "crm-chat-pages-serve" ''
           exec ${pkgs.nodejs}/bin/node ${./integration/static-serve.mjs} "$1" "$2" /crm-chat/
         '';
 
-        desktop = craneLib.mkCargoDerivation (
+        # The desktop app's binary. The wrapper and the build's name come
+        # after it (desktop), so a new commit does not rebuild it.
+        desktopBuild = craneLib.mkCargoDerivation (
           commonArgs
           // {
-            pname = "crm-chat";
+            pname = "crm-chat-unwrapped";
             version = "0.1.0";
             src = appSrc;
-            inherit cargoArtifacts;
+            inherit cargoVendorDir;
+            cargoArtifacts = cargoArtifactsApp;
             doInstallCargoArtifacts = false;
             nativeBuildInputs =
               commonArgs.nativeBuildInputs
               ++ [
                 pkgs.cargo-tauri
                 pkgs.jq
-                pkgs.makeWrapper
                 pkgs.patchelf
               ];
             buildPhaseCargoCommand = ''
               mkdir -p web/dist
-              cp -a ${website}/. web/dist/
+              cp -a ${websiteBuild}/. web/dist/
               jq 'del(.build.beforeBuildCommand)' desktop/tauri.conf.json > desktop/tauri.conf.json.new
               mv desktop/tauri.conf.json.new desktop/tauri.conf.json
               cargo tauri build --no-bundle
@@ -304,35 +426,46 @@
                   pkgs.zlib
                 ]
               }" $out/bin/.crm-chat-desktop-unwrapped
-              # WebKitGTK plays audio and video through GStreamer. Without its
-              # plugins the web process crashes as soon as a chat shows a
-              # player (no appsink or autoaudiosink); libav decodes H.264/AAC.
-              # WebKitGTK 2.54's accelerated compositing crashed its web
-              # process pushing video frames (CoordinatedPlatformLayerBufferVideo)
-              # once a chat had many videos and GIFs; without it, video is
-              # painted the plain way. A default the user can override.
-              makeWrapper $out/bin/.crm-chat-desktop-unwrapped $out/bin/crm-chat-desktop \
-                --set-default WEBKIT_DISABLE_COMPOSITING_MODE 1 \
-                --prefix XDG_DATA_DIRS : "${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}" \
-                --prefix GIO_EXTRA_MODULES : "${pkgs.glib-networking}/lib/gio/modules" \
-                --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${
-                pkgs.lib.makeSearchPathOutput "lib" "lib/gstreamer-1.0" (with pkgs.gst_all_1; [
-                  gstreamer
-                  gst-plugins-base
-                  gst-plugins-good
-                  gst-plugins-bad
-                  gst-libav
-                ])
-              }"
             '';
           }
         );
+        desktop =
+          pkgs.runCommand "crm-chat-0.1.0" {
+            nativeBuildInputs = [pkgs.makeWrapper];
+            passthru.unwrapped = desktopBuild;
+          } ''
+            mkdir -p $out/bin
+            ln -s ${desktopBuild}/bin/.crm-chat-desktop-unwrapped $out/bin/.crm-chat-desktop-unwrapped
+            # WebKitGTK plays audio and video through GStreamer. Without its
+            # plugins the web process crashes as soon as a chat shows a
+            # player (no appsink or autoaudiosink); libav decodes H.264/AAC.
+            # WebKitGTK 2.54's accelerated compositing crashed its web
+            # process pushing video frames (CoordinatedPlatformLayerBufferVideo)
+            # once a chat had many videos and GIFs; without it, video is
+            # painted the plain way. A default the user can override.
+            makeWrapper $out/bin/.crm-chat-desktop-unwrapped $out/bin/crm-chat-desktop \
+              --set-default WEBKIT_DISABLE_COMPOSITING_MODE 1 \
+              --set CRM_CHAT_BUILD ${pkgs.lib.escapeShellArg buildStamp} \
+              --prefix XDG_DATA_DIRS : "${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}" \
+              --prefix GIO_EXTRA_MODULES : "${pkgs.glib-networking}/lib/gio/modules" \
+              --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${
+              pkgs.lib.makeSearchPathOutput "lib" "lib/gstreamer-1.0" (with pkgs.gst_all_1; [
+                gstreamer
+                gst-plugins-base
+                gst-plugins-good
+                gst-plugins-bad
+                gst-libav
+              ])
+            }"
+          '';
 
         wasm32 = craneLib.mkCargoDerivation (
           commonArgs
           // {
             pname = "crm-chat-core-wasm32";
             version = "0.1.0";
+            src = srcWith "core" [./crates/core] [];
+            inherit cargoVendorDir;
             doInstallCargoArtifacts = false;
             cargoArtifacts = craneLib.buildDepsOnly (
               commonArgs
@@ -409,6 +542,13 @@
           telegramWebArgs
           // {
             cargoArtifacts = craneLibWeb.buildDepsOnly telegramWebArgs;
+            src = srcWith "telegram-web" [
+              ./crates/core
+              ./crates/telegram
+              ./crates/telegram-web
+              ./third_party/tdlib-rs
+            ] [];
+            inherit cargoVendorDir;
             doInstallCargoArtifacts = false;
             buildPhaseCargoCommand = ''
               cargo build --release --locked -p crm-chat-telegram-web
@@ -427,14 +567,14 @@
           // {
             pname = "crm-chat-cargo-tests";
             version = "0.1.0";
-            inherit cargoArtifacts;
-            src = pkgs.lib.fileset.toSource {
-              root = ./.;
-              fileset = pkgs.lib.fileset.unions [
-                cargoFiles
-                ./web/src/generated/core.ts
-              ];
-            };
+            cargoArtifacts = cargoTestArtifacts;
+            src = srcWith "tests" [
+              ./crates/core
+              ./crates/telegram
+              ./integration/desktop
+              ./third_party/tdlib-rs
+            ] [./web/src/generated/core.ts];
+            inherit cargoVendorDir;
             doInstallCargoArtifacts = false;
             buildPhaseCargoCommand = ''
               export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.openssl pkgs.zlib]}
@@ -746,6 +886,24 @@
         # tauri-build only checks that frontendDist exists. Clippy does not need
         # the website, which would pull the wasm TDLib build into this check.
         frontendStub = pkgs.writeTextDir "index.html" "<!doctype html><title></title>\n";
+        # What every dev shell has (devShells below).
+        devShellArgs = {
+          npmDeps = webNodeModules;
+          packages = [
+            rustToolchain
+            pkgs.nodejs
+            pkgs.secretspec
+            pkgs.cargo-tauri
+            pkgs.pkg-config
+            pkgs.webkitgtk_4_1
+            pkgs.openssl
+            tdlib
+            pkgs.importNpmLock.hooks.linkNodeModulesHook
+          ];
+        };
+        # The Vite dev server serves /tdlib/* from here; only the website
+        # build copies the wasm into public/tdlib.
+        withTelegramWeb = {CRM_CHAT_TELEGRAM_WEB = telegramWeb;};
       in {
         formatter = pkgs.alejandra;
         packages =
@@ -931,12 +1089,12 @@
             commonArgs
             // {
               inherit cargoArtifacts;
-              src = appSrc;
+              src = clippySrc;
               TAURI_CONFIG = builtins.toJSON {build.frontendDist = "${frontendStub}";};
               cargoClippyExtraArgs = "--all-targets -- --deny warnings";
             }
           );
-          typescript = website.overrideAttrs {
+          typescript = websiteBuild.overrideAttrs {
             pname = "crm-chat-typescript";
             # Typecheck, lint, and vitest do not read the wasm binary. Drop the
             # website preBuild so this check does not wait on the wasm build.
@@ -953,39 +1111,31 @@
             '';
           };
         };
-        devShells.default = pkgs.mkShell {
-          npmDeps = webNodeModules;
-          packages = [
-            rustToolchain
-            pkgs.nodejs
-            pkgs.secretspec
-            pkgs.cargo-tauri
-            pkgs.pkg-config
-            pkgs.webkitgtk_4_1
-            pkgs.openssl
-            tdlib
-            pkgs.importNpmLock.hooks.linkNodeModulesHook
-          ];
-          # The Vite dev server serves /tdlib/* from here; only the website
-          # build copies the wasm into public/tdlib.
-          CRM_CHAT_TELEGRAM_WEB = telegramWeb;
-        };
-        # `nix develop .#android`: the Tauri CLI's Android commands
-        # (`cargo tauri android dev`, `init`) with the same SDK, NDK, Rust
-        # target and TDLib as the Nix build. The CLI runs the project's Gradle
-        # wrapper, which fetches from the network; the .#android package does
-        # not.
-        devShells.android = pkgs.mkShell {
-          packages = [
-            rustToolchainAndroid
-            pkgs.cargo-tauri
-            pkgs.nodejs
-            pkgs.jdk21
-          ];
-          ANDROID_HOME = android.home;
-          NDK_HOME = android.ndk;
-          JAVA_HOME = pkgs.jdk21.home;
-          TDLIB_ANDROID_DIR = tdlibAndroid;
+        devShells = {
+          # On aarch64 nothing else uses the browser's Telegram client, and
+          # building it takes ~13 minutes after any Rust change, so `nix develop`
+          # leaves it out there; `nix develop .#web` has it, for the dev server.
+          default =
+            pkgs.mkShell (devShellArgs
+              // pkgs.lib.optionalAttrs (system == "x86_64-linux") withTelegramWeb);
+          web = pkgs.mkShell (devShellArgs // withTelegramWeb);
+          # `nix develop .#android`: the Tauri CLI's Android commands
+          # (`cargo tauri android dev`, `init`) with the same SDK, NDK, Rust
+          # target and TDLib as the Nix build. The CLI runs the project's Gradle
+          # wrapper, which fetches from the network; the .#android package does
+          # not.
+          android = pkgs.mkShell {
+            packages = [
+              rustToolchainAndroid
+              pkgs.cargo-tauri
+              pkgs.nodejs
+              pkgs.jdk21
+            ];
+            ANDROID_HOME = android.home;
+            NDK_HOME = android.ndk;
+            JAVA_HOME = pkgs.jdk21.home;
+            TDLIB_ANDROID_DIR = tdlibAndroid;
+          };
         };
         apps =
           pkgs.lib.optionalAttrs (system == "x86_64-linux") {
@@ -1035,7 +1185,7 @@
     packages = nixpkgs.lib.mapAttrs (_: v: v.packages) perSystem;
     checks = nixpkgs.lib.mapAttrs (_: v: v.checks) perSystem;
     devShells = nixpkgs.lib.mapAttrs (system: v:
-      {inherit (v.devShells) default;}
+      {inherit (v.devShells) default web;}
       // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {inherit (v.devShells) android;})
     perSystem;
     apps = nixpkgs.lib.mapAttrs (_: v: v.apps) perSystem;

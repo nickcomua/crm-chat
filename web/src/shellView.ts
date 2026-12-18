@@ -6,6 +6,7 @@ import { VirtualList } from 'effect/ui/kit'
 
 import { accountTroubles, emptyListText } from './accountTrouble'
 import { activityLabel } from './activity'
+import { buildLabel } from './build'
 import {
   Presence,
   durationLabel,
@@ -1074,7 +1075,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                             'tg-build mt-1 border-t border-tg-border px-4 pt-2 pb-1 text-[12.5px] text-tg-muted select-text',
                           )
                           .attr('aria-label', 'Build')
-                          .children(`crm-chat ${__CRM_CHAT_BUILD__}`),
+                          .children(`crm-chat ${buildLabel()}`),
                       )
                   : null,
               ),

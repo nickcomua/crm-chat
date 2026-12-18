@@ -107,7 +107,9 @@ Or run the dev server from this repo:
 
 The dev server serves the Telegram client wasm from `CRM_CHAT_TELEGRAM_WEB`,
 which the dev shell sets to the Nix build (`telegramWeb`). Run it from
-`nix develop` (or direnv) so that variable is present.
+`nix develop` (or direnv) so that variable is present. On aarch64-linux the
+default shell leaves that build out (it takes ~13 minutes after any Rust
+change); use `nix develop .#web` there.
 
 ## GitHub Pages
 

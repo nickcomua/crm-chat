@@ -223,6 +223,14 @@ class MainActivity : TauriActivity() {
       }
     }
 
+    /**
+     * What the menu says this build is (web/src/build.ts): the APK's
+     * assets/crm-chat-build.txt, which the Nix build adds last so a new
+     * commit does not rebuild the app (nix/android-app.nix). "" without it.
+     */
+    @JavascriptInterface
+    fun build(): String = buildStamp
+
     /** Streamer mode: hides the app from screenshots and screen capture. */
     @JavascriptInterface
     fun setSecure(secure: Boolean) {
@@ -253,6 +261,14 @@ class MainActivity : TauriActivity() {
       Log.e(LOG_TAG, "crm-chat: could not save a file: ${error.javaClass.simpleName}")
       ""
     }
+
+  private val buildStamp: String by lazy {
+    try {
+      assets.open(BUILD_ASSET).bufferedReader().use { it.readText().trim() }
+    } catch (error: java.io.IOException) {
+      ""
+    }
+  }
 
   private fun tellSaved(ticket: String, where: String) {
     val detail = JSONObject().put("ticket", ticket).put("where", where)
@@ -324,6 +340,7 @@ class MainActivity : TauriActivity() {
 
   private companion object {
     const val LOG_TAG = "CrmChatPage"
+    const val BUILD_ASSET = "crm-chat-build.txt"
 
     // At most this many reloads of the page within the window. The times
     // outlive the activity, which each reload makes anew.
