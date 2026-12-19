@@ -17,3 +17,11 @@ members = [
     "integration/desktop",
 ]
 resolver = "2"
+
+[profile.dev]
+# No debug info: much smaller build cache and faster links; nobody runs a
+# debugger on these builds. Panics still show file:line backtraces.
+debug = false
+
+[profile.test]
+debug = false
