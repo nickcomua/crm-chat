@@ -11,6 +11,8 @@ members = [
     "crates/tiktok",
     "crates/linkmedia",
     "crates/network",
+    "crates/webpush",
+    "integration/networks",
     "integration/desktop",
 ]
 resolver = "2"

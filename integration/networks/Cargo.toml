@@ -1,0 +1,25 @@
+[package]
+name = "crm-chat-integration-networks"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The network half of the integration test: the shared scenarios (scenarios/*.feature) against each network through the trait, with real test accounts"
+
+[[bin]]
+name = "crm-chat-integration-networks"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.23"
+crm-chat-core = { path = "../../crates/core" }
+crm-chat-network = { path = "../../crates/network", features = ["testing"] }
+crm-chat-webpush = { path = "../../crates/webpush", features = ["receiver"] }
+cucumber = { version = "0.22", default-features = false }
+futures = "0.3"
+getrandom = "0.3"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1", features = ["fs", "macros", "rt-multi-thread", "sync", "time"] }

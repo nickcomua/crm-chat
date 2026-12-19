@@ -1,0 +1,317 @@
+//! The runner: each picked network, once per dialog kind, through
+//! cucumber, with every step going to [`steps::dispatch`]. A scenario whose
+//! `@needs:` the run lacks is skipped and reported, not run.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, Mutex};
+
+use anyhow::{anyhow, Context as _, Result};
+use crm_chat_network::peer::NetworkRun;
+use crm_chat_network::{Capabilities, DialogKind, Network};
+use cucumber::gherkin;
+use cucumber::writer::Stats as _;
+use regex::Regex;
+
+use crate::config::{self, name_of, Config};
+use crate::registry::{pick, Entry};
+use crate::steps;
+use crate::text::Nonce;
+use crate::world::{set_current, Other, Run, World};
+
+/// The scenarios' directory: `$CRM_CHAT_SCENARIOS`, else the repository's.
+pub fn scenarios_dir() -> PathBuf {
+    std::env::var_os("CRM_CHAT_SCENARIOS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios"))
+}
+
+/// The `@needs:` a scenario's (and its feature's, rule's, example's) tags
+/// ask for.
+pub fn needs<'a>(tags: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+    tags.into_iter()
+        .filter_map(|tag| {
+            tag.strip_prefix("needs:")
+                .or_else(|| tag.strip_prefix("@needs:"))
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A scenario not run, and the capabilities it lacked.
+pub type Skipped = (String, Vec<String>);
+
+/// What one run (a network, a dialog kind) did.
+#[derive(Debug, Default)]
+pub struct Outcome {
+    pub name: String,
+    pub passed: usize,
+    pub failed: usize,
+    /// Scenarios not run, with the capabilities they lacked.
+    pub skipped: Vec<Skipped>,
+    pub errors: usize,
+}
+
+pub async fn main() -> Result<bool> {
+    let root = config::default_root();
+    let wanted = std::env::var("CRM_CHAT_NETWORKS").unwrap_or_default();
+    let only = std::env::var("CRM_CHAT_SCENARIO").ok();
+    let dir = scenarios_dir()
+        .canonicalize()
+        .context("the scenarios directory")?;
+    let mut outcomes = Vec::new();
+    for entry in pick(&wanted, &root)? {
+        for run in prepare(&entry, &root).await? {
+            outcomes.push(run_one(run, &dir, only.as_deref()).await);
+        }
+    }
+    println!("\nThe network half:");
+    let mut ok = true;
+    for outcome in &outcomes {
+        println!(
+            "  {}: {} passed, {} failed, {} skipped{}",
+            outcome.name,
+            outcome.passed,
+            outcome.failed,
+            outcome.skipped.len(),
+            if outcome.errors > 0 {
+                format!(", {} parsing or hook errors", outcome.errors)
+            } else {
+                String::new()
+            }
+        );
+        for (scenario, missing) in &outcome.skipped {
+            println!("    skipped {scenario:?}: needs {}", missing.join(", "));
+        }
+        ok &= outcome.failed == 0 && outcome.errors == 0;
+    }
+    Ok(ok)
+}
+
+/// One cucumber run over the scenario files of `dir` (not its
+/// subdirectories).
+pub async fn run_one(run: Arc<Run>, dir: &Path, only: Option<&str>) -> Outcome {
+    let name = format!("{} ({})", run.network, name_of(run.kind));
+    println!("\n== {name}: {}", describe(&run.capabilities));
+    let capabilities = run.capabilities.clone();
+    let skipped: Arc<Mutex<Vec<Skipped>>> = Arc::default();
+    set_current(Some(run));
+    let any = Regex::new("^.*$").expect("valid");
+    let dir_owned = dir.to_path_buf();
+    let only = only.map(str::to_owned);
+    let noted = skipped.clone();
+    let writer = cucumber::Cucumber::<World, _, _, _, _, _>::new()
+        .max_concurrent_scenarios(Some(1))
+        .with_cli(cucumber::cli::Opts::<_, _, _, cucumber::cli::Empty>::default())
+        .given(any.clone(), steps::dispatch)
+        .when(any.clone(), steps::dispatch)
+        .then(any, steps::dispatch)
+        .filter_run(
+            dir.to_path_buf(),
+            move |feature: &gherkin::Feature,
+                  rule: Option<&gherkin::Rule>,
+                  scenario: &gherkin::Scenario| {
+                let in_dir = feature
+                    .path
+                    .as_ref()
+                    .and_then(|p| p.parent())
+                    .and_then(|p| p.canonicalize().ok())
+                    .is_some_and(|p| p == dir_owned);
+                if !in_dir {
+                    return false;
+                }
+                if let Some(only) = &only {
+                    if !scenario.name.contains(only.as_str()) {
+                        return false;
+                    }
+                }
+                let tags = feature
+                    .tags
+                    .iter()
+                    .chain(rule.iter().flat_map(|r| r.tags.iter()))
+                    .chain(scenario.tags.iter());
+                let missing: Vec<String> = needs(tags)
+                    .into_iter()
+                    .filter(|need| !capabilities.has(need))
+                    .collect();
+                if missing.is_empty() {
+                    return true;
+                }
+                let mut noted = noted.lock().unwrap_or_else(|e| e.into_inner());
+                let label = format!("{}: {}", feature.name, scenario.name);
+                if !noted.iter().any(|(l, _)| *l == label) {
+                    noted.push((label, missing));
+                }
+                false
+            },
+        )
+        .await;
+    set_current(None);
+    let stats = writer.scenarios_stats();
+    let skipped = std::mem::take(&mut *skipped.lock().unwrap_or_else(|e| e.into_inner()));
+    Outcome {
+        name,
+        passed: stats.passed,
+        failed: stats.failed + stats.skipped,
+        skipped,
+        errors: writer.parsing_errors() + writer.hook_errors(),
+    }
+}
+
+fn describe(capabilities: &Capabilities) -> String {
+    let names: Vec<&str> = capabilities.names().collect();
+    format!("{} capabilities: {}", names.len(), names.join(", "))
+}
+
+/// The runs of a network: one per dialog kind.
+pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
+    let nonce = Nonce::run();
+    if entry.self_test {
+        return self_test(entry, root, nonce).await;
+    }
+    let dir = root.join(entry.name);
+    let config = Config::load(&dir)?;
+    let open = |name: &str| (entry.open)(dir.join(name));
+    let a = open(&config.accounts.a).await?;
+    let b = open(&config.accounts.b).await?;
+    let elsewhere = match &config.accounts.elsewhere {
+        Some(name) => Some(open(name).await?),
+        None => None,
+    };
+    let third = match &config.accounts.third {
+        Some(name) => Some(open(name).await?),
+        None => None,
+    };
+    let a_id = account_id(a.as_ref(), &config, "a").await?;
+    let b_id = account_id(b.as_ref(), &config, "b").await?;
+    let elsewhere_id = match &elsewhere {
+        Some(n) => Some(account_id(n.as_ref(), &config, "elsewhere").await?),
+        None => None,
+    };
+    let third_id = match &third {
+        Some(n) => Some(account_id(n.as_ref(), &config, "third").await?),
+        None => None,
+    };
+    let mut runs = Vec::new();
+    for kind in config.kinds(a.dialog_kinds())? {
+        let direct = config.direct(kind).cloned().expect("checked by kinds");
+        let capabilities = NetworkRun {
+            network: a.network(),
+            dialog_kinds: vec![kind],
+            second_session: elsewhere.is_some(),
+            third_account: third.is_some(),
+        }
+        .capabilities(a.as_ref());
+        runs.push(Arc::new(Run {
+            network: entry.name.to_owned(),
+            kind,
+            capabilities,
+            dir: dir.clone(),
+            samples: root.join("samples"),
+            open: entry.open,
+            a: a.clone(),
+            a_id: a_id.clone(),
+            a_direct: direct.a.clone(),
+            b: Other {
+                network: b.clone(),
+                id: b_id.clone(),
+                direct: Some(direct.b.clone()),
+                name: config.names.get("b").cloned().unwrap_or_default(),
+            },
+            elsewhere: elsewhere.as_ref().map(|n| Other {
+                network: n.clone(),
+                id: elsewhere_id.clone().unwrap_or_default(),
+                direct: direct.elsewhere.clone(),
+                name: String::new(),
+            }),
+            third: third.as_ref().map(|n| Other {
+                network: n.clone(),
+                id: third_id.clone().unwrap_or_default(),
+                // The stranger has no chat with A until it writes.
+                direct: None,
+                name: config.names.get("third").cloned().unwrap_or_default(),
+            }),
+            nonce: nonce.clone(),
+            connect: crate::world::CONNECT,
+            scenarios: AtomicUsize::new(0),
+            config: config.clone(),
+        }));
+    }
+    Ok(runs)
+}
+
+/// The account a directory holds: configured, else the first `restore()`
+/// lists.
+async fn account_id(network: &dyn Network, config: &Config, role: &str) -> Result<String> {
+    if let Some(id) = config.account_ids.get(role) {
+        return Ok(id.clone());
+    }
+    let accounts = network.restore().await?;
+    accounts
+        .first()
+        .map(|account| account.id.clone())
+        .ok_or_else(|| anyhow!("the {role} directory holds no logged-in account"))
+}
+
+/// `crm_chat_network::testing::Everything` as A and as B: every capability,
+/// no test accounts.
+async fn self_test(entry: &Entry, root: &Path, nonce: String) -> Result<Vec<Arc<Run>>> {
+    let dir = std::env::temp_dir().join("crm-chat-network-half-self-test");
+    let a = (entry.open)(dir.join("a")).await?;
+    let b = (entry.open)(dir.join("b")).await?;
+    let config = Config {
+        mention: "@a".into(),
+        ..Config::default()
+    };
+    let kinds: Vec<DialogKind> = a.dialog_kinds().to_vec();
+    Ok(kinds
+        .into_iter()
+        .map(|kind| {
+            let capabilities = NetworkRun {
+                network: a.network(),
+                dialog_kinds: vec![kind],
+                second_session: false,
+                third_account: false,
+            }
+            .capabilities(a.as_ref());
+            Arc::new(Run {
+                network: entry.name.to_owned(),
+                kind,
+                capabilities,
+                config: config.clone(),
+                dir: dir.clone(),
+                samples: root.join("samples"),
+                open: entry.open,
+                a: a.clone(),
+                a_id: "a".into(),
+                a_direct: "a:1".into(),
+                b: Other {
+                    network: b.clone(),
+                    id: "b".into(),
+                    direct: Some("b:1".into()),
+                    name: String::new(),
+                },
+                elsewhere: None,
+                third: None,
+                connect: std::time::Duration::from_secs(2),
+                nonce: nonce.clone(),
+                scenarios: AtomicUsize::new(0),
+            })
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::needs;
+
+    #[test]
+    fn needs_tags_are_read() {
+        let tags = [
+            "needs:polls".to_owned(),
+            "serial".to_owned(),
+            "@needs:push".to_owned(),
+        ];
+        assert_eq!(needs(tags.iter()), ["polls", "push"]);
+    }
+}

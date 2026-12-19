@@ -119,6 +119,9 @@
             (pkgs.lib.fileset.maybeMissing ./integration))
           ./integration/desktop/Cargo.toml
           ./integration/desktop/src
+          ./integration/networks/Cargo.toml
+          ./integration/networks/src
+          ./integration/networks/tests
           ./third_party/tdlib-rs/tdlib-rs/tl
         ];
         src = pkgs.lib.fileset.toSource {
@@ -200,6 +203,7 @@
               cargo test --no-run -p crm-chat-core -p crm-chat-telegram --locked
               cargo test --no-run -p crm-chat-integration-desktop --locked
               cargo build -p crm-chat-integration-desktop --locked
+              cargo test --no-run -p crm-chat-network -p crm-chat-webpush -p crm-chat-integration-networks --locked
             '';
           });
         # What the desktop app and the Android library compile: everything
@@ -568,12 +572,23 @@
             pname = "crm-chat-cargo-tests";
             version = "0.1.0";
             cargoArtifacts = cargoTestArtifacts;
-            src = srcWith "tests" [
-              ./crates/core
-              ./crates/telegram
-              ./integration/desktop
-              ./third_party/tdlib-rs
-            ] [./web/src/generated/core.ts];
+            src =
+              srcWith "tests" [
+                ./crates/core
+                ./crates/telegram
+                ./integration/desktop
+                ./third_party/tdlib-rs
+                ./crates/network
+                ./crates/webpush
+                ./integration/networks
+              ] [
+                ./web/src/generated/core.ts
+                # crm-chat-network's vocabulary test reads the page's list.
+                ./web/src/networks.ts
+                # Web Push test vectors; the scenarios the harness binds.
+                ./crates/webpush/tests/vectors.json
+                ./scenarios
+              ];
             inherit cargoVendorDir;
             doInstallCargoArtifacts = false;
             buildPhaseCargoCommand = ''
@@ -583,6 +598,10 @@
               # saved accounts stay in the integration-test app (network, BWS).
               cargo test -p crm-chat-integration-desktop --locked
               cargo run -p crm-chat-integration-desktop --locked -- shape
+              # The network contract, Web Push decryption (fixed vectors), and
+              # the network half's offline part: every scenario step bound once.
+              # The scenarios themselves run in integration-test-networks.
+              cargo test -p crm-chat-network -p crm-chat-webpush -p crm-chat-integration-networks --locked
             '';
             installPhaseCommand = ''
               mkdir -p $out
@@ -606,6 +625,30 @@
           export CRM_CHAT_INVOCATION_DIR="$PWD"
           export CRM_CHAT_SECRETS=${./secretspec.toml}
           exec ${pkgs.bash}/bin/bash ${./integration/run.sh}
+        '';
+        # The network half (integration/networks): the shared scenarios
+        # through the Network trait on saved test accounts, under
+        # $CRM_CHAT_TEST_ACCOUNTS (default ~/.local/share/crm-chat-dev; layout
+        # in integration/networks/src/config.rs). CRM_CHAT_NETWORKS=a,b picks
+        # the networks (self-test: the trait crate's Everything). Not in flake
+        # check: it needs the accounts and the networks themselves.
+        integrationTestNetworks = pkgs.writeShellScript "crm-chat-integration-test-networks" ''
+          set -euo pipefail
+          export PATH=${
+            pkgs.lib.makeBinPath [
+              rustToolchain
+              pkgs.pkg-config
+              pkgs.gcc
+              pkgs.curl
+            ]
+          }:$PATH
+          export CRM_CHAT_TDLIB=${tdlib}
+          export PKG_CONFIG_PATH=${tdlib}/lib/pkgconfig:${pkgs.openssl.dev}/lib/pkgconfig:${pkgs.zlib.dev}/lib/pkgconfig
+          export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.openssl pkgs.zlib]}
+          cache=''${XDG_CACHE_HOME:-$HOME/.cache}/crm-chat
+          export CRM_CHAT_SCENARIOS="$PWD/scenarios"
+          exec cargo run --release --locked --manifest-path "$PWD/Cargo.toml" \
+            -p crm-chat-integration-networks --target-dir "$cache/integration-target" -- "$@"
         '';
         # The scenarios that run in both shells, with the driver they share
         # (integration/driver.mjs): the website in Chromium through
@@ -1152,6 +1195,10 @@
             integration-test = {
               type = "app";
               program = "${integrationTest}";
+            };
+            integration-test-networks = {
+              type = "app";
+              program = "${integrationTestNetworks}";
             };
             integration-test-login = {
               type = "app";

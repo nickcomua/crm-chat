@@ -1,0 +1,851 @@
+//! A run's accounts ([`Run`]: one network, one dialog kind) and a
+//! scenario's state ([`World`]): A through the trait, B and "A elsewhere"
+//! through [`Peer`](crm_chat_network::peer::Peer), the live events each
+//! account reported, and what the steps found.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{anyhow, bail, Context as _, Result};
+use crm_chat_core::{
+    AuthStep, ChatKind, ChatPreview, Connection, FoundChat, LinkTarget, LiveEvent, Message,
+};
+use crm_chat_network::notices::Shown;
+use crm_chat_network::peer::{AccountPeer, Conversation};
+use crm_chat_network::{Capabilities, DialogKind, Network};
+use tokio::task::JoinHandle;
+
+use crate::config::Config;
+use crate::registry::Open;
+use crate::sentence::{ChatRef, Kind, MsgRef, Named, Side};
+use crate::text::Nonce;
+
+/// How often a check looks again.
+pub const POLL: Duration = Duration::from_millis(500);
+/// A check's bound unless it says `within`.
+pub const DEFAULT: Duration = Duration::from_secs(15);
+/// How long a negative check must keep holding.
+pub const QUIET: Duration = Duration::from_secs(10);
+/// How long A may take to connect when a step waits for it.
+pub const CONNECT: Duration = Duration::from_secs(60);
+
+/// Waits until `$body` (a block answering `anyhow::Result<T>`) is `Ok`,
+/// looking again every [`POLL`], at most `$limit`; answers the last error.
+#[macro_export]
+macro_rules! eventually {
+    ($limit:expr, $body:block) => {{
+        let deadline = std::time::Instant::now() + $limit;
+        loop {
+            let result: anyhow::Result<_> = async { $body }.await;
+            match result {
+                Ok(value) => break Ok(value),
+                Err(error) if std::time::Instant::now() >= deadline => break Err(error),
+                Err(_) => tokio::time::sleep($crate::world::POLL).await,
+            }
+        }
+    }};
+}
+
+/// A negative check: `$body` must come to hold within `$limit` and then
+/// keep holding for [`QUIET`].
+#[macro_export]
+macro_rules! holds {
+    ($limit:expr, $body:block) => {{
+        let first: anyhow::Result<()> = $crate::eventually!($limit, $body);
+        match first {
+            Err(error) => Err(error),
+            Ok(()) => {
+                let end = std::time::Instant::now() + $crate::world::QUIET;
+                loop {
+                    if std::time::Instant::now() >= end {
+                        break Ok(());
+                    }
+                    tokio::time::sleep($crate::world::POLL).await;
+                    let again: anyhow::Result<()> = async { $body }.await;
+                    if let Err(error) = again {
+                        break Err(error.context("it held, then stopped holding"));
+                    }
+                }
+            }
+        }
+    }};
+}
+
+/// [`holds!`] when `$negative`, else [`eventually!`].
+#[macro_export]
+macro_rules! check {
+    ($negative:expr, $limit:expr, $body:block) => {{
+        if $negative {
+            $crate::holds!($limit, $body)
+        } else {
+            $crate::eventually!($limit, $body)
+        }
+    }};
+}
+
+/// Live events an account reported, with when they came.
+pub type Log = Arc<Mutex<Vec<(Instant, LiveEvent)>>>;
+
+/// Another account of the run: B, A's second session, the stranger.
+#[derive(Clone)]
+pub struct Other {
+    pub network: Arc<dyn Network>,
+    pub id: String,
+    /// Its chat with A (B, the stranger), or A's chat with B (elsewhere).
+    pub direct: Option<String>,
+    /// Its name as A's account shows it.
+    pub name: String,
+}
+
+/// One network and one dialog kind: the accounts the scenarios run on.
+pub struct Run {
+    pub network: String,
+    pub kind: DialogKind,
+    pub capabilities: Capabilities,
+    pub config: Config,
+    /// The network's directory under the test-accounts root.
+    pub dir: PathBuf,
+    pub samples: PathBuf,
+    pub open: Open,
+    pub a: Arc<dyn Network>,
+    pub a_id: String,
+    pub a_direct: String,
+    pub b: Other,
+    pub elsewhere: Option<Other>,
+    pub third: Option<Other>,
+    /// How long A may take to connect and list its chats ([`CONNECT`];
+    /// less for the self-test, whose chats never come).
+    pub connect: Duration,
+    pub nonce: String,
+    pub scenarios: AtomicUsize,
+}
+
+/// A login in progress (the login scenarios).
+pub struct Login {
+    pub network: Arc<dyn Network>,
+    pub id: String,
+    pub dir: PathBuf,
+    /// Every step the network answered, in order.
+    pub steps: Vec<AuthStep>,
+    /// The last answer: a step, or the error text.
+    pub last: std::result::Result<AuthStep, String>,
+    /// The phone number to log in with (the password account's, after
+    /// "A's account has a password").
+    pub phone: Option<String>,
+    /// When the login began (Unix seconds): the code came after.
+    pub begun: i32,
+}
+
+/// What the run's Web Push receiver got.
+pub struct Received {
+    /// Which of A's addresses (0: the first).
+    pub address: usize,
+    pub at: Instant,
+    /// The decrypted text, or why it did not decrypt.
+    pub payload: std::result::Result<String, String>,
+    /// Applied to the notifier already.
+    pub applied: bool,
+}
+
+/// A's push addresses and what came to them.
+pub struct Push {
+    pub receiver: Arc<crm_chat_webpush::autopush::Receiver>,
+    pub addresses: Vec<(
+        crm_chat_webpush::autopush::Channel,
+        crm_chat_webpush::Keys,
+        Instant,
+    )>,
+    pub received: Vec<Received>,
+    /// The push the last "A gets a push" took.
+    pub taken: Option<usize>,
+}
+
+/// One scenario's state.
+pub struct World {
+    pub run: Arc<Run>,
+    pub nonce: Nonce,
+    pub a: Arc<dyn Network>,
+    pub aid: String,
+    pub online: bool,
+    /// When A last came online (restore).
+    pub online_at: Instant,
+    pub a_log: Log,
+    a_pump: Option<JoinHandle<()>>,
+    /// The chats A has open: incoming messages there are read at once.
+    pub open: Arc<Mutex<HashSet<String>>>,
+    pub b: Arc<AccountPeer>,
+    pub b_other: Other,
+    pub b_log: Log,
+    b_pump: Option<JoinHandle<()>>,
+    pub stranger: bool,
+    pub elsewhere: Option<Arc<AccountPeer>>,
+    pub ghost: bool,
+    /// Where each named text was sent in this scenario.
+    pub sent_in: HashMap<String, ChatRef>,
+    /// Where B sent each named text, as B names the chat.
+    pub b_sent_in: HashMap<String, Conversation>,
+    /// A's ids of named messages, once found: (chat, message).
+    pub ids: Mutex<HashMap<String, (String, String)>>,
+    /// The last history page A read of each chat, kept across a restart.
+    pub kept: Mutex<HashMap<String, Vec<Message>>>,
+    /// The bytes of the last file of each kind B and A sent.
+    pub sent_bytes: HashMap<(Side, Kind), Vec<u8>>,
+    /// A's media sends in flight.
+    pub uploads: Vec<JoinHandle<()>>,
+    /// When the last action started.
+    pub action_at: Instant,
+    /// When the last action returned (a push is counted from it).
+    pub action_done: Instant,
+    /// A was connected to catch up after a push (the shell wakes it).
+    pub woken: bool,
+    /// When the scenario began (Unix seconds), to tell its messages from
+    /// older ones.
+    pub started: i32,
+    pub found: Option<Vec<(String, Message)>>,
+    pub found_chats: Option<Vec<FoundChat>>,
+    pub translation: Option<String>,
+    pub pages: Vec<Vec<Message>>,
+    pub link: Option<std::result::Result<LinkTarget, String>>,
+    pub first_message: Option<Option<String>>,
+    pub login: Option<Login>,
+    pub push: Option<Push>,
+    pub shown: Shown,
+    /// Steps run so far in this scenario.
+    pub steps: usize,
+}
+
+impl std::fmt::Debug for World {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("World")
+            .field("network", &self.run.network)
+            .field("kind", &self.run.kind)
+            .field("online", &self.online)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        for task in [self.a_pump.take(), self.b_pump.take()]
+            .into_iter()
+            .flatten()
+        {
+            task.abort();
+        }
+        for task in self.uploads.drain(..) {
+            task.abort();
+        }
+    }
+}
+
+/// The run the next scenario's world is made for.
+static CURRENT: Mutex<Option<Arc<Run>>> = Mutex::new(None);
+
+pub fn set_current(run: Option<Arc<Run>>) {
+    *CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = run;
+}
+
+impl cucumber::World for World {
+    type Error = anyhow::Error;
+
+    async fn new() -> Result<Self> {
+        let run = CURRENT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or_else(|| anyhow!("no run is set"))?;
+        Self::for_run(run).await
+    }
+}
+
+pub fn peer(name: &str, other: &Other, mention: &str) -> AccountPeer {
+    let mut peer = AccountPeer::new(name, other.network.clone(), other.id.clone());
+    if let Some(direct) = &other.direct {
+        peer = peer.with_direct(direct.clone());
+    }
+    if !mention.is_empty() {
+        peer = peer.with_mention(mention);
+    }
+    peer
+}
+
+impl World {
+    pub async fn for_run(run: Arc<Run>) -> Result<Self> {
+        let number = run.scenarios.fetch_add(1, Ordering::SeqCst);
+        let nonce = Nonce::new(&run.nonce, number);
+        let b_other = run.b.clone();
+        // B may have been left offline by the scenario before.
+        let _ = b_other.network.restore().await;
+        let b = Arc::new(peer("B", &b_other, &run.config.mention));
+        let elsewhere = run
+            .elsewhere
+            .as_ref()
+            .map(|other| Arc::new(peer("A elsewhere", other, "")));
+        let mut world = Self {
+            a: run.a.clone(),
+            aid: run.a_id.clone(),
+            online: false,
+            online_at: Instant::now(),
+            a_log: Log::default(),
+            a_pump: None,
+            open: Arc::default(),
+            b,
+            b_other,
+            b_log: Log::default(),
+            b_pump: None,
+            stranger: false,
+            elsewhere,
+            ghost: false,
+            sent_in: HashMap::new(),
+            b_sent_in: HashMap::new(),
+            ids: Mutex::default(),
+            kept: Mutex::default(),
+            sent_bytes: HashMap::new(),
+            uploads: Vec::new(),
+            action_at: Instant::now(),
+            action_done: Instant::now(),
+            woken: false,
+            started: unix_now() - 5,
+            found: None,
+            found_chats: None,
+            translation: None,
+            pages: Vec::new(),
+            link: None,
+            first_message: None,
+            login: None,
+            push: None,
+            shown: Shown::default(),
+            steps: 0,
+            run,
+            nonce,
+        };
+        world.start_b_pump();
+        Ok(world)
+    }
+
+    /// Follows B's live events (A's typing and status reach the peer so).
+    pub fn start_b_pump(&mut self) {
+        if let Some(task) = self.b_pump.take() {
+            task.abort();
+        }
+        self.b_log = Log::default();
+        self.b_pump = Some(pump(
+            self.b_other.network.clone(),
+            self.b_other.id.clone(),
+            self.b_log.clone(),
+            None,
+            Some(self.b.clone()),
+        ));
+    }
+
+    /// Follows A's live events; reads what comes in the open chats.
+    pub fn start_a_pump(&mut self) {
+        self.stop_a_pump();
+        self.a_pump = Some(pump(
+            self.a.clone(),
+            self.aid.clone(),
+            self.a_log.clone(),
+            Some(self.open.clone()),
+            None,
+        ));
+    }
+
+    pub fn stop_a_pump(&mut self) {
+        if let Some(task) = self.a_pump.take() {
+            task.abort();
+        }
+    }
+
+    pub fn has(&self, capability: &str) -> bool {
+        self.run.capabilities.has(capability)
+    }
+
+    /// A text as sent in this scenario.
+    pub fn tag(&self, text: &str) -> String {
+        self.nonce.tag(text)
+    }
+
+    /// Whether a network text is the scenario's `name`.
+    pub fn is(&self, actual: &str, name: &str) -> bool {
+        self.nonce.is(actual, &self.expand(name))
+    }
+
+    /// A text with the configured `:alias:` texts put in (a custom emoji).
+    pub fn expand(&self, text: &str) -> String {
+        self.run
+            .config
+            .aliases
+            .iter()
+            .filter(|(name, _)| name.starts_with(':'))
+            .fold(text.to_owned(), |text, (name, real)| {
+                text.replace(name.as_str(), real)
+            })
+    }
+
+    pub fn alias(&self, name: &str) -> String {
+        self.run.config.alias(name)
+    }
+
+    /// B's name as A's account shows it; the stranger's when B is one.
+    pub fn b_name(&self) -> &str {
+        &self.b_other.name
+    }
+
+    /// A table's `from` names A or B (or a real name): whether a message
+    /// with this sender and direction is from it.
+    pub fn from_is(&self, from: &str, message: &Message) -> bool {
+        match from {
+            "A" => message.outgoing,
+            "B" => {
+                !message.outgoing
+                    && message
+                        .sender
+                        .as_ref()
+                        .is_none_or(|s| self.b_name().is_empty() || s.name == self.b_name())
+            }
+            name => message.sender.as_ref().is_some_and(|s| s.name == name),
+        }
+    }
+
+    // A's chats.
+
+    pub async fn previews(&self) -> Result<Vec<ChatPreview>> {
+        Ok(self.a.chat_previews(&self.aid).await?)
+    }
+
+    /// A's id of a chat.
+    pub async fn a_chat(&self, chat: &ChatRef) -> Result<String> {
+        match chat {
+            ChatRef::Direct if self.stranger => {
+                let name = self.b_name().to_owned();
+                let mut rows = self.previews().await?;
+                if let Some(requests) = self.a.requests() {
+                    rows.extend(requests.message_requests(&self.aid).await?);
+                }
+                rows.into_iter()
+                    .find(|row| row.title == name && row.kind == ChatKind::Dialog)
+                    .map(|row| row.id)
+                    .ok_or_else(|| anyhow!("A has no chat with the stranger {name:?}"))
+            }
+            // After a login the account id may differ from the run's.
+            ChatRef::Direct => Ok(
+                match self.run.a_direct.strip_prefix(self.run.a_id.as_str()) {
+                    Some(rest) if self.aid != self.run.a_id => format!("{}{rest}", self.aid),
+                    _ => self.run.a_direct.clone(),
+                },
+            ),
+            ChatRef::Notes => {
+                let saved = self
+                    .a
+                    .saved()
+                    .ok_or_else(|| anyhow!("the network has no savedMessages"))?;
+                Ok(saved.saved_messages(&self.aid).await?.id)
+            }
+            ChatRef::Group(alias) => self.titled(alias, &[ChatKind::Group]).await,
+            ChatRef::Channel(alias) => self.titled(alias, &[ChatKind::Channel]).await,
+            ChatRef::Topic { topic, forum } => {
+                let forum_id = self.titled(forum, &[ChatKind::Group]).await?;
+                topic_id(self.a.as_ref(), &self.aid, &forum_id, &self.alias(topic)).await
+            }
+        }
+    }
+
+    async fn titled(&self, alias: &str, kinds: &[ChatKind]) -> Result<String> {
+        let title = self.alias(alias);
+        self.previews()
+            .await?
+            .into_iter()
+            .find(|row| row.title == title && kinds.contains(&row.kind))
+            .map(|row| row.id)
+            .ok_or_else(|| anyhow!("A has no chat titled {title:?}"))
+    }
+
+    /// A's row of a chat.
+    pub async fn row(&self, chat: &ChatRef) -> Result<ChatPreview> {
+        let id = self.a_chat(chat).await?;
+        self.row_of(&id).await
+    }
+
+    pub async fn row_of(&self, id: &str) -> Result<ChatPreview> {
+        self.previews()
+            .await?
+            .into_iter()
+            .find(|row| row.id == id)
+            .ok_or_else(|| anyhow!("chat {id} is not in A's chat list"))
+    }
+
+    /// A's newest page of a chat (kept for "before its history loads").
+    pub async fn history(&self, chat_id: &str) -> Result<Vec<Message>> {
+        let page = self.a.messages(&self.aid, chat_id, None).await?;
+        self.kept
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(chat_id.to_owned(), page.clone());
+        Ok(page)
+    }
+
+    /// The chat a message lives in: the one named, else where its text was
+    /// sent, else the chat with B.
+    pub fn chat_of(&self, message: &MsgRef) -> ChatRef {
+        if let Some(chat) = &message.chat {
+            return chat.clone();
+        }
+        match &message.what {
+            Named::Text(text) => self.sent_in.get(text).cloned().unwrap_or(ChatRef::Direct),
+            Named::Last(..) => ChatRef::Direct,
+        }
+    }
+
+    /// The message at A, newest first: by the id found before, its text,
+    /// or an earlier text (after an edit).
+    pub async fn find(&self, message: &MsgRef) -> Result<(String, Message)> {
+        let chat = self.chat_of(message);
+        let chat_id = self.a_chat(&chat).await?;
+        let history = self.history(&chat_id).await?;
+        let found = self.pick(&chat_id, &history, message)?;
+        if let Named::Text(text) = &message.what {
+            self.ids
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(text.clone(), (chat_id.clone(), found.id.clone()));
+        }
+        Ok((chat_id, found))
+    }
+
+    /// Picks `message` out of a history page of `chat_id`.
+    pub fn pick(&self, chat_id: &str, history: &[Message], message: &MsgRef) -> Result<Message> {
+        match &message.what {
+            Named::Text(text) => {
+                let known = self
+                    .ids
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(text)
+                    .filter(|(chat, _)| chat == chat_id)
+                    .map(|(_, id)| id.clone());
+                if let Some(id) = known {
+                    if let Some(found) = history.iter().find(|m| m.id == id) {
+                        return Ok(found.clone());
+                    }
+                }
+                history
+                    .iter()
+                    .rev()
+                    .find(|m| {
+                        self.is(&m.text, text)
+                            || m.earlier.iter().any(|earlier| self.is(earlier, text))
+                    })
+                    .cloned()
+                    .ok_or_else(|| anyhow!("no message {text:?} in chat {chat_id}"))
+            }
+            Named::Last(side, kind) => history
+                .iter()
+                .rev()
+                .find(|m| m.outgoing == (*side == Side::A) && is_kind(m, *kind))
+                .cloned()
+                .ok_or_else(|| anyhow!("no {kind:?} from {side:?} in chat {chat_id}")),
+        }
+    }
+
+    // B's side.
+
+    /// B's (or the stranger's) conversation for a chat of A's.
+    pub fn b_conversation(&self, chat: &ChatRef) -> Result<Conversation> {
+        Ok(match chat {
+            ChatRef::Direct => Conversation::Direct,
+            ChatRef::Group(alias) => Conversation::Group(self.alias(alias)),
+            ChatRef::Channel(alias) => Conversation::Channel(self.alias(alias)),
+            ChatRef::Notes => Conversation::Notes,
+            ChatRef::Topic { .. } => bail!("Peer has no forum topics"),
+        })
+    }
+
+    /// B's id of a chat, for what `Peer` does not cover (topics,
+    /// comments, paging).
+    pub async fn b_chat(&self, chat: &ChatRef) -> Result<String> {
+        let other = &self.b_other;
+        let titled = |title: String, kind: ChatKind| async move {
+            other
+                .network
+                .chat_previews(&other.id)
+                .await?
+                .into_iter()
+                .find(|row| row.title == title && row.kind == kind)
+                .map(|row| row.id)
+                .ok_or_else(|| anyhow!("B has no chat titled {title:?}"))
+        };
+        match chat {
+            ChatRef::Direct => other
+                .direct
+                .clone()
+                .ok_or_else(|| anyhow!("B has no chat with A configured")),
+            ChatRef::Group(alias) => titled(self.alias(alias), ChatKind::Group).await,
+            ChatRef::Channel(alias) => titled(self.alias(alias), ChatKind::Channel).await,
+            ChatRef::Notes => {
+                let saved = other
+                    .network
+                    .saved()
+                    .ok_or_else(|| anyhow!("the network has no savedMessages"))?;
+                Ok(saved.saved_messages(&other.id).await?.id)
+            }
+            ChatRef::Topic { topic, forum } => {
+                let forum_id = titled(self.alias(forum), ChatKind::Group).await?;
+                topic_id(
+                    other.network.as_ref(),
+                    &other.id,
+                    &forum_id,
+                    &self.alias(topic),
+                )
+                .await
+            }
+        }
+    }
+
+    /// B's messages in a chat, oldest first.
+    pub async fn b_messages(&self, chat: &ChatRef) -> Result<Vec<Message>> {
+        match chat {
+            ChatRef::Topic { .. } => {
+                let id = self.b_chat(chat).await?;
+                Ok(self
+                    .b_other
+                    .network
+                    .messages(&self.b_other.id, &id, None)
+                    .await?)
+            }
+            _ => {
+                use crm_chat_network::peer::Peer;
+                Ok(self.b.received(&self.b_conversation(chat)?).await?)
+            }
+        }
+    }
+
+    /// The message at B.
+    pub async fn b_find(&self, message: &MsgRef) -> Result<Message> {
+        let chat = self.chat_of(message);
+        let messages = self.b_messages(&chat).await?;
+        match &message.what {
+            Named::Text(text) => messages
+                .iter()
+                .rev()
+                .find(|m| self.is(&m.text, text) || m.earlier.iter().any(|e| self.is(e, text)))
+                .cloned()
+                .ok_or_else(|| anyhow!("B has no message {text:?}")),
+            Named::Last(side, kind) => messages
+                .iter()
+                .rev()
+                // At B, B's own messages are the outgoing ones.
+                .find(|m| m.outgoing == (*side == Side::B) && is_kind(m, *kind))
+                .cloned()
+                .ok_or_else(|| anyhow!("B has no {kind:?} from {side:?}")),
+        }
+    }
+
+    /// The text `Peer` finds a message by: its text at the peer.
+    pub async fn peer_text(&self, message: &MsgRef) -> Result<String> {
+        Ok(self.b_find(message).await?.text)
+    }
+
+    // A's connection.
+
+    /// `restore()` and the pump; `wait`: until `Ready`.
+    pub async fn come_online(&mut self, wait: bool) -> Result<()> {
+        let accounts = self.a.restore().await?;
+        anyhow::ensure!(
+            accounts.iter().any(|account| account.id == self.aid) || accounts.is_empty(),
+            "restore() does not list A ({}): {:?}",
+            self.aid,
+            accounts.iter().map(|a| &a.id).collect::<Vec<_>>()
+        );
+        self.online = true;
+        self.woken = false;
+        self.online_at = Instant::now();
+        self.note_connection().await;
+        self.start_a_pump();
+        if wait {
+            eventually!(self.run.connect, {
+                let state = self.connection().await?;
+                anyhow::ensure!(state == Connection::Ready, "A's connection is {state:?}");
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    pub async fn go_offline(&mut self) {
+        self.stop_a_pump();
+        self.a.close().await;
+        self.online = false;
+        self.woken = false;
+    }
+
+    /// A's connection now, noted in the log.
+    pub async fn connection(&self) -> Result<Connection> {
+        let state = self.a.connection(&self.aid).await?;
+        self.a_log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((Instant::now(), LiveEvent::Connection { state }));
+        Ok(state)
+    }
+
+    async fn note_connection(&self) {
+        let _ = self.connection().await;
+    }
+
+    /// A's live events since `since`.
+    pub fn a_events(&self, since: Instant) -> Vec<LiveEvent> {
+        self.a_log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(at, _)| *at >= since)
+            .map(|(_, event)| event.clone())
+            .collect()
+    }
+
+    pub fn b_events(&self, since: Instant) -> Vec<LiveEvent> {
+        self.b_log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(at, _)| *at >= since)
+            .map(|(_, event)| event.clone())
+            .collect()
+    }
+
+    /// A sample file of a kind: the samples directory's, or made up.
+    pub fn sample(&self, kind: Kind, seconds: Option<i32>) -> (String, Vec<u8>) {
+        let name = match (kind, seconds) {
+            (Kind::Voice, Some(n)) => format!("voice-{n}s.ogg"),
+            _ => kind.sample().to_owned(),
+        };
+        let path = self.run.samples.join(&name);
+        if let Ok(bytes) = std::fs::read(&path) {
+            return (name, bytes);
+        }
+        if let (Kind::Voice, Some(_)) = (kind, seconds) {
+            if let Ok(bytes) = std::fs::read(self.run.samples.join(kind.sample())) {
+                return (kind.sample().to_owned(), bytes);
+            }
+        }
+        let bytes = match kind {
+            Kind::Photo | Kind::ViewOnce => TINY_PNG.to_vec(),
+            _ => generated(64 * 1024, name.len() as u8),
+        };
+        (name, bytes)
+    }
+}
+
+/// A forum topic's chat id: `<forum>~t<topic>` (`crates/telegram`'s
+/// threads).
+async fn topic_id(network: &dyn Network, id: &str, forum: &str, topic: &str) -> Result<String> {
+    let forums = network
+        .forums()
+        .ok_or_else(|| anyhow!("the network has no forums"))?;
+    let page = forums.forum_topics(id, forum, None).await?;
+    page.topics
+        .iter()
+        .find(|t| t.info.name == topic)
+        .map(|t| format!("{forum}~t{}", t.info.id))
+        .ok_or_else(|| anyhow!("the forum {forum} has no topic {topic:?}"))
+}
+
+/// Whether a message is of a kind the scenarios name.
+pub fn is_kind(message: &Message, kind: Kind) -> bool {
+    message
+        .media
+        .as_ref()
+        .is_some_and(|media| media.kind == kind.media() && (kind != Kind::ViewOnce || media.secret))
+}
+
+/// Bytes of a given size that differ per run (so a network cannot
+/// deduplicate them with an earlier upload).
+pub fn generated(size: usize, seed: u8) -> Vec<u8> {
+    let mut salt = [0u8; 8];
+    let _ = getrandom::fill(&mut salt);
+    (0..size)
+        .map(|i| {
+            salt[i % 8]
+                .wrapping_add(seed)
+                .wrapping_add((i / 8) as u8)
+                .wrapping_mul(31)
+        })
+        .collect()
+}
+
+/// A 1×1 PNG.
+pub const TINY_PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0,
+    0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
+/// Follows an account's `updates`: logs every event, hands them to the
+/// peer (`observe`), and reads incoming messages in the open chats as the
+/// page does (`markOpenRead`).
+fn pump(
+    network: Arc<dyn Network>,
+    id: String,
+    log: Log,
+    open: Option<Arc<Mutex<HashSet<String>>>>,
+    peer: Option<Arc<AccountPeer>>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut first = true;
+        loop {
+            match network.updates(&id, first).await {
+                Ok(events) => {
+                    first = false;
+                    let now = Instant::now();
+                    if let Some(peer) = &peer {
+                        peer.observe(&events);
+                    }
+                    if let Some(open) = &open {
+                        let chats = open.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                        for event in &events {
+                            if let LiveEvent::Message { chat_id, message } = event {
+                                if !message.outgoing && chats.contains(chat_id) {
+                                    let _ = network
+                                        .mark_read(&id, chat_id, std::slice::from_ref(&message.id))
+                                        .await;
+                                }
+                            }
+                        }
+                    }
+                    if events.is_empty() {
+                        // A network that answers at once with nothing.
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                    }
+                    log.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .extend(events.into_iter().map(|event| (now, event)));
+                }
+                Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
+            }
+        }
+    })
+}
+
+/// Waits for a connection-ish thing with a context.
+pub async fn within<T>(
+    limit: Duration,
+    what: &str,
+    work: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::time::timeout(limit, work)
+        .await
+        .with_context(|| format!("{what} took longer than {limit:?}"))?
+}
+
+/// Now, in Unix seconds.
+pub fn unix_now() -> i32 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i32)
+        .unwrap_or_default()
+}
