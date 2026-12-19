@@ -11,6 +11,7 @@ mod error;
 pub mod guard;
 pub mod im;
 pub mod login;
+pub mod network;
 pub mod page;
 pub mod people;
 pub mod proto;

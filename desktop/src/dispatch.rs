@@ -39,7 +39,10 @@ pub(crate) type Make = fn(&Path) -> Arc<dyn Network>;
 /// `|data| crate::messenger::accounts_at(data.join("messenger")),`.
 fn registrations() -> Vec<Make> {
     #[allow(unused_mut)]
-    let mut made: Vec<Make> = vec![|data| crate::messenger::accounts_at(data.join("messenger"))];
+    let mut made: Vec<Make> = vec![
+        |data| crate::messenger::accounts_at(data.join("messenger")),
+        |data| crate::tiktok::accounts_at(data.join("tiktok")),
+    ];
     #[cfg(feature = "mock-network")]
     made.extend(crate::mock::registration());
     made

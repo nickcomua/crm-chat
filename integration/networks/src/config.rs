@@ -50,7 +50,12 @@
 //! ```
 //!
 //! - `accounts` names the directories; `elsewhere` gives the run
-//!   `secondSession`, `third` gives it `thirdAccount`.
+//!   `secondSession`, `third` gives it `thirdAccount`. A directory is
+//!   either the network crate's root (its accounts in subdirectories) or
+//!   one account's own, as the crates' CLI examples save them (TikTok's
+//!   `test-a`, `test-b`: `"accounts": {"a": "test-a", "b": "test-b"}`, the
+//!   account ids then being the directory names); see
+//!   `registry::account_root`.
 //! - `account_ids`: the account id inside each directory; by default the
 //!   first account `restore()` lists.
 //! - `direct`: per dialog kind the run covers, the private chat between A and

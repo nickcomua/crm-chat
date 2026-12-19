@@ -245,6 +245,12 @@ impl Live {
         *lock(&self.connection)
     }
 
+    /// Asks the task to look at TikTok now (the device's network may have
+    /// changed), instead of at its next turn.
+    pub fn look_now(&self) {
+        self.look.notify_one();
+    }
+
     /// The client, for what only TikTok can do.
     fn client(&self) -> std::result::Result<Arc<Im>, String> {
         match self.state() {

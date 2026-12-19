@@ -939,6 +939,7 @@ dependencies = [
  "base64 0.23.1",
  "crm-chat-core",
  "crm-chat-network",
+ "crm-chat-tiktok",
  "crm-chat-webpush",
  "cucumber",
  "futures",
@@ -1069,6 +1070,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "crm-chat-core",
+ "crm-chat-network",
  "futures-util",
  "getrandom 0.3.4",
  "md-5",

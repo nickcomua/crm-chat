@@ -582,6 +582,8 @@
                 ./third_party/tdlib-rs
                 ./crates/network
                 ./crates/webpush
+                # The networks the network half runs.
+                ./crates/tiktok
                 ./integration/networks
               ] [
                 ./web/src/generated/core.ts
