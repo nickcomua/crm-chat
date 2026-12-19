@@ -212,6 +212,7 @@
           ./crates/discord
           ./crates/instagram
           ./crates/messenger
+          ./crates/network
           ./crates/tiktok
           ./crates/linkmedia
           ./third_party/tdlib-rs

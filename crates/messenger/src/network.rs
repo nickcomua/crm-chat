@@ -1,0 +1,459 @@
+//! Messenger behind the network contract (`crm-chat-network`,
+//! `docs/plans/network-contract.md`): [`Accounts`] as a
+//! [`crm_chat_network::Network`], each method the inherent one of the same
+//! name (which the desktop shell still calls until its dispatcher goes
+//! through the trait).
+//!
+//! - Login is the window kind: `begin_login(Window)` answers
+//!   `AuthStep::Window`, the shell opens [`login_page`](Network::login_page)
+//!   and hands what the window holds to
+//!   [`finish_window`](Network::finish_window) until Facebook has let the
+//!   person in.
+//! - Two kinds of dialog: the mailbox's plain ones and the end-to-end
+//!   encrypted ones.
+//! - Push: the address is registered with Meta (`push.rs`), but a push to a
+//!   cookie session carries nothing readable, so [`pushed`](Network::pushed)
+//!   is empty and the notifications come from
+//!   [`notices`](Network::notices) once the woken account caught up (the
+//!   trait's default, from the chat list).
+//! - Capabilities: the encrypted backup ([`Backup`]). Voice messages are
+//!   sendable.
+
+use crm_chat_core::{
+    Account, AuthStep, BackupCheck, BackupMethod, BackupState, ChatPreview, Connection, LiveEvent,
+    MediaKind, Message, NoticeGroup, PushAddress, SendOptions, Upload,
+};
+use crm_chat_network::{
+    Backup, DialogKind, Error, LoginInput, LoginKind, LoginMethod, LoginPage, Network, Result,
+    WindowLogin,
+};
+
+use crate::page::{valid_id, Accounts};
+use crate::{BrowserIdentity, Cookie, CookieJar};
+
+/// Facebook's login page, where the login window opens.
+pub const LOGIN_PAGE: &str = "https://www.facebook.com/login/";
+
+/// Where the login window may go: Facebook's pages, and the frames its
+/// login puts its own checks in.
+const LOGIN_SITES: [&str; 2] = ["facebook.com", "fbsbx.com"];
+
+/// The paths of a login still under way: Facebook sets the session's cookies
+/// before it asks for a code or to confirm who it is, and they are good only
+/// once the person is through.
+const LOGIN_STEPS: [&str; 6] = [
+    "/login",
+    "/checkpoint",
+    "/two_step_verification",
+    "/two_factor",
+    "/recover",
+    "/auth_platform",
+];
+
+/// Whether the login window has left the login: an https page of
+/// Facebook's, not one of its login steps.
+fn past_login(url: &str) -> bool {
+    let Ok(url) = url::Url::parse(url) else {
+        return false;
+    };
+    let facebook = url.host_str().is_some_and(|host| {
+        LOGIN_SITES
+            .iter()
+            .any(|site| host == *site || host.ends_with(&format!(".{site}")))
+    });
+    facebook
+        && url.scheme() == "https"
+        && !LOGIN_STEPS.iter().any(|step| url.path().starts_with(step))
+}
+
+/// The window's cookies as the session keeps them: a domain cookie with its
+/// leading dot.
+fn jar(cookies: Vec<crm_chat_network::WindowCookie>) -> CookieJar {
+    CookieJar::new(
+        cookies
+            .into_iter()
+            .map(|cookie| Cookie {
+                domain: match cookie.domain.as_str() {
+                    "" | "facebook.com" => ".facebook.com".to_owned(),
+                    _ => cookie.domain,
+                },
+                name: cookie.name,
+                value: cookie.value,
+                path: if cookie.path.is_empty() {
+                    "/".to_owned()
+                } else {
+                    cookie.path
+                },
+                expires: cookie.expires,
+                secure: cookie.secure,
+                http_only: cookie.http_only,
+            })
+            .collect(),
+    )
+}
+
+fn identity(identity: crm_chat_network::BrowserIdentity) -> BrowserIdentity {
+    BrowserIdentity {
+        user_agent: identity.user_agent,
+        client_hints: identity.client_hints,
+        accept_language: if identity.accept_language.is_empty() {
+            BrowserIdentity::default().accept_language
+        } else {
+            identity.accept_language
+        },
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Network for Accounts {
+    fn network(&self) -> crm_chat_core::Network {
+        crm_chat_core::Network::Messenger
+    }
+
+    async fn restore(&self) -> Result<Vec<Account>> {
+        Ok(Accounts::restore(self).await?)
+    }
+
+    async fn close(&self) {
+        Accounts::close(self).await;
+    }
+
+    async fn logout(&self, id: &str) -> Result<()> {
+        Ok(Accounts::logout(self, id).await?)
+    }
+
+    async fn load_account(&self, id: &str) -> Result<Account> {
+        Ok(Accounts::load_account(self, id).await?)
+    }
+
+    fn login_kinds(&self) -> &'static [LoginKind] {
+        &[LoginKind::Window]
+    }
+
+    async fn begin_login(&self, id: &str, method: LoginMethod) -> Result<AuthStep> {
+        valid_id(id)?;
+        match method {
+            LoginMethod::Window => Ok(AuthStep::Window { id: id.to_owned() }),
+            LoginMethod::Qr | LoginMethod::Phone { .. } => {
+                Err(Error::new("Messenger logs in on Facebook's own page only"))
+            }
+        }
+    }
+
+    async fn submit(&self, _id: &str, _input: LoginInput) -> Result<AuthStep> {
+        Err(Error::new(
+            "Messenger asks for codes on Facebook's own page",
+        ))
+    }
+
+    async fn poll(&self, id: &str) -> Result<AuthStep> {
+        Ok(Accounts::poll(self, id)
+            .await?
+            .unwrap_or_else(|| AuthStep::Window { id: id.to_owned() }))
+    }
+
+    fn login_page(&self) -> Option<LoginPage> {
+        Some(LoginPage {
+            url: LOGIN_PAGE.to_owned(),
+            cookie_sites: LOGIN_SITES.iter().map(|site| (*site).to_owned()).collect(),
+            storage: Vec::new(),
+        })
+    }
+
+    async fn finish_window(&self, id: &str, login: WindowLogin) -> Result<Option<AuthStep>> {
+        if !past_login(&login.url) {
+            return Ok(None);
+        }
+        let cookies = jar(login.cookies);
+        if cookies.get("c_user").is_none() || cookies.get("xs").is_none() {
+            return Ok(None);
+        }
+        Ok(Accounts::finish_login(self, id, cookies, identity(login.identity)).await?)
+    }
+
+    async fn connection(&self, id: &str) -> Result<Connection> {
+        Ok(Accounts::connection(self, id).await?)
+    }
+
+    async fn chat_previews(&self, id: &str) -> Result<Vec<ChatPreview>> {
+        Ok(Accounts::chat_previews(self, id).await?)
+    }
+
+    async fn messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        before: Option<&str>,
+    ) -> Result<Vec<Message>> {
+        Ok(Accounts::messages(self, id, chat_id, before).await?)
+    }
+
+    async fn updates(&self, id: &str, first: bool) -> Result<Vec<LiveEvent>> {
+        Ok(Accounts::updates(self, id, first).await?)
+    }
+
+    /// Messenger has neither silent nor scheduled sends: `options` is not
+    /// read.
+    async fn send_message(
+        &self,
+        id: &str,
+        chat_id: &str,
+        text: &str,
+        reply_to: Option<&str>,
+        _options: &SendOptions,
+    ) -> Result<Message> {
+        Ok(Accounts::send_message(self, id, chat_id, text, reply_to).await?)
+    }
+
+    async fn mark_read(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<()> {
+        Ok(Accounts::mark_read(self, id, chat_id, message_ids).await?)
+    }
+
+    async fn react(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+        emoji: &str,
+        add: bool,
+    ) -> Result<()> {
+        Ok(Accounts::react(self, id, chat_id, message_id, emoji, add).await?)
+    }
+
+    async fn set_draft(&self, id: &str, chat_id: &str, text: &str) -> Result<()> {
+        Ok(Accounts::set_draft(self, id, chat_id, text).await?)
+    }
+
+    async fn file(&self, id: &str, file_id: i32) -> Result<String> {
+        Ok(Accounts::file(self, id, file_id).await?)
+    }
+
+    async fn file_path(&self, id: &str, file_id: i32) -> Result<String> {
+        Ok(Accounts::file_path(self, id, file_id).await?)
+    }
+
+    async fn upload_part(
+        &self,
+        id: &str,
+        part: Option<&str>,
+        offset: u64,
+        data: &str,
+    ) -> Result<String> {
+        Ok(Accounts::upload_part(self, id, part, offset, data).await?)
+    }
+
+    async fn upload_abort(&self, id: &str, part: &str) -> Result<()> {
+        Ok(Accounts::upload_abort(self, id, part).await?)
+    }
+
+    async fn send_media(&self, id: &str, chat_id: &str, upload: Upload) -> Result<Message> {
+        Ok(Accounts::send_media(self, id, chat_id, upload).await?)
+    }
+
+    fn sendable(&self) -> &'static [MediaKind] {
+        &[
+            MediaKind::Photo,
+            MediaKind::Video,
+            MediaKind::Animation,
+            MediaKind::Audio,
+            MediaKind::Document,
+            MediaKind::Voice,
+        ]
+    }
+
+    async fn set_push_address(&self, id: &str, address: Option<PushAddress>) -> Result<()> {
+        Ok(Accounts::set_push_address(self, id, address).await?)
+    }
+
+    /// Nothing: Meta's pushes to a cookie session carry no readable content
+    /// (`push.rs`); the push wakes the account and
+    /// [`notices`](Network::notices) answers once it caught up.
+    async fn pushed(&self, _id: &str, _payload: &str) -> Result<Vec<NoticeGroup>> {
+        Ok(Vec::new())
+    }
+
+    fn pushes(&self) -> bool {
+        true
+    }
+
+    /// Read receipts go out and come in for the encrypted dialogs (the
+    /// mailbox's are not sent).
+    fn read_receipts(&self) -> bool {
+        true
+    }
+
+    fn groups(&self) -> bool {
+        true
+    }
+
+    fn dialog_kinds(&self) -> &'static [DialogKind] {
+        &[DialogKind::Plain, DialogKind::Encrypted]
+    }
+
+    /// Closes the account's sockets from this side without a word to the
+    /// page: the connection drops, and the account opens a new one by
+    /// itself, as after any other drop.
+    #[cfg(feature = "testing")]
+    async fn drop_connections(&self, id: &str) -> Result<()> {
+        let client = self
+            .connected_client(id)
+            .await
+            .ok_or_else(|| Error::new("Messenger account is not connected"))?;
+        client.drop_connections();
+        Ok(())
+    }
+
+    fn backups(&self) -> Option<&dyn Backup> {
+        Some(self)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Backup for Accounts {
+    async fn backup(&self, id: &str, chat_id: &str) -> Result<BackupState> {
+        Ok(Accounts::backup(self, id, chat_id).await?)
+    }
+
+    async fn backup_check(&self, id: &str) -> Result<BackupCheck> {
+        Ok(Accounts::backup_check(self, id).await?)
+    }
+
+    async fn backup_restore(
+        &self,
+        id: &str,
+        method: BackupMethod,
+        secret: Option<String>,
+    ) -> Result<()> {
+        Ok(Accounts::backup_restore(self, id, method, secret).await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use crm_chat_network::WindowCookie;
+
+    use super::*;
+    use crate::ReceiptPolicy;
+
+    fn accounts() -> (Accounts, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!("crm-chat-network-{}", uuid::Uuid::new_v4()));
+        (Accounts::new(&root, ReceiptPolicy::None), root)
+    }
+
+    fn cookie(name: &str, domain: &str) -> WindowCookie {
+        WindowCookie {
+            name: name.to_owned(),
+            value: "1".to_owned(),
+            domain: domain.to_owned(),
+            path: "/".to_owned(),
+            expires: None,
+            secure: true,
+            http_only: true,
+        }
+    }
+
+    fn window(url: &str, cookies: Vec<WindowCookie>) -> WindowLogin {
+        WindowLogin {
+            url: url.to_owned(),
+            cookies,
+            identity: crm_chat_network::BrowserIdentity {
+                user_agent: "Mozilla/5.0".to_owned(),
+                client_hints: Vec::new(),
+                accept_language: String::new(),
+                time_zone: String::new(),
+            },
+            stored: BTreeMap::new(),
+            late: false,
+        }
+    }
+
+    #[test]
+    fn what_messenger_has() {
+        let (accounts, _) = accounts();
+        let network: &dyn Network = &accounts;
+        assert_eq!(network.network(), crm_chat_core::Network::Messenger);
+        assert_eq!(
+            network.dialog_kinds(),
+            [DialogKind::Plain, DialogKind::Encrypted]
+        );
+        assert_eq!(network.login_kinds(), [LoginKind::Window]);
+        let capabilities = network.capabilities();
+        // The page's row for Messenger (`web/src/networks.ts`).
+        assert_eq!(capabilities.page_features(), ["voice"]);
+        for name in ["backup", "loginWindow", "push", "readReceipts", "groups"] {
+            assert!(capabilities.has(name), "{name}");
+        }
+        for name in ["pushContent", "edit", "ghost", "silent"] {
+            assert!(!capabilities.has(name), "{name}");
+        }
+        let page = network.login_page().expect("a login window");
+        assert_eq!(page.url, LOGIN_PAGE);
+        assert_eq!(page.cookie_sites, ["facebook.com", "fbsbx.com"]);
+    }
+
+    #[tokio::test]
+    async fn login_is_the_window_until_facebook_lets_the_person_in() {
+        let (accounts, root) = accounts();
+        let network: &dyn Network = &accounts;
+        let window_step = AuthStep::Window { id: "a".to_owned() };
+        assert_eq!(
+            network.begin_login("a", LoginMethod::Window).await,
+            Ok(window_step.clone())
+        );
+        assert!(network.begin_login("a", LoginMethod::Qr).await.is_err());
+        assert!(network
+            .begin_login("../a", LoginMethod::Window)
+            .await
+            .is_err());
+        let code = LoginInput::Code {
+            code: "1".to_owned(),
+        };
+        assert!(network.submit("a", code).await.is_err());
+        assert_eq!(network.poll("a").await, Ok(window_step));
+        // Still on a login step, or without the session's cookies: not yet.
+        let full = || {
+            vec![
+                cookie("c_user", ".facebook.com"),
+                cookie("xs", "facebook.com"),
+            ]
+        };
+        for (url, cookies) in [
+            (LOGIN_PAGE, full()),
+            ("https://www.facebook.com/checkpoint/1/", full()),
+            ("https://notfacebook.com/", full()),
+            ("http://www.facebook.com/", full()),
+            (
+                "https://www.facebook.com/",
+                vec![cookie("c_user", ".facebook.com")],
+            ),
+        ] {
+            let said = network.finish_window("a", window(url, cookies)).await;
+            assert_eq!(said, Ok(None), "{url}");
+        }
+        assert!(!root.exists(), "nothing is kept before the login is done");
+    }
+
+    #[test]
+    fn the_window_cookies_become_the_sessions() {
+        let jar = jar(vec![
+            cookie("c_user", "facebook.com"),
+            cookie("xs", ".facebook.com"),
+            cookie("m", "www.facebook.com"),
+        ]);
+        let domains: Vec<&str> = jar.cookies().iter().map(|c| c.domain.as_str()).collect();
+        assert_eq!(
+            domains,
+            [".facebook.com", ".facebook.com", "www.facebook.com"]
+        );
+        assert!(past_login("https://www.facebook.com/messages/"));
+        assert!(past_login("https://m.facebook.com/"));
+        assert!(!past_login(
+            "https://www.facebook.com/two_step_verification/two_factor/"
+        ));
+        assert!(!past_login("about:blank"));
+    }
+}

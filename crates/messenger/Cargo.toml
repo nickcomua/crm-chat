@@ -5,9 +5,14 @@ edition = "2021"
 publish = false
 description = "Messenger accounts: Meta's gateway and the encrypted Messenger chats"
 
+[features]
+# `Network::drop_connections` for the network half of the scenario tests.
+testing = ["crm-chat-network/testing"]
+
 [dependencies]
 base64 = "0.23"
 crm-chat-core = { path = "../core" }
+crm-chat-network = { path = "../network" }
 bytes = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 hex = "0.4"

@@ -619,7 +619,9 @@ impl Live {
                 up_to_ms,
             } => {
                 if reader_id == self.source().user_id() {
-                    return Vec::new();
+                    // Read on another of the person's devices: the row's
+                    // unread count fell.
+                    return self.preview_of(&chat_id).into_iter().collect();
                 }
                 {
                     let mut read = lock(&self.read);
@@ -1036,8 +1038,7 @@ impl Accounts {
     pub async fn backup(&self, id: &str, chat_id: &str) -> Result<core::BackupState, String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
-        if chat.encrypted_user().is_none()
-            || *lock(&live.connection) == core::Connection::LoggedOut
+        if chat.encrypted_user().is_none() || *lock(&live.connection) == core::Connection::LoggedOut
         {
             return Ok(core::BackupState::Off);
         }
@@ -1140,7 +1141,8 @@ impl Accounts {
         live.message(&sent)
     }
 
-    /// Read receipts, in encrypted dialogs (the mailbox's are not sent).
+    /// Read receipts, in encrypted dialogs (the mailbox's are not sent),
+    /// and the dialog's unread count here falls.
     pub async fn mark_read(
         &self,
         id: &str,
@@ -1154,7 +1156,9 @@ impl Accounts {
         }
         live.client()?
             .mark_read(&chat, message_ids)
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+        live.push(live.preview_of(&chat));
+        Ok(())
     }
 
     /// Messenger keeps no drafts: nothing to do.
@@ -1733,6 +1737,62 @@ mod tests {
         // Removing it leaves nothing behind.
         accounts.logout("a").await.expect("removes");
         assert!(!root.join("a").exists());
+        std::fs::remove_dir_all(root).expect("cleans up");
+    }
+
+    /// A message in the encrypted dialog with Bob (7) from Bob, or from Ann
+    /// (`outgoing`).
+    fn encrypted(id: &str, timestamp_ms: i64, text: &str, outgoing: bool) -> Message {
+        Message {
+            id: id.into(),
+            chat_id: ChatId::encrypted_dialog("7"),
+            sender_id: if outgoing { "9" } else { "7" }.into(),
+            outgoing,
+            timestamp_ms,
+            text: text.into(),
+            media: Vec::new(),
+            reply_to: None,
+            reactions: Vec::new(),
+            edited: false,
+            deleted: false,
+            service: false,
+            unreadable: false,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unread_encrypted_messages_are_counted_and_notified() {
+        let root = saved_account("a");
+        {
+            let mut history = crate::e2ee::history::History::open(&root.join("a")).expect("opens");
+            // Ann answered what Bob wrote ("kept"); he wrote twice since.
+            history.insert(encrypted("m2", 6_000, "answer", true));
+            history.insert(encrypted("m3", 7_000, "first", false));
+            history.insert(encrypted("m4", 8_000, "second", false));
+        }
+        let messenger = Messenger::new(&[offline()]);
+        let accounts = messenger.accounts(&root);
+        accounts.restore().await.expect("restores");
+        let previews = accounts.chat_previews("a").await.expect("previews");
+        let row = previews
+            .iter()
+            .find(|row| row.id == "a:e:7")
+            .expect("the dialog");
+        assert_eq!((row.unread, row.text.as_str()), (2, "second"));
+        let groups = crm_chat_network::Network::notices(&accounts, "a")
+            .await
+            .expect("notices");
+        assert_eq!(groups.len(), 1, "one notification, for the dialog");
+        assert_eq!(
+            (groups[0].account.as_str(), groups[0].chat_id.as_str()),
+            ("a", "a:e:7")
+        );
+        assert_eq!(groups[0].title, "Bob");
+        assert!(!groups[0].is_group);
+        let texts: Vec<&str> = groups[0].notices.iter().map(|n| n.text.as_str()).collect();
+        assert_eq!(texts, ["first", "second"], "both, oldest first");
+        assert!(groups[0].notices.iter().all(|n| n.sender == "Bob"));
+        accounts.close().await;
         std::fs::remove_dir_all(root).expect("cleans up");
     }
 

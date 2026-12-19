@@ -217,6 +217,14 @@ impl Client {
         self.overview().save(&self.dir)
     }
 
+    /// Closes both sockets and nothing else, as a lost network would end
+    /// them: the account notices, and connects again by itself.
+    #[cfg(feature = "testing")]
+    pub(crate) fn drop_connections(&self) {
+        self.mailbox.close();
+        self.e2ee.close();
+    }
+
     /// The chat list: every chat the server tells of, and the encrypted
     /// dialogs this device has messages of, newest first.
     pub fn chats(&self) -> Vec<Chat> {
