@@ -415,6 +415,34 @@ impl Client {
         Ok(())
     }
 
+    /// The newest message this account has read in a Dialog, Group, or
+    /// Forum Topic, as Discord's read state says (`None` when it has none).
+    pub async fn last_read_message_id(&self, target_id: &str) -> Option<String> {
+        self.state
+            .read()
+            .await
+            .read_states
+            .get(target_id)
+            .and_then(|state| state.last_read_message_id.clone())
+    }
+
+    /// The pinned messages of a Dialog, Group, or Forum Topic, newest pinned
+    /// first.
+    pub async fn pinned_messages(&self, target_id: &str) -> Result<Vec<Message>> {
+        let forum_id = self.resolve_forum_id(target_id).await?;
+        let wire = self.rest.pins(target_id).await?;
+        let self_id = self.self_user_id().await;
+        Ok(wire
+            .iter()
+            .map(|m| message_from_wire(m, &self_id, forum_id.as_deref()))
+            .collect())
+    }
+
+    /// Pins a message in its Dialog, Group, or Forum Topic, or unpins it.
+    pub async fn set_pinned(&self, target_id: &str, message_id: &str, pinned: bool) -> Result<()> {
+        self.rest.set_pinned(target_id, message_id, pinned).await
+    }
+
     /// Sends a typing indicator to a Dialog, Group, or Forum Topic.
     pub async fn send_typing(&self, target_id: &str) -> Result<()> {
         self.rest.trigger_typing(target_id).await
@@ -436,6 +464,17 @@ impl Client {
     /// Returns the logged-in user's snowflake ID (from cache or session).
     pub async fn current_user_id(&self) -> String {
         self.self_user_id().await
+    }
+
+    /// Drops the Gateway connection without closing it, as a lost network
+    /// does; the client connects again (resuming) by itself. For tests.
+    pub fn drop_connection(&self) -> Result<()> {
+        let Some(gw) = &self.gateway else {
+            return Err(Error::Gateway("client opened in REST-only mode".to_owned()));
+        };
+        gw.commands
+            .send(GatewayCommand::DropConnection)
+            .map_err(|_| Error::Gateway("gateway command channel closed".to_owned()))
     }
 
     /// Cleanly disconnects the Gateway background task.

@@ -343,6 +343,8 @@ pub struct PendingQrLogin {
     qr_url: String,
     rx: tokio::sync::watch::Receiver<InternalQrState>,
     task: tokio::task::JoinHandle<()>,
+    /// The phone has scanned the code (and shows its confirmation).
+    scanned: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl PendingQrLogin {
@@ -350,11 +352,19 @@ impl PendingQrLogin {
     /// and resolves once the QR link (`https://discord.com/ra/<fingerprint>`) is ready.
     pub async fn start() -> Result<Self> {
         let (tx, mut rx) = tokio::sync::watch::channel(InternalQrState::Starting);
+        let scanned = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = std::sync::Arc::clone(&scanned);
         let task = tokio::spawn(async move {
             let tx_events = tx.clone();
             let outcome = run_qr_login(|event| {
-                if let QrLoginEvent::Qr { url, .. } = event {
-                    let _ = tx_events.send(InternalQrState::Pending { url });
+                match event {
+                    QrLoginEvent::Qr { url, .. } => {
+                        let _ = tx_events.send(InternalQrState::Pending { url });
+                    }
+                    QrLoginEvent::Scanned(_) => {
+                        seen.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    _ => {}
                 }
             })
             .await;
@@ -391,7 +401,12 @@ impl PendingQrLogin {
         .await;
 
         match wait {
-            Ok(Ok(qr_url)) => Ok(Self { qr_url, rx, task }),
+            Ok(Ok(qr_url)) => Ok(Self {
+                qr_url,
+                rx,
+                task,
+                scanned,
+            }),
             Ok(Err(err)) => {
                 task.abort();
                 Err(err)
@@ -407,6 +422,12 @@ impl PendingQrLogin {
 
     pub fn qr_url(&self) -> &str {
         &self.qr_url
+    }
+
+    /// Whether the phone has scanned the code: the person is confirming
+    /// the login there.
+    pub fn scanned(&self) -> bool {
+        self.scanned.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn poll(&self) -> QrPollState {

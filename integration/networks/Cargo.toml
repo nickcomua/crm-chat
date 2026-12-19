@@ -14,6 +14,7 @@ anyhow = "1"
 base64 = "0.23"
 crm-chat-core = { path = "../../crates/core" }
 # The networks on the trait (`src/registry.rs`), with their test hooks.
+crm-chat-discord = { path = "../../crates/discord", features = ["testing"] }
 crm-chat-instagram = { path = "../../crates/instagram", features = ["testing"] }
 crm-chat-network = { path = "../../crates/network", features = ["testing"] }
 crm-chat-whatsapp = { path = "../../crates/whatsapp", features = ["testing"] }

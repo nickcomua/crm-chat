@@ -634,6 +634,36 @@ impl RestClient {
         Ok(resp.token)
     }
 
+    /// A channel's pinned messages, newest pinned first
+    /// (`GET /api/v9/channels/{id}/pins`).
+    pub async fn pins(&self, target_id: &str) -> Result<Vec<WireMessage>> {
+        let (_, channel_id) = snowflake::parse_target_id(target_id)?;
+        self.request_json(
+            Method::GET,
+            &format!("GET /channels/{channel_id}/pins"),
+            &format!("/channels/{channel_id}/pins"),
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Pins (`PUT`) or unpins (`DELETE`) a message
+    /// (`/api/v9/channels/{id}/pins/{mid}`).
+    pub async fn set_pinned(&self, target_id: &str, message_id: &str, pinned: bool) -> Result<()> {
+        let (_, channel_id) = snowflake::parse_target_id(target_id)?;
+        let mid = snowflake::parse_id(message_id)?;
+        let method = if pinned { Method::PUT } else { Method::DELETE };
+        self.request_empty(
+            method.clone(),
+            &format!("{method} /channels/{channel_id}/pins/:id"),
+            &format!("/channels/{channel_id}/pins/{mid}"),
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
     /// Sends a typing indicator (`POST /api/v9/channels/{id}/typing`).
     pub async fn trigger_typing(&self, target_id: &str) -> Result<()> {
         let (_, channel_id) = snowflake::parse_target_id(target_id)?;

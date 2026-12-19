@@ -1,0 +1,447 @@
+//! Discord behind the network contract (`crm-chat-network`,
+//! `docs/plans/network-contract.md`): [`Accounts`] as a
+//! [`crm_chat_network::Network`], each method the inherent one of the same
+//! name.
+//!
+//! - Login is the QR kind: `begin_login(Qr)` answers the link Discord's app
+//!   scans, and [`poll`](Network::poll) answers it again (renewed) until the
+//!   person approves it, then the account.
+//! - Push: none. Discord has no push service for a client of ours, so
+//!   [`pushes`](Network::pushes) is false and the notifications are the
+//!   trait's default, made from the chat list once the account is connected.
+//! - No read receipts: Discord shows nobody what anyone read.
+//! - Capabilities: editing and deleting one's own messages ([`Edits`],
+//!   [`Deletes`]), typing ([`Typing`]), pinned messages ([`MessagePins`]),
+//!   the servers' channels and threads as forum topics ([`Forums`]: listed
+//!   and opened; servers and channels are made in Discord's own app), and
+//!   several files at once ([`Albums`], one message each). Voice messages
+//!   are sendable.
+//! - Not here, though the page asked the old commands for them (which
+//!   answered nothing): online status (the gateway's presences are not read
+//!   yet) and played marks (Discord has none).
+
+use crm_chat_core::{
+    Account, Activity, AuthStep, ChatPreview, Connection, ForumTopic, LiveEvent, MediaKind,
+    Message, MessageActions, PushAddress, SendOptions, TopicInfo, TopicPage, Upload,
+};
+use crm_chat_network::{
+    Albums, Deletes, Edits, Error, Forums, LoginInput, LoginKind, LoginMethod, MessagePins,
+    Network, Result, Typing,
+};
+
+use crate::page::{valid_id, Accounts};
+
+/// What a page of Discord's makes in Discord's own app.
+const MADE_IN_DISCORD: &str = "Discord servers and their channels are made in Discord's own app";
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Network for Accounts {
+    fn network(&self) -> crm_chat_core::Network {
+        crm_chat_core::Network::Discord
+    }
+
+    async fn restore(&self) -> Result<Vec<Account>> {
+        Ok(Accounts::restore(self).await?)
+    }
+
+    async fn close(&self) {
+        Accounts::close(self).await;
+    }
+
+    async fn logout(&self, id: &str) -> Result<()> {
+        Ok(Accounts::logout(self, id).await?)
+    }
+
+    async fn load_account(&self, id: &str) -> Result<Account> {
+        Ok(Accounts::load_account(self, id).await?)
+    }
+
+    fn login_kinds(&self) -> &'static [LoginKind] {
+        &[LoginKind::Qr]
+    }
+
+    async fn begin_login(&self, id: &str, method: LoginMethod) -> Result<AuthStep> {
+        valid_id(id)?;
+        match method {
+            LoginMethod::Qr => Ok(Accounts::begin_login(self, id).await?),
+            LoginMethod::Phone { .. } | LoginMethod::Window => Err(Error::new(
+                "Discord logs in with a QR code from Discord's app",
+            )),
+        }
+    }
+
+    async fn submit(&self, _id: &str, _input: LoginInput) -> Result<AuthStep> {
+        Err(Error::new("Discord's QR login asks for nothing typed"))
+    }
+
+    async fn poll(&self, id: &str) -> Result<AuthStep> {
+        Ok(Accounts::poll(self, id).await?)
+    }
+
+    async fn connection(&self, id: &str) -> Result<Connection> {
+        Ok(Accounts::connection(self, id).await?)
+    }
+
+    async fn chat_previews(&self, id: &str) -> Result<Vec<ChatPreview>> {
+        Ok(Accounts::chat_previews(self, id).await?)
+    }
+
+    async fn messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        before: Option<&str>,
+    ) -> Result<Vec<Message>> {
+        Ok(Accounts::messages(self, id, chat_id, before).await?)
+    }
+
+    async fn updates(&self, id: &str, first: bool) -> Result<Vec<LiveEvent>> {
+        Ok(Accounts::updates(self, id, first).await?)
+    }
+
+    /// Discord has neither silent nor scheduled sends: `options` is not
+    /// read.
+    async fn send_message(
+        &self,
+        id: &str,
+        chat_id: &str,
+        text: &str,
+        reply_to: Option<&str>,
+        _options: &SendOptions,
+    ) -> Result<Message> {
+        Ok(Accounts::send_message(self, id, chat_id, text, reply_to).await?)
+    }
+
+    async fn mark_read(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<()> {
+        Ok(Accounts::mark_read(self, id, chat_id, message_ids).await?)
+    }
+
+    async fn react(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+        emoji: &str,
+        add: bool,
+    ) -> Result<()> {
+        Ok(Accounts::react(self, id, chat_id, message_id, emoji, add).await?)
+    }
+
+    async fn set_draft(&self, id: &str, chat_id: &str, text: &str) -> Result<()> {
+        Ok(Accounts::set_draft(self, id, chat_id, text).await?)
+    }
+
+    /// Only one's own messages are edited and deleted; pins in DMs and
+    /// group DMs.
+    async fn message_actions(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<MessageActions> {
+        Ok(Accounts::message_actions(self, id, chat_id, message_id).await?)
+    }
+
+    async fn file(&self, id: &str, file_id: i32) -> Result<String> {
+        Ok(Accounts::file(self, id, file_id).await?)
+    }
+
+    async fn file_path(&self, id: &str, file_id: i32) -> Result<String> {
+        Ok(Accounts::file_path(self, id, file_id).await?)
+    }
+
+    async fn upload_part(
+        &self,
+        id: &str,
+        part: Option<&str>,
+        offset: u64,
+        data: &str,
+    ) -> Result<String> {
+        Ok(Accounts::upload_part(self, id, part, offset, data).await?)
+    }
+
+    async fn upload_abort(&self, id: &str, part: &str) -> Result<()> {
+        Ok(Accounts::upload_abort(self, id, part).await?)
+    }
+
+    async fn send_media(&self, id: &str, chat_id: &str, upload: Upload) -> Result<Message> {
+        Ok(Accounts::send_media(self, id, chat_id, upload).await?)
+    }
+
+    fn sendable(&self) -> &'static [MediaKind] {
+        &[
+            MediaKind::Photo,
+            MediaKind::Video,
+            MediaKind::Animation,
+            MediaKind::Audio,
+            MediaKind::Document,
+            MediaKind::Voice,
+        ]
+    }
+
+    /// Discord has no push service for this client: nothing is kept.
+    async fn set_push_address(&self, _id: &str, _address: Option<PushAddress>) -> Result<()> {
+        Ok(())
+    }
+
+    /// Group DMs.
+    fn groups(&self) -> bool {
+        true
+    }
+
+    /// Drops the account's gateway connection from this side without a
+    /// word to the page; it connects again, resuming, by itself.
+    #[cfg(feature = "testing")]
+    async fn drop_connections(&self, id: &str) -> Result<()> {
+        Ok(Accounts::drop_connections(self, id).await?)
+    }
+
+    fn edits(&self) -> Option<&dyn Edits> {
+        Some(self)
+    }
+
+    fn deletes(&self) -> Option<&dyn Deletes> {
+        Some(self)
+    }
+
+    fn albums(&self) -> Option<&dyn Albums> {
+        Some(self)
+    }
+
+    fn typing(&self) -> Option<&dyn Typing> {
+        Some(self)
+    }
+
+    fn message_pins(&self) -> Option<&dyn MessagePins> {
+        Some(self)
+    }
+
+    fn forums(&self) -> Option<&dyn Forums> {
+        Some(self)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Edits for Accounts {
+    async fn edit_message(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        text: &str,
+    ) -> Result<Message> {
+        Ok(Accounts::edit_message(self, id, chat_id, message, text).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Deletes for Accounts {
+    /// Always for everyone: Discord deletes a message for all or not at
+    /// all, so `revoke` changes nothing.
+    async fn delete_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+        _revoke: bool,
+    ) -> Result<()> {
+        Ok(Accounts::delete_messages(self, id, chat_id, message_ids).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Albums for Accounts {
+    async fn send_album(
+        &self,
+        id: &str,
+        chat_id: &str,
+        uploads: Vec<Upload>,
+    ) -> Result<Vec<Message>> {
+        Ok(Accounts::send_album(self, id, chat_id, uploads).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Typing for Accounts {
+    async fn chat_action(&self, id: &str, chat_id: &str, action: Activity) -> Result<()> {
+        Ok(Accounts::chat_action(self, id, chat_id, action).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl MessagePins for Accounts {
+    async fn pinned_message(&self, id: &str, chat_id: &str) -> Result<Option<Message>> {
+        Ok(Accounts::pinned_message(self, id, chat_id).await?)
+    }
+
+    async fn set_message_pinned(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        pinned: bool,
+    ) -> Result<()> {
+        Ok(Accounts::set_message_pinned(self, id, chat_id, message, pinned).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Forums for Accounts {
+    async fn forum_topics(&self, id: &str, chat_id: &str, next: Option<&str>) -> Result<TopicPage> {
+        Ok(Accounts::forum_topics(self, id, chat_id, next).await?)
+    }
+
+    async fn forum_topic(&self, id: &str, chat_id: &str, topic_id: i32) -> Result<ForumTopic> {
+        Ok(Accounts::forum_topic(self, id, chat_id, topic_id).await?)
+    }
+
+    async fn create_forum(&self, _id: &str, _title: &str) -> Result<String> {
+        Err(Error::new(MADE_IN_DISCORD))
+    }
+
+    async fn make_forum(&self, _id: &str, _chat_id: &str) -> Result<()> {
+        Err(Error::new(MADE_IN_DISCORD))
+    }
+
+    async fn create_topic(&self, _id: &str, _chat_id: &str, _name: &str) -> Result<TopicInfo> {
+        Err(Error::new(MADE_IN_DISCORD))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn accounts() -> (Accounts, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "crm-chat-discord-network-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default()
+        ));
+        (Accounts::new(&root), root)
+    }
+
+    #[test]
+    fn what_discord_has() {
+        let (accounts, _) = accounts();
+        let network: &dyn Network = &accounts;
+        assert_eq!(network.network(), crm_chat_core::Network::Discord);
+        assert_eq!(network.login_kinds(), [LoginKind::Qr]);
+        assert!(network.login_page().is_none());
+        let capabilities = network.capabilities();
+        // The page's row for Discord (`web/src/networks.ts`).
+        assert_eq!(capabilities.page_features(), ["voice"]);
+        for name in [
+            "edit",
+            "delete",
+            "albums",
+            "typing",
+            "pinMessages",
+            "forums",
+            "loginQr",
+            "groups",
+        ] {
+            assert!(capabilities.has(name), "{name}");
+        }
+        for name in [
+            "push",
+            "readReceipts",
+            "presence",
+            "listened",
+            "forward",
+            "ghost",
+            "silent",
+            "loginWindow",
+            "largeFiles",
+        ] {
+            assert!(!capabilities.has(name), "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn login_is_a_qr_code_only() {
+        let (accounts, root) = accounts();
+        let network: &dyn Network = &accounts;
+        assert!(network.begin_login("a", LoginMethod::Window).await.is_err());
+        let phone = LoginMethod::Phone {
+            phone: "+31600000000".to_owned(),
+        };
+        assert!(network.begin_login("a", phone).await.is_err());
+        assert!(network.begin_login("../a", LoginMethod::Qr).await.is_err());
+        let code = LoginInput::Code {
+            code: "1".to_owned(),
+        };
+        assert!(network.submit("a", code).await.is_err());
+        // No login under way, no account.
+        assert!(network.poll("a").await.is_err());
+        assert!(!root.exists(), "nothing is kept before a login is done");
+    }
+
+    #[tokio::test]
+    async fn an_unknown_account_is_not_logged_in() {
+        let (accounts, root) = accounts();
+        let network: &dyn Network = &accounts;
+        assert_eq!(network.restore().await, Ok(Vec::new()));
+        let not_in = Error::new("Discord account is not logged in");
+        assert_eq!(network.chat_previews("a").await, Err(not_in.clone()));
+        assert_eq!(
+            network
+                .edits()
+                .expect("edits")
+                .edit_message("a", "a:1", "2", "new")
+                .await
+                .map(|_| ()),
+            Err(not_in)
+        );
+        assert_eq!(network.set_push_address("a", None).await, Ok(()));
+        assert!(network.pushed("a", "{}").await.expect("nothing").is_empty());
+        assert!(!root.exists());
+    }
+
+    #[tokio::test]
+    async fn one_account_of_a_directory_is_the_one_opened() {
+        let root =
+            std::env::temp_dir().join(format!("crm-chat-discord-single-{}", std::process::id()));
+        let _ = tokio::fs::remove_dir_all(&root).await;
+        for (id, name) in [("account1", "One"), ("account2", "Two")] {
+            let session = crate::Session::new(
+                "not-a-token".into(),
+                "1".into(),
+                name.into(),
+                Some(name.into()),
+                None,
+                1,
+            );
+            crate::SessionStore::new(root.join(id))
+                .save(&session)
+                .await
+                .expect("session saved");
+            // Discord refused it before: it is listed and never tried.
+            tokio::fs::write(root.join(id).join("logged-out"), b"")
+                .await
+                .expect("marked");
+        }
+        let accounts = Accounts::single(root.join("account2"));
+        let listed = Network::restore(&accounts).await.expect("restored");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "account2");
+        assert_eq!(listed[0].title, "Two");
+        assert_eq!(
+            Network::connection(&accounts, "account2").await,
+            Ok(Connection::LoggedOut)
+        );
+        Network::close(&accounts).await;
+        assert!(Network::connection(&accounts, "account2").await.is_err());
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    }
+}

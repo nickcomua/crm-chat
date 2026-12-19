@@ -74,6 +74,11 @@ pub fn registry() -> Vec<Entry> {
             },
             self_test: false,
         },
+        Entry {
+            name: "discord",
+            open: |dir| Box::pin(async move { Ok(discord(&dir)) }),
+            self_test: false,
+        },
     ]
 }
 
@@ -114,6 +119,18 @@ pub fn accounts_root(network: &str, dir: &Path, marker: &str) -> Result<PathBuf>
         anyhow::bail!("linking an account directory needs a Unix system");
     }
     Ok(root)
+}
+
+/// Discord on a test account's directory: the account's own directory (its
+/// `session.json` in it, the account id its name), or a directory of
+/// accounts (`login/`).
+fn discord(dir: &Path) -> Arc<dyn Network> {
+    use crm_chat_discord::page::Accounts;
+    if dir.join("session.json").exists() {
+        Arc::new(Accounts::single(dir))
+    } else {
+        Arc::new(Accounts::new(dir))
+    }
 }
 
 /// The entries `CRM_CHAT_NETWORKS` (comma-separated) picks; every one
