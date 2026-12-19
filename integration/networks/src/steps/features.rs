@@ -1,0 +1,769 @@
+//! What B sees (through `Peer`), and the feature checks on A: pins,
+//! search, polls, scheduling, stickers, auto-delete, links.
+
+use anyhow::{anyhow, bail, ensure, Result};
+use crm_chat_core::{Activity, LinkTarget, LiveEvent, Message, Presence, Receipt, Schedule};
+use crm_chat_network::peer::{Conversation, Peer};
+use sha2::{Digest, Sha256};
+
+use super::checks::{has_entity, Style};
+use super::Args;
+use crate::sentence::{ChatRef, Kind, MsgRef, Named, Side};
+use crate::world::{is_kind, unix_now, World, CONNECT};
+use crate::{check, eventually, holds};
+
+#[derive(Debug, Clone, Copy)]
+pub enum BGot {
+    Plain,
+    InChat,
+    Reply,
+    Comment,
+    Forwarded,
+    Silent,
+}
+
+/// The message with the scenario's `text` among B's, from A.
+fn from_a<'a>(w: &World, messages: &'a [Message], text: &str) -> Option<&'a Message> {
+    messages
+        .iter()
+        .rev()
+        .find(|m| !m.outgoing && w.is(&m.text, text))
+}
+
+fn named(text: &str, chat: Option<ChatRef>) -> MsgRef {
+    MsgRef {
+        what: Named::Text(text.to_owned()),
+        chat,
+    }
+}
+
+pub async fn b_receives(w: &mut World, a: Args, how: BGot) -> Result<()> {
+    if let BGot::Silent = how {
+        // `Message` carries no silent flag, at A or at B.
+        return super::gap("a message has no silent flag to check at B (crm_chat_core::Message)");
+    }
+    let text = a.text(0).to_owned();
+    let chat = match how {
+        BGot::InChat => a.chat(1)?,
+        _ => w.chat_of(&named(&text, None)),
+    };
+    if let BGot::Comment = how {
+        return b_comment(w, &a).await;
+    }
+    eventually!(a.bound(), {
+        let messages = w.b_messages(&chat).await?;
+        let found =
+            from_a(w, &messages, &text).ok_or_else(|| anyhow!("B has no {text:?} in {chat}"))?;
+        match how {
+            BGot::Reply => {
+                let reply = found
+                    .reply
+                    .as_ref()
+                    .ok_or_else(|| anyhow!("it replies to nothing"))?;
+                ensure!(
+                    w.is(&reply.text, a.text(1)),
+                    "it replies to {:?}",
+                    reply.text
+                );
+            }
+            BGot::Forwarded => ensure!(found.forward.is_some(), "it is not marked forwarded"),
+            _ => {}
+        }
+        Ok(())
+    })
+}
+
+/// "B receives {text} as a comment on {text}": the post's comment thread at
+/// B.
+async fn b_comment(w: &World, a: &Args) -> Result<()> {
+    let post = named(a.text(1), None);
+    let chat = w.chat_of(&post);
+    let network = w.b_other.network.clone();
+    let comments = network
+        .comments()
+        .ok_or_else(|| anyhow!("the network has no comments"))?;
+    eventually!(a.bound(), {
+        let chat_id = w.b_chat(&chat).await?;
+        let messages = network.messages(&w.b_other.id, &chat_id, None).await?;
+        let post_at_b = messages
+            .iter()
+            .rev()
+            .find(|m| w.is(&m.text, a.text(1)))
+            .ok_or_else(|| anyhow!("B has no post {:?}", a.text(1)))?;
+        let thread = comments
+            .comment_thread(&w.b_other.id, &chat_id, &post_at_b.id)
+            .await?;
+        let replies = network
+            .messages(&w.b_other.id, &thread.chat_id, None)
+            .await?;
+        ensure!(
+            from_a(w, &replies, a.text(0)).is_some(),
+            "B has no comment {:?}",
+            a.text(0)
+        );
+        Ok(())
+    })
+}
+
+pub async fn b_has_once(w: &mut World, a: Args) -> Result<()> {
+    let text = a.text(0).to_owned();
+    let chat = w.chat_of(&named(&text, None));
+    holds!(a.bound(), {
+        let messages = w.b_messages(&chat).await?;
+        let count = messages.iter().filter(|m| w.is(&m.text, &text)).count();
+        ensure!(count == 1, "B has {text:?} {count} times");
+        Ok(())
+    })
+}
+
+pub async fn b_one_document(w: &mut World, a: Args) -> Result<()> {
+    let since = w.started;
+    holds!(a.bound(), {
+        let messages = w.b_messages(&ChatRef::Direct).await?;
+        let count = messages
+            .iter()
+            .filter(|m| !m.outgoing && m.date >= since && is_kind(m, Kind::Document))
+            .count();
+        ensure!(count <= 1, "B has {count} documents from A");
+        Ok(())
+    })
+}
+
+pub async fn b_has_not(w: &mut World, a: Args) -> Result<()> {
+    let text = a.text(0).to_owned();
+    let chat = w.chat_of(&named(&text, None));
+    holds!(a.bound(), {
+        let messages = w.b_messages(&chat).await?;
+        ensure!(
+            !messages.iter().any(|m| w.is(&m.text, &text)),
+            "B has {text:?}"
+        );
+        Ok(())
+    })
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum BMedia {
+    Kind,
+    Seconds,
+    Pack,
+    Bytes,
+}
+
+pub async fn b_receives_media(w: &mut World, a: Args, how: BMedia) -> Result<()> {
+    let kind = a.kind(0)?;
+    let since = w.started;
+    let pack = match how {
+        BMedia::Pack => {
+            let stickers = w
+                .b_other
+                .network
+                .stickers()
+                .ok_or_else(|| anyhow!("the network has no stickers"))?;
+            Some(
+                stickers
+                    .sticker_pack_named(&w.b_other.id, &w.alias(a.text(1)))
+                    .await?,
+            )
+        }
+        _ => None,
+    };
+    let found = eventually!(a.bound(), {
+        let messages = w.b_messages(&ChatRef::Direct).await?;
+        let fresh: Vec<Message> = messages
+            .into_iter()
+            .filter(|m| !m.outgoing && m.date >= since && is_kind(m, kind))
+            .collect();
+        let found = match how {
+            BMedia::Seconds => {
+                let want = a.n(1)? as i32;
+                fresh.iter().rev().find(|m| {
+                    m.media
+                        .as_ref()
+                        .is_some_and(|x| (x.duration - want).abs() <= 1)
+                })
+            }
+            BMedia::Pack => {
+                let pack = pack.as_ref().expect("looked up");
+                fresh.iter().rev().find(|m| {
+                    m.media
+                        .as_ref()
+                        .and_then(|x| x.set_id.as_deref())
+                        .is_some_and(|set| set == pack.id)
+                })
+            }
+            _ => fresh.last(),
+        };
+        found.cloned().ok_or_else(|| {
+            anyhow!(
+                "B has no fitting {kind:?} from A ({} of the kind)",
+                fresh.len()
+            )
+        })
+    })?;
+    if let BMedia::Bytes = how {
+        let sent = w
+            .sent_bytes
+            .get(&(Side::A, kind))
+            .ok_or_else(|| anyhow!("A sent no {kind:?} in this scenario"))?;
+        let media = found.media.ok_or_else(|| anyhow!("no file"))?;
+        let path = crate::world::within(CONNECT * 5, "B's download", async {
+            Ok(w.b_other
+                .network
+                .file_path(&w.b_other.id, media.file_id)
+                .await?)
+        })
+        .await?;
+        let bytes = tokio::fs::read(&path).await?;
+        ensure!(
+            Sha256::digest(&bytes) == Sha256::digest(sent),
+            "B got {} bytes, not the {} A sent",
+            bytes.len(),
+            sent.len()
+        );
+    }
+    Ok(())
+}
+
+async fn b_poll(w: &World, question: &str) -> Result<crm_chat_core::Poll> {
+    let chat = w.chat_of(&named(question, None));
+    let messages = w.b_messages(&chat).await?;
+    messages
+        .iter()
+        .rev()
+        .filter_map(|m| m.poll.clone())
+        .find(|p| w.is(&p.question, question))
+        .ok_or_else(|| anyhow!("B has no poll {question:?}"))
+}
+
+pub async fn b_receives_poll(w: &mut World, a: Args) -> Result<()> {
+    let options = super::a::options(a.text(1));
+    eventually!(a.bound(), {
+        let poll = b_poll(w, a.text(0)).await?;
+        let have: Vec<&str> = poll.options.iter().map(|o| o.text.as_str()).collect();
+        ensure!(have == options, "the poll's options are {have:?}");
+        Ok(())
+    })
+}
+
+pub async fn b_sees_edited(w: &mut World, a: Args) -> Result<()> {
+    let message = a.msg(0)?;
+    eventually!(a.bound(), {
+        let found = w.b_find(&message).await?;
+        ensure!(w.is(&found.text, a.text(1)), "B sees {:?}", found.text);
+        Ok(())
+    })
+}
+
+pub async fn b_no_longer_has(w: &mut World, a: Args) -> Result<()> {
+    let message = a.msg(0)?;
+    holds!(a.bound(), {
+        match w.b_find(&message).await {
+            Ok(found) if !found.deleted => bail!("B still has {:?}", found.text),
+            _ => Ok(()),
+        }
+    })
+}
+
+pub async fn b_sees_bold(w: &mut World, a: Args) -> Result<()> {
+    let message = a.msg(1)?;
+    eventually!(a.bound(), {
+        let found = w.b_find(&message).await?;
+        ensure!(
+            has_entity(&found, Style::Bold, a.text(0)),
+            "B sees no bold {:?}: {:?}",
+            a.text(0),
+            found.entities
+        );
+        Ok(())
+    })
+}
+
+pub async fn b_sees_reaction(w: &mut World, a: Args, present: bool) -> Result<()> {
+    let (emoji, message) = if present {
+        (Some(a.text(0).to_owned()), a.msg(1)?)
+    } else {
+        (None, a.msg(0)?)
+    };
+    check!(!present, a.bound(), {
+        let found = w.b_find(&message).await?;
+        // At B, A's reaction is one B did not choose.
+        let from_a = found
+            .reactions
+            .iter()
+            .filter(|r| r.count > i32::from(r.chosen))
+            .filter(|r| emoji.as_ref().is_none_or(|e| &r.emoji == e))
+            .count();
+        ensure!((from_a > 0) == present, "B sees {:?}", found.reactions);
+        Ok(())
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BMark {
+    Read,
+    Played,
+    Opened,
+    Pinned,
+}
+
+fn at_or_below(id: &str, mark: &str) -> bool {
+    match (id.parse::<i64>(), mark.parse::<i64>()) {
+        (Ok(id), Ok(mark)) => id <= mark,
+        _ => id == mark,
+    }
+}
+
+pub async fn b_sees_mark(w: &mut World, a: Args, mark: BMark, positive: bool) -> Result<()> {
+    let message = a.msg(0)?;
+    let conversation = w.b_conversation(&w.chat_of(&message))?;
+    check!(!positive, a.bound(), {
+        let view = w.b.view(&conversation).await?;
+        let holds = match mark {
+            BMark::Read => {
+                let found = w.b_find(&message).await?;
+                let newest_own = view.messages.iter().rev().find(|m| m.outgoing);
+                (!view.preview.read_outbox.is_empty()
+                    && at_or_below(&found.id, &view.preview.read_outbox))
+                    || (newest_own.is_some_and(|m| m.id == found.id)
+                        && view.preview.receipt == Receipt::Read)
+            }
+            BMark::Played => w.b_find(&message).await?.media.is_some_and(|m| m.listened),
+            BMark::Opened => match w.b_find(&message).await {
+                Ok(found) => {
+                    found.media.is_some_and(|m| m.listened || m.destroyed) || found.deleted
+                }
+                // A view-once message goes once opened.
+                Err(_) => true,
+            },
+            BMark::Pinned => {
+                let found = w.b_find(&message).await?;
+                match w.b_other.network.message_pins() {
+                    Some(pins) => {
+                        let chat = w.b_chat(&w.chat_of(&message)).await?;
+                        pins.pinned_message(&w.b_other.id, &chat)
+                            .await?
+                            .is_some_and(|m| w.is(&m.text, &found.text) || m.id == found.id)
+                            || found.pinned
+                    }
+                    None => found.pinned,
+                }
+            }
+        };
+        ensure!(
+            holds == positive,
+            "B sees it {}{mark:?}",
+            if holds { "" } else { "not " }
+        );
+        Ok(())
+    })
+}
+
+pub async fn b_sees_vote(w: &mut World, a: Args) -> Result<()> {
+    let option = a.text(0).to_owned();
+    eventually!(a.bound(), {
+        let poll = b_poll(w, a.text(1)).await?;
+        let choice = poll
+            .options
+            .iter()
+            .find(|o| o.text == option)
+            .ok_or_else(|| anyhow!("the poll has no option {option:?}"))?;
+        ensure!(
+            choice.voters > i32::from(choice.chosen),
+            "B sees no vote of A's for {option:?}"
+        );
+        Ok(())
+    })
+}
+
+pub async fn b_sees_poll_closed(w: &mut World, a: Args) -> Result<()> {
+    eventually!(a.bound(), {
+        ensure!(b_poll(w, a.text(0)).await?.closed, "B sees the poll open");
+        Ok(())
+    })
+}
+
+pub async fn b_sees_activity(
+    w: &mut World,
+    a: Args,
+    activity: Option<Activity>,
+    positive: bool,
+) -> Result<()> {
+    let since = w.action_at;
+    match (activity, positive) {
+        (Some(want), true) => eventually!(a.bound(), {
+            let view = w.b.view(&Conversation::Direct).await?;
+            ensure!(view.activity == Some(want), "B sees {:?}", view.activity);
+            Ok(())
+        }),
+        (Some(gone), false) => holds!(a.bound(), {
+            let view = w.b.view(&Conversation::Direct).await?;
+            ensure!(view.activity != Some(gone), "B still sees A {gone:?}");
+            Ok(())
+        }),
+        (None, _) => {
+            let chat = w.b_chat(&ChatRef::Direct).await?;
+            holds!(a.bound(), {
+                let any = w
+                    .b_events(since)
+                    .into_iter()
+                    .find(|e| matches!(e, LiveEvent::Activity(x) if x.chat_id == chat));
+                ensure!(any.is_none(), "B saw {any:?}");
+                Ok(())
+            })
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Online {
+    Online,
+    Offline,
+    NotOnline,
+}
+
+pub async fn b_sees_presence(w: &mut World, a: Args, want: Online) -> Result<()> {
+    let negative = matches!(want, Online::NotOnline);
+    check!(negative, a.bound(), {
+        let view = w.b.view(&Conversation::Direct).await?;
+        let online = view.presence == Some(Presence::Online);
+        match want {
+            Online::Online => ensure!(online, "B sees A {:?}", view.presence),
+            Online::Offline => ensure!(
+                view.presence.is_some() && !online,
+                "B sees A {:?}",
+                view.presence
+            ),
+            Online::NotOnline => ensure!(!online, "B sees A online"),
+        }
+        Ok(())
+    })
+}
+
+pub async fn b_sees_auto_delete(w: &mut World, a: Args, on: bool) -> Result<()> {
+    let want = if on { a.n(0)? as i32 } else { 0 };
+    check!(!on, a.bound(), {
+        let view = w.b.view(&Conversation::Direct).await?;
+        ensure!(
+            view.preview.auto_delete == want,
+            "B's chat deletes after {} s",
+            view.preview.auto_delete
+        );
+        Ok(())
+    })
+}
+
+pub async fn pinned_message(w: &mut World, a: Args, present: bool) -> Result<()> {
+    let chat = a.chat(0)?;
+    let pins =
+        w.a.message_pins()
+            .ok_or_else(|| anyhow!("the network has no pinMessages"))?;
+    check!(!present, a.bound(), {
+        let id = w.a_chat(&chat).await?;
+        let pinned = pins.pinned_message(&w.aid, &id).await?;
+        if present {
+            let pinned = pinned.ok_or_else(|| anyhow!("{chat} has no pinned message"))?;
+            ensure!(
+                w.is(&pinned.text, a.text(1)),
+                "{chat} pins {:?}",
+                pinned.text
+            );
+        } else {
+            ensure!(pinned.is_none(), "{chat} pins {:?}", pinned.map(|m| m.text));
+        }
+        Ok(())
+    })
+}
+
+/// This scenario's search results (others' texts are older runs').
+fn found(w: &World) -> Result<Vec<(String, Message)>> {
+    Ok(w.found
+        .clone()
+        .ok_or_else(|| anyhow!("A searched nothing"))?
+        .into_iter()
+        .filter(|(_, m)| w.nonce.strip(&m.text).is_some())
+        .collect())
+}
+
+pub async fn search_count(w: &mut World, a: Args) -> Result<()> {
+    let n = a.n(0)? as usize;
+    let got = found(w)?;
+    ensure!(
+        got.len() == n,
+        "the search finds {} messages of this scenario",
+        got.len()
+    );
+    Ok(())
+}
+
+pub async fn search_finds(w: &mut World, a: Args) -> Result<()> {
+    let chat = w.a_chat(&a.chat(1)?).await?;
+    ensure!(
+        found(w)?
+            .iter()
+            .any(|(c, m)| *c == chat && w.is(&m.text, a.text(0))),
+        "the search does not find {:?} in {chat}",
+        a.text(0)
+    );
+    Ok(())
+}
+
+pub async fn search_newest(w: &mut World, a: Args) -> Result<()> {
+    let got = found(w)?;
+    let newest = got
+        .iter()
+        .max_by_key(|(_, m)| m.date)
+        .ok_or_else(|| anyhow!("the search finds nothing"))?;
+    let first = got.first().expect("not empty");
+    ensure!(
+        w.is(&first.1.text, a.text(0)) && w.is(&newest.1.text, a.text(0)),
+        "the first found is {:?}",
+        first.1.text
+    );
+    Ok(())
+}
+
+async fn poll(w: &World, question: &str) -> Result<crm_chat_core::Poll> {
+    let (_, message) = super::a::find_poll(w, question).await?;
+    message.poll.ok_or_else(|| anyhow!("not a poll"))
+}
+
+pub async fn poll_votes(w: &mut World, a: Args) -> Result<()> {
+    let n = a.n(1)? as i32;
+    eventually!(a.bound(), {
+        let poll = poll(w, a.text(0)).await?;
+        ensure!(poll.total == n, "the poll shows {} votes", poll.total);
+        Ok(())
+    })
+}
+
+pub async fn poll_share(w: &mut World, a: Args) -> Result<()> {
+    let n = a.n(2)? as i32;
+    eventually!(a.bound(), {
+        let poll = poll(w, a.text(0)).await?;
+        let option = poll
+            .options
+            .iter()
+            .find(|o| o.text == a.text(1))
+            .ok_or_else(|| anyhow!("no option {:?}", a.text(1)))?;
+        ensure!(
+            option.percent == n,
+            "{:?} is at {}%",
+            a.text(1),
+            option.percent
+        );
+        Ok(())
+    })
+}
+
+pub async fn poll_no_vote(w: &mut World, a: Args) -> Result<()> {
+    holds!(a.bound(), {
+        let poll = poll(w, a.text(0)).await?;
+        ensure!(
+            !poll.options.iter().any(|o| o.chosen),
+            "A has a vote in the poll"
+        );
+        Ok(())
+    })
+}
+
+pub async fn poll_closed(w: &mut World, a: Args) -> Result<()> {
+    eventually!(a.bound(), {
+        ensure!(poll(w, a.text(0)).await?.closed, "the poll is open");
+        Ok(())
+    })
+}
+
+pub async fn quiz_marks(w: &mut World, a: Args) -> Result<()> {
+    eventually!(a.bound(), {
+        let poll = poll(w, a.text(0)).await?;
+        let index = |text: &str| poll.options.iter().position(|o| o.text == text);
+        let wrong = index(a.text(1)).ok_or_else(|| anyhow!("no option {:?}", a.text(1)))?;
+        let right = index(a.text(2)).ok_or_else(|| anyhow!("no option {:?}", a.text(2)))?;
+        ensure!(
+            poll.options[wrong].chosen,
+            "A's answer {:?} is not marked",
+            a.text(1)
+        );
+        ensure!(
+            poll.correct.contains(&(right as i32)) && !poll.correct.contains(&(wrong as i32)),
+            "the quiz marks {:?} right",
+            poll.correct
+        );
+        Ok(())
+    })
+}
+
+pub async fn quiz_explanation(w: &mut World, a: Args) -> Result<()> {
+    eventually!(a.bound(), {
+        let poll = poll(w, a.text(0)).await?;
+        ensure!(
+            poll.explanation.contains(a.text(1)),
+            "the explanation is {:?}",
+            poll.explanation
+        );
+        Ok(())
+    })
+}
+
+pub async fn cannot_retract(w: &mut World, a: Args) -> Result<()> {
+    let polls =
+        w.a.polls()
+            .ok_or_else(|| anyhow!("the network has no polls"))?;
+    let (chat, message) = super::a::find_poll(w, a.text(0)).await?;
+    let refused = polls.vote(&w.aid, &chat, &message.id, &[]).await.is_err();
+    let still = poll(w, a.text(0)).await?.options.iter().any(|o| o.chosen);
+    ensure!(refused || still, "A took back its vote in a quiz");
+    Ok(())
+}
+
+pub async fn scheduled_at(w: &mut World, a: Args, when_online: bool) -> Result<()> {
+    eventually!(a.bound(), {
+        let (_, message) = super::a::find_scheduled(w, a.text(0)).await?;
+        match (message.scheduled, when_online) {
+            (Some(Schedule::WhenOnline), true) => Ok(()),
+            (Some(Schedule::At { date }), false) => {
+                let now = unix_now();
+                let (from, to) = (a.n(2)? as i32 * 60, a.n(3)? as i32 * 60);
+                ensure!(
+                    date >= now + from - 60 && date <= now + to + 60,
+                    "it is scheduled {} s from now",
+                    date - now
+                );
+                Ok(())
+            }
+            (other, _) => bail!("it is scheduled {other:?}"),
+        }
+    })
+}
+
+pub async fn scheduled_count(w: &mut World, a: Args) -> Result<()> {
+    let n = a.n(1)? as usize;
+    let scheduling =
+        w.a.scheduling()
+            .ok_or_else(|| anyhow!("the network has no scheduling"))?;
+    let chat = a.chat(0)?;
+    check!(n == 0, a.bound(), {
+        let id = w.a_chat(&chat).await?;
+        let list = scheduling.scheduled_messages(&w.aid, &id).await?;
+        let mine = list
+            .iter()
+            .filter(|m| w.nonce.strip(&m.text).is_some())
+            .count();
+        ensure!(
+            mine == n,
+            "{chat} has {mine} scheduled messages of this scenario"
+        );
+        Ok(())
+    })
+}
+
+pub async fn sticker_packs(w: &mut World, a: Args, present: bool) -> Result<()> {
+    let stickers =
+        w.a.stickers()
+            .ok_or_else(|| anyhow!("the network has no stickers"))?;
+    let name = w.alias(a.text(0));
+    check!(!present, a.bound(), {
+        let packs = stickers.sticker_packs(&w.aid).await?;
+        let has = packs
+            .iter()
+            .any(|p| (p.title == name || p.name == name) && p.installed);
+        ensure!(
+            has == present,
+            "A's packs {}include {name:?}",
+            if has { "" } else { "do not " }
+        );
+        Ok(())
+    })
+}
+
+pub async fn auto_delete(w: &mut World, a: Args, on: bool) -> Result<()> {
+    let chat = a.chat(0)?;
+    let want = if on { a.n(1)? as i32 } else { 0 };
+    check!(!on, a.bound(), {
+        let row = w.row(&chat).await?;
+        ensure!(
+            row.auto_delete == want,
+            "{chat} deletes after {} s",
+            row.auto_delete
+        );
+        Ok(())
+    })
+}
+
+fn link(w: &World) -> Result<&LinkTarget> {
+    match &w.link {
+        Some(Ok(target)) => Ok(target),
+        Some(Err(error)) => bail!("the link did not open: {error}"),
+        None => bail!("A opened no link"),
+    }
+}
+
+pub async fn sees_channel(w: &mut World, a: Args) -> Result<()> {
+    let title = w.alias(a.text(0));
+    let LinkTarget::Chat { chat, membership } = link(w)?.clone() else {
+        bail!("the link opened {:?}, not a channel", link(w)?);
+    };
+    ensure!(chat.title == title, "the link opened {:?}", chat.title);
+    ensure!(!membership.member, "A is already in {title:?}");
+    let posts = w.a.messages(&w.aid, &chat.id, None).await?;
+    ensure!(!posts.is_empty(), "A sees no posts of {title:?}");
+    Ok(())
+}
+
+pub async fn sees_newest_post(w: &mut World, a: Args) -> Result<()> {
+    let title = w.alias(a.text(0));
+    let LinkTarget::Message {
+        chat, message_id, ..
+    } = link(w)?.clone()
+    else {
+        bail!("the link opened {:?}, not a post", link(w)?);
+    };
+    ensure!(chat.title == title, "the link opened {:?}", chat.title);
+    let posts = w.a.messages(&w.aid, &chat.id, None).await?;
+    let newest = posts.last().ok_or_else(|| anyhow!("no posts"))?;
+    ensure!(
+        newest.id == message_id,
+        "the link names {message_id}, the newest is {}",
+        newest.id
+    );
+    Ok(())
+}
+
+pub async fn invite_title(w: &mut World, a: Args) -> Result<()> {
+    let title = w.alias(a.text(0));
+    let LinkTarget::Invite { invite, .. } = link(w)?.clone() else {
+        bail!("the link opened {:?}, not an invite", link(w)?);
+    };
+    ensure!(invite.title == title, "the invite is to {:?}", invite.title);
+    ensure!(invite.members > 0, "the invite shows no member count");
+    Ok(())
+}
+
+pub async fn invite_broken(w: &mut World, _: Args) -> Result<()> {
+    match &w.link {
+        Some(Err(_)) | Some(Ok(LinkTarget::Notice { .. })) => Ok(()),
+        Some(Ok(other)) => bail!("the broken link opened {other:?}"),
+        None => bail!("A opened no link"),
+    }
+}
+
+pub async fn cannot_write(w: &mut World, a: Args) -> Result<()> {
+    // The trait has no send permission: a channel A does not own is
+    // read-only, and A is not its owner in the test setup.
+    let chat = super::a::channel_id(w, a.text(0)).await?;
+    let joining =
+        w.a.joining()
+            .ok_or_else(|| anyhow!("the network has no join"))?;
+    let membership = joining.membership(&w.aid, &chat).await?;
+    let kind = match link(w) {
+        Ok(LinkTarget::Chat { chat, .. } | LinkTarget::Message { chat, .. }) => Some(chat.kind),
+        _ => w.row_of(&chat).await.ok().map(|r| r.kind),
+    };
+    ensure!(
+        kind == Some(crm_chat_core::ChatKind::Channel) || !membership.member,
+        "A can write in {:?} ({kind:?}, {membership:?})",
+        a.text(0)
+    );
+    Ok(())
+}

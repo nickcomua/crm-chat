@@ -161,6 +161,28 @@ network, shell or page uses it yet; the migration (decision 11) is next.
   `Bare`, an in-memory core, and `Everything`, which has every capability.
   They show the traits work as `dyn`, and the shell dispatcher's tests use
   them. They are not the mock network.
+- `testing.rs` (crate tests, and feature `testing`): `Bare`, an in-memory
+  core, and `Everything`, which has every capability. They show the traits
+  work as `dyn`, and the network half's runner checks itself on
+  `Everything`. They are not the mock network.
+
+### The network half
+
+- `integration/networks` (`crm-chat-integration-networks`): a cucumber
+  runner over `scenarios/*.feature` (not `ui-only/`). Every step goes to
+  one dispatcher, which matches it against the bindings of
+  `scenarios/STEPS.md` (`src/steps/`); a step that matches none, or more
+  than one, fails. `tests/coverage.rs` checks that offline, in
+  `nix flake check`. A scenario whose `@needs:` the run lacks is skipped and
+  listed. The test accounts' layout and `network-half.json` are documented
+  in `src/config.rs`; `src/registry.rs` lists the networks (only
+  `self-test`, `Everything`, until a network crate implements the trait).
+  Run it with `nix run .#integration-test-networks`.
+- `crates/webpush` (`crm-chat-webpush`): Web Push keys, `aesgcm` and
+  `aes128gcm` decryption (and encryption, for tests), and, with feature
+  `receiver`, a client of Mozilla's autopush that registers addresses and
+  takes pushes. Its fixed vectors come from an independent Node sender
+  (`tests/vectors.mjs`) checked against RFC 8291's example.
 
 ### Async and `dyn`
 

@@ -1,0 +1,1128 @@
+//! Every sentence of `scenarios/STEPS.md`, bound once with its network-half
+//! meaning. Keywords do not matter: cucumber hands every step (Given, When,
+//! Then) to [`dispatch`], which takes off a `within {s} seconds` ending and
+//! runs the one binding whose sentence matches. A step no binding matches,
+//! or more than one, fails; `tests/coverage.rs` checks that every step of
+//! the shared scenarios matches exactly one.
+
+use std::sync::LazyLock;
+use std::time::Duration;
+
+use anyhow::{anyhow, bail, Context as _, Result};
+use crm_chat_core::Activity;
+use futures::future::LocalBoxFuture;
+use regex::Regex;
+
+use crate::sentence::{compile, within, ChatRef, Kind, MsgRef};
+use crate::world::{World, DEFAULT};
+
+pub mod a;
+pub mod b;
+pub mod checks;
+pub mod features;
+pub mod login;
+pub mod push;
+
+/// What a step's sentence gave its binding.
+#[derive(Debug, Clone, Default)]
+pub struct Args {
+    /// The placeholders, in order.
+    pub caps: Vec<String>,
+    /// A table under the step, header row first.
+    pub table: Option<Vec<Vec<String>>>,
+    /// `within {s} seconds`.
+    pub within: Option<Duration>,
+}
+
+impl Args {
+    pub fn text(&self, at: usize) -> &str {
+        self.caps.get(at).map(String::as_str).unwrap_or_default()
+    }
+
+    pub fn n(&self, at: usize) -> Result<i64> {
+        self.text(at)
+            .parse()
+            .with_context(|| format!("not a number: {:?}", self.text(at)))
+    }
+
+    pub fn chat(&self, at: usize) -> Result<ChatRef> {
+        ChatRef::parse(self.text(at))
+    }
+
+    pub fn msg(&self, at: usize) -> Result<MsgRef> {
+        MsgRef::parse(self.text(at))
+    }
+
+    pub fn kind(&self, at: usize) -> Result<Kind> {
+        Kind::parse(self.text(at))
+    }
+
+    /// The check's bound: its own, or 15 s.
+    pub fn bound(&self) -> Duration {
+        self.within.unwrap_or(DEFAULT)
+    }
+
+    /// A `from` / `text` table's rows.
+    pub fn rows(&self) -> Result<Vec<(String, String)>> {
+        let table = self
+            .table
+            .as_ref()
+            .ok_or_else(|| anyhow!("the step has no table"))?;
+        let header = table.first().ok_or_else(|| anyhow!("the table is empty"))?;
+        let from = header.iter().position(|h| h == "from");
+        let text = header.iter().position(|h| h == "text");
+        let (Some(from), Some(text)) = (from, text) else {
+            bail!("the table has no from and text columns");
+        };
+        Ok(table[1..]
+            .iter()
+            .map(|row| (row[from].clone(), row[text].clone()))
+            .collect())
+    }
+}
+
+/// A binding's work.
+pub type Handler = for<'a> fn(&'a mut World, Args) -> LocalBoxFuture<'a, Result<()>>;
+
+pub struct Binding {
+    /// As `scenarios/STEPS.md` writes it.
+    pub sentence: &'static str,
+    pub regex: Regex,
+    pub handler: Handler,
+    /// An action (A, A elsewhere or B doing something), not a check:
+    /// its start and end are noted (a push is counted from the end).
+    pub action: bool,
+}
+
+impl Binding {
+    fn new(sentence: &'static str, handler: Handler) -> Self {
+        Self {
+            sentence,
+            regex: compile(sentence),
+            handler,
+            action: false,
+        }
+    }
+}
+
+macro_rules! bind {
+    ($sentence:expr, $f:path) => {
+        Binding::new($sentence, |w, a| Box::pin($f(w, a)))
+    };
+    ($sentence:expr, $f:path, $($extra:expr),+) => {
+        Binding::new($sentence, |w, a| Box::pin($f(w, a, $($extra),+)))
+    };
+}
+
+/// Every binding.
+pub fn bindings() -> &'static [Binding] {
+    static ALL: LazyLock<Vec<Binding>> = LazyLock::new(|| {
+        let mut all = table();
+        // Everything before the first check is an action.
+        let checks = all
+            .iter()
+            .position(|b| b.sentence == "{chat} shows {n} unread")
+            .unwrap_or(all.len());
+        for binding in &mut all[..checks] {
+            binding.action = true;
+        }
+        all
+    });
+    &ALL
+}
+
+/// The bindings a step matches (its `within` ending taken off).
+pub fn matching(step: &str) -> Vec<&'static Binding> {
+    let (sentence, _) = within(step);
+    bindings()
+        .iter()
+        .filter(|binding| binding.regex.is_match(sentence) || binding.regex.is_match(step))
+        .collect()
+}
+
+/// Runs one step.
+pub async fn run(world: &mut World, step: &cucumber::gherkin::Step) -> Result<()> {
+    let found = matching(&step.value);
+    let binding = match found.as_slice() {
+        [one] => *one,
+        [] => bail!("no binding for the step {:?}", step.value),
+        many => bail!(
+            "the step {:?} matches {} bindings: {:?}",
+            step.value,
+            many.len(),
+            many.iter().map(|b| b.sentence).collect::<Vec<_>>()
+        ),
+    };
+    // The whole sentence when the binding takes `within` itself.
+    let (sentence, bound) = within(&step.value);
+    let caps = binding
+        .regex
+        .captures(sentence)
+        .or_else(|| binding.regex.captures(&step.value))
+        .ok_or_else(|| anyhow!("the step stopped matching"))?;
+    let args = Args {
+        caps: caps
+            .iter()
+            .skip(1)
+            .map(|m| m.map(|m| m.as_str().to_owned()).unwrap_or_default())
+            .collect(),
+        table: step.table.as_ref().map(|table| table.rows.clone()),
+        within: bound,
+    };
+    world.steps += 1;
+    if binding.action {
+        world.action_at = std::time::Instant::now();
+    }
+    let result = (binding.handler)(world, args).await;
+    if binding.action {
+        world.action_done = std::time::Instant::now();
+    }
+    result
+}
+
+/// The one step function cucumber is given: every step comes here.
+pub fn dispatch(world: &mut World, context: cucumber::step::Context) -> LocalBoxFuture<'_, ()> {
+    Box::pin(async move {
+        if let Err(error) = run(world, &context.step).await {
+            panic!("{error:#}");
+        }
+    })
+}
+
+fn table() -> Vec<Binding> {
+    vec![
+        // A: setup and actions.
+        bind!("A has a chat with B", a::has_chat_with_b),
+        bind!("A and B are in the group {text}", a::in_group, false),
+        bind!("A and B are in the forum {text}", a::in_group, true),
+        bind!("B is a stranger to A", a::stranger),
+        bind!("A is not in the channel {text}", a::not_in_channel),
+        bind!("A is logged out", login::logged_out),
+        bind!("A's account has a password", login::has_password),
+        bind!("A is online", a::online),
+        bind!("A goes offline", a::offline),
+        bind!("A comes online", a::comes_online),
+        bind!("A restarts the app", a::restarts),
+        bind!(
+            "A restarts the app while {msg} is uploading",
+            a::restarts_while_uploading
+        ),
+        bind!("A loses its network", a::loses_network),
+        bind!("A's network comes back", a::network_back),
+        bind!("A's network changes", a::network_changes),
+        bind!("{n} seconds pass", a::seconds_pass),
+        bind!("A has {chat} open", a::has_open),
+        bind!("A reads {chat}", a::reads),
+        bind!(
+            "A reads {chat} before its history loads",
+            a::reads_before_history
+        ),
+        bind!("A sends {text} to {chat}", a::sends, a::Send::Plain),
+        bind!(
+            "A sends {n} numbered messages {text} to {chat}",
+            a::sends_numbered
+        ),
+        bind!(
+            "A sends {text} to {chat} without sound",
+            a::sends,
+            a::Send::Silent
+        ),
+        bind!(
+            "A sends {text} to {chat} when B comes online",
+            a::sends,
+            a::Send::WhenOnline
+        ),
+        bind!(
+            "A sends a {kind} to {chat}",
+            a::sends_media,
+            a::Size::Sample
+        ),
+        bind!(
+            "A sends a {kind} of {n} MB to {chat}",
+            a::sends_media,
+            a::Size::Megabytes
+        ),
+        bind!(
+            "A sends a voice message of {n} seconds to {chat}",
+            a::sends_media,
+            a::Size::Seconds
+        ),
+        bind!(
+            "A sends a sticker from the pack {text} to {chat}",
+            a::sends_sticker
+        ),
+        bind!("A replies to {msg} with {text}", a::replies),
+        bind!("A edits {msg} to {text}", a::edits),
+        bind!("A deletes {msg} for everyone", a::deletes),
+        bind!(
+            "A forgets the deleted messages of {chat}",
+            a::forgets_deleted
+        ),
+        bind!("A reacts {emoji} to {msg}", a::reacts, true),
+        bind!(
+            "A takes back the reaction {emoji} on {msg}",
+            a::reacts,
+            false
+        ),
+        bind!("A forwards {msg} to {chat}", a::forwards),
+        bind!("A pins {msg}", a::pins_message, true),
+        bind!("A unpins {msg}", a::pins_message, false),
+        bind!("A pins {chat}", a::pins_chat, true),
+        bind!("A unpins {chat}", a::pins_chat, false),
+        bind!("A archives {chat}", a::archives, true),
+        bind!("A unarchives {chat}", a::archives, false),
+        bind!("A marks {chat} unread", a::marks_unread),
+        bind!("A mutes {chat}", a::mutes, true),
+        bind!("A unmutes {chat}", a::mutes, false),
+        bind!("A sets the draft {text} in {chat}", a::sets_draft),
+        bind!("A starts typing in {chat}", a::typing, Activity::Typing),
+        bind!("A stops typing in {chat}", a::typing, Activity::Cancel),
+        bind!(
+            "A starts recording a voice message in {chat}",
+            a::typing,
+            Activity::RecordingVoice
+        ),
+        bind!("A plays {msg}", a::plays),
+        bind!("A opens {msg}", a::opens),
+        bind!("A translates {msg} into English", a::translates),
+        bind!("A searches {chat} for {text}", a::searches_chat, false),
+        bind!("A searches all chats for {text}", a::searches_all),
+        bind!(
+            "A searches {chat} for messages from B",
+            a::searches_from_b,
+            false
+        ),
+        bind!(
+            "A searches {chat} for {text} from B",
+            a::searches_from_b,
+            true
+        ),
+        bind!(
+            "A searches the chat list for B's name",
+            a::searches_chat_list
+        ),
+        bind!("A pages {chat} back {n} pages", a::pages_back),
+        bind!(
+            "A pages {chat} back to its first message",
+            a::pages_to_first
+        ),
+        bind!("A votes {text} in the poll {text}", a::votes, 1),
+        bind!("A votes {text} and {text} in the poll {text}", a::votes, 2),
+        bind!("A takes back its vote in the poll {text}", a::votes, 0),
+        bind!(
+            "A creates a multiple-answer poll {text} with the options {text} in {chat}",
+            a::creates_poll
+        ),
+        bind!("A closes the poll {text}", a::closes_poll),
+        bind!(
+            "A schedules {text} in {chat} for {n} minutes from now",
+            a::schedules
+        ),
+        bind!(
+            "A moves the scheduled {text} one day later",
+            a::scheduled,
+            a::Scheduled::DayLater
+        ),
+        bind!(
+            "A sends the scheduled {text} now",
+            a::scheduled,
+            a::Scheduled::Now
+        ),
+        bind!(
+            "A deletes the scheduled {text}",
+            a::scheduled,
+            a::Scheduled::Delete
+        ),
+        bind!("A adds the sticker pack {text}", a::sticker_pack, true),
+        bind!("A removes the sticker pack {text}", a::sticker_pack, false),
+        bind!("A turns ghost mode on", a::ghost, true),
+        bind!("A turns ghost mode off", a::ghost, false),
+        bind!("A turns the background download on", a::background, true),
+        bind!("A turns the background download off", a::background, false),
+        bind!(
+            "A sets auto-delete in {chat} to 1 day",
+            a::auto_delete,
+            86_400
+        ),
+        bind!("A turns auto-delete off in {chat}", a::auto_delete, 0),
+        bind!(
+            "A opens the link to the channel {text}",
+            a::opens_link,
+            a::Link::Public
+        ),
+        bind!(
+            "A opens the link to the newest post of the channel {text}",
+            a::opens_link,
+            a::Link::Post
+        ),
+        bind!(
+            "A opens the invite link to the channel {text}",
+            a::opens_link,
+            a::Link::Invite
+        ),
+        bind!(
+            "A opens a broken invite link",
+            a::opens_link,
+            a::Link::Broken
+        ),
+        bind!("A joins the channel {text}", a::joins, true),
+        bind!("A leaves the channel {text}", a::joins, false),
+        bind!("A comments {text} on {msg}", a::comments),
+        bind!("A accepts the request from B", a::accepts_request),
+        bind!("A logs out", a::logs_out),
+        // A: login.
+        bind!(
+            "A begins logging in by QR code",
+            login::begin,
+            login::How::Qr
+        ),
+        bind!(
+            "A begins logging in with its phone number",
+            login::begin,
+            login::How::Phone
+        ),
+        bind!(
+            "A begins logging in through the network's web page",
+            login::begin,
+            login::How::Window
+        ),
+        bind!("A is shown a QR code", login::shown_qr, false),
+        bind!("A is shown a different QR code", login::shown_qr, true),
+        bind!("A elsewhere approves the QR code", login::approves),
+        bind!(
+            "A is asked for a code",
+            login::asked,
+            login::Ask::Code,
+            false
+        ),
+        bind!(
+            "A is asked for a code again, told it was wrong",
+            login::asked,
+            login::Ask::Code,
+            true
+        ),
+        bind!(
+            "A is asked for its password",
+            login::asked,
+            login::Ask::Password,
+            false
+        ),
+        bind!(
+            "A is asked for its password again, told it was wrong",
+            login::asked,
+            login::Ask::Password,
+            true
+        ),
+        bind!(
+            "A enters a wrong code",
+            login::enters,
+            login::Ask::Code,
+            false
+        ),
+        bind!(
+            "A enters the code it was sent",
+            login::enters,
+            login::Ask::Code,
+            true
+        ),
+        bind!(
+            "A enters a wrong password",
+            login::enters,
+            login::Ask::Password,
+            false
+        ),
+        bind!(
+            "A enters its password",
+            login::enters,
+            login::Ask::Password,
+            true
+        ),
+        bind!(
+            "A is asked to open the network's login page",
+            login::asked_window
+        ),
+        bind!("the login page hands back A's session", login::hands_back),
+        bind!("A is logged in", login::logged_in),
+        bind!("A elsewhere ends A's session here", login::ends_session),
+        // A elsewhere.
+        bind!("A elsewhere reads {chat}", b::elsewhere_reads),
+        bind!("A elsewhere sends {text} to {chat}", b::elsewhere_sends),
+        bind!("A elsewhere edits {msg} to {text}", b::elsewhere_edits),
+        bind!(
+            "A elsewhere deletes {msg} for everyone",
+            b::elsewhere_deletes
+        ),
+        bind!("A elsewhere reacts {emoji} to {msg}", b::elsewhere_reacts),
+        bind!(
+            "A elsewhere pins {chat}",
+            b::elsewhere_marks,
+            b::Mark::Pin(true)
+        ),
+        bind!(
+            "A elsewhere unpins {chat}",
+            b::elsewhere_marks,
+            b::Mark::Pin(false)
+        ),
+        bind!(
+            "A elsewhere archives {chat}",
+            b::elsewhere_marks,
+            b::Mark::Archive(true)
+        ),
+        bind!(
+            "A elsewhere unarchives {chat}",
+            b::elsewhere_marks,
+            b::Mark::Archive(false)
+        ),
+        bind!(
+            "A elsewhere mutes {chat}",
+            b::elsewhere_marks,
+            b::Mark::Mute(true)
+        ),
+        bind!(
+            "A elsewhere unmutes {chat}",
+            b::elsewhere_marks,
+            b::Mark::Mute(false)
+        ),
+        bind!(
+            "A elsewhere sets the draft {text} in {chat}",
+            b::elsewhere_draft
+        ),
+        // B: actions (Peer).
+        bind!("B sends {text}", b::sends, false),
+        bind!("B sends {text} in {chat}", b::sends, true),
+        bind!(
+            "B sends {n} numbered messages {text}",
+            b::sends_numbered,
+            false
+        ),
+        bind!(
+            "B sends {n} numbered messages {text} in {chat}",
+            b::sends_numbered,
+            true
+        ),
+        bind!("B sends a {kind}", b::sends_media, b::Media::Sample),
+        bind!(
+            "B sends a {kind} of {n} MB",
+            b::sends_media,
+            b::Media::Megabytes
+        ),
+        bind!(
+            "B sends a voice message of {n} seconds",
+            b::sends_media,
+            b::Media::Seconds
+        ),
+        bind!(
+            "B sends a document with the caption {text}",
+            b::sends_media,
+            b::Media::Caption
+        ),
+        bind!("B sends an album of {n} photos", b::sends_album),
+        bind!("B sends a sticker from the pack {text}", b::sends_sticker),
+        bind!(
+            "B sends a poll {text} with the options {text}",
+            b::sends_poll,
+            false
+        ),
+        bind!(
+            "B sends a quiz {text} with the options {text}, the right one {text}, explained {text}",
+            b::sends_poll,
+            true
+        ),
+        bind!("B posts {text} in the channel {text}", b::posts),
+        bind!("B has {text} in its own notes", b::has_in_notes),
+        bind!("B forwards {msg} to the chat with A", b::forwards),
+        bind!("B replies to {msg} with {text}", b::replies),
+        bind!("B edits {msg} to {text}", b::edits),
+        bind!("B deletes {msg}", b::deletes),
+        bind!("B reacts {emoji} to {msg}", b::reacts, true),
+        bind!(
+            "B takes back the reaction {emoji} on {msg}",
+            b::reacts,
+            false
+        ),
+        bind!("B pins {msg}", b::pins),
+        bind!("B votes {text} in the poll {text}", b::votes),
+        bind!("B reads the chat with A", b::reads),
+        bind!("B plays {msg}", b::plays),
+        bind!("B starts typing", b::typing, Activity::Typing, false),
+        bind!(
+            "B starts typing in {chat}",
+            b::typing,
+            Activity::Typing,
+            true
+        ),
+        bind!("B stops typing", b::typing, Activity::Cancel, false),
+        bind!(
+            "B starts recording a voice message",
+            b::typing,
+            Activity::RecordingVoice,
+            false
+        ),
+        bind!("B goes offline", b::presence, false),
+        bind!("B comes online", b::presence, true),
+        bind!("B mentions A in the group {text} with {text}", b::mentions),
+        // Checks: the chat list, unread, history.
+        bind!("{chat} shows {n} unread", checks::shows_unread),
+        bind!("{chat} is {state}", checks::is_state, false),
+        bind!("A elsewhere sees {chat} {state}", checks::is_state, true),
+        bind!("{chat} is first in the chat list", checks::is_first),
+        bind!("{chat} is in the chat list", checks::in_list, true),
+        bind!("{chat} is not in the chat list", checks::in_list, false),
+        bind!("A's chat list lists {chat}", checks::lists, false),
+        bind!(
+            "A's chat list lists {chat} before A is connected",
+            checks::lists,
+            true
+        ),
+        bind!("the preview of {chat} reads {text}", checks::preview_reads),
+        bind!(
+            "the preview of {chat} is its newest message",
+            checks::preview_is_newest
+        ),
+        bind!("the preview of {chat} is marked read", checks::preview_read),
+        bind!(
+            "{chat} has the draft {text}",
+            checks::draft,
+            checks::Draft::Here
+        ),
+        bind!("{chat} has no draft", checks::draft, checks::Draft::None),
+        bind!(
+            "A elsewhere sees the draft {text} in {chat}",
+            checks::draft,
+            checks::Draft::Elsewhere
+        ),
+        bind!(
+            "{chat} is among A's message requests",
+            checks::among_requests,
+            true
+        ),
+        bind!(
+            "{chat} is not among A's message requests",
+            checks::among_requests,
+            false
+        ),
+        bind!("the search lists {chat}", checks::search_lists),
+        bind!(
+            "the last {n} messages of {chat} are, oldest first:",
+            checks::last_messages
+        ),
+        bind!(
+            "the chat with B has at least {n} pages of history",
+            checks::at_least_pages
+        ),
+        bind!(
+            "each older page of {chat} ends just before the page after it",
+            checks::pages_join
+        ),
+        bind!(
+            "A has the same last {n} pages of {chat} as B",
+            checks::same_pages
+        ),
+        bind!(
+            "A has the same first message of {chat} as B",
+            checks::same_first
+        ),
+        bind!("A sees the newest messages of {chat}", checks::sees_newest),
+        bind!(
+            "the background download counts more downloaded chats",
+            checks::background_moves
+        ),
+        bind!(
+            "the background download makes no progress for {s} seconds",
+            checks::background_stops
+        ),
+        bind!(
+            "{chat} shows an unread mention",
+            checks::unread_mention,
+            true
+        ),
+        bind!(
+            "{chat} shows no unread mention",
+            checks::unread_mention,
+            false
+        ),
+        // Checks: messages.
+        bind!("A sees {text} from B in {chat}", checks::sees, false),
+        bind!("A sees {text} from A in {chat}", checks::sees, true),
+        bind!("{msg} is from B", checks::is_from_b),
+        bind!("{msg} quotes {text}", checks::quotes, false),
+        bind!("{msg} quotes a deleted message", checks::quotes, true),
+        bind!("{msg} now reads {text}, marked edited", checks::now_reads),
+        bind!("{msg} keeps its earlier text {text}", checks::keeps_earlier),
+        bind!("{msg} is gone from {chat}", checks::gone),
+        bind!("{msg} is not in {chat}", checks::gone),
+        bind!(
+            "{msg} stays in {chat}, marked deleted",
+            checks::marked_deleted
+        ),
+        bind!(
+            "{msg} shows the reaction {emoji} from A",
+            checks::reaction,
+            crate::sentence::Side::A
+        ),
+        bind!(
+            "{msg} shows the reaction {emoji} from B",
+            checks::reaction,
+            crate::sentence::Side::B
+        ),
+        bind!("{msg} shows no reactions", checks::no_reactions),
+        bind!(
+            "{msg} shows it was forwarded from B",
+            checks::forwarded_from_b
+        ),
+        bind!(
+            "{msg} shows {text} as bold",
+            checks::entity,
+            checks::Style::Bold
+        ),
+        bind!(
+            "{msg} shows {text} as a spoiler",
+            checks::entity,
+            checks::Style::Spoiler
+        ),
+        bind!(
+            "{msg} shows a translation containing {text}",
+            checks::translation
+        ),
+        bind!(
+            "{msg} shows a custom emoji from the pack {text}",
+            checks::custom_emoji
+        ),
+        bind!("{msg} counts {n} comment", checks::counts_comments),
+        bind!(
+            "A's own notes list the chat with B as a source",
+            checks::notes_source
+        ),
+        bind!(
+            "the notes saved from the chat with B include {text}",
+            checks::notes_include
+        ),
+        // Checks: marks on A's messages.
+        bind!(
+            "{msg} is marked sending",
+            checks::mark,
+            checks::Mark::Sending,
+            true
+        ),
+        bind!(
+            "{msg} is marked sent",
+            checks::mark,
+            checks::Mark::Sent,
+            true
+        ),
+        bind!(
+            "{msg} is marked delivered",
+            checks::mark,
+            checks::Mark::Delivered,
+            true
+        ),
+        bind!(
+            "{msg} is not marked delivered",
+            checks::mark,
+            checks::Mark::Delivered,
+            false
+        ),
+        bind!(
+            "{msg} is marked read",
+            checks::mark,
+            checks::Mark::Read,
+            true
+        ),
+        bind!(
+            "{msg} is not marked read",
+            checks::mark,
+            checks::Mark::Read,
+            false
+        ),
+        bind!(
+            "{msg} is marked sent or marked failed",
+            checks::mark,
+            checks::Mark::SentOrFailed,
+            true
+        ),
+        bind!(
+            "{msg} is marked played",
+            checks::mark,
+            checks::Mark::Played,
+            true
+        ),
+        bind!(
+            "{msg} is not marked played",
+            checks::mark,
+            checks::Mark::Played,
+            false
+        ),
+        // Checks: media.
+        bind!(
+            "A receives a {kind} from B in {chat}",
+            checks::receives,
+            checks::Received::Kind
+        ),
+        bind!(
+            "A receives a voice message of {n} seconds from B in {chat}",
+            checks::receives,
+            checks::Received::Seconds
+        ),
+        bind!(
+            "A receives an album of {n} photos from B in {chat}",
+            checks::receives,
+            checks::Received::Album
+        ),
+        bind!(
+            "{msg} downloads whole, with the bytes B sent",
+            checks::downloads_whole
+        ),
+        bind!("{msg} has the caption {text}", checks::caption),
+        bind!("{msg} belongs to the pack {text}", checks::belongs_to_pack),
+        bind!(
+            "A sees download progress for {msg}",
+            checks::progress,
+            false
+        ),
+        bind!("A sees upload progress for {msg}", checks::progress, true),
+        bind!(
+            "the shared media of {chat} include {msg}",
+            checks::shared,
+            crm_chat_core::SharedKind::Media
+        ),
+        bind!(
+            "the shared files of {chat} include {msg}",
+            checks::shared,
+            crm_chat_core::SharedKind::Files
+        ),
+        bind!(
+            "the shared voice messages of {chat} include {msg}",
+            checks::shared,
+            crm_chat_core::SharedKind::Voice
+        ),
+        bind!(
+            "the shared links of {chat} include {text}",
+            checks::shared_link
+        ),
+        // Checks: what B sees.
+        bind!(
+            "B receives {text}",
+            features::b_receives,
+            features::BGot::Plain
+        ),
+        bind!(
+            "B receives {text} in {chat}",
+            features::b_receives,
+            features::BGot::InChat
+        ),
+        bind!("B has {text} exactly once", features::b_has_once),
+        bind!(
+            "B has no more than one document from A",
+            features::b_one_document
+        ),
+        bind!("B does not have {text}", features::b_has_not),
+        bind!(
+            "B receives {text} as a reply to {text}",
+            features::b_receives,
+            features::BGot::Reply
+        ),
+        bind!(
+            "B receives {text} as a comment on {text}",
+            features::b_receives,
+            features::BGot::Comment
+        ),
+        bind!(
+            "B receives {text} marked forwarded",
+            features::b_receives,
+            features::BGot::Forwarded
+        ),
+        bind!(
+            "B receives {text} sent without sound",
+            features::b_receives,
+            features::BGot::Silent
+        ),
+        bind!(
+            "B receives a {kind}",
+            features::b_receives_media,
+            features::BMedia::Kind
+        ),
+        bind!(
+            "B receives a {kind} of {n} seconds",
+            features::b_receives_media,
+            features::BMedia::Seconds
+        ),
+        bind!(
+            "B receives a {kind} from the pack {text}",
+            features::b_receives_media,
+            features::BMedia::Pack
+        ),
+        bind!(
+            "B receives a {kind} with the bytes A sent",
+            features::b_receives_media,
+            features::BMedia::Bytes
+        ),
+        bind!(
+            "B receives the poll {text} with the options {text}",
+            features::b_receives_poll
+        ),
+        bind!("B sees {msg} edited to {text}", features::b_sees_edited),
+        bind!("B no longer has {msg}", features::b_no_longer_has),
+        bind!("B sees {text} as bold in {msg}", features::b_sees_bold),
+        bind!(
+            "B sees the reaction {emoji} from A on {msg}",
+            features::b_sees_reaction,
+            true
+        ),
+        bind!(
+            "B sees no reaction from A on {msg}",
+            features::b_sees_reaction,
+            false
+        ),
+        bind!(
+            "B sees {msg} read",
+            features::b_sees_mark,
+            features::BMark::Read,
+            true
+        ),
+        bind!(
+            "B sees {msg} unread",
+            features::b_sees_mark,
+            features::BMark::Read,
+            false
+        ),
+        bind!(
+            "B sees {msg} played",
+            features::b_sees_mark,
+            features::BMark::Played,
+            true
+        ),
+        bind!(
+            "B sees {msg} not played",
+            features::b_sees_mark,
+            features::BMark::Played,
+            false
+        ),
+        bind!(
+            "B sees {msg} opened",
+            features::b_sees_mark,
+            features::BMark::Opened,
+            true
+        ),
+        bind!(
+            "B does not see {msg} opened",
+            features::b_sees_mark,
+            features::BMark::Opened,
+            false
+        ),
+        bind!(
+            "B sees {msg} pinned",
+            features::b_sees_mark,
+            features::BMark::Pinned,
+            true
+        ),
+        bind!(
+            "B sees {msg} not pinned",
+            features::b_sees_mark,
+            features::BMark::Pinned,
+            false
+        ),
+        bind!(
+            "B sees A's vote for {text} in the poll {text}",
+            features::b_sees_vote
+        ),
+        bind!(
+            "B sees the poll {text} closed",
+            features::b_sees_poll_closed
+        ),
+        bind!(
+            "B sees A typing",
+            features::b_sees_activity,
+            Some(Activity::Typing),
+            true
+        ),
+        bind!(
+            "B sees A recording a voice message",
+            features::b_sees_activity,
+            Some(Activity::RecordingVoice),
+            true
+        ),
+        bind!(
+            "B no longer sees A typing",
+            features::b_sees_activity,
+            Some(Activity::Typing),
+            false
+        ),
+        bind!(
+            "B sees no activity from A",
+            features::b_sees_activity,
+            None,
+            false
+        ),
+        bind!(
+            "B sees A online",
+            features::b_sees_presence,
+            features::Online::Online
+        ),
+        bind!(
+            "B sees A offline",
+            features::b_sees_presence,
+            features::Online::Offline
+        ),
+        bind!(
+            "B does not see A online",
+            features::b_sees_presence,
+            features::Online::NotOnline
+        ),
+        bind!(
+            "B sees the chat with A delete new messages after {n} seconds",
+            features::b_sees_auto_delete,
+            true
+        ),
+        bind!(
+            "B sees the chat with A keep new messages",
+            features::b_sees_auto_delete,
+            false
+        ),
+        // Checks: typing, presence, connection.
+        bind!(
+            "A sees B typing in {chat}",
+            checks::sees_activity,
+            Some(Activity::Typing)
+        ),
+        bind!(
+            "A sees B recording a voice message in {chat}",
+            checks::sees_activity,
+            Some(Activity::RecordingVoice)
+        ),
+        bind!(
+            "A no longer sees B typing in {chat}",
+            checks::sees_activity,
+            None
+        ),
+        bind!("A sees B online", checks::sees_b_online, true),
+        bind!("A sees B offline", checks::sees_b_online, false),
+        bind!("A's connection reports {conn}", checks::connection_reports),
+        // Push and notifications.
+        bind!("A's push address is registered", push::registered),
+        bind!("A is given a new push address", push::new_address),
+        bind!("A gets a push", push::gets_push, false),
+        bind!("A gets a push at the new address", push::gets_push, true),
+        bind!("A is woken by a push", push::woken),
+        bind!(
+            "the push alone shows a notification for {chat}",
+            push::push_alone
+        ),
+        bind!(
+            "A has a notification for {chat}",
+            push::has_notification,
+            true
+        ),
+        bind!(
+            "A has no notification for {chat}",
+            push::has_notification,
+            false
+        ),
+        bind!("A has {n} notification", push::count),
+        bind!("A has no notifications", push::none),
+        bind!("the notification for {chat} is titled {text}", push::titled),
+        bind!(
+            "the notification for {chat} shows {n} message",
+            push::shows_count
+        ),
+        bind!(
+            "the notification for {chat} shows, oldest first:",
+            push::shows_table
+        ),
+        bind!(
+            "A replies {text} from the notification for {chat}",
+            push::replies
+        ),
+        bind!(
+            "A marks {chat} read from its notification",
+            push::marks_read
+        ),
+        // Feature checks.
+        bind!(
+            "{chat} shows the pinned message {text}",
+            features::pinned_message,
+            true
+        ),
+        bind!(
+            "{chat} has no pinned message",
+            features::pinned_message,
+            false
+        ),
+        bind!("the search finds {n} message", features::search_count),
+        bind!("the search finds {text} in {chat}", features::search_finds),
+        bind!(
+            "the newest message the search finds is {text}",
+            features::search_newest
+        ),
+        bind!("the poll {text} shows {n} vote", features::poll_votes),
+        bind!("the poll {text} shows {text} at {n}%", features::poll_share),
+        bind!("the poll {text} has no vote from A", features::poll_no_vote),
+        bind!("the poll {text} is closed", features::poll_closed),
+        bind!(
+            "the quiz {text} marks {text} wrong and {text} right",
+            features::quiz_marks
+        ),
+        bind!(
+            "the quiz {text} shows the explanation {text}",
+            features::quiz_explanation
+        ),
+        bind!(
+            "A cannot take back its vote in the poll {text}",
+            features::cannot_retract
+        ),
+        bind!(
+            "{text} is scheduled in {chat} for {n} to {n} minutes from now",
+            features::scheduled_at,
+            false
+        ),
+        bind!(
+            "{text} is scheduled in {chat} for when B comes online",
+            features::scheduled_at,
+            true
+        ),
+        bind!(
+            "{chat} has {n} scheduled message",
+            features::scheduled_count
+        ),
+        bind!(
+            "A's sticker packs include {text}",
+            features::sticker_packs,
+            true
+        ),
+        bind!(
+            "A's sticker packs do not include {text}",
+            features::sticker_packs,
+            false
+        ),
+        bind!(
+            "{chat} deletes new messages after {n} seconds",
+            features::auto_delete,
+            true
+        ),
+        bind!("{chat} keeps new messages", features::auto_delete, false),
+        bind!(
+            "A sees the channel {text} with its posts, not joined",
+            features::sees_channel
+        ),
+        bind!(
+            "A sees the newest post of the channel {text}",
+            features::sees_newest_post
+        ),
+        bind!(
+            "A is shown the title {text} and its member count",
+            features::invite_title
+        ),
+        bind!(
+            "A is told the invite link is broken or has expired",
+            features::invite_broken
+        ),
+        bind!(
+            "A cannot write in the channel {text}",
+            features::cannot_write
+        ),
+    ]
+}
+
+/// Fails a step the network half cannot take yet, saying why.
+pub fn gap(what: &str) -> Result<()> {
+    bail!("not in the network half yet: {what}")
+}

@@ -12,6 +12,8 @@ members = [
     "crates/linkmedia",
     "crates/network",
     "crates/mock-network",
+    "crates/webpush",
+    "integration/networks",
     "integration/desktop",
 ]
 resolver = "2"

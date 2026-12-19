@@ -1,0 +1,935 @@
+//! A: setup and actions, through the trait on test account A.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use anyhow::{anyhow, bail, ensure, Context as _, Result};
+use base64::Engine;
+use crm_chat_core::{
+    Activity, ChatKind, LinkTarget, LiveEvent, NewPoll, Schedule, SendOptions, Sending, Upload,
+};
+use crm_chat_network::Network;
+
+use super::{gap, Args};
+use crate::eventually;
+use crate::sentence::{ChatRef, Kind, MsgRef, Named, Side};
+use crate::world::{generated, peer, World, DEFAULT};
+
+/// Above this many bytes, a file goes up in parts.
+const INLINE: usize = 4 * 1024 * 1024;
+const PART: usize = 1024 * 1024;
+
+fn now() -> i32 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i32)
+        .unwrap_or_default()
+}
+
+pub async fn has_chat_with_b(w: &mut World, _: Args) -> Result<()> {
+    if !w.online {
+        // The list is read through the client: open it (not yet `Ready`).
+        w.come_online(false).await?;
+    }
+    let id = w.a_chat(&ChatRef::Direct).await?;
+    eventually!(w.run.connect, {
+        let rows = w.previews().await?;
+        ensure!(
+            rows.iter().any(|row| row.id == id),
+            "A's chat list has no chat {id} with B"
+        );
+        Ok(())
+    })?;
+    use crm_chat_network::peer::Peer;
+    w.b.view(&crm_chat_network::peer::Conversation::Direct)
+        .await
+        .context("B's chat with A")?;
+    Ok(())
+}
+
+pub async fn in_group(w: &mut World, a: Args, forum: bool) -> Result<()> {
+    if !w.online {
+        w.come_online(false).await?;
+    }
+    let title = w.alias(a.text(0));
+    let row = eventually!(w.run.connect, {
+        w.previews()
+            .await?
+            .into_iter()
+            .find(|row| row.title == title && row.kind == ChatKind::Group)
+            .ok_or_else(|| anyhow!("A is not in a group titled {title:?}"))
+    })?;
+    ensure!(!forum || row.forum, "{title:?} is not a forum");
+    let chat = ChatRef::Group(a.text(0).to_owned());
+    w.b_chat(&chat).await.context("B is not in it")?;
+    Ok(())
+}
+
+pub async fn stranger(w: &mut World, _: Args) -> Result<()> {
+    let third = w
+        .run
+        .third
+        .clone()
+        .ok_or_else(|| anyhow!("the run has no third account"))?;
+    third.network.restore().await?;
+    w.b = Arc::new(peer("B (stranger)", &third, ""));
+    w.b_other = third;
+    w.stranger = true;
+    w.start_b_pump();
+    Ok(())
+}
+
+pub async fn not_in_channel(w: &mut World, a: Args) -> Result<()> {
+    if !w.online {
+        w.come_online(false).await?;
+    }
+    let title = w.alias(a.text(0));
+    let found = w
+        .previews()
+        .await?
+        .into_iter()
+        .find(|row| row.title == title && row.kind == ChatKind::Channel);
+    if let Some(row) = found {
+        let leave =
+            w.a.delete_chats()
+                .ok_or_else(|| anyhow!("A is in {title:?} and the network cannot leave it"))?;
+        leave.delete_chat(&w.aid, &row.id, false).await?;
+    }
+    eventually!(DEFAULT, {
+        let rows = w.previews().await?;
+        ensure!(
+            !rows
+                .iter()
+                .any(|row| row.title == title && row.kind == ChatKind::Channel),
+            "A is still in {title:?}"
+        );
+        Ok(())
+    })
+}
+
+pub async fn online(w: &mut World, _: Args) -> Result<()> {
+    w.come_online(true).await?;
+    // A scenario before may have left ghost mode on.
+    if w.a.ghost() {
+        let _ = w.a.set_ghost(&w.aid, false).await;
+    }
+    Ok(())
+}
+
+pub async fn offline(w: &mut World, _: Args) -> Result<()> {
+    w.go_offline().await;
+    Ok(())
+}
+
+pub async fn comes_online(w: &mut World, _: Args) -> Result<()> {
+    w.come_online(true).await
+}
+
+pub async fn restarts(w: &mut World, _: Args) -> Result<()> {
+    w.go_offline().await;
+    w.come_online(false).await
+}
+
+pub async fn restarts_while_uploading(w: &mut World, a: Args) -> Result<()> {
+    let message = a.msg(0)?;
+    let since = w.action_at;
+    eventually!(Duration::from_secs(60), {
+        let uploading = w.a_events(since).iter().any(|event| {
+            matches!(event, LiveEvent::Progress { upload: true, complete: false, done, total, .. } if done < total)
+        });
+        let pending = match w.find(&message).await {
+            Ok((_, found)) => found.sending == Some(Sending::Pending),
+            Err(_) => false,
+        };
+        ensure!(uploading || pending, "nothing is uploading");
+        Ok(())
+    })?;
+    w.go_offline().await;
+    w.come_online(false).await
+}
+
+pub async fn loses_network(w: &mut World, _: Args) -> Result<()> {
+    w.a.drop_connections(&w.aid).await?;
+    Ok(())
+}
+
+pub async fn network_back(_: &mut World, _: Args) -> Result<()> {
+    // `drop_connections` cuts once and keeps nothing from connecting again,
+    // so there is nothing to let go of: the client reconnects by itself.
+    Ok(())
+}
+
+pub async fn network_changes(w: &mut World, _: Args) -> Result<()> {
+    w.a.drop_connections(&w.aid).await?;
+    w.a.network_changed(&w.aid).await?;
+    Ok(())
+}
+
+pub async fn seconds_pass(_: &mut World, a: Args) -> Result<()> {
+    tokio::time::sleep(Duration::from_secs(a.n(0)? as u64)).await;
+    Ok(())
+}
+
+pub async fn has_open(w: &mut World, a: Args) -> Result<()> {
+    let chat = w.a_chat(&a.chat(0)?).await?;
+    w.open
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(chat.clone());
+    // Opening a chat reads what it shows.
+    let history = w.history(&chat).await?;
+    let ids = incoming(&history);
+    if !ids.is_empty() {
+        w.a.mark_read(&w.aid, &chat, &ids).await?;
+    }
+    if !w.ghost {
+        if let Some(status) = w.a.online_status() {
+            status.set_online(&w.aid, true).await?;
+        }
+    }
+    Ok(())
+}
+
+fn incoming(history: &[crm_chat_core::Message]) -> Vec<String> {
+    history
+        .iter()
+        .filter(|m| !m.outgoing)
+        .map(|m| m.id.clone())
+        .collect()
+}
+
+pub async fn reads(w: &mut World, a: Args) -> Result<()> {
+    let chat = w.a_chat(&a.chat(0)?).await?;
+    let history = w.history(&chat).await?;
+    w.a.mark_read(&w.aid, &chat, &incoming(&history)).await?;
+    Ok(())
+}
+
+pub async fn reads_before_history(w: &mut World, a: Args) -> Result<()> {
+    let chat = w.a_chat(&a.chat(0)?).await?;
+    let kept = w
+        .kept
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&chat)
+        .cloned()
+        .ok_or_else(|| anyhow!("A read no history of {chat} before the restart"))?;
+    w.a.mark_read(&w.aid, &chat, &incoming(&kept)).await?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Send {
+    Plain,
+    Silent,
+    WhenOnline,
+}
+
+pub async fn sends(w: &mut World, a: Args, how: Send) -> Result<()> {
+    let text = a.text(0).to_owned();
+    let chat_ref = a.chat(1)?;
+    let options = match how {
+        Send::Plain => SendOptions::default(),
+        Send::Silent => SendOptions {
+            silent: true,
+            schedule: None,
+        },
+        Send::WhenOnline => {
+            ensure!(w.a.scheduling().is_some(), "the network has no scheduling");
+            SendOptions {
+                silent: false,
+                schedule: Some(Schedule::WhenOnline),
+            }
+        }
+    };
+    send_text(w, &chat_ref, &text, None, &options).await?;
+    Ok(())
+}
+
+async fn send_text(
+    w: &mut World,
+    chat_ref: &ChatRef,
+    text: &str,
+    reply_to: Option<&str>,
+    options: &SendOptions,
+) -> Result<crm_chat_core::Message> {
+    let chat = w.a_chat(chat_ref).await?;
+    let sent = crate::world::within(Duration::from_secs(60), "sending", async {
+        Ok(w.a
+            .send_message(&w.aid, &chat, &w.expand(&w.tag(text)), reply_to, options)
+            .await?)
+    })
+    .await?;
+    w.sent_in.insert(crate::text::plain(text), chat_ref.clone());
+    w.sent_in.insert(text.to_owned(), chat_ref.clone());
+    Ok(sent)
+}
+
+pub async fn sends_numbered(w: &mut World, a: Args) -> Result<()> {
+    let n = a.n(0)?;
+    let prefix = a.text(1).to_owned();
+    let chat_ref = a.chat(2)?;
+    for i in 1..=n {
+        let text = format!("{prefix} {i}");
+        send_text(w, &chat_ref, &text, None, &SendOptions::default()).await?;
+        let message = MsgRef {
+            what: Named::Text(text.clone()),
+            chat: Some(chat_ref.clone()),
+        };
+        // Each after the network took the one before.
+        eventually!(DEFAULT, {
+            let (_, found) = w.find(&message).await?;
+            ensure!(found.sending.is_none(), "{text:?} is still being sent");
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Size {
+    Sample,
+    Megabytes,
+    Seconds,
+}
+
+/// A file as an upload: inline, or in parts through `upload_part`.
+pub async fn upload(
+    network: &dyn Network,
+    id: &str,
+    kind: Kind,
+    name: String,
+    bytes: &[u8],
+    caption: String,
+    duration: i32,
+) -> Result<Upload> {
+    let engine = base64::engine::general_purpose::STANDARD;
+    let (data, part) = if bytes.len() <= INLINE {
+        (engine.encode(bytes), None)
+    } else {
+        let mut part: Option<String> = None;
+        for (index, chunk) in bytes.chunks(PART).enumerate() {
+            let name = network
+                .upload_part(
+                    id,
+                    part.as_deref(),
+                    (index * PART) as u64,
+                    &engine.encode(chunk),
+                )
+                .await?;
+            part = Some(name);
+        }
+        (String::new(), part)
+    };
+    Ok(Upload {
+        kind: kind.media(),
+        name,
+        data,
+        part,
+        caption,
+        width: 0,
+        height: 0,
+        duration,
+        self_destruct: (kind == Kind::ViewOnce).then_some(0),
+        waveform: String::new(),
+        thumbnail: None,
+        reply_to: None,
+        options: SendOptions::default(),
+    })
+}
+
+pub async fn sends_media(w: &mut World, a: Args, size: Size) -> Result<()> {
+    let (kind, seconds, megabytes, chat_at) = match size {
+        Size::Sample => (a.kind(0)?, None, None, 1),
+        Size::Megabytes => (a.kind(0)?, None, Some(a.n(1)? as usize), 2),
+        Size::Seconds => (Kind::Voice, Some(a.n(0)? as i32), None, 1),
+    };
+    let chat = w.a_chat(&a.chat(chat_at)?).await?;
+    let (name, bytes) = match megabytes {
+        Some(mb) => (
+            kind.sample().to_owned(),
+            generated(mb * 1000 * 1000, kind as u8),
+        ),
+        None => w.sample(kind, seconds),
+    };
+    let upload = upload(
+        w.a.as_ref(),
+        &w.aid,
+        kind,
+        name,
+        &bytes,
+        String::new(),
+        seconds.unwrap_or(0),
+    )
+    .await?;
+    w.sent_bytes.insert((Side::A, kind), bytes);
+    // The send goes on in the background: a big one is still uploading
+    // while the next steps look at its progress, or restart the app.
+    let network = w.a.clone();
+    let id = w.aid.clone();
+    let started = Instant::now();
+    w.uploads.push(tokio::spawn(async move {
+        let _ = network.send_media(&id, &chat, upload).await;
+    }));
+    let message = MsgRef {
+        what: Named::Last(Side::A, kind),
+        chat: Some(a.chat(chat_at)?),
+    };
+    eventually!(Duration::from_secs(60), {
+        let (_, found) = w.find(&message).await?;
+        ensure!(
+            found.date as i64 >= now() as i64 - 120,
+            "no new {kind:?} yet"
+        );
+        Ok(())
+    })
+    .with_context(|| format!("A's {kind:?} did not show ({:?})", started.elapsed()))
+}
+
+pub async fn sends_sticker(w: &mut World, a: Args) -> Result<()> {
+    let stickers =
+        w.a.stickers()
+            .ok_or_else(|| anyhow!("the network has no stickers"))?;
+    let chat = w.a_chat(&a.chat(1)?).await?;
+    let pack = stickers
+        .sticker_pack_named(&w.aid, &w.alias(a.text(0)))
+        .await?;
+    let sticker = pack
+        .stickers
+        .into_iter()
+        .next()
+        .ok_or_else(|| anyhow!("the pack is empty"))?;
+    stickers.send_sticker(&w.aid, &chat, sticker, None).await?;
+    Ok(())
+}
+
+pub async fn replies(w: &mut World, a: Args) -> Result<()> {
+    let message = a.msg(0)?;
+    let chat_ref = w.chat_of(&message);
+    let (_, original) = w.find(&message).await?;
+    send_text(
+        w,
+        &chat_ref,
+        a.text(1),
+        Some(&original.id),
+        &SendOptions::default(),
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn edits(w: &mut World, a: Args) -> Result<()> {
+    let edits =
+        w.a.edits()
+            .ok_or_else(|| anyhow!("the network has no edit"))?;
+    let message = a.msg(0)?;
+    let (chat, found) = w.find(&message).await?;
+    let text = a.text(1).to_owned();
+    edits
+        .edit_message(&w.aid, &chat, &found.id, &w.tag(&text))
+        .await?;
+    let chat_ref = w.chat_of(&message);
+    w.sent_in.insert(crate::text::plain(&text), chat_ref);
+    w.ids
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(crate::text::plain(&text), (chat, found.id));
+    Ok(())
+}
+
+pub async fn deletes(w: &mut World, a: Args) -> Result<()> {
+    let deletes =
+        w.a.deletes()
+            .ok_or_else(|| anyhow!("the network has no delete"))?;
+    let (chat, found) = w.find(&a.msg(0)?).await?;
+    deletes
+        .delete_messages(&w.aid, &chat, &[found.id], true)
+        .await?;
+    Ok(())
+}
+
+pub async fn forgets_deleted(w: &mut World, a: Args) -> Result<()> {
+    let kept =
+        w.a.kept_deletes()
+            .ok_or_else(|| anyhow!("the network keeps no deleted messages"))?;
+    let chat = w.a_chat(&a.chat(0)?).await?;
+    kept.clear_deleted(&w.aid, &chat).await?;
+    Ok(())
+}
+
+pub async fn reacts(w: &mut World, a: Args, add: bool) -> Result<()> {
+    let (chat, found) = w.find(&a.msg(1)?).await?;
+    w.a.react(&w.aid, &chat, &found.id, a.text(0), add).await?;
+    Ok(())
+}
+
+pub async fn forwards(w: &mut World, a: Args) -> Result<()> {
+    let forwards =
+        w.a.forwards()
+            .ok_or_else(|| anyhow!("the network has no forward"))?;
+    let (from, found) = w.find(&a.msg(0)?).await?;
+    let to = w.a_chat(&a.chat(1)?).await?;
+    forwards
+        .forward_messages(&w.aid, &from, &[found.id], &to)
+        .await?;
+    Ok(())
+}
+
+pub async fn pins_message(w: &mut World, a: Args, pinned: bool) -> Result<()> {
+    let pins =
+        w.a.message_pins()
+            .ok_or_else(|| anyhow!("the network has no pinMessages"))?;
+    let (chat, found) = w.find(&a.msg(0)?).await?;
+    pins.set_message_pinned(&w.aid, &chat, &found.id, pinned)
+        .await?;
+    Ok(())
+}
+
+pub async fn pins_chat(w: &mut World, a: Args, pinned: bool) -> Result<()> {
+    let pins =
+        w.a.pin_chats()
+            .ok_or_else(|| anyhow!("the network has no pinChats"))?;
+    let row = w.row(&a.chat(0)?).await?;
+    pins.set_pinned(&w.aid, &row.id, pinned, row.archived)
+        .await?;
+    Ok(())
+}
+
+pub async fn archives(w: &mut World, a: Args, on: bool) -> Result<()> {
+    let archive =
+        w.a.archive()
+            .ok_or_else(|| anyhow!("the network has no archive"))?;
+    let chat = w.a_chat(&a.chat(0)?).await?;
+    archive.set_archived(&w.aid, &chat, on).await?;
+    Ok(())
+}
+
+pub async fn marks_unread(w: &mut World, a: Args) -> Result<()> {
+    let mark =
+        w.a.mark_unread()
+            .ok_or_else(|| anyhow!("the network has no markUnread"))?;
+    let chat = w.a_chat(&a.chat(0)?).await?;
+    mark.set_chat_read(&w.aid, &chat, false).await?;
+    Ok(())
+}
+
+pub async fn mutes(w: &mut World, a: Args, on: bool) -> Result<()> {
+    let mute =
+        w.a.mute()
+            .ok_or_else(|| anyhow!("the network has no mute"))?;
+    let chat = w.a_chat(&a.chat(0)?).await?;
+    mute.set_muted(&w.aid, &chat, on).await?;
+    Ok(())
+}
+
+pub async fn sets_draft(w: &mut World, a: Args) -> Result<()> {
+    let chat = w.a_chat(&a.chat(1)?).await?;
+    w.a.set_draft(&w.aid, &chat, &w.tag(a.text(0))).await?;
+    Ok(())
+}
+
+pub async fn typing(w: &mut World, a: Args, activity: Activity) -> Result<()> {
+    let typing =
+        w.a.typing()
+            .ok_or_else(|| anyhow!("the network has no typing"))?;
+    // In ghost mode the page does not report typing (decision 4 of
+    // "Reconciled with the scenarios"); the network must not either.
+    if w.ghost {
+        return Ok(());
+    }
+    let chat = w.a_chat(&a.chat(0)?).await?;
+    typing.chat_action(&w.aid, &chat, activity).await?;
+    Ok(())
+}
+
+pub async fn plays(w: &mut World, a: Args) -> Result<()> {
+    let (chat, found) = w.find(&a.msg(0)?).await?;
+    let media = found
+        .media
+        .clone()
+        .ok_or_else(|| anyhow!("the message has no media"))?;
+    if !w.ghost {
+        let listened =
+            w.a.listened()
+                .ok_or_else(|| anyhow!("the network has no listened"))?;
+        listened.open_content(&w.aid, &chat, &found.id).await?;
+    }
+    w.a.file_path(&w.aid, media.file_id).await?;
+    Ok(())
+}
+
+pub async fn opens(w: &mut World, a: Args) -> Result<()> {
+    let secret =
+        w.a.secret_media()
+            .ok_or_else(|| anyhow!("the network has no secretMedia"))?;
+    let (chat, found) = w.find(&a.msg(0)?).await?;
+    let opened = secret.open_secret(&w.aid, &chat, &found.id).await?;
+    if let Some(media) = opened.media.or(found.media) {
+        w.a.file_path(&w.aid, media.file_id).await?;
+    }
+    Ok(())
+}
+
+pub async fn translates(w: &mut World, a: Args) -> Result<()> {
+    let translate =
+        w.a.translation()
+            .ok_or_else(|| anyhow!("the network has no translate"))?;
+    let (chat, found) = w.find(&a.msg(0)?).await?;
+    let translation = translate.translate(&w.aid, &chat, &found.id, "en").await?;
+    w.translation = Some(translation.text);
+    Ok(())
+}
+
+fn search(w: &World) -> Result<&dyn crm_chat_network::Search> {
+    w.a.search()
+        .ok_or_else(|| anyhow!("the network has no search"))
+}
+
+pub async fn searches_chat(w: &mut World, a: Args, _: bool) -> Result<()> {
+    let chat = w.a_chat(&a.chat(0)?).await?;
+    let found = search(w)?
+        .search_chat_messages(&w.aid, &chat, a.text(1))
+        .await?;
+    w.found = Some(found.into_iter().map(|m| (chat.clone(), m)).collect());
+    Ok(())
+}
+
+pub async fn searches_all(w: &mut World, a: Args) -> Result<()> {
+    let found = search(w)?.search_messages(&w.aid, a.text(0)).await?;
+    w.found = Some(
+        found
+            .into_iter()
+            .map(|found| (found.chat_id, found.message))
+            .collect(),
+    );
+    Ok(())
+}
+
+pub async fn searches_from_b(w: &mut World, a: Args, with_text: bool) -> Result<()> {
+    let chat = w.a_chat(&a.chat(0)?).await?;
+    let search = search(w)?;
+    let name = w.b_name().to_owned();
+    let members = search.chat_members(&w.aid, &chat, &name).await?;
+    let b = members
+        .iter()
+        .find(|member| member.name == name)
+        .or(members.first())
+        .ok_or_else(|| anyhow!("the member search finds no {name:?}"))?;
+    let query = if with_text { a.text(1) } else { "" };
+    let found = search
+        .search_chat_from(&w.aid, &chat, query, Some(&b.id))
+        .await?;
+    w.found = Some(found.into_iter().map(|m| (chat.clone(), m)).collect());
+    Ok(())
+}
+
+pub async fn searches_chat_list(w: &mut World, _: Args) -> Result<()> {
+    let name = w.b_name().to_owned();
+    ensure!(
+        !name.is_empty(),
+        "B's name is not known (names.b in the configuration)"
+    );
+    w.found_chats = Some(search(w)?.search_chats(&w.aid, &name).await?);
+    Ok(())
+}
+
+pub async fn pages_back(w: &mut World, a: Args) -> Result<()> {
+    let chat = w.a_chat(&a.chat(0)?).await?;
+    let n = a.n(1)?;
+    let mut pages = vec![w.history(&chat).await?];
+    for _ in 0..n {
+        let oldest = pages
+            .last()
+            .and_then(|page| page.first())
+            .map(|m| m.id.clone())
+            .ok_or_else(|| anyhow!("the history ended after {} pages", pages.len()))?;
+        let page = w.a.messages(&w.aid, &chat, Some(&oldest)).await?;
+        ensure!(
+            !page.is_empty(),
+            "the history ended after {} pages",
+            pages.len()
+        );
+        pages.push(page);
+    }
+    w.pages = pages;
+    Ok(())
+}
+
+pub async fn pages_to_first(w: &mut World, a: Args) -> Result<()> {
+    let backfill =
+        w.a.backfill()
+            .ok_or_else(|| anyhow!("the network has no firstMessage"))?;
+    let chat = w.a_chat(&a.chat(0)?).await?;
+    w.first_message = Some(backfill.first_message(&w.aid, &chat).await?);
+    Ok(())
+}
+
+/// The poll asking `question` in A's chats where it was sent (else the chat
+/// with B): its chat and message.
+pub async fn find_poll(w: &World, question: &str) -> Result<(String, crm_chat_core::Message)> {
+    let chat_ref = w.sent_in.get(question).cloned().unwrap_or(ChatRef::Direct);
+    let chat = w.a_chat(&chat_ref).await?;
+    let history = w.history(&chat).await?;
+    history
+        .into_iter()
+        .rev()
+        .find(|m| m.poll.as_ref().is_some_and(|p| w.is(&p.question, question)))
+        .map(|m| (chat.clone(), m))
+        .ok_or_else(|| anyhow!("no poll {question:?} in {chat}"))
+}
+
+pub async fn votes(w: &mut World, a: Args, count: usize) -> Result<()> {
+    let polls =
+        w.a.polls()
+            .ok_or_else(|| anyhow!("the network has no polls"))?;
+    let question = a.text(count).to_owned();
+    let (chat, message) = find_poll(w, &question).await?;
+    let poll = message.poll.clone().unwrap_or_default();
+    let mut ids = Vec::new();
+    for at in 0..count {
+        let option = a.text(at);
+        ids.push(
+            poll.options
+                .iter()
+                .find(|o| o.text == option)
+                .map(|o| o.id)
+                .ok_or_else(|| anyhow!("the poll has no option {option:?}"))?,
+        );
+    }
+    polls.vote(&w.aid, &chat, &message.id, &ids).await?;
+    Ok(())
+}
+
+pub async fn creates_poll(w: &mut World, a: Args) -> Result<()> {
+    let polls =
+        w.a.polls()
+            .ok_or_else(|| anyhow!("the network has no polls"))?;
+    let chat_ref = a.chat(2)?;
+    let chat = w.a_chat(&chat_ref).await?;
+    let poll = NewPoll {
+        question: w.tag(a.text(0)),
+        options: options(a.text(1)),
+        anonymous: false,
+        multiple: true,
+        quiz: false,
+        correct: None,
+        explanation: String::new(),
+    };
+    polls
+        .send_poll(&w.aid, &chat, &poll, &SendOptions::default())
+        .await?;
+    w.sent_in.insert(a.text(0).to_owned(), chat_ref);
+    Ok(())
+}
+
+/// "Red, Green, Blue".
+pub fn options(list: &str) -> Vec<String> {
+    list.split(',').map(|o| o.trim().to_owned()).collect()
+}
+
+pub async fn closes_poll(w: &mut World, a: Args) -> Result<()> {
+    let polls =
+        w.a.polls()
+            .ok_or_else(|| anyhow!("the network has no polls"))?;
+    let (chat, message) = find_poll(w, a.text(0)).await?;
+    polls.stop_poll(&w.aid, &chat, &message.id).await?;
+    Ok(())
+}
+
+pub async fn schedules(w: &mut World, a: Args) -> Result<()> {
+    ensure!(w.a.scheduling().is_some(), "the network has no scheduling");
+    let minutes = a.n(2)?;
+    let options = SendOptions {
+        silent: false,
+        schedule: Some(Schedule::At {
+            date: now() + (minutes as i32) * 60,
+        }),
+    };
+    send_text(w, &a.chat(1)?, a.text(0), None, &options).await?;
+    Ok(())
+}
+
+/// A scheduled message of A's, by its text: its chat and message.
+pub async fn find_scheduled(w: &World, text: &str) -> Result<(String, crm_chat_core::Message)> {
+    let scheduling =
+        w.a.scheduling()
+            .ok_or_else(|| anyhow!("the network has no scheduling"))?;
+    let chat_ref = w.sent_in.get(text).cloned().unwrap_or(ChatRef::Direct);
+    let chat = w.a_chat(&chat_ref).await?;
+    let list = scheduling.scheduled_messages(&w.aid, &chat).await?;
+    list.into_iter()
+        .find(|m| w.is(&m.text, text))
+        .map(|m| (chat.clone(), m))
+        .ok_or_else(|| anyhow!("{text:?} is not scheduled in {chat}"))
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Scheduled {
+    DayLater,
+    Now,
+    Delete,
+}
+
+pub async fn scheduled(w: &mut World, a: Args, what: Scheduled) -> Result<()> {
+    let (chat, message) = find_scheduled(w, a.text(0)).await?;
+    let scheduling =
+        w.a.scheduling()
+            .ok_or_else(|| anyhow!("the network has no scheduling"))?;
+    match what {
+        Scheduled::DayLater => {
+            let date = match message.scheduled {
+                Some(Schedule::At { date }) => date,
+                other => bail!("{:?} is scheduled {other:?}, not at a time", a.text(0)),
+            };
+            scheduling
+                .reschedule(
+                    &w.aid,
+                    &chat,
+                    &message.id,
+                    Some(Schedule::At {
+                        date: date + 86_400,
+                    }),
+                )
+                .await?;
+        }
+        Scheduled::Now => {
+            scheduling
+                .reschedule(&w.aid, &chat, &message.id, None)
+                .await?;
+        }
+        Scheduled::Delete => {
+            let deletes =
+                w.a.deletes()
+                    .ok_or_else(|| anyhow!("the network cannot delete a scheduled message"))?;
+            deletes
+                .delete_messages(&w.aid, &chat, &[message.id], true)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+pub async fn sticker_pack(w: &mut World, a: Args, install: bool) -> Result<()> {
+    let stickers =
+        w.a.stickers()
+            .ok_or_else(|| anyhow!("the network has no stickers"))?;
+    let pack = stickers
+        .sticker_pack_named(&w.aid, &w.alias(a.text(0)))
+        .await?;
+    stickers
+        .set_sticker_pack_installed(&w.aid, &pack.id, install)
+        .await?;
+    Ok(())
+}
+
+pub async fn ghost(w: &mut World, _: Args, on: bool) -> Result<()> {
+    w.a.set_ghost(&w.aid, on).await?;
+    w.ghost = on;
+    Ok(())
+}
+
+pub async fn background(w: &mut World, _: Args, on: bool) -> Result<()> {
+    let backfill =
+        w.a.backfill()
+            .ok_or_else(|| anyhow!("the network has no firstMessage"))?;
+    backfill.set_background_download(&w.aid, on).await?;
+    Ok(())
+}
+
+pub async fn auto_delete(w: &mut World, a: Args, seconds: i32) -> Result<()> {
+    let auto =
+        w.a.auto_delete()
+            .ok_or_else(|| anyhow!("the network has no autoDelete"))?;
+    let chat = w.a_chat(&a.chat(0)?).await?;
+    auto.set_auto_delete(&w.aid, &chat, seconds).await?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Link {
+    Public,
+    Post,
+    Invite,
+    Broken,
+}
+
+pub async fn opens_link(w: &mut World, a: Args, which: Link) -> Result<()> {
+    let joining =
+        w.a.joining()
+            .ok_or_else(|| anyhow!("the network has no join"))?;
+    let links = w.run.config.channel_links(a.text(0));
+    let url = match which {
+        Link::Public => links.public,
+        Link::Post => links.post,
+        Link::Invite => links.invite,
+        Link::Broken => Some(w.run.config.broken_invite()),
+    }
+    .ok_or_else(|| anyhow!("no {which:?} link to {:?} in the configuration", a.text(0)))?;
+    w.link = Some(
+        joining
+            .open_link(&w.aid, &url)
+            .await
+            .map_err(|error| error.to_string()),
+    );
+    Ok(())
+}
+
+/// The channel's chat id: from the link opened, else A's list.
+pub async fn channel_id(w: &World, alias: &str) -> Result<String> {
+    if let Some(Ok(LinkTarget::Chat { chat, .. } | LinkTarget::Message { chat, .. })) = &w.link {
+        return Ok(chat.id.clone());
+    }
+    w.a_chat(&ChatRef::Channel(alias.to_owned())).await
+}
+
+pub async fn joins(w: &mut World, a: Args, join: bool) -> Result<()> {
+    let chat = channel_id(w, a.text(0)).await?;
+    if join {
+        let joining =
+            w.a.joining()
+                .ok_or_else(|| anyhow!("the network has no join"))?;
+        joining.join_chat(&w.aid, &chat).await?;
+    } else {
+        let leave =
+            w.a.delete_chats()
+                .ok_or_else(|| anyhow!("the network cannot leave a channel (deleteChat)"))?;
+        leave.delete_chat(&w.aid, &chat, false).await?;
+    }
+    w.link = None;
+    Ok(())
+}
+
+pub async fn comments(w: &mut World, a: Args) -> Result<()> {
+    let comments =
+        w.a.comments()
+            .ok_or_else(|| anyhow!("the network has no comments"))?;
+    let message = a.msg(1)?;
+    let (chat, post) = w.find(&message).await?;
+    let thread = comments.comment_thread(&w.aid, &chat, &post.id).await?;
+    w.a.send_message(
+        &w.aid,
+        &thread.chat_id,
+        &w.tag(a.text(0)),
+        None,
+        &SendOptions::default(),
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn accepts_request(_: &mut World, _: Args) -> Result<()> {
+    gap("the Requests capability has no way to accept a request (only message_requests)")
+}
+
+pub async fn logs_out(w: &mut World, _: Args) -> Result<()> {
+    ensure!(
+        w.run.config.allow_logout || w.login.is_some(),
+        "refusing to log the test account out: set allow_logout in network-half.json for a \
+         session that may be lost"
+    );
+    w.stop_a_pump();
+    w.a.logout(&w.aid).await?;
+    w.online = false;
+    w.shown.apply_notices(&w.aid, Vec::new());
+    Ok(())
+}

@@ -14,12 +14,7 @@ pub(crate) const TEST_COMMANDS: &[&str] = &["test_shown_notices"];
 
 /// The mock's registration: its accounts in `<app data>/mock/`.
 pub(crate) fn registration() -> Option<Make> {
-    // TODO(crm-chat-mock-network): once crates/mock-network is in the
-    // workspace, uncomment its dependency in desktop/Cargo.toml and this line:
-    // return Some(|data| {
-    //     std::sync::Arc::new(crm_chat_mock_network::MockNetwork::new(data.join("mock")))
-    // });
-    None
+    Some(|data| std::sync::Arc::new(crm_chat_mock_network::MockNetwork::new(data.join("mock"))))
 }
 
 /// What notifications are up (`notifier.rs`), for a test to check without
