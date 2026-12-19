@@ -14,6 +14,7 @@ anyhow = "1"
 base64 = "0.23"
 crm-chat-core = { path = "../../crates/core" }
 crm-chat-network = { path = "../../crates/network", features = ["testing"] }
+crm-chat-whatsapp = { path = "../../crates/whatsapp", features = ["testing"] }
 crm-chat-webpush = { path = "../../crates/webpush", features = ["receiver"] }
 cucumber = { version = "0.22", default-features = false }
 futures = "0.3"

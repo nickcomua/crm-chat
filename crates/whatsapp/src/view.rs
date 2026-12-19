@@ -118,6 +118,10 @@ pub fn chat(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<Chat> {
         is_community: row.is_community,
         draft: db.draft(&row.id)?,
         read_outbox: db.read_outbox(&row.id)?,
+        receipt: match &last {
+            Some(message) if message.from_me => message.receipt,
+            _ => crate::model::Receipt::None,
+        },
     })
 }
 

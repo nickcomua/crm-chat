@@ -307,10 +307,15 @@ pub enum BMark {
     Pinned,
 }
 
-fn at_or_below(id: &str, mark: &str) -> bool {
-    match (id.parse::<i64>(), mark.parse::<i64>()) {
+/// Whether a message is at or below a chat's `readOutbox`, as the page reads
+/// it (`isRead` in `web/src/threadView.ts`): ids when both are numbers; for
+/// ids that are not (WhatsApp's), `readOutbox` is a time (Unix seconds) and
+/// the message's `date` is compared with it.
+fn at_or_below(message: &Message, mark: &str) -> bool {
+    match (message.id.parse::<i64>(), mark.parse::<i64>()) {
         (Ok(id), Ok(mark)) => id <= mark,
-        _ => id == mark,
+        (Err(_), Ok(mark)) => message.date > 0 && i64::from(message.date) <= mark,
+        _ => message.id == mark,
     }
 }
 
@@ -324,7 +329,7 @@ pub async fn b_sees_mark(w: &mut World, a: Args, mark: BMark, positive: bool) ->
                 let found = w.b_find(&message).await?;
                 let newest_own = view.messages.iter().rev().find(|m| m.outgoing);
                 (!view.preview.read_outbox.is_empty()
-                    && at_or_below(&found.id, &view.preview.read_outbox))
+                    && at_or_below(&found, &view.preview.read_outbox))
                     || (newest_own.is_some_and(|m| m.id == found.id)
                         && view.preview.receipt == Receipt::Read)
             }

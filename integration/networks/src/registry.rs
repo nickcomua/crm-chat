@@ -29,15 +29,60 @@ pub struct Entry {
 
 /// Every network the runner can run.
 pub fn registry() -> Vec<Entry> {
-    vec![Entry {
-        name: "self-test",
-        open: |_| {
-            Box::pin(async {
-                Ok(Arc::new(crm_chat_network::testing::Everything::default()) as Arc<dyn Network>)
-            })
+    vec![
+        Entry {
+            name: "self-test",
+            open: |_| {
+                Box::pin(async {
+                    Ok(Arc::new(crm_chat_network::testing::Everything::default())
+                        as Arc<dyn Network>)
+                })
+            },
+            self_test: true,
         },
-        self_test: true,
-    }]
+        Entry {
+            name: "whatsapp",
+            open: |dir| Box::pin(async move { whatsapp(dir) }),
+            self_test: false,
+        },
+    ]
+}
+
+/// WhatsApp's accounts on `dir`. A test account's directory is one linked
+/// device (`session.db` in it, as `crates/whatsapp/examples/cli.rs` links
+/// them), while `page::Accounts` keeps each account in a directory of its
+/// root: such a directory is reached through a link in a root of its own
+/// (under the system's temporary directory), the account id being the
+/// directory's name (`a`, `b`). Any other directory (the login
+/// scenarios' fresh one) is the root itself.
+fn whatsapp(dir: PathBuf) -> Result<Arc<dyn Network>> {
+    use crm_chat_whatsapp::page::Accounts;
+    if !dir.join("session.db").is_file() {
+        return Ok(Arc::new(Accounts::new(dir)));
+    }
+    let dir = dir.canonicalize()?;
+    let name = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| anyhow::anyhow!("{} has no name", dir.display()))?
+        .to_owned();
+    let root = std::env::temp_dir()
+        .join("crm-chat-network-half")
+        .join(format!("whatsapp-{:016x}", fnv(&dir.to_string_lossy())));
+    std::fs::create_dir_all(&root)?;
+    let link = root.join(&name);
+    if std::fs::read_link(&link).ok().as_deref() != Some(dir.as_path()) {
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&dir, &link)?;
+    }
+    Ok(Arc::new(Accounts::new(root)))
+}
+
+/// A stable name for a path (FNV-1a).
+fn fnv(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 /// The entries `CRM_CHAT_NETWORKS` (comma-separated) picks; every one

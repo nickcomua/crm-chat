@@ -18,6 +18,7 @@ mod history;
 mod ids;
 mod live;
 pub mod model;
+pub mod network;
 mod ogg;
 pub mod page;
 mod push;
@@ -31,7 +32,7 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 use whatsapp_rust::download::DownloadLimits;
-use whatsapp_rust::media::{self, AudioOptions, DocumentOptions, ImageOptions};
+use whatsapp_rust::media::{self, AudioOptions, DocumentOptions, ImageOptions, VideoOptions};
 use whatsapp_rust::prelude::{Jid, MessageId, MessageRef};
 use whatsapp_rust::proto_helpers::{build_quote_context, MessageBuilderExt, MessageExt};
 use whatsapp_rust::wacore::download::{Downloadable, MediaType};
@@ -98,6 +99,9 @@ pub struct WhatsApp {
 /// (WhatsApp Web asks for 50).
 pub const OLDER_PAGE: u32 = 50;
 
+/// How long a request waits for a session still connecting.
+const SESSION_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
 impl WhatsApp {
     /// Opens the account in `dir` and connects. A linked session connects
     /// and catches up; otherwise [`Update::Login`] steps follow (QR codes,
@@ -111,6 +115,18 @@ impl WhatsApp {
         let inner = Arc::new(Inner::new(dir.into(), options, updates)?);
         inner.start().await?;
         Ok((Self { inner }, receiver))
+    }
+
+    /// The client, once its session is up: a request made while it is
+    /// still connecting (just opened, or dialling again after a drop) waits
+    /// up to [`SESSION_WAIT`] for it rather than failing at once. Past
+    /// that, the request goes and fails as it would.
+    async fn ready_client(&self) -> Result<Arc<whatsapp_rust::prelude::Client>, Error> {
+        let client = self.inner.client()?;
+        if !client.is_logged_in() {
+            let _ = client.wait_for_session_ready(SESSION_WAIT).await;
+        }
+        Ok(client)
     }
 
     /// The linked account, once known.
@@ -212,7 +228,7 @@ impl WhatsApp {
     /// a channel (stored before this returns, also announced as
     /// [`Update::History`]). False when there is nothing older.
     pub async fn load_older(&self, chat_id: &str) -> Result<bool, Error> {
-        let client = self.inner.client()?;
+        let client = self.ready_client().await?;
         let (chat, oldest) = self
             .inner
             .store
@@ -316,7 +332,10 @@ impl WhatsApp {
             Some(context) => wa::Message::text_with_context(text, context),
             None => wa::Message::text(text),
         };
-        self.send(chat_id, message).await
+        let sent = self.send(chat_id, message).await?;
+        // What was typed is sent: the chat's draft goes, as on the phone.
+        self.set_draft(chat_id, "")?;
+        Ok(sent)
     }
 
     /// Sends a photo (JPEG or PNG) with an optional caption.
@@ -348,7 +367,7 @@ impl WhatsApp {
         if let Some(context) = self.quote(chat_id, reply_to)? {
             options = options.with_context_info(Box::new(context));
         }
-        let client = self.inner.client()?;
+        let client = self.ready_client().await?;
         let upload = client
             .upload(data, MediaType::Image, Default::default())
             .await
@@ -386,7 +405,7 @@ impl WhatsApp {
         if let Some(context) = self.quote(chat_id, reply_to)? {
             options = options.with_context_info(Box::new(context));
         }
-        let client = self.inner.client()?;
+        let client = self.ready_client().await?;
         let upload = client
             .upload(data, MediaType::Document, Default::default())
             .await
@@ -415,7 +434,80 @@ impl WhatsApp {
         if let Some(context) = self.quote(chat_id, reply_to)? {
             options = options.with_context_info(Box::new(context));
         }
-        let client = self.inner.client()?;
+        let client = self.ready_client().await?;
+        let upload = client
+            .upload(data, MediaType::Audio, Default::default())
+            .await
+            .map_err(wa_error)?;
+        self.send(chat_id, media::audio_message(upload, options))
+            .await
+    }
+
+    /// Sends an MP4 video with an optional caption; with `gif`, one the
+    /// other side plays as a looping GIF.
+    pub async fn send_video(
+        &self,
+        chat_id: &str,
+        path: &Path,
+        caption: &str,
+        reply_to: Option<&str>,
+        gif: bool,
+    ) -> Result<Message, Error> {
+        let data = tokio::fs::read(path)
+            .await
+            .map_err(|error| io_error(path, error))?;
+        if !is_mp4(&data) {
+            return Err(Error::Unsupported(
+                "a video must be MP4; send it as a file".into(),
+            ));
+        }
+        let mut options = VideoOptions::default().with_mimetype("video/mp4");
+        if gif {
+            options = options.with_gif_playback(true);
+        }
+        if !caption.is_empty() {
+            options = options.with_caption(caption);
+        }
+        if let Some(context) = self.quote(chat_id, reply_to)? {
+            options = options.with_context_info(Box::new(context));
+        }
+        let client = self.ready_client().await?;
+        let upload = client
+            .upload(data, MediaType::Video, Default::default())
+            .await
+            .map_err(wa_error)?;
+        self.send(chat_id, media::video_message(upload, options))
+            .await
+    }
+
+    /// Sends a music file (MP3, M4A, Ogg) as audio rather than a voice
+    /// message. WhatsApp's audio has no caption.
+    pub async fn send_audio(
+        &self,
+        chat_id: &str,
+        path: &Path,
+        reply_to: Option<&str>,
+    ) -> Result<Message, Error> {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mime = match mime_of(&name) {
+            mime @ ("audio/mpeg" | "audio/mp4" | "audio/ogg") => mime,
+            _ => {
+                return Err(Error::Unsupported(
+                    "music must be MP3, M4A or Ogg; send it as a file".into(),
+                ))
+            }
+        };
+        let data = tokio::fs::read(path)
+            .await
+            .map_err(|error| io_error(path, error))?;
+        let mut options = AudioOptions::default().with_mimetype(mime).with_ptt(false);
+        if let Some(context) = self.quote(chat_id, reply_to)? {
+            options = options.with_context_info(Box::new(context));
+        }
+        let client = self.ready_client().await?;
         let upload = client
             .upload(data, MediaType::Audio, Default::default())
             .await
@@ -426,7 +518,7 @@ impl WhatsApp {
 
     /// Puts this account's reaction on a message; "" takes it back.
     pub async fn react(&self, chat_id: &str, message_id: &str, emoji: &str) -> Result<(), Error> {
-        let client = self.inner.client()?;
+        let client = self.ready_client().await?;
         let row = self.message_row(chat_id, message_id)?;
         let chat = parse_chat(chat_id)?;
         let sender = match row.sender.as_str() {
@@ -465,7 +557,7 @@ impl WhatsApp {
     /// Marks a chat read: its unread count goes to 0 here, and the senders
     /// of `message_ids` get read receipts (blue ticks). A channel gets none.
     pub async fn mark_read(&self, chat_id: &str, message_ids: &[String]) -> Result<(), Error> {
-        let client = self.inner.client()?;
+        let client = self.ready_client().await?;
         let jid = parse_chat(chat_id)?;
         let (unread_by_sender, kind, chat) = self
             .inner
@@ -541,7 +633,7 @@ impl WhatsApp {
         message_id: &str,
         dir: &Path,
     ) -> Result<PathBuf, Error> {
-        let client = self.inner.client()?;
+        let client = self.ready_client().await?;
         let row = self.message_row(chat_id, message_id)?;
         let message = codec::message_decode(&row.body).map_err(wa_error)?;
         let base = message.get_base_message();
@@ -613,7 +705,7 @@ impl WhatsApp {
 
     /// Sends a message and keeps it as sent.
     async fn send(&self, chat_id: &str, message: wa::Message) -> Result<Message, Error> {
-        let client = self.inner.client()?;
+        let client = self.ready_client().await?;
         let jid = parse_chat(chat_id)?;
         let own = self.inner.own();
         let kind =
@@ -714,6 +806,11 @@ fn file_name(message_id: &str, media: &Media) -> String {
 }
 
 /// A document's MIME type from its file name; WhatsApp shows the type.
+/// Whether `data` is an ISO media file (MP4, MOV): its first box is `ftyp`.
+fn is_mp4(data: &[u8]) -> bool {
+    data.get(4..8) == Some(b"ftyp".as_slice())
+}
+
 fn mime_of(name: &str) -> &'static str {
     let extension = name
         .rsplit_once('.')
@@ -730,6 +827,7 @@ fn mime_of(name: &str) -> &'static str {
         Some("webp") => "image/webp",
         Some("mp4") => "video/mp4",
         Some("mp3") => "audio/mpeg",
+        Some("m4a") => "audio/mp4",
         Some("ogg") | Some("opus") => "audio/ogg",
         Some("doc") => "application/msword",
         Some("docx") => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",

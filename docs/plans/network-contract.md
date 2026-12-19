@@ -175,8 +175,8 @@ network, shell or page uses it yet; the migration (decision 11) is next.
   than one, fails. `tests/coverage.rs` checks that offline, in
   `nix flake check`. A scenario whose `@needs:` the run lacks is skipped and
   listed. The test accounts' layout and `network-half.json` are documented
-  in `src/config.rs`; `src/registry.rs` lists the networks (only
-  `self-test`, `Everything`, until a network crate implements the trait).
+  in `src/config.rs`; `src/registry.rs` lists the networks (`self-test`,
+  `Everything`, and the network crates on the trait: `whatsapp`).
   Run it with `nix run .#integration-test-networks`.
 - `crates/webpush` (`crm-chat-webpush`): Web Push keys, `aesgcm` and
   `aes128gcm` decryption (and encryption, for tests), and, with feature

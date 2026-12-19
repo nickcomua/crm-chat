@@ -61,8 +61,13 @@ pub async fn main() -> Result<bool> {
         .context("the scenarios directory")?;
     let mut outcomes = Vec::new();
     for entry in pick(&wanted, &root)? {
-        for run in prepare(&entry, &root).await? {
-            outcomes.push(run_one(run, &dir, only.as_deref()).await);
+        let runs = prepare(&entry, &root).await?;
+        for run in &runs {
+            outcomes.push(run_one(run.clone(), &dir, only.as_deref()).await);
+        }
+        // The accounts are left closed, their sessions written out.
+        if let Some(run) = runs.first() {
+            close(run).await;
         }
     }
     println!("\nThe network half:");
@@ -86,6 +91,15 @@ pub async fn main() -> Result<bool> {
         ok &= outcome.failed == 0 && outcome.errors == 0;
     }
     Ok(ok)
+}
+
+/// Closes every account a network's runs opened (they share them).
+async fn close(run: &Run) {
+    run.a.close().await;
+    run.b.network.close().await;
+    for other in [&run.elsewhere, &run.third].into_iter().flatten() {
+        other.network.close().await;
+    }
 }
 
 /// One cucumber run over the scenario files of `dir` (not its

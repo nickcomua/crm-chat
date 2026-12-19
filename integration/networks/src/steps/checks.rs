@@ -811,11 +811,15 @@ pub enum Mark {
     Played,
 }
 
-/// Whether id `a` is at or below `b` (numbers when both are).
-fn at_or_below(id: &str, mark: &str) -> bool {
-    match (id.parse::<i64>(), mark.parse::<i64>()) {
+/// Whether a message is at or below a chat's `readOutbox`, as the page reads
+/// it (`isRead` in `web/src/threadView.ts`): ids when both are numbers; for
+/// ids that are not (WhatsApp's), `readOutbox` is a time (Unix seconds) and
+/// the message's `date` is compared with it.
+fn at_or_below(message: &Message, mark: &str) -> bool {
+    match (message.id.parse::<i64>(), mark.parse::<i64>()) {
         (Ok(id), Ok(mark)) => id <= mark,
-        _ => id == mark,
+        (Err(_), Ok(mark)) => message.date > 0 && i64::from(message.date) <= mark,
+        _ => message.id == mark,
     }
 }
 
@@ -836,8 +840,7 @@ pub async fn mark(w: &mut World, a: Args, mark: Mark, positive: bool) -> Result<
                     .rev()
                     .find(|m| m.outgoing)
                     .map(|m| m.id.clone());
-                let read = (!row.read_outbox.is_empty()
-                    && at_or_below(&found.id, &row.read_outbox))
+                let read = (!row.read_outbox.is_empty() && at_or_below(&found, &row.read_outbox))
                     || (newest_own.as_deref() == Some(found.id.as_str())
                         && row.receipt == Receipt::Read);
                 match mark {

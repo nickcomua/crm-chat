@@ -5,9 +5,15 @@ edition = "2021"
 publish = false
 description = "WhatsApp accounts: a linked device on the multi-device protocol"
 
+[features]
+# `Network::drop_connections` for the network half of the scenario tests.
+testing = ["crm-chat-network/testing"]
+
 [dependencies]
 # The page model the shells hand the page (src/page.rs).
 crm-chat-core = { path = "../core" }
+# The network contract (`src/network.rs`).
+crm-chat-network = { path = "../network" }
 base64 = "0.22"
 # The protocol: Noise socket, Signal, app state, history sync and media
 # crypto. SQLite is compiled in (bundled), so Linux and Android need no

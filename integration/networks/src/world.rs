@@ -31,6 +31,9 @@ pub const DEFAULT: Duration = Duration::from_secs(15);
 pub const QUIET: Duration = Duration::from_secs(10);
 /// How long A may take to connect when a step waits for it.
 pub const CONNECT: Duration = Duration::from_secs(60);
+/// How long a message may take to reach the other side before it acts on
+/// it (replies, reacts).
+pub const ARRIVAL: Duration = Duration::from_secs(30);
 
 /// Waits until `$body` (a block answering `anyhow::Result<T>`) is `Ok`,
 /// looking again every [`POLL`], at most `$limit`; answers the last error.
@@ -513,6 +516,12 @@ impl World {
                 .insert(text.clone(), (chat_id.clone(), found.id.clone()));
         }
         Ok((chat_id, found))
+    }
+
+    /// [`find`](Self::find) for A acting on a message: B's message may still
+    /// be on its way to A (a real network delivers in a second or two).
+    pub async fn find_arrived(&self, message: &MsgRef) -> Result<(String, Message)> {
+        crate::eventually!(ARRIVAL, { self.find(message).await })
     }
 
     /// Picks `message` out of a history page of `chat_id`.

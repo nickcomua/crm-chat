@@ -33,6 +33,17 @@ async fn peer_text(w: &World, message: &MsgRef) -> Result<String> {
     }
 }
 
+/// The text B finds a message by, once B has it: A's message may still be
+/// on its way to B (a real network delivers in a second or two).
+async fn b_text(w: &World, message: &MsgRef) -> Result<String> {
+    if let Named::Text(_) = &message.what {
+        crate::eventually!(crate::world::ARRIVAL, {
+            w.b_find(message).await.map(|_| ())
+        })?;
+    }
+    peer_text(w, message).await
+}
+
 /// B's conversation of a message: where B (or A) sent it.
 fn conversation_of(w: &World, message: &MsgRef) -> Result<Conversation> {
     if let Named::Text(text) = &message.what {
@@ -336,7 +347,7 @@ pub async fn has_in_notes(w: &mut World, a: Args) -> Result<()> {
 pub async fn forwards(w: &mut World, a: Args) -> Result<()> {
     let message = a.msg(0)?;
     let from = conversation_of(w, &message)?;
-    let text = peer_text(w, &message).await?;
+    let text = b_text(w, &message).await?;
     w.b.forward(&from, &text, &Conversation::Direct).await?;
     if let Named::Text(name) = &message.what {
         w.sent_in.insert(name.clone(), ChatRef::Direct);
@@ -347,7 +358,7 @@ pub async fn forwards(w: &mut World, a: Args) -> Result<()> {
 pub async fn replies(w: &mut World, a: Args) -> Result<()> {
     let message = a.msg(0)?;
     let conversation = conversation_of(w, &message)?;
-    let to = peer_text(w, &message).await?;
+    let to = b_text(w, &message).await?;
     w.b.reply(&conversation, &to, &w.tag(a.text(1))).await?;
     w.sent_in.insert(a.text(1).to_owned(), w.chat_of(&message));
     Ok(())
@@ -356,7 +367,7 @@ pub async fn replies(w: &mut World, a: Args) -> Result<()> {
 pub async fn edits(w: &mut World, a: Args) -> Result<()> {
     let message = a.msg(0)?;
     let conversation = conversation_of(w, &message)?;
-    let text = peer_text(w, &message).await?;
+    let text = b_text(w, &message).await?;
     w.b.edit(&conversation, &text, &w.tag(a.text(1))).await?;
     w.sent_in.insert(a.text(1).to_owned(), w.chat_of(&message));
     Ok(())
@@ -365,7 +376,7 @@ pub async fn edits(w: &mut World, a: Args) -> Result<()> {
 pub async fn deletes(w: &mut World, a: Args) -> Result<()> {
     let message = a.msg(0)?;
     let conversation = conversation_of(w, &message)?;
-    let text = peer_text(w, &message).await?;
+    let text = b_text(w, &message).await?;
     w.b.delete(&conversation, &text, true).await?;
     Ok(())
 }
@@ -373,7 +384,7 @@ pub async fn deletes(w: &mut World, a: Args) -> Result<()> {
 pub async fn reacts(w: &mut World, a: Args, add: bool) -> Result<()> {
     let message = a.msg(1)?;
     let conversation = conversation_of(w, &message)?;
-    let text = peer_text(w, &message).await?;
+    let text = b_text(w, &message).await?;
     w.b.react(&conversation, &text, a.text(0), add).await?;
     Ok(())
 }
@@ -381,7 +392,7 @@ pub async fn reacts(w: &mut World, a: Args, add: bool) -> Result<()> {
 pub async fn pins(w: &mut World, a: Args) -> Result<()> {
     let message = a.msg(0)?;
     let conversation = conversation_of(w, &message)?;
-    let text = peer_text(w, &message).await?;
+    let text = b_text(w, &message).await?;
     w.b.pin(&conversation, &text, true).await?;
     Ok(())
 }
@@ -393,6 +404,28 @@ pub async fn votes(w: &mut World, a: Args) -> Result<()> {
 }
 
 pub async fn reads(w: &mut World, _: Args) -> Result<()> {
+    // What A just sent may still be on its way to B (a real network
+    // delivers in a second or two): give it that long, then read what came.
+    let sent: Vec<String> = w
+        .sent_in
+        .iter()
+        .filter(|(text, to)| **to == ChatRef::Direct && !w.b_sent_in.contains_key(*text))
+        .map(|(text, _)| text.clone())
+        .collect();
+    let _ = crate::eventually!(crate::world::ARRIVAL, {
+        let view = w.b.view(&Conversation::Direct).await?;
+        let missing = sent
+            .iter()
+            .filter(|text| {
+                !view
+                    .messages
+                    .iter()
+                    .any(|m| !m.outgoing && w.is(&m.text, text))
+            })
+            .count();
+        anyhow::ensure!(missing == 0, "{missing} of A's messages have not reached B");
+        Ok(())
+    });
     w.b.read(&Conversation::Direct).await?;
     Ok(())
 }
@@ -401,7 +434,7 @@ pub async fn plays(w: &mut World, a: Args) -> Result<()> {
     let message = a.msg(0)?;
     let conversation = conversation_of(w, &message)?;
     let text = match &message.what {
-        Named::Text(_) => peer_text(w, &message).await?,
+        Named::Text(_) => b_text(w, &message).await?,
         // "" is the newest media.
         Named::Last(..) => w.b_find(&message).await?.text,
     };
