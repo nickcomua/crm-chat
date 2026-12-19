@@ -812,6 +812,7 @@ dependencies = [
  "crm-chat-instagram",
  "crm-chat-linkmedia",
  "crm-chat-messenger",
+ "crm-chat-network",
  "crm-chat-telegram",
  "crm-chat-tiktok",
  "crm-chat-whatsapp",

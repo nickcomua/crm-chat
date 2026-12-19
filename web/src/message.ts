@@ -18,7 +18,7 @@ import {
 import { joinMessages } from './joinLink'
 import { linkMediaMessages } from './linkMedia'
 import { messageInfoMessages } from './messageInfo'
-import { Network } from './networks'
+import { Network, ReportedFeatures } from './networks'
 import { pollMessages } from './poll'
 import { scheduleMessages } from './scheduled'
 import {
@@ -167,6 +167,8 @@ export const Message = UiSchema.TaggedEnum({
     networks: Schema.optional(Schema.Array(Network)),
     // The networks whose saved accounts could not be read.
     unread: Schema.optional(Schema.Array(Network)),
+    // What the shell's networks on the Rust trait have (networks.ts).
+    features: Schema.optional(Schema.Array(ReportedFeatures)),
   },
   SucceededAuthenticate: { result: AuthResult, sourceId: Schema.String },
   FailedAuthenticate: { error: Schema.String, sourceId: Schema.String },

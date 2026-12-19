@@ -25,6 +25,7 @@ import {
   NETWORKS,
   accountOfChat,
   can,
+  canHere,
   networkTab,
   networksOf,
   showsBadges,
@@ -102,6 +103,39 @@ describe('the network table', () => {
       expect(can(network, 'polls')).toBe(false)
       expect(can(network, 'stickers')).toBe(false)
     }
+  })
+
+  test('what the shell reports from a network’s trait wins over the table', () => {
+    const reported = [
+      { network: 'whatsapp' as const, features: ['polls' as const] },
+    ]
+    expect(can('whatsapp', 'polls', reported)).toBe(true)
+    // The report is the whole row: voice is no longer there.
+    expect(can('whatsapp', 'voice', reported)).toBe(false)
+    // A network the shell did not report keeps the page's table.
+    expect(can('discord', 'voice', reported)).toBe(true)
+    expect(can('whatsapp', 'voice')).toBe(true)
+  })
+
+  test('the restore takes the shell’s report into the model', () => {
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(both).send(
+        Message.CompletedRestore({
+          accounts: [telegram, whatsapp],
+          features: [{ network: 'whatsapp', features: ['polls'] }],
+        }),
+      )
+      expect(s.model.reportedFeatures).toEqual([
+        { network: 'whatsapp', features: ['polls'] },
+      ])
+      expect(
+        canHere(
+          UiStruct.evolve(s.model, { selectedAccountId: () => 'wa' }),
+          'polls',
+        ),
+      ).toBe(true)
+    }).pipe(Effect.scoped, Effect.runSync)
   })
 
   test('a chat belongs to the account its id is namespaced by', () => {

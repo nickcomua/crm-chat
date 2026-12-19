@@ -2,7 +2,9 @@ use std::future::Future;
 use std::pin::Pin;
 use tauri::Manager;
 
+mod contract;
 mod discord;
+mod dispatch;
 mod files;
 mod instagram;
 mod instagram_login;
@@ -10,8 +12,11 @@ mod linkmedia;
 mod login_window;
 mod messenger;
 mod messenger_login;
+#[cfg(feature = "mock-network")]
+mod mock;
 mod networks;
 mod notices;
+mod notifier;
 mod push;
 mod tiktok;
 mod tiktok_login;
@@ -1132,6 +1137,9 @@ pub fn run() {
         .plugin(build_stamp())
         .plugin(login_window::plugin())
         .manage(discord::DiscordState::new())
+        // The networks on the trait may be called from the window
+        // (dispatch.rs).
+        .setup(|app| Ok(dispatch::allow(app.handle())?))
         .register_asynchronous_uri_scheme_protocol(files::SCHEME, |context, request, responder| {
             let app = context.app_handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -1142,6 +1150,7 @@ pub fn run() {
         // Telegram's and the shell's own.
         .invoke_handler(networks::handler(Box::new(tauri::generate_handler![
             networks::networks,
+            dispatch::network_capabilities,
             telegram_begin_login,
             telegram_submit_code,
             telegram_submit_password,
@@ -1236,6 +1245,11 @@ pub fn run() {
                 tauri::async_runtime::block_on(instagram::close());
                 tauri::async_runtime::block_on(discord::close(app));
                 tauri::async_runtime::block_on(tiktok::close());
+                if let Some(registry) = dispatch::registered() {
+                    for network in registry.all() {
+                        tauri::async_runtime::block_on(network.close());
+                    }
+                }
             }
         });
 }

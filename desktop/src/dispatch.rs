@@ -1,0 +1,994 @@
+//! One dispatcher for every network on the trait (`crm_chat_network::Network`,
+//! decision 11 of `docs/plans/network-contract.md`).
+//!
+//! A network is *registered* once it implements the trait: its line in
+//! [`registrations`] makes it from the app's data directory. The shell then
+//! answers its `<network>_<command>`s here, for every command of the
+//! contract ([`crate::contract::COMMANDS`]), by calling the trait: the
+//! arguments are the page's (camelCase, `id` first) and the answer the
+//! trait's, as JSON. A capability command on a network without that
+//! capability answers `Error::unsupported`. A network not registered yet
+//! keeps its own command module (`whatsapp.rs`, …), as do the commands the
+//! dispatcher does not know (`networks.rs`'s `handler` falls back to them).
+//!
+//! The app manifest has every contract command of every network
+//! (`build.rs`); [`allow`] grants the registered networks' to the main
+//! window when the app starts, so a network needs no line in
+//! `capabilities/default.json` either.
+
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
+
+use crm_chat_core::{
+    Activity, BackupMethod, Forward, NewPoll, PushAddress, Schedule, SendOptions, SharedKind,
+    StickerItem, Upload,
+};
+use crm_chat_network::{vocabulary, Error, LoginInput, LoginKind, LoginMethod, Network, Result};
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
+
+use crate::contract::COMMANDS;
+
+/// How a registered network is made from the app's data directory (the
+/// directory `<app data>`, whose `<network>/` the network keeps its
+/// accounts in).
+pub(crate) type Make = fn(&Path) -> Arc<dyn Network>;
+
+/// The networks on the trait. A network moved onto the trait adds one line,
+/// the same instance its push handling and old commands use, e.g.
+/// `|data| crate::messenger::accounts_at(data.join("messenger")),`.
+fn registrations() -> Vec<Make> {
+    #[allow(unused_mut)]
+    let mut made: Vec<Make> = vec![];
+    #[cfg(feature = "mock-network")]
+    made.extend(crate::mock::registration());
+    made
+}
+
+/// The registered networks, by `Network::network()` name.
+pub(crate) struct Registry {
+    networks: Vec<Arc<dyn Network>>,
+}
+
+impl Registry {
+    pub(crate) fn new(networks: Vec<Arc<dyn Network>>) -> Self {
+        Self { networks }
+    }
+
+    /// The network whose name is `name` (Android's push service).
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub(crate) fn get(&self, name: &str) -> Option<&Arc<dyn Network>> {
+        self.networks
+            .iter()
+            .find(|network| network.network().as_str() == name)
+    }
+
+    /// Every registered network.
+    pub(crate) fn all(&self) -> impl Iterator<Item = &Arc<dyn Network>> {
+        self.networks.iter()
+    }
+
+    /// The registered network a command is for and the contract command it
+    /// asks for: `("mock", "messages")` for `mock_messages`. `None` when the
+    /// prefix is not a registered network or the rest is not a contract
+    /// command: the command goes to the network's own module then.
+    pub(crate) fn route(&self, command: &str) -> Option<(&Arc<dyn Network>, &'static str)> {
+        self.networks.iter().find_map(|network| {
+            let rest = command
+                .strip_prefix(network.network().as_str())?
+                .strip_prefix('_')?;
+            let known = COMMANDS.iter().find(|known| **known == rest)?;
+            Some((network, *known))
+        })
+    }
+}
+
+static REGISTRY: OnceLock<Registry> = OnceLock::new();
+
+/// The registered networks, made on `data` (the app data directory) the
+/// first time. The window and Android's push service share them.
+pub(crate) fn registry_at(data: &Path) -> &'static Registry {
+    REGISTRY
+        .get_or_init(|| Registry::new(registrations().into_iter().map(|make| make(data)).collect()))
+}
+
+/// The registered networks of the app's data directory, if it has one.
+pub(crate) fn registry(app: &tauri::AppHandle) -> Option<&'static Registry> {
+    use tauri::Manager;
+    if let Some(registry) = REGISTRY.get() {
+        return Some(registry);
+    }
+    Some(registry_at(&app.path().app_data_dir().ok()?))
+}
+
+/// The registered networks, if any were made in this process.
+pub(crate) fn registered() -> Option<&'static Registry> {
+    REGISTRY.get()
+}
+
+/// The permission that lets the page call `command`.
+fn permission(command: &str) -> String {
+    format!("allow-{}", command.replace('_', "-"))
+}
+
+/// Lets the main window call the registered networks' commands (and, in a
+/// test build, the test-only ones). The app manifest has them all
+/// (`build.rs`); a network it does not know is left out, with a word.
+pub(crate) fn allow(app: &tauri::AppHandle) -> tauri::Result<()> {
+    use tauri::Manager;
+    let mut capability = tauri::ipc::CapabilityBuilder::new("networks-on-the-trait").window("main");
+    let mut any = false;
+    for network in registry(app).into_iter().flat_map(Registry::all) {
+        let name = network.network().as_str();
+        if !crate::contract::NETWORKS.contains(&name) {
+            eprintln!(
+                "{name} is registered but not in build.rs's manifest; its commands stay closed"
+            );
+            continue;
+        }
+        for command in COMMANDS {
+            capability = capability.permission(permission(&format!("{name}_{command}")));
+            any = true;
+        }
+    }
+    #[cfg(feature = "mock-network")]
+    for command in crate::mock::TEST_COMMANDS {
+        capability = capability.permission(permission(command));
+        any = true;
+    }
+    if any {
+        app.add_capability(capability)?;
+    }
+    Ok(())
+}
+
+/// Answers `invoke` with `network`'s `command` (a contract command).
+pub(crate) fn invoke(
+    network: Arc<dyn Network>,
+    command: &'static str,
+    invoke: tauri::ipc::Invoke<tauri::Wry>,
+) {
+    let args = match invoke.message.payload() {
+        tauri::ipc::InvokeBody::Json(Value::Object(args)) => Args(args.clone()),
+        tauri::ipc::InvokeBody::Json(Value::Null) => Args(Map::new()),
+        _ => {
+            invoke
+                .resolver
+                .reject(format!("{command} takes its arguments as JSON"));
+            return;
+        }
+    };
+    use tauri::Manager;
+    let app = invoke.message.webview().app_handle().clone();
+    invoke.resolver.respond_async(crate::on_heap(async move {
+        let answer = if command == "save_file" {
+            save_file(&app, &*network, &args).await
+        } else {
+            call(&*network, command, &args).await
+        };
+        answer.map_err(tauri::ipc::InvokeError::from)
+    }));
+}
+
+/// `save_file(id, fileId, name)`: the shell's, from the network's
+/// `file_path`; answers where it went.
+async fn save_file(app: &tauri::AppHandle, network: &dyn Network, args: &Args) -> Result<Value> {
+    let source = network.file_path(&args.id()?, args.req("fileId")?).await?;
+    let saved = crate::save_to_downloads(app, source, args.req("name")?).await?;
+    json(saved)
+}
+
+/// A command's arguments as the page sends them (camelCase).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Args(pub(crate) Map<String, Value>);
+
+impl Args {
+    /// A required argument.
+    fn req<T: DeserializeOwned>(&self, key: &str) -> Result<T> {
+        match self.0.get(key) {
+            None | Some(Value::Null) => Err(Error::new(format!("missing required key {key}"))),
+            Some(value) => serde_json::from_value(value.clone())
+                .map_err(|error| Error::new(format!("invalid argument {key}: {error}"))),
+        }
+    }
+
+    /// An argument that may be absent (or null).
+    fn opt<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
+        match self.0.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(_) => self.req(key).map(Some),
+        }
+    }
+
+    /// The account: `id`.
+    fn id(&self) -> Result<String> {
+        self.req("id")
+    }
+
+    fn chat(&self) -> Result<String> {
+        self.req("chatId")
+    }
+
+    fn message(&self) -> Result<String> {
+        self.req("messageId")
+    }
+}
+
+fn json<T: serde::Serialize>(value: T) -> Result<Value> {
+    serde_json::to_value(value).map_err(|error| Error::new(error.to_string()))
+}
+
+/// A capability the network has, or `unsupported` by its name.
+fn has<'a, T: ?Sized>(capability: Option<&'a T>, name: &str) -> Result<&'a T> {
+    capability.ok_or_else(|| Error::unsupported(name))
+}
+
+/// How a login begins when the page names no method: the network's first
+/// way that needs nothing typed (a QR code or its login window).
+fn default_method(kinds: &[LoginKind]) -> Result<LoginMethod> {
+    kinds
+        .iter()
+        .find_map(|kind| match kind {
+            LoginKind::Qr => Some(LoginMethod::Qr),
+            LoginKind::Window => Some(LoginMethod::Window),
+            LoginKind::Code | LoginKind::Password => None,
+        })
+        .ok_or_else(|| Error::new("this network logs in with a phone number"))
+}
+
+/// Calls the trait for `command` (one of [`COMMANDS`] but `save_file`, which
+/// needs the shell) with the page's `args`; answers its JSON.
+pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Result<Value> {
+    use vocabulary as v;
+    let n = network;
+    match command {
+        // The core.
+        "restore" => json(n.restore().await?),
+        "logout" => json(n.logout(&a.id()?).await?),
+        "load_account" => json(n.load_account(&a.id()?).await?),
+        "begin_login" => {
+            // Telegram's page sends `qr` and `phone`; the others nothing.
+            let method = match (a.opt::<LoginMethod>("method")?, a.opt::<bool>("qr")?) {
+                (Some(method), _) => method,
+                (None, Some(true)) => LoginMethod::Qr,
+                (None, Some(false)) => LoginMethod::Phone {
+                    phone: a.req("phone")?,
+                },
+                (None, None) => default_method(n.login_kinds())?,
+            };
+            json(n.begin_login(&a.id()?, method).await?)
+        }
+        "submit" => json(n.submit(&a.id()?, a.req::<LoginInput>("input")?).await?),
+        "submit_code" => json(
+            n.submit(
+                &a.id()?,
+                LoginInput::Code {
+                    code: a.req("code")?,
+                },
+            )
+            .await?,
+        ),
+        "submit_password" => json(
+            n.submit(
+                &a.id()?,
+                LoginInput::Password {
+                    password: a.req("password")?,
+                },
+            )
+            .await?,
+        ),
+        "poll" => json(n.poll(&a.id()?).await?),
+        "connection" => json(n.connection(&a.id()?).await?),
+        "network_changed" => json(n.network_changed(&a.id()?).await?),
+        "chat_previews" => json(n.chat_previews(&a.id()?).await?),
+        "messages" => json(
+            n.messages(&a.id()?, &a.chat()?, a.opt::<String>("before")?.as_deref())
+                .await?,
+        ),
+        "updates" => json(
+            n.updates(&a.id()?, a.opt::<bool>("first")? == Some(true))
+                .await?,
+        ),
+        "send_message" => json(
+            n.send_message(
+                &a.id()?,
+                &a.chat()?,
+                &a.req::<String>("text")?,
+                a.opt::<String>("replyTo")?.as_deref(),
+                &a.opt::<SendOptions>("options")?.unwrap_or_default(),
+            )
+            .await?,
+        ),
+        "mark_read" => json(
+            n.mark_read(&a.id()?, &a.chat()?, &a.req::<Vec<String>>("messageIds")?)
+                .await?,
+        ),
+        "react" => json(
+            n.react(
+                &a.id()?,
+                &a.chat()?,
+                &a.message()?,
+                &a.req::<String>("emoji")?,
+                a.req("add")?,
+            )
+            .await?,
+        ),
+        "set_draft" => json(
+            n.set_draft(&a.id()?, &a.chat()?, &a.req::<String>("text")?)
+                .await?,
+        ),
+        "message_actions" => json(
+            n.message_actions(&a.id()?, &a.chat()?, &a.message()?)
+                .await?,
+        ),
+        "file" => json(n.file(&a.id()?, a.req("fileId")?).await?),
+        "file_path" => json(n.file_path(&a.id()?, a.req("fileId")?).await?),
+        "upload_part" => json(
+            n.upload_part(
+                &a.id()?,
+                a.opt::<String>("part")?.as_deref(),
+                a.req("offset")?,
+                &a.req::<String>("data")?,
+            )
+            .await?,
+        ),
+        "upload_abort" => json(n.upload_abort(&a.id()?, &a.req::<String>("part")?).await?),
+        "send_media" => json(
+            n.send_media(&a.id()?, &a.chat()?, a.req::<Upload>("upload")?)
+                .await?,
+        ),
+        "set_push_address" => json(
+            n.set_push_address(&a.id()?, a.opt::<PushAddress>("address")?)
+                .await?,
+        ),
+        "set_ghost" => json(n.set_ghost(&a.id()?, a.req("on")?).await?),
+
+        // Capabilities.
+        "edit_message" => json(
+            has(n.edits(), v::EDIT)?
+                .edit_message(
+                    &a.id()?,
+                    &a.chat()?,
+                    &a.message()?,
+                    &a.req::<String>("text")?,
+                )
+                .await?,
+        ),
+        "delete_messages" => {
+            let deletes = has(n.deletes(), v::DELETE)?;
+            // A failed send given up is deleted for everyone, as Telegram's.
+            let revoke = a.opt::<bool>("revoke")? != Some(false);
+            json(
+                deletes
+                    .delete_messages(
+                        &a.id()?,
+                        &a.chat()?,
+                        &a.req::<Vec<String>>("messageIds")?,
+                        revoke,
+                    )
+                    .await?,
+            )
+        }
+        "delete_chat" => json(
+            has(n.delete_chats(), v::DELETE_CHAT)?
+                .delete_chat(&a.id()?, &a.chat()?, a.req("revoke")?)
+                .await?,
+        ),
+        "forward_messages" => json(
+            has(n.forwards(), v::FORWARD)?
+                .forward_messages(
+                    &a.id()?,
+                    &a.req::<String>("fromChatId")?,
+                    &a.req::<Vec<String>>("messageIds")?,
+                    &a.req::<String>("toChatId")?,
+                )
+                .await?,
+        ),
+        "forward_target" => json(
+            has(n.forwards(), v::FORWARD)?
+                .forward_target(&a.id()?, &a.req::<Forward>("forward")?)
+                .await?,
+        ),
+        "resend" => json(
+            has(n.resending(), v::RESEND)?
+                .resend(&a.id()?, &a.chat()?, &a.req::<Vec<String>>("messageIds")?)
+                .await?,
+        ),
+        "send_album" => json(
+            has(n.albums(), v::ALBUMS)?
+                .send_album(&a.id()?, &a.chat()?, a.req::<Vec<Upload>>("uploads")?)
+                .await?,
+        ),
+        "chat_action" => json(
+            has(n.typing(), v::TYPING)?
+                .chat_action(&a.id()?, &a.chat()?, a.req::<Activity>("action")?)
+                .await?,
+        ),
+        "presence" => json(
+            has(n.online_status(), v::PRESENCE)?
+                .presence(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "set_online" => json(
+            has(n.online_status(), v::PRESENCE)?
+                .set_online(&a.id()?, a.req("online")?)
+                .await?,
+        ),
+        "pinned_message" => json(
+            has(n.message_pins(), v::PIN_MESSAGES)?
+                .pinned_message(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "set_message_pinned" => json(
+            has(n.message_pins(), v::PIN_MESSAGES)?
+                .set_message_pinned(&a.id()?, &a.chat()?, &a.message()?, a.req("pinned")?)
+                .await?,
+        ),
+        "set_pinned" => json(
+            has(n.pin_chats(), v::PIN_CHATS)?
+                .set_pinned(&a.id()?, &a.chat()?, a.req("pinned")?, a.req("archived")?)
+                .await?,
+        ),
+        "set_archived" => json(
+            has(n.archive(), v::ARCHIVE)?
+                .set_archived(&a.id()?, &a.chat()?, a.req("archived")?)
+                .await?,
+        ),
+        "set_muted" => json(
+            has(n.mute(), v::MUTE)?
+                .set_muted(&a.id()?, &a.chat()?, a.req("muted")?)
+                .await?,
+        ),
+        "set_chat_read" => json(
+            has(n.mark_unread(), v::MARK_UNREAD)?
+                .set_chat_read(&a.id()?, &a.chat()?, a.req("read")?)
+                .await?,
+        ),
+        "set_auto_delete" => json(
+            has(n.auto_delete(), v::AUTO_DELETE)?
+                .set_auto_delete(&a.id()?, &a.chat()?, a.req("seconds")?)
+                .await?,
+        ),
+        "search_chats" => json(
+            has(n.search(), v::SEARCH)?
+                .search_chats(&a.id()?, &a.req::<String>("query")?)
+                .await?,
+        ),
+        "search_messages" => json(
+            has(n.search(), v::SEARCH)?
+                .search_messages(&a.id()?, &a.req::<String>("query")?)
+                .await?,
+        ),
+        // The page's search in one chat, by one sender when it names one.
+        "search_chat_messages" => json(
+            has(n.search(), v::SEARCH)?
+                .search_chat_from(
+                    &a.id()?,
+                    &a.chat()?,
+                    &a.req::<String>("query")?,
+                    a.opt::<String>("sender")?.as_deref(),
+                )
+                .await?,
+        ),
+        "chat_members" => json(
+            has(n.search(), v::SEARCH)?
+                .chat_members(&a.id()?, &a.chat()?, &a.req::<String>("query")?)
+                .await?,
+        ),
+        "messages_around" => json(
+            has(n.jump(), v::JUMP)?
+                .messages_around(&a.id()?, &a.chat()?, &a.message()?)
+                .await?,
+        ),
+        "messages_after" => json(
+            has(n.jump(), v::JUMP)?
+                .messages_after(&a.id()?, &a.chat()?, &a.req::<String>("after")?)
+                .await?,
+        ),
+        "send_poll" => json(
+            has(n.polls(), v::POLLS)?
+                .send_poll(
+                    &a.id()?,
+                    &a.chat()?,
+                    &a.req::<NewPoll>("poll")?,
+                    &a.opt::<SendOptions>("options")?.unwrap_or_default(),
+                )
+                .await?,
+        ),
+        "vote" => json(
+            has(n.polls(), v::POLLS)?
+                .vote(
+                    &a.id()?,
+                    &a.chat()?,
+                    &a.message()?,
+                    &a.req::<Vec<i32>>("optionIds")?,
+                )
+                .await?,
+        ),
+        "poll_voters" => json(
+            has(n.polls(), v::POLLS)?
+                .poll_voters(&a.id()?, &a.chat()?, &a.message()?, a.req("optionId")?)
+                .await?,
+        ),
+        "stop_poll" => json(
+            has(n.polls(), v::POLLS)?
+                .stop_poll(&a.id()?, &a.chat()?, &a.message()?)
+                .await?,
+        ),
+        "scheduled_messages" => json(
+            has(n.scheduling(), v::SCHEDULED)?
+                .scheduled_messages(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "reschedule" => json(
+            has(n.scheduling(), v::SCHEDULED)?
+                .reschedule(
+                    &a.id()?,
+                    &a.chat()?,
+                    &a.message()?,
+                    a.opt::<Schedule>("schedule")?,
+                )
+                .await?,
+        ),
+        "sticker_packs" => json(
+            has(n.stickers(), v::STICKERS)?
+                .sticker_packs(&a.id()?)
+                .await?,
+        ),
+        "sticker_pack" => json(
+            has(n.stickers(), v::STICKERS)?
+                .sticker_pack(&a.id()?, &a.req::<String>("setId")?)
+                .await?,
+        ),
+        "sticker_pack_named" => json(
+            has(n.stickers(), v::STICKERS)?
+                .sticker_pack_named(&a.id()?, &a.req::<String>("name")?)
+                .await?,
+        ),
+        "recent_stickers" => json(
+            has(n.stickers(), v::STICKERS)?
+                .recent_stickers(&a.id()?)
+                .await?,
+        ),
+        "set_sticker_pack_installed" => json(
+            has(n.stickers(), v::STICKERS)?
+                .set_sticker_pack_installed(
+                    &a.id()?,
+                    &a.req::<String>("setId")?,
+                    a.req("installed")?,
+                )
+                .await?,
+        ),
+        "send_sticker" => json(
+            has(n.stickers(), v::STICKERS)?
+                .send_sticker(
+                    &a.id()?,
+                    &a.chat()?,
+                    a.req::<StickerItem>("sticker")?,
+                    a.opt::<String>("replyTo")?.as_deref(),
+                )
+                .await?,
+        ),
+        "custom_emoji" => json(
+            has(n.custom_emojis(), v::CUSTOM_EMOJI)?
+                .custom_emoji(&a.id()?, &a.req::<Vec<String>>("ids")?)
+                .await?,
+        ),
+        "forum_topics" => json(
+            has(n.forums(), v::FORUMS)?
+                .forum_topics(&a.id()?, &a.chat()?, a.opt::<String>("next")?.as_deref())
+                .await?,
+        ),
+        "forum_topic" => json(
+            has(n.forums(), v::FORUMS)?
+                .forum_topic(&a.id()?, &a.chat()?, a.req("topicId")?)
+                .await?,
+        ),
+        "create_forum" => json(
+            has(n.forums(), v::FORUMS)?
+                .create_forum(&a.id()?, &a.req::<String>("title")?)
+                .await?,
+        ),
+        "make_forum" => json(
+            has(n.forums(), v::FORUMS)?
+                .make_forum(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "create_topic" => json(
+            has(n.forums(), v::FORUMS)?
+                .create_topic(&a.id()?, &a.chat()?, &a.req::<String>("name")?)
+                .await?,
+        ),
+        "comment_thread" => json(
+            has(n.comments(), v::COMMENTS)?
+                .comment_thread(&a.id()?, &a.chat()?, &a.message()?)
+                .await?,
+        ),
+        "discussion_group" => json(
+            has(n.comments(), v::COMMENTS)?
+                .discussion_group(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "set_discussion_group" => json(
+            has(n.comments(), v::COMMENTS)?
+                .set_discussion_group(
+                    &a.id()?,
+                    &a.req::<String>("channelId")?,
+                    &a.req::<String>("groupId")?,
+                )
+                .await?,
+        ),
+        "membership" => json(
+            has(n.joining(), v::JOIN)?
+                .membership(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "open_link" => json(
+            has(n.joining(), v::JOIN)?
+                .open_link(&a.id()?, &a.req::<String>("url")?)
+                .await?,
+        ),
+        "join_chat" => json(
+            has(n.joining(), v::JOIN)?
+                .join_chat(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "join_by_invite" => json(
+            has(n.joining(), v::JOIN)?
+                .join_by_invite(&a.id()?, &a.req::<String>("link")?)
+                .await?,
+        ),
+        "invite_link" => json(
+            has(n.joining(), v::JOIN)?
+                .invite_link(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "create_chat" => json(
+            has(n.joining(), v::JOIN)?
+                .create_chat(
+                    &a.id()?,
+                    &a.req::<String>("title")?,
+                    &a.opt::<String>("description")?.unwrap_or_default(),
+                    a.opt::<bool>("channel")? == Some(true),
+                )
+                .await?,
+        ),
+        "add_member" => json(
+            has(n.joining(), v::JOIN)?
+                .add_member(&a.id()?, &a.chat()?, &a.req::<String>("userId")?)
+                .await?,
+        ),
+        "chat_profile" => json(
+            has(n.profiles(), v::PROFILE)?
+                .chat_profile(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "shared_media" => json(
+            has(n.profiles(), v::PROFILE)?
+                .shared_media(
+                    &a.id()?,
+                    &a.chat()?,
+                    a.req::<SharedKind>("kind")?,
+                    a.opt::<String>("from")?.as_deref(),
+                    a.opt::<String>("topic")?.as_deref(),
+                )
+                .await?,
+        ),
+        "shared_counts" => json(
+            has(n.profiles(), v::PROFILE)?
+                .shared_counts(&a.id()?, &a.chat()?, a.opt::<String>("topic")?.as_deref())
+                .await?,
+        ),
+        "saved_messages" => json(
+            has(n.saved(), v::SAVED_MESSAGES)?
+                .saved_messages(&a.id()?)
+                .await?,
+        ),
+        "saved_topics" => json(
+            has(n.saved_topic_list(), v::SAVED_TOPICS)?
+                .saved_topics(&a.id()?)
+                .await?,
+        ),
+        "saved_topic_messages" => json(
+            has(n.saved_topic_list(), v::SAVED_TOPICS)?
+                .saved_topic_messages(
+                    &a.id()?,
+                    &a.req::<String>("topic")?,
+                    a.opt::<String>("from")?.as_deref(),
+                )
+                .await?,
+        ),
+        "backup" => json(
+            has(n.backups(), v::BACKUP)?
+                .backup(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "backup_check" => json(has(n.backups(), v::BACKUP)?.backup_check(&a.id()?).await?),
+        "backup_restore" => json(
+            has(n.backups(), v::BACKUP)?
+                .backup_restore(
+                    &a.id()?,
+                    a.req::<BackupMethod>("method")?,
+                    a.opt::<String>("secret")?,
+                )
+                .await?,
+        ),
+        "first_message" => json(
+            has(n.backfill(), v::FIRST_MESSAGE)?
+                .first_message(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "cancel_first_message" => json(
+            has(n.backfill(), v::FIRST_MESSAGE)?
+                .cancel_first_message(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "background_download" => json(
+            has(n.backfill(), v::FIRST_MESSAGE)?
+                .set_background_download(&a.id()?, a.req("on")?)
+                .await?,
+        ),
+        "translate" => json(
+            has(n.translation(), v::TRANSLATE)?
+                .translate(
+                    &a.id()?,
+                    &a.chat()?,
+                    &a.message()?,
+                    &a.req::<String>("language")?,
+                )
+                .await?,
+        ),
+        "message_details" => json(
+            has(n.details(), v::DETAILS)?
+                .message_details(&a.id()?, &a.chat()?, &a.message()?)
+                .await?,
+        ),
+        "deleted_messages" => json(
+            has(n.kept_deletes(), v::KEPT)?
+                .deleted_messages(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "clear_deleted" => json(
+            has(n.kept_deletes(), v::KEPT)?
+                .clear_deleted(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "open_secret" => json(
+            has(n.secret_media(), v::SECRET_MEDIA)?
+                .open_secret(&a.id()?, &a.chat()?, &a.message()?)
+                .await?,
+        ),
+        "keep" => json(
+            has(n.secret_media(), v::SECRET_MEDIA)?
+                .keep(&a.id()?, &a.chat()?, &a.message()?)
+                .await?,
+        ),
+        "open_content" => json(
+            has(n.listened(), v::LISTENED)?
+                .open_content(&a.id()?, &a.chat()?, &a.message()?)
+                .await?,
+        ),
+        "confirm_qr" => json(
+            has(n.approve_login(), v::APPROVE_LOGIN)?
+                .confirm_qr(&a.id()?, &a.req::<String>("link")?)
+                .await?,
+        ),
+        "message_requests" => json(
+            has(n.requests(), v::REQUESTS)?
+                .message_requests(&a.id()?)
+                .await?,
+        ),
+        _ => Err(Error::new(format!("no such network command: {command}"))),
+    }
+}
+
+/// One network's row of what it can do: `features` is its row of the
+/// page's `featuresOf` (`web/src/networks.ts`), `capabilities` every name
+/// it has (`crm_chat_network::vocabulary`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct NetworkFeatures {
+    pub(crate) network: &'static str,
+    pub(crate) features: Vec<&'static str>,
+    pub(crate) capabilities: Vec<&'static str>,
+}
+
+/// What a network can do, read off the trait.
+pub(crate) fn features_of(network: &dyn Network) -> NetworkFeatures {
+    let capabilities = network.capabilities();
+    NetworkFeatures {
+        network: network.network().as_str(),
+        features: capabilities.page_features(),
+        capabilities: capabilities.names().collect(),
+    }
+}
+
+/// What each registered network can do, from the trait; the page prefers it
+/// to its own table (`featuresOf` in `web/src/networks.ts`). Networks not
+/// on the trait yet are not listed: the page keeps its table for them.
+#[tauri::command]
+pub(crate) async fn network_capabilities(app: tauri::AppHandle) -> Vec<NetworkFeatures> {
+    registry(&app)
+        .into_iter()
+        .flat_map(Registry::all)
+        .map(|network| features_of(network.as_ref()))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use crm_chat_network::testing::{Bare, Everything};
+    use crm_chat_network::Network;
+    use serde_json::{json, Value};
+
+    use super::{call, features_of, Args, Registry};
+    use crate::contract::COMMANDS;
+
+    fn args(value: Value) -> Args {
+        match value {
+            Value::Object(map) => Args(map),
+            _ => panic!("arguments are an object"),
+        }
+    }
+
+    fn run(network: &dyn Network, command: &str, value: Value) -> Result<Value, String> {
+        tauri::async_runtime::block_on(call(network, command, &args(value))).map_err(String::from)
+    }
+
+    fn registry() -> Registry {
+        Registry::new(vec![
+            Arc::new(Bare::default()) as Arc<dyn Network>,
+            Arc::new(Everything::default()),
+        ])
+    }
+
+    #[test]
+    fn a_registered_networks_commands_are_routed_to_it() {
+        let registry = registry();
+        let (network, command) = registry.route("whatsapp_messages").expect("routed");
+        assert_eq!(network.network().as_str(), "whatsapp");
+        assert_eq!(command, "messages");
+        let (network, command) = registry.route("telegram_edit_message").expect("routed");
+        assert_eq!(network.network().as_str(), "telegram");
+        assert_eq!(command, "edit_message");
+        // Not a contract command: the network's own module answers it.
+        assert!(registry.route("whatsapp_link_media").is_none());
+        // Not a registered network, or not a network at all.
+        assert!(registry.route("messenger_messages").is_none());
+        assert!(registry.route("open_link").is_none());
+        assert!(registry.route("whatsappmessages").is_none());
+        assert!(registry.get("discord").is_none());
+        assert!(registry.get("whatsapp").is_some());
+    }
+
+    #[test]
+    fn every_contract_command_is_answered() {
+        // Each command reaches the trait: it may fail for its arguments or
+        // in the test network, but it is never unknown to the dispatcher.
+        let network = Everything::default();
+        for command in COMMANDS.iter().filter(|command| **command != "save_file") {
+            if let Err(error) = run(&network, command, json!({ "id": "a" })) {
+                assert!(
+                    !error.starts_with("no such network command"),
+                    "{command} is not dispatched"
+                );
+            }
+        }
+        assert_eq!(
+            run(&network, "unheard_of", json!({ "id": "a" })),
+            Err("no such network command: unheard_of".into())
+        );
+    }
+
+    #[test]
+    fn commands_are_unique() {
+        let unique = COMMANDS.iter().collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(unique.len(), COMMANDS.len());
+    }
+
+    #[test]
+    fn core_commands_take_the_pages_arguments() {
+        let network = Bare::default();
+        network.receive("a:1", "hello");
+        let sent = run(
+            &network,
+            "send_message",
+            json!({ "id": "a", "chatId": "a:1", "text": "hi", "replyTo": "1" }),
+        )
+        .expect("sent");
+        assert_eq!(sent["text"], "hi");
+        assert_eq!(sent["outgoing"], true);
+        let history =
+            run(&network, "messages", json!({ "id": "a", "chatId": "a:1" })).expect("history");
+        let texts = history
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|message| message["text"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(texts, ["hello", "hi"]);
+        assert_eq!(network.unread("a:1"), 1);
+        run(
+            &network,
+            "mark_read",
+            json!({ "id": "a", "chatId": "a:1", "messageIds": ["1"] }),
+        )
+        .expect("read");
+        assert_eq!(network.unread("a:1"), 0);
+        let part = run(
+            &network,
+            "upload_part",
+            json!({ "id": "a", "part": null, "offset": 0, "data": "aGVsbG8=" }),
+        )
+        .expect("a part");
+        assert_eq!(part, "part-1");
+        assert_eq!(network.uploaded(), 5);
+        assert_eq!(
+            run(&network, "updates", json!({ "id": "a", "first": true })),
+            Ok(json!([]))
+        );
+        assert_eq!(
+            run(&network, "messages", json!({ "id": "a" })),
+            Err("missing required key chatId".into())
+        );
+    }
+
+    #[test]
+    fn a_login_begins_as_the_page_asks() {
+        let network = Bare::default();
+        // WhatsApp's page names no method: its QR code.
+        let step = run(&network, "begin_login", json!({ "id": "n" })).expect("begins");
+        assert_eq!(step["_tag"], "Qr");
+        // Telegram's page says `qr` and `phone`.
+        assert!(run(&network, "begin_login", json!({ "id": "n", "qr": true })).is_ok());
+        assert!(run(
+            &network,
+            "begin_login",
+            json!({ "id": "n", "qr": false, "phone": "+3160" })
+        )
+        .is_err());
+        assert!(run(&network, "submit_code", json!({ "id": "n", "code": "1" })).is_err());
+        let polled = run(&network, "poll", json!({ "id": "n" })).expect("polled");
+        assert_eq!(polled["_tag"], "Authorized");
+    }
+
+    #[test]
+    fn a_missing_capability_is_unsupported() {
+        let bare = Bare::default();
+        let ask = json!({
+            "id": "a", "chatId": "a:1", "messageId": "1", "text": "new", "muted": true
+        });
+        assert_eq!(
+            run(&bare, "edit_message", ask.clone()),
+            Err("not on this network: edit".into())
+        );
+        assert_eq!(
+            run(&bare, "set_muted", ask.clone()),
+            Err("not on this network: mute".into())
+        );
+        assert_eq!(
+            run(&bare, "sticker_packs", ask.clone()),
+            Err("not on this network: stickers".into())
+        );
+        // Everything has the capability: the call reaches it (its test
+        // network then refuses).
+        assert_eq!(
+            run(&Everything::default(), "edit_message", ask),
+            Err("not in this test network".into())
+        );
+    }
+
+    #[test]
+    fn features_come_from_the_trait() {
+        let bare = features_of(&Bare::default());
+        assert_eq!(bare.network, "whatsapp");
+        assert!(bare.features.is_empty());
+        assert_eq!(bare.capabilities, ["loginQr"]);
+        let everything = features_of(&Everything::default());
+        assert_eq!(
+            everything.features,
+            crm_chat_network::vocabulary::PAGE_FEATURES
+        );
+    }
+}

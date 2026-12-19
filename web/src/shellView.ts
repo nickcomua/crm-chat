@@ -1018,7 +1018,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                           : null,
                         model.archiveOpen ||
                           networksOf(model.accounts).some(network =>
-                            can(network, 'archive'),
+                            can(network, 'archive', model.reportedFeatures),
                           )
                           ? menuButton(
                               archiveIcon(h),

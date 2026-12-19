@@ -90,6 +90,7 @@
     "allow-telegram-logout",
     "allow-telegram-restore",
     "allow-networks",
+    "allow-network-capabilities",
     "allow-whatsapp-restore",
     "allow-whatsapp-begin-login",
     "allow-whatsapp-poll",

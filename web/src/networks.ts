@@ -73,16 +73,29 @@ export const FEATURES = [
   // Ghost mode here: no read receipts, typing or online status.
   'ghost',
 ] as const
-export type Feature = (typeof FEATURES)[number]
+export const Feature = Schema.Literals(FEATURES)
+export type Feature = typeof Feature.Type
 
 const every: ReadonlyArray<Feature> = FEATURES
 
 /**
- * What each network has. Telegram has everything the page does. The others
- * start with nothing past the basics; each network's worker turns on what its
- * client does as it lands.
+ * A network's row as the desktop or Android shell reads it off the network's
+ * Rust trait (`network_capabilities`, desktop/src/dispatch.rs): only networks
+ * already on the trait have one. The page prefers it to its own table below.
  */
-const featuresOf: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
+export const ReportedFeatures = Schema.Struct({
+  network: Network,
+  features: Schema.Array(Feature),
+})
+export type ReportedFeatures = typeof ReportedFeatures.Type
+
+/**
+ * What each network has, until the shell reports it from the network's trait.
+ * Telegram has everything the page does. The others start with nothing past
+ * the basics; each network's worker turns on what its client does as it
+ * lands.
+ */
+const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   telegram: every,
   // WhatsApp: voice messages (Opus in Ogg, as the page records them) and
   // "Message yourself" as Saved Messages. Next: polls, stickers, archive,
@@ -103,9 +116,23 @@ const featuresOf: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   tiktok: [],
 }
 
+/**
+ * What a network has: the shell's report when it gives one, else the
+ * page's own table.
+ */
+const featuresOf = (
+  network: Network,
+  reported: ReadonlyArray<ReportedFeatures>,
+): ReadonlyArray<Feature> =>
+  reported.find(row => row.network === network)?.features ??
+  ownFeatures[network]
+
 /** Whether a network has one of the page's actions. */
-export const can = (network: Network, feature: Feature): boolean =>
-  featuresOf[network].includes(feature)
+export const can = (
+  network: Network,
+  feature: Feature,
+  reported: ReadonlyArray<ReportedFeatures> = [],
+): boolean => featuresOf(network, reported).includes(feature)
 
 type Listed = {
   readonly id: string
@@ -116,6 +143,8 @@ type Listed = {
 type Accounts = {
   readonly accounts: ReadonlyArray<Listed>
   readonly selectedAccountId: string
+  // What the shell reported its networks have (`ReportedFeatures`).
+  readonly reportedFeatures?: ReadonlyArray<ReportedFeatures>
 }
 
 /**
@@ -128,7 +157,7 @@ export const selectedNetwork = (model: Accounts): Network =>
 
 /** Whether the selected account's network has one of the page's actions. */
 export const canHere = (model: Accounts, feature: Feature): boolean =>
-  can(selectedNetwork(model), feature)
+  can(selectedNetwork(model), feature, model.reportedFeatures)
 
 /** Whether a chat's network has one of the page's actions. */
 export const canInChat = (
@@ -139,6 +168,7 @@ export const canInChat = (
   can(
     accountOfChat(model.accounts, chatId)?.network ?? selectedNetwork(model),
     feature,
+    model.reportedFeatures,
   )
 
 /**

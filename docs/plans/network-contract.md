@@ -157,9 +157,10 @@ network, shell or page uses it yet; the migration (decision 11) is next.
 - `peer.rs` (feature `testing`, also built in the crate's own tests):
   `Peer`, `Conversation`, `PeerView`, and `AccountPeer`, the network half's
   peer over a second `Network`.
-- `testing.rs` (crate tests only): `Bare`, an in-memory core, and
-  `Everything`, which has every capability. They show the traits work as
-  `dyn`. They are not the mock network.
+- `testing.rs` (feature `testing`, also built in the crate's own tests):
+  `Bare`, an in-memory core, and `Everything`, which has every capability.
+  They show the traits work as `dyn`, and the shell dispatcher's tests use
+  them. They are not the mock network.
 
 ### Async and `dyn`
 

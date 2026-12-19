@@ -1,7 +1,8 @@
 //! Networks for this crate's own tests: [`Bare`], the core alone, in
 //! memory, and [`Everything`], which has every capability (their methods
 //! fail). They show the traits can be implemented and used as `dyn`; the
-//! real mock network (decision 7) is a crate of its own.
+//! real mock network (decision 7) is a crate of its own. Also built with the
+//! `testing` feature, for the shell dispatcher's tests.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
