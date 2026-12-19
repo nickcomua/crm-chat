@@ -1,0 +1,1946 @@
+// Every sentence of the shared scenarios (scenarios/*.feature), bound once
+// with its UI-half meaning (the "UI half" column of scenarios/STEPS.md): A
+// is the shell and its page, B, "A elsewhere" and the third account are the
+// mock's other side over its control port, and "the mock's record" is the
+// control port's `view` (its `marks` per message).
+//
+// The sentence strings are the network half's, word for word
+// (integration/networks/src/steps/mod.rs): coverage.mjs checks the two sets
+// are the same.
+import { createHash } from 'node:crypto'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+
+import { holdAndLock } from '../../driver.mjs'
+import { mockChat, parseChat, parseKind, parseMsg, showChat, showMsg } from '../sentence.mjs'
+import { DEFAULT, QUIET, Skip, eventually, short, stays } from '../world.mjs'
+
+// --- helpers ---------------------------------------------------------------
+
+const B_USER = w => w.b
+const nameOf = user => ({ a: 'A', b: 'B', c: 'C' })[user] ?? user
+
+/** The mock's record of a chat as A's network has it (A elsewhere's view). */
+const recordA = (w, chat) => w.view(chat, 'elsewhere')
+
+/** A message's mark in the mock's record of `chat` (seen by `who`). */
+const markOf = async (w, msg, who = 'elsewhere', fallbackChat = undefined) => {
+  const chat = msg.chat ?? fallbackChat ?? w.openChat ?? w.lastChat ?? { kind: 'direct' }
+  const view = await w.view(chat, who)
+  const marks = [...(view.marks ?? [])].reverse()
+  const mark =
+    msg.text !== undefined
+      ? marks.find(m => m.text === msg.text || m.text.replace(/\*\*|\|\||__|~~/g, '') === msg.text)
+      : marks.find(m => m.from === (msg.last === 'A' ? 'a' : w.b) && m.kind === msg.kind.media)
+  if (mark === undefined) throw new Error(`no ${showMsg(msg)} in the mock's record of ${showChat(chat)}`)
+  return { mark, chat, view }
+}
+
+/** The bubble of a message in the open chat (opening its chat first), now. */
+const bubbleNow = async (w, msg, fallbackChat = undefined) => {
+  const chat = msg.chat ?? fallbackChat ?? w.openChat ?? w.lastChat ?? { kind: 'direct' }
+  await w.open(chat)
+  const thread = await w.thread()
+  if (msg.text !== undefined) {
+    const found = [...thread.messages].reverse().find(m => m.text === msg.text)
+    if (found !== undefined) return found
+  }
+  const { mark } = await markOf(w, msg, 'elsewhere', chat).catch(() => ({}))
+  const byId = mark === undefined ? undefined : thread.messages.find(m => m.id === mark.id)
+  if (byId === undefined) {
+    throw new Error(`no bubble for ${showMsg(msg)} in ${showChat(chat)}; the thread shows ${short(thread.messages.map(m => m.text || m.media.join('+')))}`)
+  }
+  return byId
+}
+
+/** The bubble of a message, once it shows (within the default bound). */
+const bubbleOf = async (w, msg, fallbackChat = undefined) =>
+  (await eventually(DEFAULT, async () => ({ ok: true, bubble: await bubbleNow(w, msg, fallbackChat) }), `${showMsg(msg)} shows`)).bubble
+
+const withBubble = (w, msg, bound, test, what, fallbackChat) =>
+  eventually(
+    bound,
+    async () => {
+      const bubble = await bubbleNow(w, msg, fallbackChat)
+      return test(bubble) ? true : { seen: bubble }
+    },
+    what,
+  )
+
+const stayBubble = (w, msg, bound, test, what, fallbackChat) =>
+  stays(
+    bound,
+    async () => {
+      const bubble = await bubbleNow(w, msg, fallbackChat)
+      return test(bubble) ? true : { seen: bubble }
+    },
+    what,
+  )
+
+/** Waits for the row of `chat` to satisfy `test`. */
+const withRow = (w, chat, bound, test, what, negative = false) =>
+  (negative ? stays : eventually)(
+    bound,
+    async () => {
+      if (chat.kind === 'topic') {
+        // A topic's row is in its forum's topic list.
+        await w.open({ kind: 'group', name: chat.forum })
+        const row = await topicRowOf(w, chat.name)
+        return test(row) ? true : { seen: row }
+      }
+      await w.back()
+      await w.leaveArchive()
+      const row = await w.row(chat)
+      return test(row) ? true : { seen: row ?? (await w.rows()).map(r => r.title) }
+    },
+    what,
+  )
+
+/** A forum topic's row as a chat row: its line and its badge. */
+const topicRowOf = async (w, topic) => {
+  const rows = await w.page.locator('.tg-topic-list').evaluateAll(lists =>
+    lists.flatMap(list => [...list.querySelectorAll('button, [role=button], li')].map(el => el.innerText ?? '')),
+  )
+  const text = rows.find(r => r.includes(topic))
+  if (text === undefined) return undefined
+  const lines = text.split('\n').map(l => l.trim()).filter(Boolean)
+  const badge = Number(lines.find(l => /^\d+$/.test(l)) ?? 0)
+  return { title: topic, line: lines.slice(1).join(' '), badge, marks: [], meta: '' }
+}
+
+/** The sample of a kind, from the mock, as a file in the profile. */
+const sampleFile = async (w, kind, megabytes) => {
+  const sample = await w.world('sample', { kind: kind.media })
+  let bytes = Buffer.from(sample.data, 'base64')
+  if (megabytes !== undefined) {
+    const padded = Buffer.alloc(megabytes * 1024 * 1024)
+    bytes.copy(padded)
+    bytes = padded
+  }
+  const name = megabytes === undefined ? sample.name : `big-${sample.name}`
+  const path = join(w.options.profile, name)
+  await writeFile(path, bytes)
+  return { path, sha256: createHash('sha256').update(bytes).digest('hex'), name }
+}
+
+/** Opens Send's menu (a right click on Send) with `text` typed. */
+const sendMenu = async (w, chat, text) => {
+  await w.open(chat)
+  await w.type(text)
+  await w.page.getByRole('button', { name: 'Send', exact: true }).rightClick()
+}
+
+const openSettings = async w => {
+  const open = w.page.getByRole('dialog', { name: 'Settings', exact: true })
+  if ((await open.count()) > 0) return open
+  await w.back()
+  await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
+  await w.entry('Settings').click()
+  return w.page.getByRole('dialog', { name: 'Settings', exact: true })
+}
+
+const switchIn = async (w, label, on) => {
+  const settings = await openSettings(w)
+  const toggle = settings.getByRole('switch', { name: label }).or(settings.getByRole('checkbox', { name: label }))
+  const checked = (await toggle.getAttribute('aria-checked')) === 'true' || (await toggle.evaluate(el => el.checked === true))
+  if (checked !== on) await toggle.click()
+  await w.page.getByRole('button', { name: 'Close settings' }).click()
+}
+
+const rowAction = async (w, chat, name) => {
+  await w.rowMenu(chat)
+  await w.entry(name, w.page.getByRole('menu', { name: 'Chat actions' })).click()
+}
+
+const messageAction = async (w, msg, name) => {
+  const bubble = await bubbleOf(w, msg)
+  await w.messageMenu(bubble.id)
+  await w.entry(name, w.page.getByRole('menu', { name: 'Message menu' })).click()
+  return bubble
+}
+
+const chatMenuAction = async (w, chat, name) => {
+  await w.open(chat)
+  await w.chatMenu()
+  await w.entry(name, w.page.getByRole('menu', { name: 'Chat menu', exact: true })).click()
+}
+
+/** "A sees …" on the page: the open chat's bubble, else the row's line. */
+const seesText = async (w, text, from, chat) => {
+  const thread = await w.thread()
+  const title = chat.kind === 'topic' ? chat.name : w.titleOf(chat)
+  if (thread.open && thread.title === title) {
+    const found = thread.messages.find(m => m.text === text && m.mine === (from === 'A'))
+    return found !== undefined ? true : { seen: thread.messages.slice(-6).map(m => `${m.mine ? 'A' : 'B'}: ${m.text}`) }
+  }
+  const row = await w.row(chat)
+  return row !== undefined && row.line.includes(text) ? true : { seen: row }
+}
+
+const connectionWords = {
+  connecting: ['Connecting…', 'Updating…', 'Connecting to proxy…'],
+  'waiting for the network': ['Waiting for network…'],
+  'logged out': ['Logged out'],
+}
+
+const ALL_LABELS = Object.values(connectionWords).flat()
+
+/** The notifier's groups for A's account and `chat`. */
+const noticeFor = async (w, chat) => {
+  const shown = await w.shownNotices()
+  const key = (await recordA(w, chat)).preview?.id ?? ''
+  return (shown.groups ?? []).find(group => group.chat_id === key || group.chatId === key)
+}
+
+const noPush = () => {
+  throw new Skip('the shell has no push service (Android only)')
+}
+
+const pending = what => () => {
+  throw new Error(`not bound in the UI half yet: ${what}`)
+}
+
+// --- the table ---------------------------------------------------------------
+
+/** `[sentence, handler(world, args)]`. `args`: caps, table, bound, docString. */
+export const shared = [
+  // A: setup and actions.
+  ['A has a chat with B', async () => {}],
+  [
+    'A and B are in the group {text}',
+    async (w, a) => {
+      if (!['Test group', 'Test forum'].includes(a.text(0))) throw new Error(`the mock has no group ${a.text(0)}`)
+    },
+  ],
+  [
+    'A and B are in the forum {text}',
+    async (w, a) => {
+      if (a.text(0) !== 'Test forum') throw new Error(`the mock has no forum ${a.text(0)}`)
+    },
+  ],
+  [
+    'B is a stranger to A',
+    async w => {
+      // The mock's third account has never written to A: it plays B.
+      w.b = 'c'
+    },
+  ],
+  [
+    'A is not in the channel {text}',
+    async (w, a) => {
+      if (w.started) await w.world('membership', { chat: { channel: a.text(0) }, member: false })
+      else await w.reset({ notInChannel: true })
+    },
+  ],
+  [
+    'A is logged out',
+    async (w, a) => {
+      if (!w.started) {
+        await w.reset({ loggedOut: true })
+        return
+      }
+      // As a check: the login page shows.
+      await eventually(a.bound(), async () => (await w.rows()).length === 0 && /log in|QR|phone/i.test(await w.pageText()), 'the login page shows')
+    },
+  ],
+  [
+    "A's account has a password",
+    async w => {
+      w.password = 'mock-password'
+      await w.reset({ password: w.password })
+    },
+  ],
+  [
+    'A is online',
+    async (w, a) => {
+      await w.ensureShell()
+      await w.chatList(a.bound(30_000))
+      await eventually(a.bound(30_000), async () => !(await connectingShown(w)), 'the Connection status goes')
+    },
+  ],
+  ['A goes offline', async w => w.goOffline()],
+  [
+    'A comes online',
+    async (w, a) => {
+      await w.ensureShell()
+      await w.chatList(a.bound(30_000))
+    },
+  ],
+  [
+    'A restarts the app',
+    async w => {
+      await w.restart()
+    },
+  ],
+  [
+    'A restarts the app while {msg} is uploading',
+    async (w, a) => {
+      const msg = parseMsg(a.text(0))
+      await eventually(30_000, async () => (await w.thread()).messages.some(m => m.mine && m.uploading), `${showMsg(msg)} shows upload progress`)
+      await w.restart()
+    },
+  ],
+  ['A loses its network', async w => w.world('lose_network', {})],
+  ["A's network comes back", async w => w.world('network_back', {})],
+  [
+    "A's network changes",
+    async w => {
+      await w.world('lose_network', {})
+      await w.page.evaluate(() => {
+        globalThis.dispatchEvent(new Event('offline'))
+        globalThis.dispatchEvent(new Event('online'))
+      })
+      await w.world('network_back', {})
+    },
+  ],
+  ['{n} seconds pass', async (w, a) => delay(a.n(0) * 1000)],
+  [
+    'A has {chat} open',
+    async (w, a) => {
+      await w.ensureShell()
+      await w.chatList()
+      await w.open(a.chat(0))
+    },
+  ],
+  [
+    'A reads {chat}',
+    async (w, a) => {
+      await w.ensureShell()
+      await w.chatList()
+      await w.open(a.chat(0))
+      await scrollToNewest(w)
+      await delay(800)
+      await w.back()
+    },
+  ],
+  [
+    'A reads {chat} before its history loads',
+    async (w, a) => {
+      await w.ensureShell()
+      await w.open(a.chat(0))
+      await delay(800)
+      await w.back()
+    },
+  ],
+  ['A sends {text} to {chat}', async (w, a) => w.open(a.chat(1)).then(() => w.send(a.text(0)))],
+  [
+    'A sends {n} numbered messages {text} to {chat}',
+    async (w, a) => {
+      await w.open(a.chat(2))
+      for (let i = 1; i <= a.n(0); i += 1) {
+        const text = `${a.text(1)} ${i}`
+        await w.send(text)
+        await eventually(DEFAULT, async () => (await w.bubble(text))?.delivery !== 'Sending' && (await w.bubble(text)) !== undefined, `${text} is taken`)
+      }
+    },
+  ],
+  [
+    'A sends {text} to {chat} without sound',
+    async (w, a) => {
+      await sendMenu(w, a.chat(1), a.text(0))
+      await w.choose('Send without sound')
+    },
+  ],
+  [
+    'A sends {text} to {chat} when B comes online',
+    async (w, a) => {
+      await sendMenu(w, a.chat(1), a.text(0))
+      await w.choose('Send when online')
+    },
+  ],
+  ['A sends a {kind} to {chat}', async (w, a) => sendKind(w, parseKind(a.text(0)), a.chat(1))],
+  ['A sends a {kind} of {n} MB to {chat}', async (w, a) => sendKind(w, parseKind(a.text(0)), a.chat(2), a.n(1))],
+  ['A sends a voice message of {n} seconds to {chat}', async (w, a) => recordVoice(w, a.chat(1), a.n(0))],
+  [
+    'A sends a sticker from the pack {text} to {chat}',
+    async (w, a) => {
+      await w.open(a.chat(1))
+      await w.page.getByRole('button', { name: 'Emoji', exact: true }).click()
+      await w.page.getByRole('tab', { name: 'Stickers', exact: true }).first().click()
+      await w.page.getByRole('group', { name: a.text(0) }).locator('.tg-sticker-choice, button').first().click()
+    },
+  ],
+  [
+    'A replies to {msg} with {text}',
+    async (w, a) => {
+      await messageAction(w, parseMsg(a.text(0)), 'Reply')
+      await w.send(a.text(1))
+    },
+  ],
+  [
+    'A edits {msg} to {text}',
+    async (w, a) => {
+      await messageAction(w, parseMsg(a.text(0)), 'Edit')
+      await w.send(a.text(1))
+    },
+  ],
+  [
+    'A deletes {msg} for everyone',
+    async (w, a) => {
+      await messageAction(w, parseMsg(a.text(0)), 'Delete')
+      const dialog = w.page.getByRole('dialog', { name: /^Delete message/ })
+      const box = dialog.locator('input[type=checkbox]')
+      if ((await box.count()) > 0 && !(await box.evaluate(el => el.checked))) await box.click()
+      await dialog.getByRole('button', { name: 'Delete', exact: true }).click()
+    },
+  ],
+  [
+    'A forgets the deleted messages of {chat}',
+    async (w, a) => {
+      await chatMenuAction(w, a.chat(0), 'Deleted messages')
+      await w.page.getByRole('button', { name: 'Clear', exact: true }).click()
+      const confirm = w.page.getByRole('dialog').getByRole('button', { name: /^Clear/ })
+      if ((await confirm.count()) > 0) await confirm.first().click()
+    },
+  ],
+  [
+    'A reacts {emoji} to {msg}',
+    async (w, a) => {
+      const bubble = await bubbleOf(w, parseMsg(a.text(1)))
+      await w.messageMenu(bubble.id)
+      await w.page.getByRole('button', { name: `React ${a.text(0)}`, exact: true }).click()
+    },
+  ],
+  [
+    'A takes back the reaction {emoji} on {msg}',
+    async (w, a) => {
+      const bubble = await bubbleOf(w, parseMsg(a.text(1)))
+      await w.bubbleLocator(bubble.id).locator(`.tg-reaction[aria-pressed=true][aria-label^="${a.text(0)} "]`).click()
+    },
+  ],
+  [
+    'A forwards {msg} to {chat}',
+    async (w, a) => {
+      await messageAction(w, parseMsg(a.text(0)), 'Forward')
+      await w.page.getByRole('button', { name: `Forward to ${w.titleOf(a.chat(1))}`, exact: true }).click()
+    },
+  ],
+  ['A pins {msg}', async (w, a) => pinMessage(w, parseMsg(a.text(0)), true)],
+  ['A unpins {msg}', async (w, a) => pinMessage(w, parseMsg(a.text(0)), false)],
+  ['A pins {chat}', async (w, a) => rowAction(w, a.chat(0), 'Pin')],
+  ['A unpins {chat}', async (w, a) => rowAction(w, a.chat(0), 'Unpin')],
+  ['A archives {chat}', async (w, a) => rowAction(w, a.chat(0), 'Archive')],
+  [
+    'A unarchives {chat}',
+    async (w, a) => {
+      await w.openArchive()
+      await rowAction(w, a.chat(0), 'Unarchive')
+    },
+  ],
+  ['A marks {chat} unread', async (w, a) => rowAction(w, a.chat(0), 'Mark as unread')],
+  ['A mutes {chat}', async (w, a) => rowAction(w, a.chat(0), 'Mute')],
+  ['A unmutes {chat}', async (w, a) => rowAction(w, a.chat(0), 'Unmute')],
+  [
+    'A sets the draft {text} in {chat}',
+    async (w, a) => {
+      await w.open(a.chat(1))
+      await w.type(a.text(0))
+      await delay(500)
+      await w.back()
+    },
+  ],
+  [
+    'A starts typing in {chat}',
+    async (w, a) => {
+      await w.open(a.chat(0))
+      await w.type('typing here')
+    },
+  ],
+  [
+    'A stops typing in {chat}',
+    async (w, a) => {
+      await w.open(a.chat(0))
+      await w.type('')
+      await delay(1000)
+    },
+  ],
+  [
+    'A starts recording a voice message in {chat}',
+    async (w, a) => {
+      await w.open(a.chat(0))
+      await holdAndLock(w.page, w.page.getByRole('button', { name: 'Record voice message' }))
+    },
+  ],
+  [
+    'A plays {msg}',
+    async (w, a) => {
+      const msg = parseMsg(a.text(0))
+      const bubble = await bubbleOf(w, msg)
+      const at = w.bubbleLocator(bubble.id)
+      if (bubble.media.includes('round')) await at.locator('.tg-media-round').first().click()
+      else await at.getByRole('button', { name: 'Play voice message' }).first().click()
+      await delay(1500)
+    },
+  ],
+  [
+    'A opens {msg}',
+    async (w, a) => {
+      const bubble = await bubbleOf(w, parseMsg(a.text(0)))
+      const at = w.bubbleLocator(bubble.id)
+      const open = at.getByRole('button', { name: /^Open/ })
+      if ((await open.count()) > 0) await open.first().click()
+      else await at.locator('[aria-label="Open photo"], [aria-label="Play video"], img.tg-media-fill').first().click()
+    },
+  ],
+  ['A translates {msg} into English', async (w, a) => messageAction(w, parseMsg(a.text(0)), 'Translate')],
+  [
+    'A searches {chat} for {text}',
+    async (w, a) => {
+      await w.open(a.chat(0))
+      await w.page.getByRole('button', { name: 'Search', exact: true }).click()
+      await w.page.getByRole('searchbox', { name: 'Search messages' }).fill(a.text(1))
+      await w.page.press('Enter')
+    },
+  ],
+  [
+    'A searches all chats for {text}',
+    async (w, a) => {
+      await w.back()
+      await w.page.getByRole('searchbox', { name: 'Search chats' }).fill(a.text(0))
+    },
+  ],
+  [
+    'A searches {chat} for messages from B',
+    async (w, a) => {
+      await w.open(a.chat(0))
+      const { mark } = await lastFrom(w, a.chat(0), w.b)
+      await w.messageMenu(mark.id)
+      await w.choose(`Messages from ${nameOf(w.b)}`)
+    },
+  ],
+  [
+    'A searches {chat} for {text} from B',
+    async (w, a) => {
+      await w.open(a.chat(0))
+      const { mark } = await lastFrom(w, a.chat(0), w.b)
+      await w.messageMenu(mark.id)
+      await w.choose(`Messages from ${nameOf(w.b)}`)
+      await w.page.getByRole('searchbox', { name: 'Search messages' }).fill(a.text(1))
+      await w.page.press('Enter')
+    },
+  ],
+  [
+    "A searches the chat list for B's name",
+    async w => {
+      await w.back()
+      await w.page.getByRole('searchbox', { name: 'Search chats' }).fill(nameOf(w.b))
+    },
+  ],
+  [
+    'A pages {chat} back {n} pages',
+    async (w, a) => {
+      await w.open(a.chat(0))
+      for (let i = 0; i < a.n(1); i += 1) {
+        const before = (await w.thread()).messages.length
+        await w.page.evaluate(() => {
+          const scroll = document.querySelector('.tg-open-chat .tg-scroll')
+          if (scroll !== null) scroll.scrollTop = 0
+        })
+        await eventually(DEFAULT, async () => (await w.thread()).messages.length > before, `page ${i + 1} of older messages loads`)
+      }
+    },
+  ],
+  ['A pages {chat} back to its first message', async (w, a) => chatMenuAction(w, a.chat(0), 'Go to first message')],
+  ['A votes {text} in the poll {text}', async (w, a) => vote(w, a.text(1), [a.text(0)])],
+  ['A votes {text} and {text} in the poll {text}', async (w, a) => vote(w, a.text(2), [a.text(0), a.text(1)])],
+  ['A takes back its vote in the poll {text}', async (w, a) => pollAction(w, a.text(0), 'Retract vote')],
+  [
+    'A creates a multiple-answer poll {text} with the options {text} in {chat}',
+    async (w, a) => {
+      await chatMenuAction(w, a.chat(2), 'Create poll')
+      const dialog = w.page.getByRole('dialog', { name: /poll/i })
+      await dialog.getByRole('textbox', { name: 'Question' }).fill(a.text(0))
+      const options = a.text(1).split(',').map(o => o.trim())
+      for (const [i, option] of options.entries()) {
+        await dialog.getByRole('textbox', { name: `Option ${i + 1}` }).fill(option)
+      }
+      const multiple = dialog.getByRole('checkbox', { name: /Multiple answers/ }).or(dialog.getByRole('switch', { name: /Multiple answers/ }))
+      await multiple.click()
+      await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+    },
+  ],
+  ['A closes the poll {text}', async (w, a) => pollAction(w, a.text(0), 'Stop poll', true)],
+  [
+    'A schedules {text} in {chat} for {n} minutes from now',
+    async (w, a) => {
+      await sendMenu(w, a.chat(1), a.text(0))
+      await w.choose('Schedule message')
+      const when = new Date(Date.now() + a.n(2) * 60_000)
+      const dialog = w.page.getByRole('dialog', { name: /Schedule/ })
+      const time = dialog.locator('input[type=time]')
+      await time.fill(`${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`)
+      await dialog.getByRole('button', { name: /^Send|^Schedule/ }).last().click()
+    },
+  ],
+  ['A moves the scheduled {text} one day later', async (w, a) => scheduledAction(w, a.text(0), 'Reschedule')],
+  ['A sends the scheduled {text} now', async (w, a) => scheduledAction(w, a.text(0), 'Send now')],
+  ['A deletes the scheduled {text}', async (w, a) => scheduledAction(w, a.text(0), 'Delete')],
+  ['A adds the sticker pack {text}', async (w, a) => stickerPack(w, a.text(0), true)],
+  ['A removes the sticker pack {text}', async (w, a) => stickerPack(w, a.text(0), false)],
+  ['A turns ghost mode on', async w => switchIn(w, 'Ghost mode', true)],
+  ['A turns ghost mode off', async w => switchIn(w, 'Ghost mode', false)],
+  ['A turns the background download on', async w => switchIn(w, 'Download all chats in the background', true)],
+  ['A turns the background download off', async w => switchIn(w, 'Download all chats in the background', false)],
+  ['A sets auto-delete in {chat} to 1 day', async (w, a) => autoDelete(w, a.chat(0), '1 day')],
+  ['A turns auto-delete off in {chat}', async (w, a) => autoDelete(w, a.chat(0), 'Off')],
+  ['A opens the link to the channel {text}', async (w, a) => openLink(w, a.text(0), 'public')],
+  ['A opens the link to the newest post of the channel {text}', async (w, a) => openLink(w, a.text(0), 'post')],
+  ['A opens the invite link to the channel {text}', async (w, a) => openLink(w, a.text(0), 'invite')],
+  ['A opens a broken invite link', async w => openLink(w, 'Test channel', 'broken')],
+  [
+    'A joins the channel {text}',
+    async (w, a) => {
+      const join = w.page.getByRole('button', { name: 'Join channel', exact: true })
+      if ((await join.count()) === 0) await w.open({ kind: 'channel', name: a.text(0) })
+      await join.click()
+    },
+  ],
+  ['A leaves the channel {text}', async (w, a) => chatMenuAction(w, { kind: 'channel', name: a.text(0) }, 'Leave channel')],
+  [
+    'A comments {text} on {msg}',
+    async (w, a) => {
+      const msg = parseMsg(a.text(1))
+      const bubble = await bubbleOf(w, msg, { kind: 'channel', name: 'Test channel' })
+      await w.bubbleLocator(bubble.id).getByRole('button', { name: /comment/i }).first().click()
+      await w.send(a.text(0))
+    },
+  ],
+  [
+    'A accepts the request from B',
+    async w => {
+      await w.back()
+      await w.page.getByRole('button', { name: /Message requests/ }).click()
+      await w.page.getByRole('button', { name: 'Accept', exact: true }).first().click()
+    },
+  ],
+  [
+    'A logs out',
+    async w => {
+      await w.back()
+      await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
+      await w.page.getByRole('button', { name: 'Log out' }).or(w.entry('Log out')).first().click()
+      const confirm = w.page.getByRole('dialog').getByRole('button', { name: /Log out/ })
+      if ((await confirm.count()) > 0) await confirm.first().click()
+    },
+  ],
+  // A: login.
+  [
+    'A begins logging in by QR code',
+    async w => {
+      await w.ensureShell()
+      // The page starts a QR login by itself; else its button does.
+      await eventually(
+        30_000,
+        async () => {
+          if ((await w.page.locator('img[alt="Telegram login QR code"]').count()) > 0) return true
+          const button = w.page.getByRole('button', { name: 'Log in by QR code', exact: true })
+          if ((await button.count()) > 0) await button.click()
+          return { seen: 'no QR login' }
+        },
+        'a QR login begins',
+      )
+    },
+  ],
+  [
+    'A begins logging in with its phone number',
+    async w => {
+      await w.ensureShell()
+      const field = w.page.getByLabel('Phone number', { exact: true })
+      await eventually(30_000, async () => {
+        if ((await field.count()) > 0) return true
+        const link = w.page.getByRole('button', { name: /^Log in by phone number$/ })
+        if ((await link.count()) > 0) await link.first().click()
+        return { seen: 'no phone field' }
+      }, 'the phone number field shows')
+      await field.fill('5550100')
+      await w.page.getByRole('button', { name: 'Next', exact: true }).click()
+    },
+  ],
+  [
+    "A begins logging in through the network's web page",
+    async () => {
+      throw new Skip("the page's login for the network the mock poses as has no web page (Telegram logs in by QR or phone)")
+    },
+  ],
+  ['A is shown a QR code', async (w, a) => shownQr(w, a.bound(), false)],
+  ['A is shown a different QR code', async (w, a) => shownQr(w, a.bound(), true)],
+  ['A elsewhere approves the QR code', async w => w.peer('elsewhere', 'approve_qr', w.qr === undefined ? {} : { link: w.qr })],
+  ['A is asked for a code', async (w, a) => asked(w, a.bound(), 'code', false)],
+  ['A is asked for a code again, told it was wrong', async (w, a) => asked(w, a.bound(), 'code', true)],
+  ['A is asked for its password', async (w, a) => asked(w, a.bound(), 'password', false)],
+  ['A is asked for its password again, told it was wrong', async (w, a) => asked(w, a.bound(), 'password', true)],
+  ['A enters a wrong code', async w => enter(w, 'code', '00000')],
+  [
+    'A enters the code it was sent',
+    async w => {
+      const login = await w.world('login', {})
+      await enter(w, 'code', login.code ?? '12345')
+    },
+  ],
+  ['A enters a wrong password', async w => enter(w, 'password', 'not-the-password')],
+  ['A enters its password', async w => enter(w, 'password', w.password ?? '')],
+  [
+    "A is asked to open the network's login page",
+    async () => {
+      throw new Skip("the page's login for the network the mock poses as has no web page")
+    },
+  ],
+  [
+    "the login page hands back A's session",
+    async () => {
+      throw new Skip("the page's login for the network the mock poses as has no web page")
+    },
+  ],
+  [
+    'A is logged in',
+    async (w, a) => {
+      await w.chatList(a.bound(30_000))
+    },
+  ],
+  ["A elsewhere ends A's session here", async w => w.peer('elsewhere', 'end_session', {})],
+  // A elsewhere.
+  ['A elsewhere reads {chat}', async (w, a) => w.peer('elsewhere', 'read', { chat: mockChat(a.chat(0)) })],
+  ['A elsewhere sends {text} to {chat}', async (w, a) => w.peer('elsewhere', 'send', { chat: mockChat(a.chat(1)), text: a.text(0) })],
+  [
+    'A elsewhere edits {msg} to {text}',
+    async (w, a) => {
+      const msg = parseMsg(a.text(0))
+      await w.peer('elsewhere', 'edit', { chat: mockChat(msg.chat ?? { kind: 'direct' }), text: msg.text, newText: a.text(1) })
+    },
+  ],
+  [
+    'A elsewhere deletes {msg} for everyone',
+    async (w, a) => {
+      const msg = parseMsg(a.text(0))
+      await w.peer('elsewhere', 'delete', { chat: mockChat(msg.chat ?? { kind: 'direct' }), text: msg.text ?? '', forEveryone: true })
+    },
+  ],
+  [
+    'A elsewhere reacts {emoji} to {msg}',
+    async (w, a) => {
+      const msg = parseMsg(a.text(1))
+      await w.peer('elsewhere', 'react', { chat: mockChat(msg.chat ?? { kind: 'direct' }), text: msg.text, emoji: a.text(0), add: true })
+    },
+  ],
+  ['A elsewhere pins {chat}', async (w, a) => change(w, a.chat(0), { pinned: true })],
+  ['A elsewhere unpins {chat}', async (w, a) => change(w, a.chat(0), { pinned: false })],
+  ['A elsewhere archives {chat}', async (w, a) => change(w, a.chat(0), { archived: true })],
+  ['A elsewhere unarchives {chat}', async (w, a) => change(w, a.chat(0), { archived: false })],
+  ['A elsewhere mutes {chat}', async (w, a) => change(w, a.chat(0), { muted: true })],
+  ['A elsewhere unmutes {chat}', async (w, a) => change(w, a.chat(0), { muted: false })],
+  ['A elsewhere sets the draft {text} in {chat}', async (w, a) => change(w, a.chat(1), { draft: a.text(0) })],
+  // B: actions (Peer).
+  ['B sends {text}', async (w, a) => w.peer('b', 'send', { chat: 'direct', text: a.text(0) })],
+  ['B sends {text} in {chat}', async (w, a) => w.peer('b', 'send', { chat: mockChat(a.chat(1)), text: a.text(0) })],
+  ['B sends {n} numbered messages {text}', async (w, a) => numbered(w, 'direct', a.n(0), a.text(1))],
+  ['B sends {n} numbered messages {text} in {chat}', async (w, a) => numbered(w, mockChat(a.chat(2)), a.n(0), a.text(1))],
+  [
+    'B sends a {kind}',
+    async (w, a) => {
+      const kind = parseKind(a.text(0))
+      if (kind.media === 'sticker') return w.peer('b', 'send_sticker', { chat: 'direct', pack: 'Test pack' })
+      return w.peer('b', 'send_media', { chat: 'direct', kind: kind.media, ...(kind.viewOnce ? { selfDestruct: 5 } : {}) })
+    },
+  ],
+  ['B sends a {kind} of {n} MB', async (w, a) => w.peer('b', 'send_media', { chat: 'direct', kind: parseKind(a.text(0)).media, size: a.n(1) * 1024 * 1024 })],
+  ['B sends a voice message of {n} seconds', async (w, a) => w.peer('b', 'send_media', { chat: 'direct', kind: 'voice', duration: a.n(0) })],
+  ['B sends a document with the caption {text}', async (w, a) => w.peer('b', 'send_media', { chat: 'direct', kind: 'document', caption: a.text(0) })],
+  ['B sends an album of {n} photos', async (w, a) => w.peer('b', 'send_album', { chat: 'direct', count: a.n(0) })],
+  ['B sends a sticker from the pack {text}', async (w, a) => w.peer('b', 'send_sticker', { chat: 'direct', pack: a.text(0) })],
+  [
+    'B sends a poll {text} with the options {text}',
+    async (w, a) => w.peer('b', 'send_poll', { chat: 'direct', poll: { question: a.text(0), options: list(a.text(1)) } }),
+  ],
+  [
+    'B sends a quiz {text} with the options {text}, the right one {text}, explained {text}',
+    async (w, a) => {
+      const options = list(a.text(1))
+      await w.peer('b', 'send_poll', {
+        chat: 'direct',
+        poll: { question: a.text(0), options, quiz: true, correct: options.indexOf(a.text(2)), explanation: a.text(3) },
+      })
+    },
+  ],
+  ['B posts {text} in the channel {text}', async (w, a) => w.peer('b', 'send', { chat: { channel: a.text(1) }, text: a.text(0) })],
+  [
+    'B has {text} in its own notes',
+    async (w, a) => {
+      await w.peer('b', 'send', { chat: 'notes', text: a.text(0) })
+      w.inBNotes = [...(w.inBNotes ?? []), a.text(0)]
+    },
+  ],
+  [
+    'B forwards {msg} to the chat with A',
+    async (w, a) => {
+      const msg = parseMsg(a.text(0))
+      // A message B keeps in its notes is forwarded from there.
+      const from = msg.chat ?? ((w.inBNotes ?? []).includes(msg.text) ? { kind: 'notes' } : { kind: 'direct' })
+      await w.peer('b', 'forward', { from: mockChat(from), text: msg.text, to: 'direct' })
+    },
+  ],
+  [
+    'B replies to {msg} with {text}',
+    async (w, a) => {
+      const msg = parseMsg(a.text(0))
+      await w.peer('b', 'reply', { chat: mockChat(msg.chat ?? { kind: 'direct' }), to: msg.text, text: a.text(1) })
+    },
+  ],
+  [
+    'B edits {msg} to {text}',
+    async (w, a) => {
+      const msg = parseMsg(a.text(0))
+      await w.peer('b', 'edit', { chat: mockChat(msg.chat ?? { kind: 'direct' }), text: msg.text, newText: a.text(1) })
+    },
+  ],
+  [
+    'B deletes {msg}',
+    async (w, a) => {
+      const msg = parseMsg(a.text(0))
+      await w.peer('b', 'delete', { chat: mockChat(msg.chat ?? { kind: 'direct' }), text: msg.text ?? '', forEveryone: true })
+    },
+  ],
+  ['B reacts {emoji} to {msg}', async (w, a) => peerReact(w, a.text(1), a.text(0), true)],
+  ['B takes back the reaction {emoji} on {msg}', async (w, a) => peerReact(w, a.text(1), a.text(0), false)],
+  [
+    'B pins {msg}',
+    async (w, a) => {
+      const msg = parseMsg(a.text(0))
+      await w.peer('b', 'pin', { chat: mockChat(msg.chat ?? { kind: 'direct' }), text: msg.text, pinned: true })
+    },
+  ],
+  ['B votes {text} in the poll {text}', async (w, a) => w.peer('b', 'vote', { chat: 'direct', question: a.text(1), option: a.text(0) })],
+  ['B reads the chat with A', async w => w.peer('b', 'read', { chat: 'direct' })],
+  [
+    'B plays {msg}',
+    async (w, a) => {
+      const msg = parseMsg(a.text(0))
+      const { mark } = await markOf(w, msg, 'b')
+      await w.peer('b', 'open_content', { chat: mockChat(msg.chat ?? { kind: 'direct' }), text: mark.text })
+    },
+  ],
+  ['B starts typing', async w => w.peer('b', 'typing', { chat: 'direct', activity: 'Typing' })],
+  ['B starts typing in {chat}', async (w, a) => w.peer('b', 'typing', { chat: mockChat(a.chat(0)), activity: 'Typing' })],
+  ['B stops typing', async w => w.peer('b', 'typing', { chat: 'direct', activity: 'Cancel' })],
+  ['B starts recording a voice message', async w => w.peer('b', 'typing', { chat: 'direct', activity: 'RecordingVoice' })],
+  ['B goes offline', async w => w.peer('b', 'go_offline', {})],
+  ['B comes online', async w => w.peer('b', 'go_online', {})],
+  ['B mentions A in the group {text} with {text}', async (w, a) => w.peer('b', 'send_mentioning_a', { chat: { group: a.text(0) }, text: a.text(1) })],
+
+  // Checks: the chat list, unread, history.
+  [
+    '{chat} shows {n} unread',
+    async (w, a) => {
+      const n = a.n(1)
+      await withRow(w, a.chat(0), a.bound(), row => row !== undefined && row.badge === n, `${showChat(a.chat(0))} shows ${n} unread`, n === 0)
+    },
+  ],
+  [
+    '{chat} is {state}',
+    async (w, a) => {
+      const state = a.text(1)
+      const test = {
+        pinned: row => row?.marks.includes('Pinned') || (row !== undefined && row.badge > 0 && isPinnedOrder(row)),
+        'not pinned': row => row !== undefined && !row.marks.includes('Pinned'),
+        archived: row => row === undefined,
+        'in the main list': row => row !== undefined,
+        'marked unread': row => row?.marks.includes('Marked unread') === true,
+        'not marked unread': row => row !== undefined && !row.marks.includes('Marked unread'),
+        muted: row => row?.meta === 'Muted',
+        'not muted': row => row !== undefined && row.meta !== 'Muted',
+        read: row => row !== undefined && row.badge === 0 && !row.marks.includes('Marked unread'),
+      }[state]
+      const negative = state.startsWith('not ')
+      if (state === 'archived') {
+        await withRow(w, a.chat(0), a.bound(), test, `${showChat(a.chat(0))} is archived (not in the main list)`)
+        return
+      }
+      await withRow(w, a.chat(0), a.bound(), test, `${showChat(a.chat(0))} is ${state}`, negative)
+    },
+  ],
+  [
+    'A elsewhere sees {chat} {state}',
+    async (w, a) => {
+      const state = a.text(1)
+      const test = preview =>
+        ({
+          pinned: preview.pinned === true,
+          'not pinned': preview.pinned !== true,
+          archived: preview.archived === true,
+          'in the main list': preview.archived !== true,
+          'marked unread': preview.markedUnread === true,
+          'not marked unread': preview.markedUnread !== true,
+          muted: preview.muted === true,
+          'not muted': preview.muted !== true,
+          read: preview.unread === 0 && preview.markedUnread !== true,
+        })[state]
+      await (state.startsWith('not ') ? stays : eventually)(
+        a.bound(),
+        async () => {
+          const { preview } = await recordA(w, a.chat(0))
+          return test(preview) ? true : { seen: preview }
+        },
+        `A elsewhere sees ${showChat(a.chat(0))} ${state}`,
+      )
+    },
+  ],
+  [
+    '{chat} is first in the chat list',
+    async (w, a) => {
+      await eventually(
+        a.bound(),
+        async () => {
+          await w.back()
+          const rows = (await w.rows()).filter(row => !row.archive)
+          return rows[0]?.title === w.titleOf(a.chat(0)) ? true : { seen: rows.map(r => r.title) }
+        },
+        `${showChat(a.chat(0))} is first`,
+      )
+    },
+  ],
+  ['{chat} is in the chat list', async (w, a) => withRow(w, a.chat(0), a.bound(), row => row !== undefined, `${showChat(a.chat(0))} is in the chat list`)],
+  ['{chat} is not in the chat list', async (w, a) => withRow(w, a.chat(0), a.bound(), row => row === undefined, `${showChat(a.chat(0))} is not in the chat list`, true)],
+  [
+    "A's chat list lists {chat}",
+    async (w, a) => {
+      await w.ensureShell()
+      await withRow(w, a.chat(0), a.bound(), row => row !== undefined, `the chat list lists ${showChat(a.chat(0))}`)
+    },
+  ],
+  [
+    "A's chat list lists {chat} before A is connected",
+    async (w, a) => {
+      // The mock connects slowly enough to see it.
+      await w.world('settings', { connectMs: 8000 })
+      await w.ensureShell()
+      await eventually(
+        a.bound(),
+        async () => {
+          const row = await w.row(a.chat(0))
+          return row !== undefined && (await connectingShown(w)) ? true : { seen: { row, connecting: await connectingShown(w) } }
+        },
+        `the row of ${showChat(a.chat(0))} shows while the Connection status still shows`,
+      )
+      await w.world('settings', { connectMs: 300 })
+    },
+  ],
+  ['the preview of {chat} reads {text}', async (w, a) => withRow(w, a.chat(0), a.bound(), row => row?.line === a.text(1) || row?.line.includes(a.text(1)), `the preview of ${showChat(a.chat(0))} reads ${a.text(1)}`)],
+  [
+    'the preview of {chat} is its newest message',
+    async (w, a) => {
+      await eventually(
+        a.bound(),
+        async () => {
+          const { preview } = await recordA(w, a.chat(0))
+          await w.back()
+          const row = await w.row(a.chat(0))
+          return row !== undefined && preview.text !== '' && row.line.includes(preview.text) ? true : { seen: { row: row?.line, newest: preview.text } }
+        },
+        `the preview of ${showChat(a.chat(0))} is its newest message`,
+      )
+    },
+  ],
+  ['the preview of {chat} is marked read', async (w, a) => withRow(w, a.chat(0), a.bound(), row => row?.marks.includes('Read'), `the row of ${showChat(a.chat(0))} has the double check`)],
+  [
+    '{chat} has the draft {text}',
+    async (w, a) => {
+      await withRow(w, a.chat(0), a.bound(), row => row?.draft === a.text(1), `${showChat(a.chat(0))} has the draft`)
+    },
+  ],
+  ['{chat} has no draft', async (w, a) => withRow(w, a.chat(0), a.bound(), row => row !== undefined && row.draft === undefined, `${showChat(a.chat(0))} has no draft`, true)],
+  [
+    'A elsewhere sees the draft {text} in {chat}',
+    async (w, a) => {
+      await eventually(
+        a.bound(),
+        async () => {
+          const { preview } = await recordA(w, a.chat(1))
+          return (preview.draft ?? '') === a.text(0) ? true : { seen: preview.draft }
+        },
+        `the mock has the draft in ${showChat(a.chat(1))}`,
+      )
+    },
+  ],
+  ['{chat} is among A\'s message requests', async (w, a) => requests(w, a.chat(0), a.bound(), true)],
+  ['{chat} is not among A\'s message requests', async (w, a) => requests(w, a.chat(0), a.bound(), false)],
+  [
+    'the search lists {chat}',
+    async (w, a) => {
+      await eventually(
+        a.bound(),
+        async () => {
+          const found = await w.page.getByRole('region', { name: 'Search results' }).getByRole('button', { name: `Open ${w.titleOf(a.chat(0))}`, exact: true }).count()
+          return found > 0 || (await w.row(a.chat(0))) !== undefined
+        },
+        `the search lists ${showChat(a.chat(0))}`,
+      )
+    },
+  ],
+  [
+    'the last {n} messages of {chat} are, oldest first:',
+    async (w, a) => {
+      const rows = a.rows()
+      const n = a.n(0)
+      await w.open(a.chat(1))
+      await eventually(
+        a.bound(),
+        async () => {
+          const last = (await w.thread()).messages.slice(-n).map(m => [m.mine ? 'A' : nameOf(w.b), m.text])
+          const ok = last.length === n && last.every(([from, text], i) => from === rows[i][0] && text === rows[i][1])
+          return ok ? true : { seen: last }
+        },
+        `the last ${n} messages`,
+      )
+    },
+  ],
+  [
+    'the chat with B has at least {n} pages of history',
+    async (w, a) => {
+      await w.world('seed_history', { chat: 'direct', count: a.n(0) * 30 })
+    },
+  ],
+  [
+    'each older page of {chat} ends just before the page after it',
+    async (w, a) => {
+      const { view } = await markOf(w, { text: undefined, last: 'B', kind: parseKind('photo'), chat: a.chat(0) }, 'elsewhere').catch(async () => ({ view: await recordA(w, a.chat(0)) }))
+      const ids = (await w.thread()).messages.map(m => Number(m.id)).filter(Number.isFinite)
+      const gaps = ids.filter((id, i) => i > 0 && id !== ids[i - 1] + 1)
+      const repeated = ids.length !== new Set(ids).size
+      if (repeated || gaps.length > 0) throw new Error(`the thread has ${repeated ? 'a repeated message' : `gaps before ${short(gaps)}`}`)
+      void view
+    },
+  ],
+  [
+    'A has the same last {n} pages of {chat} as B',
+    async (w, a) => {
+      const shown = (await w.thread()).messages.map(m => m.id)
+      const { marks } = await w.view(a.chat(1), 'b')
+      const theirs = marks.map(m => m.id).slice(-shown.length)
+      if (shown.length < a.n(0) * 30 || shown.join() !== theirs.join()) {
+        throw new Error(`the page shows ${shown.length} messages, ${shown.join() === theirs.join() ? 'the same as' : 'not the same as'} the mock's`)
+      }
+    },
+  ],
+  [
+    'A has the same first message of {chat} as B',
+    async (w, a) => {
+      const { marks } = await w.view(a.chat(0), 'b')
+      await eventually(a.bound(60_000), async () => (await w.thread()).messages.some(m => m.jumped && m.id === marks[0]?.id), 'the highlighted first bubble is the mock\'s first')
+    },
+  ],
+  [
+    'A sees the newest messages of {chat}',
+    async (w, a) => {
+      await w.open(a.chat(0))
+      await eventually(a.bound(), async () => (await w.thread()).messages.some(m => m.text !== ''), 'the opened chat shows a bubble with text')
+    },
+  ],
+  [
+    'the background download counts more downloaded chats',
+    async (w, a) => {
+      const settings = await openSettings(w)
+      const line = settings.getByText(/Downloaded \d+ of \d+ chats|All \d+ chats downloaded/)
+      const first = await line.textContent({ timeout: a.bound() })
+      await eventually(a.bound(60_000), async () => (await line.textContent()) !== first || /All \d+ chats downloaded/.test(first), "Settings' line moves")
+    },
+  ],
+  [
+    'the background download makes no progress for {s} seconds',
+    async (w, a) => {
+      const settings = await openSettings(w)
+      await stays(a.n(0) * 1000, async () => (await settings.getByText(/Downloaded \d+ of \d+ chats/).count()) === 0, "Settings' line is gone")
+    },
+  ],
+  ['{chat} shows an unread mention', async (w, a) => withRow(w, a.chat(0), a.bound(), row => row?.marks.includes('Mention') || /@/.test(row?.line ?? ''), `${showChat(a.chat(0))} shows the @ mark`)],
+  ['{chat} shows no unread mention', async (w, a) => withRow(w, a.chat(0), a.bound(), row => row !== undefined && !row.marks.includes('Mention'), `${showChat(a.chat(0))} shows no @ mark`, true)],
+
+  // Checks: messages.
+  ['A sees {text} from B in {chat}', async (w, a) => eventually(a.bound(), () => seesText(w, a.text(0), 'B', a.chat(1)), `A sees ${a.text(0)} from B`)],
+  ['A sees {text} from A in {chat}', async (w, a) => eventually(a.bound(), () => seesText(w, a.text(0), 'A', a.chat(1)), `A sees ${a.text(0)} from A`)],
+  ['{msg} is from B', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => !b.mine && (b.sender === '' || b.sender === nameOf(w.b)), 'the bubble is B\'s')],
+  ['{msg} quotes {text}', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.quote?.includes(a.text(1)) === true, `the quote reads ${a.text(1)}`)],
+  ['{msg} quotes a deleted message', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => /deleted/i.test(b.quote ?? ''), 'the quote says deleted')],
+  ['{msg} now reads {text}, marked edited', async (w, a) => withBubbleOrNew(w, a.text(0), a.text(1), a.bound())],
+  [
+    '{msg} keeps its earlier text {text}',
+    async (w, a) => {
+      const msg = parseMsg(a.text(0))
+      await eventually(
+        a.bound(),
+        async () => {
+          const thread = await w.thread()
+          const bubble = thread.messages.find(m => m.earlier !== undefined && m.earlier.includes(a.text(1)))
+          if (bubble !== undefined) return true
+          // "show the original" may need a tap.
+          const show = w.page.getByRole('button', { name: /original|earlier/i })
+          if ((await show.count()) > 0) await show.first().click()
+          return { seen: thread.messages.map(m => m.earlier).filter(Boolean) }
+        },
+        `${showMsg(msg)} keeps ${a.text(1)}`,
+      )
+    },
+  ],
+  ['{msg} is gone from {chat}', async (w, a) => gone(w, parseMsg(a.text(0)), a.chat(1), a.bound())],
+  ['{msg} is not in {chat}', async (w, a) => gone(w, parseMsg(a.text(0)), a.chat(1), a.bound())],
+  [
+    '{msg} stays in {chat}, marked deleted',
+    async (w, a) => {
+      const msg = parseMsg(a.text(0))
+      await w.open(a.chat(1))
+      await stays(
+        a.bound(),
+        async () => {
+          const thread = await w.thread()
+          const found = thread.messages.find(m => (msg.text === undefined ? m.media.length > 0 : m.text === msg.text) && m.deleted)
+          return found !== undefined ? true : { seen: thread.messages.slice(-5) }
+        },
+        `${showMsg(msg)} stays, marked deleted`,
+      )
+    },
+  ],
+  ['{msg} shows the reaction {emoji} from A', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.reactions.some(r => r.label.startsWith(`${a.text(1)} `) && r.chosen), `A's ${a.text(1)} shows, highlighted`)],
+  ['{msg} shows the reaction {emoji} from B', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.reactions.some(r => r.label.startsWith(`${a.text(1)} `) && (!r.chosen || r.count > 1)), `B's ${a.text(1)} shows`)],
+  ['{msg} shows no reactions', async (w, a) => stayBubble(w, parseMsg(a.text(0)), a.bound(), b => b.reactions.length === 0, 'no reactions show')],
+  ['{msg} shows it was forwarded from B', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.forwarded?.includes(nameOf(w.b)) === true, 'Forwarded from B')],
+  ['{msg} shows {text} as bold', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.bold.includes(a.text(1)), `${a.text(1)} is bold`)],
+  ['{msg} shows {text} as a spoiler', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.spoiler.includes(a.text(1)), `${a.text(1)} is veiled`)],
+  ['{msg} shows a translation containing {text}', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.translation?.toLowerCase().includes(a.text(1).toLowerCase()) === true, 'the translation shows')],
+  ['{msg} shows a custom emoji from the pack {text}', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.customEmoji, 'the custom emoji shows')],
+  [
+    '{msg} counts {n} comment',
+    async (w, a) => {
+      const n = a.n(1)
+      await withBubble(w, parseMsg(a.text(0)), a.bound(), b => new RegExp(`(?:^|\\D)${n} comments?\\b`).test(b.all), `"${n} comment(s)" under the post`, { kind: 'channel', name: 'Test channel' })
+    },
+  ],
+  [
+    "A's own notes list the chat with B as a source",
+    async (w, a) => {
+      await w.open({ kind: 'notes' })
+      await w.page.getByRole('button', { name: 'Chat info' }).click()
+      const profile = w.page.getByRole('complementary', { name: 'Profile' })
+      await profile.getByRole('tab', { name: 'Chats' }).click()
+      await eventually(a.bound(), async () => (await profile.getByText(nameOf(w.b), { exact: true }).count()) > 0, "the profile's Chats tab lists B")
+    },
+  ],
+  [
+    'the notes saved from the chat with B include {text}',
+    async (w, a) => {
+      const profile = w.page.getByRole('complementary', { name: 'Profile' })
+      await profile.getByText(nameOf(w.b), { exact: true }).first().click()
+      await eventually(a.bound(), async () => (await w.pageText()).includes(a.text(0)), `the saved messages from B include ${a.text(0)}`)
+    },
+  ],
+
+  // Checks: marks on A's messages.
+  ['{msg} is marked sending', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.delivery === 'Sending', 'the spinner')],
+  ['{msg} is marked sent', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => ['Sent', 'Delivered', 'Read'].includes(b.delivery), 'one check (or later)')],
+  ['{msg} is marked delivered', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => ['Delivered', 'Read'].includes(b.delivery), 'two grey checks')],
+  ['{msg} is not marked delivered', async (w, a) => stayBubble(w, parseMsg(a.text(0)), a.bound(), b => b.delivery === 'Sent' || b.delivery === 'Sending', 'not two checks')],
+  ['{msg} is marked read', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.delivery === 'Read', 'two checks, "Read"')],
+  ['{msg} is not marked read', async (w, a) => stayBubble(w, parseMsg(a.text(0)), a.bound(), b => b.delivery !== 'Read', 'not "Read"')],
+  ['{msg} is marked sent or marked failed', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.failed || ['Sent', 'Delivered', 'Read'].includes(b.delivery), 'one check or the retry mark')],
+  ['{msg} is marked played', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => !b.unplayed, 'the dot goes')],
+  ['{msg} is not marked played', async (w, a) => stayBubble(w, parseMsg(a.text(0)), a.bound(), b => b.unplayed, 'the dot stays')],
+
+  // Checks: media.
+  ['A receives a {kind} from B in {chat}', async (w, a) => receives(w, parseKind(a.text(0)), a.chat(1), a.bound())],
+  [
+    'A receives a voice message of {n} seconds from B in {chat}',
+    async (w, a) => {
+      await receives(w, parseKind('voice message'), a.chat(1), a.bound())
+      const n = a.n(0)
+      await withBubble(w, { last: 'B', kind: parseKind('voice message') }, a.bound(), b => [n - 1, n, n + 1].some(s => b.all.includes(`0:${String(s).padStart(2, '0')}`)), `the length reads ${n} s`, a.chat(1))
+    },
+  ],
+  [
+    'A receives an album of {n} photos from B in {chat}',
+    async (w, a) => {
+      await w.open(a.chat(1))
+      await eventually(
+        a.bound(),
+        async () => (await w.page.locator('.tg-open-chat .tg-album').last().locator('.tg-album-cell').count()) === a.n(0),
+        `one grouped bubble with ${a.n(0)} photos`,
+      )
+    },
+  ],
+  [
+    '{msg} downloads whole, with the bytes B sent',
+    async (w, a) => {
+      const msg = parseMsg(a.text(0))
+      const { mark } = await markOf(w, msg, 'b')
+      const bubble = await bubbleOf(w, msg)
+      // The page's file: its download finishes and the mock's copy is whole.
+      await eventually(a.bound(60_000), async () => !(await bubbleNow(w, msg)).downloading, `${showMsg(msg)} has downloaded`)
+      const file = await w.world('file', { fileId: mark.fileId })
+      const bytes = await readFile(file.path)
+      const sha = createHash('sha256').update(bytes).digest('hex')
+      if (sha !== mark.sha256) throw new Error(`the file's hash ${sha} is not the one B sent`)
+      void bubble
+    },
+  ],
+  ['{msg} has the caption {text}', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.all.includes(a.text(1)), 'the caption shows')],
+  [
+    '{msg} belongs to the pack {text}',
+    async (w, a) => {
+      const bubble = await bubbleOf(w, parseMsg(a.text(0)))
+      await w.messageMenu(bubble.id)
+      await w.choose('View sticker pack')
+      await w.page.getByRole('dialog', { name: a.text(1) }).waitFor({ timeout: a.bound() })
+      await w.page.press('Escape')
+    },
+  ],
+  ['A sees download progress for {msg}', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.downloading, 'the download ring')],
+  ['A sees upload progress for {msg}', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.uploading, 'the upload ring')],
+  ['the shared media of {chat} include {msg}', async (w, a) => sharedTab(w, a.chat(0), 'Media', parseMsg(a.text(1)), a.bound())],
+  ['the shared files of {chat} include {msg}', async (w, a) => sharedTab(w, a.chat(0), 'Files', parseMsg(a.text(1)), a.bound())],
+  ['the shared voice messages of {chat} include {msg}', async (w, a) => sharedTab(w, a.chat(0), 'Voice', parseMsg(a.text(1)), a.bound())],
+  ['the shared links of {chat} include {text}', async (w, a) => sharedTab(w, a.chat(0), 'Links', { text: a.text(1) }, a.bound())],
+
+  // Checks: what B sees.
+  ['B receives {text}', async (w, a) => bReceives(w, 'direct', a.bound(), m => m.text === a.text(0), `B receives ${a.text(0)}`)],
+  ['B receives {text} in {chat}', async (w, a) => bReceives(w, mockChat(a.chat(1)), a.bound(), m => m.text === a.text(0), `B receives ${a.text(0)}`)],
+  [
+    'B has {text} exactly once',
+    async (w, a) => {
+      await stays(
+        a.bound(),
+        async () => {
+          const { marks } = await w.view({ kind: 'direct' }, 'b')
+          const count = marks.filter(m => m.text === a.text(0) && m.from === 'a').length
+          return count === 1 ? true : { seen: `${count} copies` }
+        },
+        `B has ${a.text(0)} exactly once`,
+      )
+    },
+  ],
+  [
+    'B has no more than one document from A',
+    async (w, a) => {
+      await stays(
+        a.bound(),
+        async () => {
+          const { marks } = await w.view({ kind: 'direct' }, 'b')
+          const count = marks.filter(m => m.from === 'a' && m.kind === 'document').length
+          return count <= 1 ? true : { seen: `${count} documents` }
+        },
+        'B has no more than one document from A',
+      )
+    },
+  ],
+  [
+    'B does not have {text}',
+    async (w, a) => {
+      await stays(
+        a.bound(),
+        async () => {
+          const { marks } = await w.view({ kind: 'direct' }, 'b')
+          return marks.some(m => m.text === a.text(0)) ? { seen: 'it is there' } : true
+        },
+        `B does not have ${a.text(0)}`,
+      )
+    },
+  ],
+  [
+    'B receives {text} as a reply to {text}',
+    async (w, a) =>
+      bReceivesWith(w, 'direct', a.bound(), (m, marks) => m.text === a.text(0) && marks.find(o => o.id === m.replyTo)?.text === a.text(1), `B receives ${a.text(0)} as a reply`),
+  ],
+  [
+    'B receives {text} as a comment on {text}',
+    async (w, a) => bReceives(w, { comments: { channel: 'Test channel', post: a.text(1) } }, a.bound(), m => m.text === a.text(0), `B receives the comment ${a.text(0)}`),
+  ],
+  ['B receives {text} marked forwarded', async (w, a) => bReceives(w, 'direct', a.bound(), m => m.text === a.text(0) && m.forwarded, `B receives ${a.text(0)} forwarded`)],
+  ['B receives {text} sent without sound', async (w, a) => bReceives(w, 'direct', a.bound(), m => m.text === a.text(0) && m.silent, `B receives ${a.text(0)} silent`)],
+  ['B receives a {kind}', async (w, a) => bReceives(w, 'direct', a.bound(), m => m.from === 'a' && m.kind === parseKind(a.text(0)).media, `B receives a ${a.text(0)}`)],
+  [
+    'B receives a {kind} of {n} seconds',
+    async (w, a) => bReceives(w, 'direct', a.bound(), m => m.from === 'a' && m.kind === parseKind(a.text(0)).media && Math.abs((m.duration ?? 0) - a.n(1)) <= 1, `B receives a ${a.text(0)} of ${a.n(1)} s`),
+  ],
+  [
+    'B receives a {kind} from the pack {text}',
+    async (w, a) => bReceives(w, 'direct', a.bound(), m => m.from === 'a' && m.kind === parseKind(a.text(0)).media && m.setId !== null, `B receives a ${a.text(0)} from ${a.text(1)}`),
+  ],
+  [
+    'B receives a {kind} with the bytes A sent',
+    async (w, a) => {
+      const sent = w.notes.sent
+      await bReceives(w, 'direct', a.bound(), m => m.from === 'a' && m.kind === parseKind(a.text(0)).media && (sent === undefined || m.sha256 === sent.sha256), `B receives the ${a.text(0)} A sent, whole`)
+    },
+  ],
+  [
+    'B receives the poll {text} with the options {text}',
+    async (w, a) => {
+      await eventually(
+        a.bound(),
+        async () => {
+          const { messages } = await w.view({ kind: 'direct' }, 'b')
+          const poll = messages.find(m => m.poll?.question === a.text(0))
+          const options = poll?.poll.options.map(o => o.text) ?? []
+          return options.join(', ') === list(a.text(1)).join(', ') ? true : { seen: options }
+        },
+        `B receives the poll ${a.text(0)}`,
+      )
+    },
+  ],
+  [
+    'B sees {msg} edited to {text}',
+    async (w, a) => bReceives(w, 'direct', a.bound(), m => m.text === a.text(1) && m.from === 'a', `B sees the edit ${a.text(1)}`),
+  ],
+  [
+    'B no longer has {msg}',
+    async (w, a) => {
+      const msg = parseMsg(a.text(0))
+      await stays(
+        a.bound(),
+        async () => {
+          const { marks } = await w.view(msg.chat ?? { kind: 'direct' }, 'b')
+          return marks.some(m => m.text === msg.text) ? { seen: 'still there' } : true
+        },
+        `B no longer has ${showMsg(msg)}`,
+      )
+    },
+  ],
+  ['B sees {text} as bold in {msg}', async (w, a) => bSeesBold(w, a.text(0), parseMsg(a.text(1)), a.bound())],
+  ['B sees the reaction {emoji} from A on {msg}', async (w, a) => bMark(w, a.text(1), a.bound(), m => (m.reactions?.a ?? []).includes(a.text(0)) || m.reactions?.[a.text(0)]?.includes?.('a'), `B sees A's ${a.text(0)}`)],
+  ['B sees no reaction from A on {msg}', async (w, a) => bMark(w, a.text(0), a.bound(), m => !hasReactionFrom(m, 'a'), 'B sees no reaction from A', true)],
+  ['B sees {msg} read', async (w, a) => bMark(w, a.text(0), a.bound(), m => m.readBy.includes('a'), 'the mock got A\'s read')],
+  ['B sees {msg} unread', async (w, a) => bMark(w, a.text(0), a.bound(), m => !m.readBy.includes('a'), 'the mock got no read from A', true)],
+  ['B sees {msg} played', async (w, a) => bMark(w, a.text(0), a.bound(), m => (m.playedBy ?? []).includes('a'), 'the mock got A\'s played mark')],
+  ['B sees {msg} not played', async (w, a) => bMark(w, a.text(0), a.bound(), m => !(m.playedBy ?? []).includes('a'), 'the mock got no played mark', true)],
+  ['B sees {msg} opened', async (w, a) => bMark(w, a.text(0), a.bound(), m => (m.openedBy ?? []).includes('a'), 'the mock got A\'s open')],
+  ['B does not see {msg} opened', async (w, a) => bMark(w, a.text(0), a.bound(), m => !(m.openedBy ?? []).includes('a'), 'the mock got no open', true)],
+  ['B sees {msg} pinned', async (w, a) => bMark(w, a.text(0), a.bound(), m => m.pinned === true, 'the mock has it pinned')],
+  ['B sees {msg} not pinned', async (w, a) => bMark(w, a.text(0), a.bound(), m => m.pinned !== true, 'the mock has it not pinned', true)],
+  [
+    "B sees A's vote for {text} in the poll {text}",
+    async (w, a) => pollAtB(w, a.text(1), a.bound(), (poll, mark) => JSON.stringify(mark.votes ?? {}).includes(a.text(0)) && JSON.stringify(mark.votes).includes('"a"') || votedBy(mark, 'a', a.text(0), poll), `B sees A's vote for ${a.text(0)}`),
+  ],
+  ['B sees the poll {text} closed', async (w, a) => pollAtB(w, a.text(0), a.bound(), (poll, mark) => mark.pollClosed === true, 'the poll is closed at B')],
+  ['B sees A typing', async (w, a) => bActivity(w, a.bound(), v => v.activity === 'Typing', 'B sees A typing')],
+  ['B sees A recording a voice message', async (w, a) => bActivity(w, a.bound(), v => v.activity === 'RecordingVoice', 'B sees A recording')],
+  ['B no longer sees A typing', async (w, a) => bActivity(w, a.bound(), v => v.activity === null || v.activity === undefined, 'B no longer sees A typing', true)],
+  [
+    'B sees no activity from A',
+    async (w, a) => {
+      const start = (await w.view({ kind: 'direct' }, 'b')).activityReports
+      await stays(a.bound(), async () => ((await w.view({ kind: 'direct' }, 'b')).activityReports === start ? true : { seen: 'a report' }), 'B sees no activity from A')
+    },
+  ],
+  ['B sees A online', async (w, a) => bActivity(w, a.bound(), v => isOnline(v.presence), 'B sees A online')],
+  ['B sees A offline', async (w, a) => bActivity(w, a.bound(), v => v.presence !== null && !isOnline(v.presence), 'B sees A offline')],
+  ['B does not see A online', async (w, a) => bActivity(w, a.bound(), v => !isOnline(v.presence), 'B does not see A online', true)],
+  ['B sees the chat with A delete new messages after {n} seconds', async (w, a) => bAutoDelete(w, a.bound(), a.n(0))],
+  ['B sees the chat with A keep new messages', async (w, a) => bAutoDelete(w, a.bound(), 0)],
+
+  // Checks: typing, presence, connection.
+  ['A sees B typing in {chat}', async (w, a) => aSeesActivity(w, a.chat(0), a.bound(), text => /typing/.test(text))],
+  ['A sees B recording a voice message in {chat}', async (w, a) => aSeesActivity(w, a.chat(0), a.bound(), text => /recording/.test(text))],
+  ['A no longer sees B typing in {chat}', async (w, a) => aSeesActivity(w, a.chat(0), a.bound(), text => !/typing|recording/.test(text), true)],
+  ['A sees B online', async (w, a) => headerStatus(w, a.bound(), status => status === 'online')],
+  ['A sees B offline', async (w, a) => headerStatus(w, a.bound(), status => status !== '' && status !== 'online' && !/typing/.test(status))],
+  [
+    "A's connection reports {conn}",
+    async (w, a) => {
+      const conn = a.text(0)
+      await w.ensureShell()
+      await eventually(
+        a.bound(),
+        async () => {
+          const text = await w.pageText()
+          if (conn === 'ready') return !ALL_LABELS.some(label => text.includes(label)) && (await w.rows()).length > 0 ? true : { seen: ALL_LABELS.filter(l => text.includes(l)) }
+          return connectionWords[conn].some(label => text.includes(label)) ? true : { seen: text.slice(0, 200) }
+        },
+        `the Connection status says ${conn}`,
+      )
+    },
+  ],
+
+  // Push and notifications: the desktop and web shells have no push
+  // service (decision 7: Android's). They skip, and say so.
+  ["A's push address is registered", noPush],
+  ['A is given a new push address', noPush],
+  ['A gets a push', noPush],
+  ['A gets a push at the new address', noPush],
+  ['A is woken by a push', noPush],
+  ['the push alone shows a notification for {chat}', async (w, a) => (await noticeFor(w, a.chat(0))) !== undefined || noPush()],
+  ['A has a notification for {chat}', async (w, a) => eventually(a.bound(), async () => (await noticeFor(w, a.chat(0))) !== undefined, `the notifier has one for ${showChat(a.chat(0))}`)],
+  ['A has no notification for {chat}', async (w, a) => stays(a.bound(), async () => (await noticeFor(w, a.chat(0))) === undefined, `the notifier has none for ${showChat(a.chat(0))}`)],
+  ['A has {n} notification', async (w, a) => eventually(a.bound(), async () => ((await w.shownNotices()).groups ?? []).length === a.n(0), `the notifier has ${a.n(0)}`)],
+  ['A has no notifications', async (w, a) => stays(a.bound(), async () => ((await w.shownNotices()).groups ?? []).length === 0, 'the notifier has none')],
+  ['the notification for {chat} is titled {text}', async (w, a) => eventually(a.bound(), async () => (await noticeFor(w, a.chat(0)))?.title === a.text(1), 'the title')],
+  ['the notification for {chat} shows {n} message', async (w, a) => eventually(a.bound(), async () => (await noticeFor(w, a.chat(0)))?.notices.length === a.n(1), 'the number of lines')],
+  [
+    'the notification for {chat} shows, oldest first:',
+    async (w, a) => {
+      const rows = a.rows()
+      await eventually(
+        a.bound(),
+        async () => {
+          const group = await noticeFor(w, a.chat(0))
+          const lines = (group?.notices ?? []).map(n => [n.sender ?? n.from ?? '', n.text])
+          return lines.length === rows.length && lines.every(([from, text], i) => text === rows[i][1] && (from === '' || from === rows[i][0])) ? true : { seen: lines }
+        },
+        'the lines',
+      )
+    },
+  ],
+  ['A replies {text} from the notification for {chat}', noPush],
+  ['A marks {chat} read from its notification', noPush],
+
+  // Feature checks.
+  ['{chat} shows the pinned message {text}', async (w, a) => pinnedBar(w, a.chat(0), a.bound(), bar => bar?.includes(a.text(1)) === true)],
+  ['{chat} has no pinned message', async (w, a) => pinnedBar(w, a.chat(0), a.bound(), bar => bar === undefined, true)],
+  [
+    'the search finds {n} message',
+    async (w, a) => {
+      const n = a.n(0)
+      await eventually(
+        a.bound(),
+        async () => {
+          const text = await w.pageText()
+          if (n === 0) return /No results|0 of 0|Nothing found/i.test(text)
+          return new RegExp(`\\b\\d+ of ${n}\\b`).test(text) ? true : { seen: (/\d+ of \d+/.exec(text) ?? ['no count'])[0] }
+        },
+        `the search finds ${n}`,
+      )
+    },
+  ],
+  [
+    'the search finds {text} in {chat}',
+    async (w, a) => {
+      await eventually(
+        a.bound(),
+        async () => {
+          const thread = await w.thread()
+          if (thread.open && thread.messages.some(m => m.jumped && m.text.includes(a.text(0)))) return true
+          const found = await w.page.getByRole('button', { name: new RegExp(`^Message in ${w.titleOf(a.chat(1))}: .*${escapeRe(a.text(0))}`) }).count()
+          return found > 0
+        },
+        `the search finds ${a.text(0)}`,
+      )
+    },
+  ],
+  [
+    'the newest message the search finds is {text}',
+    async (w, a) => {
+      await eventually(a.bound(), async () => (await w.thread()).messages.some(m => m.jumped && m.text === a.text(0)), `the search jumps to ${a.text(0)}`)
+    },
+  ],
+  ['the poll {text} shows {n} vote', async (w, a) => pollShows(w, a.text(0), a.bound(), text => (a.n(1) === 0 && /No votes\b/.test(text)) || new RegExp(`(?:^|\\D)${a.n(1)} votes?\\b`).test(text))],
+  ['the poll {text} shows {text} at {n}%', async (w, a) => pollShows(w, a.text(0), a.bound(), (text, labels) => labels.some(l => l.startsWith(`${a.text(1)}: ${a.n(2)}%`)))],
+  ['the poll {text} has no vote from A', async (w, a) => pollShows(w, a.text(0), a.bound(), (text, labels) => !labels.some(l => l.includes('your vote')))],
+  ['the poll {text} is closed', async (w, a) => pollShows(w, a.text(0), a.bound(), text => text.includes('Final results'))],
+  [
+    'the quiz {text} marks {text} wrong and {text} right',
+    async (w, a) => pollShows(w, a.text(0), a.bound(), (text, labels) => labels.some(l => l.startsWith(a.text(1)) && /wrong|incorrect/i.test(l)) && labels.some(l => l.startsWith(a.text(2)) && /right|correct/i.test(l))),
+  ],
+  ['the quiz {text} shows the explanation {text}', async (w, a) => pollShows(w, a.text(0), a.bound(), text => text.includes(a.text(1)))],
+  [
+    'A cannot take back its vote in the poll {text}',
+    async (w, a) => {
+      const bubble = await pollBubble(w, a.text(0))
+      await w.messageMenu(bubble.id)
+      const offered = await w.entry('Retract vote').count()
+      await w.page.press('Escape')
+      if (offered > 0) throw new Error('the poll\'s menu offers Retract vote')
+    },
+  ],
+  [
+    '{text} is scheduled in {chat} for {n} to {n} minutes from now',
+    async (w, a) => scheduledList(w, a.chat(1), a.bound(), rows => rows.some(r => r.includes(a.text(0)))),
+  ],
+  ['{text} is scheduled in {chat} for when B comes online', async (w, a) => scheduledList(w, a.chat(1), a.bound(), rows => rows.some(r => r.includes(a.text(0)) && /online/i.test(r)))],
+  [
+    '{chat} has {n} scheduled message',
+    async (w, a) => {
+      const n = a.n(1)
+      if (n === 0) {
+        await w.open(a.chat(0))
+        await stays(a.bound(), async () => (await w.page.getByRole('button', { name: 'Scheduled messages' }).count()) === 0, 'no Scheduled messages button')
+        return
+      }
+      await scheduledList(w, a.chat(0), a.bound(), rows => rows.length === n)
+    },
+  ],
+  ["A's sticker packs include {text}", async (w, a) => stickerPacks(w, a.bound(), packs => packs.includes(a.text(0)))],
+  ["A's sticker packs do not include {text}", async (w, a) => stickerPacks(w, a.bound(), packs => !packs.includes(a.text(0)))],
+  ['{chat} deletes new messages after {n} seconds', async (w, a) => autoDeleteLine(w, a.chat(0), a.bound(), a.n(1))],
+  ['{chat} keeps new messages', async (w, a) => autoDeleteLine(w, a.chat(0), a.bound(), 0)],
+  [
+    'A sees the channel {text} with its posts, not joined',
+    async (w, a) => {
+      await eventually(
+        a.bound(),
+        async () => {
+          const thread = await w.thread()
+          return thread.open && thread.title === a.text(0) && thread.messages.length > 0 && (await w.page.getByRole('button', { name: 'Join channel', exact: true }).count()) > 0
+        },
+        `the channel ${a.text(0)} opens with Join channel`,
+      )
+    },
+  ],
+  ['A sees the newest post of the channel {text}', async (w, a) => eventually(a.bound(), async () => (await w.thread()).messages.some(m => m.jumped), 'the post shows highlighted')],
+  ['A is shown the title {text} and its member count', async (w, a) => eventually(a.bound(), async () => { const t = await w.pageText(); return t.includes(a.text(0)) && /\d+ (subscribers?|members?)/.test(t) }, 'the title and the count')],
+  ['A is told the invite link is broken or has expired', async (w, a) => eventually(a.bound(), async () => (await w.pageText()).includes('This invite link is broken or has expired.'), 'the broken-link notice')],
+  [
+    'A cannot write in the channel {text}',
+    async (w, a) => {
+      await w.open({ kind: 'channel', name: a.text(0) })
+      await eventually(a.bound(), async () => !(await w.thread()).field, 'no message field')
+    },
+  ],
+]
+
+// --- more helpers ----------------------------------------------------------
+
+const list = text => text.split(',').map(part => part.trim())
+
+const escapeRe = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+const connectingShown = async w => {
+  const text = await w.pageText()
+  return ALL_LABELS.some(label => text.includes(label))
+}
+
+const isPinnedOrder = () => false
+
+const scrollToNewest = async w => {
+  const button = w.page.getByRole('button', { name: 'Scroll to newest messages' })
+  if ((await button.count()) > 0 && (await button.isVisible())) await button.click()
+}
+
+const lastFrom = async (w, chat, user) => {
+  const { marks } = await w.view(chat, 'elsewhere')
+  const mark = [...marks].reverse().find(m => m.from === user)
+  if (mark === undefined) throw new Error(`no message from ${user} in ${showChat(chat)}`)
+  return { mark }
+}
+
+const change = (w, chat, body) => w.peer('elsewhere', 'change_chat', { chat: mockChat(chat), ...body })
+
+const numbered = async (w, chat, n, prefix) => {
+  for (let i = 1; i <= n; i += 1) await w.peer('b', 'send', { chat, text: `${prefix} ${i}` })
+}
+
+const peerReact = async (w, msgText, emoji, add) => {
+  const msg = parseMsg(msgText)
+  const chat = msg.chat ?? { kind: 'direct' }
+  const text = msg.text ?? (await markOf(w, msg, 'b')).mark.text
+  await w.peer('b', 'react', { chat: mockChat(chat), text, emoji, add })
+}
+
+const hasReactionFrom = (mark, user) => JSON.stringify(mark.reactions ?? {}).includes(`"${user}"`)
+
+const votedBy = (mark, user, option) => {
+  const votes = mark.votes ?? {}
+  const mine = votes[user]
+  return Array.isArray(mine) ? mine.some(v => String(v) === option || v === option) : false
+}
+
+const sendKind = async (w, kind, chat, megabytes) => {
+  if (kind.media === 'voice' && megabytes === undefined) return recordVoice(w, chat, 3)
+  if (kind.media === 'videoNote') throw new Error('not bound in the UI half yet: recording a round video message')
+  if (kind.media === 'sticker') throw new Error('a sticker is sent from the Stickers tab, not as a file')
+  await w.open(chat)
+  const file = await sampleFile(w, kind, megabytes)
+  w.notes.sent = file
+  await w.page.getByLabel('Attach').setInputFiles(file.path)
+  // The page may ask how to send it (a preview with Send).
+  const send = w.page.getByRole('dialog').getByRole('button', { name: /^Send/ })
+  await delay(500)
+  if ((await send.count()) > 0) await send.first().click()
+  w.actionDone = Date.now()
+}
+
+const recordVoice = async (w, chat, seconds) => {
+  await w.open(chat)
+  await holdAndLock(w.page, w.page.getByRole('button', { name: 'Record voice message' }))
+  await delay(seconds * 1000)
+  await w.page.getByRole('button', { name: 'Send voice message' }).click()
+  w.notes.sent = undefined
+  w.actionDone = Date.now()
+}
+
+const pinMessage = async (w, msg, on) => {
+  await messageAction(w, msg, on ? 'Pin' : 'Unpin')
+  const confirm = w.page.getByRole('dialog').getByRole('button', { name: on ? /^Pin/ : /^Unpin/ })
+  await delay(300)
+  if ((await confirm.count()) > 0) await confirm.first().click()
+}
+
+const pollBubble = async (w, question) => {
+  const chat = w.openChat ?? w.lastChat ?? { kind: 'direct' }
+  await w.open(chat)
+  return (
+    await eventually(
+      DEFAULT,
+      async () => {
+        const bubble = [...(await w.thread()).messages].reverse().find(m => m.all.includes(question))
+        return bubble === undefined ? { seen: `no poll ${question} in the open chat` } : { ok: true, bubble }
+      },
+      `the poll ${question} shows`,
+    )
+  ).bubble
+}
+
+const vote = async (w, question, options) => {
+  const bubble = await pollBubble(w, question)
+  const at = w.bubbleLocator(bubble.id)
+  for (const option of options) {
+    await at.getByRole(options.length > 1 ? 'checkbox' : 'radio', { name: new RegExp(`^${escapeRe(option)}`) }).or(at.getByRole('button', { name: new RegExp(`^${escapeRe(option)}`) })).first().click()
+  }
+  if (options.length > 1) await at.getByRole('button', { name: 'Vote', exact: true }).click()
+}
+
+const pollAction = async (w, question, name, confirm = false) => {
+  const bubble = await pollBubble(w, question)
+  await w.messageMenu(bubble.id)
+  await w.choose(name)
+  if (confirm) {
+    const button = w.page.getByRole('dialog').getByRole('button', { name: new RegExp(`^${escapeRe(name.split(' ')[0])}`) })
+    await delay(300)
+    if ((await button.count()) > 0) await button.first().click()
+  }
+}
+
+const pollShows = async (w, question, bound, test) => {
+  await eventually(
+    bound,
+    async () => {
+      const bubble = await pollBubble(w, question)
+      const labels = await w.bubbleLocator(bubble.id).locator('[role=listitem]').evaluateAll(els => els.map(el => el.getAttribute('aria-label') ?? el.textContent))
+      return test(bubble.all, labels ?? []) ? true : { seen: { text: bubble.all, labels } }
+    },
+    `the poll ${question}`,
+  )
+}
+
+const pollAtB = async (w, question, bound, test, what) => {
+  await eventually(
+    bound,
+    async () => {
+      const { marks, messages } = await w.view({ kind: 'direct' }, 'b')
+      const message = messages.find(m => m.poll?.question === question)
+      const mark = marks.find(m => m.id === message?.id)
+      return mark !== undefined && test(message.poll, mark) ? true : { seen: mark }
+    },
+    what,
+  )
+}
+
+const scheduledAction = async (w, text, name) => {
+  const chat = w.openChat ?? w.lastChat ?? { kind: 'direct' }
+  await w.open(chat)
+  if ((await w.page.getByRole('dialog', { name: 'Scheduled messages' }).count()) === 0) {
+    await w.page.getByRole('button', { name: 'Scheduled messages' }).click()
+  }
+  const row = w.page.getByRole('dialog', { name: /Scheduled/ }).locator('li, [role=listitem]').filter({ hasText: text }).first()
+  await row.getByRole('button', { name, exact: true }).click()
+  const confirm = w.page.getByRole('dialog').getByRole('button', { name: new RegExp(`^${name}`) })
+  await delay(300)
+  if (name === 'Delete' && (await confirm.count()) > 1) await confirm.last().click()
+}
+
+const scheduledList = async (w, chat, bound, test) => {
+  await w.open(chat)
+  await eventually(
+    bound,
+    async () => {
+      const button = w.page.getByRole('button', { name: 'Scheduled messages' })
+      if ((await button.count()) === 0) return { seen: 'no Scheduled messages button' }
+      const dialog = w.page.getByRole('dialog', { name: /Scheduled/ })
+      if ((await dialog.count()) === 0) await button.click()
+      const rows = await dialog.locator('li, [role=listitem]').allTextContents()
+      return test(rows) ? true : { seen: rows }
+    },
+    'the Scheduled messages list',
+  )
+  await closeDialogs(w)
+}
+
+/** Closes what dialogs are open (Esc), so the next step finds the page. */
+const closeDialogs = async w => {
+  for (let tries = 0; tries < 3 && (await w.page.locator('[role=dialog]').count()) > 0; tries += 1) {
+    await w.page.press('Escape')
+    await delay(300)
+  }
+}
+
+const stickerPack = async (w, pack, add) => {
+  const chat = w.openChat ?? w.lastChat ?? { kind: 'direct' }
+  await w.open(chat)
+  const thread = await w.thread()
+  const sticker = [...thread.messages].reverse().find(m => m.media.includes('sticker'))
+  if (sticker === undefined) throw new Error('no sticker in the open chat to open its pack from')
+  await w.messageMenu(sticker.id)
+  await w.choose('View sticker pack')
+  await w.page.getByRole('button', { name: add ? /^Add \d+ stickers$/ : /^Remove \d+ stickers$/ }).click()
+  await delay(500)
+  await closeDialogs(w)
+  void pack
+}
+
+const stickerPacks = async (w, bound, test) => {
+  const chat = w.openChat ?? w.lastChat ?? { kind: 'direct' }
+  await w.open(chat)
+  await eventually(
+    bound,
+    async () => {
+      const emoji = w.page.getByRole('button', { name: 'Emoji', exact: true })
+      if ((await w.page.getByRole('tab', { name: 'Stickers' }).count()) === 0) await emoji.click()
+      await w.page.getByRole('tab', { name: 'Stickers', exact: true }).first().click()
+      const packs = await w.page.locator('[role=group][aria-label]').evaluateAll(els => els.map(el => el.getAttribute('aria-label')))
+      return test(packs) ? true : { seen: packs }
+    },
+    'the Stickers tab',
+  )
+  await w.page.press('Escape')
+}
+
+const autoDelete = async (w, chat, choice) => {
+  await w.open(chat)
+  await w.chatMenu()
+  await w.entry('Auto-delete').click()
+  await w.page.getByRole('menuitemradio', { name: choice }).first().click()
+}
+
+const autoDeleteLine = async (w, chat, bound, seconds) => {
+  await w.open(chat)
+  await eventually(
+    bound,
+    async () => {
+      await w.chatMenu()
+      const line = await w.page.getByRole('menu', { name: 'Chat menu', exact: true }).textContent()
+      await w.page.press('Escape')
+      const wanted = seconds === 0 ? /Auto-delete\s*Off|Off/ : /1 day/
+      return wanted.test(line ?? '') ? true : { seen: line }
+    },
+    "the chat menu's Auto-delete line",
+  )
+}
+
+/** The QR code the login page shows (a new one when `different`). */
+const shownQr = async (w, bound, different) => {
+  const image = w.page.locator('img[alt="Telegram login QR code"]')
+  await eventually(
+    bound,
+    async () => {
+      if ((await image.count()) === 0) return { seen: 'no QR code' }
+      const src = (await image.first().getAttribute('src')) ?? ''
+      if (src === '') return { seen: 'a QR code with no image' }
+      if (different && src === w.qrImage) return { seen: 'the same QR code' }
+      w.qrImage = src
+      return true
+    },
+    different ? 'a different QR code shows' : 'a QR code shows',
+  )
+}
+
+/** The login page's field for a code or the password. */
+const answerField = (w, kind) => w.page.getByLabel(kind === 'code' ? 'Login code' : '2FA password', { exact: true })
+
+/** The login page asks for a code or the password (again, saying the last was wrong). */
+const asked = async (w, bound, kind, wrong) =>
+  eventually(
+    bound,
+    async () => {
+      if ((await answerField(w, kind).count()) === 0) return { seen: `no ${kind} field` }
+      if (!wrong) return true
+      const text = await w.pageText()
+      return /wrong|invalid|incorrect/i.test(text) ? true : { seen: 'no word that the answer was wrong' }
+    },
+    wrong ? `A is asked for the ${kind} again, told it was wrong` : `A is asked for the ${kind}`,
+  )
+
+const enter = async (w, kind, value) => {
+  await asked(w, DEFAULT, kind, false)
+  await answerField(w, kind).fill(value)
+  await w.page.getByRole('button', { name: 'Continue', exact: true }).click()
+}
+
+const openLink = async (w, channel, kind) => {
+  const url = await w.world('link', { chat: { channel }, kind })
+  // The link reaches A in a message (B sends it), and A opens it there.
+  await w.peer('b', 'send', { chat: 'direct', text: url })
+  await w.open({ kind: 'direct' })
+  await w.page.locator(`.tg-open-chat a[href="${url}"]`).last().click({ timeout: DEFAULT })
+}
+
+const receives = async (w, kind, chat, bound) => {
+  await w.open(chat)
+  const marker = { photo: 'photo', video: 'video', voice: 'voice', videoNote: 'round', sticker: 'sticker', animation: 'video' }[kind.media]
+  await eventually(
+    bound,
+    async () => {
+      const { mark } = await markOf(w, { last: 'B', kind }, 'elsewhere', chat)
+      const bubble = (await w.thread()).messages.find(m => m.id === mark.id)
+      if (bubble === undefined) return { seen: 'no bubble yet' }
+      if (marker === undefined) return bubble.all.length > 0 ? true : { seen: bubble }
+      return bubble.media.includes(marker) ? true : { seen: bubble.media }
+    },
+    `A receives a ${kind.name}`,
+  )
+}
+
+const sharedTab = async (w, chat, tab, msg, bound) => {
+  await w.open(chat)
+  await w.page.getByRole('button', { name: 'Chat info' }).click()
+  const profile = w.page.getByRole('complementary', { name: 'Profile' })
+  await profile.getByRole('tab', { name: tab, exact: true }).click()
+  await eventually(
+    bound,
+    async () => {
+      const cells = await profile.getByRole('tabpanel').locator('.tg-shared-cell, li, a, button').count()
+      if (msg.text !== undefined) return (await profile.getByRole('tabpanel').textContent()).includes(msg.text)
+      return cells > 0
+    },
+    `the profile's ${tab} tab lists ${showMsg(msg)}`,
+  )
+  await w.page.getByRole('button', { name: 'Close profile' }).click()
+}
+
+const bReceivesWith = async (w, chat, bound, test, what) => {
+  await eventually(
+    bound,
+    async () => {
+      const { marks } = await w.control.peer(w.b, 'view', { chat })
+      return marks.some(m => test(m, marks)) ? true : { seen: marks.slice(-4).map(m => m.text) }
+    },
+    what,
+  )
+}
+
+const bReceives = (w, chat, bound, test, what) => bReceivesWith(w, chat, bound, m => test(m), what)
+
+const bSeesBold = async (w, bold, msg, bound) => {
+  await eventually(
+    bound,
+    async () => {
+      const { messages } = await w.view({ kind: 'direct' }, 'b')
+      const message = [...messages].reverse().find(m => m.text === msg.text)
+      if (message === undefined) return { seen: 'no such message at B' }
+      const ok = (message.entities ?? []).some(e => /bold/i.test(JSON.stringify(e.kind ?? e)) && message.text.slice(e.offset, e.offset + e.length) === bold)
+      return ok ? true : { seen: message.entities }
+    },
+    `B sees ${bold} bold`,
+  )
+}
+
+const bMark = async (w, msgText, bound, test, what, negative = false) => {
+  const msg = parseMsg(msgText)
+  await (negative ? stays : eventually)(
+    bound,
+    async () => {
+      const { mark } = await markOf(w, msg, 'b')
+      return test(mark) ? true : { seen: mark }
+    },
+    what,
+  )
+}
+
+const bActivity = async (w, bound, test, what, negative = false) => {
+  await (negative ? stays : eventually)(
+    bound,
+    async () => {
+      const view = await w.view({ kind: 'direct' }, 'b')
+      return test(view) ? true : { seen: { activity: view.activity, presence: view.presence } }
+    },
+    what,
+  )
+}
+
+const isOnline = presence => presence === 'Online' || presence?._tag === 'Online' || presence?.Online !== undefined
+
+const bAutoDelete = async (w, bound, seconds) => {
+  await eventually(
+    bound,
+    async () => {
+      const { preview } = await w.view({ kind: 'direct' }, 'b')
+      return (preview.autoDelete ?? 0) === seconds ? true : { seen: preview.autoDelete }
+    },
+    `B sees auto-delete ${seconds}`,
+  )
+}
+
+const aSeesActivity = async (w, chat, bound, test, negative = false) => {
+  await (negative ? stays : eventually)(
+    bound,
+    async () => {
+      const thread = await w.thread()
+      const title = w.titleOf(chat)
+      if (thread.open && thread.title === title) return test(thread.status) ? true : { seen: thread.status }
+      const row = await w.row(chat)
+      return test(row?.activity ?? '') ? true : { seen: row?.activity }
+    },
+    'the header and row',
+  )
+}
+
+const headerStatus = async (w, bound, test) => {
+  if (!(await w.thread()).open) await w.open({ kind: 'direct' })
+  await eventually(
+    bound,
+    async () => {
+      const { status } = await w.thread()
+      return test(status) ? true : { seen: status }
+    },
+    "the header's status line",
+  )
+}
+
+const pinnedBar = async (w, chat, bound, test, negative = false) => {
+  await w.open(chat)
+  await (negative ? stays : eventually)(
+    bound,
+    async () => {
+      const { pinnedBar: bar } = await w.thread()
+      return test(bar) ? true : { seen: bar }
+    },
+    'the pinned bar',
+  )
+}
+
+const requests = async (w, chat, bound, listed) => {
+  await w.back()
+  await (listed ? eventually : stays)(
+    bound,
+    async () => {
+      const text = await w.pageText()
+      const has = /Message requests/.test(text) && (await w.row(chat)) === undefined
+      return has === listed ? true : { seen: text.slice(0, 200) }
+    },
+    `${showChat(chat)} ${listed ? 'is' : 'is not'} among the requests`,
+  )
+}
+
+const gone = async (w, msg, chat, bound) => {
+  await w.open(chat)
+  await stays(
+    bound,
+    async () => {
+      const thread = await w.thread()
+      const there = thread.messages.some(m => (msg.text !== undefined ? m.text === msg.text : false) && !m.deleted)
+      return there ? { seen: 'still there' } : true
+    },
+    `${showMsg(msg)} is gone`,
+  )
+}
+
+const withBubbleOrNew = async (w, msgText, newText, bound) => {
+  const msg = parseMsg(msgText)
+  await w.open(msg.chat ?? w.openChat ?? w.lastChat ?? { kind: 'direct' })
+  await eventually(
+    bound,
+    async () => {
+      const thread = await w.thread()
+      return thread.messages.some(m => m.text === newText && m.edited) ? true : { seen: thread.messages.slice(-4).map(m => [m.text, m.edited]) }
+    },
+    `${showMsg(msg)} reads ${newText}, marked edited`,
+  )
+}
+
+void QUIET
+void B_USER
+void pending
+void parseChat

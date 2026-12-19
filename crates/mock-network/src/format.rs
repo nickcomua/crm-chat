@@ -79,6 +79,32 @@ pub fn parse(source: &str) -> (String, Vec<Entity>) {
             });
         }
     }
+    // A link in the text is a link, as the network marks it (Telegram's
+    // server does): from http:// or https:// to the next space, less a
+    // closing punctuation mark.
+    for scheme in ["https://", "http://"] {
+        for (start, _) in text.match_indices(scheme) {
+            if text[..start]
+                .chars()
+                .next_back()
+                .is_some_and(|c| !c.is_whitespace())
+            {
+                continue;
+            }
+            let run = text[start..]
+                .split(char::is_whitespace)
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches(['.', ',', '!', '?', ')', ';', ':']);
+            if run.len() > scheme.len() {
+                extra.push(Entity {
+                    offset: utf16_len(&text[..start]),
+                    length: utf16_len(run),
+                    kind: EntityKind::Url,
+                });
+            }
+        }
+    }
     entities.extend(extra);
     entities.sort_by_key(|entity| entity.offset);
     (text, entities)
@@ -141,6 +167,16 @@ mod tests {
         assert!(matches!(entities[0].kind, EntityKind::Mention));
         assert!(matches!(entities[1].kind, EntityKind::CustomEmoji { .. }));
         assert!(parse("@ab").1.is_empty());
+    }
+
+    #[test]
+    fn links_are_marked() {
+        let (text, entities) = parse("see https://t.me/test_channel/1048576.");
+        assert_eq!(text, "see https://t.me/test_channel/1048576.");
+        assert_eq!(entities.len(), 1);
+        assert_eq!((entities[0].offset, entities[0].length), (4, 33));
+        assert_eq!(entities[0].kind, EntityKind::Url);
+        assert!(parse("xhttps://a.b").1.is_empty());
     }
 
     #[test]

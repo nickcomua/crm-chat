@@ -27,7 +27,7 @@ export type ChatFace = {
   readonly time: string
   readonly preview: string
   readonly unread: number
-  readonly receipt: 'none' | 'sent' | 'read'
+  readonly receipt: 'none' | 'sent' | 'delivered' | 'read'
   readonly lines: ReadonlyArray<ChatLine>
 }
 

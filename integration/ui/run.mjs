@@ -1,0 +1,193 @@
+#!/usr/bin/env node
+// The UI half of the integration test (docs/plans/network-contract.md,
+// decisions 3, 4, 7 and 10; "The UI half"): the shared scenarios
+// (scenarios/*.feature) and the UI-only suite (scenarios/ui-only/*.feature)
+// on a shell from integration/driver.mjs, with the mock network behind the
+// trait (the desktop app built with `--features mock-network`), B, "A
+// elsewhere" and the third account driven over the mock's control port.
+//
+// Environment:
+//   CRM_CHAT_SHELL         desktop (default), web, android
+//   CRM_CHAT_DESKTOP_APP, CRM_CHAT_WEBDRIVER, CRM_CHAT_XVFB,
+//   CRM_CHAT_PULSEAUDIO    the desktop shell (driver.mjs)
+//   CRM_CHAT_MOCK_HOST     the mock's standalone host (crm-chat-mock-network)
+//   CRM_CHAT_MOCK_AS       the network the mock poses as (default telegram)
+//   CRM_CHAT_UI_JOBS       scenarios run side by side (default 3)
+//   CRM_CHAT_UI_ONLY       only scenarios whose "<file>: <name>" contains one
+//                          of these comma-separated parts
+//   CRM_CHAT_UI_RESULTS    where the JSON results go
+//   CRM_CHAT_UI_SHOTS      where failure screenshots go ('' for none)
+//   CRM_CHAT_UI_WORK       the scenarios' profiles (default a temp dir)
+//
+// Arguments: [scenarios root] (default: the repository's). Exits 1 when a
+// scenario fails that integration/ui/known-gaps.json does not list, or a
+// listed one passes (so the list only shrinks; a reason starting "flaky:"
+// accepts either), or the coverage check
+// (coverage.mjs) finds a problem.
+import { spawn } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { check, loadFeatures, report } from './coverage.mjs'
+import { Control, Host } from './mock.mjs'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const root = resolve(process.argv[2] ?? join(here, '../..'))
+const shell = process.env.CRM_CHAT_SHELL ?? 'desktop'
+const pose = process.env.CRM_CHAT_MOCK_AS ?? 'telegram'
+const jobs = Math.max(1, Number(process.env.CRM_CHAT_UI_JOBS ?? 3))
+const only = (process.env.CRM_CHAT_UI_ONLY ?? '').split(',').map(s => s.trim()).filter(Boolean)
+const work = process.env.CRM_CHAT_UI_WORK ?? (await mkdtemp(join(tmpdir(), 'crm-ui-')))
+const shots = process.env.CRM_CHAT_UI_SHOTS ?? join(work, 'shots')
+const resultsPath = process.env.CRM_CHAT_UI_RESULTS ?? join(work, 'results.json')
+// Three apps starting at once on a busy machine (or in the build sandbox)
+// take longer than the driver's 30 s to load their page.
+process.env.CRM_CHAT_DESKTOP_LOAD_S ??= '60'
+
+// 1. Coverage: every step bound once, the shared set the network half's.
+const coverage = check(root)
+console.log(report(coverage))
+if (coverage.problems.length > 0) process.exit(1)
+
+// 2. What this run has: the mock's capabilities (it has every one), the
+// test environment's (the mock has a second session and a third account),
+// less what the shell or the pose cannot show.
+const mockCapabilities = async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'crm-ui-caps-'))
+  const { createServer } = await import('node:net')
+  const port = await new Promise((done, fail) => {
+    const probe = createServer()
+    probe.once('error', fail)
+    probe.listen(0, '127.0.0.1', () => {
+      const { port: free } = probe.address()
+      probe.close(() => done(free))
+    })
+  })
+  const host = new Host(process.env.CRM_CHAT_MOCK_HOST ?? '', dir, port)
+  try {
+    await host.start()
+    return await new Control(port).world('capabilities', {})
+  } finally {
+    await host.stop()
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+if (!existsSync(process.env.CRM_CHAT_MOCK_HOST ?? '')) {
+  console.error('integration-test-ui: CRM_CHAT_MOCK_HOST is missing (the crm-chat-mock-network binary)')
+  process.exit(1)
+}
+const mock = await mockCapabilities()
+const names = Array.isArray(mock) ? mock : (mock.names ?? mock.capabilities ?? [])
+const has = new Set([...names, 'secondSession', 'thirdAccount'])
+/** Why a capability is missing in this run, by name. */
+const missing = new Map()
+// No push service but Android's (decision 7): the desktop and web shells
+// cannot be woken by a push.
+if (shell !== 'android') {
+  for (const name of ['push', 'pushContent', 'readPush']) missing.set(name, `the ${shell} shell has no push service`)
+}
+// The page logs into the network the mock poses as the way that network
+// does: Telegram's page has no login window.
+if (pose === 'telegram') missing.set('loginWindow', "the page's Telegram login has no login window (the mock poses as Telegram)")
+for (const name of missing.keys()) has.delete(name)
+
+// 3. The scenarios, with why each is skipped, if it is.
+const scenarios = []
+for (const { name: file, feature } of loadFeatures(root)) {
+  for (const scenario of feature.scenarios) {
+    const id = `${file}: ${scenario.name}`
+    if (only.length > 0 && !only.some(part => id.includes(part))) continue
+    const needs = scenario.tags.filter(tag => tag.startsWith('needs:')).map(tag => tag.slice('needs:'.length))
+    const shells = scenario.tags.filter(tag => tag.startsWith('shell:')).map(tag => tag.slice('shell:'.length))
+    const lacking = needs.filter(need => !has.has(need))
+    const skip =
+      shell === 'web'
+        ? "the mock is not wired into the web shell yet (docs/plans/network-contract.md, \"The web shell\")"
+        : shells.length > 0 && !shells.includes(shell)
+          ? `runs on ${shells.join(', ')} only`
+          : lacking.length > 0
+            ? lacking.map(need => `@needs:${need}: ${missing.get(need) ?? 'the mock lacks it'}`).join('; ')
+            : undefined
+    scenarios.push({ id, file, name: scenario.name, line: scenario.line, background: scenario.background, steps: scenario.steps, skip })
+  }
+}
+
+// Results are keyed by "<file>: <name>", so no two may share one.
+const ids = scenarios.map(s => s.id)
+const twice = ids.filter((id, i) => ids.indexOf(id) !== i)
+if (twice.length > 0) {
+  console.error(`integration-test-ui: scenarios share a name: ${[...new Set(twice)].join('; ')}`)
+  process.exit(1)
+}
+
+// 4. Run: `jobs` workers, each its own process, taking scenarios in turn.
+await mkdir(work, { recursive: true })
+const results = new Map()
+for (const scenario of scenarios.filter(s => s.skip !== undefined)) {
+  results.set(scenario.id, { id: scenario.id, status: 'skip', reason: scenario.skip, ms: 0 })
+}
+const queue = scenarios.filter(s => s.skip === undefined)
+const total = queue.length
+console.log(`integration-test-ui: ${scenarios.length} scenarios on ${shell} (the mock as ${pose}); ${total} to run, ${scenarios.length - total} skipped; ${jobs} at a time`)
+
+const runWorker = async worker => {
+  for (;;) {
+    const scenario = queue.shift()
+    if (scenario === undefined) return
+    const assignmentPath = join(work, `assignment-${worker}.json`)
+    await writeFile(assignmentPath, JSON.stringify({ worker, shell, work, shots, scenarios: [scenario] }))
+    const child = spawn(process.execPath, [join(here, 'worker.mjs'), assignmentPath], {
+      stdio: ['ignore', 'pipe', 'inherit'],
+      env: { ...process.env, CRM_CHAT_MOCK_AS: pose },
+    })
+    let out = ''
+    child.stdout.on('data', chunk => {
+      out += String(chunk)
+    })
+    const code = await new Promise(done => child.once('exit', done))
+    const line = out.split('\n').find(l => l.startsWith('{'))
+    const result = line === undefined ? { id: scenario.id, status: 'fail', error: `the worker exited ${code} without a result`, ms: 0 } : JSON.parse(line)
+    results.set(scenario.id, result)
+    const done = [...results.values()].filter(r => r.status !== 'skip' || r.ms > 0).length
+    console.log(`${result.status.toUpperCase().padEnd(4)} [${done}/${total}] ${scenario.id} (${Math.round(result.ms / 1000)} s)${result.status === 'fail' ? `\n     at: ${result.step}\n     ${result.error}` : result.status === 'skip' ? ` — ${result.reason}` : ''}`)
+  }
+}
+await Promise.all(Array.from({ length: jobs }, (_, worker) => runWorker(worker)))
+
+// 5. Report, per feature file, then against the known gaps.
+const ordered = scenarios.map(s => results.get(s.id))
+const byFile = new Map()
+for (const [i, scenario] of scenarios.entries()) {
+  const counts = byFile.get(scenario.file) ?? { pass: 0, fail: 0, skip: 0 }
+  counts[ordered[i].status] += 1
+  byFile.set(scenario.file, counts)
+}
+console.log('\nintegration-test-ui: by feature file (pass / fail / skip)')
+for (const [file, c] of byFile) console.log(`  ${file.padEnd(40)} ${String(c.pass).padStart(3)} ${String(c.fail).padStart(3)} ${String(c.skip).padStart(3)}`)
+const sum = status => ordered.filter(r => r.status === status).length
+console.log(`  ${'total'.padEnd(40)} ${String(sum('pass')).padStart(3)} ${String(sum('fail')).padStart(3)} ${String(sum('skip')).padStart(3)}`)
+
+const gapsPath = join(here, 'known-gaps.json')
+const gaps = existsSync(gapsPath) ? JSON.parse(readFileSync(gapsPath, 'utf8')) : {}
+const known = gaps[shell] ?? {}
+const unexpected = ordered.filter(r => r.status === 'fail' && known[r.id] === undefined)
+// A gap whose reason starts "flaky:" passes or fails by timing; either
+// outcome is accepted, so it stays listed until made steady.
+const fixed = ordered.filter(r => r.status === 'pass' && known[r.id] !== undefined && !String(known[r.id]).startsWith('flaky:'))
+await writeFile(resultsPath, JSON.stringify({ shell, pose, coverage: { ...coverage, problems: coverage.problems.length }, results: ordered }, null, 2))
+console.log(`\nresults: ${resultsPath}`)
+if (unexpected.length > 0) {
+  console.log(`\n${unexpected.length} failures not in integration/ui/known-gaps.json (${shell}):`)
+  for (const r of unexpected) console.log(`  ${r.id}\n    at: ${r.step}\n    ${r.error}`)
+}
+if (fixed.length > 0) {
+  console.log(`\n${fixed.length} known gaps now pass; take them off integration/ui/known-gaps.json (${shell}):`)
+  for (const r of fixed) console.log(`  ${r.id}`)
+}
+if (process.env.CRM_CHAT_UI_WORK === undefined && process.env.CRM_CHAT_UI_KEEP !== '1') {
+  await rm(join(work, 'assignment-0.json'), { force: true })
+}
+process.exit(unexpected.length > 0 || fixed.length > 0 ? 1 : 0)

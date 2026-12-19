@@ -47,7 +47,8 @@ pub fn sample(kind: MediaKind) -> Sample {
         duration,
     };
     match kind {
-        MediaKind::Photo => make("photo.png", "image/png", png(64, 48, 0), 64, 48, 0),
+        // A camera-sized photo, so a viewer shows it large.
+        MediaKind::Photo => make("photo.png", "image/png", png(800, 600, 0), 800, 600, 0),
         MediaKind::Sticker => make("sticker.png", "image/png", png(128, 128, 1), 128, 128, 0),
         MediaKind::Video => make("video.mp4", "video/mp4", VIDEO.to_vec(), 96, 64, 2),
         MediaKind::VideoNote => make("round.mp4", "video/mp4", ROUND.to_vec(), 96, 96, 2),

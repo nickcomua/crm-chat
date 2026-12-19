@@ -344,7 +344,7 @@ export const StoredFace = Schema.Struct({
   time: Schema.String,
   preview: Schema.String,
   unread: Schema.Number,
-  receipt: Schema.Literals(['none', 'sent', 'read']),
+  receipt: Schema.Literals(['none', 'sent', 'delivered', 'read']),
   lines: Schema.Array(ChatLine),
   // Paging cursor: the oldest loaded message id. Older pages load before it.
   oldestId: Schema.optional(Schema.String),
@@ -398,7 +398,7 @@ export type ChatFace = {
   readonly time: string
   readonly preview: string
   readonly unread: number
-  readonly receipt: 'none' | 'sent' | 'read'
+  readonly receipt: 'none' | 'sent' | 'delivered' | 'read'
   readonly lines: ReadonlyArray<ChatLine>
   readonly oldestId?: string | undefined
   readonly older?: 'Idle' | 'Loading' | 'Complete' | undefined

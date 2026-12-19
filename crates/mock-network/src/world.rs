@@ -189,6 +189,14 @@ pub struct Msg {
     pub expires: Option<i32>,
 }
 
+/// The gap between one message id of a chat and the next. Message ids are
+/// opaque to the page except for Telegram's, which the mock poses as by
+/// default: there a server message's id is a multiple of 2^20 (TDLib's
+/// shape) and any other id is a send still under way, with no menu and a
+/// clock for a mark. So the mock numbers messages 2^20, 2·2^20, …, which
+/// every network reads as just an id.
+pub const ID_STEP: u64 = 1 << 20;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatData {
     pub key: String,
@@ -224,7 +232,7 @@ impl ChatData {
             members: members.iter().map(|m| (*m).to_owned()).collect(),
             owner: owner.into(),
             messages: Vec::new(),
-            next_id: 1,
+            next_id: ID_STEP,
             users: members
                 .iter()
                 .map(|m| ((*m).to_owned(), Member::default()))
@@ -648,7 +656,7 @@ impl State {
             None,
             Content::text("Welcome to the test channel"),
         );
-        let last = self.world.chats[keys::CHANNEL].next_id - 1;
+        let last = self.world.chats[keys::CHANNEL].next_id - ID_STEP;
         if let Some(channel) = self.world.chats.get_mut(keys::CHANNEL) {
             channel.member(A).read = last;
         }
@@ -703,7 +711,7 @@ impl State {
             }
             .unwrap_or_else(|| A.to_owned());
             let id = chat.next_id;
-            chat.next_id += 1;
+            chat.next_id += ID_STEP;
             chat.messages.push(Msg {
                 id,
                 from,
@@ -712,7 +720,7 @@ impl State {
                 ..Msg::default()
             });
         }
-        let last = chat.next_id - 1;
+        let last = chat.next_id - ID_STEP;
         for member in members {
             let m = chat.member(&member);
             m.read = last;
@@ -1416,7 +1424,7 @@ impl State {
             chat.request_for = None;
         }
         let id = chat.next_id;
-        chat.next_id += 1;
+        chat.next_id += ID_STEP;
         let expires = (chat.auto_delete > 0).then(|| now + chat.auto_delete);
         chat.messages.push(Msg {
             id,
@@ -1453,6 +1461,9 @@ impl State {
             return Ok(id);
         }
         if !pending {
+            if let Some(account) = who.account {
+                self.tell_sent(account, key, id);
+            }
             self.deliver(who, key, id);
         } else {
             self.refresh(key);
@@ -1570,21 +1581,29 @@ impl State {
             }
         }
         for (key, id) in sent {
-            self.tell_a(|state, acc| {
-                if acc != account {
-                    return None;
-                }
-                let chat = state.world.chats.get(&key)?;
-                let m = chat.msg(id)?;
-                let viewer = Who::device(acc);
-                Some(LiveEvent::Sent {
-                    chat_id: Self::chat_id(viewer, &key, None),
-                    old_id: id.to_string(),
-                    message: state.view_message(chat, m, viewer),
-                })
-            });
+            self.tell_sent(account, &key, id);
             self.deliver(Who::user(A), &key, id);
         }
+    }
+
+    /// Tells the session that sent message `id` that the network has it
+    /// (`LiveEvent::Sent`, the id unchanged), as Telegram does once a send
+    /// succeeds: the page keeps a send "Sending" until then.
+    fn tell_sent(&mut self, account: &str, key: &str, id: u64) {
+        self.tell_a(|state, acc| {
+            if acc != account {
+                return None;
+            }
+            let chat = state.world.chats.get(key)?;
+            let m = chat.msg(id)?;
+            let viewer = Who::device(acc);
+            let thread = m.thread.as_deref().filter(|t| t.starts_with('c'));
+            Some(LiveEvent::Sent {
+                chat_id: Self::chat_id(viewer, key, thread),
+                old_id: id.to_string(),
+                message: state.view_message(chat, m, viewer),
+            })
+        });
     }
 
     /// Reads up to `upto` in the chat (for `who`; a device in ghost mode

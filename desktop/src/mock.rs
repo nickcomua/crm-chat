@@ -3,18 +3,56 @@
 //! feature, so a release build never has it.
 //!
 //! It registers the mock with the dispatcher (`dispatch.rs`), which answers
-//! its `mock_<command>`s, and adds the test-only commands, allowed at start
-//! by `dispatch::allow` (`build.rs` puts them in the app manifest under the
-//! same feature).
+//! its commands, starts the mock's control port (`CRM_CHAT_MOCK_PORT`, for
+//! the UI half's runner, `integration/ui/`), and adds the test-only
+//! commands, allowed at start by `dispatch::allow` (`build.rs` puts them in
+//! the app manifest under the same feature).
+//!
+//! **Its identity.** The page has no "mock" network, so the mock poses as a
+//! real one: `CRM_CHAT_MOCK_AS` (a network's lowercase name), Telegram by
+//! default, whose page has every feature. It is registered after every real
+//! network, and the dispatcher keeps one network per name, the later
+//! (`Registry::new`): the mock stands in for the network it poses as, whose
+//! contract commands all reach the mock. "The UI half" in
+//! `docs/plans/network-contract.md` has the reasons.
 
 use crate::dispatch::Make;
 
 /// The test-only commands this module adds.
 pub(crate) const TEST_COMMANDS: &[&str] = &["test_shown_notices"];
 
-/// The mock's registration: its accounts in `<app data>/mock/`.
+/// The network the mock poses as: `CRM_CHAT_MOCK_AS`, else Telegram.
+fn pose() -> crm_chat_core::Network {
+    let wanted = std::env::var("CRM_CHAT_MOCK_AS").unwrap_or_default();
+    crm_chat_core::Network::ALL
+        .into_iter()
+        .find(|network| network.as_str() == wanted)
+        .unwrap_or_else(|| {
+            if !wanted.is_empty() {
+                eprintln!(
+                    "mock-network: CRM_CHAT_MOCK_AS={wanted} is no network; posing as telegram"
+                );
+            }
+            crm_chat_core::Network::Telegram
+        })
+}
+
+/// The mock's registration: its world in `CRM_CHAT_MOCK_ROOT`, else
+/// `<app data>/mock/`. Its control port starts with it.
 pub(crate) fn registration() -> Option<Make> {
-    Some(|data| std::sync::Arc::new(crm_chat_mock_network::MockNetwork::new(data.join("mock"))))
+    Some(|data| {
+        let root = std::env::var_os("CRM_CHAT_MOCK_ROOT")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| data.join("mock"));
+        let mock = crm_chat_mock_network::MockNetwork::posing_as(root, pose());
+        let control = mock.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = control.start_control().await {
+                eprintln!("mock-network: no control port: {error}");
+            }
+        });
+        std::sync::Arc::new(mock)
+    })
 }
 
 /// What notifications are up (`notifier.rs`), for a test to check without

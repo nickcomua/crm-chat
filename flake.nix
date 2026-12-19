@@ -389,59 +389,84 @@
         '';
 
         # The desktop app's binary. The wrapper and the build's name come
-        # after it (desktop), so a new commit does not rebuild it.
-        desktopBuild = craneLib.mkCargoDerivation (
-          commonArgs
-          // {
-            pname = "crm-chat-unwrapped";
-            version = "0.1.0";
-            src = appSrc;
-            inherit cargoVendorDir;
-            cargoArtifacts = cargoArtifactsApp;
-            doInstallCargoArtifacts = false;
-            nativeBuildInputs =
-              commonArgs.nativeBuildInputs
-              ++ [
-                pkgs.cargo-tauri
-                pkgs.jq
-                pkgs.patchelf
-              ];
-            buildPhaseCargoCommand = ''
-              mkdir -p web/dist
-              cp -a ${websiteBuild}/. web/dist/
-              jq 'del(.build.beforeBuildCommand)' desktop/tauri.conf.json > desktop/tauri.conf.json.new
-              mv desktop/tauri.conf.json.new desktop/tauri.conf.json
-              cargo tauri build --no-bundle
-            '';
-            installPhaseCommand = ''
-              mkdir -p $out/bin
-              install -Dm755 target/release/crm-chat-desktop $out/bin/.crm-chat-desktop-unwrapped
-              patchelf --set-rpath "${
-                pkgs.lib.makeLibraryPath [
-                  pkgs.webkitgtk_4_1
-                  pkgs.gtk3
-                  pkgs.glib
-                  pkgs.cairo
-                  pkgs.gdk-pixbuf
-                  pkgs.pango
-                  pkgs.dbus
-                  pkgs.libsoup_3
-                  pkgs.librsvg
-                  tdlib
-                  pkgs.openssl
-                  pkgs.zlib
-                ]
-              }" $out/bin/.crm-chat-desktop-unwrapped
-            '';
-          }
-        );
-        desktop =
-          pkgs.runCommand "crm-chat-0.1.0" {
+        # after it (desktop), so a new commit does not rebuild it. `features`
+        # are the app's cargo features (the UI half's build adds
+        # mock-network); `extraBins` are more binaries of the workspace to
+        # build and install beside it.
+        desktopBuildWith = {
+          pname,
+          src,
+          features ? [],
+          extraBins ? [],
+        }:
+          craneLib.mkCargoDerivation (
+            commonArgs
+            // {
+              inherit pname src;
+              version = "0.1.0";
+              inherit cargoVendorDir;
+              cargoArtifacts = cargoArtifactsApp;
+              doInstallCargoArtifacts = false;
+              nativeBuildInputs =
+                commonArgs.nativeBuildInputs
+                ++ [
+                  pkgs.cargo-tauri
+                  pkgs.jq
+                  pkgs.patchelf
+                ];
+              buildPhaseCargoCommand = ''
+                mkdir -p web/dist
+                cp -a ${websiteBuild}/. web/dist/
+                jq 'del(.build.beforeBuildCommand)' desktop/tauri.conf.json > desktop/tauri.conf.json.new
+                mv desktop/tauri.conf.json.new desktop/tauri.conf.json
+                cargo tauri build --no-bundle ${pkgs.lib.optionalString (features != []) "--features ${pkgs.lib.concatStringsSep "," features}"}
+                ${pkgs.lib.concatMapStrings (bin: ''
+                    cargo build --release --locked -p ${bin} --bin ${bin}
+                  '')
+                  extraBins}
+              '';
+              installPhaseCommand = ''
+                mkdir -p $out/bin
+                install -Dm755 target/release/crm-chat-desktop $out/bin/.crm-chat-desktop-unwrapped
+                ${pkgs.lib.concatMapStrings (bin: ''
+                    install -Dm755 target/release/${bin} $out/bin/${bin}
+                  '')
+                  extraBins}
+                patchelf --set-rpath "${
+                  pkgs.lib.makeLibraryPath [
+                    pkgs.webkitgtk_4_1
+                    pkgs.gtk3
+                    pkgs.glib
+                    pkgs.cairo
+                    pkgs.gdk-pixbuf
+                    pkgs.pango
+                    pkgs.dbus
+                    pkgs.libsoup_3
+                    pkgs.librsvg
+                    tdlib
+                    pkgs.openssl
+                    pkgs.zlib
+                  ]
+                }" $out/bin/.crm-chat-desktop-unwrapped
+              '';
+            }
+          );
+        desktopBuild = desktopBuildWith {
+          pname = "crm-chat-unwrapped";
+          src = appSrc;
+        };
+        # The app wrapped with what it needs at run time. `build` is a
+        # desktopBuildWith; its other binaries are linked beside the app.
+        wrapDesktop = name: build:
+          pkgs.runCommand name {
             nativeBuildInputs = [pkgs.makeWrapper];
-            passthru.unwrapped = desktopBuild;
+            passthru.unwrapped = build;
           } ''
             mkdir -p $out/bin
-            ln -s ${desktopBuild}/bin/.crm-chat-desktop-unwrapped $out/bin/.crm-chat-desktop-unwrapped
+            shopt -s dotglob nullglob
+            for bin in ${build}/bin/*; do
+              ln -s "$bin" $out/bin/
+            done
             # WebKitGTK plays audio and video through GStreamer. Without its
             # plugins the web process crashes as soon as a chat shows a
             # player (no appsink or autoaudiosink); libav decodes H.264/AAC.
@@ -464,6 +489,18 @@
               ])
             }"
           '';
+        desktop = wrapDesktop "crm-chat-0.1.0" desktopBuild;
+        # The UI half's app (docs/plans/network-contract.md, "The UI half"):
+        # the desktop app with the mock network behind the trait (cargo
+        # feature mock-network), and the mock's standalone host
+        # (crm-chat-mock-network), which keeps the mock's world while the app
+        # is closed. Test builds only.
+        desktopMock = wrapDesktop "crm-chat-mock-0.1.0" (desktopBuildWith {
+          pname = "crm-chat-mock-unwrapped";
+          src = srcWith "app-mock" (appDirs ++ [./crates/mock-network]) (appFiles ++ [./crates/mock-network/samples]);
+          features = ["mock-network"];
+          extraBins = ["crm-chat-mock-network"];
+        });
 
         wasm32 = craneLib.mkCargoDerivation (
           commonArgs
@@ -834,6 +871,44 @@
             exit "$status"
           ''}
         '';
+        # The UI half (integration/ui, docs/plans/network-contract.md, "The
+        # UI half"): the shared scenarios and the UI-only suite on the
+        # desktop app built with the mock network, B and the other actors
+        # over the mock's control port. Only what the runner reads: its own
+        # files, the driver, the scenarios, and the network half's bindings
+        # (the runner checks the two halves bind the same sentences).
+        uiRunner = pkgs.lib.fileset.toSource {
+          root = ./.;
+          fileset = pkgs.lib.fileset.unions [
+            ./integration/driver.mjs
+            ./integration/ui
+            ./scenarios
+            ./integration/networks/src/steps/mod.rs
+          ];
+        };
+        # What the runner needs to drive the desktop app headless.
+        uiEnv = ''
+          export PATH=${pkgs.lib.makeBinPath [pkgs.nodejs pkgs.coreutils]}:$PATH
+          export CRM_CHAT_DESKTOP_APP=${desktopMock}/bin/crm-chat-desktop
+          export CRM_CHAT_MOCK_HOST=${desktopMock}/bin/crm-chat-mock-network
+          export CRM_CHAT_WEBDRIVER=${pkgs.webkitgtk_4_1}/bin/WebKitWebDriver
+          export CRM_CHAT_XVFB=${pkgs.xvfb}/bin/Xvfb
+          export CRM_CHAT_PULSEAUDIO=${pkgs.pulseaudio}/bin/pulseaudio
+          export PLAYWRIGHT_CORE=${pkgs.playwright-driver}/index.mjs
+        '';
+        # `nix run .#integration-test-ui`: CRM_CHAT_SHELL picks the shell
+        # (desktop by default; android with a device on adb, opt-in; web is
+        # not wired yet), CRM_CHAT_UI_ONLY some scenarios, CRM_CHAT_UI_JOBS
+        # how many run at once. Results and screenshots of failures go under
+        # CRM_CHAT_UI_WORK (default ~/.cache/crm-chat/ui).
+        integrationTestUi = pkgs.writeShellScript "crm-chat-integration-test-ui" ''
+          set -euo pipefail
+          ${uiEnv}
+          export CRM_CHAT_SHELL=''${CRM_CHAT_SHELL:-desktop}
+          export CRM_CHAT_UI_WORK=''${CRM_CHAT_UI_WORK:-''${XDG_CACHE_HOME:-$HOME/.cache}/crm-chat/ui}
+          mkdir -p "$CRM_CHAT_UI_WORK"
+          exec ${pkgs.nodejs}/bin/node ${uiRunner}/integration/ui/run.mjs ${uiRunner}
+        '';
         loginTestAccount = pkgs.writeShellScript "crm-chat-login-test-account" ''
           set -euo pipefail
           export PATH=${
@@ -955,6 +1030,7 @@
           {
             inherit website wasm32 tdlib;
             inherit desktop;
+            desktop-mock = desktopMock;
             website-pages = websitePages;
             default = desktop;
           }
@@ -1005,6 +1081,35 @@
               statix check $src
               touch $out
             '';
+          # The UI half's coverage alone: every step of every feature bound
+          # once with its UI meaning, the shared set the network half's.
+          integration-ui-coverage = pkgs.runCommand "crm-chat-integration-ui-coverage" {} ''
+            ${pkgs.nodejs}/bin/node ${uiRunner}/integration/ui/coverage.mjs ${uiRunner}
+            touch $out
+          '';
+          # The UI half on the desktop app with the mock network: fails on a
+          # scenario that fails and is not in integration/ui/known-gaps.json,
+          # and on a known gap that now passes.
+          integration-ui = pkgs.runCommand "crm-chat-integration-ui" {} ''
+            ${uiEnv}
+            export HOME=$TMPDIR/home
+            export XDG_RUNTIME_DIR=$TMPDIR/runtime
+            export XDG_CONFIG_HOME=$TMPDIR/config
+            export XDG_DATA_HOME=$TMPDIR/data
+            export XDG_CACHE_HOME=$TMPDIR/cache
+            mkdir -p "$HOME" "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
+            chmod 700 "$XDG_RUNTIME_DIR"
+            # The sandbox has no network, only loopback, where the mock is.
+            # GLib's netlink monitor (WebKit's navigator.onLine) would say
+            # offline, and the page "Waiting for network…" throughout; its
+            # base monitor takes the network as there.
+            export GIO_USE_NETWORK_MONITOR=base
+            export CRM_CHAT_SHELL=desktop
+            export CRM_CHAT_UI_WORK=$TMPDIR/ui
+            mkdir -p "$CRM_CHAT_UI_WORK"
+            node ${uiRunner}/integration/ui/run.mjs ${uiRunner}
+            touch $out
+          '';
           inherit website wasm32 desktop;
           website-pages = websitePages;
           # The APK. The NDK and build tools exist for x86_64 hosts only.
@@ -1213,6 +1318,10 @@
             integration-test-features = {
               type = "app";
               program = "${integrationTestFeatures}";
+            };
+            integration-test-ui = {
+              type = "app";
+              program = "${integrationTestUi}";
             };
             login-test-account = {
               type = "app";

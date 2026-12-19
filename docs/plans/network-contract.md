@@ -568,6 +568,177 @@ report `Progress` (upload on `send_media`, download on `file_path`).
 ### Not yet
 
 - Not built for wasm (the web shell): the world uses `std` files and
-  tokio. The control server would need a host outside the page there.
-- Not wired into any shell or `nix flake check`; the shell dispatcher
-  enables it behind a cargo feature.
+  tokio. The control server would need a host outside the page there
+  (see "The web shell" under "The UI half").
+- In the desktop shell behind the `mock-network` feature
+  (`.#desktop-mock`) and in `nix flake check` through the UI half; not
+  yet in the Android shell.
+
+## The UI half
+
+`integration/ui/` runs the shared scenarios (`scenarios/*.feature`) and
+the UI-only suite (`scenarios/ui-only/*.feature`) on a shell from
+`integration/driver.mjs`, with the mock behind the trait. B, "A
+elsewhere" and C are the mock's peers, driven over its control port; A is
+the shell, driven through its page as a user would.
+
+    nix run .#integration-test-ui                  # desktop
+    CRM_CHAT_UI_ONLY='receipts.feature' nix run .#integration-test-ui
+    CRM_CHAT_SHELL=android nix run .#integration-test-ui   # opt-in, a device on adb
+
+`nix flake check` runs it as `integration-ui` (and the coverage check
+alone as `integration-ui-coverage`).
+
+### The runner
+
+- **Gherkin.** `gherkin.mjs` is a small parser of its own (no Gherkin
+  package is in the offline npm set): Feature, Background, Rule,
+  Scenario, Scenario Outline with tagged and named Examples (expanded; an
+  outline whose title has no `<name>` takes its row's values in brackets,
+  so every scenario has its own name), tags, tables and doc strings.
+- **Sentences.** `sentence.mjs` builds the same patterns from the
+  `{placeholder}` sentences as the network half's `sentence.rs`
+  (`{text}`, `{chat}`, `{msg}`, `{kind}`, `{n}`, … and `within N
+  seconds`). `steps/shared.mjs` binds every shared sentence with its UI
+  meaning (the UI column of `STEPS.md`); `steps/ui-only.mjs` binds the
+  UI-only suite with regular expressions.
+- **Coverage.** `coverage.mjs` fails when a step of any feature matches no
+  binding or more than one, when the shared set differs from the
+  sentences the network half binds (`bind!` in
+  `integration/networks/src/steps/mod.rs`), when a UI-only binding matches
+  no step, or when a shared binding is pending. A UI-only binding may be
+  `pending(reason)`: its scenarios fail, saying what is not bound yet.
+- **Isolation.** Each scenario is its own worker process with its own
+  world: a fresh profile, a fresh mock root and a free control port. So
+  the UI half needs no run nonce (the network half's, for its shared real
+  accounts): nothing outlives a scenario. `CRM_CHAT_UI_JOBS` (default 3)
+  run side by side.
+- **The world across restarts.** While the shell runs, its mock owns the
+  world and serves the control port (`desktop/src/mock.rs` starts it on
+  `CRM_CHAT_MOCK_PORT`, the world in `CRM_CHAT_MOCK_ROOT`). While A is
+  offline (the shell closed) the standalone `crm-chat-mock-network` host
+  serves the same root and port, and `/world/shutdown` hands the world back
+  before the shell starts again. So "B sends while A is offline" is the
+  same world the shell finds on restart.
+- **What the shell shows.** Notifications come from the shell's notifier
+  through the test-only `test_shown_notices` command; receipts, marks and
+  reads B sees come from the mock's record (`/peer/<who>/view`).
+- **Skips.** A scenario is skipped, with the reason, when it needs what the
+  run lacks: `@needs:push`, `pushContent` and `readPush` on desktop and
+  web (no push service there; Android only), `loginWindow` while the mock
+  poses as Telegram (Telegram's login has no web page), and `@shell:` tags.
+- **Known gaps.** `integration/ui/known-gaps.json` lists, per shell, the
+  scenarios that fail today, each with why. The run fails on a failure not
+  listed and on a listed one that passes, so the list only shrinks; a
+  reason starting `flaky:` accepts either outcome. Results (JSON) and a
+  screenshot plus the page's HTML of each failure go under
+  `CRM_CHAT_UI_WORK`.
+
+### The mock's identity
+
+The page has no "mock" network, and the core's `Network` enum has none.
+Three ways were weighed:
+
+1. A `Network::Mock` in the core, with the page's generic network path.
+   Rejected: that path has no QR, code or password login and fewer
+   features than Telegram's, so the UI half would test a page nobody uses,
+   and the enum (and its ts-rs types) would carry a test-only member.
+2. A mock that keeps its own name and a page that treats it as Telegram.
+   Rejected: test knowledge in the page.
+3. **The mock poses as a real network (chosen).** `desktop/src/mock.rs`
+   builds `MockNetwork::posing_as(root, network)` with `CRM_CHAT_MOCK_AS`
+   (a network's lowercase name; Telegram by default, whose page path has
+   every feature, and whose page arguments the dispatcher already
+   accepts). The mock is registered after every real network, and the
+   dispatcher now keeps one network per name, the later
+   (`Registry::new`, `dispatch.rs`, with a test): the mock stands in for
+   the network it poses as, so it cannot collide with that network once it
+   is on the trait too. It exists only in a build with the
+   `mock-network` feature (`.#desktop-mock`), never in a release.
+
+Posing as Telegram made two facts of Telegram's page the mock's:
+
+- Message ids are multiples of 2^20 (TDLib's shape; the page treats any
+  other id as a send under way, with no menu). The mock numbers messages
+  in steps of 2^20 (`ID_STEP`), an opaque id to every other network.
+- A send stays "Sending" until `LiveEvent::Sent`. The mock sends it (the
+  id unchanged) to the sending session once the network has the message.
+
+It also marks links in a text as `Url` entities, as Telegram's server
+does, and its sample photo is camera-sized (800×600).
+
+### The web shell
+
+Not run yet: the mock is native (`std` files, tokio, a TCP control
+port) and the web shell's networks run in the page (wasm, workers), so
+there is no seam to put it behind. The plan:
+
+1. Move the dispatcher's `call` (`desktop/src/dispatch.rs`) out of the
+   Tauri crate into a small crate both the desktop shell and a test host
+   use.
+2. A test host (native, `crm-chat-mock-network` grown a little) serves
+   that `call` over HTTP on 127.0.0.1 next to the control port.
+3. A test-only build flag in the page (`VITE_CRM_CHAT_TEST_INVOKE`, off
+   in release) makes its invoke POST `{command, args}` to that host instead
+   of calling the in-page networks, and `test_shown_notices` read the
+   page's notifier.
+4. The runner then drives the website (Chromium through Playwright, as
+   driver.mjs already does) with the same bindings; `CRM_CHAT_SHELL=web`
+   stops skipping.
+
+Until then `CRM_CHAT_SHELL=web` skips every scenario, saying so.
+
+### Results
+
+First runs, desktop shell, the mock as Telegram (2026-12-19): 287
+scenarios (197 shared, 90 UI-only); 41 skipped (push, the login window,
+touch and Android-only steps). Coverage: 1425 steps, 521 bindings (296
+shared, equal to the network half's; 225 UI-only, 48 of them pending).
+
+| run | pass | fail | skip |
+| --- | --- | --- | --- |
+| local, `nix run .#integration-test-ui` (4 jobs) | 173 | 73 | 41 |
+| of which shared scenarios | 143 | 25 | 29 |
+| of which UI-only | 30 | 48 | 12 |
+| `nix flake check` sandbox, before the restart on a page that did not load | 150 | 96 | 41 |
+| `nix flake check` sandbox (`integration-ui` passes: every failure a known gap) | 168 | 78 | 41 |
+
+Fixed while wiring it (they failed at first):
+
+- Receipts: the page had no Delivered mark; it shows two grey checks now
+  (`Delivered`), between Sent and Read (`threadView.ts`, `shellView.ts`).
+- The mock: Telegram-shaped message ids, `LiveEvent::Sent`,
+  `message_actions` (edit only one's own, Telegram's reactions), links as
+  `Url` entities, a camera-sized sample photo.
+
+What fails, by cause (`integration/ui/known-gaps.json` has each of the 83,
+with the step and the error; 12 of them `flaky:`):
+
+- **Not bound yet (26, UI-only):** the player (playing, paused, rate,
+  Seek drags, the waveform), recording a round video message, the
+  viewer's video player, pixel checks (a round video's edge, a photo
+  bubble's padding), sending through the paper clip while watching the
+  upload, Downloads.
+- **The page lacks it:** message requests (Telegram's page has no
+  requests list); a forward from an account hidden in forwards (the mock
+  has no such sender).
+- **Media progress:** upload and download rings on 70 MB files, a restart
+  mid-upload, and a GIF sent (the page shows it as a video) do not show
+  what the steps look for.
+- **Others to look at:** a forward to A's own notes (the copy does not
+  show there), paging back through history and Go to first message, the
+  forum topic thread opening from the topic list, a channel
+  opened by link showing Join, ghost mode's local read (the badge stays),
+  an album's unread count, the poll creation dialog, Auto-delete's
+  submenu, the Send menu's schedule picker, emoji images and animation,
+  spoiler veiling in the chat list, search results, the profile's shared
+  Links and Files tabs' Show in chat.
+
+The build sandbox (`nix flake check`) differs a little from a local run:
+it has no network, so `GIO_USE_NETWORK_MONITOR=base` keeps WebKit's
+`navigator.onLine` true; and now and then an app's page never loads there
+(about one start in fifteen), so the runner waits 60 s
+(`CRM_CHAT_DESKTOP_LOAD_S`) and starts the app again, twice at most.
+Scenarios whose outcome differs between the two (links in messages,
+sending media) are listed as `flaky:` until made steady.
+

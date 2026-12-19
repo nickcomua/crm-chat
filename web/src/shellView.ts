@@ -297,7 +297,7 @@ const openChat = (model: Model): Option.Option<Chat> =>
 
 const receipt = (
   unread: number,
-  mark: 'none' | 'sent' | 'read',
+  mark: 'none' | 'sent' | 'delivered' | 'read',
   muted: boolean,
   h: Html.H<Message>,
 ) => {
@@ -315,6 +315,15 @@ const receipt = (
         '-mr-0.5 flex shrink-0 text-tg-primary group-[.chat-row-selected]/row:text-tg-selected-text',
       )
       .attrs({ role: 'img', 'aria-label': 'Read' })
+      .children(checksIcon(h))
+  }
+  // Delivered to the other side's device, not read yet: two grey checks.
+  if (mark === 'delivered') {
+    return h.span
+      .class(
+        '-mr-0.5 flex shrink-0 text-tg-muted group-[.chat-row-selected]/row:text-tg-selected-text',
+      )
+      .attrs({ role: 'img', 'aria-label': 'Delivered' })
       .children(checksIcon(h))
   }
   if (mark === 'sent') {
