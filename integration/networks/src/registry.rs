@@ -62,6 +62,18 @@ pub fn registry() -> Vec<Entry> {
             },
             self_test: false,
         },
+        // `tiktok/test-a`, `tiktok/test-b`: single accounts as the crate's
+        // CLI saves them (`session.json` in the directory).
+        Entry {
+            name: "tiktok",
+            open: |dir| {
+                Box::pin(async move {
+                    let root = accounts_root("tiktok", &dir, crm_chat_tiktok::session::FILE)?;
+                    Ok(Arc::new(crm_chat_tiktok::page::Accounts::new(root)) as Arc<dyn Network>)
+                })
+            },
+            self_test: false,
+        },
     ]
 }
 
@@ -178,5 +190,6 @@ mod tests {
         assert!(picked[0].self_test);
         assert!(pick("self-test, carrier-pigeon", root).is_err());
         assert!(pick("", root).is_err(), "nothing configured there");
+        assert!(pick("tiktok", root).is_ok());
     }
 }

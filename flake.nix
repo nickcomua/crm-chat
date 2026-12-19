@@ -586,6 +586,7 @@
                 # The networks the network half runs (its registry).
                 ./crates/instagram
                 ./crates/whatsapp
+                ./crates/tiktok
               ] [
                 ./web/src/generated/core.ts
                 # crm-chat-network's vocabulary test reads the page's list.

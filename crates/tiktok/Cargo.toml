@@ -7,6 +7,7 @@ description = "TikTok accounts over TikTok's web IM protocol: QR login, chats, m
 
 [dependencies]
 crm-chat-core = { path = "../core" }
+crm-chat-network = { path = "../network" }
 base64 = "0.23"
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 getrandom = "0.3"

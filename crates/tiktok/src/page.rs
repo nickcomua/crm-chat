@@ -207,6 +207,18 @@ impl Accounts {
         Ok(self.live(id).await?.account())
     }
 
+    /// How the account's connection stands now.
+    pub async fn connection(&self, id: &str) -> Result<core::Connection, String> {
+        Ok(self.live(id).await?.state())
+    }
+
+    /// The device's network may have changed: looks at TikTok now rather
+    /// than at the next turn.
+    pub async fn network_changed(&self, id: &str) -> Result<(), String> {
+        self.live(id).await?.look_now();
+        Ok(())
+    }
+
     pub async fn chat_previews(&self, id: &str) -> Result<Vec<core::ChatPreview>, String> {
         Ok(self.live(id).await?.previews())
     }

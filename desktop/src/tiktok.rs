@@ -30,9 +30,14 @@ fn accounts(app: &tauri::AppHandle) -> Result<Arc<Accounts>, String> {
         .app_data_dir()
         .map_err(|_| "could not resolve the desktop data directory".to_owned())?
         .join("tiktok");
-    Ok(Arc::clone(
-        ACCOUNTS.get_or_init(|| Arc::new(Accounts::new(root))),
-    ))
+    Ok(accounts_at(root))
+}
+
+/// The accounts under `root` (the app data directory's `tiktok`), made if
+/// they are not yet: the dispatcher (`dispatch.rs`) and these commands share
+/// one instance.
+pub(crate) fn accounts_at(root: std::path::PathBuf) -> Arc<Accounts> {
+    Arc::clone(ACCOUNTS.get_or_init(|| Arc::new(Accounts::new(root))))
 }
 
 /// Opens TikTok's login page in a window (`tiktok_login.rs`).
