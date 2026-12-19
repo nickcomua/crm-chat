@@ -633,6 +633,17 @@ pub async fn marked_deleted(w: &mut World, a: Args) -> Result<()> {
     })
 }
 
+/// Whether two reactions are the same emoji: a network may drop the
+/// variation selector (Instagram answers "❤" for "❤️").
+pub(crate) fn same_emoji(a: &str, b: &str) -> bool {
+    let bare = |text: &str| {
+        text.chars()
+            .filter(|c| *c != '\u{fe0f}')
+            .collect::<String>()
+    };
+    bare(a) == bare(b)
+}
+
 pub async fn reaction(w: &mut World, a: Args, side: Side) -> Result<()> {
     let message = a.msg(0)?;
     let emoji = a.text(1).to_owned();
@@ -641,7 +652,7 @@ pub async fn reaction(w: &mut World, a: Args, side: Side) -> Result<()> {
         let r = found
             .reactions
             .iter()
-            .find(|r| r.emoji == emoji)
+            .find(|r| same_emoji(&r.emoji, &emoji))
             .ok_or_else(|| anyhow!("no {emoji} on it: {:?}", found.reactions))?;
         match side {
             Side::A => ensure!(r.chosen, "the {emoji} is not A's"),
@@ -812,10 +823,16 @@ pub enum Mark {
 }
 
 /// Whether id `a` is at or below `b` (numbers when both are).
-fn at_or_below(id: &str, mark: &str) -> bool {
-    match (id.parse::<i64>(), mark.parse::<i64>()) {
+/// Whether a chat's `read_outbox` mark covers `message`, as the page reads
+/// it (`isRead` in `web/src/threadView.ts`): the newest read message's id
+/// where ids are numbers (Telegram), else the time in Unix seconds up to
+/// which the other side has read (WhatsApp, Instagram). A mark that is no
+/// number names the one message.
+pub(crate) fn read_up_to(message: &crm_chat_core::Message, mark: &str) -> bool {
+    match (message.id.parse::<i64>(), mark.parse::<i64>()) {
         (Ok(id), Ok(mark)) => id <= mark,
-        _ => id == mark,
+        (Err(_), Ok(mark)) => i64::from(message.date) <= mark,
+        _ => message.id == mark,
     }
 }
 
@@ -836,8 +853,7 @@ pub async fn mark(w: &mut World, a: Args, mark: Mark, positive: bool) -> Result<
                     .rev()
                     .find(|m| m.outgoing)
                     .map(|m| m.id.clone());
-                let read = (!row.read_outbox.is_empty()
-                    && at_or_below(&found.id, &row.read_outbox))
+                let read = (!row.read_outbox.is_empty() && read_up_to(&found, &row.read_outbox))
                     || (newest_own.as_deref() == Some(found.id.as_str())
                         && row.receipt == Receipt::Read);
                 match mark {

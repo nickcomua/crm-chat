@@ -165,6 +165,8 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
         pinned: thread.is_pin.unwrap_or(false),
         request: folder == "PENDING",
         read_outbox,
+        read_at_ms: my_watermark.unwrap_or_default(),
+        last_outgoing: newest_shown.is_some_and(|m| m.sender_fbid == people.me),
         legacy_id: thread.thread_id.clone().unwrap_or_default(),
     }
 }

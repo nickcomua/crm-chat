@@ -46,6 +46,9 @@ const CHAT_PAGE: u32 = 50;
 const CHAT_PAGES: usize = 10;
 const HISTORY_LIMIT: u32 = 40;
 const OLDER_PAGE: u32 = 60;
+/// At most this many unread chats have their messages counted at a
+/// connect (`Live::count_unread`); the others show one.
+const COUNTED: usize = 20;
 /// How often a changed chat list is written while the account runs.
 const SAVE_EVERY: Duration = Duration::from_secs(30);
 const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
@@ -196,6 +199,7 @@ impl Overview {
         chat.text = text;
         chat.date = chat.date.max(message.date);
         let count = self.unread.entry(chat.id.clone()).or_default();
+        chat.last_outgoing = message.outgoing;
         if message.outgoing {
             *count = 0;
             chat.unread = false;
@@ -297,6 +301,10 @@ struct Live {
     opened: Mutex<HashSet<String>>,
     /// Ends the live session, for the next to start at once (`network_changed`).
     restart: Arc<Notify>,
+    /// Cuts the live session without a word, as a lost network does (the
+    /// network half's `drop_connections`): it ends as dropped, and the
+    /// account connects again after the usual wait.
+    cut: Arc<Notify>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -537,6 +545,29 @@ fn picture_key(url: &str) -> Option<String> {
     ))
 }
 
+/// How many of a chat's newest messages (`newest_first`) came from others
+/// after this account's read mark (`read_at`, Unix milliseconds).
+fn unread_after(newest_first: &[Message], read_at: i64) -> i32 {
+    let count = newest_first
+        .iter()
+        .take_while(|message| message.date.saturating_mul(1000) > read_at)
+        .filter(|message| !message.outgoing)
+        .count();
+    i32::try_from(count).unwrap_or(i32::MAX)
+}
+
+/// The row's mark on this account's newest message: read once someone
+/// else has read up to it (`read_outbox`, Unix seconds), else sent.
+fn receipt(chat: &Chat) -> core::Receipt {
+    if !chat.last_outgoing {
+        core::Receipt::None
+    } else if chat.read_outbox > 0 && chat.read_outbox >= chat.date {
+        core::Receipt::Read
+    } else {
+        core::Receipt::Sent
+    }
+}
+
 /// A chat-list row.
 fn preview(account: &str, chat: &Chat, unread: i32, photo: Option<i32>) -> core::ChatPreview {
     core::ChatPreview {
@@ -544,7 +575,7 @@ fn preview(account: &str, chat: &Chat, unread: i32, photo: Option<i32>) -> core:
         text: chat.text.clone(),
         date: clamp(chat.date),
         unread: if chat.unread { unread.max(1) } else { 0 },
-        receipt: core::Receipt::None,
+        receipt: receipt(chat),
         draft: String::new(),
         photo,
         mini: None,
@@ -616,6 +647,7 @@ impl Live {
             cursors: Mutex::new(HashMap::new()),
             opened: Mutex::new(HashSet::new()),
             restart: Arc::new(Notify::new()),
+            cut: Arc::new(Notify::new()),
         }
     }
 
@@ -761,6 +793,7 @@ impl Live {
             overview.replace_chats(chats);
             before
         };
+        self.count_unread(client, &before).await;
         self.save(true);
         diag!("connected: {listed} chats listed");
         Ok(before)
@@ -777,9 +810,43 @@ impl Live {
             overview.merge_chats(page.chats);
             before
         };
+        self.count_unread(client, &before).await;
         self.save(false);
         diag!("reconnected");
         Ok(before)
+    }
+
+    /// Counts the unread messages of the chats that are unread and moved
+    /// since `before` (each chat's date before the list was read again):
+    /// Instagram's inbox says only whether a chat is unread, so what came
+    /// while there was no connection would count as one message. Their
+    /// newest page's messages from others after this account's read mark
+    /// are; at most `COUNTED` chats are read so.
+    async fn count_unread(&self, client: &Client, before: &HashMap<String, i64>) {
+        let due: Vec<(String, i64)> = lock(&self.overview)
+            .chats
+            .iter()
+            .filter(|chat| {
+                chat.unread
+                    && chat.read_at_ms > 0
+                    && before.get(&chat.id).is_none_or(|date| chat.date > *date)
+            })
+            .take(COUNTED)
+            .map(|chat| (chat.id.clone(), chat.read_at_ms))
+            .collect();
+        for (chat_id, read_at) in due {
+            let page = match client.history(&chat_id, None, HISTORY_LIMIT).await {
+                Ok(page) => page,
+                Err(error) => {
+                    diag!("counting a chat's unread failed: {}", error.kind());
+                    continue;
+                }
+            };
+            let count = unread_after(&page.messages, read_at);
+            if count > 0 {
+                lock(&self.overview).unread.insert(chat_id, count);
+            }
+        }
     }
 
     /// The chats the page has opened that moved since `before` (each
@@ -1336,18 +1403,21 @@ async fn session(live: &std::sync::Weak<Live>, open: &Opener, start: Start) -> E
         Ok(stream) => stream,
         Err(error) => return ended(error),
     };
-    let restart = match live.upgrade() {
+    let (restart, cut) = match live.upgrade() {
         Some(account) => {
             account.connected(client.clone());
             // The push address, when it changed since Instagram was last told.
             crate::push::on_connect(account.dir.clone(), client.clone());
-            account.restart.clone()
+            (account.restart.clone(), account.cut.clone())
         }
         None => return Ended::Dropped,
     };
     let restarted = restart.notified();
     tokio::pin!(restarted);
     restarted.as_mut().enable();
+    let cut = cut.notified();
+    tokio::pin!(cut);
+    cut.as_mut().enable();
     if let (Some(before), Some(account)) = (before, live.upgrade()) {
         account.catch_up(&client, &before).await;
     }
@@ -1357,6 +1427,11 @@ async fn session(live: &std::sync::Weak<Live>, open: &Opener, start: Start) -> E
             () = &mut restarted => {
                 stream.close().await;
                 return Ended::Restarted(client);
+            }
+            () = &mut cut => {
+                // Gone without a goodbye: the socket is dropped, not closed.
+                drop(stream);
+                return Ended::Dropped;
             }
         };
         let Some(account) = live.upgrade() else {
@@ -1878,6 +1953,18 @@ impl Accounts {
         Ok(())
     }
 
+    /// Cuts account `id`'s live session from this side without a word, as
+    /// a lost network does (the network half's `drop_connections`): the
+    /// account says it waits for the network, then connects again by
+    /// itself.
+    #[cfg(feature = "testing")]
+    pub(crate) async fn drop_connections(&self, id: &str) -> Result<(), String> {
+        let live = self.live(id).await?;
+        live.client()?;
+        live.cut.notify_waiters();
+        Ok(())
+    }
+
     /// Instagram keeps no drafts on the web: nothing to do.
     pub async fn set_draft(&self, id: &str, chat_id: &str, _text: &str) -> Result<(), String> {
         self.live(id).await?;
@@ -2214,6 +2301,8 @@ mod tests {
             pinned: false,
             request: false,
             read_outbox: 0,
+            read_at_ms: 0,
+            last_outgoing: false,
             legacy_id: String::new(),
         }
     }
@@ -2239,6 +2328,49 @@ mod tests {
 
     fn temp_root() -> PathBuf {
         std::env::temp_dir().join(format!("crm-chat-ig-page-{}", uuid::Uuid::new_v4()))
+    }
+
+    #[test]
+    fn the_row_marks_this_accounts_newest_message_read_once_seen() {
+        let mut row = chat("900", 100, false);
+        assert_eq!(receipt(&row), core::Receipt::None);
+        row.last_outgoing = true;
+        assert_eq!(receipt(&row), core::Receipt::Sent);
+        row.read_outbox = 99;
+        assert_eq!(receipt(&row), core::Receipt::Sent);
+        row.read_outbox = 100;
+        assert_eq!(receipt(&row), core::Receipt::Read);
+        // A message in, then one out: the new one is not read yet.
+        let mut overview = overview();
+        overview.chats[0].read_outbox = 100;
+        let mut out = message("mid.$o", "900", Vec::new());
+        out.outgoing = true;
+        out.date = 200;
+        assert!(overview.message(&out, "hi".into()));
+        assert_eq!(receipt(&overview.chats[0]), core::Receipt::Sent);
+    }
+
+    #[test]
+    fn the_messages_from_others_after_the_read_mark_are_unread() {
+        let at = |id: &str, date: i64, outgoing: bool| {
+            let mut message = message(id, "900", Vec::new());
+            message.date = date;
+            message.outgoing = outgoing;
+            message
+        };
+        // Newest first, as Instagram gives a page.
+        let page = [
+            at("5", 1_000_050, false),
+            at("4", 1_000_040, true),
+            at("3", 1_000_030, false),
+            at("2", 1_000_020, false),
+            at("1", 1_000_010, false),
+        ];
+        assert_eq!(unread_after(&page, 1_000_015_000), 3);
+        // Read in the second the message came: it is read.
+        assert_eq!(unread_after(&page, 1_000_050_000), 0);
+        assert_eq!(unread_after(&page, 0), 4);
+        assert_eq!(unread_after(&[], 0), 0);
     }
 
     #[test]

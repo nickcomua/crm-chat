@@ -1,0 +1,537 @@
+//! Instagram behind the network contract (`crm-chat-network`,
+//! `docs/plans/network-contract.md`): [`Accounts`] as a
+//! [`crm_chat_network::Network`], each method the inherent one of the same
+//! name (which the desktop shell's `instagram_link_media` and login window
+//! still call).
+//!
+//! - Login is the window kind: `begin_login(Window)` answers
+//!   `AuthStep::Window`, the shell opens [`login_page`](Network::login_page)
+//!   and hands what the window holds to
+//!   [`finish_window`](Network::finish_window) until Instagram has let the
+//!   person in (the checks of `desktop/src/instagram_login.rs`).
+//! - Push: the address is registered with Instagram (`push.rs`), and a
+//!   message's push carries its text, so [`pushed`](Network::pushed) shows
+//!   it from the push and the chat list as last kept, without connecting.
+//!   Its group is keyed as [`notices`](Network::notices) keys the chat's
+//!   (`notices::group_of` of the page's chat id), with the message's date as
+//!   the notice's id, so the catch-up after the wake replaces it rather than
+//!   adding a second.
+//! - Read receipts both ways: `mark_read` tells Instagram the chat is seen,
+//!   and the other side's seen mark comes as the chat's `read_outbox` (Unix
+//!   seconds: Instagram's message ids are not numbers).
+//! - Group chats; voice messages are sendable; a message's link can be
+//!   downloaded ([`LinkDownloads`]). No edits, deletes, typing, drafts or
+//!   mute from here: Instagram's web protocol as this crate speaks it has
+//!   none of them yet.
+
+use std::path::PathBuf;
+
+use crm_chat_core::{
+    Account, AuthStep, ChatPreview, Connection, LinkMedia, LiveEvent, MediaKind, Message,
+    NoticeGroup, PushAddress, SendOptions, Upload,
+};
+use crm_chat_network::{
+    notices, Error, LinkDownloads, LinkSlot, LoginInput, LoginKind, LoginMethod, LoginPage,
+    Network, Result, WindowLogin,
+};
+
+use crate::page::{valid_id, Accounts, LinkTarget};
+use crate::{BrowserIdentity, Cookie, CookieJar, REQUIRED_COOKIES};
+
+/// Instagram's login page, where the login window opens.
+pub const LOGIN_PAGE: &str = "https://www.instagram.com/accounts/login/";
+
+/// Where the login window may go: Instagram's pages, and the frames its
+/// login puts its own checks in.
+const LOGIN_SITES: [&str; 2] = ["instagram.com", "fbsbx.com"];
+
+/// The paths of a login still under way: Instagram may set the session's
+/// cookies before it asks for a code or who the person is, and they are
+/// good only once the person is through.
+const LOGIN_STEPS: [&str; 11] = [
+    "/accounts/login",
+    "/accounts/two_factor",
+    "/accounts/password",
+    "/accounts/recovery",
+    "/accounts/emailsignup",
+    "/accounts/suspended",
+    "/accounts/disabled",
+    "/auth_platform",
+    "/challenge",
+    "/consent",
+    "/two_step_verification",
+];
+
+/// Whether the login window has left the login: an https page of
+/// Instagram's own site, not one of its login steps.
+fn past_login(url: &str) -> bool {
+    let Ok(url) = url::Url::parse(url) else {
+        return false;
+    };
+    url.scheme() == "https"
+        && matches!(url.host_str(), Some("www.instagram.com" | "instagram.com"))
+        && !LOGIN_STEPS.iter().any(|step| url.path().starts_with(step))
+}
+
+/// The window's cookies as the session keeps them: a domain cookie with its
+/// leading dot.
+fn jar(cookies: Vec<crm_chat_network::WindowCookie>) -> CookieJar {
+    CookieJar::new(
+        cookies
+            .into_iter()
+            .map(|cookie| Cookie {
+                domain: match cookie.domain.as_str() {
+                    "" | "instagram.com" => ".instagram.com".to_owned(),
+                    _ => cookie.domain,
+                },
+                name: cookie.name,
+                value: cookie.value,
+                path: if cookie.path.is_empty() {
+                    "/".to_owned()
+                } else {
+                    cookie.path
+                },
+                expires: cookie.expires,
+                secure: cookie.secure,
+                http_only: cookie.http_only,
+            })
+            .collect(),
+    )
+}
+
+fn identity(identity: crm_chat_network::BrowserIdentity) -> BrowserIdentity {
+    BrowserIdentity {
+        user_agent: identity.user_agent,
+        client_hints: identity.client_hints,
+        accept_language: if identity.accept_language.is_empty() {
+            BrowserIdentity::default().accept_language
+        } else {
+            identity.accept_language
+        },
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Network for Accounts {
+    fn network(&self) -> crm_chat_core::Network {
+        crm_chat_core::Network::Instagram
+    }
+
+    async fn restore(&self) -> Result<Vec<Account>> {
+        Ok(Accounts::restore(self).await?)
+    }
+
+    async fn close(&self) {
+        Accounts::close(self).await;
+    }
+
+    async fn logout(&self, id: &str) -> Result<()> {
+        Ok(Accounts::logout(self, id).await?)
+    }
+
+    async fn load_account(&self, id: &str) -> Result<Account> {
+        Ok(Accounts::load_account(self, id).await?)
+    }
+
+    fn login_kinds(&self) -> &'static [LoginKind] {
+        &[LoginKind::Window]
+    }
+
+    async fn begin_login(&self, id: &str, method: LoginMethod) -> Result<AuthStep> {
+        valid_id(id)?;
+        match method {
+            LoginMethod::Window => Ok(AuthStep::Window { id: id.to_owned() }),
+            LoginMethod::Qr | LoginMethod::Phone { .. } => {
+                Err(Error::new("Instagram logs in on its own page only"))
+            }
+        }
+    }
+
+    async fn submit(&self, _id: &str, _input: LoginInput) -> Result<AuthStep> {
+        Err(Error::new("Instagram asks for codes on its own page"))
+    }
+
+    async fn poll(&self, id: &str) -> Result<AuthStep> {
+        Ok(Accounts::poll(self, id)
+            .await?
+            .unwrap_or_else(|| AuthStep::Window { id: id.to_owned() }))
+    }
+
+    fn login_page(&self) -> Option<LoginPage> {
+        Some(LoginPage {
+            url: LOGIN_PAGE.to_owned(),
+            cookie_sites: LOGIN_SITES.iter().map(|site| (*site).to_owned()).collect(),
+            storage: Vec::new(),
+        })
+    }
+
+    async fn finish_window(&self, id: &str, login: WindowLogin) -> Result<Option<AuthStep>> {
+        if !past_login(&login.url) {
+            return Ok(None);
+        }
+        let cookies = jar(login.cookies);
+        let has = |name: &str| cookies.get(name).is_some_and(|value| !value.is_empty());
+        if !REQUIRED_COOKIES.iter().all(|name| has(name)) {
+            return Ok(None);
+        }
+        Ok(Accounts::finish_login(self, id, cookies, identity(login.identity)).await?)
+    }
+
+    async fn connection(&self, id: &str) -> Result<Connection> {
+        Ok(Accounts::connection(self, id).await?)
+    }
+
+    async fn network_changed(&self, id: &str) -> Result<()> {
+        Ok(Accounts::network_changed(self, id).await?)
+    }
+
+    async fn chat_previews(&self, id: &str) -> Result<Vec<ChatPreview>> {
+        Ok(Accounts::chat_previews(self, id).await?)
+    }
+
+    async fn messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        before: Option<&str>,
+    ) -> Result<Vec<Message>> {
+        Ok(Accounts::messages(self, id, chat_id, before).await?)
+    }
+
+    async fn updates(&self, id: &str, first: bool) -> Result<Vec<LiveEvent>> {
+        Ok(Accounts::updates(self, id, first).await?)
+    }
+
+    /// Instagram has neither silent nor scheduled sends: `options` is not
+    /// read.
+    async fn send_message(
+        &self,
+        id: &str,
+        chat_id: &str,
+        text: &str,
+        reply_to: Option<&str>,
+        _options: &SendOptions,
+    ) -> Result<Message> {
+        Ok(Accounts::send_message(self, id, chat_id, text, reply_to).await?)
+    }
+
+    async fn mark_read(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<()> {
+        Ok(Accounts::mark_read(self, id, chat_id, message_ids).await?)
+    }
+
+    async fn react(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+        emoji: &str,
+        add: bool,
+    ) -> Result<()> {
+        Ok(Accounts::react(self, id, chat_id, message_id, emoji, add).await?)
+    }
+
+    /// Instagram keeps no drafts on the web: nothing is kept.
+    async fn set_draft(&self, id: &str, chat_id: &str, text: &str) -> Result<()> {
+        Ok(Accounts::set_draft(self, id, chat_id, text).await?)
+    }
+
+    async fn file(&self, id: &str, file_id: i32) -> Result<String> {
+        Ok(Accounts::file(self, id, file_id).await?)
+    }
+
+    async fn file_path(&self, id: &str, file_id: i32) -> Result<String> {
+        Ok(Accounts::file_path(self, id, file_id).await?)
+    }
+
+    async fn upload_part(
+        &self,
+        id: &str,
+        part: Option<&str>,
+        offset: u64,
+        data: &str,
+    ) -> Result<String> {
+        Ok(Accounts::upload_part(self, id, part, offset, data).await?)
+    }
+
+    async fn upload_abort(&self, id: &str, part: &str) -> Result<()> {
+        Ok(Accounts::upload_abort(self, id, part).await?)
+    }
+
+    async fn send_media(&self, id: &str, chat_id: &str, upload: Upload) -> Result<Message> {
+        Ok(Accounts::send_media(self, id, chat_id, upload).await?)
+    }
+
+    fn sendable(&self) -> &'static [MediaKind] {
+        &[
+            MediaKind::Photo,
+            MediaKind::Video,
+            MediaKind::Animation,
+            MediaKind::Audio,
+            MediaKind::Document,
+            MediaKind::Voice,
+        ]
+    }
+
+    async fn set_push_address(&self, id: &str, address: Option<PushAddress>) -> Result<()> {
+        Ok(Accounts::set_push_address(self, id, address).await?)
+    }
+
+    /// The push's message, from the push and the chat list as last kept:
+    /// nothing for a push that is not a message, or is in a chat not known
+    /// yet or muted. Keyed as [`notices`](Network::notices) keys the chat.
+    async fn pushed(&self, id: &str, payload: &str) -> Result<Vec<NoticeGroup>> {
+        valid_id(id)?;
+        Ok(Accounts::pushed(self, id, payload)
+            .await
+            .map(|mut group| {
+                group.group = notices::group_of(&group.chat_id);
+                group
+            })
+            .into_iter()
+            .collect())
+    }
+
+    fn pushes(&self) -> bool {
+        true
+    }
+
+    fn push_content(&self) -> bool {
+        true
+    }
+
+    fn read_receipts(&self) -> bool {
+        true
+    }
+
+    fn groups(&self) -> bool {
+        true
+    }
+
+    /// Cuts the account's live session from this side without a word to
+    /// the page: the account waits for the network and connects again by
+    /// itself, as after any other drop.
+    #[cfg(feature = "testing")]
+    async fn drop_connections(&self, id: &str) -> Result<()> {
+        Ok(Accounts::drop_connections(self, id).await?)
+    }
+
+    fn link_downloads(&self) -> Option<&dyn LinkDownloads> {
+        Some(self)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl LinkDownloads for Accounts {
+    async fn link_target(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<Box<dyn LinkSlot>> {
+        Ok(Box::new(
+            Accounts::link_target(self, id, chat_id, message_id).await?,
+        ))
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl LinkSlot for LinkTarget {
+    fn file(&self, index: usize) -> Result<(i32, PathBuf)> {
+        Ok(LinkTarget::file(self, index)?)
+    }
+
+    fn staging(&self) -> PathBuf {
+        LinkTarget::staging(self)
+    }
+
+    fn progress(&self, file_id: i32, done: i64, total: i64, complete: bool) {
+        LinkTarget::progress(self, file_id, done, total, complete);
+    }
+
+    async fn kept(&self, url: &str) -> Result<Option<Message>> {
+        Ok(LinkTarget::kept(self, url)?)
+    }
+
+    async fn keep(&self, media: LinkMedia) -> Result<Message> {
+        Ok(LinkTarget::keep(self, media)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use crm_chat_network::WindowCookie;
+
+    use super::*;
+
+    fn accounts() -> (Accounts, PathBuf) {
+        let root =
+            std::env::temp_dir().join(format!("crm-chat-ig-network-{}", uuid::Uuid::new_v4()));
+        (Accounts::new(&root), root)
+    }
+
+    fn cookie(name: &str, domain: &str) -> WindowCookie {
+        WindowCookie {
+            name: name.to_owned(),
+            value: "1".to_owned(),
+            domain: domain.to_owned(),
+            path: "/".to_owned(),
+            expires: None,
+            secure: true,
+            http_only: true,
+        }
+    }
+
+    fn window(url: &str, cookies: Vec<WindowCookie>) -> WindowLogin {
+        WindowLogin {
+            url: url.to_owned(),
+            cookies,
+            identity: crm_chat_network::BrowserIdentity {
+                user_agent: "Mozilla/5.0".to_owned(),
+                client_hints: Vec::new(),
+                accept_language: String::new(),
+                time_zone: String::new(),
+            },
+            stored: BTreeMap::new(),
+            late: false,
+        }
+    }
+
+    #[test]
+    fn what_instagram_has() {
+        let (accounts, _) = accounts();
+        let network: &dyn Network = &accounts;
+        assert_eq!(network.network(), crm_chat_core::Network::Instagram);
+        assert_eq!(network.login_kinds(), [LoginKind::Window]);
+        let capabilities = network.capabilities();
+        // The page's row for Instagram (`web/src/networks.ts`).
+        assert_eq!(capabilities.page_features(), ["voice"]);
+        for name in [
+            "loginWindow",
+            "push",
+            "pushContent",
+            "readReceipts",
+            "groups",
+            "linkMedia",
+        ] {
+            assert!(capabilities.has(name), "{name}");
+        }
+        for name in ["edit", "delete", "typing", "ghost", "silent", "readPush"] {
+            assert!(!capabilities.has(name), "{name}");
+        }
+        let page = network.login_page().expect("a login window");
+        assert_eq!(page.url, LOGIN_PAGE);
+        assert_eq!(page.cookie_sites, ["instagram.com", "fbsbx.com"]);
+    }
+
+    #[tokio::test]
+    async fn login_is_the_window_until_instagram_lets_the_person_in() {
+        let (accounts, root) = accounts();
+        let network: &dyn Network = &accounts;
+        let window_step = AuthStep::Window { id: "a".to_owned() };
+        assert_eq!(
+            network.begin_login("a", LoginMethod::Window).await,
+            Ok(window_step.clone())
+        );
+        assert!(network.begin_login("a", LoginMethod::Qr).await.is_err());
+        assert!(network
+            .begin_login("../a", LoginMethod::Window)
+            .await
+            .is_err());
+        let code = LoginInput::Code {
+            code: "1".to_owned(),
+        };
+        assert!(network.submit("a", code).await.is_err());
+        assert_eq!(network.poll("a").await, Ok(window_step));
+        let full = || {
+            vec![
+                cookie("sessionid", ".instagram.com"),
+                cookie("csrftoken", "instagram.com"),
+                cookie("ds_user_id", ".instagram.com"),
+            ]
+        };
+        // Still on a login step, off the site, or without the session's
+        // cookies: not yet.
+        for (url, cookies) in [
+            (LOGIN_PAGE, full()),
+            ("https://www.instagram.com/challenge/1/", full()),
+            ("https://www.instagram.com/accounts/two_factor", full()),
+            ("https://www.fbsbx.com/captcha/", full()),
+            ("http://www.instagram.com/", full()),
+            ("about:blank", full()),
+            (
+                "https://www.instagram.com/",
+                vec![
+                    cookie("sessionid", ".instagram.com"),
+                    cookie("csrftoken", ".instagram.com"),
+                ],
+            ),
+        ] {
+            let said = network.finish_window("a", window(url, cookies)).await;
+            assert_eq!(said, Ok(None), "{url}");
+        }
+        assert!(!root.exists(), "nothing is kept before the login is done");
+    }
+
+    #[test]
+    fn the_window_cookies_become_the_sessions() {
+        let jar = jar(vec![
+            cookie("sessionid", "instagram.com"),
+            cookie("csrftoken", ".instagram.com"),
+            cookie("mid", "www.instagram.com"),
+        ]);
+        let domains: Vec<&str> = jar.cookies().iter().map(|c| c.domain.as_str()).collect();
+        assert_eq!(
+            domains,
+            [".instagram.com", ".instagram.com", "www.instagram.com"]
+        );
+        assert!(past_login("https://www.instagram.com/"));
+        assert!(past_login("https://www.instagram.com/accounts/onetap/"));
+        assert!(past_login("https://instagram.com/direct/inbox/"));
+        assert!(!past_login("https://notinstagram.com/"));
+    }
+
+    #[tokio::test]
+    async fn a_push_is_keyed_as_the_catch_up_keys_its_chat() {
+        let (accounts, root) = accounts();
+        let dir = root.join("acc");
+        let cookies = CookieJar::import(
+            r#"{"sessionid":"s","csrftoken":"c","ds_user_id":"1001"}"#,
+            ".instagram.com",
+        )
+        .unwrap();
+        crate::Session::from_cookies(cookies, BrowserIdentity::default())
+            .and_then(|session| session.save(&dir))
+            .unwrap();
+        let overview = serde_json::json!({
+            "userId": "1001",
+            "chats": [{
+                "id": "900", "kind": "Dialog", "title": "Ann",
+                "members": [{"id": "2002", "username": "ann", "name": "Ann"}],
+                "text": "", "date": 1797687900, "unread": true, "muted": false,
+                "pinned": false, "request": false, "read_outbox": 0, "legacy_id": ""
+            }]
+        });
+        std::fs::write(
+            dir.join("overview.json"),
+            serde_json::to_vec(&overview).unwrap(),
+        )
+        .unwrap();
+        let network: &dyn Network = &accounts;
+        let push = r#"{"type":"direct_v2_text","time":1797687946,"message":"hello there","t":"ann","params":{"t_id":"1","s":"2002","u":"1001"}}"#;
+        let groups = network.pushed("acc", push).await.expect("read");
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].chat_id, "acc:900");
+        // The key and notice id `notices` gives the same chat and message.
+        assert_eq!(groups[0].group, notices::group_of("acc:900"));
+        assert_eq!(groups[0].notices[0].id, 1_797_687_946);
+        let like = push.replace("direct_v2_text", "like");
+        assert_eq!(network.pushed("acc", &like).await, Ok(Vec::new()));
+        assert!(network.pushed("../x", push).await.is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

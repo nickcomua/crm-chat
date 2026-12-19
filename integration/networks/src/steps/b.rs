@@ -418,6 +418,7 @@ pub async fn typing(w: &mut World, a: Args, activity: Activity, in_chat: bool) -
 pub async fn presence(w: &mut World, _: Args, online: bool) -> Result<()> {
     if online {
         w.b.go_online().await?;
+        crate::world::ready(w.b_other.network.as_ref(), &w.b_other.id, w.run.connect).await;
         w.start_b_pump();
         if let Some(status) = w.b_other.network.online_status() {
             let _ = status.set_online(&w.b_other.id, true).await;

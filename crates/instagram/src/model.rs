@@ -51,6 +51,14 @@ pub struct Chat {
     /// has, or Instagram did not say).
     #[serde(default)]
     pub read_outbox: i64,
+    /// Unix milliseconds up to which this account has read (0 when
+    /// Instagram did not say): what came after, from others, is unread.
+    #[serde(default)]
+    pub read_at_ms: i64,
+    /// The newest message is this account's: the row shows whether the
+    /// others have read it.
+    #[serde(default)]
+    pub last_outgoing: bool,
     /// The thread's long legacy id (`thread_id`), which pushes name it by;
     /// "" when Instagram did not say.
     #[serde(default, skip_serializing_if = "String::is_empty")]

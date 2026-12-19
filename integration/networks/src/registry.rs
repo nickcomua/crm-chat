@@ -29,15 +29,65 @@ pub struct Entry {
 
 /// Every network the runner can run.
 pub fn registry() -> Vec<Entry> {
-    vec![Entry {
-        name: "self-test",
-        open: |_| {
-            Box::pin(async {
-                Ok(Arc::new(crm_chat_network::testing::Everything::default()) as Arc<dyn Network>)
-            })
+    vec![
+        Entry {
+            name: "self-test",
+            open: |_| {
+                Box::pin(async {
+                    Ok(Arc::new(crm_chat_network::testing::Everything::default())
+                        as Arc<dyn Network>)
+                })
+            },
+            self_test: true,
         },
-        self_test: true,
-    }]
+        Entry {
+            name: "instagram",
+            open: |dir| {
+                Box::pin(async move {
+                    let root = accounts_root("instagram", &dir, "session.json")?;
+                    Ok(Arc::new(crm_chat_instagram::page::Accounts::new(root)) as Arc<dyn Network>)
+                })
+            },
+            self_test: false,
+        },
+    ]
+}
+
+/// The directory a network's `Accounts` is built on for `dir`. A saved
+/// account's directory (`a/`, `b/`, holding `marker`, its session) is one
+/// account, while the crate keeps one account per subdirectory of its
+/// root: so the root is a fresh private directory holding only a link to
+/// it, named as the directory (the account id is `a`, `b`, …), and
+/// `restore` opens that account alone. Any other directory (`login/`, made
+/// empty by the login scenarios) is the root itself.
+pub fn accounts_root(network: &str, dir: &Path, marker: &str) -> Result<PathBuf> {
+    if !dir.join(marker).is_file() {
+        return Ok(dir.to_owned());
+    }
+    let name = dir
+        .file_name()
+        .ok_or_else(|| anyhow::anyhow!("{} names no account", dir.display()))?;
+    let root = std::env::temp_dir().join(format!(
+        "crm-chat-network-half-{network}-{}-{}",
+        std::process::id(),
+        name.to_string_lossy()
+    ));
+    let link = root.join(name);
+    if !link.exists() {
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&root)?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir, &link)?;
+        #[cfg(not(unix))]
+        anyhow::bail!("linking an account directory needs a Unix system");
+    }
+    Ok(root)
 }
 
 /// The entries `CRM_CHAT_NETWORKS` (comma-separated) picks; every one
@@ -80,6 +130,31 @@ pub fn pick(wanted: &str, root: &Path) -> Result<Vec<Entry>> {
 #[cfg(test)]
 mod tests {
     use super::pick;
+
+    #[test]
+    fn an_account_directory_gets_a_root_of_its_own() {
+        let dir = std::env::temp_dir().join(format!(
+            "crm-chat-network-half-registry-test-{}",
+            std::process::id()
+        ));
+        let account = dir.join("a");
+        std::fs::create_dir_all(&account).expect("made");
+        // No session: the directory is a root (a login's).
+        assert_eq!(
+            super::accounts_root("test", &account, "session.json").expect("root"),
+            account
+        );
+        std::fs::write(account.join("session.json"), "{}").expect("written");
+        let root = super::accounts_root("test", &account, "session.json").expect("root");
+        assert_ne!(root, account);
+        assert!(root.join("a").join("session.json").is_file());
+        assert_eq!(
+            super::accounts_root("test", &account, "session.json").expect("again"),
+            root
+        );
+        std::fs::remove_dir_all(&root).expect("removed");
+        std::fs::remove_dir_all(&dir).expect("removed");
+    }
 
     #[test]
     fn networks_are_picked_by_name() {

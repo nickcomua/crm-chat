@@ -145,8 +145,8 @@ mod android {
     // asked what is unread. Before that, a push that carries its message is
     // shown as it says (`networkPushed`). A network on the trait
     // (`crate::dispatch`) goes through it and the one notifier
-    // (`crate::notifier`); WhatsApp, Messenger and Instagram, until they
-    // are, through `with_accounts!` and `crate::notices`.
+    // (`crate::notifier`); WhatsApp, until it is, through `with_accounts!`
+    // and `crate::notices` (whose Messenger arm the trait now goes before).
 
     /// The longest a woken account gets to catch up before it is asked.
     const CATCH_UP: std::time::Duration = crate::notifier::CATCH_UP;
@@ -187,10 +187,6 @@ mod android {
                 }
                 "messenger" => {
                     let $accounts = crate::messenger::accounts_at(data.join("messenger"));
-                    tauri::async_runtime::block_on(async { $body })
-                }
-                "instagram" => {
-                    let $accounts = crate::instagram::accounts_at(data.join("instagram"));
                     tauri::async_runtime::block_on(async { $body })
                 }
                 _ => Err("no notifications for this network".to_owned()),
@@ -266,22 +262,8 @@ mod android {
             let out = groups(text_of(outcome));
             return answer(&mut env, out);
         }
-        let group = match network.as_str() {
-            "instagram" => {
-                let accounts =
-                    crate::instagram::accounts_at(PathBuf::from(&data_dir).join("instagram"));
-                tauri::async_runtime::block_on(accounts.pushed(&account, &payload))
-            }
-            _ => None,
-        };
-        let shown = group
-            .map(|mut group| {
-                group.group = crate::notices::group_of(&group.chat_id);
-                group
-            })
-            .into_iter()
-            .collect::<Vec<_>>();
-        let out = groups(Ok(shown));
+        // No network off the trait reads its pushes.
+        let out = groups(Ok(Vec::new()));
         answer(&mut env, out)
     }
 

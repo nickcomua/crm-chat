@@ -261,6 +261,29 @@ impl cucumber::World for World {
     }
 }
 
+/// Waits, at most `limit`, until account `id` is connected: a network
+/// whose `restore` connects behind the list (Instagram, Messenger) answers
+/// its history only then. An account that does not connect is left to the
+/// step that needs it to say so.
+pub async fn ready(network: &dyn Network, id: &str, limit: Duration) {
+    let _: Result<()> = eventually!(limit, {
+        let state = network.connection(id).await?;
+        // Waiting for the network, connecting or updating: not yet. Ready,
+        // or a state that will not change by waiting: done.
+        anyhow::ensure!(
+            !matches!(
+                state,
+                Connection::WaitingForNetwork
+                    | Connection::ConnectingToProxy
+                    | Connection::Connecting
+                    | Connection::Updating
+            ),
+            "{state:?}"
+        );
+        Ok(())
+    });
+}
+
 pub fn peer(name: &str, other: &Other, mention: &str) -> AccountPeer {
     let mut peer = AccountPeer::new(name, other.network.clone(), other.id.clone());
     if let Some(direct) = &other.direct {
@@ -279,6 +302,7 @@ impl World {
         let b_other = run.b.clone();
         // B may have been left offline by the scenario before.
         let _ = b_other.network.restore().await;
+        ready(b_other.network.as_ref(), &b_other.id, run.connect).await;
         let b = Arc::new(peer("B", &b_other, &run.config.mention));
         let elsewhere = run
             .elsewhere

@@ -5,11 +5,17 @@ edition = "2021"
 publish = false
 description = "Instagram Direct over Instagram's web protocol"
 
+[features]
+# `Network::drop_connections` for the network half of the scenario tests.
+testing = ["crm-chat-network/testing"]
+
 [dependencies]
 base64 = "0.23"
 cookie = "0.18"
 # The page model the app's `instagram_*` commands answer with (`page.rs`).
 crm-chat-core = { path = "../core" }
+# The network contract (`network.rs`).
+crm-chat-network = { path = "../network" }
 hex = "0.4"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # rustls with ring, no aws-lc: the crate also builds for Android, and TDLib

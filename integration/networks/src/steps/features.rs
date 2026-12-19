@@ -292,7 +292,11 @@ pub async fn b_sees_reaction(w: &mut World, a: Args, present: bool) -> Result<()
             .reactions
             .iter()
             .filter(|r| r.count > i32::from(r.chosen))
-            .filter(|r| emoji.as_ref().is_none_or(|e| &r.emoji == e))
+            .filter(|r| {
+                emoji
+                    .as_ref()
+                    .is_none_or(|e| super::checks::same_emoji(&r.emoji, e))
+            })
             .count();
         ensure!((from_a > 0) == present, "B sees {:?}", found.reactions);
         Ok(())
@@ -307,13 +311,6 @@ pub enum BMark {
     Pinned,
 }
 
-fn at_or_below(id: &str, mark: &str) -> bool {
-    match (id.parse::<i64>(), mark.parse::<i64>()) {
-        (Ok(id), Ok(mark)) => id <= mark,
-        _ => id == mark,
-    }
-}
-
 pub async fn b_sees_mark(w: &mut World, a: Args, mark: BMark, positive: bool) -> Result<()> {
     let message = a.msg(0)?;
     let conversation = w.b_conversation(&w.chat_of(&message))?;
@@ -324,7 +321,7 @@ pub async fn b_sees_mark(w: &mut World, a: Args, mark: BMark, positive: bool) ->
                 let found = w.b_find(&message).await?;
                 let newest_own = view.messages.iter().rev().find(|m| m.outgoing);
                 (!view.preview.read_outbox.is_empty()
-                    && at_or_below(&found.id, &view.preview.read_outbox))
+                    && super::checks::read_up_to(&found, &view.preview.read_outbox))
                     || (newest_own.is_some_and(|m| m.id == found.id)
                         && view.preview.receipt == Receipt::Read)
             }

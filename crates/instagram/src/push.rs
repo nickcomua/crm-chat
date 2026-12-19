@@ -444,6 +444,8 @@ mod tests {
             pinned: false,
             request: false,
             read_outbox: 0,
+            read_at_ms: 0,
+            last_outgoing: false,
             legacy_id: legacy.into(),
         }
     }

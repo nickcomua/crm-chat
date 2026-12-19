@@ -62,7 +62,9 @@ pub async fn main() -> Result<bool> {
     let mut outcomes = Vec::new();
     for entry in pick(&wanted, &root)? {
         for run in prepare(&entry, &root).await? {
-            outcomes.push(run_one(run, &dir, only.as_deref()).await);
+            outcomes.push(run_one(run.clone(), &dir, only.as_deref()).await);
+            // No test account stays connected after its runs.
+            close(&run).await;
         }
     }
     println!("\nThe network half:");
@@ -86,6 +88,15 @@ pub async fn main() -> Result<bool> {
         ok &= outcome.failed == 0 && outcome.errors == 0;
     }
     Ok(ok)
+}
+
+/// Closes every account of a run: A, B, A elsewhere and the stranger.
+async fn close(run: &Run) {
+    let others = [Some(&run.b), run.elsewhere.as_ref(), run.third.as_ref()];
+    run.a.close().await;
+    for other in others.into_iter().flatten() {
+        other.network.close().await;
+    }
 }
 
 /// One cucumber run over the scenario files of `dir` (not its
