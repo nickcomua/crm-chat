@@ -136,3 +136,302 @@ listed at the end).
   Telegram's API credentials).
 - Push and notifications in the trait.
 - Where the mock lives and how a test scripts it.
+
+## The trait (as built)
+
+`crates/network` (package `crm-chat-network`, a workspace member). No
+network, shell or page uses it yet; the migration (decision 11) is next.
+
+### Layout
+
+- `lib.rs`: `Network`, the core trait, and `MaybeSendSync`.
+- `capabilities.rs`: one trait per optional feature.
+- `vocabulary.rs`: `Capabilities` and the capability names.
+- `login.rs`: `LoginMethod`, `LoginInput`, `LoginPage`, `WindowLogin`
+  (with `WindowCookie` and `BrowserIdentity`).
+- `notices.rs`: notifications made from the chat list, moved from
+  `desktop/src/notices.rs` with its tests (`group_of`, `unread`, `group`,
+  `incoming`, `from_chats`, `caught_up`, `after_catching_up`). The desktop
+  copy stays until the shell dispatches through the trait.
+- `error.rs`: `Error` and `Result`.
+- `peer.rs` (feature `testing`, also built in the crate's own tests):
+  `Peer`, `Conversation`, `PeerView`, and `AccountPeer`, the network half's
+  peer over a second `Network`.
+- `testing.rs` (crate tests only): `Bare`, an in-memory core, and
+  `Everything`, which has every capability. They show the traits work as
+  `dyn`. They are not the mock network.
+
+### Async and `dyn`
+
+The crate uses `async-trait`, which was already in `Cargo.lock`. Every
+method returns a boxed future, so `Arc<dyn Network>` and `&dyn Edits` work.
+Native async functions in traits are not dyn-compatible, so they are not
+used. On native targets the futures are `Send`, and `MaybeSendSync` (a
+supertrait of every trait) means `Send + Sync`, which Tauri and tokio need.
+On `target_os = "emscripten"` (the Telegram browser build, which has one
+thread and non-`Send` futures, see `crates/telegram/src/rt.rs`) the traits
+are `async_trait(?Send)` and `MaybeSendSync` asks nothing. Each trait and
+each implementation carries both `cfg_attr` lines. The crate re-exports
+`async_trait`. It has no runtime dependency: `notices::caught_up` takes the
+caller's `sleep`. Checked: the crate builds natively and for
+`wasm32-unknown-unknown`. The emscripten cfg has not been compiled, because
+the dev shell has no emscripten std.
+
+### Errors
+
+`Error` wraps the text the page shows. It serialises as the bare string,
+so the page sees what it saw before. `From<String>` and `From<&str>` let `?`
+convert a network crate's `String` errors, so migrating is mechanical.
+`From<Error> for String` lets the shells keep answering strings. It is a
+type rather than `String` so that kinds the tests or a dispatcher need
+(unknown account, logged out) can be added later without changing any
+signature. `Error::unsupported(name)` is the only kind so far.
+
+### The core trait
+
+`Network`. Construction is outside the trait: Telegram's API id and hash
+are given when it is built. Every account method takes `id` first.
+
+- Identity: `network() -> crm_chat_core::Network`.
+- Accounts: `restore`, `close`, `logout`, `load_account`.
+- Login: `begin_login(id, LoginMethod {Qr | Phone{phone} | Window})`,
+  `submit(id, LoginInput {Code | Password})`, `poll(id)`, all answering
+  `AuthStep`. Then `login_page() -> Option<LoginPage>` (default `None`) and
+  `finish_window(id, WindowLogin) -> Option<AuthStep>` (default error).
+- State: `connection`, `network_changed` (default `Ok`).
+- Chats: `chat_previews`, `messages(id, chat_id, before)` (oldest first),
+  `updates(id, first)`.
+- Sending and reading: `send_message(id, chat_id, text, reply_to,
+  &SendOptions)`, `mark_read`, `react`, `set_draft`, and `message_actions`.
+  The default `message_actions` is derived from the capabilities.
+- Files: `file`, `file_path`, `upload_part`, `upload_abort`, `send_media`,
+  and `sendable() -> &[MediaKind]`. The default is photo, video, GIF,
+  audio and document.
+- Push: `set_push_address`, `pushed(id, payload)` (default empty), and
+  `notices(id)`. The default `notices` is `notices::from_chats`: unread,
+  not muted, not Saved, the last 5 incoming oldest first, the FNV group key,
+  and the preview line as a fallback. Also `reply_from_notice(id, chat_id,
+  text)` and `read_from_notice(id, chat_id)` (default: send, then mark the
+  newest 20 incoming read, as `desktop/src/push.rs` does), and
+  `catch_up_grace()` (default 800 ms; WhatsApp's is 2.5 s).
+- Behaviours: `pushes()`, `sends_silently()`, `ghost()` (all default
+  `false`).
+- `capabilities() -> Capabilities` (default `Capabilities::of(self)`).
+- Capability accessors, all default `None`.
+
+### Capabilities and vocabulary
+
+Accessor, then trait, then name. The names in **bold** are the page's
+`FEATURES`, with the page's own spelling.
+
+| Accessor | Trait | Name |
+|---|---|---|
+| `edits` | `Edits` | `edit` |
+| `deletes` | `Deletes` | `delete` |
+| `delete_chats` | `DeleteChats` | `deleteChat` |
+| `forwards` | `Forwards` | `forward` |
+| `resending` | `Resend` | `resend` |
+| `albums` | `Albums` | `albums` |
+| `typing` | `Typing` | `typing` |
+| `online_status` | `OnlineStatus` | `presence` |
+| `message_pins` | `MessagePins` | `pinMessages` |
+| `pin_chats` | `PinChats` | **`pinChats`** |
+| `archive` | `Archive` | **`archive`** |
+| `mute` | `Mute` | **`mute`** |
+| `mark_unread` | `MarkUnread` | **`markUnread`** |
+| `auto_delete` | `AutoDelete` | **`autoDelete`** |
+| `search` | `Search` | `search` |
+| `jump` | `Jump` (`messages_around`, `messages_after`) | `jump` |
+| `polls` | `Polls` | **`polls`** |
+| `scheduling` | `Scheduling` | **`scheduled`** |
+| `stickers` | `Stickers` | **`stickers`** |
+| `custom_emojis` | `CustomEmojis` | `customEmoji` |
+| `forums` | `Forums` | `forums` |
+| `comments` | `Comments` | `comments` |
+| `joining` | `Joining` | `join` |
+| `profiles` | `Profiles` | `profile` |
+| `saved` | `SavedMessages` | **`savedMessages`** |
+| `saved_topic_list` | `SavedTopics` | `savedTopics` |
+| `link_downloads` | `LinkDownloads` (answers a `Box<dyn LinkSlot>`) | `linkMedia` |
+| `backups` | `Backup` | `backup` |
+| `backfill` | `Backfill` | **`firstMessage`** |
+| `translation` | `Translate` | `translate` |
+| `details` | `Details` | `details` |
+| `kept_deletes` | `DeletedMessages` | `kept` |
+| `secret_media` | `SecretMedia` (`open_secret`, `keep`) | `secretMedia` |
+| `listened` | `Listened` (`open_content`) | `listened` |
+| `approve_login` | `ApproveLogin` (`confirm_qr`) | `approveLogin` |
+
+Some names come from behaviours rather than traits:
+
+- **`silent`** from `sends_silently`.
+- **`ghost`** from `ghost`.
+- **`voice`** when `MediaKind::Voice` is in `sendable`.
+- **`roundVideo`** when `MediaKind::VideoNote` is in `sendable`.
+- `push` from `pushes`.
+
+`Capabilities::page_features()` gives the network's row of `featuresOf`,
+in the page's order. A test reads `web/src/networks.ts` and checks that
+`FEATURES` matches the crate's `PAGE_FEATURES`. The scenario tag
+`@needs:<name>` uses these names. `second-session` is not a capability: it
+belongs to the test harness. Capability methods copy Telegram's signatures
+with `String` errors changed to `Error`.
+
+### Peer
+
+`Peer` covers what a scenario step can make the other side do and what it
+observes:
+
+- Actions: `send`, `reply(to_text)`, `edit(text, new_text)`, `delete(text,
+  for_everyone)`, `react(text, emoji)`, `read`, `typing(Activity)`,
+  `go_offline`, `go_online`, `push_to_a`.
+- Observations: `view -> PeerView {preview, messages}`, plus the defaults
+  `received` and `receipt`.
+
+Every method takes a `Conversation` (`Direct`, or `Group(title)`), and
+messages are found by their text, as the scenarios write them.
+`AccountPeer` implements `Peer` over an `Arc<dyn Network>`:
+
+- `go_offline` is `close`, and `go_online` is `restore`.
+- `push_to_a` is a no-op, because real networks push when the peer sends.
+- An action that needs a capability the network lacks fails with
+  `Error::unsupported(name)`.
+
+### Decided while building, open to review
+
+- `Error` is a newtype over the page's string (see above), not `String`.
+- Login: `finish_window` answers `Option<AuthStep>` (`None` means the
+  window is not logged in yet), as Messenger and Instagram do today.
+  `WindowLogin` is generic for all networks: the URL, cookies,
+  `BrowserIdentity` with the time zone, the page-storage values the network
+  asked for (TikTok's keys) and a `late` flag. `LoginPage` lets the network
+  name its page, cookie sites and storage keys, so the shell's per-network
+  login-window code can shrink. Telegram's `confirm_qr` is a capability
+  (`ApproveLogin`), not a login step.
+- `poll` always answers an `AuthStep`. The `Option` that Messenger,
+  Instagram and TikTok return maps to `AuthStep::Window`.
+- Notification reply and read take a `chat_id` rather than Telegram's
+  group number. Telegram's adapter maps the chat to its group.
+  `notices(id)` is per account and complete. Telegram's current
+  `notices()` is across accounts and answers what changed since the last
+  call, so its adapter must reshape that.
+- Waiting until the account has caught up is not inside `notices`. It is
+  `notices::after_catching_up`, using the network's `catch_up_grace`,
+  because the crate has no timer of its own.
+- `message_actions` is in the core, with a default derived from the
+  capabilities.
+- Behaviours (`pushes`, `sends_silently`, `ghost`, `sendable`) are methods
+  returning `bool` or a slice, not marker traits.
+- Ghost mode is treated as a promise from the network (it never reads,
+  types or shows online on its own), not as calls.
+- Accessors whose names would clash with their trait's method are renamed:
+  `resending`, `saved`, `saved_topic_list`, `backups`, `translation`,
+  `kept_deletes`.
+- `Joining::add_member` takes the user id as a string (Telegram takes an
+  `i64`).
+- `LinkDownloads` puts Telegram's `linked::Target` and Instagram's
+  `LinkTarget` behind one `LinkSlot` trait. `kept(url)` answers the message.
+- Left out of the trait, because they are shell-side or test-only:
+  - `save_file` (shell: `file_path` plus a copy);
+  - `link_media_sites`;
+  - Telegram's `me`, `private_chat`, `prove_application_credentials`,
+    `enable_push` and `open_for_push` (construction or Android plumbing).
+- Not yet run in `nix flake check`. Adding `-p crm-chat-network` to the
+  `cargoTests` derivation in `flake.nix` needs `crates/network` and
+  `web/src/networks.ts` in its source.
+
+## Reconciled with the scenarios
+
+These decisions are settled. They bring `crates/network` in line with
+`scenarios/STEPS.md` and close the open points listed there.
+
+1. **`Peer` covers every step marked †.**
+   - New sending actions:
+     - `send_media(chat, PeerMedia {kind, name, bytes, caption, duration})`;
+     - `send_album`;
+     - `send_sticker(chat, pack)`, which sends the pack's first sticker;
+     - `send_poll(chat, &NewPoll)`, which covers quizzes too (`quiz`,
+       `correct`, `explanation`), so there is no separate `send_quiz`;
+     - `send_mentioning_a(chat, text)`.
+   - New actions on existing messages:
+     - `vote(chat, question, option)`;
+     - `forward(from, text, to)`;
+     - `pin(chat, text, pinned)`;
+     - `open_content(chat, text)`, which opens secret media through
+       `SecretMedia` and plays other media through `Listened`.
+   - `react` now takes an `add` flag. `false` takes the reaction back, so
+     there is no separate `unreact`.
+   - `Conversation` gains `Channel(title)` and `Notes` (B's own Saved
+     Messages). Groups and channels are found by title and kind.
+   - `PeerView` gains `activity: Option<Activity>` (A typing or recording)
+     and `presence: Option<Presence>` (A's online status, as B sees them).
+   - In the network half, `AccountPeer` gets presence from `OnlineStatus`
+     in a dialog. The harness reads B's `updates` and passes them to
+     `AccountPeer::observe(events)`, which records `Activity` and `Status`
+     events.
+   - Large media goes up in 1 MiB `upload_part`s.
+   - A's mention text is configured with `with_mention("@handle")`.
+2. **Receipts have a delivered state.** `crm_chat_core::Receipt` gains
+   `Delivered`, between `Sent` and `Read`, serialised as `"delivered"`.
+   **The page must accept and render it as two grey ticks before any
+   network answers it.** The page's schema (`web/src/chatFace.ts`
+   `receipt: Schema.Literals(['none', 'sent', 'read'])`, and
+   `web/src/fixture.ts`) does not know it yet; `web/` was not edited.
+   `Network::delivery_receipts()` says whether a network has delivered
+   marks.
+3. **New vocabulary names.** Each comes from an accessor or a behaviour
+   flag:
+   - `loginQr`, `loginCode`, `loginPassword` and `loginWindow` come from
+     `Network::login_kinds() -> &[LoginKind]`. It is required, so every
+     network declares how it logs in.
+   - `pushContent` comes from `push_content()`.
+   - `readPush` comes from `read_push()`.
+   - `readReceipts` comes from `read_receipts()`.
+   - `deliveryReceipts` comes from `delivery_receipts()`.
+   - `recordingStatus` needs `Typing` and `recording_status()`.
+   - `groups` comes from `groups()`.
+   - `mentions` comes from `mentions()`.
+   - `requests` comes from a new capability `Requests`
+     (`message_requests(id)`).
+   - `formatting` comes from `formatting()`.
+   - `draftSync` comes from `draft_sync()`.
+   - `largeFiles` means `upload_limit()` is at least `LARGE_FILE` (70 MB).
+
+   `secondSession` and `thirdAccount` (`vocabulary::TEST_ONLY`) are never
+   read off a network. The test run adds them:
+   `peer::NetworkRun {network, dialog_kinds, second_session,
+   third_account}.capabilities(network)`, through
+   `Capabilities::with_test_run`. The mock's run has both. The scenarios'
+   `@needs:second-session` is therefore spelled
+   `@needs:secondSession`.
+4. **Ghost mode can be switched.** `Network::set_ghost(id, on)` sits next to
+   `ghost()`. By default it fails with `Error::unsupported("ghost")`. A
+   network with `ghost()` sends no receipts, played marks, typing or online
+   status of its own accord while ghost mode is on. The page, for its part,
+   still does not ask for them.
+5. **Network loss in the network half.** With the `testing` feature,
+   `Network::drop_connections(id)` (default: unsupported) cuts an account's
+   connections silently, so the client must notice by itself. This is
+   unlike `network_changed`, which tells the client. A network crate that
+   overrides it does so under a feature of its own that enables
+   `crm-chat-network/testing`. A going offline and coming back online is
+   `close()` and `restore()`.
+6. **Chat kinds are a run parameter.** The kinds a network has are a fact
+   about the network: `Network::dialog_kinds() -> &[DialogKind {Plain,
+   Encrypted}]`, by default `[Plain]`; Messenger answers both. Which kinds
+   a run covers is test configuration: `NetworkRun::dialog_kinds` (all of
+   them by default). The shared list runs once per kind, and the harness
+   maps each kind to B's chat of that kind (`AccountPeer::with_direct`).
+7. **Notifications in the UI half.** `notices::Shown` is the notifier's
+   state: what notifications are up, one `NoticeGroup` per chat. It has
+   four methods:
+   - `apply_pushed(groups)` replaces or adds groups by account and chat.
+   - `apply_notices(account, groups)` replaces that account's groups as the
+     whole truth.
+   - `dismiss(account, chat)` takes one down.
+   - `for_chat(chat)` finds the group for a chat.
+
+   It serialises, so the mock's control port can hand a test the snapshot.
+   The shells apply every `pushed` and `notices` answer through one such
+   notifier and draw from it. Android also checks the OS notifications
+   when a device is attached.

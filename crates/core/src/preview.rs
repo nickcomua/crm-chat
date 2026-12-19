@@ -10,6 +10,11 @@ use crate::ChatKind;
 pub enum Receipt {
     None,
     Sent,
+    /// It reached the other side's device, not yet read: two grey ticks.
+    /// Serialised `"delivered"`; only networks with delivery receipts
+    /// (WhatsApp) answer it. The page must accept and draw it before any
+    /// network does.
+    Delivered,
     Read,
 }
 

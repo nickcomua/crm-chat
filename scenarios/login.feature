@@ -1,0 +1,67 @@
+Feature: Logging in and out
+  An account is added by the network's own way of logging in: a QR code
+  scanned on another device, a code and a password, or the network's own
+  web page. Every way walks the same steps (begin, answer, done), and a
+  wrong answer asks again.
+
+  @needs:loginQr @needs:approveLogin @needs:secondSession
+  Scenario: Logging in by a QR code approved on another device
+    Given A is logged out
+    When A begins logging in by QR code
+    Then A is shown a QR code within 60 seconds
+    When A elsewhere approves the QR code
+    Then A is logged in within 60 seconds
+    And A's chat list lists the chat with B within 15 seconds
+    And the preview of the chat with B is its newest message
+    And A sees the newest messages of the chat with B within 10 seconds
+
+  @needs:loginQr
+  Scenario: A QR code nobody scans is replaced by a fresh one
+    Given A is logged out
+    When A begins logging in by QR code
+    Then A is shown a QR code within 60 seconds
+    And A is shown a different QR code within 60 seconds
+
+  @needs:loginCode
+  Scenario: Logging in by a code, with a wrong code first
+    Given A is logged out
+    When A begins logging in with its phone number
+    Then A is asked for a code within 30 seconds
+    When A enters a wrong code
+    Then A is asked for a code again, told it was wrong
+    When A enters the code it was sent
+    Then A is logged in within 30 seconds
+
+  @needs:loginCode @needs:loginPassword
+  Scenario: Logging in by a code and a password, with a wrong password first
+    Given A is logged out
+    And A's account has a password
+    When A begins logging in with its phone number
+    And A enters the code it was sent
+    Then A is asked for its password
+    When A enters a wrong password
+    Then A is asked for its password again, told it was wrong
+    When A enters its password
+    Then A is logged in within 30 seconds
+
+  @needs:loginWindow
+  Scenario: Logging in through the network's web page
+    Given A is logged out
+    When A begins logging in through the network's web page
+    Then A is asked to open the network's login page
+    When the login page hands back A's session
+    Then A is logged in within 30 seconds
+    And A's chat list lists the chat with B within 15 seconds
+
+  Scenario: Logging out
+    Given A is online
+    When A logs out
+    Then A is logged out
+    And A has no notifications
+
+  @needs:secondSession
+  Scenario: A session ended on another device says so
+    Given A is online
+    When A elsewhere ends A's session here
+    Then A's connection reports logged out within 30 seconds
+    And A has no notifications

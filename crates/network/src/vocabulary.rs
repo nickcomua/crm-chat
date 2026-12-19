@@ -1,0 +1,414 @@
+//! What a network can do, by name: one stable string per capability, for
+//! the page's feature list (`featuresOf` in `web/src/networks.ts`, to be
+//! generated from here), the scenarios' `@needs:<capability>` tags and the
+//! test reports.
+//!
+//! [`Capabilities::of`] reads them off a network: a capability trait's name
+//! when its accessor answers `Some`, a behaviour's name when the network
+//! says it has it. Names are camelCase; where the page already has a name
+//! (its `FEATURES`), it is that name. Never rename one: tags and the page
+//! use them.
+//!
+//! | name | from | page feature |
+//! |---|---|---|
+//! | `edit` | [`Edits`](crate::Edits) | |
+//! | `delete` | [`Deletes`](crate::Deletes) | |
+//! | `deleteChat` | [`DeleteChats`](crate::DeleteChats) | |
+//! | `forward` | [`Forwards`](crate::Forwards) | |
+//! | `resend` | [`Resend`](crate::Resend) | |
+//! | `albums` | [`Albums`](crate::Albums) | |
+//! | `typing` | [`Typing`](crate::Typing) | |
+//! | `presence` | [`OnlineStatus`](crate::OnlineStatus) | |
+//! | `pinMessages` | [`MessagePins`](crate::MessagePins) | |
+//! | `pinChats` | [`PinChats`](crate::PinChats) | yes |
+//! | `archive` | [`Archive`](crate::Archive) | yes |
+//! | `mute` | [`Mute`](crate::Mute) | yes |
+//! | `markUnread` | [`MarkUnread`](crate::MarkUnread) | yes |
+//! | `autoDelete` | [`AutoDelete`](crate::AutoDelete) | yes |
+//! | `search` | [`Search`](crate::Search) | |
+//! | `jump` | [`Jump`](crate::Jump) | |
+//! | `polls` | [`Polls`](crate::Polls) | yes |
+//! | `scheduled` | [`Scheduling`](crate::Scheduling) | yes |
+//! | `stickers` | [`Stickers`](crate::Stickers) | yes |
+//! | `customEmoji` | [`CustomEmojis`](crate::CustomEmojis) | |
+//! | `forums` | [`Forums`](crate::Forums) | |
+//! | `comments` | [`Comments`](crate::Comments) | |
+//! | `join` | [`Joining`](crate::Joining) | |
+//! | `profile` | [`Profiles`](crate::Profiles) | |
+//! | `savedMessages` | [`SavedMessages`](crate::SavedMessages) | yes |
+//! | `savedTopics` | [`SavedTopics`](crate::SavedTopics) | |
+//! | `linkMedia` | [`LinkDownloads`](crate::LinkDownloads) | |
+//! | `backup` | [`Backup`](crate::Backup) | |
+//! | `firstMessage` | [`Backfill`](crate::Backfill) | yes |
+//! | `translate` | [`Translate`](crate::Translate) | |
+//! | `details` | [`Details`](crate::Details) | |
+//! | `kept` | [`DeletedMessages`](crate::DeletedMessages) | |
+//! | `secretMedia` | [`SecretMedia`](crate::SecretMedia) | |
+//! | `listened` | [`Listened`](crate::Listened) | |
+//! | `approveLogin` | [`ApproveLogin`](crate::ApproveLogin) | |
+//! | `silent` | [`Network::sends_silently`] | yes |
+//! | `ghost` | [`Network::ghost`] | yes |
+//! | `voice` | `MediaKind::Voice` in [`Network::sendable`] | yes |
+//! | `roundVideo` | `MediaKind::VideoNote` in [`Network::sendable`] | yes |
+//! | `push` | [`Network::pushes`] | |
+//! | `pushContent` | [`Network::push_content`] | |
+//! | `readPush` | [`Network::read_push`] | |
+//! | `readReceipts` | [`Network::read_receipts`] | |
+//! | `deliveryReceipts` | [`Network::delivery_receipts`] | |
+//! | `recordingStatus` | [`Typing`](crate::Typing) and [`Network::recording_status`] | |
+//! | `groups` | [`Network::groups`] | |
+//! | `mentions` | [`Network::mentions`] | |
+//! | `requests` | [`Requests`](crate::Requests) | |
+//! | `formatting` | [`Network::formatting`] | |
+//! | `draftSync` | [`Network::draft_sync`] | |
+//! | `largeFiles` | [`Network::upload_limit`] at least [`LARGE_FILE`] | |
+//! | `loginQr` | `LoginKind::Qr` in [`Network::login_kinds`] | |
+//! | `loginCode` | `LoginKind::Code` in [`Network::login_kinds`] | |
+//! | `loginPassword` | `LoginKind::Password` in [`Network::login_kinds`] | |
+//! | `loginWindow` | `LoginKind::Window` in [`Network::login_kinds`] | |
+//!
+//! Two names are not the network's but the test run's ([`TEST_ONLY`]):
+//! `secondSession` (the run has a second session of A, "A elsewhere") and
+//! `thirdAccount` (the run has a third account, for strangers). The
+//! network-half configuration adds them (`peer::NetworkRun`), never
+//! [`Capabilities::of`]; the mock's run has both.
+//!
+//! What every network has (the core trait: chat list, history, text,
+//! replies, reactions, files, read, push address) has no name: a scenario
+//! that needs only the core runs everywhere.
+
+use std::collections::BTreeSet;
+
+use crm_chat_core::MediaKind;
+
+use crate::{LoginKind, Network, LARGE_FILE};
+
+pub const EDIT: &str = "edit";
+pub const DELETE: &str = "delete";
+pub const DELETE_CHAT: &str = "deleteChat";
+pub const FORWARD: &str = "forward";
+pub const RESEND: &str = "resend";
+pub const ALBUMS: &str = "albums";
+pub const TYPING: &str = "typing";
+pub const PRESENCE: &str = "presence";
+pub const PIN_MESSAGES: &str = "pinMessages";
+pub const PIN_CHATS: &str = "pinChats";
+pub const ARCHIVE: &str = "archive";
+pub const MUTE: &str = "mute";
+pub const MARK_UNREAD: &str = "markUnread";
+pub const AUTO_DELETE: &str = "autoDelete";
+pub const SEARCH: &str = "search";
+pub const JUMP: &str = "jump";
+pub const POLLS: &str = "polls";
+pub const SCHEDULED: &str = "scheduled";
+pub const STICKERS: &str = "stickers";
+pub const CUSTOM_EMOJI: &str = "customEmoji";
+pub const FORUMS: &str = "forums";
+pub const COMMENTS: &str = "comments";
+pub const JOIN: &str = "join";
+pub const PROFILE: &str = "profile";
+pub const SAVED_MESSAGES: &str = "savedMessages";
+pub const SAVED_TOPICS: &str = "savedTopics";
+pub const LINK_MEDIA: &str = "linkMedia";
+pub const BACKUP: &str = "backup";
+pub const FIRST_MESSAGE: &str = "firstMessage";
+pub const TRANSLATE: &str = "translate";
+pub const DETAILS: &str = "details";
+pub const KEPT: &str = "kept";
+pub const SECRET_MEDIA: &str = "secretMedia";
+pub const LISTENED: &str = "listened";
+pub const APPROVE_LOGIN: &str = "approveLogin";
+pub const SILENT: &str = "silent";
+pub const GHOST: &str = "ghost";
+pub const VOICE: &str = "voice";
+pub const ROUND_VIDEO: &str = "roundVideo";
+pub const PUSH: &str = "push";
+pub const PUSH_CONTENT: &str = "pushContent";
+pub const READ_PUSH: &str = "readPush";
+pub const READ_RECEIPTS: &str = "readReceipts";
+pub const DELIVERY_RECEIPTS: &str = "deliveryReceipts";
+pub const RECORDING_STATUS: &str = "recordingStatus";
+pub const GROUPS: &str = "groups";
+pub const MENTIONS: &str = "mentions";
+pub const REQUESTS: &str = "requests";
+pub const FORMATTING: &str = "formatting";
+pub const DRAFT_SYNC: &str = "draftSync";
+pub const LARGE_FILES: &str = "largeFiles";
+pub const LOGIN_QR: &str = "loginQr";
+pub const LOGIN_CODE: &str = "loginCode";
+pub const LOGIN_PASSWORD: &str = "loginPassword";
+pub const LOGIN_WINDOW: &str = "loginWindow";
+
+/// Test-only: the run has a second session of A ("A elsewhere").
+pub const SECOND_SESSION: &str = "secondSession";
+/// Test-only: the run has a third account (a stranger to A).
+pub const THIRD_ACCOUNT: &str = "thirdAccount";
+
+/// The names a test run adds, never a network.
+pub const TEST_ONLY: [&str; 2] = [SECOND_SESSION, THIRD_ACCOUNT];
+
+/// Every name, in the table's order.
+pub const ALL: [&str; 55] = [
+    EDIT,
+    DELETE,
+    DELETE_CHAT,
+    FORWARD,
+    RESEND,
+    ALBUMS,
+    TYPING,
+    PRESENCE,
+    PIN_MESSAGES,
+    PIN_CHATS,
+    ARCHIVE,
+    MUTE,
+    MARK_UNREAD,
+    AUTO_DELETE,
+    SEARCH,
+    JUMP,
+    POLLS,
+    SCHEDULED,
+    STICKERS,
+    CUSTOM_EMOJI,
+    FORUMS,
+    COMMENTS,
+    JOIN,
+    PROFILE,
+    SAVED_MESSAGES,
+    SAVED_TOPICS,
+    LINK_MEDIA,
+    BACKUP,
+    FIRST_MESSAGE,
+    TRANSLATE,
+    DETAILS,
+    KEPT,
+    SECRET_MEDIA,
+    LISTENED,
+    APPROVE_LOGIN,
+    SILENT,
+    GHOST,
+    VOICE,
+    ROUND_VIDEO,
+    PUSH,
+    PUSH_CONTENT,
+    READ_PUSH,
+    READ_RECEIPTS,
+    DELIVERY_RECEIPTS,
+    RECORDING_STATUS,
+    GROUPS,
+    MENTIONS,
+    REQUESTS,
+    FORMATTING,
+    DRAFT_SYNC,
+    LARGE_FILES,
+    LOGIN_QR,
+    LOGIN_CODE,
+    LOGIN_PASSWORD,
+    LOGIN_WINDOW,
+];
+
+/// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
+/// the page's feature list is made of.
+pub const PAGE_FEATURES: [&str; 14] = [
+    POLLS,
+    STICKERS,
+    SCHEDULED,
+    SILENT,
+    ARCHIVE,
+    PIN_CHATS,
+    MUTE,
+    MARK_UNREAD,
+    SAVED_MESSAGES,
+    VOICE,
+    ROUND_VIDEO,
+    AUTO_DELETE,
+    FIRST_MESSAGE,
+    GHOST,
+];
+
+/// The capabilities a network has, by name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Capabilities(BTreeSet<&'static str>);
+
+impl Capabilities {
+    /// What `network` has: read off its accessors and behaviours.
+    pub fn of<N: Network + ?Sized>(network: &N) -> Self {
+        let sendable = network.sendable();
+        let logins = network.login_kinds();
+        let pairs: [(&'static str, bool); 55] = [
+            (EDIT, network.edits().is_some()),
+            (DELETE, network.deletes().is_some()),
+            (DELETE_CHAT, network.delete_chats().is_some()),
+            (FORWARD, network.forwards().is_some()),
+            (RESEND, network.resending().is_some()),
+            (ALBUMS, network.albums().is_some()),
+            (TYPING, network.typing().is_some()),
+            (PRESENCE, network.online_status().is_some()),
+            (PIN_MESSAGES, network.message_pins().is_some()),
+            (PIN_CHATS, network.pin_chats().is_some()),
+            (ARCHIVE, network.archive().is_some()),
+            (MUTE, network.mute().is_some()),
+            (MARK_UNREAD, network.mark_unread().is_some()),
+            (AUTO_DELETE, network.auto_delete().is_some()),
+            (SEARCH, network.search().is_some()),
+            (JUMP, network.jump().is_some()),
+            (POLLS, network.polls().is_some()),
+            (SCHEDULED, network.scheduling().is_some()),
+            (STICKERS, network.stickers().is_some()),
+            (CUSTOM_EMOJI, network.custom_emojis().is_some()),
+            (FORUMS, network.forums().is_some()),
+            (COMMENTS, network.comments().is_some()),
+            (JOIN, network.joining().is_some()),
+            (PROFILE, network.profiles().is_some()),
+            (SAVED_MESSAGES, network.saved().is_some()),
+            (SAVED_TOPICS, network.saved_topic_list().is_some()),
+            (LINK_MEDIA, network.link_downloads().is_some()),
+            (BACKUP, network.backups().is_some()),
+            (FIRST_MESSAGE, network.backfill().is_some()),
+            (TRANSLATE, network.translation().is_some()),
+            (DETAILS, network.details().is_some()),
+            (KEPT, network.kept_deletes().is_some()),
+            (SECRET_MEDIA, network.secret_media().is_some()),
+            (LISTENED, network.listened().is_some()),
+            (APPROVE_LOGIN, network.approve_login().is_some()),
+            (SILENT, network.sends_silently()),
+            (GHOST, network.ghost()),
+            (VOICE, sendable.contains(&MediaKind::Voice)),
+            (ROUND_VIDEO, sendable.contains(&MediaKind::VideoNote)),
+            (PUSH, network.pushes()),
+            (PUSH_CONTENT, network.push_content()),
+            (READ_PUSH, network.read_push()),
+            (READ_RECEIPTS, network.read_receipts()),
+            (DELIVERY_RECEIPTS, network.delivery_receipts()),
+            (
+                RECORDING_STATUS,
+                network.typing().is_some() && network.recording_status(),
+            ),
+            (GROUPS, network.groups()),
+            (MENTIONS, network.mentions()),
+            (REQUESTS, network.requests().is_some()),
+            (FORMATTING, network.formatting()),
+            (DRAFT_SYNC, network.draft_sync()),
+            (
+                LARGE_FILES,
+                network
+                    .upload_limit()
+                    .is_some_and(|limit| limit >= LARGE_FILE),
+            ),
+            (LOGIN_QR, logins.contains(&LoginKind::Qr)),
+            (LOGIN_CODE, logins.contains(&LoginKind::Code)),
+            (LOGIN_PASSWORD, logins.contains(&LoginKind::Password)),
+            (LOGIN_WINDOW, logins.contains(&LoginKind::Window)),
+        ];
+        Self(
+            pairs
+                .into_iter()
+                .filter_map(|(name, has)| has.then_some(name))
+                .collect(),
+        )
+    }
+
+    /// These capabilities and the test run's own (`secondSession`,
+    /// `thirdAccount`): only names in [`TEST_ONLY`] are taken.
+    pub fn with_test_run(mut self, names: &[&'static str]) -> Self {
+        self.0.extend(
+            names
+                .iter()
+                .copied()
+                .filter(|name| TEST_ONLY.contains(name)),
+        );
+        self
+    }
+
+    /// Whether the network has the capability `name` (a scenario's
+    /// `@needs:<name>`).
+    pub fn has(&self, name: &str) -> bool {
+        self.0.contains(name)
+    }
+
+    /// Every capability it has, sorted by name.
+    pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.0.iter().copied()
+    }
+
+    /// Its row of the page's `featuresOf`: the page features it has, in the
+    /// page's order.
+    pub fn page_features(&self) -> Vec<&'static str> {
+        PAGE_FEATURES
+            .into_iter()
+            .filter(|name| self.has(name))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Capabilities, ALL, PAGE_FEATURES, SECOND_SESSION, TEST_ONLY, THIRD_ACCOUNT};
+    use crate::testing::{Bare, Everything};
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn names_are_unique() {
+        assert_eq!(ALL.iter().collect::<BTreeSet<_>>().len(), ALL.len());
+        for name in PAGE_FEATURES {
+            assert!(ALL.contains(&name), "{name} is not in the vocabulary");
+        }
+    }
+
+    /// The page's `FEATURES` list, read from `web/src/networks.ts`: every
+    /// feature the page knows has its name here, in the same order.
+    #[test]
+    fn page_features_are_the_pages() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/src/networks.ts");
+        let source = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+        let list = source
+            .split("export const FEATURES = [")
+            .nth(1)
+            .and_then(|rest| rest.split("] as const").next())
+            .expect("web/src/networks.ts has its FEATURES list");
+        let page = list
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with('\''))
+            .map(|line| line.trim_end_matches(',').trim_matches('\''))
+            .collect::<Vec<_>>();
+        assert_eq!(page, PAGE_FEATURES);
+    }
+
+    #[test]
+    fn a_bare_network_has_only_its_login() {
+        let capabilities = Capabilities::of(&Bare::default());
+        assert_eq!(capabilities.names().collect::<Vec<_>>(), ["loginQr"]);
+        assert!(capabilities.page_features().is_empty());
+    }
+
+    #[test]
+    fn a_network_with_everything_has_every_name() {
+        let capabilities = Capabilities::of(&Everything::default());
+        for name in ALL {
+            assert!(capabilities.has(name), "{name} missing");
+        }
+        assert_eq!(capabilities.page_features(), PAGE_FEATURES);
+    }
+
+    #[test]
+    fn test_only_names_come_from_the_run() {
+        for name in TEST_ONLY {
+            assert!(!ALL.contains(&name), "{name} is a network's name");
+        }
+        let network = Capabilities::of(&Everything::default());
+        assert!(!network.has(SECOND_SESSION));
+        let run = network.with_test_run(&[SECOND_SESSION, "edit-anything"]);
+        assert!(run.has(SECOND_SESSION));
+        assert!(!run.has(THIRD_ACCOUNT));
+        assert!(!run.has("edit-anything"));
+    }
+
+    #[test]
+    fn the_trait_default_reads_the_accessors() {
+        use crate::Network;
+        let network: &dyn Network = &Everything::default();
+        assert_eq!(network.capabilities(), Capabilities::of(network));
+    }
+}

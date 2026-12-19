@@ -1,0 +1,42 @@
+@needs:polls
+Feature: Polls and quizzes
+  A votes in B's poll and sees B's vote live, takes a vote back, answers a
+  quiz, and makes and closes its own poll.
+
+  Background:
+    Given A has a chat with B
+    And A is online
+
+  Scenario: Voting in B's poll, seeing B's vote, and taking the vote back
+    Given B sends a poll "Colour?" with the options "Red, Green, Blue"
+    Then the poll "Colour?" shows 0 votes
+    When A votes "Green" in the poll "Colour?"
+    Then the poll "Colour?" shows 1 vote
+    And the poll "Colour?" shows "Green" at 100%
+    And B sees A's vote for "Green" in the poll "Colour?"
+    When B votes "Blue" in the poll "Colour?"
+    Then the poll "Colour?" shows 2 votes within 15 seconds
+    And the poll "Colour?" shows "Green" at 50%
+    And the poll "Colour?" shows "Blue" at 50%
+    When A takes back its vote in the poll "Colour?"
+    Then the poll "Colour?" shows 1 vote
+    And the poll "Colour?" has no vote from A
+
+  @needs:polls
+  Scenario: Answering a quiz wrongly
+    Given B sends a quiz "Sky?" with the options "Red, Blue", the right one "Blue", explained "Rayleigh scattering"
+    When A votes "Red" in the poll "Sky?"
+    Then the quiz "Sky?" marks "Red" wrong and "Blue" right
+    And the quiz "Sky?" shows the explanation "Rayleigh scattering"
+    And A cannot take back its vote in the poll "Sky?"
+
+  Scenario: Making a multiple-answer poll, voting twice and closing it
+    When A creates a multiple-answer poll "Lunch?" with the options "Soup, Salad, Pie" in the chat with B
+    Then B receives the poll "Lunch?" with the options "Soup, Salad, Pie"
+    When A votes "Soup" and "Salad" in the poll "Lunch?"
+    Then the poll "Lunch?" shows 1 vote
+    And the poll "Lunch?" shows "Soup" at 100%
+    And the poll "Lunch?" shows "Salad" at 100%
+    When A closes the poll "Lunch?"
+    Then the poll "Lunch?" is closed
+    And B sees the poll "Lunch?" closed

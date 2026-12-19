@@ -1,0 +1,90 @@
+Feature: Moving around
+  Back, swipes, "Show in chat", "Forwarded from" and "Go to first message"
+  take A where they say, and close what covered the chat.
+
+  Background:
+    Given A has a chat with B
+    And A is online
+
+  @shell:android
+  Scenario: The phone's Back closes the open chat, then leaves the app
+    Given A has the chat with B open
+    When A presses the phone's Back
+    Then the chat list shows
+    When A presses the phone's Back
+    Then the app is left
+    When A returns to the app
+    Then the chat list shows
+
+  @shell:android
+  Scenario: The phone's Back closes a profile, the chat staying open
+    Given A has the chat with B open
+    And A opens the profile of the chat with B
+    When A presses the phone's Back
+    Then the profile is closed
+    And the chat with B is open
+
+  @shell:web @shell:android
+  Scenario: Swipes reply and go back
+    Given A has the chat with B open
+    And B sends "swipe me"
+    When A swipes left on "swipe me"
+    Then the composer shows it is replying to B
+    When A swipes right on the chat
+    Then the chat list shows
+
+  Scenario: A found message opens highlighted
+    Given A has the chat with B open
+    And B sends "find and jump"
+    When A searches the chat with B for "find and jump"
+    And A opens the search's first result
+    Then "find and jump" shows highlighted
+
+  Scenario Outline: Show in chat from the <place> closes it and jumps to the message
+    Given B sends <what>
+    And A opens the profile of the chat with B
+    When A chooses Show in chat on <what> in the <place>
+    Then the profile is closed
+    And <what> shows highlighted in the chat with B
+
+    Examples:
+      | place      | what                     |
+      | Files tab  | a document               |
+      | Voice tab  | a voice message          |
+      | Links tab  | "https://example.org/go" |
+
+  Scenario: Show in chat from the viewer closes it and jumps to the photo
+    Given B sends a photo
+    And A opens B's last photo
+    When A chooses Show in chat in the viewer
+    Then the viewer is closed
+    And B's last photo shows highlighted in the chat with B
+
+  @needs:forward
+  Scenario: Forwarded from opens the chat it came from at the message
+    Given B sends "go to the original"
+    And A forwards "go to the original" to A's own notes
+    When A opens the Forwarded from of "go to the original" in A's own notes
+    Then "go to the original" shows highlighted in the chat with B
+
+  @needs:firstMessage
+  Scenario: Go to first message shows its progress, then the first message
+    Given A has the chat with B open
+    When A chooses Go to first message
+    Then a popup counts the messages loaded, with a progress bar and Cancel
+    And the chat's first message shows highlighted, in view
+    And the thread has Go to first message and Scroll to newest messages
+    When A scrolls down
+    Then the thread pages forward from the first message
+    When A chooses Scroll to newest messages
+    Then the newest message shows
+    When A chooses Go to first message
+    Then the first message shows at once, without a popup
+
+  Scenario: A chat's name opens its profile, whose Media tab opens the viewer
+    Given B sends a photo
+    And A has the chat with B open
+    When A opens the profile of the chat with B
+    Then the profile's Media tab lists B's last photo
+    When A opens B's last photo from the Media tab
+    Then the viewer shows the photo larger than half the screen

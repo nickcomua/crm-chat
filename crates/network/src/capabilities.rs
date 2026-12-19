@@ -1,0 +1,532 @@
+//! What only some networks have (decision 2): one trait per feature, handed
+//! out by an accessor on [`Network`](crate::Network) (`fn edits(&self) ->
+//! Option<&dyn Edits>`) that answers `None` unless the network implements
+//! it. A network that has a feature implements its trait and answers
+//! `Some(self)`.
+//!
+//! The methods mirror Telegram's (`crates/telegram`) one for one, with
+//! `String` errors become [`Error`](crate::Error): the account id first,
+//! the page's ids as strings. Moving a network onto a trait is calling the
+//! method it already has. Where Telegram's signature carries a TDLib type
+//! (`add_member`'s user id), the trait takes the page's string instead.
+//!
+//! Each trait's name in the shared vocabulary is in brackets; see
+//! [`crate::vocabulary`].
+
+use std::path::PathBuf;
+
+use async_trait::async_trait;
+use crm_chat_core::{
+    Activity, BackupCheck, BackupMethod, BackupState, Chat, ChatPreview, ChatProfile,
+    CommentThread, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage,
+    Joined, LinkTarget, Membership, Message, MessageDetails, NewPoll, Presence, SavedTopic,
+    Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack,
+    TopicInfo, TopicPage, Translation, Upload,
+};
+
+use crate::{MaybeSendSync, Result};
+
+/// Editing a sent message's text (`edit`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Edits: MaybeSendSync {
+    /// Replaces the text of `message` in `chat_id`; answers the message as
+    /// it is now.
+    async fn edit_message(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        text: &str,
+    ) -> Result<Message>;
+}
+
+/// Deleting messages (`delete`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Deletes: MaybeSendSync {
+    /// Deletes messages; `revoke` deletes them for everyone, not only here.
+    async fn delete_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+        revoke: bool,
+    ) -> Result<()>;
+}
+
+/// Deleting or leaving a whole chat (`deleteChat`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait DeleteChats: MaybeSendSync {
+    /// Deletes the chat's history here (and for the other side with
+    /// `revoke`), or leaves a group or channel.
+    async fn delete_chat(&self, id: &str, chat_id: &str, revoke: bool) -> Result<()>;
+}
+
+/// Forwarding messages, and opening a forward's origin (`forward`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Forwards: MaybeSendSync {
+    async fn forward_messages(
+        &self,
+        id: &str,
+        from_chat_id: &str,
+        message_ids: &[String],
+        to_chat_id: &str,
+    ) -> Result<Vec<Message>>;
+
+    /// Where a forwarded message came from, to open it.
+    async fn forward_target(&self, id: &str, forward: &Forward) -> Result<ForwardTarget>;
+}
+
+/// Sending again what the network refused (`resend`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Resend: MaybeSendSync {
+    async fn resend(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<()>;
+}
+
+/// Several photos or videos as one album (`albums`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Albums: MaybeSendSync {
+    async fn send_album(
+        &self,
+        id: &str,
+        chat_id: &str,
+        uploads: Vec<Upload>,
+    ) -> Result<Vec<Message>>;
+}
+
+/// Telling the other side what this account is doing: typing, recording
+/// (`typing`). What the others do comes as `LiveEvent::Activity`.
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Typing: MaybeSendSync {
+    async fn chat_action(&self, id: &str, chat_id: &str, action: Activity) -> Result<()>;
+}
+
+/// Online status, the other side's and this account's (`presence`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait OnlineStatus: MaybeSendSync {
+    /// Last seen for a private chat's user; `Hidden` for groups.
+    async fn presence(&self, id: &str, chat_id: &str) -> Result<Presence>;
+
+    /// Whether the account shows as online, as an app in the foreground
+    /// does.
+    async fn set_online(&self, id: &str, online: bool) -> Result<()>;
+}
+
+/// Pinned messages in a chat (`pinMessages`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait MessagePins: MaybeSendSync {
+    async fn pinned_message(&self, id: &str, chat_id: &str) -> Result<Option<Message>>;
+
+    async fn set_message_pinned(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        pinned: bool,
+    ) -> Result<()>;
+}
+
+/// Pinned chats in the chat list (`pinChats`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait PinChats: MaybeSendSync {
+    /// Pins or unpins a chat in the list it is in: the main list, or the
+    /// Archive with `archived`.
+    async fn set_pinned(&self, id: &str, chat_id: &str, pinned: bool, archived: bool)
+        -> Result<()>;
+}
+
+/// The Archive (`archive`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Archive: MaybeSendSync {
+    async fn set_archived(&self, id: &str, chat_id: &str, archived: bool) -> Result<()>;
+}
+
+/// Muting a chat (`mute`). A muted chat shows no notification.
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Mute: MaybeSendSync {
+    async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<()>;
+}
+
+/// Marking a whole chat read or unread (`markUnread`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait MarkUnread: MaybeSendSync {
+    /// Marks a whole chat read (`read`), or unread as "Mark as unread"
+    /// does.
+    async fn set_chat_read(&self, id: &str, chat_id: &str, read: bool) -> Result<()>;
+}
+
+/// Messages that delete themselves after a while (`autoDelete`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait AutoDelete: MaybeSendSync {
+    /// After how many seconds new messages go; 0 turns it off.
+    async fn set_auto_delete(&self, id: &str, chat_id: &str, seconds: i32) -> Result<()>;
+}
+
+/// Searching chats and messages (`search`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Search: MaybeSendSync {
+    async fn search_chats(&self, id: &str, query: &str) -> Result<Vec<FoundChat>>;
+
+    async fn search_messages(&self, id: &str, query: &str) -> Result<Vec<FoundMessage>>;
+
+    async fn search_chat_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        query: &str,
+    ) -> Result<Vec<Message>>;
+
+    /// A chat's messages from one sender (`sender`, a [`Sender::id`]).
+    async fn search_chat_from(
+        &self,
+        id: &str,
+        chat_id: &str,
+        query: &str,
+        sender: Option<&str>,
+    ) -> Result<Vec<Message>>;
+
+    /// A group's members whose name matches, for "from" in search.
+    async fn chat_members(&self, id: &str, chat_id: &str, query: &str) -> Result<Vec<Sender>>;
+}
+
+/// Opening history at a message rather than at the newest (`jump`): a
+/// reply's original, a search result, a pinned message.
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Jump: MaybeSendSync {
+    async fn messages_around(&self, id: &str, chat_id: &str, message: &str)
+        -> Result<Vec<Message>>;
+
+    async fn messages_after(&self, id: &str, chat_id: &str, after: &str) -> Result<Vec<Message>>;
+}
+
+/// Polls and quizzes (`polls`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Polls: MaybeSendSync {
+    async fn send_poll(
+        &self,
+        id: &str,
+        chat_id: &str,
+        poll: &NewPoll,
+        options: &SendOptions,
+    ) -> Result<Message>;
+
+    async fn vote(&self, id: &str, chat_id: &str, message: &str, option_ids: &[i32]) -> Result<()>;
+
+    /// Who chose an option, by name.
+    async fn poll_voters(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        option_id: i32,
+    ) -> Result<Vec<String>>;
+
+    async fn stop_poll(&self, id: &str, chat_id: &str, message: &str) -> Result<()>;
+}
+
+/// Scheduled messages (`scheduled`): `SendOptions::schedule` is honoured,
+/// and a chat's scheduled messages can be listed and moved.
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Scheduling: MaybeSendSync {
+    async fn scheduled_messages(&self, id: &str, chat_id: &str) -> Result<Vec<Message>>;
+
+    /// Moves a scheduled message; `None` sends it now.
+    async fn reschedule(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        schedule: Option<Schedule>,
+    ) -> Result<()>;
+}
+
+/// Sticker packs and sending stickers (`stickers`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Stickers: MaybeSendSync {
+    async fn sticker_packs(&self, id: &str) -> Result<Vec<StickerPack>>;
+
+    async fn sticker_pack(&self, id: &str, set: &str) -> Result<StickerPack>;
+
+    async fn sticker_pack_named(&self, id: &str, name: &str) -> Result<StickerPack>;
+
+    async fn recent_stickers(&self, id: &str) -> Result<Vec<StickerItem>>;
+
+    async fn set_sticker_pack_installed(&self, id: &str, set: &str, installed: bool) -> Result<()>;
+
+    async fn send_sticker(
+        &self,
+        id: &str,
+        chat_id: &str,
+        sticker: StickerItem,
+        reply_to: Option<&str>,
+    ) -> Result<Message>;
+}
+
+/// Custom emoji in text (`customEmoji`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait CustomEmojis: MaybeSendSync {
+    /// The custom emoji with these ids (`EntityKind::CustomEmoji`).
+    async fn custom_emoji(&self, id: &str, ids: &[String]) -> Result<Vec<CustomEmoji>>;
+}
+
+/// Forums: a group's topics (`forums`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Forums: MaybeSendSync {
+    async fn forum_topics(&self, id: &str, chat_id: &str, next: Option<&str>) -> Result<TopicPage>;
+
+    async fn forum_topic(&self, id: &str, chat_id: &str, topic_id: i32) -> Result<ForumTopic>;
+
+    /// Creates a forum group; answers its chat id.
+    async fn create_forum(&self, id: &str, title: &str) -> Result<String>;
+
+    async fn make_forum(&self, id: &str, chat_id: &str) -> Result<()>;
+
+    async fn create_topic(&self, id: &str, chat_id: &str, name: &str) -> Result<TopicInfo>;
+}
+
+/// A channel post's comments (`comments`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Comments: MaybeSendSync {
+    async fn comment_thread(&self, id: &str, chat_id: &str, message: &str)
+        -> Result<CommentThread>;
+
+    async fn discussion_group(&self, id: &str, chat_id: &str) -> Result<Option<String>>;
+
+    async fn set_discussion_group(&self, id: &str, channel_id: &str, group_id: &str) -> Result<()>;
+}
+
+/// Links, invites, joining and making chats (`join`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Joining: MaybeSendSync {
+    async fn membership(&self, id: &str, chat_id: &str) -> Result<Membership>;
+
+    /// What a link in a message opens: a chat, a message, an invite.
+    async fn open_link(&self, id: &str, url: &str) -> Result<LinkTarget>;
+
+    async fn join_chat(&self, id: &str, chat_id: &str) -> Result<Joined>;
+
+    async fn join_by_invite(&self, id: &str, link: &str) -> Result<Joined>;
+
+    async fn invite_link(&self, id: &str, chat_id: &str) -> Result<String>;
+
+    async fn create_chat(
+        &self,
+        id: &str,
+        title: &str,
+        description: &str,
+        channel: bool,
+    ) -> Result<ChatPreview>;
+
+    /// Adds a user (the network's user id as a string) to a group.
+    async fn add_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()>;
+}
+
+/// A chat's profile and its shared media tabs (`profile`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Profiles: MaybeSendSync {
+    async fn chat_profile(&self, id: &str, chat_id: &str) -> Result<ChatProfile>;
+
+    async fn shared_media(
+        &self,
+        id: &str,
+        chat_id: &str,
+        kind: SharedKind,
+        from: Option<&str>,
+        topic: Option<&str>,
+    ) -> Result<SharedPage>;
+
+    async fn shared_counts(
+        &self,
+        id: &str,
+        chat_id: &str,
+        topic: Option<&str>,
+    ) -> Result<Vec<SharedCount>>;
+}
+
+/// The chat with oneself (`savedMessages`): Telegram's Saved Messages,
+/// WhatsApp's "Message yourself".
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait SavedMessages: MaybeSendSync {
+    async fn saved_messages(&self, id: &str) -> Result<Chat>;
+}
+
+/// Saved Messages sorted by where they came from (`savedTopics`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait SavedTopics: MaybeSendSync {
+    async fn saved_topics(&self, id: &str) -> Result<Vec<SavedTopic>>;
+
+    async fn saved_topic_messages(
+        &self,
+        id: &str,
+        topic: &str,
+        from: Option<&str>,
+    ) -> Result<SharedPage>;
+}
+
+/// Where the shell's link downloader (`crates/linkmedia`) puts one
+/// message's files, and how it keeps them with the message. Telegram's
+/// `linked::Target` and Instagram's `page::LinkTarget` behind one face.
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait LinkSlot: MaybeSendSync {
+    /// The `index`th file's id (negative, apart from the network's own) and
+    /// where it goes.
+    fn file(&self, index: usize) -> Result<(i32, PathBuf)>;
+
+    /// A scratch directory for the downloads in progress.
+    fn staging(&self) -> PathBuf;
+
+    /// Reports how far the download is, as a `LiveEvent::Progress`.
+    fn progress(&self, file_id: i32, done: i64, total: i64, complete: bool);
+
+    /// The message with the media already downloaded from `url`, if any.
+    async fn kept(&self, url: &str) -> Result<Option<Message>>;
+
+    /// Keeps the downloaded media with the message; answers the message as
+    /// history will show it, with `link_media`.
+    async fn keep(&self, media: crm_chat_core::LinkMedia) -> Result<Message>;
+}
+
+/// Playing and downloading what a message's link points at (`linkMedia`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait LinkDownloads: MaybeSendSync {
+    async fn link_target(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<Box<dyn LinkSlot>>;
+}
+
+/// Earlier messages from the network's encrypted backup (`backup`,
+/// Messenger).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Backup: MaybeSendSync {
+    /// Whether this chat's earlier messages can come from the backup. Asks
+    /// nobody.
+    async fn backup(&self, id: &str, chat_id: &str) -> Result<BackupState>;
+
+    async fn backup_check(&self, id: &str) -> Result<BackupCheck>;
+
+    /// One attempt to open the backup.
+    async fn backup_restore(
+        &self,
+        id: &str,
+        method: BackupMethod,
+        secret: Option<String>,
+    ) -> Result<()>;
+}
+
+/// A chat's whole history to this device: "Go to first message", and every
+/// chat in the background (`firstMessage`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Backfill: MaybeSendSync {
+    /// Downloads back to the first message and answers its id (`None` for
+    /// an empty chat). Progress comes as `LiveEvent::HistoryProgress`.
+    async fn first_message(&self, id: &str, chat_id: &str) -> Result<Option<String>>;
+
+    async fn cancel_first_message(&self, id: &str, chat_id: &str) -> Result<()>;
+
+    async fn set_background_download(&self, id: &str, on: bool) -> Result<()>;
+}
+
+/// Translating a message (`translate`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Translate: MaybeSendSync {
+    async fn translate(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        language: &str,
+    ) -> Result<Translation>;
+}
+
+/// A message's details: dates, sender, views, file (`details`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Details: MaybeSendSync {
+    async fn message_details(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<MessageDetails>;
+}
+
+/// Copies this client kept of messages the other side deleted (`kept`).
+/// Earlier texts of edited messages come in `Message::earlier`.
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait DeletedMessages: MaybeSendSync {
+    /// Newest first.
+    async fn deleted_messages(&self, id: &str, chat_id: &str) -> Result<Vec<Message>>;
+
+    /// Forgets them; answers how many went.
+    async fn clear_deleted(&self, id: &str, chat_id: &str) -> Result<usize>;
+}
+
+/// Self-destructing media (`secretMedia`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait SecretMedia: MaybeSendSync {
+    /// Opens it: the network starts its timer. A copy is kept first.
+    async fn open_secret(&self, id: &str, chat_id: &str, message_id: &str) -> Result<Message>;
+
+    /// Keeps this client's copy without opening it.
+    async fn keep(&self, id: &str, chat_id: &str, message_id: &str) -> Result<Message>;
+}
+
+/// Telling the sender a voice or round video message was played
+/// (`listened`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Listened: MaybeSendSync {
+    async fn open_content(&self, id: &str, chat_id: &str, message_id: &str) -> Result<()>;
+}
+
+/// Approving, from this logged-in account, a QR login another client shows
+/// (`approveLogin`). The network half logs "A elsewhere" in with it.
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait ApproveLogin: MaybeSendSync {
+    async fn confirm_qr(&self, id: &str, link: &str) -> Result<()>;
+}
+
+/// Message requests: a stranger's first messages kept apart from the chat
+/// list until the person accepts them (`requests`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Requests: MaybeSendSync {
+    /// The chats waiting among the account's message requests.
+    async fn message_requests(&self, id: &str) -> Result<Vec<ChatPreview>>;
+}

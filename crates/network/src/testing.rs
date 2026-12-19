@@ -1,0 +1,1027 @@
+//! Networks for this crate's own tests: [`Bare`], the core alone, in
+//! memory, and [`Everything`], which has every capability (their methods
+//! fail). They show the traits can be implemented and used as `dyn`; the
+//! real mock network (decision 7) is a crate of its own.
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+use async_trait::async_trait;
+use crm_chat_core::{
+    Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, Chat, ChatKind,
+    ChatPreview, ChatProfile, CommentThread, Connection, CustomEmoji, ForumTopic, Forward,
+    ForwardTarget, FoundChat, FoundMessage, Joined, LinkTarget, LiveEvent, MediaKind, Membership,
+    Message, MessageDetails, NewPoll, Presence, PushAddress, Receipt, Reply, SavedTopic, Schedule,
+    SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, TopicInfo,
+    TopicPage, Translation, Upload,
+};
+
+use crate::capabilities::*;
+use crate::{Error, LoginInput, LoginKind, LoginMethod, Network, Result};
+
+/// A chat row with a title, a line and an unread count.
+pub fn preview(id: &str, unread: i32, muted: bool) -> ChatPreview {
+    ChatPreview {
+        id: id.into(),
+        text: "last line".into(),
+        date: 100,
+        unread,
+        receipt: Receipt::None,
+        draft: String::new(),
+        photo: None,
+        mini: None,
+        title: "Ann".into(),
+        kind: ChatKind::Dialog,
+        pinned: false,
+        archived: false,
+        order: "0".into(),
+        muted,
+        folders: Vec::new(),
+        marked_unread: false,
+        read_outbox: String::new(),
+        auto_delete: 0,
+        can_delete_for_all: false,
+        forum: false,
+        thread: None,
+        scheduled: false,
+    }
+}
+
+/// A message from Ann (or to her, `outgoing`).
+pub fn message(id: &str, date: i32, outgoing: bool, text: &str) -> Message {
+    Message {
+        id: id.into(),
+        text: text.into(),
+        outgoing,
+        date,
+        sender: Some(Sender {
+            id: "u1".into(),
+            name: "Ann".into(),
+        }),
+        ..Message::default()
+    }
+}
+
+fn no() -> Error {
+    Error::new("not in this test network")
+}
+
+/// One chat's state in [`Bare`].
+#[derive(Default)]
+struct Thread {
+    messages: Vec<Message>,
+    unread: i32,
+    /// "" for the default, "Ann", a dialog.
+    title: String,
+    kind: Option<ChatKind>,
+}
+
+/// The core alone: one account `b` with one chat `b:1` ("Ann"), in memory.
+#[derive(Default)]
+pub struct Bare {
+    chats: Mutex<BTreeMap<String, Thread>>,
+    /// Bytes taken by `upload_part`.
+    uploaded: Mutex<usize>,
+}
+
+impl Bare {
+    fn with<T>(&self, chat_id: &str, work: impl FnOnce(&mut Thread) -> T) -> T {
+        let mut chats = self.chats.lock().expect("not poisoned");
+        work(chats.entry(chat_id.to_owned()).or_default())
+    }
+
+    /// A message from the other side arrives.
+    pub fn receive(&self, chat_id: &str, text: &str) {
+        self.with(chat_id, |thread| {
+            let n = thread.messages.len() as i32 + 1;
+            thread
+                .messages
+                .push(message(&n.to_string(), n * 10, false, text));
+            thread.unread += 1;
+        });
+    }
+
+    /// A chat with this title and kind is in the list.
+    pub fn open(&self, chat_id: &str, title: &str, kind: ChatKind) {
+        self.with(chat_id, |thread| {
+            thread.title = title.into();
+            thread.kind = Some(kind);
+        });
+    }
+
+    /// How many bytes came up in parts.
+    pub fn uploaded(&self) -> usize {
+        *self.uploaded.lock().expect("not poisoned")
+    }
+
+    /// The chat's unread count.
+    pub fn unread(&self, chat_id: &str) -> i32 {
+        self.with(chat_id, |thread| thread.unread)
+    }
+}
+
+#[async_trait]
+impl Network for Bare {
+    fn network(&self) -> crm_chat_core::Network {
+        crm_chat_core::Network::WhatsApp
+    }
+
+    fn login_kinds(&self) -> &'static [LoginKind] {
+        &[LoginKind::Qr]
+    }
+
+    async fn restore(&self) -> Result<Vec<Account>> {
+        Ok(Vec::new())
+    }
+
+    async fn close(&self) {}
+
+    async fn logout(&self, _id: &str) -> Result<()> {
+        Ok(())
+    }
+
+    async fn load_account(&self, id: &str) -> Result<Account> {
+        Ok(Account {
+            id: id.into(),
+            title: "B".into(),
+            network: self.network(),
+            chats: Vec::new(),
+        })
+    }
+
+    async fn begin_login(&self, id: &str, method: LoginMethod) -> Result<AuthStep> {
+        match method {
+            LoginMethod::Qr => Ok(AuthStep::Qr {
+                id: id.into(),
+                link: "qr".into(),
+            }),
+            _ => Err(no()),
+        }
+    }
+
+    async fn submit(&self, _id: &str, _input: LoginInput) -> Result<AuthStep> {
+        Err(no())
+    }
+
+    async fn poll(&self, id: &str) -> Result<AuthStep> {
+        Ok(AuthStep::Authorized {
+            account: self.load_account(id).await?,
+        })
+    }
+
+    async fn connection(&self, _id: &str) -> Result<Connection> {
+        Ok(Connection::Ready)
+    }
+
+    async fn chat_previews(&self, _id: &str) -> Result<Vec<ChatPreview>> {
+        let chats = self.chats.lock().expect("not poisoned");
+        Ok(chats
+            .iter()
+            .map(|(id, thread)| {
+                let mut row = preview(id, thread.unread, false);
+                if let Some(kind) = thread.kind {
+                    row.kind = kind;
+                    row.title = thread.title.clone();
+                }
+                if let Some(last) = thread.messages.last() {
+                    row.text = last.text.clone();
+                    row.date = last.date;
+                    row.receipt = if last.outgoing {
+                        Receipt::Sent
+                    } else {
+                        Receipt::None
+                    };
+                }
+                row
+            })
+            .collect())
+    }
+
+    async fn messages(
+        &self,
+        _id: &str,
+        chat_id: &str,
+        _before: Option<&str>,
+    ) -> Result<Vec<Message>> {
+        Ok(self.with(chat_id, |thread| thread.messages.clone()))
+    }
+
+    async fn updates(&self, _id: &str, _first: bool) -> Result<Vec<LiveEvent>> {
+        Ok(Vec::new())
+    }
+
+    async fn send_message(
+        &self,
+        _id: &str,
+        chat_id: &str,
+        text: &str,
+        reply_to: Option<&str>,
+        _options: &SendOptions,
+    ) -> Result<Message> {
+        Ok(self.with(chat_id, |thread| {
+            let n = thread.messages.len() as i32 + 1;
+            let mut sent = message(&n.to_string(), n * 10, true, text);
+            sent.reply = reply_to.map(|to| Reply {
+                message_id: to.into(),
+                chat_id: String::new(),
+                sender: String::new(),
+                text: String::new(),
+            });
+            thread.messages.push(sent.clone());
+            sent
+        }))
+    }
+
+    async fn mark_read(&self, _id: &str, chat_id: &str, _message_ids: &[String]) -> Result<()> {
+        self.with(chat_id, |thread| thread.unread = 0);
+        Ok(())
+    }
+
+    async fn react(&self, _: &str, _: &str, _: &str, _: &str, _: bool) -> Result<()> {
+        Ok(())
+    }
+
+    async fn set_draft(&self, _id: &str, _chat_id: &str, _text: &str) -> Result<()> {
+        Ok(())
+    }
+
+    async fn file(&self, _id: &str, _file_id: i32) -> Result<String> {
+        Err(no())
+    }
+
+    async fn file_path(&self, _id: &str, _file_id: i32) -> Result<String> {
+        Err(no())
+    }
+
+    async fn upload_part(
+        &self,
+        _id: &str,
+        part: Option<&str>,
+        _offset: u64,
+        data: &str,
+    ) -> Result<String> {
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .map_err(|error| Error::new(error.to_string()))?;
+        *self.uploaded.lock().expect("not poisoned") += bytes.len();
+        Ok(part.unwrap_or("part-1").to_owned())
+    }
+
+    async fn upload_abort(&self, _id: &str, _part: &str) -> Result<()> {
+        Ok(())
+    }
+
+    async fn send_media(&self, id: &str, chat_id: &str, upload: Upload) -> Result<Message> {
+        self.send_message(id, chat_id, &upload.caption, None, &SendOptions::default())
+            .await
+    }
+
+    async fn set_push_address(&self, _id: &str, _address: Option<PushAddress>) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// Every capability and behaviour; the core is [`Bare`]'s, the
+/// capabilities fail.
+#[derive(Default)]
+pub struct Everything(Bare);
+
+const EVERYTHING_SENDS: &[MediaKind] = &[
+    MediaKind::Photo,
+    MediaKind::Video,
+    MediaKind::Voice,
+    MediaKind::VideoNote,
+];
+
+#[async_trait]
+impl Network for Everything {
+    fn network(&self) -> crm_chat_core::Network {
+        crm_chat_core::Network::Telegram
+    }
+    fn login_kinds(&self) -> &'static [LoginKind] {
+        &[
+            LoginKind::Qr,
+            LoginKind::Code,
+            LoginKind::Password,
+            LoginKind::Window,
+        ]
+    }
+    fn push_content(&self) -> bool {
+        true
+    }
+    fn read_push(&self) -> bool {
+        true
+    }
+    fn read_receipts(&self) -> bool {
+        true
+    }
+    fn delivery_receipts(&self) -> bool {
+        true
+    }
+    fn recording_status(&self) -> bool {
+        true
+    }
+    fn groups(&self) -> bool {
+        true
+    }
+    fn mentions(&self) -> bool {
+        true
+    }
+    fn formatting(&self) -> bool {
+        true
+    }
+    fn draft_sync(&self) -> bool {
+        true
+    }
+    fn upload_limit(&self) -> Option<u64> {
+        Some(2 * 1000 * 1000 * 1000)
+    }
+    fn requests(&self) -> Option<&dyn Requests> {
+        Some(self)
+    }
+    async fn restore(&self) -> Result<Vec<Account>> {
+        self.0.restore().await
+    }
+    async fn close(&self) {}
+    async fn logout(&self, id: &str) -> Result<()> {
+        self.0.logout(id).await
+    }
+    async fn load_account(&self, id: &str) -> Result<Account> {
+        self.0.load_account(id).await
+    }
+    async fn begin_login(&self, id: &str, method: LoginMethod) -> Result<AuthStep> {
+        self.0.begin_login(id, method).await
+    }
+    async fn submit(&self, id: &str, input: LoginInput) -> Result<AuthStep> {
+        self.0.submit(id, input).await
+    }
+    async fn poll(&self, id: &str) -> Result<AuthStep> {
+        self.0.poll(id).await
+    }
+    async fn connection(&self, id: &str) -> Result<Connection> {
+        self.0.connection(id).await
+    }
+    async fn chat_previews(&self, id: &str) -> Result<Vec<ChatPreview>> {
+        self.0.chat_previews(id).await
+    }
+    async fn messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        before: Option<&str>,
+    ) -> Result<Vec<Message>> {
+        self.0.messages(id, chat_id, before).await
+    }
+    async fn updates(&self, id: &str, first: bool) -> Result<Vec<LiveEvent>> {
+        self.0.updates(id, first).await
+    }
+    async fn send_message(
+        &self,
+        id: &str,
+        chat_id: &str,
+        text: &str,
+        reply_to: Option<&str>,
+        options: &SendOptions,
+    ) -> Result<Message> {
+        self.0
+            .send_message(id, chat_id, text, reply_to, options)
+            .await
+    }
+    async fn mark_read(&self, id: &str, chat_id: &str, ids: &[String]) -> Result<()> {
+        self.0.mark_read(id, chat_id, ids).await
+    }
+    async fn react(&self, id: &str, chat: &str, m: &str, emoji: &str, add: bool) -> Result<()> {
+        self.0.react(id, chat, m, emoji, add).await
+    }
+    async fn set_draft(&self, id: &str, chat_id: &str, text: &str) -> Result<()> {
+        self.0.set_draft(id, chat_id, text).await
+    }
+    async fn file(&self, id: &str, file_id: i32) -> Result<String> {
+        self.0.file(id, file_id).await
+    }
+    async fn file_path(&self, id: &str, file_id: i32) -> Result<String> {
+        self.0.file_path(id, file_id).await
+    }
+    async fn upload_part(&self, id: &str, p: Option<&str>, o: u64, d: &str) -> Result<String> {
+        self.0.upload_part(id, p, o, d).await
+    }
+    async fn upload_abort(&self, id: &str, part: &str) -> Result<()> {
+        self.0.upload_abort(id, part).await
+    }
+    async fn send_media(&self, id: &str, chat_id: &str, upload: Upload) -> Result<Message> {
+        self.0.send_media(id, chat_id, upload).await
+    }
+    async fn set_push_address(&self, id: &str, address: Option<PushAddress>) -> Result<()> {
+        self.0.set_push_address(id, address).await
+    }
+    fn sendable(&self) -> &'static [MediaKind] {
+        EVERYTHING_SENDS
+    }
+    fn pushes(&self) -> bool {
+        true
+    }
+    fn sends_silently(&self) -> bool {
+        true
+    }
+    fn ghost(&self) -> bool {
+        true
+    }
+    fn edits(&self) -> Option<&dyn Edits> {
+        Some(self)
+    }
+    fn deletes(&self) -> Option<&dyn Deletes> {
+        Some(self)
+    }
+    fn delete_chats(&self) -> Option<&dyn DeleteChats> {
+        Some(self)
+    }
+    fn forwards(&self) -> Option<&dyn Forwards> {
+        Some(self)
+    }
+    fn resending(&self) -> Option<&dyn Resend> {
+        Some(self)
+    }
+    fn albums(&self) -> Option<&dyn Albums> {
+        Some(self)
+    }
+    fn typing(&self) -> Option<&dyn Typing> {
+        Some(self)
+    }
+    fn online_status(&self) -> Option<&dyn OnlineStatus> {
+        Some(self)
+    }
+    fn message_pins(&self) -> Option<&dyn MessagePins> {
+        Some(self)
+    }
+    fn pin_chats(&self) -> Option<&dyn PinChats> {
+        Some(self)
+    }
+    fn archive(&self) -> Option<&dyn Archive> {
+        Some(self)
+    }
+    fn mute(&self) -> Option<&dyn Mute> {
+        Some(self)
+    }
+    fn mark_unread(&self) -> Option<&dyn MarkUnread> {
+        Some(self)
+    }
+    fn auto_delete(&self) -> Option<&dyn AutoDelete> {
+        Some(self)
+    }
+    fn search(&self) -> Option<&dyn Search> {
+        Some(self)
+    }
+    fn jump(&self) -> Option<&dyn Jump> {
+        Some(self)
+    }
+    fn polls(&self) -> Option<&dyn Polls> {
+        Some(self)
+    }
+    fn scheduling(&self) -> Option<&dyn Scheduling> {
+        Some(self)
+    }
+    fn stickers(&self) -> Option<&dyn Stickers> {
+        Some(self)
+    }
+    fn custom_emojis(&self) -> Option<&dyn CustomEmojis> {
+        Some(self)
+    }
+    fn forums(&self) -> Option<&dyn Forums> {
+        Some(self)
+    }
+    fn comments(&self) -> Option<&dyn Comments> {
+        Some(self)
+    }
+    fn joining(&self) -> Option<&dyn Joining> {
+        Some(self)
+    }
+    fn profiles(&self) -> Option<&dyn Profiles> {
+        Some(self)
+    }
+    fn saved(&self) -> Option<&dyn SavedMessages> {
+        Some(self)
+    }
+    fn saved_topic_list(&self) -> Option<&dyn SavedTopics> {
+        Some(self)
+    }
+    fn link_downloads(&self) -> Option<&dyn LinkDownloads> {
+        Some(self)
+    }
+    fn backups(&self) -> Option<&dyn Backup> {
+        Some(self)
+    }
+    fn backfill(&self) -> Option<&dyn Backfill> {
+        Some(self)
+    }
+    fn translation(&self) -> Option<&dyn Translate> {
+        Some(self)
+    }
+    fn details(&self) -> Option<&dyn Details> {
+        Some(self)
+    }
+    fn kept_deletes(&self) -> Option<&dyn DeletedMessages> {
+        Some(self)
+    }
+    fn secret_media(&self) -> Option<&dyn SecretMedia> {
+        Some(self)
+    }
+    fn listened(&self) -> Option<&dyn Listened> {
+        Some(self)
+    }
+    fn approve_login(&self) -> Option<&dyn ApproveLogin> {
+        Some(self)
+    }
+}
+
+#[async_trait]
+impl Edits for Everything {
+    async fn edit_message(&self, _: &str, _: &str, _: &str, _: &str) -> Result<Message> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Deletes for Everything {
+    async fn delete_messages(&self, _: &str, _: &str, _: &[String], _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl DeleteChats for Everything {
+    async fn delete_chat(&self, _: &str, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Forwards for Everything {
+    async fn forward_messages(
+        &self,
+        _: &str,
+        _: &str,
+        _: &[String],
+        _: &str,
+    ) -> Result<Vec<Message>> {
+        Err(no())
+    }
+    async fn forward_target(&self, _: &str, _: &Forward) -> Result<ForwardTarget> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Resend for Everything {
+    async fn resend(&self, _: &str, _: &str, _: &[String]) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Albums for Everything {
+    async fn send_album(&self, _: &str, _: &str, _: Vec<Upload>) -> Result<Vec<Message>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Typing for Everything {
+    async fn chat_action(&self, _: &str, _: &str, _: Activity) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl OnlineStatus for Everything {
+    async fn presence(&self, _: &str, _: &str) -> Result<Presence> {
+        Err(no())
+    }
+    async fn set_online(&self, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl MessagePins for Everything {
+    async fn pinned_message(&self, _: &str, _: &str) -> Result<Option<Message>> {
+        Err(no())
+    }
+    async fn set_message_pinned(&self, _: &str, _: &str, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl PinChats for Everything {
+    async fn set_pinned(&self, _: &str, _: &str, _: bool, _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Archive for Everything {
+    async fn set_archived(&self, _: &str, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Mute for Everything {
+    async fn set_muted(&self, _: &str, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl MarkUnread for Everything {
+    async fn set_chat_read(&self, _: &str, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl AutoDelete for Everything {
+    async fn set_auto_delete(&self, _: &str, _: &str, _: i32) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Search for Everything {
+    async fn search_chats(&self, _: &str, _: &str) -> Result<Vec<FoundChat>> {
+        Err(no())
+    }
+    async fn search_messages(&self, _: &str, _: &str) -> Result<Vec<FoundMessage>> {
+        Err(no())
+    }
+    async fn search_chat_messages(&self, _: &str, _: &str, _: &str) -> Result<Vec<Message>> {
+        Err(no())
+    }
+    async fn search_chat_from(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: Option<&str>,
+    ) -> Result<Vec<Message>> {
+        Err(no())
+    }
+    async fn chat_members(&self, _: &str, _: &str, _: &str) -> Result<Vec<Sender>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Jump for Everything {
+    async fn messages_around(&self, _: &str, _: &str, _: &str) -> Result<Vec<Message>> {
+        Err(no())
+    }
+    async fn messages_after(&self, _: &str, _: &str, _: &str) -> Result<Vec<Message>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Polls for Everything {
+    async fn send_poll(&self, _: &str, _: &str, _: &NewPoll, _: &SendOptions) -> Result<Message> {
+        Err(no())
+    }
+    async fn vote(&self, _: &str, _: &str, _: &str, _: &[i32]) -> Result<()> {
+        Err(no())
+    }
+    async fn poll_voters(&self, _: &str, _: &str, _: &str, _: i32) -> Result<Vec<String>> {
+        Err(no())
+    }
+    async fn stop_poll(&self, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Scheduling for Everything {
+    async fn scheduled_messages(&self, _: &str, _: &str) -> Result<Vec<Message>> {
+        Err(no())
+    }
+    async fn reschedule(&self, _: &str, _: &str, _: &str, _: Option<Schedule>) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Stickers for Everything {
+    async fn sticker_packs(&self, _: &str) -> Result<Vec<StickerPack>> {
+        Err(no())
+    }
+    async fn sticker_pack(&self, _: &str, _: &str) -> Result<StickerPack> {
+        Err(no())
+    }
+    async fn sticker_pack_named(&self, _: &str, _: &str) -> Result<StickerPack> {
+        Err(no())
+    }
+    async fn recent_stickers(&self, _: &str) -> Result<Vec<StickerItem>> {
+        Err(no())
+    }
+    async fn set_sticker_pack_installed(&self, _: &str, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+    async fn send_sticker(
+        &self,
+        _: &str,
+        _: &str,
+        _: StickerItem,
+        _: Option<&str>,
+    ) -> Result<Message> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl CustomEmojis for Everything {
+    async fn custom_emoji(&self, _: &str, _: &[String]) -> Result<Vec<CustomEmoji>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Forums for Everything {
+    async fn forum_topics(&self, _: &str, _: &str, _: Option<&str>) -> Result<TopicPage> {
+        Err(no())
+    }
+    async fn forum_topic(&self, _: &str, _: &str, _: i32) -> Result<ForumTopic> {
+        Err(no())
+    }
+    async fn create_forum(&self, _: &str, _: &str) -> Result<String> {
+        Err(no())
+    }
+    async fn make_forum(&self, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    async fn create_topic(&self, _: &str, _: &str, _: &str) -> Result<TopicInfo> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Comments for Everything {
+    async fn comment_thread(&self, _: &str, _: &str, _: &str) -> Result<CommentThread> {
+        Err(no())
+    }
+    async fn discussion_group(&self, _: &str, _: &str) -> Result<Option<String>> {
+        Err(no())
+    }
+    async fn set_discussion_group(&self, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Joining for Everything {
+    async fn membership(&self, _: &str, _: &str) -> Result<Membership> {
+        Err(no())
+    }
+    async fn open_link(&self, _: &str, _: &str) -> Result<LinkTarget> {
+        Err(no())
+    }
+    async fn join_chat(&self, _: &str, _: &str) -> Result<Joined> {
+        Err(no())
+    }
+    async fn join_by_invite(&self, _: &str, _: &str) -> Result<Joined> {
+        Err(no())
+    }
+    async fn invite_link(&self, _: &str, _: &str) -> Result<String> {
+        Err(no())
+    }
+    async fn create_chat(&self, _: &str, _: &str, _: &str, _: bool) -> Result<ChatPreview> {
+        Err(no())
+    }
+    async fn add_member(&self, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Profiles for Everything {
+    async fn chat_profile(&self, _: &str, _: &str) -> Result<ChatProfile> {
+        Err(no())
+    }
+    async fn shared_media(
+        &self,
+        _: &str,
+        _: &str,
+        _: SharedKind,
+        _: Option<&str>,
+        _: Option<&str>,
+    ) -> Result<SharedPage> {
+        Err(no())
+    }
+    async fn shared_counts(&self, _: &str, _: &str, _: Option<&str>) -> Result<Vec<SharedCount>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl SavedMessages for Everything {
+    async fn saved_messages(&self, _: &str) -> Result<Chat> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl SavedTopics for Everything {
+    async fn saved_topics(&self, _: &str) -> Result<Vec<SavedTopic>> {
+        Err(no())
+    }
+    async fn saved_topic_messages(&self, _: &str, _: &str, _: Option<&str>) -> Result<SharedPage> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl LinkDownloads for Everything {
+    async fn link_target(&self, _: &str, _: &str, _: &str) -> Result<Box<dyn LinkSlot>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Backup for Everything {
+    async fn backup(&self, _: &str, _: &str) -> Result<BackupState> {
+        Err(no())
+    }
+    async fn backup_check(&self, _: &str) -> Result<BackupCheck> {
+        Err(no())
+    }
+    async fn backup_restore(&self, _: &str, _: BackupMethod, _: Option<String>) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Backfill for Everything {
+    async fn first_message(&self, _: &str, _: &str) -> Result<Option<String>> {
+        Err(no())
+    }
+    async fn cancel_first_message(&self, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    async fn set_background_download(&self, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Translate for Everything {
+    async fn translate(&self, _: &str, _: &str, _: &str, _: &str) -> Result<Translation> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Details for Everything {
+    async fn message_details(&self, _: &str, _: &str, _: &str) -> Result<MessageDetails> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl DeletedMessages for Everything {
+    async fn deleted_messages(&self, _: &str, _: &str) -> Result<Vec<Message>> {
+        Err(no())
+    }
+    async fn clear_deleted(&self, _: &str, _: &str) -> Result<usize> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl SecretMedia for Everything {
+    async fn open_secret(&self, _: &str, _: &str, _: &str) -> Result<Message> {
+        Err(no())
+    }
+    async fn keep(&self, _: &str, _: &str, _: &str) -> Result<Message> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Listened for Everything {
+    async fn open_content(&self, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Requests for Everything {
+    async fn message_requests(&self, _: &str) -> Result<Vec<ChatPreview>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl ApproveLogin for Everything {
+    async fn confirm_qr(&self, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Bare, Everything};
+    use crate::{notices, Network};
+    use crm_chat_core::SendOptions;
+    use std::sync::Arc;
+
+    fn shared<T: Send + Sync>(_: &T) {}
+
+    #[test]
+    fn a_network_is_shared_as_dyn() {
+        let network: Arc<dyn Network> = Arc::new(Everything::default());
+        shared(&network);
+        assert!(network.edits().is_some());
+        let bare: Arc<dyn Network> = Arc::new(Bare::default());
+        assert!(bare.edits().is_none());
+    }
+
+    #[tokio::test]
+    async fn the_default_notices_come_from_the_unread_chats() {
+        let network = Bare::default();
+        network.receive("b:1", "one");
+        network.receive("b:1", "two");
+        network
+            .send_message("b", "b:2", "mine", None, &SendOptions::default())
+            .await
+            .expect("sent");
+        let dyn_network: &dyn Network = &network;
+        let groups = dyn_network.notices("b").await.expect("notices");
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].chat_id, "b:1");
+        assert_eq!(groups[0].group, notices::group_of("b:1"));
+        let texts = groups[0]
+            .notices
+            .iter()
+            .map(|n| n.text.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(texts, ["one", "two"]);
+    }
+
+    #[tokio::test]
+    async fn reading_from_a_notice_takes_it_down() {
+        let network = Bare::default();
+        network.receive("b:1", "one");
+        network
+            .reply_from_notice("b", "b:1", "ok")
+            .await
+            .expect("replied");
+        assert_eq!(network.unread("b:1"), 0);
+        assert!(network.notices("b").await.expect("notices").is_empty());
+    }
+
+    #[tokio::test]
+    async fn after_catching_up_asks_once_ready() {
+        let network = Bare::default();
+        network.receive("b:1", "one");
+        let groups = notices::after_catching_up(
+            &network,
+            "b",
+            std::time::Duration::from_secs(1),
+            |_| async {},
+        )
+        .await
+        .expect("notices");
+        assert_eq!(groups.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn default_message_actions_follow_the_capabilities() {
+        let bare = Bare::default()
+            .message_actions("b", "b:1", "1")
+            .await
+            .expect("actions");
+        assert!(!bare.can_edit && !bare.can_forward && bare.can_reply);
+        let all = Everything::default()
+            .message_actions("b", "b:1", "1")
+            .await
+            .expect("actions");
+        assert!(all.can_edit && all.can_delete_for_all && all.can_pin && all.can_translate);
+    }
+
+    #[test]
+    fn delivered_is_told_apart_from_sent_and_read() {
+        use crm_chat_core::Receipt;
+        let json = |receipt| serde_json::to_string(&receipt).expect("serialises");
+        assert_eq!(json(Receipt::Delivered), "\"delivered\"");
+        assert_eq!(json(Receipt::Sent), "\"sent\"");
+        assert_eq!(json(Receipt::Read), "\"read\"");
+    }
+
+    #[tokio::test]
+    async fn ghost_and_dropping_connections_are_unsupported_by_default() {
+        let network = Bare::default();
+        assert!(!network.ghost());
+        let error = network.set_ghost("b", true).await.expect_err("no ghost");
+        assert!(error.text().contains("ghost"), "{error}");
+        assert!(network.drop_connections("b").await.is_err());
+        assert!(network.network_changed("b").await.is_ok());
+    }
+}

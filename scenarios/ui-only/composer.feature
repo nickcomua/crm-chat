@@ -1,0 +1,33 @@
+Feature: The composer
+  Sending keeps the message field focused and empty, on every shell.
+
+  Background:
+    Given A has a chat with B
+    And A is online
+    And A has the chat with B open
+
+  Scenario: Enter sends, empties the field and keeps it focused
+    When A types "by enter" and presses Enter
+    Then the message field is empty
+    And the message field has the focus
+    And the message field still has the focus once "by enter" is marked sent
+
+  Scenario: The Send button keeps the field focused
+    When A types "by button" and presses Send
+    Then the message field has the focus
+    And "by button" is marked sent within 15 seconds
+
+  @shell:android
+  Scenario: On a phone the field stays focused after Send, keyboard up
+    When A types "on the phone" and taps Send
+    Then the message field still has the focus once "on the phone" is marked sent
+
+  Scenario: Edit puts the text back in the composer, as markdown
+    Given A sends "**bold** to edit" to the chat with B
+    When A chooses Edit on "bold to edit"
+    Then the message field reads "**bold** to edit"
+
+  Scenario: Reply shows who is answered
+    Given B sends "answer me"
+    When A chooses Reply on "answer me"
+    Then the composer shows it is replying to B

@@ -1,0 +1,22 @@
+[package]
+name = "crm-chat-network"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The network contract: the trait every network implements, its capability traits, and the Peer interface the tests drive"
+
+[features]
+# The `peer` module (the other person and "A elsewhere" in the scenario
+# steps) for the test halves. Test builds only; the shells never enable it.
+testing = ["dep:base64"]
+
+[dependencies]
+async-trait = "0.1"
+base64 = { version = "0.23", optional = true }
+crm-chat-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+base64 = "0.23"
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "time"] }

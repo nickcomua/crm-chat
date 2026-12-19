@@ -1,0 +1,49 @@
+Feature: Channels, topics and comments
+  A joins a public channel by its link and leaves it again; a forum's
+  topics are their own threads; a channel post takes comments.
+
+  Background:
+    Given A has a chat with B
+    And A is online
+
+  @needs:join
+  Scenario: Joining a public channel by its link, and leaving it
+    Given A is not in the channel "Test channel"
+    When A opens the link to the channel "Test channel"
+    Then A sees the channel "Test channel" with its posts, not joined
+    When A joins the channel "Test channel"
+    Then the channel "Test channel" is in the chat list
+    And A cannot write in the channel "Test channel"
+    When A leaves the channel "Test channel"
+    Then the channel "Test channel" is not in the chat list
+
+  @needs:join
+  Scenario: A link to a post opens the channel at that post
+    When A opens the link to the newest post of the channel "Test channel"
+    Then A sees the newest post of the channel "Test channel"
+
+  @needs:join
+  Scenario: An invite link says what it leads to
+    When A opens the invite link to the channel "Test channel"
+    Then A is shown the title "Test channel" and its member count
+
+  @needs:join
+  Scenario: A broken invite link says so
+    When A opens a broken invite link
+    Then A is told the invite link is broken or has expired
+
+  @needs:forums
+  Scenario: A forum's topics are their own threads
+    Given A and B are in the forum "Test forum"
+    When B sends "in the topic" in the topic "Test topic" of the forum "Test forum"
+    Then the topic "Test topic" of the forum "Test forum" shows 1 unread
+    And the preview of the topic "Test topic" of the forum "Test forum" reads "in the topic"
+    When A sends "A in the topic" to the topic "Test topic" of the forum "Test forum"
+    Then B receives "A in the topic" in the topic "Test topic" of the forum "Test forum"
+
+  @needs:comments
+  Scenario: Commenting on a channel post
+    Given B posts "comment on me" in the channel "Test channel"
+    When A comments "a comment" on "comment on me"
+    Then B receives "a comment" as a comment on "comment on me"
+    And "comment on me" counts 1 comment

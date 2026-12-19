@@ -1,0 +1,48 @@
+Feature: How media shows in the thread
+
+  Background:
+    Given A has a chat with B
+    And A is online
+    And A has the chat with B open
+
+  Scenario: A photo bubble has no frame
+    When B sends a photo
+    Then B's last photo has loaded
+    And its bubble has no padding
+
+  Scenario: A round video message has a clean round edge
+    When B sends a round video message
+    Then no pixel at the circle's edge differs by more than 60 from the video's colour
+
+  Scenario Outline: A sent <kind> shows at once, with upload progress, then a still
+    When A sends a <kind> through the paper clip
+    Then A's last <kind> shows at once while uploading
+    And A's last <kind> shows upload progress
+    And A's last <kind> shows a still once sent
+
+    Examples:
+      | kind  |
+      | photo |
+      | video |
+
+  Scenario: The paper clip opens the file picker, several files allowed
+    When A taps the paper clip
+    Then the file picker opens, allowing several files
+
+ 
+  Scenario: A sent GIF shows
+    When A sends a GIF through the paper clip
+    Then A's last GIF shows
+
+  @needs:secretMedia
+  Scenario: A view-once photo shows like any photo, unblurred, with Open
+    When B sends a view-once photo
+    Then B's last view-once photo shows unblurred, with an Open button
+    When A taps Open
+    Then a countdown shows
+
+  @needs:savedMessages
+  Scenario: A's own notes have a bookmark and no last-seen line
+    When A opens A's own notes
+    Then its avatar is a bookmark, not a photo or a letter
+    And its header has no last-seen line
