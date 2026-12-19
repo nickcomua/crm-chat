@@ -50,6 +50,18 @@ pub fn registry() -> Vec<Entry> {
             },
             self_test: false,
         },
+        Entry {
+            // A test account's directory is one linked device (`session.db`
+            // in it, as `crates/whatsapp/examples/cli.rs` links them).
+            name: "whatsapp",
+            open: |dir| {
+                Box::pin(async move {
+                    let root = accounts_root("whatsapp", &dir, "session.db")?;
+                    Ok(Arc::new(crm_chat_whatsapp::page::Accounts::new(root)) as Arc<dyn Network>)
+                })
+            },
+            self_test: false,
+        },
     ]
 }
 
@@ -64,6 +76,8 @@ pub fn accounts_root(network: &str, dir: &Path, marker: &str) -> Result<PathBuf>
     if !dir.join(marker).is_file() {
         return Ok(dir.to_owned());
     }
+    // The link must not depend on the working directory.
+    let dir = dir.canonicalize()?;
     let name = dir
         .file_name()
         .ok_or_else(|| anyhow::anyhow!("{} names no account", dir.display()))?;
@@ -83,7 +97,7 @@ pub fn accounts_root(network: &str, dir: &Path, marker: &str) -> Result<PathBuf>
         }
         builder.create(&root)?;
         #[cfg(unix)]
-        std::os::unix::fs::symlink(dir, &link)?;
+        std::os::unix::fs::symlink(&dir, &link)?;
         #[cfg(not(unix))]
         anyhow::bail!("linking an account directory needs a Unix system");
     }

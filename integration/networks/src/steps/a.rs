@@ -199,7 +199,27 @@ fn incoming(history: &[crm_chat_core::Message]) -> Vec<String> {
 }
 
 pub async fn reads(w: &mut World, a: Args) -> Result<()> {
-    let chat = w.a_chat(&a.chat(0)?).await?;
+    let chat_ref = a.chat(0)?;
+    let chat = w.a_chat(&chat_ref).await?;
+    // What B just sent there may still be on its way to A (a real network
+    // delivers in a second or two): give it that long, then read what came.
+    if w.online {
+        let sent: Vec<String> = w
+            .sent_in
+            .iter()
+            .filter(|(text, to)| **to == chat_ref && w.b_sent_in.contains_key(*text))
+            .map(|(text, _)| text.clone())
+            .collect();
+        let _ = eventually!(crate::world::ARRIVAL, {
+            let history = w.history(&chat).await?;
+            let missing = sent
+                .iter()
+                .filter(|text| !history.iter().any(|m| !m.outgoing && w.is(&m.text, text)))
+                .count();
+            ensure!(missing == 0, "{missing} of B's messages have not come yet");
+            Ok(())
+        });
+    }
     let history = w.history(&chat).await?;
     w.a.mark_read(&w.aid, &chat, &incoming(&history)).await?;
     Ok(())
@@ -406,7 +426,7 @@ pub async fn sends_sticker(w: &mut World, a: Args) -> Result<()> {
 pub async fn replies(w: &mut World, a: Args) -> Result<()> {
     let message = a.msg(0)?;
     let chat_ref = w.chat_of(&message);
-    let (_, original) = w.find(&message).await?;
+    let (_, original) = w.find_arrived(&message).await?;
     send_text(
         w,
         &chat_ref,
@@ -458,7 +478,7 @@ pub async fn forgets_deleted(w: &mut World, a: Args) -> Result<()> {
 }
 
 pub async fn reacts(w: &mut World, a: Args, add: bool) -> Result<()> {
-    let (chat, found) = w.find(&a.msg(1)?).await?;
+    let (chat, found) = w.find_arrived(&a.msg(1)?).await?;
     w.a.react(&w.aid, &chat, &found.id, a.text(0), add).await?;
     Ok(())
 }
@@ -467,7 +487,7 @@ pub async fn forwards(w: &mut World, a: Args) -> Result<()> {
     let forwards =
         w.a.forwards()
             .ok_or_else(|| anyhow!("the network has no forward"))?;
-    let (from, found) = w.find(&a.msg(0)?).await?;
+    let (from, found) = w.find_arrived(&a.msg(0)?).await?;
     let to = w.a_chat(&a.chat(1)?).await?;
     forwards
         .forward_messages(&w.aid, &from, &[found.id], &to)

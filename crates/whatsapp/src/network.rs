@@ -1,0 +1,304 @@
+//! WhatsApp behind the network contract (`crm-chat-network`,
+//! `docs/plans/network-contract.md`): [`Accounts`] as a
+//! [`crm_chat_network::Network`], each method the inherent one of the same
+//! name (which the desktop shell's `whatsapp_*` commands still call until
+//! its dispatcher goes through the trait).
+//!
+//! - Login is the QR kind: `begin_login(Qr)` answers WhatsApp's first QR
+//!   code, [`poll`](Network::poll) the current one (asking for new ones
+//!   once they ran out), then the account once the phone linked it.
+//!   Linking with a phone number works the other way round from the
+//!   contract's `Phone` (WhatsApp shows a code to type on the phone, it
+//!   asks for none), so it is not offered.
+//! - Receipts: WhatsApp's ticks, delivered included. A chat-list row's
+//!   `receipt` is its last outgoing message's; the thread's ticks follow
+//!   `readOutbox`.
+//! - Push: the address is registered with WhatsApp (`push.rs`), but the
+//!   push only wakes the account, so [`pushed`](Network::pushed) is empty
+//!   and the notifications come from [`notices`](Network::notices) (the
+//!   trait's default, from the chat list) once the woken account caught
+//!   up. WhatsApp says `Ready` on connecting and hands over what came while
+//!   away after it, hence the longer [`catch_up_grace`](Network::catch_up_grace).
+//! - Capabilities: Saved Messages ("Message yourself"). Voice messages are
+//!   sendable; a video or GIF that is not MP4 goes as a document.
+
+use std::time::Duration;
+
+use crm_chat_core::{
+    Account, AuthStep, Chat, ChatPreview, Connection, LiveEvent, MediaKind, Message, NoticeGroup,
+    PushAddress, SendOptions, Upload,
+};
+use crm_chat_network::{Error, LoginInput, LoginKind, LoginMethod, Network, Result, SavedMessages};
+
+use crate::page::{Accounts, MAX_UPLOAD_BYTES};
+
+/// How long after `Ready` a woken account is still given: WhatsApp's offline
+/// messages come after the connection is up.
+pub const CATCH_UP_GRACE: Duration = Duration::from_millis(2_500);
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Network for Accounts {
+    fn network(&self) -> crm_chat_core::Network {
+        crm_chat_core::Network::WhatsApp
+    }
+
+    async fn restore(&self) -> Result<Vec<Account>> {
+        Ok(Accounts::restore(self).await?)
+    }
+
+    async fn close(&self) {
+        Accounts::close(self).await;
+    }
+
+    async fn logout(&self, id: &str) -> Result<()> {
+        Ok(Accounts::logout(self, id).await?)
+    }
+
+    async fn load_account(&self, id: &str) -> Result<Account> {
+        Ok(Accounts::load_account(self, id).await?)
+    }
+
+    fn login_kinds(&self) -> &'static [LoginKind] {
+        &[LoginKind::Qr]
+    }
+
+    async fn begin_login(&self, id: &str, method: LoginMethod) -> Result<AuthStep> {
+        match method {
+            LoginMethod::Qr => Ok(Accounts::begin_login(self, id).await?),
+            LoginMethod::Phone { .. } | LoginMethod::Window => Err(Error::new(
+                "WhatsApp links a device with a QR code scanned on the phone",
+            )),
+        }
+    }
+
+    async fn submit(&self, _id: &str, _input: LoginInput) -> Result<AuthStep> {
+        Err(Error::new("WhatsApp asks for no code or password here"))
+    }
+
+    async fn poll(&self, id: &str) -> Result<AuthStep> {
+        Ok(Accounts::poll(self, id).await?)
+    }
+
+    async fn connection(&self, id: &str) -> Result<Connection> {
+        Ok(Accounts::connection(self, id).await?)
+    }
+
+    async fn network_changed(&self, id: &str) -> Result<()> {
+        Ok(Accounts::network_changed(self, id).await?)
+    }
+
+    async fn chat_previews(&self, id: &str) -> Result<Vec<ChatPreview>> {
+        Ok(Accounts::chat_previews(self, id).await?)
+    }
+
+    async fn messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        before: Option<&str>,
+    ) -> Result<Vec<Message>> {
+        Ok(Accounts::messages(self, id, chat_id, before).await?)
+    }
+
+    async fn updates(&self, id: &str, first: bool) -> Result<Vec<LiveEvent>> {
+        Ok(Accounts::updates(self, id, first).await?)
+    }
+
+    /// WhatsApp has neither silent nor scheduled sends: `options` is not
+    /// read.
+    async fn send_message(
+        &self,
+        id: &str,
+        chat_id: &str,
+        text: &str,
+        reply_to: Option<&str>,
+        _options: &SendOptions,
+    ) -> Result<Message> {
+        Ok(Accounts::send_message(self, id, chat_id, text, reply_to).await?)
+    }
+
+    async fn mark_read(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<()> {
+        Ok(Accounts::mark_read(self, id, chat_id, message_ids).await?)
+    }
+
+    async fn react(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+        emoji: &str,
+        add: bool,
+    ) -> Result<()> {
+        Ok(Accounts::react(self, id, chat_id, message_id, emoji, add).await?)
+    }
+
+    /// Kept on this device only: WhatsApp syncs no drafts.
+    async fn set_draft(&self, id: &str, chat_id: &str, text: &str) -> Result<()> {
+        Ok(Accounts::set_draft(self, id, chat_id, text).await?)
+    }
+
+    async fn file(&self, id: &str, file_id: i32) -> Result<String> {
+        Ok(Accounts::file(self, id, file_id).await?)
+    }
+
+    async fn file_path(&self, id: &str, file_id: i32) -> Result<String> {
+        Ok(Accounts::file_path(self, id, file_id).await?)
+    }
+
+    async fn upload_part(
+        &self,
+        id: &str,
+        part: Option<&str>,
+        offset: u64,
+        data: &str,
+    ) -> Result<String> {
+        Ok(Accounts::upload_part(self, id, part, offset, data).await?)
+    }
+
+    async fn upload_abort(&self, id: &str, part: &str) -> Result<()> {
+        Ok(Accounts::upload_abort(self, id, part).await?)
+    }
+
+    async fn send_media(&self, id: &str, chat_id: &str, upload: Upload) -> Result<Message> {
+        Ok(Accounts::send_media(self, id, chat_id, upload).await?)
+    }
+
+    fn sendable(&self) -> &'static [MediaKind] {
+        &[
+            MediaKind::Photo,
+            MediaKind::Video,
+            MediaKind::Animation,
+            MediaKind::Audio,
+            MediaKind::Document,
+            MediaKind::Voice,
+        ]
+    }
+
+    async fn set_push_address(&self, id: &str, address: Option<PushAddress>) -> Result<()> {
+        Ok(Accounts::set_push_address(self, id, address).await?)
+    }
+
+    /// Nothing: WhatsApp's push to a web client only wakes it; the
+    /// account connects and [`notices`](Network::notices) answers once it
+    /// caught up.
+    async fn pushed(&self, _id: &str, _payload: &str) -> Result<Vec<NoticeGroup>> {
+        Ok(Vec::new())
+    }
+
+    fn catch_up_grace(&self) -> Duration {
+        CATCH_UP_GRACE
+    }
+
+    fn pushes(&self) -> bool {
+        true
+    }
+
+    fn read_receipts(&self) -> bool {
+        true
+    }
+
+    fn delivery_receipts(&self) -> bool {
+        true
+    }
+
+    fn groups(&self) -> bool {
+        true
+    }
+
+    fn upload_limit(&self) -> Option<u64> {
+        Some(MAX_UPLOAD_BYTES)
+    }
+
+    /// Drops the account's socket without a word to the page; whatsapp-rust
+    /// connects again by itself, as after any other drop. whatsapp-rust has
+    /// no way to kill the socket from outside, so this is its own teardown
+    /// with an immediate redial: its `reconnect()` would add a back-off
+    /// penalty that grows with every drop (5 s, 8 s, 13 s, …) and outlasts
+    /// the scenario. An account already disconnected is left as it is.
+    #[cfg(feature = "testing")]
+    async fn drop_connections(&self, id: &str) -> Result<()> {
+        if let Some(client) = self.connected_client(id).await {
+            client.reconnect_immediately().await;
+        }
+        Ok(())
+    }
+
+    fn saved(&self) -> Option<&dyn SavedMessages> {
+        Some(self)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl SavedMessages for Accounts {
+    async fn saved_messages(&self, id: &str) -> Result<Chat> {
+        Ok(Accounts::saved_messages(self, id).await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn accounts() -> (Accounts, std::path::PathBuf) {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or_default();
+        let root = std::env::temp_dir().join(format!("crm-chat-whatsapp-network-{nanos}"));
+        (Accounts::new(&root), root)
+    }
+
+    #[test]
+    fn what_whatsapp_has() {
+        let (accounts, _) = accounts();
+        let network: &dyn Network = &accounts;
+        assert_eq!(network.network(), crm_chat_core::Network::WhatsApp);
+        assert_eq!(network.login_kinds(), [LoginKind::Qr]);
+        assert_eq!(network.catch_up_grace(), Duration::from_millis(2_500));
+        let capabilities = network.capabilities();
+        // The page's row for WhatsApp (`web/src/networks.ts`).
+        assert_eq!(capabilities.page_features(), ["savedMessages", "voice"]);
+        for name in [
+            "loginQr",
+            "push",
+            "readReceipts",
+            "deliveryReceipts",
+            "groups",
+            "largeFiles",
+        ] {
+            assert!(capabilities.has(name), "{name}");
+        }
+        for name in [
+            "pushContent",
+            "loginCode",
+            "edit",
+            "delete",
+            "ghost",
+            "silent",
+            "draftSync",
+            "typing",
+        ] {
+            assert!(!capabilities.has(name), "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_qr_code_links_it() {
+        let (accounts, root) = accounts();
+        let network: &dyn Network = &accounts;
+        let phone = LoginMethod::Phone {
+            phone: "+15550000000".to_owned(),
+        };
+        assert!(network.begin_login("a", phone).await.is_err());
+        assert!(network.begin_login("a", LoginMethod::Window).await.is_err());
+        let code = LoginInput::Code {
+            code: "1".to_owned(),
+        };
+        assert!(network.submit("a", code).await.is_err());
+        assert!(network.poll("a").await.is_err(), "no login under way");
+        assert_eq!(network.restore().await, Ok(Vec::new()));
+        assert!(!root.exists(), "nothing is kept before a login begins");
+    }
+}

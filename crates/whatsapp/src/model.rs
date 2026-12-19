@@ -79,6 +79,14 @@ pub struct Chat {
     /// (Unix seconds); 0 when none is read.
     #[serde(default)]
     pub read_outbox: i64,
+    /// The last message's ticks when this account sent it;
+    /// [`Receipt::None`] when it is incoming or there is none.
+    #[serde(default = "no_receipt")]
+    pub receipt: Receipt,
+}
+
+fn no_receipt() -> Receipt {
+    Receipt::None
 }
 
 /// A message's author.

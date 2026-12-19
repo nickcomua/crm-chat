@@ -55,6 +55,11 @@
 //!   first account `restore()` lists.
 //! - `direct`: per dialog kind the run covers, the private chat between A and
 //!   B on each side. `dialog_kinds` narrows the kinds the network has.
+//! - WhatsApp: `a/`, `b/` may each be one linked device (`session.db` in
+//!   it, as `crates/whatsapp/examples/cli.rs` links them); the runner reaches
+//!   it as account `a` (`b`) of a root of its own (`registry.rs`). The
+//!   `direct` chats are `a:<B's number>@s.whatsapp.net` and
+//!   `b:<A's number>@s.whatsapp.net`.
 //! - `allow_logout`: the login scenarios log A out ("A logs out") and end
 //!   sessions; only set it for a session that may be lost.
 //! - `login.password_phone`: the number of an account with a two-step

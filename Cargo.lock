@@ -942,6 +942,7 @@ dependencies = [
  "crm-chat-instagram",
  "crm-chat-network",
  "crm-chat-webpush",
+ "crm-chat-whatsapp",
  "cucumber",
  "futures",
  "getrandom 0.3.4",
@@ -1115,6 +1116,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "crm-chat-core",
+ "crm-chat-network",
  "env_logger",
  "imagesize",
  "log",

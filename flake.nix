@@ -583,6 +583,9 @@
                 ./crates/network
                 ./crates/webpush
                 ./integration/networks
+                # The networks the network half runs (its registry).
+                ./crates/instagram
+                ./crates/whatsapp
               ] [
                 ./web/src/generated/core.ts
                 # crm-chat-network's vocabulary test reads the page's list.

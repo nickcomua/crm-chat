@@ -38,7 +38,7 @@ const OLDER_PAGE: usize = 100;
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// The most a file to send may be. WhatsApp allows more; the page streams
 /// it in pieces, and sending reads it whole.
-const MAX_UPLOAD_BYTES: u64 = 100 * 1024 * 1024;
+pub(crate) const MAX_UPLOAD_BYTES: u64 = 100 * 1024 * 1024;
 /// The most one piece of a streamed file may carry, decoded.
 const MAX_PIECE_BYTES: usize = 8 * 1024 * 1024;
 /// Where an account keeps its downloaded media, and the pieces of files the
@@ -140,6 +140,16 @@ fn media_kind(kind: MediaKind) -> core::MediaKind {
     }
 }
 
+/// WhatsApp's ticks as the page draws them: a played voice message is read.
+fn receipt(receipt: model::Receipt) -> core::Receipt {
+    match receipt {
+        model::Receipt::None => core::Receipt::None,
+        model::Receipt::Sent => core::Receipt::Sent,
+        model::Receipt::Delivered => core::Receipt::Delivered,
+        model::Receipt::Read | model::Receipt::Played => core::Receipt::Read,
+    }
+}
+
 /// A chat-list row.
 fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
     // The sort key: newest activity first. Pinned chats come first by
@@ -150,7 +160,7 @@ fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         text: chat.text.clone(),
         date: clamp(chat.date),
         unread: i32::try_from(chat.unread).unwrap_or(i32::MAX),
-        receipt: core::Receipt::None,
+        receipt: receipt(chat.receipt),
         draft: chat.draft.clone(),
         photo: None,
         mini: None,
@@ -319,7 +329,11 @@ impl Live {
             Update::Connection(connection) => {
                 let state = match connection {
                     Connection::Ready => core::Connection::Ready,
-                    Connection::Reconnecting => core::Connection::Connecting,
+                    // The connection is gone and whatsapp-rust waits out its
+                    // back-off before it dials again: as Telegram says while
+                    // its network is away. `Connecting` is only the first
+                    // connection after opening, which has no event of its own.
+                    Connection::Reconnecting => core::Connection::WaitingForNetwork,
                     Connection::LoggedOut { .. } => core::Connection::LoggedOut,
                     Connection::Replaced => core::Connection::Replaced,
                     Connection::Banned { .. } => core::Connection::Banned,
@@ -723,6 +737,17 @@ impl Accounts {
         Ok(state)
     }
 
+    /// The device's network may have changed: drops the connection and
+    /// dials again at once, without waiting out a back-off. Nothing to do
+    /// for an account that is not connecting (logged out, or closed).
+    pub async fn network_changed(&self, id: &str) -> Result<(), String> {
+        let live = self.live(id).await?;
+        if let Ok(client) = live.whatsapp.inner.client() {
+            client.reconnect_immediately().await;
+        }
+        Ok(())
+    }
+
     /// The account's live events: waits up to 25 s for one, then returns
     /// everything queued. The page's first poll gets the connection state at
     /// once.
@@ -891,9 +916,10 @@ impl Accounts {
         }
     }
 
-    /// Sends a photo, a voice message (Ogg Opus) or any other file. A
-    /// photo WhatsApp would not take (not JPEG or PNG) and a video go as
-    /// files.
+    /// Sends a photo, a video or GIF (MP4), a voice message (Ogg Opus), music
+    /// or any other file. What WhatsApp would not take as its kind (a photo
+    /// not JPEG or PNG, a video not MP4, music with a caption) goes as a
+    /// file.
     pub async fn send_media(
         &self,
         id: &str,
@@ -949,6 +975,35 @@ impl Accounts {
                     other => other,
                 },
                 core::MediaKind::Voice => live.whatsapp.send_voice(chat, &path, reply).await,
+                core::MediaKind::Video | core::MediaKind::Animation => match live
+                    .whatsapp
+                    .send_video(
+                        chat,
+                        &path,
+                        &upload.caption,
+                        reply,
+                        upload.kind == core::MediaKind::Animation,
+                    )
+                    .await
+                {
+                    Err(crate::Error::Unsupported(_)) => {
+                        live.whatsapp
+                            .send_file(chat, &path, &upload.caption, reply)
+                            .await
+                    }
+                    other => other,
+                },
+                // WhatsApp's audio has no caption: with one, it goes as a file.
+                core::MediaKind::Audio if upload.caption.is_empty() => {
+                    match live.whatsapp.send_audio(chat, &path, reply).await {
+                        Err(crate::Error::Unsupported(_)) => {
+                            live.whatsapp
+                                .send_file(chat, &path, &upload.caption, reply)
+                                .await
+                        }
+                        other => other,
+                    }
+                }
                 _ => {
                     live.whatsapp
                         .send_file(chat, &path, &upload.caption, reply)
@@ -1008,8 +1063,10 @@ mod tests {
             is_community: false,
             draft: "soon".into(),
             read_outbox: 1_699_999_000,
+            receipt: model::Receipt::Delivered,
         };
         let row = preview("acc", &chat);
+        assert_eq!(row.receipt, core::Receipt::Delivered);
         assert_eq!(row.id, "acc:15552223333@s.whatsapp.net");
         assert_eq!((row.unread, row.date), (2, 1_700_000_000));
         assert_eq!(row.read_outbox, "1699999000");
@@ -1138,7 +1195,7 @@ mod tests {
             .reason(DisconnectReason::StreamEnded)
             .build();
         let heard = after(&accounts, &live, Event::Disconnected(dropped)).await;
-        assert_eq!(heard, state(core::Connection::Connecting));
+        assert_eq!(heard, state(core::Connection::WaitingForNetwork));
         let ban = TemporaryBan::builder()
             .code(TempBanReason::from(101))
             .expire(Duration::from_secs(3600))

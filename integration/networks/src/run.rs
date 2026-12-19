@@ -61,10 +61,13 @@ pub async fn main() -> Result<bool> {
         .context("the scenarios directory")?;
     let mut outcomes = Vec::new();
     for entry in pick(&wanted, &root)? {
-        for run in prepare(&entry, &root).await? {
+        let runs = prepare(&entry, &root).await?;
+        for run in &runs {
             outcomes.push(run_one(run.clone(), &dir, only.as_deref()).await);
-            // No test account stays connected after its runs.
-            close(&run).await;
+        }
+        // The accounts are left closed, their sessions written out.
+        if let Some(run) = runs.first() {
+            close(run).await;
         }
     }
     println!("\nThe network half:");
@@ -90,11 +93,11 @@ pub async fn main() -> Result<bool> {
     Ok(ok)
 }
 
-/// Closes every account of a run: A, B, A elsewhere and the stranger.
+/// Closes every account a network's runs opened (they share them).
 async fn close(run: &Run) {
-    let others = [Some(&run.b), run.elsewhere.as_ref(), run.third.as_ref()];
     run.a.close().await;
-    for other in others.into_iter().flatten() {
+    run.b.network.close().await;
+    for other in [&run.elsewhere, &run.third].into_iter().flatten() {
         other.network.close().await;
     }
 }

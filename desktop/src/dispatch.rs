@@ -42,6 +42,7 @@ fn registrations() -> Vec<Make> {
     let mut made: Vec<Make> = vec![
         |data| crate::messenger::accounts_at(data.join("messenger")),
         |data| crate::instagram::accounts_at(data.join("instagram")),
+        |data| crate::whatsapp::accounts_at(data.join("whatsapp")),
     ];
     #[cfg(feature = "mock-network")]
     made.extend(crate::mock::registration());

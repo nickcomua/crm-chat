@@ -48,6 +48,8 @@ CREATE TABLE IF NOT EXISTS message (
     PRIMARY KEY (chat, id)
 );
 CREATE INDEX IF NOT EXISTS message_by_time ON message (chat, ts, id);
+-- Same-second messages in the order they came (an index ends in the row id).
+CREATE INDEX IF NOT EXISTS message_by_arrival ON message (chat, ts);
 CREATE TABLE IF NOT EXISTS reaction (
     chat TEXT NOT NULL,
     message TEXT NOT NULL,
@@ -400,7 +402,9 @@ impl Db<'_> {
     }
 
     /// Up to `limit` messages older than `before` (or the newest ones),
-    /// newest first.
+    /// newest first. Messages of the same second are in the order they
+    /// were stored (their row id): WhatsApp's ids are random, and several
+    /// messages often share a second.
     pub fn page(
         &self,
         chat: &str,
@@ -408,26 +412,35 @@ impl Db<'_> {
         limit: usize,
     ) -> rusqlite::Result<Vec<MessageRow>> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let cursor = match before {
-            Some(id) => match self.message(chat, id)? {
-                Some(row) => Some((row.ts, row.id)),
+        let cursor: Option<(i64, i64)> = match before {
+            Some(id) => match self
+                .0
+                .query_row(
+                    "SELECT ts, rowid FROM message WHERE chat = ?1 AND id = ?2",
+                    [chat, id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?
+            {
+                Some(cursor) => Some(cursor),
                 None => return Ok(Vec::new()),
             },
             None => None,
         };
         let rows = match cursor {
-            Some((ts, id)) => {
+            Some((ts, rowid)) => {
                 let mut statement = self.0.prepare(&format!(
                     "SELECT {MESSAGE_COLUMNS} FROM message WHERE chat = ?1 \
-                     AND (ts < ?2 OR (ts = ?2 AND id < ?3)) ORDER BY ts DESC, id DESC LIMIT ?4"
+                     AND (ts < ?2 OR (ts = ?2 AND rowid < ?3)) \
+                     ORDER BY ts DESC, rowid DESC LIMIT ?4"
                 ))?;
-                let rows = statement.query_map(params![chat, ts, id, limit], message_row)?;
+                let rows = statement.query_map(params![chat, ts, rowid, limit], message_row)?;
                 rows.collect::<rusqlite::Result<Vec<_>>>()?
             }
             None => {
                 let mut statement = self.0.prepare(&format!(
                     "SELECT {MESSAGE_COLUMNS} FROM message WHERE chat = ?1 \
-                     ORDER BY ts DESC, id DESC LIMIT ?2"
+                     ORDER BY ts DESC, rowid DESC LIMIT ?2"
                 ))?;
                 let rows = statement.query_map(params![chat, limit], message_row)?;
                 rows.collect::<rusqlite::Result<Vec<_>>>()?
@@ -445,7 +458,7 @@ impl Db<'_> {
             .query_row(
                 &format!(
                     "SELECT {MESSAGE_COLUMNS} FROM message WHERE chat = ?1 \
-                     ORDER BY ts ASC, id ASC LIMIT 1"
+                     ORDER BY ts ASC, rowid ASC LIMIT 1"
                 ),
                 [chat],
                 message_row,
@@ -754,6 +767,32 @@ mod tests {
                 );
                 assert_eq!(db.chat("a@s.whatsapp.net")?.unwrap().last_ts, 30);
                 assert_eq!(db.oldest_message("a@s.whatsapp.net")?.unwrap().id, "m1");
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn messages_of_one_second_keep_the_order_they_came_in() {
+        let store = Store::memory();
+        let chat = "a@s.whatsapp.net";
+        let ids = |rows: Vec<MessageRow>| rows.into_iter().map(|r| r.id).collect::<Vec<_>>();
+        store
+            .write(|db| {
+                db.ensure_chat(chat, ChatKind::Dialog)?;
+                // WhatsApp's ids are random: the last to come sorts first.
+                for id in ["3EB0C", "3EB0B", "3EB0A"] {
+                    db.insert_message(&message(chat, id, 50))?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        store
+            .read(|db| {
+                assert_eq!(db.last_message(chat)?.unwrap().id, "3EB0A");
+                assert_eq!(ids(db.page(chat, None, 10)?), ["3EB0A", "3EB0B", "3EB0C"]);
+                assert_eq!(ids(db.page(chat, Some("3EB0B"), 10)?), ["3EB0C"]);
+                assert_eq!(db.oldest_message(chat)?.unwrap().id, "3EB0C");
                 Ok(())
             })
             .unwrap();

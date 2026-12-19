@@ -152,7 +152,10 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
         }
         Event::Receipt(receipt) => {
             let state = match receipt.r#type {
-                ReceiptType::Delivered => Receipt::Delivered,
+                // `inactive`: delivered to a device of theirs that is not in
+                // use (a linked device in the background); WhatsApp Web shows
+                // it as delivered too.
+                ReceiptType::Delivered | ReceiptType::Inactive => Receipt::Delivered,
                 ReceiptType::Read => Receipt::Read,
                 ReceiptType::Played => Receipt::Played,
                 ReceiptType::ReadSelf => {
