@@ -1,0 +1,91 @@
+// The UI half's bindings: every sentence of the shared scenarios
+// (shared.mjs, the network half's sentences word for word) and of the
+// UI-only suite (ui-only.mjs). A step matches by its sentence, its
+// `within {s} seconds` ending taken off; it must match exactly one binding
+// (coverage.mjs checks that offline).
+import { compile, parseChat, parseKind, parseMsg, within } from '../sentence.mjs'
+import { DEFAULT } from '../world.mjs'
+import { shared } from './shared.mjs'
+import { uiOnly } from './ui-only.mjs'
+
+/** What a step gives its binding. */
+export class Args {
+  constructor(caps, step, bound) {
+    this.caps = caps
+    this.step = step
+    this.within = bound
+  }
+
+  text(at) {
+    return this.caps[at] ?? ''
+  }
+
+  n(at) {
+    const value = Number(this.text(at))
+    if (!Number.isFinite(value)) throw new Error(`not a number: ${this.text(at)}`)
+    return value
+  }
+
+  chat(at) {
+    return parseChat(this.text(at))
+  }
+
+  msg(at) {
+    return parseMsg(this.text(at))
+  }
+
+  kind(at) {
+    return parseKind(this.text(at))
+  }
+
+  /** The check's bound: its own, else `fallback`, else 15 s. */
+  bound(fallback = DEFAULT) {
+    return this.within ?? fallback
+  }
+
+  /** A `from` / `text` table's rows, as `[from, text]`. */
+  rows() {
+    const [header, ...rows] = this.step.table ?? []
+    if (header === undefined) throw new Error('the step has no table')
+    const from = header.indexOf('from')
+    const text = header.indexOf('text')
+    if (from < 0 || text < 0) throw new Error('the table has no from and text columns')
+    return rows.map(row => [row[from], row[text]])
+  }
+}
+
+const make = (sentence, run, origin) => ({
+  pending: run.pending,
+  sentence,
+  regex: typeof sentence === 'string' ? compile(sentence) : sentence,
+  run,
+  origin,
+})
+
+/** Every binding, shared first. */
+export const bindings = [
+  ...shared.map(([sentence, run]) => make(sentence, run, 'shared')),
+  ...uiOnly.map(([sentence, run]) => make(sentence, run, 'ui-only')),
+]
+
+/** The bindings a step's text matches. */
+export const matching = text => {
+  const [sentence] = within(text)
+  return bindings.filter(binding => binding.regex.test(sentence) || binding.regex.test(text))
+}
+
+/** The one binding of a step and its arguments; throws when not one. */
+export const bind = step => {
+  const found = matching(step.text)
+  if (found.length !== 1) {
+    throw new Error(
+      found.length === 0
+        ? `no UI binding for the step ${JSON.stringify(step.text)}`
+        : `the step ${JSON.stringify(step.text)} matches ${found.length} bindings: ${found.map(b => String(b.sentence)).join(' | ')}`,
+    )
+  }
+  const [binding] = found
+  const [sentence, bound] = within(step.text)
+  const caps = binding.regex.exec(sentence) ?? binding.regex.exec(step.text)
+  return { binding, args: new Args(caps.slice(1), step, bound) }
+}

@@ -57,8 +57,26 @@ pub(crate) struct Registry {
 }
 
 impl Registry {
+    /// The registry of `networks`, one per name: when two answer the same
+    /// `Network::network()`, the later one stands in for the earlier. A test
+    /// build registers the mock last, so it takes the place of the real
+    /// network it poses as (`mock.rs`) and the two never share a prefix.
     pub(crate) fn new(networks: Vec<Arc<dyn Network>>) -> Self {
-        Self { networks }
+        let mut kept: Vec<Arc<dyn Network>> = Vec::new();
+        for network in networks {
+            if let Some(at) = kept
+                .iter()
+                .position(|known| known.network() == network.network())
+            {
+                eprintln!(
+                    "{} is registered twice; the later registration stands in",
+                    network.network().as_str()
+                );
+                kept.remove(at);
+            }
+            kept.push(network);
+        }
+        Self { networks: kept }
     }
 
     /// The network whose name is `name` (Android's push service).
@@ -932,6 +950,22 @@ mod tests {
             Ok(Value::Null)
         );
         assert!(!root.exists());
+    }
+
+    #[test]
+    fn a_later_registration_of_the_same_network_stands_in() {
+        // `Everything` answers Telegram: a second one replaces the first, as
+        // the mock replaces the network it poses as in a test build.
+        let first = Arc::new(Everything::default()) as Arc<dyn Network>;
+        let second = Arc::new(Everything::default()) as Arc<dyn Network>;
+        let registry = Registry::new(vec![
+            Arc::clone(&first),
+            Arc::new(Bare::default()),
+            Arc::clone(&second),
+        ]);
+        assert_eq!(registry.all().count(), 2);
+        let (routed, _) = registry.route("telegram_messages").expect("routed");
+        assert!(Arc::ptr_eq(routed, &second));
     }
 
     #[test]

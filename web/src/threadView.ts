@@ -197,11 +197,22 @@ const deliveryMark = (
       )
       .attrs({ role: 'img', 'aria-label': 'Sending' })
   }
-  const read = isRead(faceFor(model.faces, chatId).readOutbox, line)
+  const face = faceFor(model.faces, chatId)
+  const read = isRead(face.readOutbox, line)
+  // The chat's receipt is its last message's; messages reach the other
+  // side's device in order, so one delivered there means every earlier
+  // one is too.
+  const delivered =
+    !read && (face.receipt === 'delivered' || face.receipt === 'read')
   return h.span
-    .class('tg-delivery ml-0.5 inline-flex align-[-3px] [&_svg]:size-[15px]')
-    .attrs({ role: 'img', 'aria-label': read ? 'Read' : 'Sent' })
-    .children(read ? checksIcon(h) : checkIcon(h))
+    .class(
+      `tg-delivery ml-0.5 inline-flex align-[-3px] [&_svg]:size-[15px]${delivered ? ' opacity-60' : ''}`,
+    )
+    .attrs({
+      role: 'img',
+      'aria-label': read ? 'Read' : delivered ? 'Delivered' : 'Sent',
+    })
+    .children(read || delivered ? checksIcon(h) : checkIcon(h))
 }
 
 const timeOf = (

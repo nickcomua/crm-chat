@@ -15,9 +15,9 @@ use crm_chat_core::{
     Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, Chat, ChatKind,
     ChatPreview, ChatProfile, CommentThread, Connection, CustomEmoji, Destruct, DetailsFile,
     DetailsPeer, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, InviteInfo, Joined,
-    LinkTarget, LiveEvent, MediaKind, Membership, Message, MessageDetails, NewPoll, NoticeGroup,
-    Presence, PushAddress, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind,
-    SharedPage, StickerItem, StickerPack, TopicInfo, TopicPage, Translation, Upload,
+    LinkTarget, LiveEvent, MediaKind, Membership, Message, MessageActions, MessageDetails, NewPoll,
+    NoticeGroup, Presence, PushAddress, SavedTopic, Schedule, SendOptions, Sender, SharedCount,
+    SharedKind, SharedPage, StickerItem, StickerPack, TopicInfo, TopicPage, Translation, Upload,
 };
 use crm_chat_network::capabilities::*;
 use crm_chat_network::{
@@ -746,6 +746,47 @@ impl Network for MockNetwork {
     async fn set_draft(&self, id: &str, chat_id: &str, text: &str) -> Result<()> {
         let (key, _) = self.chat(id, chat_id)?;
         self.write(|state| state.set_member(A, &key, |m, _| m.draft = text.to_owned()))
+    }
+
+    /// What A may do to one message, as Telegram allows it: edit A's own
+    /// (not a sticker or a poll), delete for everyone A's own or anything
+    /// in a private chat or a chat A owns, reply and pin where A may write,
+    /// translate others' text, save view-once media; and Telegram's
+    /// default reactions.
+    async fn message_actions(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<MessageActions> {
+        let (key, _) = self.chat(id, chat_id)?;
+        let message = mid(message_id)?;
+        self.read(|state| {
+            let chat = state.chat(&key)?;
+            let m = chat
+                .msg(message)
+                .ok_or_else(|| bad(format!("No message {message}")))?;
+            let mine = m.from == A;
+            let sticker = m
+                .media
+                .as_ref()
+                .is_some_and(|media| matches!(media.kind, MediaKind::Sticker));
+            let reader = chat.kind == ChatKind::Channel && chat.owner != A;
+            Ok(MessageActions {
+                can_edit: mine && !sticker && m.poll.is_none(),
+                can_delete_for_all: mine || chat.kind == ChatKind::Dialog || chat.owner == A,
+                can_delete_for_self: true,
+                can_forward: true,
+                can_reply: !reader,
+                can_save: m.media.as_ref().is_some_and(|media| media.secret),
+                can_translate: !mine && !m.text.is_empty(),
+                can_pin: !reader,
+                reactions: ["👍", "❤", "🔥", "🥰", "👏", "😁", "🤔", "😢"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+            })
+        })
     }
 
     async fn file(&self, id: &str, file_id: i32) -> Result<String> {
@@ -1887,7 +1928,7 @@ impl Forums for MockNetwork {
 fn new_chat(key: &str, kind: ChatKind, title: &str, owner: &str) -> ChatData {
     let mut chat: ChatData = serde_json::from_value(serde_json::json!({
         "key": key, "kind": kind, "title": title, "username": "", "description": "",
-        "dialog": null, "members": [owner], "owner": owner, "messages": [], "next_id": 1,
+        "dialog": null, "members": [owner], "owner": owner, "messages": [], "next_id": crate::world::ID_STEP,
         "users": {}, "auto_delete": 0, "forum": false, "topics": {}, "discussion": null,
         "request_for": null, "last_seq": 0
     }))
@@ -2064,7 +2105,7 @@ fn join(state: &mut State, id: &str, key: &str) -> Result<Joined> {
         if !chat.members.iter().any(|m| m == A) {
             chat.members.push(A.into());
         }
-        let last = chat.next_id.saturating_sub(1);
+        let last = chat.next_id.saturating_sub(crate::world::ID_STEP);
         let member = chat.users.entry(A.into()).or_default();
         member.read = member.read.max(last);
     }

@@ -1,0 +1,489 @@
+// One scenario's world in the UI half: the shell (integration/driver.mjs)
+// with the mock network behind the trait, the mock's control port for B,
+// "A elsewhere" and the third account, and what the page shows, read from
+// its DOM.
+//
+// Each scenario starts from a fresh profile: the mock's world on disk
+// (reset as the scenario's setup steps ask) and the shell's data. The shell
+// starts at the first step that needs A (`ensureShell`), so setup steps
+// ("A is logged out", "A's account has a password") shape the world first.
+// While the shell is closed the mock's standalone host keeps the world and
+// its control port (crates/mock-network, "When the shell is closed").
+import { mkdir, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+
+import { openShell } from '../driver.mjs'
+import { Control, Host } from './mock.mjs'
+import { mockChat } from './sentence.mjs'
+
+/** A check's bound when the sentence names none. */
+export const DEFAULT = 15_000
+/** How long a negative check must stay true. */
+export const QUIET = Number(process.env.CRM_CHAT_UI_QUIET_MS ?? 10_000)
+
+/** A step whose UI binding cannot run on this shell: the scenario is skipped. */
+export class Skip extends Error {}
+
+/**
+ * Waits until `probe()` answers `true` (or `{ ok: true }`), up to `bound`
+ * ms; fails with what it last saw. `probe` may throw: that is a miss too.
+ */
+export const eventually = async (bound, probe, what) => {
+  const deadline = Date.now() + bound
+  let last
+  for (;;) {
+    try {
+      const result = await probe()
+      if (result === true || result?.ok === true) return result
+      last = result?.seen ?? result
+    } catch (error) {
+      if (error instanceof Skip) throw error
+      last = error.message
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(`${what}: not within ${Math.round(bound / 1000)} s${last === undefined ? '' : `; last saw ${short(last)}`}`)
+    }
+    await delay(250)
+  }
+}
+
+/** A negative check: true within `bound`, then for the quiet period. */
+export const stays = async (bound, probe, what) => {
+  await eventually(bound, probe, what)
+  const until = Date.now() + QUIET
+  while (Date.now() < until) {
+    const result = await probe().catch(error => ({ seen: error.message }))
+    if (!(result === true || result?.ok === true)) {
+      throw new Error(`${what}: held, then stopped within the quiet period; saw ${short(result?.seen ?? result)}`)
+    }
+    await delay(500)
+  }
+}
+
+export const short = value => {
+  const text = typeof value === 'string' ? value : JSON.stringify(value)
+  return text === undefined ? 'nothing' : text.length > 400 ? `${text.slice(0, 400)}…` : text
+}
+
+// ---------------------------------------------------------------------------
+// Page readers. Each runs in the page (driver.evaluate) and must be
+// self-contained.
+
+/** The chat list's rows. */
+const readRows = () => {
+  const skip = el => el.matches?.('.bubble-time, [aria-hidden=true]:not(img)')
+  const textOf = el => {
+    let out = ''
+    for (const node of el.childNodes) {
+      if (node.nodeType === 3) out += node.textContent
+      else if (node.nodeType === 1 && !skip(node)) out += node.tagName === 'IMG' ? (node.getAttribute('alt') ?? '') : textOf(node)
+    }
+    return out
+  }
+  return [...document.querySelectorAll('.chat-row')].map((row, index) => {
+    const body = row.querySelector('.min-w-0.flex-1')
+    const [top, bottom] = body === null ? [] : body.children
+    const marks = [...(bottom?.querySelectorAll('[role=img]') ?? [])].map(el => el.getAttribute('aria-label'))
+    const badgeEl = bottom?.children[1] === undefined ? null : [...bottom.children[1].children].find(el => el.tagName === 'DIV' && /^\d+$/.test(el.textContent.trim()))
+    const line = bottom?.children[0] === undefined ? '' : textOf(bottom.children[0]).trim()
+    return {
+      index,
+      title: top?.children[0] === undefined ? '' : textOf(top.children[0]).trim(),
+      meta: top?.children[1]?.textContent.trim() ?? '',
+      line,
+      draft: line.startsWith('Draft: ') ? line.slice('Draft: '.length) : undefined,
+      activity: row.querySelector('.tg-activity')?.textContent.trim() ?? '',
+      badge: badgeEl === undefined || badgeEl === null ? 0 : Number(badgeEl.textContent.trim()),
+      marks,
+      selected: row.classList.contains('chat-row-selected'),
+      archive: row.classList.contains('tg-archive-row'),
+    }
+  })
+}
+
+/** The open chat: its header and its messages. */
+// The driver hands back an undefined field as null; the readers mean absent.
+const absent = value =>
+  value === null
+    ? undefined
+    : Array.isArray(value)
+      ? value.map(absent)
+      : typeof value === 'object'
+        ? Object.fromEntries(Object.entries(value).map(([key, field]) => [key, absent(field)]))
+        : value
+
+const readThread = () => {
+  const skip = el => el.matches?.('.bubble-time, .tg-delivery, .tg-edited-mark, [aria-hidden=true]:not(img)')
+  const textOf = el => {
+    let out = ''
+    for (const node of el.childNodes) {
+      if (node.nodeType === 3) out += node.textContent
+      else if (node.nodeType === 1 && !skip(node)) out += node.tagName === 'IMG' ? (node.getAttribute('alt') ?? '') : textOf(node)
+    }
+    return out
+  }
+  // A chat's thread, or a forum's topic list (its own header, no messages).
+  const open = document.querySelector('.tg-open-chat') ?? document.querySelector('.tg-topic-list')
+  if (open === null) return { open: false, messages: [] }
+  const info = open.querySelector('header .tg-chat-info')
+  const lines = info === null ? [] : [...(info.querySelector(':scope > div.min-w-0.flex-1')?.children ?? [])]
+  const messages = [...open.querySelectorAll('.tg-message[data-message-id]')].map(m => {
+    const text = m.querySelector('.tg-text')
+    const media = []
+    if (m.querySelector('img.tg-media-fill, [aria-label="Open photo"]') !== null) media.push('photo')
+    if (m.querySelector('[aria-label="Play video"], video') !== null) media.push('video')
+    if (m.querySelector('.tg-media-round') !== null) media.push('round')
+    if (m.querySelector('.tg-listen-voice, [aria-label="Play voice message"], [aria-label="Pause voice message"], .tg-wave-bar') !== null) media.push('voice')
+    if (m.querySelector('.tg-sticker') !== null) media.push('sticker')
+    if (m.querySelector('.tg-album') !== null) media.push('album')
+    return {
+      id: m.getAttribute('data-message-id'),
+      mine: m.classList.contains('justify-end'),
+      text: text === null ? '' : textOf(text).trim(),
+      all: textOf(m).trim(),
+      sender: m.querySelector('.tg-sender')?.textContent.trim() ?? '',
+      quote: m.querySelector('.tg-reply-quote') === null ? undefined : textOf(m.querySelector('.tg-reply-quote')).trim(),
+      forwarded: m.querySelector('.tg-forwarded') === null ? undefined : textOf(m.querySelector('.tg-forwarded')).trim(),
+      edited: m.querySelector('.tg-edited-mark') !== null,
+      deleted: m.classList.contains('tg-deleted') || m.querySelector('.tg-deleted-mark') !== null,
+      delivery: m.querySelector('.tg-delivery')?.getAttribute('aria-label') ?? undefined,
+      failed: m.querySelector('.tg-failed') !== null,
+      reactions: [...m.querySelectorAll('.tg-reaction')].map(r => ({
+        label: r.getAttribute('aria-label') ?? '',
+        emoji: [...r.querySelectorAll('img')].map(i => i.getAttribute('alt')).join('') || r.textContent.replace(/\d+$/, '').trim(),
+        chosen: r.getAttribute('aria-pressed') === 'true',
+        count: Number((r.getAttribute('aria-label') ?? '').split(' ').pop()),
+      })),
+      earlier: m.querySelector('.tg-earlier') === null ? undefined : textOf(m.querySelector('.tg-earlier')).trim(),
+      translation: m.querySelector('.tg-translation') === null ? undefined : textOf(m.querySelector('.tg-translation')).trim(),
+      bold: [...m.querySelectorAll('.tg-text strong, .tg-text b')].map(b => textOf(b).trim()),
+      spoiler: [...m.querySelectorAll('.tg-spoiler')].map(b => textOf(b).trim()),
+      customEmoji: m.querySelector('.tg-custom-emoji') !== null,
+      jumped: m.classList.contains('tg-jumped'),
+      pinned: m.querySelector('.tg-pinned-mark') !== null,
+      uploading: m.querySelector('[role=progressbar][aria-label=Uploading]') !== null,
+      downloading: m.querySelector('[role=progressbar][aria-label=Downloading]') !== null,
+      unplayed: m.querySelector('[role=img][aria-label="Not played yet"]') !== null,
+      media,
+    }
+  })
+  return {
+    open: true,
+    title: lines[0] === undefined ? '' : textOf(lines[0]).trim(),
+    status: lines[1]?.textContent.trim() ?? '',
+    pinnedBar: open.querySelector('.tg-pinned-bar') === null ? undefined : textOf(open.querySelector('.tg-pinned-bar')).trim(),
+    field: document.querySelector('[role=textbox][aria-label=Message]') !== null,
+    messages,
+  }
+}
+
+/** Visible text of the whole page, for status lines. */
+const readPageText = () => document.body.innerText
+
+// ---------------------------------------------------------------------------
+
+export class World {
+  /**
+   * `options`: `{ shell: 'desktop' | 'web' | 'android', profile, port,
+   * host (the mock host binary), shellOptions (driver.openShell's) }`.
+   */
+  constructor(options) {
+    this.options = options
+    this.control = new Control(options.port)
+    this.mockRoot = join(options.profile, 'mock')
+    this.host = new Host(options.host, this.mockRoot, options.port)
+    // The world's setup (`/world/reset`'s body), changed by setup steps
+    // until the shell starts.
+    this.setup = {}
+    // B as the steps name it: the third account when B is a stranger.
+    this.b = 'b'
+    // What the last action of each kind left behind.
+    this.notes = {}
+    this.started = false
+    this.actionDone = Date.now()
+  }
+
+  async begin() {
+    await rm(this.options.profile, { recursive: true, force: true })
+    await mkdir(this.mockRoot, { recursive: true })
+    await this.host.start()
+    await this.control.world('reset', this.setup)
+  }
+
+  /** Changes the world's setup; only before the shell started. */
+  async reset(patch) {
+    if (this.started) throw new Error('the world is set up before A starts the app')
+    this.setup = { ...this.setup, ...patch }
+    await this.control.world('reset', this.setup)
+  }
+
+  /** The shell, started (or started again) when it is not running. */
+  async ensureShell() {
+    if (this.shell !== undefined && this.running) return this.shell
+    if (this.options.shell === 'web') {
+      throw new Skip('the web shell cannot run the mock network yet (docs/plans/network-contract.md, "The UI half")')
+    }
+    await this.host.stop()
+    // The app gets the mock's port and world from its environment
+    // (desktop/src/mock.rs); the driver hands the app its own environment.
+    process.env.CRM_CHAT_MOCK_PORT = String(this.options.port)
+    process.env.CRM_CHAT_MOCK_ROOT = this.mockRoot
+    // Now and then (more often in the build sandbox) the app's page never
+    // loads; the app is started again, twice at most.
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        if (this.shell === undefined) {
+          this.shell = await openShell(this.options.shell, this.options.shellOptions)
+        } else {
+          await this.shell.launch()
+        }
+        break
+      } catch (error) {
+        if (attempt >= 3 || !/did not load/.test(String(error?.message))) throw error
+        console.error(`integration-test-ui: the app's page did not load; starting it again (${attempt})`)
+        if (this.shell !== undefined) await this.shell.quit().catch(() => undefined)
+      }
+    }
+    this.running = true
+    this.started = true
+    // The mock's port is the app's now.
+    await eventually(20_000, () => this.control.up(), 'the app opens the mock control port')
+    return this.shell
+  }
+
+  get page() {
+    if (this.shell === undefined || !this.running) throw new Error('A has not started the app')
+    return this.shell
+  }
+
+  /** A goes offline: the app quits; the host keeps the world. */
+  async goOffline() {
+    if (this.running) {
+      await this.shell.quit()
+      this.running = false
+    }
+    await this.host.start()
+  }
+
+  async restart() {
+    await this.goOffline()
+    await this.ensureShell()
+  }
+
+  async end() {
+    await this.shell?.close().catch(() => undefined)
+    await this.host.stop().catch(() => undefined)
+  }
+
+  // --- The mock ------------------------------------------------------------
+
+  world(op, body = {}) {
+    return this.control.world(op, body)
+  }
+
+  peer(who, op, body = {}) {
+    return this.control.peer(who === 'b' ? this.b : who, op, body)
+  }
+
+  /** B's (or another peer's) view of a chat, with its marks per message. */
+  view(chat, who = 'b') {
+    return this.peer(who, 'view', { chat: mockChat(chat) })
+  }
+
+  // --- The page --------------------------------------------------------------
+
+  async rows() {
+    return absent(await this.page.evaluate(readRows))
+  }
+
+  async thread() {
+    return absent(await this.page.evaluate(readThread))
+  }
+
+  pageText() {
+    return this.page.evaluate(readPageText)
+  }
+
+  /** The title a chat's row shows. */
+  titleOf(chat) {
+    switch (chat.kind) {
+      case 'direct':
+        return this.b === 'c' ? 'C' : 'B'
+      case 'notes':
+        return 'Saved Messages'
+      case 'topic':
+        return chat.forum
+      default:
+        return chat.name
+    }
+  }
+
+  async row(chat) {
+    const title = this.titleOf(chat)
+    return (await this.rows()).find(row => row.title === title)
+  }
+
+  /** Waits for the chat list (no login page). */
+  async chatList(bound = DEFAULT) {
+    await eventually(
+      bound,
+      async () => {
+        await this.leaveArchive()
+        return (await this.rows()).length > 0
+      },
+      'the chat list shows',
+    )
+  }
+
+  /** The open chat's title, or undefined. */
+  async openTitle() {
+    const thread = await this.thread()
+    return thread.open ? thread.title : undefined
+  }
+
+  /** Opens `chat` (scrolled to its newest message) unless it is open. */
+  async open(chat) {
+    const title = chat.kind === 'topic' ? chat.name : this.titleOf(chat)
+    if ((await this.openTitle()) === title) return
+    if ((await this.openTitle()) !== undefined) await this.back()
+    if (chat.kind === 'topic') {
+      await this.open({ kind: 'group', name: chat.forum })
+      await this.page.getByText(chat.name, { exact: true }).first().click()
+    } else if (chat.kind === 'notes' && (await this.row(chat)) === undefined) {
+      // Unused notes have no row; the menu's Saved messages opens them.
+      await this.page.getByRole('button', { name: 'Menu', exact: true }).click()
+      await this.choose('Saved messages')
+    } else {
+      await this.clickRow(chat)
+    }
+    await eventually(DEFAULT, async () => (await this.openTitle()) === title, `${title} opens`)
+    this.openChat = chat
+  }
+
+  /** Whether the Archive is open (the list of archived chats). */
+  async inArchive() {
+    return (await this.page.getByRole('button', { name: 'Back to chats', exact: true }).count()) > 0
+  }
+
+  /** Opens the Archive from the menu, as the page offers it. */
+  async openArchive() {
+    await this.back()
+    if (await this.inArchive()) return
+    await this.page.getByRole('button', { name: 'Menu', exact: true }).click()
+    await this.choose('Archived chats')
+    await eventually(DEFAULT, () => this.inArchive(), 'the Archive opens')
+  }
+
+  /** Back from the Archive to the main list. */
+  async leaveArchive() {
+    if (await this.inArchive()) await this.page.getByRole('button', { name: 'Back to chats', exact: true }).click()
+  }
+
+  /**
+   * The index of `chat`'s row, in the main list or else in the Archive,
+   * whichever lists it (the Archive opened or left to find it).
+   */
+  async rowIndex(chat) {
+    await this.back()
+    const title = this.titleOf(chat)
+    const index = async () => (await this.rows()).findIndex(row => row.title === title)
+    if ((await index()) < 0) {
+      await delay(1000)
+      if ((await index()) < 0) {
+        if (await this.inArchive()) await this.leaveArchive()
+        else await this.openArchive()
+      }
+    }
+    await eventually(DEFAULT, async () => (await index()) >= 0, `the row of ${title} shows`)
+    return index()
+  }
+
+  async clickRow(chat) {
+    await this.page.locator('.chat-row').nth(await this.rowIndex(chat)).click()
+  }
+
+  /** Back to the chat list. */
+  async back() {
+    for (let tries = 0; tries < 4 && (await this.openTitle()) !== undefined; tries += 1) {
+      const back = this.page.getByRole('button', { name: 'Back', exact: true })
+      if ((await back.count()) > 0 && (await back.first().isVisible())) {
+        await back.first().click()
+      } else if (await this.page.evaluate(() => {
+        const hidden = document.querySelector('.tg-open-chat header button[aria-label="Back"]')
+        hidden?.click()
+        return hidden !== null
+      })) {
+        // A wide window keeps the open chat beside the list and hides its
+        // Back (shown on a narrow one); Esc never closes the chat. Going back
+        // to the list is that same Back, pressed where it is hidden.
+      } else {
+        await this.page.press('Escape')
+      }
+      await delay(300)
+    }
+    this.openChat = undefined
+  }
+
+  /** The message field of the open chat. */
+  field() {
+    return this.page.getByRole('textbox', { name: 'Message' })
+  }
+
+  /** Types `text` in the open chat's field and sends it with Send. */
+  async type(text) {
+    await this.field().fill(text)
+  }
+
+  async send(text) {
+    await this.type(text)
+    await this.page.getByRole('button', { name: 'Send', exact: true }).click()
+    this.actionDone = Date.now()
+  }
+
+  /** The newest message of the open chat whose text is `text`. */
+  async bubble(text) {
+    const thread = await this.thread()
+    return [...thread.messages].reverse().find(m => m.text === text || m.all.startsWith(text))
+  }
+
+  /** A locator for the newest bubble with this message id. */
+  bubbleLocator(id) {
+    return this.page.locator(`.tg-message[data-message-id="${id}"]`)
+  }
+
+  /** Opens a message's context menu (a right click on its bubble). */
+  async messageMenu(id) {
+    await this.bubbleLocator(id).locator('.tg-bubble, .tg-bare').first().rightClick()
+  }
+
+  /** Picks `name` from the open menu. */
+  /**
+   * An entry of an open menu by its name: the page marks some entries
+   * menuitem (the message menu), some menuitemradio, and others are plain
+   * buttons inside role=menu (the main menu, the chat menu).
+   */
+  entry(name, within = this.page.locator('[role=menu]')) {
+    const by = role => within.getByRole(role, { name, exact: true })
+    return by('menuitem').or(by('button')).or(by('menuitemradio')).or(by('menuitemcheckbox')).first()
+  }
+
+  async choose(name) {
+    await this.entry(name).click()
+  }
+
+  /** The chat menu (the header's ⋮) of the open chat. */
+  async chatMenu() {
+    await this.page.getByRole('button', { name: 'Chat menu', exact: true }).click()
+  }
+
+  /** A chat row's context menu. */
+  async rowMenu(chat) {
+    await this.page.locator('.chat-row').nth(await this.rowIndex(chat)).rightClick()
+  }
+
+  /** The notifications the shell shows (desktop/src/mock.rs). */
+  shownNotices() {
+    return this.page.evaluate(() => globalThis.__TAURI_INTERNALS__.invoke('test_shown_notices'))
+  }
+}

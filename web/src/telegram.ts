@@ -1946,7 +1946,10 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
       time: clockTime(value['date']),
       preview: value['text'],
       unread: value['unread'],
-      receipt: receipt === 'sent' || receipt === 'read' ? receipt : 'none',
+      receipt:
+        receipt === 'sent' || receipt === 'delivered' || receipt === 'read'
+          ? receipt
+          : 'none',
       lines: [],
       ...(typeof draft === 'string' && draft !== '' ? { draft } : {}),
       ...(value['date'] > 0 ? { date: value['date'] } : {}),

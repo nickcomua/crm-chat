@@ -1209,8 +1209,9 @@ class DesktopShell extends Driver {
     })
     this.session = created.sessionId
     await this.call('POST', '/timeouts', { script: 300_000, pageLoad: 60_000, implicit: 0 })
-    // The app opens its page itself; wait until the page has a body.
-    const deadline = Date.now() + 30_000
+    // The app opens its page itself; wait until the page has a body
+    // (CRM_CHAT_DESKTOP_LOAD_S, default 30 s: longer on a loaded machine).
+    const deadline = Date.now() + Number(process.env.CRM_CHAT_DESKTOP_LOAD_S ?? 30) * 1000
     for (;;) {
       const ready = await this.raw('return document.readyState !== "loading" && document.body !== null').catch(() => false)
       if (ready) break
@@ -1502,9 +1503,18 @@ class DesktopShell extends Driver {
 
   /** Quits the app and starts it again on the same data. */
   async restart() {
+    await this.quit()
+    await this.launch()
+  }
+
+  /**
+   * Quits the app, keeping its display, sound and data: `launch()` starts
+   * it again (the UI half's "A goes offline" and "A comes online").
+   */
+  async quit() {
     await this.drain()
     await this.call('DELETE', `/session/${this.session}`)
-    await this.launch()
+    this.session = undefined
   }
 
   /** Runs `action`, which starts a download; resolves to its size in bytes. */
