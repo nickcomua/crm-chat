@@ -6,6 +6,7 @@ Feature: Drafts
     Given A has a chat with B
     And A is online
 
+  @needs:draftSync
   Scenario: A draft stays with its chat across a restart
     When A sets the draft "half written" in the chat with B
     Then the chat with B has the draft "half written"

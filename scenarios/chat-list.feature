@@ -22,6 +22,7 @@ Feature: The chat list
     Then the group "Test group" is first in the chat list
     And the preview of the group "Test group" reads "list 4"
 
+  @needs:search
   Scenario: Searching the chat list by name
     When A searches the chat list for B's name
     Then the search lists the chat with B
