@@ -71,7 +71,13 @@ import {
   senderSearchFields,
 } from './messageInfo'
 import { canLogIn } from './networkLogin'
-import { Network, accountOfChat, canHere, networkName } from './networks'
+import {
+  Network,
+  ReportedFeatures,
+  accountOfChat,
+  canHere,
+  networkName,
+} from './networks'
 import * as Overlays from './overlays'
 import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
 import { PollState, initialPolls } from './poll'
@@ -119,6 +125,7 @@ import {
   submitPassword,
   savedMessages,
   setBackgroundDownload,
+  shellFeatures,
   shellNetworks,
 } from './telegram'
 import { telegramApp } from './telegramApp'
@@ -180,6 +187,9 @@ export const Model = Schema.Struct({
   inApp: Schema.Boolean,
   // The networks this shell has a client for (networks.ts).
   networks: Schema.Array(Network),
+  // What the shell reported its networks on the Rust trait have; the page
+  // prefers it to its own table (networks.ts).
+  reportedFeatures: Schema.Array(ReportedFeatures),
   query: Schema.String,
   draft: Schema.String,
   maybeOpenChatId: Schema.Option(Schema.String),
@@ -689,7 +699,10 @@ export const SubmitAnswer = Command.make(
 )
 export const Restore = Command.make('Restore', {}, () =>
   Effect.tryPromise(async () => {
-    const networks = await shellNetworks()
+    const [networks, features] = await Promise.all([
+      shellNetworks(),
+      shellFeatures(),
+    ])
     const unread: Array<Network> = []
     // Telegram's accounts, then each other network's this shell has.
     const restored = await Promise.all(
@@ -706,10 +719,10 @@ export const Restore = Command.make('Restore', {}, () =>
     const faces = await Promise.all(
       accounts.map(account => accountFaces(account.id)),
     )
-    return { accounts, faces: faces.flat(), networks, unread }
+    return { accounts, faces: faces.flat(), networks, unread, features }
   }).pipe(
-    Effect.map(({ accounts, faces, networks, unread }) =>
-      Message.CompletedRestore({ accounts, faces, networks, unread }),
+    Effect.map(({ accounts, faces, networks, unread, features }) =>
+      Message.CompletedRestore({ accounts, faces, networks, unread, features }),
     ),
     Effect.catch(() =>
       Effect.succeed(Message.CompletedRestore({ accounts: [] })),
@@ -3920,9 +3933,13 @@ export const update = AppDef.update({
   FailedLogOut: ($, { error }) =>
     $.evolve({ loggingOut: Option.none(), notice: error }),
   ClickedDismissMenu: $ => $.evolve(closedMenus),
-  CompletedRestore: ($, { accounts, faces, networks, unread = [] }) => {
+  CompletedRestore: (
+    $,
+    { accounts, faces, networks, unread = [], features },
+  ) => {
     const known = $.evolve({
       networks: current => networks ?? current,
+      reportedFeatures: current => features ?? current,
       notice: current =>
         unread.length === 0
           ? current
@@ -5355,6 +5372,7 @@ export const initialModel: Model = {
   selectedAccountId: '',
   inApp: false,
   networks: ['telegram'],
+  reportedFeatures: [],
   query: '',
   draft: '',
   maybeOpenChatId: Option.none(),

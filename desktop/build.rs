@@ -1,6 +1,31 @@
+// The network contract's commands and the networks that may be registered
+// with the dispatcher (src/dispatch.rs).
+include!("src/contract.rs");
+
+/// The commands written out below, and `<network>_<command>` for every
+/// contract command of every network that may be registered: the
+/// dispatcher answers those once a network is on the trait, and
+/// `dispatch::allow` grants them to the window then. In a test build
+/// (`mock-network`), the mock's and the test-only commands too.
+fn commands(listed: &[&'static str]) -> &'static [&'static str] {
+    let mut all = listed.to_vec();
+    for network in NETWORKS {
+        for command in COMMANDS {
+            let name = format!("{network}_{command}");
+            if !all.contains(&name.as_str()) {
+                all.push(Box::leak(name.into_boxed_str()));
+            }
+        }
+    }
+    #[cfg(feature = "mock-network")]
+    all.push("test_shown_notices");
+    all.leak()
+}
+
 fn main() {
+    println!("cargo:rerun-if-changed=src/contract.rs");
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
-        tauri_build::AppManifest::new().commands(&[
+        tauri_build::AppManifest::new().commands(commands(&[
             "telegram_begin_login",
             "telegram_submit_code",
             "telegram_submit_password",
@@ -84,6 +109,7 @@ fn main() {
             "telegram_logout",
             "telegram_restore",
             "networks",
+            "network_capabilities",
             "whatsapp_restore",
             "whatsapp_begin_login",
             "whatsapp_poll",
@@ -192,7 +218,7 @@ fn main() {
             "tiktok_delete_messages",
             "tiktok_message_actions",
             "tiktok_react",
-        ]),
+        ])),
     ))
     .expect("failed to run tauri-build");
 }

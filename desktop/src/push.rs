@@ -141,12 +141,31 @@ mod android {
         answer(&mut env, out)
     }
 
-    // WhatsApp, Messenger and Instagram: a push wakes the account, which
-    // catches up and is asked what is unread (`crate::notices`). Before
-    // that, Instagram's push is shown as it says (`networkPushed`).
+    // The other networks: a push wakes the account, which catches up and is
+    // asked what is unread. Before that, a push that carries its message is
+    // shown as it says (`networkPushed`). A network on the trait
+    // (`crate::dispatch`) goes through it and the one notifier
+    // (`crate::notifier`); WhatsApp, Messenger and Instagram, until they
+    // are, through `with_accounts!` and `crate::notices`.
 
     /// The longest a woken account gets to catch up before it is asked.
-    const CATCH_UP: std::time::Duration = std::time::Duration::from_secs(8);
+    const CATCH_UP: std::time::Duration = crate::notifier::CATCH_UP;
+
+    /// `network` if it is on the trait: its pushes go through
+    /// `crate::notifier`.
+    fn on_trait(
+        data_dir: &str,
+        network: &str,
+    ) -> Option<std::sync::Arc<dyn crm_chat_network::Network>> {
+        crate::dispatch::registry_at(std::path::Path::new(data_dir))
+            .get(network)
+            .cloned()
+    }
+
+    /// The trait's error as the text Kotlin shows.
+    fn text_of<T>(outcome: crm_chat_network::Result<T>) -> Result<T, String> {
+        outcome.map_err(String::from)
+    }
 
     /// How long after `Ready` the account is still given: WhatsApp says
     /// `Ready` on connecting and then hands over what came while away;
@@ -192,6 +211,15 @@ mod android {
         let data_dir = text(&mut env, &data_dir);
         let network = text(&mut env, &network);
         let account = text(&mut env, &account);
+        if let Some(on) = on_trait(&data_dir, &network) {
+            let outcome = tauri::async_runtime::block_on(crate::notifier::woke(
+                on.as_ref(),
+                &account,
+                CATCH_UP,
+            ));
+            let out = groups(text_of(outcome));
+            return answer(&mut env, out);
+        }
         let outcome = with_accounts!(network.as_str(), &data_dir, accounts => {
             // Opens the network's saved accounts, or finds them open.
             accounts.restore().await?;
@@ -229,6 +257,15 @@ mod android {
         let network = text(&mut env, &network);
         let account = text(&mut env, &account);
         let payload = text(&mut env, &payload);
+        if let Some(on) = on_trait(&data_dir, &network) {
+            let outcome = tauri::async_runtime::block_on(crate::notifier::pushed(
+                on.as_ref(),
+                &account,
+                &payload,
+            ));
+            let out = groups(text_of(outcome));
+            return answer(&mut env, out);
+        }
         let group = match network.as_str() {
             "instagram" => {
                 let accounts =
@@ -270,6 +307,15 @@ mod android {
             p256dh: text(&mut env, &p256dh),
             auth: text(&mut env, &auth),
         });
+        if let Some(on) = on_trait(&data_dir, &network) {
+            let outcome = tauri::async_runtime::block_on(crate::notifier::address(
+                on.as_ref(),
+                &account,
+                address,
+            ));
+            let out = done(text_of(outcome));
+            return answer(&mut env, out);
+        }
         let outcome = with_accounts!(network.as_str(), &data_dir, accounts => {
             accounts.set_push_address(&account, address).await
         });
@@ -294,6 +340,16 @@ mod android {
         let account = text(&mut env, &account);
         let chat_id = text(&mut env, &chat_id);
         let message = text(&mut env, &message);
+        if let Some(on) = on_trait(&data_dir, &network) {
+            let outcome = tauri::async_runtime::block_on(crate::notifier::replied(
+                on.as_ref(),
+                &account,
+                &chat_id,
+                &message,
+            ));
+            let out = done(text_of(outcome));
+            return answer(&mut env, out);
+        }
         let outcome = with_accounts!(network.as_str(), &data_dir, accounts => {
             accounts.restore().await?;
             accounts.send_message(&account, &chat_id, &message, None).await?;
@@ -319,6 +375,15 @@ mod android {
         let network = text(&mut env, &network);
         let account = text(&mut env, &account);
         let chat_id = text(&mut env, &chat_id);
+        if let Some(on) = on_trait(&data_dir, &network) {
+            let outcome = tauri::async_runtime::block_on(crate::notifier::read(
+                on.as_ref(),
+                &account,
+                &chat_id,
+            ));
+            let out = done(text_of(outcome));
+            return answer(&mut env, out);
+        }
         let outcome = with_accounts!(network.as_str(), &data_dir, accounts => {
             accounts.restore().await?;
             let messages = accounts.messages(&account, &chat_id, None).await?;

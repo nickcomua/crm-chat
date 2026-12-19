@@ -34,7 +34,7 @@ import { diag, since } from './diag'
 import type { Chat } from './generated/core'
 import { type LinkAnswer, LinkSite } from './linkMedia'
 import { MessageDetails } from './messageInfo'
-import { Network } from './networks'
+import { Network, ReportedFeatures } from './networks'
 import { Poll } from './poll'
 import { Schedule, type SendOptions, sendOptionsArg } from './sendOptions'
 import { wasmInvoke } from './telegramWasm'
@@ -113,6 +113,27 @@ export const shellNetworks = async (): Promise<ReadonlyArray<Network>> => {
     await tauri('networks').catch(() => undefined),
   )
   return Option.getOrElse(listed, () => ['telegram' as const])
+}
+
+const decodeReported = Schema.decodeUnknownOption(ReportedFeatures)
+
+/**
+ * What the shell's networks on the Rust trait have
+ * (desktop/src/dispatch.rs, `network_capabilities`). The page prefers it to
+ * its own table (`can`, networks.ts). None in the browser, or for a row the
+ * page cannot read (a network it does not know, such as a test build's mock).
+ */
+export const shellFeatures = async (): Promise<
+  ReadonlyArray<ReportedFeatures>
+> => {
+  const tauri = tauriInvoke()
+  if (tauri === undefined) {
+    return []
+  }
+  const value: unknown = await tauri('network_capabilities').catch(() => [])
+  return Array.isArray(value)
+    ? value.flatMap(row => Option.toArray(decodeReported(row)))
+    : []
 }
 
 const failed = (): Error =>

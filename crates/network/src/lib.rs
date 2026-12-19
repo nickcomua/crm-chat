@@ -67,8 +67,8 @@ pub mod login;
 pub mod notices;
 #[cfg(any(test, feature = "testing"))]
 pub mod peer;
-#[cfg(test)]
-mod testing;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 pub mod vocabulary;
 
 pub use capabilities::*;

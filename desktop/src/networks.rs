@@ -63,7 +63,17 @@
 //! follow Telegram's commands in `lib.rs` one for one, as the network gains
 //! them.
 //!
-//! # Adding a network
+//! # A network on the trait
+//!
+//! A network whose crate implements `crm_chat_network::Network` needs none
+//! of the steps below: its line in `registrations` (`dispatch.rs`) makes the
+//! shell answer every `<network>_<command>` of the contract through the
+//! trait, allow them in the window, list the network in `networks`, report
+//! its features (`network_capabilities`), and route its Android pushes
+//! through the one notifier (`notifier.rs`). Its own module, if it still has
+//! one, keeps the commands the contract does not have (`link_media`).
+//!
+//! # Adding a network without the trait
 //!
 //! 1. Its commands go in `desktop/src/<network>.rs`, each a
 //!    `#[tauri::command]` named `<network>_<command>`, calling the
@@ -78,9 +88,11 @@
 //! Its login view and what it can do are in the page: `web/src/networkLogin.ts`
 //! and `web/src/networks.ts`.
 
+use std::sync::Arc;
+
 use crm_chat_core::Network;
 use tauri::ipc::Invoke;
-use tauri::Wry;
+use tauri::{Manager, Wry};
 
 /// One network's commands: a `tauri::generate_handler!`.
 pub(crate) type Handler = Box<dyn Fn(Invoke<Wry>) -> bool + Send + Sync>;
@@ -107,13 +119,29 @@ fn network_of(command: &str) -> Option<Network> {
     })
 }
 
-/// The shell's one invoke handler: a network's commands go to that
-/// network's handler, everything else to `telegram` (Telegram's commands and
-/// the shell's own, such as `open_link` and `networks`).
+/// The shell's one invoke handler: a registered network's contract
+/// commands go to the dispatcher (`dispatch.rs`), which calls the trait;
+/// another network's commands to that network's handler; everything else to
+/// `telegram` (Telegram's commands and the shell's own, such as `open_link`
+/// and `networks`).
 pub(crate) fn handler(telegram: Handler) -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
     let clients = clients();
+    #[cfg(feature = "mock-network")]
+    let tests = crate::mock::commands();
     move |invoke| {
-        let network = network_of(invoke.message.command());
+        let command = invoke.message.command();
+        #[cfg(feature = "mock-network")]
+        if crate::mock::TEST_COMMANDS.contains(&command) {
+            return tests(invoke);
+        }
+        let app = invoke.message.webview().app_handle().clone();
+        if let Some((network, command)) =
+            crate::dispatch::registry(&app).and_then(|registry| registry.route(command))
+        {
+            crate::dispatch::invoke(Arc::clone(network), command, invoke);
+            return true;
+        }
+        let network = network_of(command);
         match clients.iter().find(|(known, _)| Some(*known) == network) {
             Some((_, commands)) => commands(invoke),
             None => telegram(invoke),
@@ -122,13 +150,30 @@ pub(crate) fn handler(telegram: Handler) -> impl Fn(Invoke<Wry>) -> bool + Send 
 }
 
 /// The networks this shell has a client for: Telegram, then the others in
-/// `clients`. The page offers a network's login and restores its accounts
-/// only when it is here.
+/// `clients`, then those on the trait (`dispatch.rs`) not among them. The
+/// page offers a network's login and restores its accounts only when it is
+/// here.
 #[tauri::command]
-pub(crate) async fn networks() -> Vec<Network> {
-    std::iter::once(Network::Telegram)
-        .chain(clients().into_iter().map(|(network, _)| network))
-        .collect()
+pub(crate) async fn networks(app: tauri::AppHandle) -> Vec<Network> {
+    let registered = crate::dispatch::registry(&app)
+        .into_iter()
+        .flat_map(crate::dispatch::Registry::all)
+        .map(|network| network.network());
+    listed(registered)
+}
+
+fn listed(registered: impl Iterator<Item = Network>) -> Vec<Network> {
+    let mut networks = vec![Network::Telegram];
+    for network in clients()
+        .into_iter()
+        .map(|(network, _)| network)
+        .chain(registered)
+    {
+        if !networks.contains(&network) {
+            networks.push(network);
+        }
+    }
+    networks
 }
 
 /// The sources whose `#[tauri::command]`s the shell defines, for the
@@ -144,6 +189,7 @@ pub(crate) const COMMAND_SOURCES: &[&str] = &[
     include_str!("instagram.rs"),
     include_str!("tiktok.rs"),
     include_str!("linkmedia.rs"),
+    include_str!("dispatch.rs"),
 ];
 
 #[cfg(test)]
@@ -162,7 +208,12 @@ mod tests {
 
     #[test]
     fn telegram_is_always_here() {
-        let listed = tauri::async_runtime::block_on(super::networks());
+        let listed = super::listed(std::iter::once(Network::WhatsApp));
         assert_eq!(listed.first(), Some(&Network::Telegram));
+        // A registered network already among the clients is listed once.
+        assert_eq!(
+            listed.iter().filter(|n| **n == Network::WhatsApp).count(),
+            1
+        );
     }
 }

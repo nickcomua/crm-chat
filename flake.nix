@@ -214,6 +214,7 @@
           ./crates/messenger
           ./crates/tiktok
           ./crates/linkmedia
+          ./crates/network
           ./third_party/tdlib-rs
         ];
         appFiles = [

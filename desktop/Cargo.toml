@@ -8,6 +8,14 @@ publish = false
 name = "crm_chat_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# The mock network (crates/mock-network) behind the trait, and the test-only
+# commands (`test_shown_notices`): the UI half of the scenarios. Test builds
+# only; a release build never enables it (src/mock.rs).
+# TODO(crm-chat-mock-network): add "dep:crm-chat-mock-network" here once the
+# crate is in the workspace.
+mock-network = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -23,6 +31,10 @@ crm-chat-messenger = { path = "../crates/messenger" }
 crm-chat-tiktok = { path = "../crates/tiktok" }
 crm-chat-whatsapp = { path = "../crates/whatsapp" }
 crm-chat-linkmedia = { path = "../crates/linkmedia" }
+crm-chat-network = { path = "../crates/network" }
+# TODO(crm-chat-mock-network): the mock network, for the `mock-network`
+# feature only, once crates/mock-network is in the workspace:
+# crm-chat-mock-network = { path = "../crates/mock-network", optional = true }
 url = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -32,3 +44,7 @@ tokio = { version = "1", features = ["fs", "sync", "time"] }
 # Android's push service calls the Telegram client from Kotlin (src/push.rs).
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
+
+[dev-dependencies]
+# `Bare` and `Everything`, the trait's test networks, for the dispatcher's tests.
+crm-chat-network = { path = "../crates/network", features = ["testing"] }
