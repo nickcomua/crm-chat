@@ -43,6 +43,9 @@ pub enum GatewayCommand {
         forum_id: String,
         topic_id: Option<String>,
     },
+    /// Drops the connection without a word, as a lost network does, and
+    /// connects again (resuming), as after any other drop. For tests.
+    DropConnection,
     /// Cleanly closes the Gateway connection and stops the task.
     Shutdown,
 }
@@ -315,6 +318,13 @@ async fn run_single_connection(
                     Some(GatewayCommand::Shutdown) | None => {
                         let _ = ws.close(None).await;
                         return ConnectionOutcome::Shutdown;
+                    }
+                    Some(GatewayCommand::DropConnection) => {
+                        drop(ws);
+                        let _ = event_tx.send(LiveEvent::Connection {
+                            state: ConnectionState::Disconnected,
+                        });
+                        return ConnectionOutcome::Reconnect { can_resume: true };
                     }
                     Some(GatewayCommand::SubscribeForum { forum_id, topic_id }) => {
                         let mut channels = BTreeMap::new();

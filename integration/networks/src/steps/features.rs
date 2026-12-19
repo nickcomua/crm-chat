@@ -248,8 +248,20 @@ pub async fn b_receives_poll(w: &mut World, a: Args) -> Result<()> {
 
 pub async fn b_sees_edited(w: &mut World, a: Args) -> Result<()> {
     let message = a.msg(0)?;
+    // A network that keeps no earlier texts (Discord) has only the new one:
+    // the message is found by it, marked edited.
+    let edited = MsgRef {
+        what: Named::Text(a.text(1).to_owned()),
+        chat: message.chat.clone(),
+    };
     eventually!(a.bound(), {
-        let found = w.b_find(&message).await?;
+        let found = match w.b_find(&message).await {
+            Ok(found) => found,
+            Err(error) => match w.b_find(&edited).await {
+                Ok(found) if found.edited => found,
+                _ => return Err(error),
+            },
+        };
         ensure!(w.is(&found.text, a.text(1)), "B sees {:?}", found.text);
         Ok(())
     })

@@ -29,15 +29,35 @@ pub struct Entry {
 
 /// Every network the runner can run.
 pub fn registry() -> Vec<Entry> {
-    vec![Entry {
-        name: "self-test",
-        open: |_| {
-            Box::pin(async {
-                Ok(Arc::new(crm_chat_network::testing::Everything::default()) as Arc<dyn Network>)
-            })
+    vec![
+        Entry {
+            name: "self-test",
+            open: |_| {
+                Box::pin(async {
+                    Ok(Arc::new(crm_chat_network::testing::Everything::default())
+                        as Arc<dyn Network>)
+                })
+            },
+            self_test: true,
         },
-        self_test: true,
-    }]
+        Entry {
+            name: "discord",
+            open: |dir| Box::pin(async move { Ok(discord(&dir)) }),
+            self_test: false,
+        },
+    ]
+}
+
+/// Discord on a test account's directory: the account's own directory (its
+/// `session.json` in it, the account id its name), or a directory of
+/// accounts (`login/`).
+fn discord(dir: &Path) -> Arc<dyn Network> {
+    use crm_chat_discord::page::Accounts;
+    if dir.join("session.json").exists() {
+        Arc::new(Accounts::single(dir))
+    } else {
+        Arc::new(Accounts::new(dir))
+    }
 }
 
 /// The entries `CRM_CHAT_NETWORKS` (comma-separated) picks; every one

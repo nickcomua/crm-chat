@@ -39,7 +39,10 @@ pub(crate) type Make = fn(&Path) -> Arc<dyn Network>;
 /// `|data| crate::messenger::accounts_at(data.join("messenger")),`.
 fn registrations() -> Vec<Make> {
     #[allow(unused_mut)]
-    let mut made: Vec<Make> = vec![|data| crate::messenger::accounts_at(data.join("messenger"))];
+    let mut made: Vec<Make> = vec![
+        |data| crate::messenger::accounts_at(data.join("messenger")),
+        |data| crate::discord::accounts_at(data.join("discord")),
+    ];
     #[cfg(feature = "mock-network")]
     made.extend(crate::mock::registration());
     made
@@ -860,6 +863,72 @@ mod tests {
         assert!(registry.route("whatsappmessages").is_none());
         assert!(registry.get("discord").is_none());
         assert!(registry.get("whatsapp").is_some());
+    }
+
+    #[test]
+    fn discords_page_commands_are_answered_by_the_trait() {
+        let root =
+            std::env::temp_dir().join(format!("crm-chat-dispatch-discord-{}", std::process::id()));
+        let discord: Arc<dyn Network> = Arc::new(crm_chat_discord::page::Accounts::new(&root));
+        let registry = Registry::new(vec![Arc::clone(&discord)]);
+        // Every command Discord's own module answered before it was on the
+        // trait.
+        for command in [
+            "restore",
+            "begin_login",
+            "poll",
+            "logout",
+            "load_account",
+            "chat_previews",
+            "forum_topics",
+            "forum_topic",
+            "messages",
+            "updates",
+            "send_message",
+            "edit_message",
+            "delete_messages",
+            "message_actions",
+            "react",
+            "mark_read",
+            "set_draft",
+            "chat_action",
+            "file",
+            "file_path",
+            "save_file",
+            "upload_part",
+            "upload_abort",
+            "send_media",
+            "send_album",
+            "pinned_message",
+            "presence",
+            "set_online",
+            "open_content",
+            "network_changed",
+        ] {
+            let (network, routed) = registry
+                .route(&format!("discord_{command}"))
+                .unwrap_or_else(|| panic!("discord_{command} is not routed"));
+            assert_eq!(network.network().as_str(), "discord");
+            assert_eq!(routed, command);
+        }
+        assert_eq!(run(&*discord, "restore", json!({})), Ok(json!([])));
+        let not_in = Err("Discord account is not logged in".to_owned());
+        let topics = json!({ "id": "a", "chatId": "a:1", "topicId": 1 });
+        assert_eq!(run(&*discord, "forum_topics", topics.clone()), not_in);
+        assert_eq!(run(&*discord, "forum_topic", topics), not_in);
+        let pinned = json!({ "id": "a", "chatId": "a:1" });
+        assert_eq!(run(&*discord, "pinned_message", pinned.clone()), not_in);
+        // Online status and played marks are not Discord's: the page asks
+        // for them quietly.
+        assert_eq!(
+            run(&*discord, "presence", pinned),
+            Err("not on this network: presence".into())
+        );
+        assert_eq!(
+            run(&*discord, "network_changed", json!({ "id": "a" })),
+            Ok(Value::Null)
+        );
+        assert!(!root.exists());
     }
 
     #[test]

@@ -1,0 +1,2894 @@
+//! Discord's accounts as the page sees them: the page model of
+//! `crm_chat_core` over [`Client`] (personal user-account Gateway v9, REST
+//! v9, and QR Remote Auth v2), with no shell in it. The shells reach it
+//! through the network contract ([`crate::network`]); each account lives in
+//! `<root>/<account id>/` (its `session.json`, `drafts.json`, downloaded
+//! copies under `files/`, uploads under way under `parts/`).
+//!
+//! - DMs are `ChatKind::Dialog`.
+//! - Group DMs are `ChatKind::Group`.
+//! - Discord servers are Forums (`ChatKind::Group` with `forum = true`), and
+//!   their readable text channels and threads are `ForumTopic`s accessed via
+//!   `<account>:<forum_id>~t<topic_num>`. Topic numbers are given out as
+//!   topics are met, and start over at every start.
+//! - File numbers too: a downloaded copy is named by what it is
+//!   (`file_copy_path`), never by its number.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::future::Future;
+use std::io::{Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
+use crm_chat_core::{
+    Account, Activity, AuthStep, Chat, ChatActivity, ChatKind, ChatPreview, Connection, ForumTopic,
+    LiveEvent, Media, MediaKind, Message, MessageActions, Network, Reaction, Receipt, Reply,
+    Sender, TopicInfo, TopicPage, Upload,
+};
+use sha2::{Digest, Sha256};
+use tokio::sync::{Notify, RwLock};
+
+use crate::model::{self as dmodel, guess_mime};
+use crate::snowflake;
+use crate::{Client, PendingQrLogin, QrPollState, SessionStore, UploadMedia};
+
+const UPDATES_TIMEOUT: Duration = Duration::from_secs(25);
+const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_PIECE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_UPLOAD_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_QUEUED_EVENTS: usize = 2048;
+const MAX_MESSAGE_META: usize = 4096;
+const HISTORY_LIMIT: u8 = 50;
+const TOPICS_PAGE_SIZE: usize = 100;
+const PARTS_DIR: &str = "parts";
+/// Downloaded copies, named by what they are (`file_copy_path`).
+const FILES_DIR: &str = "files";
+/// The earlier cache, named by the file number of one run: removed at start,
+/// never served.
+const OLD_CACHE_DIR: &str = "cache";
+const DRAFTS_FILE: &str = "drafts.json";
+/// The chat list as Discord last gave it, shown at the next start until
+/// Discord answers, and what the messages that came meanwhile are found by
+/// (`AccountRuntime::catch_up`).
+const CHATS_FILE: &str = "chats.json";
+/// How many chats `AccountRuntime::catch_up` brings up to date.
+const CATCH_UP_CHATS: usize = 20;
+/// Unread counts kept across starts (`UnreadCount`).
+const UNREAD_FILE: &str = "unread.json";
+/// How many chats one run of an account counts from their history at
+/// most; the others show Discord's own number until a message comes.
+const MAX_COUNTS: usize = 10;
+/// The pause before each count, so the counts are no burst.
+const COUNT_SPACING: Duration = Duration::from_millis(300);
+
+/// Telegram's six standard topic icon colors so Discord topics render cleanly in
+/// the shared forum-topic list.
+const TOPIC_COLORS: &[i32] = &[
+    0x6F_B9_F0, 0xFF_D6_7E, 0xCB_86_DB, 0x8E_EE_98, 0xFF_93_B2, 0xFB_6F_5F,
+];
+
+struct FileEntry {
+    url: String,
+    filename: String,
+    cached_path: Option<PathBuf>,
+}
+
+struct CachedMessageMeta {
+    outgoing: bool,
+    reactions: Vec<Reaction>,
+}
+
+/// How many messages from others a DM or group DM has past its read marker:
+/// Discord counts them only as mentions, and its read states say 0 for a
+/// DM, so they are counted here from the history
+/// (`AccountRuntime::count_unread`), kept up as messages come, and kept
+/// across starts (`UNREAD_FILE`): asking Discord for many chats' history at
+/// every start is what a scraper does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct UnreadCount {
+    count: u32,
+    /// The newest message counted (or read): one not newer is counted
+    /// already.
+    newest: u64,
+}
+
+struct AccountInner {
+    connection: Connection,
+    events: VecDeque<LiveEvent>,
+    topic_to_num: HashMap<String, i32>,
+    num_to_topic: HashMap<i32, String>,
+    next_topic_num: i32,
+    url_to_file_id: HashMap<String, i32>,
+    files: HashMap<i32, FileEntry>,
+    next_file_id: i32,
+    drafts: BTreeMap<String, String>,
+    last_messages: HashMap<String, Message>,
+    message_meta: HashMap<String, CachedMessageMeta>,
+    meta_order: VecDeque<String>,
+    /// Exact unread counts of DMs and group DMs, by Discord chat id.
+    unread: HashMap<String, UnreadCount>,
+    /// The chats a recount is under way for.
+    counting: std::collections::HashSet<String>,
+    /// Chats to count, for `AccountRuntime::start_counts`.
+    to_count: Vec<String>,
+    /// How many more chats this run may count (`MAX_COUNTS`).
+    counts_left: usize,
+    /// The chat list as last seen (`CHATS_FILE`).
+    kept_chats: Vec<dmodel::ChatPreview>,
+    /// `unread` as last written to `UNREAD_FILE`.
+    kept_unread: HashMap<String, UnreadCount>,
+    closed: bool,
+}
+
+impl AccountInner {
+    fn new(drafts: BTreeMap<String, String>) -> Self {
+        Self {
+            connection: Connection::Ready,
+            events: VecDeque::new(),
+            topic_to_num: HashMap::new(),
+            num_to_topic: HashMap::new(),
+            next_topic_num: 1,
+            url_to_file_id: HashMap::new(),
+            files: HashMap::new(),
+            next_file_id: 1,
+            drafts,
+            last_messages: HashMap::new(),
+            message_meta: HashMap::new(),
+            meta_order: VecDeque::new(),
+            unread: HashMap::new(),
+            counting: std::collections::HashSet::new(),
+            to_count: Vec::new(),
+            counts_left: MAX_COUNTS,
+            kept_chats: Vec::new(),
+            kept_unread: HashMap::new(),
+            closed: false,
+        }
+    }
+
+    fn topic_num(&mut self, topic_snowflake: &str) -> i32 {
+        if let Some(&num) = self.topic_to_num.get(topic_snowflake) {
+            return num;
+        }
+        let num = self.next_topic_num;
+        self.next_topic_num = self.next_topic_num.saturating_add(1);
+        self.topic_to_num.insert(topic_snowflake.to_owned(), num);
+        self.num_to_topic.insert(num, topic_snowflake.to_owned());
+        num
+    }
+
+    fn topic_snowflake(&self, num: i32) -> Option<String> {
+        self.num_to_topic.get(&num).cloned()
+    }
+
+    fn register_file(&mut self, url: &str, filename: &str) -> i32 {
+        if let Some(&existing) = self.url_to_file_id.get(url) {
+            return existing;
+        }
+        let id = self.next_file_id;
+        self.next_file_id = self.next_file_id.saturating_add(1);
+        self.url_to_file_id.insert(url.to_owned(), id);
+        self.files.insert(
+            id,
+            FileEntry {
+                url: url.to_owned(),
+                filename: filename.to_owned(),
+                cached_path: None,
+            },
+        );
+        id
+    }
+
+    /// A new message in a DM or group DM: one more unread when it is from
+    /// others and newer than what was counted; none once this account
+    /// writes (Discord marks the chat read then).
+    fn count_message(&mut self, chat_id: &str, message_id: &str, outgoing: bool) {
+        let id = snowflake::parse_id(message_id).unwrap_or(0);
+        if outgoing {
+            self.unread.insert(
+                chat_id.to_owned(),
+                UnreadCount {
+                    count: 0,
+                    newest: id,
+                },
+            );
+            return;
+        }
+        if let Some(known) = self.unread.get_mut(chat_id) {
+            if id > known.newest {
+                known.count = known.count.saturating_add(1);
+                known.newest = id;
+            }
+        }
+    }
+
+    /// The unread count a chat shows. A DM's or group DM's is counted
+    /// (`UnreadCount`); one not counted yet shows Discord's mentions (at
+    /// least 1) and is queued for `AccountRuntime::start_counts`. A server's
+    /// is its mentions.
+    fn unread_of(&mut self, chat: &dmodel::ChatPreview) -> u32 {
+        if chat.kind == dmodel::ChatKind::Forum {
+            return if chat.unread { chat.mentions.max(1) } else { 0 };
+        }
+        if !chat.unread {
+            let newest = chat
+                .last_message_id
+                .as_deref()
+                .and_then(|id| snowflake::parse_id(id).ok())
+                .unwrap_or(0);
+            let read = self
+                .unread
+                .entry(chat.id.clone())
+                .or_insert(UnreadCount { count: 0, newest });
+            read.count = 0;
+            read.newest = read.newest.max(newest);
+            return 0;
+        }
+        let last = chat
+            .last_message_id
+            .as_deref()
+            .and_then(|id| snowflake::parse_id(id).ok())
+            .unwrap_or(0);
+        match self.unread.get(&chat.id) {
+            Some(known) if known.count > 0 && known.newest >= last => known.count,
+            _ => {
+                if self.counts_left > 0 && self.counting.insert(chat.id.clone()) {
+                    self.counts_left -= 1;
+                    self.to_count.push(chat.id.clone());
+                }
+                chat.mentions.max(1)
+            }
+        }
+    }
+
+    fn push_event(&mut self, event: LiveEvent) {
+        if self.events.len() >= MAX_QUEUED_EVENTS {
+            self.events.pop_front();
+        }
+        self.events.push_back(event);
+    }
+
+    fn record_message_meta(&mut self, message_id: &str, outgoing: bool, reactions: Vec<Reaction>) {
+        if !self.message_meta.contains_key(message_id) {
+            if self.meta_order.len() >= MAX_MESSAGE_META {
+                if let Some(oldest) = self.meta_order.pop_front() {
+                    self.message_meta.remove(&oldest);
+                }
+            }
+            self.meta_order.push_back(message_id.to_owned());
+        }
+        self.message_meta.insert(
+            message_id.to_owned(),
+            CachedMessageMeta {
+                outgoing,
+                reactions,
+            },
+        );
+    }
+
+    fn apply_reaction_delta(
+        &mut self,
+        message_id: &str,
+        emoji: &str,
+        custom_id: Option<&str>,
+        is_self: bool,
+        added: bool,
+    ) -> Option<Vec<Reaction>> {
+        let meta = self.message_meta.get_mut(message_id)?;
+        let idx = meta.reactions.iter().position(|r| match custom_id {
+            Some(cid) => r.custom.as_deref() == Some(cid),
+            None => r.custom.is_none() && r.emoji == emoji,
+        });
+        if added {
+            if let Some(i) = idx {
+                meta.reactions[i].count = meta.reactions[i].count.saturating_add(1);
+                if is_self {
+                    meta.reactions[i].chosen = true;
+                }
+            } else {
+                meta.reactions.push(Reaction {
+                    emoji: if custom_id.is_some() {
+                        String::new()
+                    } else {
+                        emoji.to_owned()
+                    },
+                    count: 1,
+                    chosen: is_self,
+                    custom: custom_id.map(ToOwned::to_owned),
+                });
+            }
+        } else if let Some(i) = idx {
+            meta.reactions[i].count = meta.reactions[i].count.saturating_sub(1);
+            if is_self {
+                meta.reactions[i].chosen = false;
+            }
+            if meta.reactions[i].count <= 0 {
+                meta.reactions.remove(i);
+            }
+        }
+        Some(meta.reactions.clone())
+    }
+}
+
+/// Opens a saved account's client: connects and waits for Discord's `READY`.
+/// A parameter so tests can stand in for Discord.
+pub type Connector = Arc<
+    dyn Fn(PathBuf) -> Pin<Box<dyn Future<Output = crate::Result<Client>> + Send>> + Send + Sync,
+>;
+
+fn discord_connector() -> Connector {
+    Arc::new(|dir| Box::pin(async move { Client::open(dir).await }))
+}
+
+/// What an account Discord has logged out answers to anything but reading
+/// what is here.
+const LOGGED_OUT_ERROR: &str = "Discord logged this account out. Remove it and log in again.";
+
+/// The file in an account's folder that says Discord refused its login, so
+/// later starts do not try it again.
+const LOGGED_OUT_FILE: &str = "logged-out";
+
+/// Whether Discord refused the account's login (HTTP 401, or the gateway's
+/// close code 4004), rather than not being reachable.
+fn login_rejected(error: &crate::Error) -> bool {
+    matches!(error, crate::Error::Unauthorized(_))
+}
+
+/// A saved account. It exists before Discord answers: at launch it is listed
+/// without chats and connects behind that (`keep_connecting`); its chats
+/// arrive as previews once it has. One whose login Discord refused stays, for
+/// the person to remove.
+struct AccountRuntime {
+    id: String,
+    dir: PathBuf,
+    /// The account's name as saved at login, shown until Discord answers.
+    title: String,
+    client: std::sync::OnceLock<Arc<Client>>,
+    self_user_id: String,
+    inner: Mutex<AccountInner>,
+    notify: Arc<Notify>,
+    forwarder: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    retry: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    logged_out: std::sync::atomic::AtomicBool,
+}
+
+impl AccountRuntime {
+    /// The account from its saved session, without contacting Discord.
+    async fn open(id: String, dir: PathBuf) -> Result<Arc<Self>, String> {
+        let _ = tokio::fs::remove_dir_all(dir.join(PARTS_DIR)).await;
+        let _ = tokio::fs::remove_dir_all(dir.join(OLD_CACHE_DIR)).await;
+        let session = SessionStore::new(&dir)
+            .load()
+            .await
+            .map_err(|err| err.to_string())?
+            .ok_or_else(|| "no saved login".to_owned())?;
+        let logged_out = tokio::fs::metadata(dir.join(LOGGED_OUT_FILE)).await.is_ok();
+        let drafts = load_drafts(&dir).await;
+        let mut inner = AccountInner::new(drafts);
+        inner.kept_chats = load_chats(&dir).await;
+        inner.unread = load_unread(&dir).await;
+        inner.kept_unread.clone_from(&inner.unread);
+        inner.connection = if logged_out {
+            Connection::LoggedOut
+        } else {
+            Connection::Connecting
+        };
+        Ok(Arc::new(Self {
+            id,
+            dir,
+            title: session
+                .display_name
+                .filter(|name| !name.is_empty())
+                .unwrap_or(session.username),
+            client: std::sync::OnceLock::new(),
+            self_user_id: session.user_id,
+            inner: Mutex::new(inner),
+            notify: Arc::new(Notify::new()),
+            forwarder: Mutex::new(None),
+            retry: Mutex::new(None),
+            logged_out: std::sync::atomic::AtomicBool::new(logged_out),
+        }))
+    }
+
+    /// The connected client, or the page's error while there is none.
+    fn client(&self) -> Result<&Arc<Client>, String> {
+        if self.logged_out.load(Ordering::Relaxed) {
+            return Err(LOGGED_OUT_ERROR.to_owned());
+        }
+        self.client
+            .get()
+            .ok_or_else(|| "Discord is not connected yet.".to_owned())
+    }
+
+    /// The connected client, waiting up to [`CONNECT_WAIT`] for an account
+    /// still connecting: what the page asks right after a start (the open
+    /// chat's history, reading it, sending) is done once Discord answers
+    /// rather than refused.
+    async fn connected(&self) -> Result<Arc<Client>, String> {
+        let deadline = tokio::time::Instant::now() + CONNECT_WAIT;
+        loop {
+            match self.client() {
+                Ok(client) => return Ok(Arc::clone(client)),
+                Err(error)
+                    if self.logged_out.load(Ordering::Relaxed)
+                        || tokio::time::Instant::now() >= deadline
+                        || self.inner.lock().expect("discord account lock").closed =>
+                {
+                    return Err(error)
+                }
+                Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+            }
+        }
+    }
+
+    /// Tries to connect once. False when Discord could not be reached, so
+    /// that trying again makes sense.
+    async fn try_connect(self: &Arc<Self>, connect: &Connector) -> bool {
+        self.set_connection(Connection::Connecting);
+        match connect(self.dir.clone()).await {
+            Ok(client) => {
+                self.attach(client).await;
+                true
+            }
+            Err(error) if login_rejected(&error) => {
+                self.login_refused().await;
+                true
+            }
+            Err(_) => {
+                self.set_connection(Connection::WaitingForNetwork);
+                false
+            }
+        }
+    }
+
+    /// Connects behind the list: at once, then waiting longer each time (from
+    /// `first_wait` up to a minute), until Discord answers or refuses the
+    /// login. An account already logged out is not tried.
+    fn keep_connecting(self: &Arc<Self>, connect: Connector, first_wait: Duration) {
+        if self.logged_out.load(Ordering::Relaxed) {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        let handle = tokio::spawn(async move {
+            let mut wait = first_wait;
+            loop {
+                let Some(rt) = weak.upgrade() else {
+                    return;
+                };
+                if rt.try_connect(&connect).await {
+                    // What came while the app was closed, then the list.
+                    rt.catch_up().await;
+                    for preview in rt.build_previews().await.unwrap_or_default() {
+                        rt.push_event(LiveEvent::Preview { preview });
+                    }
+                    return;
+                }
+                drop(rt);
+                tokio::time::sleep(wait).await;
+                wait = (wait * 2).min(Duration::from_secs(60));
+            }
+        });
+        *self.retry.lock().expect("retry lock") = Some(handle);
+    }
+
+    /// Discord refused the login: the account says so and is not tried again,
+    /// also not at later starts.
+    async fn login_refused(&self) {
+        self.logged_out.store(true, Ordering::Relaxed);
+        if let Err(err) = tokio::fs::write(self.dir.join(LOGGED_OUT_FILE), b"").await {
+            eprintln!("discord: could not keep that an account is logged out: {err}");
+        }
+        self.set_connection(Connection::LoggedOut);
+    }
+
+    fn set_connection(&self, state: Connection) {
+        self.inner.lock().expect("discord account lock").connection = state;
+        self.push_event(LiveEvent::Connection { state });
+    }
+
+    /// The account as listed before Discord answers: its saved name, no chats.
+    fn offline_account(&self) -> Account {
+        Account {
+            id: self.id.clone(),
+            title: self.title.clone(),
+            network: Network::Discord,
+            chats: self
+                .inner
+                .lock()
+                .expect("discord account lock")
+                .kept_chats
+                .iter()
+                .map(|c| Chat {
+                    id: format!("{}:{}", self.id, c.id),
+                    title: c.title.clone(),
+                    kind: map_chat_kind(c.kind),
+                })
+                .collect(),
+        }
+    }
+
+    /// Takes a connected client: its forums' topics numbered, its events
+    /// forwarded to the page.
+    async fn attach(self: &Arc<Self>, client: Client) {
+        let rx = client.events().ok();
+        if self.client.set(Arc::new(client)).is_err() {
+            return;
+        }
+        let Ok(client) = self.client() else {
+            return;
+        };
+        if let Ok(chats) = client.chats().await {
+            let mut inner = self.inner.lock().expect("discord account lock");
+            for chat in &chats {
+                for topic in &chat.topics {
+                    inner.topic_num(&topic.id);
+                }
+            }
+        }
+        self.set_connection(Connection::Ready);
+
+        if let Some(mut rx) = rx {
+            let weak = Arc::downgrade(self);
+            let handle = tokio::spawn(async move {
+                loop {
+                    match rx.recv().await {
+                        Ok(event) => {
+                            let Some(rt) = weak.upgrade() else {
+                                break;
+                            };
+                            rt.handle_gateway_event(event).await;
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            });
+            *self.forwarder.lock().expect("forwarder lock") = Some(handle);
+        }
+    }
+
+    fn shutdown(&self) {
+        if let Some(handle) = self.forwarder.lock().expect("forwarder lock").take() {
+            handle.abort();
+        }
+        if let Some(handle) = self.retry.lock().expect("retry lock").take() {
+            handle.abort();
+        }
+        {
+            let mut inner = self.inner.lock().expect("discord account lock");
+            inner.closed = true;
+        }
+        self.notify.notify_waiters();
+    }
+
+    fn push_event(&self, event: LiveEvent) {
+        {
+            let mut inner = self.inner.lock().expect("discord account lock");
+            inner.push_event(event);
+        }
+        self.notify.notify_waiters();
+    }
+
+    /// Writes the unread counts when they changed since last written.
+    async fn keep_unread(&self) {
+        let unread = {
+            let mut inner = self.inner.lock().expect("discord account lock");
+            if inner.unread == inner.kept_unread {
+                return;
+            }
+            let unread = inner.unread.clone();
+            inner.kept_unread.clone_from(&unread);
+            unread
+        };
+        if let Err(err) = save_unread(&self.dir, &unread).await {
+            eprintln!("discord: could not keep the unread counts: {err}");
+        }
+    }
+
+    /// Counts the unread messages of the chats `unread_of` queued, one
+    /// after another behind the page, and sends each chat's preview again
+    /// with its count.
+    fn start_counts(self: &Arc<Self>) {
+        let queued = std::mem::take(&mut self.inner.lock().expect("discord account lock").to_count);
+        if queued.is_empty() {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        tokio::spawn(async move {
+            for chat_id in queued {
+                tokio::time::sleep(COUNT_SPACING).await;
+                let Some(rt) = weak.upgrade() else {
+                    return;
+                };
+                let counted = rt.count_unread(&chat_id).await;
+                let chat = {
+                    let mut inner = rt.inner.lock().expect("discord account lock");
+                    inner.counting.remove(&chat_id);
+                    if let Some(counted) = counted {
+                        inner.unread.insert(chat_id.clone(), counted);
+                    }
+                    rt.client
+                        .get()
+                        .map(Arc::clone)
+                        .filter(|_| counted.is_some() && !inner.closed)
+                };
+                if let Some(client) = chat {
+                    let chats = client.chats().await.unwrap_or_default();
+                    if let Some(chat) = chats.iter().find(|c| c.id == chat_id) {
+                        let preview = {
+                            let mut inner = rt.inner.lock().expect("discord account lock");
+                            convert_preview(&rt.id, chat, &mut inner)
+                        };
+                        rt.push_event(LiveEvent::Preview { preview });
+                    }
+                }
+            }
+            if let Some(rt) = weak.upgrade() {
+                rt.keep_unread().await;
+            }
+        });
+    }
+
+    /// The messages from others past the chat's read marker, from its
+    /// newest page of history (at most 100); `None` when Discord could not
+    /// be asked.
+    async fn count_unread(&self, chat_id: &str) -> Option<UnreadCount> {
+        let client = self.client().ok()?;
+        let read = client
+            .last_read_message_id(chat_id)
+            .await
+            .and_then(|id| snowflake::parse_id(&id).ok());
+        let page = client.history(chat_id, None, 100).await.ok()?;
+        let mut counted = UnreadCount {
+            count: 0,
+            newest: 0,
+        };
+        // Newest first: up to the read marker, or this account's own
+        // message (Discord reads the chat as it is sent).
+        for message in &page.messages {
+            let id = snowflake::parse_id(&message.id).unwrap_or(0);
+            counted.newest = counted.newest.max(id);
+            if read.is_some_and(|read| id <= read) || message.outgoing {
+                break;
+            }
+            counted.count = counted.count.saturating_add(1);
+        }
+        Some(counted)
+    }
+
+    async fn handle_gateway_event(self: &Arc<Self>, event: dmodel::LiveEvent) {
+        let mut emitted = Vec::new();
+        let mut needs_preview_chat: Option<(String, Option<String>)> = None;
+
+        match event {
+            dmodel::LiveEvent::Connection {
+                state: dmodel::ConnectionState::LoggedOut,
+            } => self.login_refused().await,
+            dmodel::LiveEvent::Connection { state } => {
+                let mapped = map_connection(state);
+                let mut inner = self.inner.lock().expect("discord account lock");
+                inner.connection = mapped;
+                emitted.push(LiveEvent::Connection { state: mapped });
+            }
+            dmodel::LiveEvent::Message {
+                chat_id,
+                topic_id,
+                message,
+            } => {
+                let mut inner = self.inner.lock().expect("discord account lock");
+                let thread = topic_id
+                    .as_deref()
+                    .map(|tid| format!("t{}", inner.topic_num(tid)));
+                let core_msg = convert_message(&message, thread, &mut inner);
+                let target_key = topic_id.as_deref().unwrap_or(&chat_id).to_owned();
+                if topic_id.is_none() {
+                    inner.count_message(&chat_id, &message.id, message.outgoing);
+                }
+                inner.last_messages.insert(target_key, core_msg.clone());
+                if topic_id.is_some() {
+                    inner
+                        .last_messages
+                        .insert(chat_id.clone(), core_msg.clone());
+                }
+                let base_chat_id = format!("{}:{chat_id}", self.id);
+                emitted.push(LiveEvent::Message {
+                    chat_id: base_chat_id,
+                    message: core_msg,
+                });
+                needs_preview_chat = Some((chat_id, topic_id));
+            }
+            dmodel::LiveEvent::Edited {
+                chat_id,
+                message_id,
+                text,
+                media,
+                ..
+            } => {
+                if text.is_some() || media.is_some() {
+                    let mut inner = self.inner.lock().expect("discord account lock");
+                    let core_media = media
+                        .as_ref()
+                        .and_then(|list| list.first())
+                        .map(|m| convert_media(m, text.as_deref().unwrap_or(""), &mut inner));
+                    let new_text = text.unwrap_or_default();
+                    emitted.push(LiveEvent::Edited {
+                        chat_id: format!("{}:{chat_id}", self.id),
+                        message_id,
+                        text: new_text,
+                        entities: Vec::new(),
+                        media: core_media,
+                        poll: None,
+                        link_preview: None,
+                    });
+                }
+            }
+            dmodel::LiveEvent::Deleted {
+                chat_id,
+                topic_id,
+                message_ids,
+            } => {
+                // One of the unread may be gone: counted again.
+                if topic_id.is_none() {
+                    self.inner
+                        .lock()
+                        .expect("discord account lock")
+                        .unread
+                        .remove(&chat_id);
+                }
+                let preview_of = (chat_id.clone(), topic_id);
+                emitted.push(LiveEvent::Deleted {
+                    chat_id: format!("{}:{chat_id}", self.id),
+                    message_ids,
+                    kept: Vec::new(),
+                });
+                needs_preview_chat = Some(preview_of);
+            }
+            dmodel::LiveEvent::ReactionAdded {
+                chat_id,
+                message_id,
+                user_id,
+                emoji,
+                custom_id,
+                ..
+            } => {
+                let is_self = user_id == self.self_user_id;
+                let updated = {
+                    let mut inner = self.inner.lock().expect("discord account lock");
+                    inner.apply_reaction_delta(
+                        &message_id,
+                        &emoji,
+                        custom_id.as_deref(),
+                        is_self,
+                        true,
+                    )
+                };
+                if let Some(reactions) = updated {
+                    emitted.push(LiveEvent::Reactions {
+                        chat_id: format!("{}:{chat_id}", self.id),
+                        message_id,
+                        reactions,
+                        comments: None,
+                    });
+                }
+            }
+            dmodel::LiveEvent::ReactionRemoved {
+                chat_id,
+                message_id,
+                user_id,
+                emoji,
+                custom_id,
+                ..
+            } => {
+                let is_self = user_id == self.self_user_id;
+                let updated = {
+                    let mut inner = self.inner.lock().expect("discord account lock");
+                    inner.apply_reaction_delta(
+                        &message_id,
+                        &emoji,
+                        custom_id.as_deref(),
+                        is_self,
+                        false,
+                    )
+                };
+                if let Some(reactions) = updated {
+                    emitted.push(LiveEvent::Reactions {
+                        chat_id: format!("{}:{chat_id}", self.id),
+                        message_id,
+                        reactions,
+                        comments: None,
+                    });
+                }
+            }
+            dmodel::LiveEvent::Read {
+                chat_id,
+                topic_id,
+                last_read_message_id,
+                mention_count,
+            } => {
+                if topic_id.is_none() {
+                    // Read here or elsewhere, up to some message: counted
+                    // again unless all of it is read.
+                    self.inner
+                        .lock()
+                        .expect("discord account lock")
+                        .unread
+                        .remove(&chat_id);
+                }
+                if let Some(ref tid) = topic_id {
+                    let topic_num = {
+                        let mut inner = self.inner.lock().expect("discord account lock");
+                        inner.topic_num(tid)
+                    };
+                    emitted.push(LiveEvent::Topic {
+                        chat_id: format!("{}:{chat_id}", self.id),
+                        topic_id: topic_num,
+                        info: None,
+                        state: Some(crm_chat_core::TopicState {
+                            pinned: false,
+                            read_inbox: last_read_message_id.unwrap_or_default(),
+                            mentions: i32::try_from(mention_count).unwrap_or(i32::MAX),
+                            muted: false,
+                        }),
+                    });
+                }
+                needs_preview_chat = Some((chat_id, topic_id));
+            }
+            dmodel::LiveEvent::Typing {
+                chat_id,
+                topic_id,
+                user_id,
+                user_name,
+                ..
+            } => {
+                if user_id != self.self_user_id {
+                    let target_chat_id = match topic_id {
+                        Some(ref tid) => {
+                            let mut inner = self.inner.lock().expect("discord account lock");
+                            let num = inner.topic_num(tid);
+                            format!("{}:{chat_id}~t{num}", self.id)
+                        }
+                        None => format!("{}:{chat_id}", self.id),
+                    };
+                    emitted.push(LiveEvent::Activity(ChatActivity {
+                        chat_id: target_chat_id,
+                        sender_id: format!("user:{user_id}"),
+                        name: user_name,
+                        action: Activity::Typing,
+                    }));
+                }
+            }
+        }
+
+        if let Some((raw_chat_id, topic_id)) = needs_preview_chat {
+            if let Ok(chats) = self.chats().await {
+                if let Some(chat) = chats.iter().find(|c| c.id == raw_chat_id) {
+                    let mut inner = self.inner.lock().expect("discord account lock");
+                    let thread = topic_id
+                        .as_deref()
+                        .map(|tid| format!("t{}", inner.topic_num(tid)));
+                    let mut preview = convert_preview(&self.id, chat, &mut inner);
+                    preview.thread = thread;
+                    emitted.push(LiveEvent::Preview { preview });
+                }
+            }
+        }
+
+        if !emitted.is_empty() {
+            {
+                let mut inner = self.inner.lock().expect("discord account lock");
+                for ev in emitted {
+                    inner.push_event(ev);
+                }
+            }
+            self.notify.notify_waiters();
+        }
+        self.start_counts();
+    }
+
+    /// The chat list, once connected.
+    async fn chats(&self) -> Result<Vec<dmodel::ChatPreview>, String> {
+        self.client()?.chats().await.map_err(|err| err.to_string())
+    }
+
+    async fn build_account(&self) -> Result<Account, String> {
+        let Some(client) = self.client.get() else {
+            return Ok(self.offline_account());
+        };
+        let profile = client.account().await.map_err(|err| err.to_string())?;
+        let chats = client.chats().await.map_err(|err| err.to_string())?;
+        let core_chats = chats
+            .iter()
+            .map(|c| Chat {
+                id: format!("{}:{}", self.id, c.id),
+                title: c.title.clone(),
+                kind: map_chat_kind(c.kind),
+            })
+            .collect();
+        Ok(Account {
+            id: self.id.clone(),
+            title: profile.display_name,
+            network: Network::Discord,
+            chats: core_chats,
+        })
+    }
+
+    /// The chat list: Discord's once connected (kept for the next start),
+    /// the one kept from the last run before.
+    async fn build_previews(self: &Arc<Self>) -> Result<Vec<ChatPreview>, String> {
+        let Some(client) = self.client.get() else {
+            let mut inner = self.inner.lock().expect("discord account lock");
+            let kept = inner.kept_chats.clone();
+            return Ok(kept
+                .iter()
+                .map(|c| convert_preview(&self.id, c, &mut inner))
+                .collect());
+        };
+        let chats = client.chats().await.map_err(|err| err.to_string())?;
+        let (previews, changed) = {
+            let mut inner = self.inner.lock().expect("discord account lock");
+            let previews = chats
+                .iter()
+                .map(|c| {
+                    for topic in &c.topics {
+                        inner.topic_num(&topic.id);
+                    }
+                    convert_preview(&self.id, c, &mut inner)
+                })
+                .collect();
+            let changed = inner.kept_chats != chats;
+            if changed {
+                inner.kept_chats.clone_from(&chats);
+            }
+            (previews, changed)
+        };
+        if changed {
+            if let Err(err) = save_chats(&self.dir, &chats).await {
+                eprintln!("discord: could not keep the chat list: {err}");
+            }
+        }
+        self.keep_unread().await;
+        self.start_counts();
+        Ok(previews)
+    }
+
+    /// Brings the page the messages that came to DMs and group DMs while the
+    /// app was closed (or the account offline): those past the newest
+    /// message of the chat list kept from before, as live messages. A
+    /// server's topics are left to their unread marks.
+    async fn catch_up(&self) {
+        let Ok(client) = self.client().map(Arc::clone) else {
+            return;
+        };
+        let before: HashMap<String, u64> = {
+            let inner = self.inner.lock().expect("discord account lock");
+            inner
+                .kept_chats
+                .iter()
+                .filter(|c| c.kind != dmodel::ChatKind::Forum)
+                .filter_map(|c| {
+                    let last = c.last_message_id.as_deref()?;
+                    Some((c.id.clone(), snowflake::parse_id(last).ok()?))
+                })
+                .collect()
+        };
+        if before.is_empty() {
+            return;
+        }
+        let Ok(chats) = client.chats().await else {
+            return;
+        };
+        let newer = chats.iter().filter_map(|chat| {
+            let since = *before.get(&chat.id)?;
+            let now = snowflake::parse_id(chat.last_message_id.as_deref()?).ok()?;
+            (now > since).then_some((chat.id.clone(), since))
+        });
+        for (chat_id, since) in newer.take(CATCH_UP_CHATS).collect::<Vec<_>>() {
+            let Ok(page) = client.history(&chat_id, None, HISTORY_LIMIT).await else {
+                continue;
+            };
+            let mut inner = self.inner.lock().expect("discord account lock");
+            // Oldest first, as they came.
+            for message in page.messages.iter().rev() {
+                if snowflake::parse_id(&message.id).unwrap_or(0) <= since {
+                    continue;
+                }
+                let core_msg = convert_message(message, None, &mut inner);
+                inner
+                    .last_messages
+                    .insert(chat_id.clone(), core_msg.clone());
+                inner.push_event(LiveEvent::Message {
+                    chat_id: format!("{}:{chat_id}", self.id),
+                    message: core_msg,
+                });
+            }
+        }
+        self.notify.notify_waiters();
+    }
+
+    /// Resolves a namespaced chat or topic ID (`<account>:<chat>` or
+    /// `<account>:<forum>~t<num>`) into `(discord_target_id, base_chat_id,
+    /// draft_key, optional_forum_and_topic_snowflakes, optional_thread_tag)`.
+    fn resolve_target(&self, chat_id: &str) -> Result<ResolvedTarget, String> {
+        let stripped = strip_account_prefix(&self.id, chat_id)?;
+        if let Some((forum_id, suffix)) = stripped.split_once('~') {
+            if let Some(num_str) = suffix.strip_prefix('t') {
+                let topic_num: i32 = num_str
+                    .parse()
+                    .map_err(|_| "invalid Discord topic id".to_owned())?;
+                let topic_snowflake = {
+                    let inner = self.inner.lock().expect("discord account lock");
+                    inner.topic_snowflake(topic_num)
+                }
+                .ok_or_else(|| "unknown Discord topic".to_owned())?;
+                return Ok(ResolvedTarget {
+                    discord_target: format!("{forum_id}~t{topic_snowflake}"),
+                    raw_chat_id: forum_id.to_owned(),
+                    base_chat_id: format!("{}:{forum_id}", self.id),
+                    draft_key: format!("{forum_id}~t{topic_snowflake}"),
+                    forum_topic: Some((forum_id.to_owned(), topic_snowflake)),
+                    thread_tag: Some(format!("t{topic_num}")),
+                });
+            }
+            return Err("unsupported Discord thread id".to_owned());
+        }
+        Ok(ResolvedTarget {
+            discord_target: stripped.to_owned(),
+            raw_chat_id: stripped.to_owned(),
+            base_chat_id: format!("{}:{stripped}", self.id),
+            draft_key: stripped.to_owned(),
+            forum_topic: None,
+            thread_tag: None,
+        })
+    }
+
+    async fn ensure_file_cached(&self, file_id: i32) -> Result<PathBuf, String> {
+        let (url, dest, existing) = {
+            let inner = self.inner.lock().expect("discord account lock");
+            let entry = inner
+                .files
+                .get(&file_id)
+                .ok_or_else(|| "FILE_NOT_FOUND".to_owned())?;
+            let dest = file_copy_path(&self.dir, &inner, file_id)
+                .ok_or_else(|| "FILE_NOT_FOUND".to_owned())?;
+            (entry.url.clone(), dest, entry.cached_path.clone())
+        };
+
+        if let Some(path) = existing {
+            if tokio::fs::metadata(&path).await.is_ok() {
+                return Ok(path);
+            }
+        }
+
+        let cache_dir = self.dir.join(FILES_DIR);
+        tokio::fs::create_dir_all(&cache_dir)
+            .await
+            .map_err(|err| format!("FILE_NOT_DOWNLOADED: {err}"))?;
+        if tokio::fs::metadata(&dest).await.is_ok() {
+            let mut inner = self.inner.lock().expect("discord account lock");
+            if let Some(entry) = inner.files.get_mut(&file_id) {
+                entry.cached_path = Some(dest.clone());
+            }
+            return Ok(dest);
+        }
+
+        let bytes = self
+            .client()?
+            .download_url(&url)
+            .await
+            .map_err(|err| format!("FILE_NOT_DOWNLOADED: {err}"))?;
+        // A leading dot: no copy's name starts with one (`safe_filename`).
+        let tmp = cache_dir.join(format!(".{}.tmp", fresh_part_name()));
+        tokio::fs::write(&tmp, &bytes)
+            .await
+            .map_err(|err| format!("FILE_NOT_DOWNLOADED: {err}"))?;
+        tokio::fs::rename(&tmp, &dest)
+            .await
+            .map_err(|err| format!("FILE_NOT_DOWNLOADED: {err}"))?;
+
+        let mut inner = self.inner.lock().expect("discord account lock");
+        if let Some(entry) = inner.files.get_mut(&file_id) {
+            entry.cached_path = Some(dest.clone());
+        }
+        Ok(dest)
+    }
+
+    fn schedule_sent_confirmation(self: &Arc<Self>, target: &ResolvedTarget, core_msg: Message) {
+        let rt = Arc::clone(self);
+        let base_chat_id = target.base_chat_id.clone();
+        let raw_chat_id = target.raw_chat_id.clone();
+        let thread_tag = target.thread_tag.clone();
+        tokio::spawn(async move {
+            // Brief yield so the page applies the IPC response before the Sent
+            // confirmation clears its optimistic `sending: true` state.
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            let old_id = core_msg.id.clone();
+            rt.push_event(LiveEvent::Sent {
+                chat_id: base_chat_id,
+                old_id,
+                message: core_msg,
+            });
+            if let Ok(chats) = rt.chats().await {
+                if let Some(chat) = chats.iter().find(|c| c.id == raw_chat_id) {
+                    let mut preview = {
+                        let mut inner = rt.inner.lock().expect("discord account lock");
+                        convert_preview(&rt.id, chat, &mut inner)
+                    };
+                    preview.thread = thread_tag;
+                    rt.push_event(LiveEvent::Preview { preview });
+                    rt.start_counts();
+                }
+            }
+        });
+    }
+}
+
+struct ResolvedTarget {
+    discord_target: String,
+    raw_chat_id: String,
+    base_chat_id: String,
+    draft_key: String,
+    forum_topic: Option<(String, String)>,
+    thread_tag: Option<String>,
+}
+
+fn valid_account_id(id: &str) -> Result<(), String> {
+    let ok = !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if ok {
+        Ok(())
+    } else {
+        Err("invalid Discord account id".to_owned())
+    }
+}
+
+fn strip_account_prefix<'a>(account_id: &str, chat_id: &'a str) -> Result<&'a str, String> {
+    let prefix = format!("{account_id}:");
+    chat_id
+        .strip_prefix(&prefix)
+        .filter(|rest| !rest.is_empty())
+        .ok_or_else(|| "chat id does not belong to this Discord account".to_owned())
+}
+
+fn map_chat_kind(kind: dmodel::ChatKind) -> ChatKind {
+    match kind {
+        dmodel::ChatKind::Dialog => ChatKind::Dialog,
+        dmodel::ChatKind::Group | dmodel::ChatKind::Forum => ChatKind::Group,
+    }
+}
+
+fn map_connection(state: dmodel::ConnectionState) -> Connection {
+    match state {
+        dmodel::ConnectionState::Connecting => Connection::Connecting,
+        dmodel::ConnectionState::Ready => Connection::Ready,
+        dmodel::ConnectionState::Reconnecting => Connection::Updating,
+        dmodel::ConnectionState::Disconnected => Connection::WaitingForNetwork,
+        dmodel::ConnectionState::LoggedOut => Connection::LoggedOut,
+    }
+}
+
+fn map_media_kind(kind: dmodel::MediaKind) -> MediaKind {
+    match kind {
+        dmodel::MediaKind::Photo => MediaKind::Photo,
+        dmodel::MediaKind::Video => MediaKind::Video,
+        dmodel::MediaKind::Animation => MediaKind::Animation,
+        dmodel::MediaKind::Sticker => MediaKind::Sticker,
+        dmodel::MediaKind::Voice => MediaKind::Voice,
+        dmodel::MediaKind::Audio => MediaKind::Audio,
+        dmodel::MediaKind::Document => MediaKind::Document,
+    }
+}
+
+fn media_preview_label(media: &dmodel::Media) -> String {
+    match media.kind {
+        dmodel::MediaKind::Photo => "Photo".to_owned(),
+        dmodel::MediaKind::Video => "Video".to_owned(),
+        dmodel::MediaKind::Animation => "GIF".to_owned(),
+        dmodel::MediaKind::Sticker => "Sticker".to_owned(),
+        dmodel::MediaKind::Voice => "Voice message".to_owned(),
+        dmodel::MediaKind::Audio => {
+            if media.filename.is_empty() {
+                "Audio".to_owned()
+            } else {
+                media.filename.clone()
+            }
+        }
+        dmodel::MediaKind::Document => {
+            if media.filename.is_empty() {
+                "File".to_owned()
+            } else {
+                media.filename.clone()
+            }
+        }
+    }
+}
+
+fn convert_media(media: &dmodel::Media, caption: &str, inner: &mut AccountInner) -> Media {
+    let file_id = inner.register_file(&media.url, &media.filename);
+    let mime = media
+        .mime
+        .split(';')
+        .next()
+        .unwrap_or(&media.mime)
+        .trim()
+        .to_owned();
+    let waveform: Vec<u8> = media.waveform.iter().map(|&b| b >> 3).collect();
+    Media {
+        kind: map_media_kind(media.kind),
+        file_id,
+        thumb_file_id: None,
+        mini: None,
+        width: media.width.and_then(|v| i32::try_from(v).ok()).unwrap_or(0),
+        height: media
+            .height
+            .and_then(|v| i32::try_from(v).ok())
+            .unwrap_or(0),
+        duration: media
+            .duration_secs
+            .map(|d| d.round().clamp(0.0, i32::MAX as f64) as i32)
+            .unwrap_or(0),
+        name: media.filename.clone(),
+        mime,
+        size: i64::try_from(media.size).unwrap_or(i64::MAX),
+        caption: caption.to_owned(),
+        secret: false,
+        spoiler: media.spoiler,
+        destruct: None,
+        kept: false,
+        waveform,
+        destroyed: false,
+        set_id: None,
+        listened: false,
+    }
+}
+
+fn convert_message(
+    msg: &dmodel::Message,
+    thread: Option<String>,
+    inner: &mut AccountInner,
+) -> Message {
+    let first_media = msg.media.first();
+    let media = first_media.map(|m| convert_media(m, &msg.text, inner));
+    let text = if !msg.text.is_empty() {
+        msg.text.clone()
+    } else if let Some(m) = first_media {
+        media_preview_label(m)
+    } else {
+        String::new()
+    };
+
+    let reactions: Vec<Reaction> = msg
+        .reactions
+        .iter()
+        .map(|r| Reaction {
+            emoji: if r.custom_id.is_some() {
+                String::new()
+            } else {
+                r.emoji.clone()
+            },
+            count: i32::try_from(r.count).unwrap_or(i32::MAX),
+            chosen: r.chosen,
+            custom: r.custom_id.clone(),
+        })
+        .collect();
+
+    inner.record_message_meta(&msg.id, msg.outgoing, reactions.clone());
+
+    let reply = msg.reply.as_ref().map(|r| Reply {
+        message_id: r.message_id.clone(),
+        chat_id: String::new(),
+        sender: r.sender.clone(),
+        text: r.text.clone(),
+    });
+
+    Message {
+        id: msg.id.clone(),
+        text,
+        entities: Vec::new(),
+        big_emoji: None,
+        outgoing: msg.outgoing,
+        date: i32::try_from(msg.date).unwrap_or(0),
+        media,
+        sending: None,
+        sender: Some(Sender {
+            id: format!("user:{}", msg.sender.id),
+            name: msg.sender.name.clone(),
+        }),
+        reply,
+        forward: None,
+        album: None,
+        edited: msg.edited,
+        reactions,
+        earlier: Vec::new(),
+        deleted: false,
+        pinned: msg.pinned,
+        thread,
+        comments: None,
+        poll: None,
+        scheduled: None,
+        link_preview: None,
+        link_media: None,
+    }
+}
+
+fn convert_preview(
+    account_id: &str,
+    chat: &dmodel::ChatPreview,
+    inner: &mut AccountInner,
+) -> ChatPreview {
+    let photo = chat
+        .icon_url
+        .as_deref()
+        .map(|url| inner.register_file(url, &format!("avatar_{}.png", chat.id)));
+    let cached_last = inner.last_messages.get(&chat.id);
+    let (text, receipt) = match cached_last {
+        Some(last) => (
+            last.text.clone(),
+            if last.outgoing {
+                Receipt::Sent
+            } else {
+                Receipt::None
+            },
+        ),
+        None => (String::new(), Receipt::None),
+    };
+    let draft = inner.drafts.get(&chat.id).cloned().unwrap_or_default();
+    // The sort key is the last activity's time, as WhatsApp's: one chat list
+    // holds every network's chats, so a key in snowflakes would rank
+    // Discord's above the others. "0" would mean a chat in no list.
+    let order = chat.date.max(1).to_string();
+    let unread = i32::try_from(inner.unread_of(chat)).unwrap_or(i32::MAX);
+
+    ChatPreview {
+        id: format!("{account_id}:{}", chat.id),
+        text,
+        date: i32::try_from(chat.date).unwrap_or(0),
+        unread,
+        receipt,
+        draft,
+        photo,
+        mini: None,
+        title: chat.title.clone(),
+        kind: map_chat_kind(chat.kind),
+        pinned: false,
+        archived: false,
+        order,
+        muted: chat.muted,
+        folders: Vec::new(),
+        marked_unread: false,
+        read_outbox: String::new(),
+        auto_delete: 0,
+        can_delete_for_all: false,
+        forum: chat.kind == dmodel::ChatKind::Forum,
+        thread: None,
+        scheduled: false,
+    }
+}
+
+fn topic_color(name: &str) -> i32 {
+    let hash = name.bytes().fold(0usize, |acc, b| {
+        acc.wrapping_mul(31).wrapping_add(usize::from(b))
+    });
+    TOPIC_COLORS[hash % TOPIC_COLORS.len()]
+}
+
+fn convert_topic(topic: &dmodel::Topic, inner: &mut AccountInner) -> ForumTopic {
+    let topic_num = inner.topic_num(&topic.id);
+    let draft_key = format!("{}~t{}", topic.forum_id, topic.id);
+    let draft = inner.drafts.get(&draft_key).cloned().unwrap_or_default();
+    let last = inner.last_messages.get(&topic.id).cloned();
+    let order = topic
+        .last_message_id
+        .clone()
+        .filter(|s| !s.is_empty() && s != "0")
+        .unwrap_or_else(|| {
+            (1_000_000 - topic.position.clamp(0, 999_999))
+                .max(1)
+                .to_string()
+        });
+    let unread = if topic.unread {
+        i32::try_from(topic.mentions.max(1)).unwrap_or(i32::MAX)
+    } else {
+        0
+    };
+
+    ForumTopic {
+        info: TopicInfo {
+            id: topic_num,
+            name: topic.name.clone(),
+            color: topic_color(&topic.name),
+            emoji: String::new(),
+            general: topic.name.eq_ignore_ascii_case("general"),
+            closed: false,
+            hidden: false,
+        },
+        pinned: false,
+        unread,
+        mentions: i32::try_from(topic.mentions).unwrap_or(i32::MAX),
+        order,
+        last,
+        read_outbox: String::new(),
+        draft,
+        muted: topic.muted,
+    }
+}
+
+fn safe_filename(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .collect();
+    let cleaned = cleaned.trim_start_matches('.');
+    if cleaned.is_empty() {
+        "file".to_owned()
+    } else {
+        cleaned.chars().take(80).collect()
+    }
+}
+
+/// Where a file's downloaded copy is kept. File numbers start over at every
+/// start, so the name is the file's own: a hash of its URL's path (Discord's
+/// signed query changes as the link is refreshed; the path does not) and its
+/// name.
+fn file_copy_path(account_dir: &Path, inner: &AccountInner, file_id: i32) -> Option<PathBuf> {
+    let entry = inner.files.get(&file_id)?;
+    let path = entry.url.split(['?', '#']).next().unwrap_or(&entry.url);
+    let digest = Sha256::digest(path.as_bytes());
+    let key: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
+    Some(
+        account_dir
+            .join(FILES_DIR)
+            .join(format!("{key}_{}", safe_filename(&entry.filename))),
+    )
+}
+
+fn fresh_part_name() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    format!("{nanos}-{}", NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+fn part_path(account_dir: &Path, name: &str) -> Option<PathBuf> {
+    let valid = !name.is_empty()
+        && name.len() <= 48
+        && name.bytes().all(|b| b.is_ascii_digit() || b == b'-');
+    valid.then(|| account_dir.join(PARTS_DIR).join(name))
+}
+
+async fn load_chats(dir: &Path) -> Vec<dmodel::ChatPreview> {
+    let Ok(bytes) = tokio::fs::read(dir.join(CHATS_FILE)).await else {
+        return Vec::new();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+async fn save_chats(dir: &Path, chats: &[dmodel::ChatPreview]) -> Result<(), String> {
+    let data = serde_json::to_vec(chats).map_err(|err| format!("encode chats: {err}"))?;
+    let tmp = dir.join(format!("{CHATS_FILE}.tmp"));
+    tokio::fs::write(&tmp, data)
+        .await
+        .map_err(|err| format!("write chats: {err}"))?;
+    tokio::fs::rename(&tmp, dir.join(CHATS_FILE))
+        .await
+        .map_err(|err| format!("rename chats: {err}"))
+}
+
+async fn load_unread(dir: &Path) -> HashMap<String, UnreadCount> {
+    let Ok(bytes) = tokio::fs::read(dir.join(UNREAD_FILE)).await else {
+        return HashMap::new();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+async fn save_unread(dir: &Path, unread: &HashMap<String, UnreadCount>) -> Result<(), String> {
+    let data = serde_json::to_vec(unread).map_err(|err| format!("encode unread counts: {err}"))?;
+    let tmp = dir.join(format!("{UNREAD_FILE}.tmp"));
+    tokio::fs::write(&tmp, data)
+        .await
+        .map_err(|err| format!("write unread counts: {err}"))?;
+    tokio::fs::rename(&tmp, dir.join(UNREAD_FILE))
+        .await
+        .map_err(|err| format!("rename unread counts: {err}"))
+}
+
+async fn load_drafts(dir: &Path) -> BTreeMap<String, String> {
+    let path = dir.join(DRAFTS_FILE);
+    let Ok(bytes) = tokio::fs::read(&path).await else {
+        return BTreeMap::new();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+async fn save_drafts(dir: &Path, drafts: &BTreeMap<String, String>) -> Result<(), String> {
+    tokio::fs::create_dir_all(dir)
+        .await
+        .map_err(|err| format!("save drafts: {err}"))?;
+    let path = dir.join(DRAFTS_FILE);
+    let tmp = dir.join(format!("{DRAFTS_FILE}.tmp"));
+    let data = serde_json::to_vec(drafts).map_err(|err| format!("encode drafts: {err}"))?;
+    tokio::fs::write(&tmp, data)
+        .await
+        .map_err(|err| format!("write drafts: {err}"))?;
+    tokio::fs::rename(&tmp, &path)
+        .await
+        .map_err(|err| format!("rename drafts: {err}"))?;
+    Ok(())
+}
+
+/// Unpacks Telegram's 5-bit packed base64 voice waveform into Discord's
+/// `0..=255` waveform amplitude samples.
+fn unpack_telegram_waveform_to_discord(b64: &str) -> Option<Vec<u8>> {
+    if b64.is_empty() {
+        return None;
+    }
+    let packed = STANDARD.decode(b64).ok()?;
+    let total_bits = packed.len() * 8;
+    let count = (total_bits / 5).min(256);
+    if count == 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let bit = i * 5;
+        let byte_idx = bit / 8;
+        let shift = bit % 8;
+        let low = u16::from(packed[byte_idx]);
+        let high = packed
+            .get(byte_idx + 1)
+            .copied()
+            .map(u16::from)
+            .unwrap_or(0);
+        let sample_5bit = (((low | (high << 8)) >> shift) & 0x1f) as u8;
+        out.push((sample_5bit << 3) | (sample_5bit >> 2));
+    }
+    Some(out)
+}
+
+async fn read_upload_bytes(account_dir: &Path, upload: &Upload) -> Result<Vec<u8>, String> {
+    if let Some(ref part_name) = upload.part {
+        let path = part_path(account_dir, part_name).ok_or_else(|| "FILE_INVALID".to_owned())?;
+        let bytes = tokio::fs::read(&path)
+            .await
+            .map_err(|_| "FILE_INVALID".to_owned())?;
+        let _ = tokio::fs::remove_file(&path).await;
+        if bytes.is_empty() {
+            return Err("FILE_INVALID".to_owned());
+        }
+        return Ok(bytes);
+    }
+    if upload.data.is_empty() {
+        return Err("FILE_INVALID".to_owned());
+    }
+    STANDARD
+        .decode(&upload.data)
+        .map_err(|_| "FILE_INVALID".to_owned())
+}
+
+async fn send_single_upload(
+    rt: &Arc<AccountRuntime>,
+    target: &ResolvedTarget,
+    upload: Upload,
+) -> Result<Message, String> {
+    let bytes = read_upload_bytes(&rt.dir, &upload).await?;
+    let caption = (!upload.caption.trim().is_empty()).then_some(upload.caption.as_str());
+    let sent = if upload.kind == MediaKind::Voice {
+        let duration = (upload.duration > 0).then_some(f64::from(upload.duration));
+        let waveform = unpack_telegram_waveform_to_discord(&upload.waveform);
+        rt.client()?
+            .send_voice(
+                &target.discord_target,
+                &bytes,
+                duration,
+                waveform.as_deref(),
+                upload.reply_to.as_deref(),
+            )
+            .await
+            .map_err(|err| err.to_string())?
+    } else {
+        let filename = if upload.name.is_empty() {
+            "attachment.bin".to_owned()
+        } else {
+            upload.name.clone()
+        };
+        let mime = guess_mime(&filename).to_owned();
+        let media = UploadMedia {
+            filename,
+            mime,
+            bytes,
+            description: None,
+        };
+        rt.client()?
+            .send_media(
+                &target.discord_target,
+                &media,
+                caption,
+                upload.reply_to.as_deref(),
+            )
+            .await
+            .map_err(|err| err.to_string())?
+    };
+
+    let core_msg = {
+        let mut inner = rt.inner.lock().expect("discord account lock");
+        let core_msg = convert_message(&sent, target.thread_tag.clone(), &mut inner);
+        let key = target
+            .forum_topic
+            .as_ref()
+            .map(|(_, tid)| tid.clone())
+            .unwrap_or_else(|| target.raw_chat_id.clone());
+        inner.last_messages.insert(key, core_msg.clone());
+        if target.forum_topic.is_some() {
+            inner
+                .last_messages
+                .insert(target.raw_chat_id.clone(), core_msg.clone());
+        }
+        core_msg
+    };
+
+    rt.schedule_sent_confirmation(target, core_msg.clone());
+    Ok(core_msg)
+}
+
+/// How long an account offline at launch waits before trying again (then
+/// twice as long each time, up to a minute).
+const RECONNECT_FIRST_WAIT: Duration = Duration::from_secs(5);
+
+/// How long a call on an account still connecting waits for it
+/// (`AccountRuntime::connected`).
+const CONNECT_WAIT: Duration = Duration::from_secs(20);
+
+/// How long a QR code nobody scans is shown before a fresh one.
+const QR_RENEW: Duration = Duration::from_secs(45);
+
+/// Discord's accounts on this device, and the QR logins under way: what the
+/// page asks of Discord, one method per command of the network contract.
+/// Every method takes the account id first; chat ids are `<account>:<chat>`
+/// (and `<account>:<forum>~t<topic>` for a server's topic).
+pub struct Accounts {
+    /// The directory the accounts live in, one directory each.
+    root: PathBuf,
+    /// Only this account of `root` (the network half's test accounts, kept
+    /// side by side): see [`Accounts::single`].
+    only: Option<String>,
+    connect: Connector,
+    first_wait: Duration,
+    accounts: RwLock<HashMap<String, Arc<AccountRuntime>>>,
+    logins: RwLock<HashMap<String, (PendingQrLogin, tokio::time::Instant)>>,
+}
+
+/// Whether `id` can be an account id: it names the account's directory.
+pub fn valid_id(id: &str) -> Result<(), String> {
+    valid_account_id(id)
+}
+
+impl Accounts {
+    /// The accounts kept under `root` (the app data directory's `discord`).
+    /// Nothing is opened until [`restore`](Self::restore) or a login.
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self::with_connector(root.into(), None, discord_connector(), RECONNECT_FIRST_WAIT)
+    }
+
+    /// The one account whose directory is `account_dir` (its
+    /// `session.json` in it): its id is the directory's name, and the other
+    /// accounts next to it are left alone.
+    pub fn single(account_dir: impl AsRef<Path>) -> Self {
+        let dir = account_dir.as_ref();
+        let root = dir.parent().map(Path::to_path_buf).unwrap_or_default();
+        let only = dir
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+        Self::with_connector(root, only, discord_connector(), RECONNECT_FIRST_WAIT)
+    }
+
+    fn with_connector(
+        root: PathBuf,
+        only: Option<String>,
+        connect: Connector,
+        first_wait: Duration,
+    ) -> Self {
+        Self {
+            root,
+            only,
+            connect,
+            first_wait,
+            accounts: RwLock::new(HashMap::new()),
+            logins: RwLock::new(HashMap::new()),
+        }
+    }
+
+    /// Ends every connection, a login under way included. `restore` opens
+    /// the accounts again.
+    pub async fn close(&self) {
+        self.logins.write().await.clear();
+        for (_, rt) in self.accounts.write().await.drain() {
+            rt.shutdown();
+        }
+    }
+
+    /// An open account.
+    async fn active(&self, id: &str) -> Result<Arc<AccountRuntime>, String> {
+        valid_account_id(id)?;
+        self.accounts
+            .read()
+            .await
+            .get(id)
+            .cloned()
+            .ok_or_else(|| "Discord account is not logged in".to_owned())
+    }
+
+    /// The saved accounts, listed at once and connecting behind that. One
+    /// Discord has logged out is listed too, and not tried.
+    pub async fn restore(&self) -> Result<Vec<Account>, String> {
+        let Ok(mut entries) = tokio::fs::read_dir(&self.root).await else {
+            return Ok(Vec::new());
+        };
+        let mut ids = Vec::new();
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let Ok(ft) = entry.file_type().await else {
+                continue;
+            };
+            if !ft.is_dir() {
+                continue;
+            }
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if valid_account_id(&name).is_err()
+                || self.only.as_ref().is_some_and(|only| *only != name)
+            {
+                continue;
+            }
+            if tokio::fs::metadata(entry.path().join("session.json"))
+                .await
+                .is_ok()
+            {
+                ids.push(name);
+            }
+        }
+        ids.sort();
+
+        let mut restored = Vec::new();
+        // Held throughout, so two restores at once do not connect one twice.
+        let mut accounts = self.accounts.write().await;
+        for id in ids {
+            if let Some(rt) = accounts.get(&id) {
+                // Restored before (a page reload): as it is now.
+                if let Ok(account) = rt.build_account().await {
+                    restored.push(account);
+                }
+                continue;
+            }
+            let rt = match AccountRuntime::open(id.clone(), self.root.join(&id)).await {
+                Ok(rt) => rt,
+                Err(err) => {
+                    eprintln!("discord restore: skipping an account: {err}");
+                    continue;
+                }
+            };
+            rt.keep_connecting(Arc::clone(&self.connect), self.first_wait);
+            if let Ok(account) = rt.build_account().await {
+                restored.push(account);
+            }
+            accounts.insert(id, rt);
+        }
+        Ok(restored)
+    }
+
+    /// Starts a QR login for a new account `id`: the link to show as a QR
+    /// code, for Discord's app to scan.
+    pub async fn begin_login(&self, id: &str) -> Result<AuthStep, String> {
+        valid_account_id(id)?;
+        let pending = PendingQrLogin::start()
+            .await
+            .map_err(|err| err.to_string())?;
+        let link = pending.qr_url().to_owned();
+        let started = tokio::time::Instant::now();
+        let under_way = (pending, started);
+        if let Some((old, _)) = self.logins.write().await.insert(id.to_owned(), under_way) {
+            old.cancel();
+        }
+        Ok(AuthStep::Qr {
+            id: id.to_owned(),
+            link,
+        })
+    }
+
+    /// Where a login stands: the QR link still, or the account once Discord
+    /// let it in (then saved and connected).
+    pub async fn poll(&self, id: &str) -> Result<AuthStep, String> {
+        valid_account_id(id)?;
+        let known = { self.accounts.read().await.get(id).cloned() };
+        if let Some(rt) = known.filter(|rt| !rt.logged_out.load(Ordering::Relaxed)) {
+            let account = rt.build_account().await?;
+            return Ok(AuthStep::Authorized { account });
+        }
+
+        let (poll_state, unscanned, stale) = {
+            let logins = self.logins.read().await;
+            let (pending, started) = logins
+                .get(id)
+                .ok_or_else(|| "Discord login session not found".to_owned())?;
+            let unscanned = !pending.scanned();
+            (
+                pending.poll(),
+                unscanned,
+                unscanned && started.elapsed() >= QR_RENEW,
+            )
+        };
+
+        match poll_state {
+            // A code nobody scanned in a while, or one Discord ended before
+            // anybody scanned it: a fresh one, as Discord's own page shows.
+            QrPollState::Pending { .. } if stale => self.begin_login(id).await,
+            QrPollState::Failed(_) if unscanned => self.begin_login(id).await,
+            QrPollState::Pending { url } => Ok(AuthStep::Qr {
+                id: id.to_owned(),
+                link: url,
+            }),
+            QrPollState::Failed(msg) => {
+                self.logins.write().await.remove(id);
+                Err(msg)
+            }
+            QrPollState::Authorized(session) => {
+                self.logins.write().await.remove(id);
+                let dir = self.root.join(id);
+                SessionStore::new(&dir)
+                    .save(&session)
+                    .await
+                    .map_err(|err| err.to_string())?;
+                // A login anew takes an earlier refusal back.
+                let _ = tokio::fs::remove_file(dir.join(LOGGED_OUT_FILE)).await;
+                let rt = AccountRuntime::open(id.to_owned(), dir).await?;
+                if !rt.try_connect(&self.connect).await {
+                    rt.keep_connecting(Arc::clone(&self.connect), self.first_wait);
+                }
+                let account = rt.build_account().await?;
+                self.accounts.write().await.insert(id.to_owned(), rt);
+                Ok(AuthStep::Authorized { account })
+            }
+        }
+    }
+
+    /// Forgets the account here: its connection, its login under way, its
+    /// directory.
+    pub async fn logout(&self, id: &str) -> Result<(), String> {
+        valid_account_id(id)?;
+        if let Some((pending, _)) = self.logins.write().await.remove(id) {
+            pending.cancel();
+        }
+        if let Some(rt) = self.accounts.write().await.remove(id) {
+            rt.shutdown();
+        }
+        let dir = self.root.join(id);
+        match tokio::fs::remove_dir_all(&dir).await {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(format!("could not remove Discord session: {err}")),
+        }
+    }
+
+    pub async fn load_account(&self, id: &str) -> Result<Account, String> {
+        self.active(id).await?.build_account().await
+    }
+
+    /// Drops the account's gateway connection without a word; it connects
+    /// again by itself (the network half's lost network).
+    #[cfg(feature = "testing")]
+    pub async fn drop_connections(&self, id: &str) -> Result<(), String> {
+        let rt = self.active(id).await?;
+        rt.client()?
+            .drop_connection()
+            .map_err(|err| err.to_string())
+    }
+
+    /// How the account's connection stands.
+    pub async fn connection(&self, id: &str) -> Result<Connection, String> {
+        let rt = self.active(id).await?;
+        let state = rt.inner.lock().expect("discord account lock").connection;
+        Ok(state)
+    }
+
+    pub async fn chat_previews(&self, id: &str) -> Result<Vec<ChatPreview>, String> {
+        self.active(id).await?.build_previews().await
+    }
+
+    /// A page of a server's topics (its text channels and threads); `next`
+    /// is where the page before ended.
+    pub async fn forum_topics(
+        &self,
+        id: &str,
+        chat_id: &str,
+        next: Option<&str>,
+    ) -> Result<TopicPage, String> {
+        let rt = self.active(id).await?;
+        let stripped = strip_account_prefix(id, chat_id)?;
+        let forum_id = stripped.split('~').next().unwrap_or(stripped);
+        let all_topics = rt.client()?.topics(forum_id).await;
+        let total = i32::try_from(all_topics.len()).unwrap_or(i32::MAX);
+        let start = next.and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+        let slice = if start >= all_topics.len() {
+            &[][..]
+        } else {
+            let end = (start + TOPICS_PAGE_SIZE).min(all_topics.len());
+            &all_topics[start..end]
+        };
+        let next_cursor =
+            (start + slice.len() < all_topics.len()).then(|| (start + slice.len()).to_string());
+
+        let topics = {
+            let mut inner = rt.inner.lock().expect("discord account lock");
+            slice.iter().map(|t| convert_topic(t, &mut inner)).collect()
+        };
+        Ok(TopicPage {
+            topics,
+            next: next_cursor,
+            total,
+        })
+    }
+
+    pub async fn forum_topic(
+        &self,
+        id: &str,
+        chat_id: &str,
+        topic_id: i32,
+    ) -> Result<ForumTopic, String> {
+        let rt = self.active(id).await?;
+        let stripped = strip_account_prefix(id, chat_id)?;
+        let forum_id = stripped.split('~').next().unwrap_or(stripped);
+        let topic_snowflake = {
+            let inner = rt.inner.lock().expect("discord account lock");
+            inner.topic_snowflake(topic_id)
+        }
+        .ok_or_else(|| "unknown Discord topic".to_owned())?;
+        let all_topics = rt.client()?.topics(forum_id).await;
+        let topic = all_topics
+            .iter()
+            .find(|t| t.id == topic_snowflake)
+            .ok_or_else(|| "Discord topic not found".to_owned())?;
+        let mut inner = rt.inner.lock().expect("discord account lock");
+        Ok(convert_topic(topic, &mut inner))
+    }
+
+    /// A page of a chat's history, oldest first: the newest, or the one
+    /// before message `before`.
+    pub async fn messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        before: Option<&str>,
+    ) -> Result<Vec<Message>, String> {
+        let rt = self.active(id).await?;
+        let client = rt.connected().await?;
+        let target = rt.resolve_target(chat_id)?;
+        if let Some((ref forum_id, ref topic_snowflake)) = target.forum_topic {
+            let _ = client.subscribe_topic(forum_id, Some(topic_snowflake));
+        }
+
+        let page = client
+            .history(&target.discord_target, before, HISTORY_LIMIT)
+            .await
+            .map_err(|err| err.to_string())?;
+
+        // `Client::history` returns newest first; the page contract expects
+        // oldest first.
+        let mut messages = {
+            let mut inner = rt.inner.lock().expect("discord account lock");
+            page.messages
+                .iter()
+                .rev()
+                .map(|m| convert_message(m, target.thread_tag.clone(), &mut inner))
+                .collect::<Vec<_>>()
+        };
+
+        if before.is_none() {
+            if let Some(newest) = messages.last().cloned() {
+                {
+                    let mut inner = rt.inner.lock().expect("discord account lock");
+                    let key = target
+                        .forum_topic
+                        .as_ref()
+                        .map(|(_, tid)| tid.clone())
+                        .unwrap_or_else(|| target.raw_chat_id.clone());
+                    inner.last_messages.insert(key, newest.clone());
+                    if target.forum_topic.is_some() {
+                        inner
+                            .last_messages
+                            .insert(target.raw_chat_id.clone(), newest);
+                    }
+                }
+                if let Ok(chats) = rt.chats().await {
+                    if let Some(chat) = chats.iter().find(|c| c.id == target.raw_chat_id) {
+                        let preview = {
+                            let mut inner = rt.inner.lock().expect("discord account lock");
+                            convert_preview(&rt.id, chat, &mut inner)
+                        };
+                        rt.push_event(LiveEvent::Preview { preview });
+                        rt.start_counts();
+                    }
+                }
+            }
+        }
+
+        // Keep chronological order explicit.
+        messages.sort_by_key(|m| snowflake::parse_id(&m.id).unwrap_or(0));
+        Ok(messages)
+    }
+
+    /// What happened since the last call (`first`: since the page opened):
+    /// waits up to 25 s for something, then answers, maybe nothing.
+    pub async fn updates(&self, id: &str, first: bool) -> Result<Vec<LiveEvent>, String> {
+        let rt = self.active(id).await?;
+        // Registered before the queue is read, so an event pushed in between
+        // still wakes this wait (`notify_waiters` keeps no permit).
+        let mut notified = std::pin::pin!(rt.notify.notified());
+        notified.as_mut().enable();
+        let immediate = {
+            let mut inner = rt.inner.lock().expect("discord account lock");
+            if inner.closed {
+                return Err("Discord account is not logged in".to_owned());
+            }
+            let mut out = Vec::new();
+            if first {
+                out.push(LiveEvent::Connection {
+                    state: inner.connection,
+                });
+            }
+            out.extend(inner.events.drain(..));
+            out
+        };
+        if !immediate.is_empty() || first {
+            return Ok(immediate);
+        }
+
+        let _ = tokio::time::timeout(UPDATES_TIMEOUT, notified).await;
+
+        let mut inner = rt.inner.lock().expect("discord account lock");
+        if inner.closed {
+            return Err("Discord account is not logged in".to_owned());
+        }
+        Ok(inner.events.drain(..).collect())
+    }
+
+    /// Sends a text, as a reply to `reply_to` when given; the chat's draft
+    /// goes.
+    pub async fn send_message(
+        &self,
+        id: &str,
+        chat_id: &str,
+        text: &str,
+        reply_to: Option<&str>,
+    ) -> Result<Message, String> {
+        let rt = self.active(id).await?;
+        let target = rt.resolve_target(chat_id)?;
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Err("message is empty".to_owned());
+        }
+        let client = rt.connected().await?;
+        let sent = match reply_to {
+            Some(reply_id) if !reply_id.is_empty() => client
+                .reply_text(&target.discord_target, reply_id, trimmed)
+                .await
+                .map_err(|err| err.to_string())?,
+            _ => client
+                .send_text(&target.discord_target, trimmed)
+                .await
+                .map_err(|err| err.to_string())?,
+        };
+
+        let (core_msg, updated_drafts) = {
+            let mut inner = rt.inner.lock().expect("discord account lock");
+            let core_msg = convert_message(&sent, target.thread_tag.clone(), &mut inner);
+            let key = target
+                .forum_topic
+                .as_ref()
+                .map(|(_, tid)| tid.clone())
+                .unwrap_or_else(|| target.raw_chat_id.clone());
+            inner.last_messages.insert(key, core_msg.clone());
+            if target.forum_topic.is_some() {
+                inner
+                    .last_messages
+                    .insert(target.raw_chat_id.clone(), core_msg.clone());
+            }
+            let cleared = inner.drafts.remove(&target.draft_key).is_some();
+            let drafts_snapshot = cleared.then(|| inner.drafts.clone());
+            (core_msg, drafts_snapshot)
+        };
+        if let Some(drafts) = updated_drafts {
+            let _ = save_drafts(&rt.dir, &drafts).await;
+        }
+        rt.schedule_sent_confirmation(&target, core_msg.clone());
+        Ok(core_msg)
+    }
+
+    /// Replaces the text of one of this account's messages.
+    pub async fn edit_message(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+        text: &str,
+    ) -> Result<Message, String> {
+        let rt = self.active(id).await?;
+        let target = rt.resolve_target(chat_id)?;
+        let edited = rt
+            .client()?
+            .edit_message(&target.discord_target, message_id, text)
+            .await
+            .map_err(|err| err.to_string())?;
+        let mut inner = rt.inner.lock().expect("discord account lock");
+        Ok(convert_message(&edited, target.thread_tag, &mut inner))
+    }
+
+    /// Deletes messages, for everyone: Discord has no deleting for oneself.
+    pub async fn delete_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+    ) -> Result<(), String> {
+        let rt = self.active(id).await?;
+        let target = rt.resolve_target(chat_id)?;
+        for (idx, mid) in message_ids.iter().enumerate() {
+            if idx > 0 {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+            }
+            rt.client()?
+                .delete_message(&target.discord_target, mid)
+                .await
+                .map_err(|err| err.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// What the person can do with a message: edit and delete their own, pin
+    /// in a DM or group DM (a server's pins need its permission).
+    pub async fn message_actions(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<MessageActions, String> {
+        let rt = self.active(id).await?;
+        let target = rt.resolve_target(chat_id)?;
+        let outgoing = {
+            let inner = rt.inner.lock().expect("discord account lock");
+            inner
+                .message_meta
+                .get(message_id)
+                .is_some_and(|m| m.outgoing)
+        };
+        Ok(MessageActions {
+            can_edit: outgoing,
+            can_delete_for_all: outgoing,
+            can_delete_for_self: false,
+            can_forward: false,
+            can_reply: true,
+            can_save: false,
+            can_translate: false,
+            can_pin: target.forum_topic.is_none(),
+            reactions: ["👍", "❤️", "😂", "😮", "😢", "🔥", "🎉"]
+                .into_iter()
+                .map(ToOwned::to_owned)
+                .collect(),
+        })
+    }
+
+    pub async fn react(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+        emoji: &str,
+        add: bool,
+    ) -> Result<(), String> {
+        let rt = self.active(id).await?;
+        let target = rt.resolve_target(chat_id)?;
+        let client = rt.client()?;
+        let done = if add {
+            client
+                .react(&target.discord_target, message_id, emoji)
+                .await
+        } else {
+            client
+                .unreact(&target.discord_target, message_id, emoji)
+                .await
+        };
+        done.map_err(|err| err.to_string())
+    }
+
+    /// Marks the chat read up to the newest of `message_ids`.
+    pub async fn mark_read(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+    ) -> Result<(), String> {
+        let rt = self.active(id).await?;
+        let target = rt.resolve_target(chat_id)?;
+        let newest = message_ids
+            .iter()
+            .filter_map(|mid| snowflake::parse_id(mid).ok().map(|n| (n, mid.as_str())))
+            .max_by_key(|(n, _)| *n)
+            .map(|(_, s)| s);
+        let Some(newest_id) = newest else {
+            return Ok(());
+        };
+        rt.connected()
+            .await?
+            .ack(&target.discord_target, newest_id)
+            .await
+            .map_err(|err| err.to_string())
+    }
+
+    /// Keeps the composer's text with the chat, on this device
+    /// (`drafts.json`); "" clears it.
+    pub async fn set_draft(&self, id: &str, chat_id: &str, text: &str) -> Result<(), String> {
+        let rt = self.active(id).await?;
+        let target = rt.resolve_target(chat_id)?;
+        let snapshot = {
+            let mut inner = rt.inner.lock().expect("discord account lock");
+            if text.trim().is_empty() {
+                inner.drafts.remove(&target.draft_key);
+            } else {
+                inner.drafts.insert(target.draft_key, text.to_owned());
+            }
+            inner.drafts.clone()
+        };
+        save_drafts(&rt.dir, &snapshot).await
+    }
+
+    /// Typing (and what Discord shows as typing: recording, uploading);
+    /// other activities say nothing.
+    pub async fn chat_action(
+        &self,
+        id: &str,
+        chat_id: &str,
+        action: Activity,
+    ) -> Result<(), String> {
+        let rt = self.active(id).await?;
+        let target = rt.resolve_target(chat_id)?;
+        if matches!(
+            action,
+            Activity::Typing
+                | Activity::RecordingVoice
+                | Activity::UploadingPhoto
+                | Activity::UploadingVideo
+                | Activity::UploadingDocument
+        ) {
+            rt.client()?
+                .send_typing(&target.discord_target)
+                .await
+                .map_err(|err| err.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// The chat's pinned message: the one pinned last.
+    pub async fn pinned_message(&self, id: &str, chat_id: &str) -> Result<Option<Message>, String> {
+        let rt = self.active(id).await?;
+        let target = rt.resolve_target(chat_id)?;
+        let pins = rt
+            .client()?
+            .pinned_messages(&target.discord_target)
+            .await
+            .map_err(|err| err.to_string())?;
+        let mut inner = rt.inner.lock().expect("discord account lock");
+        Ok(pins
+            .first()
+            .map(|m| convert_message(m, target.thread_tag.clone(), &mut inner)))
+    }
+
+    pub async fn set_message_pinned(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+        pinned: bool,
+    ) -> Result<(), String> {
+        let rt = self.active(id).await?;
+        let target = rt.resolve_target(chat_id)?;
+        rt.client()?
+            .set_pinned(&target.discord_target, message_id, pinned)
+            .await
+            .map_err(|err| err.to_string())
+    }
+
+    /// A file's bytes, base64 (up to 64 MiB).
+    pub async fn file(&self, id: &str, file_id: i32) -> Result<String, String> {
+        let rt = self.active(id).await?;
+        let path = rt.ensure_file_cached(file_id).await?;
+        let meta = tokio::fs::metadata(&path)
+            .await
+            .map_err(|_| "FILE_NOT_DOWNLOADED".to_owned())?;
+        if meta.len() > MAX_FILE_BYTES {
+            return Err("FILE_TOO_LARGE".to_owned());
+        }
+        let bytes = tokio::fs::read(&path)
+            .await
+            .map_err(|_| "FILE_NOT_DOWNLOADED".to_owned())?;
+        Ok(STANDARD.encode(bytes))
+    }
+
+    /// Where a file is on this device, downloading it first.
+    pub async fn file_path(&self, id: &str, file_id: i32) -> Result<String, String> {
+        let rt = self.active(id).await?;
+        let path = rt.ensure_file_cached(file_id).await?;
+        Ok(path.to_string_lossy().into_owned())
+    }
+
+    /// [`file_path`](Self::file_path) when `id` is an open account of these
+    /// (the shell's `tdfile:` serving asks every network); `None` otherwise.
+    pub async fn file_path_if_open(
+        &self,
+        id: &str,
+        file_id: i32,
+    ) -> Option<Result<String, String>> {
+        let rt = { self.accounts.read().await.get(id).cloned() }?;
+        Some(
+            rt.ensure_file_cached(file_id)
+                .await
+                .map(|p| p.to_string_lossy().into_owned()),
+        )
+    }
+
+    /// Appends base64 `data` at `offset` to an upload's part (a new part when
+    /// `part` is `None`); answers the part's name.
+    pub async fn upload_part(
+        &self,
+        id: &str,
+        part: Option<&str>,
+        offset: u64,
+        data: &str,
+    ) -> Result<String, String> {
+        let rt = self.active(id).await?;
+        let bytes = STANDARD
+            .decode(data)
+            .map_err(|_| "FILE_INVALID".to_owned())?;
+        let (name, fresh) = match part {
+            Some(name) => (name.to_owned(), false),
+            None if offset == 0 => (fresh_part_name(), true),
+            None => return Err("FILE_INVALID".to_owned()),
+        };
+        let path = part_path(&rt.dir, &name).ok_or_else(|| "FILE_INVALID".to_owned())?;
+        let end = u64::try_from(bytes.len())
+            .ok()
+            .and_then(|len| offset.checked_add(len));
+        if bytes.len() > MAX_PIECE_BYTES || end.is_none_or(|e| e > MAX_UPLOAD_BYTES) {
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err("FILE_TOO_LARGE".to_owned());
+        }
+        let path_write = path.clone();
+        let written = tokio::task::spawn_blocking(move || -> std::io::Result<bool> {
+            let mut file = if fresh {
+                if let Some(parent) = path_write.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&path_write)?
+            } else {
+                std::fs::OpenOptions::new().write(true).open(&path_write)?
+            };
+            if file.metadata()?.len() != offset {
+                return Ok(false);
+            }
+            file.seek(SeekFrom::Start(offset))?;
+            file.write_all(&bytes)?;
+            Ok(true)
+        })
+        .await;
+        if matches!(written, Ok(Ok(true))) {
+            Ok(name)
+        } else {
+            let _ = tokio::fs::remove_file(&path).await;
+            Err("FILE_INVALID".to_owned())
+        }
+    }
+
+    /// Forgets an upload's part.
+    pub async fn upload_abort(&self, id: &str, part: &str) -> Result<(), String> {
+        valid_account_id(id)?;
+        if let Some(path) = part_path(&self.root.join(id), part) {
+            let _ = tokio::fs::remove_file(&path).await;
+        }
+        Ok(())
+    }
+
+    /// Sends a photo, video, file or voice message.
+    pub async fn send_media(
+        &self,
+        id: &str,
+        chat_id: &str,
+        upload: Upload,
+    ) -> Result<Message, String> {
+        let rt = self.active(id).await?;
+        let target = rt.resolve_target(chat_id)?;
+        send_single_upload(&rt, &target, upload).await
+    }
+
+    /// Sends several files one after another: Discord shows a message's
+    /// files together, but each upload here is a message of its own.
+    pub async fn send_album(
+        &self,
+        id: &str,
+        chat_id: &str,
+        uploads: Vec<Upload>,
+    ) -> Result<Vec<Message>, String> {
+        let rt = self.active(id).await?;
+        let target = rt.resolve_target(chat_id)?;
+        let mut sent = Vec::with_capacity(uploads.len());
+        for (idx, upload) in uploads.into_iter().enumerate() {
+            if idx > 0 {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            sent.push(send_single_upload(&rt, &target, upload).await?);
+        }
+        Ok(sent)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder with one saved account, `dc-1`, and the root it is in.
+    async fn saved_account(test: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("crm-chat-discord-{test}-{}", std::process::id()));
+        let _ = tokio::fs::remove_dir_all(&root).await;
+        let session = crate::Session::new(
+            "not-a-token".into(),
+            "1".into(),
+            "tester".into(),
+            Some("Test Person".into()),
+            None,
+            1,
+        );
+        SessionStore::new(root.join("dc-1"))
+            .save(&session)
+            .await
+            .expect("session saved");
+        root
+    }
+
+    /// Stands in for Discord: unreachable, or refusing the login once
+    /// `refuse` is set. Counts the attempts.
+    fn fake_discord(
+        attempts: Arc<AtomicU64>,
+        refuse: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Connector {
+        Arc::new(move |_dir| {
+            attempts.fetch_add(1, Ordering::SeqCst);
+            let refused = refuse.load(Ordering::SeqCst);
+            Box::pin(async move {
+                Err(if refused {
+                    crate::Error::Unauthorized("401: Unauthorized".into())
+                } else {
+                    crate::Error::Gateway("network unreachable".into())
+                })
+            })
+        })
+    }
+
+    /// Waits for the account to say `state`.
+    async fn until(rt: &AccountRuntime, state: Connection) {
+        for _ in 0..1000 {
+            if rt.inner.lock().expect("lock").connection == state {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("never {state:?}");
+    }
+
+    const SOON: Duration = Duration::from_millis(5);
+
+    fn block_on<F: Future>(work: F) -> F::Output {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
+            .block_on(work)
+    }
+
+    #[test]
+    fn offline_at_launch_the_account_is_listed_and_keeps_trying() {
+        block_on(async {
+            let root = saved_account("offline").await;
+            let attempts = Arc::new(AtomicU64::new(0));
+            let refuse = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let connect = fake_discord(Arc::clone(&attempts), Arc::clone(&refuse));
+
+            let st = Accounts::with_connector(root.clone(), None, connect, SOON);
+            let listed = st.restore().await.expect("listed");
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0].id, "dc-1");
+            assert_eq!(listed[0].title, "Test Person");
+            assert_eq!(listed[0].network, Network::Discord);
+            assert!(listed[0].chats.is_empty());
+
+            let rt = st.accounts.read().await.get("dc-1").cloned().expect("kept");
+            assert_eq!(rt.build_previews().await.map(|p| p.len()), Ok(0));
+            assert_eq!(
+                rt.chats().await.err().as_deref(),
+                Some("Discord is not connected yet.")
+            );
+            until(&rt, Connection::WaitingForNetwork).await;
+
+            // It tries again by itself, and stays logged in.
+            for _ in 0..1000 {
+                if attempts.load(Ordering::SeqCst) >= 3 {
+                    break;
+                }
+                tokio::time::sleep(SOON).await;
+            }
+            assert!(attempts.load(Ordering::SeqCst) >= 3);
+            assert!(!root.join("dc-1").join(LOGGED_OUT_FILE).exists());
+
+            // Until Discord refuses the login.
+            refuse.store(true, Ordering::SeqCst);
+            until(&rt, Connection::LoggedOut).await;
+            let after = attempts.load(Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert_eq!(attempts.load(Ordering::SeqCst), after, "not tried again");
+            let _ = tokio::fs::remove_dir_all(&root).await;
+        });
+    }
+
+    #[test]
+    fn a_slow_connection_does_not_hold_up_the_list() {
+        block_on(async {
+            let root = saved_account("slow").await;
+            let connect: Connector = Arc::new(|_dir| Box::pin(std::future::pending()));
+            let st = Accounts::with_connector(root.clone(), None, connect, SOON);
+            let listed = tokio::time::timeout(Duration::from_secs(5), st.restore())
+                .await
+                .expect("listed at once")
+                .expect("listed");
+            assert_eq!(listed.len(), 1);
+            let rt = st.accounts.read().await.get("dc-1").cloned().expect("kept");
+            assert_eq!(
+                rt.inner.lock().expect("lock").connection,
+                Connection::Connecting
+            );
+            // The app ends while it still connects.
+            st.close().await;
+            assert!(st.accounts.read().await.is_empty());
+            assert!(rt.inner.lock().expect("lock").closed);
+            assert!(rt.retry.lock().expect("lock").is_none());
+            let _ = tokio::fs::remove_dir_all(&root).await;
+        });
+    }
+
+    #[test]
+    fn a_refused_login_shows_logged_out_and_is_not_tried_again() {
+        block_on(async {
+            let root = saved_account("refused").await;
+            let attempts = Arc::new(AtomicU64::new(0));
+            let refuse = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            let connect = fake_discord(Arc::clone(&attempts), refuse);
+
+            let st = Accounts::with_connector(root.clone(), None, Arc::clone(&connect), SOON);
+            let listed = st.restore().await.expect("listed");
+            assert_eq!(listed.len(), 1);
+            let rt = st.accounts.read().await.get("dc-1").cloned().expect("kept");
+            until(&rt, Connection::LoggedOut).await;
+            assert_eq!(rt.chats().await.err().as_deref(), Some(LOGGED_OUT_ERROR));
+            // Still polled by the page, so it hears the state.
+            assert!(!rt.inner.lock().expect("lock").closed);
+
+            // The app starts again: still listed, and Discord is not asked.
+            let st = Accounts::with_connector(root.clone(), None, connect, SOON);
+            let listed = st.restore().await.expect("listed");
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0].title, "Test Person");
+            let rt = st.accounts.read().await.get("dc-1").cloned().expect("kept");
+            assert_eq!(
+                rt.inner.lock().expect("lock").connection,
+                Connection::LoggedOut
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!(attempts.load(Ordering::SeqCst), 1);
+            let _ = tokio::fs::remove_dir_all(&root).await;
+        });
+    }
+
+    #[test]
+    fn a_login_ended_while_connected_shows_logged_out() {
+        block_on(async {
+            let root = saved_account("ended").await;
+            let rt = AccountRuntime::open("dc-1".into(), root.join("dc-1"))
+                .await
+                .expect("opens");
+            rt.handle_gateway_event(dmodel::LiveEvent::Connection {
+                state: dmodel::ConnectionState::Disconnected,
+            })
+            .await;
+            assert!(!root.join("dc-1").join(LOGGED_OUT_FILE).exists());
+            rt.handle_gateway_event(dmodel::LiveEvent::Connection {
+                state: dmodel::ConnectionState::LoggedOut,
+            })
+            .await;
+            let heard: Vec<_> = rt.inner.lock().expect("lock").events.drain(..).collect();
+            assert_eq!(
+                heard,
+                [Connection::WaitingForNetwork, Connection::LoggedOut]
+                    .map(|state| LiveEvent::Connection { state })
+            );
+            assert!(root.join("dc-1").join(LOGGED_OUT_FILE).exists());
+            let _ = tokio::fs::remove_dir_all(&root).await;
+        });
+    }
+
+    #[test]
+    fn a_file_number_used_again_after_a_restart_names_another_copy() {
+        let dir = Path::new("/accounts/dc-1");
+        let photo = "https://cdn.discordapp.com/attachments/10/11/image.png";
+        let other = "https://cdn.discordapp.com/attachments/10/12/image.png";
+
+        let mut before = AccountInner::new(BTreeMap::new());
+        let first = before.register_file(&format!("{photo}?ex=1&hm=a"), "image.png");
+        let kept = file_copy_path(dir, &before, first).expect("registered");
+
+        // A restart numbers files from 1 again.
+        let mut after = AccountInner::new(BTreeMap::new());
+        let again = after.register_file(&format!("{other}?ex=1&hm=b"), "image.png");
+        assert_eq!(first, again);
+        assert_ne!(file_copy_path(dir, &after, again), Some(kept.clone()));
+
+        // The same attachment behind a refreshed signed link is the same copy.
+        let refreshed = after.register_file(&format!("{photo}?ex=2&hm=c"), "image.png");
+        assert_eq!(file_copy_path(dir, &after, refreshed), Some(kept.clone()));
+
+        // Never the earlier cache's `{n}_{name}` copies.
+        assert!(!kept.starts_with(dir.join(OLD_CACHE_DIR)));
+        assert_ne!(kept.file_name(), Some(std::ffi::OsStr::new("1_image.png")));
+    }
+
+    fn dm(id: &str, last: &str, unread: bool) -> dmodel::ChatPreview {
+        dmodel::ChatPreview {
+            id: id.into(),
+            title: "Alice".into(),
+            kind: dmodel::ChatKind::Dialog,
+            last_message_id: Some(last.into()),
+            date: 1_776_000_000,
+            unread,
+            mentions: 0,
+            muted: false,
+            icon_url: None,
+            recipient_ids: vec!["20".into()],
+            topics: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_chat_list_kept_from_the_last_run_shows_before_discord_answers() {
+        block_on(async {
+            let root = saved_account("kept").await;
+            save_chats(&root.join("dc-1"), &[dm("100", "10", false)])
+                .await
+                .expect("kept");
+            let connect: Connector = Arc::new(|_dir| Box::pin(std::future::pending()));
+            let st = Accounts::with_connector(root.clone(), None, connect, SOON);
+            let listed = st.restore().await.expect("listed");
+            assert_eq!(listed[0].chats.len(), 1);
+            assert_eq!(listed[0].chats[0].id, "dc-1:100");
+            let previews = st.chat_previews("dc-1").await.expect("previews");
+            assert_eq!(previews.len(), 1);
+            assert_eq!(previews[0].title, "Alice");
+            assert_eq!(previews[0].unread, 0);
+            st.close().await;
+            let _ = tokio::fs::remove_dir_all(&root).await;
+        });
+    }
+
+    #[test]
+    fn a_dms_unread_count_follows_its_messages() {
+        let mut inner = AccountInner::new(BTreeMap::new());
+        // Read: nothing unread, and counting starts from here.
+        assert_eq!(inner.unread_of(&dm("100", "10", false)), 0);
+        inner.count_message("100", "11", false);
+        inner.count_message("100", "12", false);
+        // The same message heard twice counts once.
+        inner.count_message("100", "12", false);
+        assert_eq!(inner.unread_of(&dm("100", "12", true)), 2);
+        assert!(inner.to_count.is_empty());
+        // This account writes: the chat is read.
+        inner.count_message("100", "13", true);
+        assert_eq!(inner.unread_of(&dm("100", "13", false)), 0);
+        inner.count_message("100", "14", false);
+        assert_eq!(inner.unread_of(&dm("100", "14", true)), 1);
+
+        // Not counted yet: Discord's mentions (at least 1) until it is, and
+        // queued to be counted once.
+        assert_eq!(inner.unread_of(&dm("200", "20", true)), 1);
+        assert_eq!(inner.unread_of(&dm("200", "20", true)), 1);
+        assert_eq!(inner.to_count, ["200"]);
+        // A server's unread are its mentions.
+        let mut forum = dm("300", "30", true);
+        forum.kind = dmodel::ChatKind::Forum;
+        forum.mentions = 3;
+        assert_eq!(inner.unread_of(&forum), 3);
+        assert_eq!(inner.to_count, ["200"]);
+    }
+
+    #[test]
+    fn maps_discord_forum_dialog_group_previews() {
+        let mut inner = AccountInner::new(BTreeMap::from([("100".into(), "hello draft".into())]));
+        let dialog = dmodel::ChatPreview {
+            id: "100".into(),
+            title: "Alice".into(),
+            kind: dmodel::ChatKind::Dialog,
+            last_message_id: Some("1500000000000000004".into()),
+            date: 1_776_000_000,
+            unread: true,
+            mentions: 0,
+            muted: false,
+            icon_url: Some("https://cdn.discordapp.com/avatars/20/abc.png?size=128".into()),
+            recipient_ids: vec!["20".into()],
+            topics: Vec::new(),
+        };
+        let p_dialog = convert_preview("dc-1", &dialog, &mut inner);
+        assert_eq!(p_dialog.id, "dc-1:100");
+        assert_eq!(p_dialog.kind, ChatKind::Dialog);
+        assert!(!p_dialog.forum);
+        assert_eq!(p_dialog.unread, 1);
+        assert_eq!(p_dialog.draft, "hello draft");
+        assert_eq!(p_dialog.order, "1776000000");
+        assert!(p_dialog.photo.is_some());
+
+        let forum = dmodel::ChatPreview {
+            id: "200".into(),
+            title: "Dev Server".into(),
+            kind: dmodel::ChatKind::Forum,
+            last_message_id: Some("1500000000000000005".into()),
+            date: 1_776_000_001,
+            unread: false,
+            mentions: 0,
+            muted: true,
+            icon_url: None,
+            recipient_ids: Vec::new(),
+            topics: vec![dmodel::Topic {
+                id: "201".into(),
+                forum_id: "200".into(),
+                name: "general".into(),
+                description: String::new(),
+                category: None,
+                position: 0,
+                kind: dmodel::TopicKind::Text,
+                last_message_id: Some("1500000000000000005".into()),
+                last_read_message_id: Some("1500000000000000005".into()),
+                unread: false,
+                mentions: 0,
+                muted: false,
+            }],
+        };
+        let p_forum = convert_preview("dc-1", &forum, &mut inner);
+        assert_eq!(p_forum.id, "dc-1:200");
+        assert_eq!(p_forum.kind, ChatKind::Group);
+        assert!(p_forum.forum);
+        assert!(p_forum.muted);
+
+        let topic = convert_topic(&forum.topics[0], &mut inner);
+        assert_eq!(topic.info.id, 1);
+        assert_eq!(topic.info.name, "general");
+        assert!(topic.info.general);
+        assert_eq!(inner.topic_snowflake(1).as_deref(), Some("201"));
+    }
+
+    #[test]
+    fn converts_message_with_voice_waveform_and_caption() {
+        let mut inner = AccountInner::new(BTreeMap::new());
+        let msg = dmodel::Message {
+            id: "9001".into(),
+            chat_id: "100".into(),
+            topic_id: None,
+            text: "check this".into(),
+            outgoing: true,
+            date: 1_776_000_000,
+            edited: true,
+            edited_date: Some(1_776_000_010),
+            pinned: false,
+            sender: dmodel::Sender {
+                id: "10".into(),
+                name: "Me".into(),
+                username: "me".into(),
+                avatar_url: None,
+            },
+            reply: Some(dmodel::Reply {
+                message_id: "9000".into(),
+                target_id: Some("100".into()),
+                sender: "Alice".into(),
+                text: "ping".into(),
+            }),
+            media: vec![dmodel::Media {
+                id: "att1".into(),
+                kind: dmodel::MediaKind::Voice,
+                url: "https://cdn.discordapp.com/attachments/100/att1/voice.ogg".into(),
+                proxy_url: None,
+                filename: "voice.ogg".into(),
+                mime: "audio/ogg; codecs=opus".into(),
+                size: 1234,
+                width: None,
+                height: None,
+                duration_secs: Some(3.6),
+                waveform: vec![0, 128, 255],
+                spoiler: false,
+            }],
+            reactions: vec![dmodel::Reaction {
+                emoji: "🔥".into(),
+                count: 1,
+                chosen: true,
+                custom_id: None,
+            }],
+        };
+
+        let core = convert_message(&msg, None, &mut inner);
+        assert_eq!(core.id, "9001");
+        assert!(core.outgoing);
+        assert!(core.edited);
+        assert_eq!(core.reply.as_ref().expect("reply").message_id, "9000");
+        let media = core.media.expect("media");
+        assert_eq!(media.kind, MediaKind::Voice);
+        assert_eq!(media.mime, "audio/ogg");
+        assert_eq!(media.duration, 4);
+        assert_eq!(media.caption, "check this");
+        assert_eq!(media.waveform, vec![0, 16, 31]);
+
+        let updated = inner
+            .apply_reaction_delta("9001", "🔥", None, false, true)
+            .expect("delta");
+        assert_eq!(updated.len(), 1);
+        assert_eq!(updated[0].count, 2);
+        assert!(updated[0].chosen);
+
+        let removed = inner
+            .apply_reaction_delta("9001", "🔥", None, true, false)
+            .expect("delta");
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].count, 1);
+        assert!(!removed[0].chosen);
+    }
+
+    #[test]
+    fn unpacks_telegram_5bit_waveform_to_discord_8bit() {
+        // 4 samples: 0, 15, 31, 8 packed LSB-first at 5 bits each:
+        // bits: 00000 | 01111 | 11111 | 01000 = 20 bits -> 3 bytes (0xE0, 0x7D, 0x04)
+        let samples = [0u8, 15, 31, 8];
+        let mut packed = [0u8; 3];
+        for (i, &s) in samples.iter().enumerate() {
+            let bit = i * 5;
+            let val = u16::from(s) << (bit % 8);
+            packed[bit / 8] |= (val & 0xff) as u8;
+            if bit / 8 + 1 < packed.len() {
+                packed[bit / 8 + 1] |= (val >> 8) as u8;
+            }
+        }
+        let b64 = STANDARD.encode(packed);
+        let decoded = unpack_telegram_waveform_to_discord(&b64).expect("waveform");
+        assert_eq!(&decoded[..4], &[0, 123, 255, 66]);
+    }
+
+    #[test]
+    fn validates_account_ids_and_part_names() {
+        assert!(valid_account_id("account2").is_ok());
+        assert!(valid_account_id("a1b2-c3_d4").is_ok());
+        assert!(valid_account_id("../etc").is_err());
+        assert!(valid_account_id("").is_err());
+
+        let dir = Path::new("/tmp/dc");
+        assert!(part_path(dir, "12345-0").is_some());
+        assert!(part_path(dir, "../session.json").is_none());
+        assert!(part_path(dir, "abc").is_none());
+    }
+}

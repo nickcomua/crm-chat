@@ -103,7 +103,6 @@ pub(crate) type Handler = Box<dyn Fn(Invoke<Wry>) -> bool + Send + Sync>;
 fn clients() -> Vec<(Network, Handler)> {
     vec![
         (Network::WhatsApp, crate::whatsapp::commands()),
-        (Network::Discord, crate::discord::commands()),
         (Network::Messenger, crate::messenger::commands()),
         (Network::Instagram, crate::instagram::commands()),
         (Network::TikTok, crate::tiktok::commands()),

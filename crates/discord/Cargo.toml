@@ -5,9 +5,15 @@ edition = "2021"
 publish = false
 description = "Discord user-account client (Gateway v9, REST v9, Remote Auth v2)"
 
+[features]
+# `Network::drop_connections` for the network half of the scenario tests.
+testing = ["crm-chat-network/testing"]
+
 [dependencies]
 base64 = "0.23"
 bytes = "1"
+crm-chat-core = { path = "../core" }
+crm-chat-network = { path = "../network" }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 http = "1"

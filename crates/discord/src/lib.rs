@@ -9,11 +9,17 @@
 //! - A Discord group DM is a [`ChatKind::Group`].
 //! - A Discord server (guild) is a [`ChatKind::Forum`] and its text channels and
 //!   threads are its [`Topic`]s. A Discord channel is never called a `Channel`.
+//!
+//! [`page::Accounts`] is Discord as the page sees it (the page model of
+//! `crm-chat-core`, with no shell in it), and [`network`] puts it behind the
+//! network contract (`crm-chat-network`).
 
 pub mod client;
 pub mod error;
 pub mod gateway;
 pub mod model;
+pub mod network;
+pub mod page;
 pub mod properties;
 pub mod proto;
 pub mod qr;

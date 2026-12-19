@@ -13,6 +13,7 @@ path = "src/main.rs"
 anyhow = "1"
 base64 = "0.23"
 crm-chat-core = { path = "../../crates/core" }
+crm-chat-discord = { path = "../../crates/discord", features = ["testing"] }
 crm-chat-network = { path = "../../crates/network", features = ["testing"] }
 crm-chat-webpush = { path = "../../crates/webpush", features = ["receiver"] }
 cucumber = { version = "0.22", default-features = false }

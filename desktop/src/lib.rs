@@ -327,7 +327,7 @@ async fn file_response(
         return files::status(tauri::http::StatusCode::BAD_REQUEST);
     };
     let path = if let Some(discord_path) =
-        discord::file_path_if_owned(&app, &wanted.account, wanted.file_id).await
+        discord::file_path_if_owned(&wanted.account, wanted.file_id).await
     {
         discord_path
     } else {
@@ -1136,7 +1136,6 @@ pub fn run() {
         )
         .plugin(build_stamp())
         .plugin(login_window::plugin())
-        .manage(discord::DiscordState::new())
         // The networks on the trait may be called from the window
         // (dispatch.rs).
         .setup(|app| Ok(dispatch::allow(app.handle())?))
@@ -1236,14 +1235,14 @@ pub fn run() {
         ])))
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app, event| {
+        .run(|_app, event| {
             // The networks' clients write what they still hold before the app
             // ends, so their sessions stay whole.
             if let tauri::RunEvent::Exit = event {
                 tauri::async_runtime::block_on(whatsapp::close());
                 tauri::async_runtime::block_on(messenger::close());
                 tauri::async_runtime::block_on(instagram::close());
-                tauri::async_runtime::block_on(discord::close(app));
+                tauri::async_runtime::block_on(discord::close());
                 tauri::async_runtime::block_on(tiktok::close());
                 if let Some(registry) = dispatch::registered() {
                     for network in registry.all() {
