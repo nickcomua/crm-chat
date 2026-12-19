@@ -118,23 +118,6 @@ fn network_of(command: &str) -> Option<Network> {
     })
 }
 
-/// The networks whose login window the shell opens, reads and closes itself
-/// (`messenger_login.rs`, `instagram_login.rs`).
-const OWN_LOGIN_WINDOW: [Network; 2] = [Network::Messenger, Network::Instagram];
-
-/// Whether `command` is the login of a network in [`OWN_LOGIN_WINDOW`]:
-/// `begin_login`, `poll` and `logout` stay with its own module even once
-/// the network is on the trait, since the trait's `begin_login` only
-/// answers `AuthStep::Window` and the window is the shell's to open.
-fn own_login(command: &str) -> bool {
-    OWN_LOGIN_WINDOW.into_iter().any(|network| {
-        command
-            .strip_prefix(network.as_str())
-            .and_then(|rest| rest.strip_prefix('_'))
-            .is_some_and(|rest| matches!(rest, "begin_login" | "poll" | "logout"))
-    })
-}
-
 /// The shell's one invoke handler: a registered network's contract
 /// commands go to the dispatcher (`dispatch.rs`), which calls the trait;
 /// another network's commands to that network's handler; everything else to
@@ -151,9 +134,11 @@ pub(crate) fn handler(telegram: Handler) -> impl Fn(Invoke<Wry>) -> bool + Send 
             return tests(invoke);
         }
         let app = invoke.message.webview().app_handle().clone();
-        if let Some((network, command)) = (!own_login(command))
-            .then(|| crate::dispatch::registry(&app).and_then(|registry| registry.route(command)))
-            .flatten()
+        // A window-login network's login stays with its own module
+        // (`Registry::route_from_page`).
+        let own_module = |network: Network| clients.iter().any(|(known, _)| *known == network);
+        if let Some((network, command)) = crate::dispatch::registry(&app)
+            .and_then(|registry| registry.route_from_page(command, own_module))
         {
             crate::dispatch::invoke(Arc::clone(network), command, invoke);
             return true;
@@ -221,28 +206,6 @@ mod tests {
         assert_eq!(network_of("open_link"), None);
         assert_eq!(network_of("networks"), None);
         assert_eq!(network_of("discordant_thing"), None);
-    }
-
-    #[test]
-    fn a_login_window_stays_with_its_module() {
-        for command in [
-            "messenger_begin_login",
-            "messenger_poll",
-            "instagram_begin_login",
-            "instagram_poll",
-            "instagram_logout",
-        ] {
-            assert!(super::own_login(command), "{command}");
-        }
-        for command in [
-            "instagram_messages",
-            "instagram_restore",
-            "tiktok_begin_login",
-            "telegram_poll",
-            "instagram_polls",
-        ] {
-            assert!(!super::own_login(command), "{command}");
-        }
     }
 
     #[test]

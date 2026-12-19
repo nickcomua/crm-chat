@@ -337,6 +337,15 @@ messages are found by their text, as the scenarios write them.
   (`ApproveLogin`), not a login step.
 - `poll` always answers an `AuthStep`. The `Option` that Messenger,
   Instagram and TikTok return maps to `AuthStep::Window`.
+- In the desktop shell, a registered network whose login kinds include
+  `Window` keeps `begin_login`, `poll` and `logout` in its own module
+  (`messenger_login.rs`, `instagram_login.rs`, `tiktok_login.rs` open, read
+  and close the window); the trait's `begin_login` only answers "open a
+  window". One rule, `Registry::route_from_page` in `desktop/src/dispatch.rs`;
+  a network with no module of its own still gets the trait's answers.
+  TODO: one generic login window driven by `login_page` and
+  `finish_window`, after which these three commands go to the trait too
+  and the per-network login modules go.
 - Notification reply and read take a `chat_id` rather than Telegram's
   group number. Telegram's adapter maps the chat to its group.
   `notices(id)` is per account and complete. Telegram's current

@@ -105,7 +105,35 @@ impl Registry {
             Some((network, *known))
         })
     }
+
+    /// [`Registry::route`] for the shell's invoke handler (`networks.rs`):
+    /// also `None` for a window-login network's [`WINDOW_LOGIN_COMMANDS`]
+    /// when `own_module(network)`, the shell having that network's own
+    /// module. The trait's `begin_login` only answers "open a window"
+    /// (`AuthStep::Window`); the module (`messenger_login.rs`,
+    /// `instagram_login.rs`, `tiktok_login.rs`) is what opens, reads and
+    /// closes it.
+    ///
+    /// TODO: one login window for every such network, driven by the
+    /// trait's `login_page` and `finish_window`, so these commands go to
+    /// the trait too (docs/plans/network-contract.md).
+    pub(crate) fn route_from_page(
+        &self,
+        command: &str,
+        own_module: impl Fn(crm_chat_core::Network) -> bool,
+    ) -> Option<(&Arc<dyn Network>, &'static str)> {
+        let (network, known) = self.route(command)?;
+        let window = network.login_kinds().contains(&LoginKind::Window);
+        if window && WINDOW_LOGIN_COMMANDS.contains(&known) && own_module(network.network()) {
+            return None;
+        }
+        Some((network, known))
+    }
 }
+
+/// The login commands a window-login network's own shell module keeps
+/// ([`Registry::route_from_page`]).
+pub(crate) const WINDOW_LOGIN_COMMANDS: [&str; 3] = ["begin_login", "poll", "logout"];
 
 static REGISTRY: OnceLock<Registry> = OnceLock::new();
 
@@ -966,6 +994,51 @@ mod tests {
         assert_eq!(registry.all().count(), 2);
         let (routed, _) = registry.route("telegram_messages").expect("routed");
         assert!(Arc::ptr_eq(routed, &second));
+    }
+
+    #[test]
+    fn a_window_login_stays_with_the_shells_own_module() {
+        let root =
+            std::env::temp_dir().join(format!("crm-chat-dispatch-window-{}", std::process::id()));
+        let registry = Registry::new(vec![
+            Arc::new(crm_chat_messenger::page::Accounts::new(
+                root.join("messenger"),
+                crm_chat_messenger::ReceiptPolicy::All,
+            )) as Arc<dyn Network>,
+            Arc::new(crm_chat_instagram::page::Accounts::new(
+                root.join("instagram"),
+            )),
+            Arc::new(crm_chat_tiktok::page::Accounts::new(root.join("tiktok"))),
+            // Discord logs in with a QR code: the trait has it all.
+            Arc::new(crm_chat_discord::page::Accounts::new(root.join("discord"))),
+        ]);
+        let every = |_| true;
+        for network in ["messenger", "instagram", "tiktok"] {
+            for command in super::WINDOW_LOGIN_COMMANDS {
+                let command = format!("{network}_{command}");
+                assert!(
+                    registry.route(&command).is_some(),
+                    "{command} is a contract command"
+                );
+                assert!(
+                    registry.route_from_page(&command, every).is_none(),
+                    "{command} goes to the trait"
+                );
+                // No module of its own in this shell: the trait answers.
+                assert!(registry.route_from_page(&command, |_| false).is_some());
+            }
+            let (_, command) = registry
+                .route_from_page(&format!("{network}_messages"), every)
+                .expect("routed");
+            assert_eq!(command, "messages");
+        }
+        for command in super::WINDOW_LOGIN_COMMANDS {
+            let (network, _) = registry
+                .route_from_page(&format!("discord_{command}"), every)
+                .expect("routed");
+            assert_eq!(network.network().as_str(), "discord");
+        }
+        assert!(!root.exists());
     }
 
     #[test]
