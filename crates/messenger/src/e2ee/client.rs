@@ -19,7 +19,7 @@ use wacore_libsignal::protocol::{
     ProtocolAddress, PublicKey, SignalMessage, SignedPreKeyId, UsePQRatchet,
 };
 
-use super::history::History;
+use super::history::{History, Recent};
 use super::payload::{self, Content, Outgoing, UploadedMedia};
 use super::proto::wa_wa5;
 use super::socket::{node_summary, Socket, SocketEvent};
@@ -617,11 +617,18 @@ impl E2ee {
         Ok(message)
     }
 
-    /// Marks the dialog with `peer` read up to `message_id` (sent by `peer`).
+    /// Marks these messages of the dialog with `peer` (sent by `peer`)
+    /// read: the dialog's read mark here moves to the newest of them, and
+    /// `peer` gets a read receipt.
     pub fn mark_read(&self, peer: &str, message_ids: &[String]) {
         let Some((first, rest)) = message_ids.split_first() else {
             return;
         };
+        self.inner
+            .history
+            .lock()
+            .expect("history lock")
+            .read_up_to(&ChatId::encrypted_dialog(peer), message_ids);
         let to = self
             .inner
             .senders
@@ -651,8 +658,9 @@ impl E2ee {
             .insert(message.clone());
     }
 
-    /// The encrypted chats this device has seen, as (chat, newest message).
-    pub fn recent(&self) -> Vec<(ChatId, Message)> {
+    /// The encrypted chats this device has seen, with their newest message
+    /// and unread count.
+    pub fn recent(&self) -> Vec<Recent> {
         self.inner.history.lock().expect("history lock").recent()
     }
 
@@ -912,6 +920,28 @@ impl E2ee {
         let Some(from) = attr(node, "from").and_then(|f| Jid::parse(&f)) else {
             return;
         };
+        if from.user == self.inner.me {
+            // Another of the person's devices read the chat.
+            let Some(read) = read_elsewhere(node) else {
+                return;
+            };
+            let moved = {
+                let mut history = self.inner.history.lock().expect("history lock");
+                let chat = read
+                    .peer
+                    .map(|peer| ChatId::encrypted_dialog(&peer))
+                    .or_else(|| read.ids.iter().find_map(|id| history.chat_of(id)));
+                chat.filter(|chat| history.read_up_to(chat, &read.ids))
+            };
+            if let Some(chat_id) = moved {
+                self.emit(Event::Read {
+                    chat_id,
+                    reader_id: from.user,
+                    up_to_ms: read.at_ms,
+                });
+            }
+            return;
+        }
         if attr(node, "type").as_deref() == Some("read") {
             self.emit(Event::Read {
                 chat_id: ChatId::encrypted_dialog(&from.user),
@@ -922,6 +952,49 @@ impl E2ee {
             });
         }
     }
+}
+
+/// A read receipt from another of the person's own devices: the messages it
+/// read, and the dialog when the receipt names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ReadElsewhere {
+    /// The other person (`recipient`), when given.
+    peer: Option<String>,
+    ids: Vec<String>,
+    /// When it was read (ms).
+    at_ms: i64,
+}
+
+/// What a receipt from the person's own device says was read there. The
+/// WhatsApp protocol, which the encrypted chats speak, sends a device's own
+/// account a `read-self` receipt (`recipient` the other person, the read
+/// ids in `id` and a `list` of `item`s) when it reads; a plain `read` from
+/// the account's own device is taken alike. Others are not reads.
+fn read_elsewhere(node: &Node) -> Option<ReadElsewhere> {
+    let kind = attr(node, "type")?;
+    if kind != "read-self" && kind != "read" {
+        return None;
+    }
+    let listed = child(node, "list")
+        .map(children)
+        .unwrap_or_default()
+        .iter()
+        .filter(|item| item.tag == "item")
+        .filter_map(|item| attr(item, "id"));
+    let ids: Vec<String> = attr(node, "id").into_iter().chain(listed).collect();
+    if ids.is_empty() {
+        return None;
+    }
+    Some(ReadElsewhere {
+        peer: attr(node, "recipient")
+            .and_then(|jid| Jid::parse(&jid))
+            .map(|jid| jid.user)
+            .filter(|user| !user.is_empty()),
+        ids,
+        at_ms: attr(node, "t")
+            .and_then(|t| t.parse::<i64>().ok())
+            .map_or(0, |t| t * 1000),
+    })
 }
 
 /// A seeded RNG that may live across an await (the thread RNG may not).
@@ -1115,5 +1188,46 @@ mod tests {
         for reason in ["413", "500", "503", ""] {
             assert!(matches!(refused(reason), Error::Http(_)));
         }
+    }
+
+    fn decoded(stanza: &Stanza) -> Node {
+        let bytes = stanza.encode();
+        wacore_binary::marshal::unmarshal_ref(&bytes[1..])
+            .expect("decodes")
+            .to_owned()
+    }
+
+    #[test]
+    fn a_read_on_another_device_names_the_chat_and_messages() {
+        let receipt = Stanza::new("receipt")
+            .attr("from", Jid::device("100000000000001", 2))
+            .attr("recipient", Jid::user("61500000000002"))
+            .attr("type", "read-self")
+            .attr("id", "m1")
+            .attr("t", "1700000000")
+            .children([Stanza::new("list").children([
+                Stanza::new("item").attr("id", "m2"),
+                Stanza::new("item").attr("id", "m3"),
+            ])]);
+        assert_eq!(
+            read_elsewhere(&decoded(&receipt)),
+            Some(ReadElsewhere {
+                peer: Some("61500000000002".to_owned()),
+                ids: vec!["m1".to_owned(), "m2".to_owned(), "m3".to_owned()],
+                at_ms: 1_700_000_000_000,
+            })
+        );
+        // Without the other person, the messages say which chat it is.
+        let bare = Stanza::new("receipt")
+            .attr("from", Jid::device("100000000000001", 2))
+            .attr("type", "read")
+            .attr("id", "m1");
+        let read = read_elsewhere(&decoded(&bare)).expect("a read");
+        assert_eq!((read.peer, read.ids), (None, vec!["m1".to_owned()]));
+        // A delivery receipt from another device is no read.
+        let delivered = Stanza::new("receipt")
+            .attr("from", Jid::device("100000000000001", 2))
+            .attr("id", "m1");
+        assert_eq!(read_elsewhere(&decoded(&delivered)), None);
     }
 }

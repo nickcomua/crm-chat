@@ -921,13 +921,19 @@ mod tests {
             service: false,
             unreadable: false,
         };
-        let list = crate::kept::chat_list(chats.clone(), vec![(chat.id.clone(), last)], |_| None);
+        let recent = crate::e2ee::history::Recent {
+            chat: chat.id.clone(),
+            last,
+            unread: 1,
+        };
+        let list = crate::kept::chat_list(chats.clone(), vec![recent], |_| None);
         assert_eq!(list.len(), 1);
         assert_eq!(
             (list[0].title.as_str(), list[0].snippet.as_str()),
             ("Bob Test", "hello")
         );
         assert_eq!(list[0].last_activity_ms, 1_700_000_003_000);
+        assert_eq!(list[0].unread, 1, "as this device counts it");
     }
 
     #[test]

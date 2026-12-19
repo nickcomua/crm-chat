@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::e2ee::history::History;
-use crate::types::{Chat, ChatId, ChatKind, HistoryCursor, HistoryPage, Message, Transport};
+use crate::e2ee::history::{History, Recent};
+use crate::types::{Chat, ChatId, ChatKind, HistoryCursor, HistoryPage, Transport};
 use crate::Error;
 
 const FILE: &str = "overview.json";
@@ -113,19 +113,24 @@ pub(crate) fn readable(chat: &ChatId) -> Result<(), Error> {
 }
 
 /// The chat list: the chats the server told of, and the encrypted dialogs
-/// with their newest message on this device (the server has none), newest
-/// first.
+/// with their newest message and unread count on this device (the server
+/// has neither), newest first.
 pub(crate) fn chat_list(
     mut chats: Vec<Chat>,
-    encrypted: Vec<(ChatId, Message)>,
+    encrypted: Vec<Recent>,
     name_of: impl Fn(&str) -> Option<String>,
 ) -> Vec<Chat> {
-    for (chat_id, last) in encrypted {
+    for Recent {
+        chat: chat_id,
+        last,
+        unread,
+    } in encrypted
+    {
         if let Some(chat) = chats.iter_mut().find(|chat| chat.id == chat_id) {
             chat.last_activity_ms = chat.last_activity_ms.max(last.timestamp_ms);
             chat.snippet = last.text;
-            // The page counts what came here.
-            chat.unread = 0;
+            // Counted here: the server does not know what was read.
+            chat.unread = unread;
             continue;
         }
         let peer = chat_id.encrypted_user().unwrap_or_default().to_owned();
@@ -136,7 +141,7 @@ pub(crate) fn chat_list(
             picture_url: None,
             last_activity_ms: last.timestamp_ms,
             snippet: last.text.clone(),
-            unread: 0,
+            unread,
             muted: false,
             peer_id: Some(peer),
         });
