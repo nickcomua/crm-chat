@@ -1,0 +1,184 @@
+//! The mock network for the UI half (`docs/plans/network-contract.md`,
+//! decision 7, and its section "The mock network"). **Test builds only.**
+//!
+//! [`MockNetwork`] implements `crm_chat_network::Network` with every
+//! capability, every login kind and every behaviour, over one in-memory
+//! world kept as JSON under its root (`<root>/world.json`, files in
+//! `<root>/files`), so a restarted shell finds it as it was. Its other side
+//! is the same world seen by B ([`MockNetwork::peer_b`]), "A elsewhere"
+//! ([`MockNetwork::elsewhere`]) and a third account C
+//! ([`MockNetwork::third`]), each a [`MockPeer`] implementing
+//! `crm_chat_network::peer::Peer`. A test drives the other side, and sets
+//! the world up, over the control port ([`MockNetwork::start_control`]).
+//!
+//! # The world
+//!
+//! - Users `a` (A), `b` (B) and `c` (C), named "A", "B", "C". A's accounts
+//!   on the shell's side are *sessions* of `a` (the id the page chose at
+//!   login, `a` when seeded). "A elsewhere" is `a` with no session: it
+//!   shares A's network state (read marks, pins, archive, mute, marked
+//!   unread, drafts) but not the device's own (ghost-mode reads, kept
+//!   copies of deleted messages, earlier texts).
+//! - Seeded chats: the direct chat with B (`b`; with `dialogs:
+//!   ["plain","encrypted"]` also `b-e2e`), "Test group" (`g`, A and B),
+//!   "Test channel" (`ch`, B owns it, A follows it, one post), "Test forum"
+//!   (`f`, topics "General" 1 and "Test topic" 2) and each user's notes
+//!   (`notes-a`, …; listed once non-empty). C has no chat with A until it
+//!   writes; that chat is then a message request of A's until A sends in
+//!   it or `Joining::join_chat`s it.
+//! - Sticker packs "Test pack" (`test_pack`, 3 stickers, not installed)
+//!   and "Other pack". `:test-custom-emoji:` in a text is a custom emoji of
+//!   "Test pack"; `**bold**`, `__italic__`, `~~strike~~`, `||spoiler||` and
+//!   `` `code` `` are parsed into entities; `@a` mentions A.
+//! - A's chat ids are `<account>:<key>`, `~t<n>` for a forum topic,
+//!   `~c<post>` for a channel post's comments; message ids are numbers per
+//!   chat in the order the network took them.
+//! - Unread: messages from others above the read mark (the network's, or
+//!   this device's in ghost mode) that are not deleted. A's own messages
+//!   never count. `mark_read` takes the highest id given.
+//! - Receipts on A's last message: `Sent`, `Delivered` once the other side
+//!   is online (now or later: B going offline holds it back), `Read` once
+//!   it read. `read_outbox` is the others' newest read mark.
+//! - Edits keep earlier texts and deletes keep the message (marked
+//!   deleted, its file too) for A's device, until `clear_deleted`;
+//!   deletes by A itself are gone.
+//! - Connection: `Connecting` for `connectMs` (300 ms) after
+//!   `restore`, a login or the network coming back, then `Ready`;
+//!   `WaitingForNetwork` while the network is lost; `LoggedOut` once the
+//!   session was ended elsewhere. `updates` long-polls up to `pollMs`
+//!   (25 s), reporting every connection change. What A sends while its
+//!   network is lost is `Sending::Pending`, seen by nobody else, and goes
+//!   out (`LiveEvent::Sent`) when the network comes back.
+//! - Pushes: while A's session is closed (the app not running) and has a
+//!   push address, each new message from someone else in an unmuted chat
+//!   makes a `message` push carrying the chat's notification as it stands
+//!   (the newest 5 unread); a read, edit or delete elsewhere makes an
+//!   `update` push (the group maybe empty: take it down). Pushes are
+//!   recorded (see `/world/pushes`) and, when the address's endpoint is
+//!   `http://127.0.0.1…` or `http://localhost…`, POSTed there as JSON.
+//!   `pushed` reads them back; `notices` is the default from the chat list.
+//! - Login: QR (`tg://login?token=…`, a new one every `qrSeconds`, 10 s,
+//!   until approved), phone then code (`12345` unless set) then password
+//!   (when the world has one), and a window: `login_page` is the control
+//!   port's `/login`, whose link goes to `/logged-in` and sets the cookie
+//!   `mock_session`; `finish_window` is done once the URL is there or the
+//!   cookie is handed over.
+//! - Ghost mode: no read marks, played or opened marks, typing or online
+//!   status leave A's device; reads count here only.
+//! - Media: see [`samples`]. Files over 1 MiB report `Progress` events
+//!   (upload on `send_media`, download on `file_path`). Files of a given
+//!   size are generated on disk, never held whole.
+//! - The page's model has no "mock" network: the mock answers
+//!   `crm_chat_core::Network::Telegram` unless built with
+//!   [`MockNetwork::posing_as`]. Its name for reports is [`NAME`].
+//!
+//! # The control port
+//!
+//! HTTP/1.1 on `127.0.0.1`, the port from `CRM_CHAT_MOCK_PORT` (default:
+//! any free one), printed to stderr as `mock-network: control on
+//! 127.0.0.1:PORT`. Every operation is `POST /<group>/<op>` with a JSON
+//! object body (empty is `{}`), answering `200 {"ok": <value>}` or
+//! `400 {"error": "<text>"}`; an unknown path is 404. `GET /` gives this
+//! summary as text. The shell's notifier state is not here: the shell
+//! exposes it.
+//!
+//! A chat is named by `chat` (default `"direct"`): `"direct"`,
+//! `{"group": "Test group"}`, `{"channel": "Test channel"}`, `"notes"`,
+//! `{"topic": {"forum": "Test forum", "topic": "Test topic"}}` or
+//! `{"comments": {"channel": "Test channel", "post": "<post text>"}}`.
+//! Messages are named by their text (the newest with it).
+//!
+//! **World** (`/world/<op>`):
+//!
+//! | op | body | answers |
+//! |---|---|---|
+//! | `reset` | `{loggedOut?, account?, dialogs?, password?, notInChannel?}` | `{}` |
+//! | `state` | | the whole world and the running sessions |
+//! | `settings` | `{pollMs?, connectMs?, qrSeconds?, page?, code?, password?}` | the settings |
+//! | `seed_history` | `{chat, count}` | `{}`: `count` older read messages, B and A in turn |
+//! | `clock` | `{set?: unix, advance?: seconds}` | `{now}` |
+//! | `offline` | `{user: "b"\|"c", offline: bool}` | `{}` |
+//! | `lose_network` / `network_back` | `{account?}` | `{}`: A's connections dropped silently / back |
+//! | `push` | `{account?, kind?: "wake"\|"message"\|"update", chat?}` | `{seq}`: makes a push now |
+//! | `pushes` | `{after?: seq, waitMs?}` | the pushes after `after` (waits up to `waitMs` for one) |
+//! | `file` | `{fileId}` | `{path, name, mime, size, sha256}` |
+//! | `sample` | `{kind}` | `{name, mime, size, sha256, duration, data}` (base64) |
+//! | `link` | `{chat, kind: "public"\|"post"\|"invite"\|"broken"}` | the URL |
+//! | `membership` | `{chat, user?: "a", member: bool}` | `{}` |
+//! | `login` | | the logins under way (QR links), the code, the password |
+//! | `approve_qr` | `{link?}` | `{}` |
+//! | `end_session` | `{account?}` | `{}`: A's session ended elsewhere |
+//! | `notices` | `{account?}` | what the mock's `notices` answers now |
+//! | `capabilities` | | the vocabulary names the mock has |
+//! | `save` | | `{}` |
+//! | `shutdown` | | `{}`, then a standalone host exits |
+//!
+//! **Peers** (`/peer/b/<op>`, `/peer/elsewhere/<op>`, `/peer/c/<op>`; any
+//! body may add `dialog: "encrypted"` to mean the encrypted direct chat):
+//!
+//! | op | body | answers |
+//! |---|---|---|
+//! | `send` | `{chat, text, silent?}` | `{id}` |
+//! | `send_mentioning_a` | `{chat, text}` | `{id}` |
+//! | `send_media` | `{chat, kind, caption?, duration?, size?, data?, name?, selfDestruct?}` | `{id, sha256}` |
+//! | `send_album` | `{chat, count?}` or `{chat, items: [media]}` | `{ids}` |
+//! | `send_sticker` | `{chat, pack}` | `{id}` |
+//! | `send_poll` | `{chat, poll: {question, options, quiz?, correct?, explanation?, multiple?, anonymous?}}` | `{id}` |
+//! | `vote` / `retract_vote` / `close_poll` | `{chat, question, option}` | `{}` |
+//! | `forward` | `{from, text, to}` | `{id}` |
+//! | `reply` | `{chat, to, text}` | `{id}` |
+//! | `edit` | `{chat, text, newText}` | `{}` |
+//! | `delete` | `{chat, text, forEveryone?: true}` (`text` "" or a caption: newest media) | `{}` |
+//! | `react` | `{chat, text, emoji, add?: true}` | `{}` |
+//! | `pin` | `{chat, text, pinned?: true}` | `{}` |
+//! | `open_content` | `{chat, text?}` (plays, or opens view-once media) | `{}` |
+//! | `read` | `{chat}` | `{}` |
+//! | `typing` | `{chat, activity?: "Typing"\|"RecordingVoice"\|"Cancel"\|…}` | `{}` |
+//! | `go_offline` / `go_online` | | `{}` |
+//! | `push_to_a` | | `{}`: a push for the peer's last message |
+//! | `view` | `{chat}` | `{preview, messages, activity, presence, activityReports, pinned, scheduled, marks}` |
+//! | `chats` | | the peer's chat list |
+//! | `change_chat` | `{chat, pinned?, archived?, muted?, markedUnread?, draft?}` | `{}` (A elsewhere's marks) |
+//! | `approve_qr` | `{link?}` | `{}` |
+//! | `end_session` | `{account?}` | `{}` |
+//!
+//! `marks` has one entry per message: `id`, `from`, `text`, `readBy`,
+//! `deliveredTo`, `playedBy`, `openedBy`, `reactions` (by user), `votes`
+//! (by user), `pollClosed`, `silent`, `forwarded`, `replyTo`, `thread`,
+//! `pinned`, `kind`, `fileId`, `duration`, `setId`, `sha256`.
+//!
+//! **The window login**: `GET /login` (a page with a "Log in as A" link),
+//! `GET /logged-in` (sets `mock_session`).
+//!
+//! # When the shell is closed
+//!
+//! The control port lives in the process that holds the [`MockNetwork`].
+//! For steps while A's app is closed ("A goes offline", then "B sends"),
+//! run the standalone host (`crm-chat-mock-network --root <root>`, same
+//! `CRM_CHAT_MOCK_PORT`) on the same root, and `POST /world/shutdown` it
+//! before starting the shell again: one process owns the world at a time.
+
+mod control;
+pub mod format;
+mod network;
+mod peer;
+pub mod samples;
+mod world;
+
+#[cfg(test)]
+mod tests;
+
+pub use network::{MockNetwork, NAME};
+pub use peer::{ChatChange, MediaSpec, MockPeer, Place};
+pub use world::{keys, PushPayload, PushRecord, Settings, Setup, A, B, C};
+
+/// The control protocol, as `GET /` answers it.
+pub const PROTOCOL: &str = "\
+crm-chat mock network: control port (test only)
+POST /world/<op> or /peer/<b|elsewhere|c>/<op> with a JSON body; answers {\"ok\": ...} or {\"error\": ...}.
+chat: \"direct\" | {\"group\": t} | {\"channel\": t} | \"notes\" | {\"topic\": {\"forum\": f, \"topic\": t}} | {\"comments\": {\"channel\": c, \"post\": p}}
+world: reset settings state seed_history clock offline lose_network network_back push pushes file sample link membership login approve_qr end_session notices capabilities save shutdown
+peer: send send_mentioning_a send_media send_album send_sticker send_poll vote retract_vote close_poll forward reply edit delete react pin open_content read typing go_offline go_online push_to_a view chats change_chat approve_qr end_session
+login window: GET /login, GET /logged-in
+Full description: crates/mock-network/src/lib.rs and docs/plans/network-contract.md, \"The mock network\".
+";

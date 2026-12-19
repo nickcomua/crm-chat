@@ -1,0 +1,151 @@
+//! Text as the mock network takes it: markdown markers become entities, as
+//! the scenarios write them ("**bold**", "||spoiler||"), and a message is
+//! named by its plain text.
+//!
+//! Markers: `**bold**`, `__italic__`, `~~strike~~`, `||spoiler||` and
+//! `` `code` ``. The text `:test-custom-emoji:` stays as it is and gets a
+//! custom emoji entity from the "Test pack" ([`CUSTOM_EMOJI`]); `@a`
+//! (A's handle) gets a mention entity. Offsets and lengths count UTF-16
+//! code units, as Telegram's do.
+
+use crm_chat_core::{Entity, EntityKind};
+
+/// The custom emoji's alias in a text, its id, and the id of the sticker
+/// pack it belongs to.
+pub const CUSTOM_EMOJI: (&str, &str, &str) = (":test-custom-emoji:", "mock-emoji-1", "test_pack");
+
+/// A's handle, as a mention names A.
+pub const MENTION_A: &str = "@a";
+
+type Marker = (&'static str, fn() -> EntityKind);
+
+const MARKERS: [Marker; 5] = [
+    ("**", || EntityKind::Bold),
+    ("__", || EntityKind::Italic),
+    ("~~", || EntityKind::Strike),
+    ("||", || EntityKind::Spoiler),
+    ("`", || EntityKind::Code),
+];
+
+fn utf16_len(text: &str) -> i32 {
+    text.encode_utf16().count() as i32
+}
+
+/// The plain text and its entities.
+pub fn parse(source: &str) -> (String, Vec<Entity>) {
+    let mut text = String::new();
+    let mut entities = Vec::new();
+    let mut rest = source;
+    'outer: while !rest.is_empty() {
+        for (marker, kind) in MARKERS {
+            if let Some(after) = rest.strip_prefix(marker) {
+                if let Some(end) = after.find(marker) {
+                    let inner = &after[..end];
+                    if !inner.is_empty() {
+                        let offset = utf16_len(&text);
+                        text.push_str(inner);
+                        entities.push(Entity {
+                            offset,
+                            length: utf16_len(inner),
+                            kind: kind(),
+                        });
+                        rest = &after[end + marker.len()..];
+                        continue 'outer;
+                    }
+                }
+            }
+        }
+        let next = rest.chars().next().map_or(1, char::len_utf8);
+        text.push_str(&rest[..next]);
+        rest = &rest[next..];
+    }
+    let mut extra = Vec::new();
+    for (start, _) in text.match_indices(CUSTOM_EMOJI.0) {
+        extra.push(Entity {
+            offset: utf16_len(&text[..start]),
+            length: utf16_len(CUSTOM_EMOJI.0),
+            kind: EntityKind::CustomEmoji {
+                id: CUSTOM_EMOJI.1.into(),
+            },
+        });
+    }
+    for (start, _) in text.match_indices(MENTION_A) {
+        let after = text[start + MENTION_A.len()..].chars().next();
+        if after.is_none_or(|c| !c.is_alphanumeric() && c != '_') {
+            extra.push(Entity {
+                offset: utf16_len(&text[..start]),
+                length: utf16_len(MENTION_A),
+                kind: EntityKind::Mention,
+            });
+        }
+    }
+    entities.extend(extra);
+    entities.sort_by_key(|entity| entity.offset);
+    (text, entities)
+}
+
+/// Whether the entities mention A.
+pub fn mentions_a(entities: &[Entity]) -> bool {
+    entities
+        .iter()
+        .any(|entity| matches!(entity.kind, EntityKind::Mention))
+}
+
+/// A few phrases the mock "translates" into English; anything else comes
+/// back as `[<language>] <text>`.
+pub fn translate(text: &str, language: &str) -> String {
+    const PHRASES: [(&str, &str); 6] = [
+        ("добрий ранок", "Good morning"),
+        ("доброе утро", "Good morning"),
+        ("привіт", "Hello"),
+        ("дякую", "Thank you"),
+        ("bonjour", "Hello"),
+        ("guten morgen", "Good morning"),
+    ];
+    let lower = text.trim().to_lowercase();
+    if language.starts_with("en") {
+        if let Some((_, english)) = PHRASES.iter().find(|(from, _)| lower == *from) {
+            return (*english).into();
+        }
+    }
+    format!("[{language}] {text}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse, translate};
+    use crm_chat_core::EntityKind;
+
+    #[test]
+    fn markers_become_entities() {
+        let (text, entities) = parse("**bold** and ||hidden|| 🎉");
+        assert_eq!(text, "bold and hidden 🎉");
+        assert_eq!(entities.len(), 2);
+        assert_eq!((entities[0].offset, entities[0].length), (0, 4));
+        assert_eq!(entities[0].kind, EntityKind::Bold);
+        assert_eq!((entities[1].offset, entities[1].length), (9, 6));
+        assert_eq!(entities[1].kind, EntityKind::Spoiler);
+    }
+
+    #[test]
+    fn plain_text_is_left_alone() {
+        let (text, entities) = parse("日本語 ✅ 👨‍👩‍👧 * a ** b");
+        assert_eq!(text, "日本語 ✅ 👨‍👩‍👧 * a ** b");
+        assert!(entities.is_empty());
+    }
+
+    #[test]
+    fn the_custom_emoji_and_mentions_are_marked() {
+        let (text, entities) = parse("@a look: :test-custom-emoji:");
+        assert_eq!(text, "@a look: :test-custom-emoji:");
+        assert!(matches!(entities[0].kind, EntityKind::Mention));
+        assert!(matches!(entities[1].kind, EntityKind::CustomEmoji { .. }));
+        assert!(parse("@ab").1.is_empty());
+    }
+
+    #[test]
+    fn a_known_phrase_translates() {
+        assert!(translate("Добрий ранок", "en").contains("morning"));
+        assert_eq!(translate("x", "de"), "[de] x");
+    }
+}

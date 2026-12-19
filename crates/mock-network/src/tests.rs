@@ -1,0 +1,744 @@
+//! The mock driven through the trait and `Peer`, as the scenarios do.
+
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crm_chat_core::{
+    AuthStep, ChatPreview, Connection, LiveEvent, MediaKind, PushAddress, Receipt, SendOptions,
+};
+use crm_chat_network::peer::{Conversation, Peer};
+use crm_chat_network::{
+    vocabulary, BrowserIdentity, LoginInput, LoginMethod, Network, WindowLogin,
+};
+use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+use crate::{MockNetwork, Setup};
+
+const A: &str = "a";
+const DIRECT: &str = "a:b";
+const GROUP: &str = "a:g";
+
+fn root(name: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let dir = std::env::temp_dir().join(format!(
+        "crm-chat-mock-{name}-{}-{nanos}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+/// A fresh world, quick to connect and to answer a long poll.
+fn mock(name: &str) -> MockNetwork {
+    let network = MockNetwork::new(root(name));
+    fast(&network);
+    network
+}
+
+fn fast(network: &MockNetwork) {
+    network
+        .write(|state| {
+            state.world.settings.connect_ms = 0;
+            state.world.settings.poll_ms = 300;
+            Ok(())
+        })
+        .expect("set");
+}
+
+async fn online(name: &str) -> MockNetwork {
+    let network = mock(name);
+    network.restore().await.expect("restored");
+    network
+}
+
+async fn row(network: &MockNetwork, chat_id: &str) -> ChatPreview {
+    network
+        .chat_previews(A)
+        .await
+        .expect("list")
+        .into_iter()
+        .find(|p| p.id == chat_id)
+        .unwrap_or_else(|| panic!("{chat_id} is listed"))
+}
+
+async fn read_chat(network: &MockNetwork, chat_id: &str) {
+    let messages = network.messages(A, chat_id, None).await.expect("history");
+    let ids: Vec<String> = messages.iter().map(|m| m.id.clone()).collect();
+    network.mark_read(A, chat_id, &ids).await.expect("read");
+}
+
+fn address() -> PushAddress {
+    PushAddress {
+        endpoint: "https://push.example/mock".into(),
+        p256dh: "key".into(),
+        auth: "auth".into(),
+    }
+}
+
+fn texts(group: &crm_chat_core::NoticeGroup) -> Vec<String> {
+    group.notices.iter().map(|n| n.text.clone()).collect()
+}
+
+#[tokio::test]
+async fn unread_rises_with_each_message_and_clears_when_read_here() {
+    let network = online("unread").await;
+    let b = network.peer_b();
+    b.send(&Conversation::Direct, "unread 1")
+        .await
+        .expect("sent");
+    assert_eq!(row(&network, DIRECT).await.unread, 1);
+    b.send(&Conversation::Direct, "unread 2")
+        .await
+        .expect("sent");
+    let preview = row(&network, DIRECT).await;
+    assert_eq!((preview.unread, preview.text.as_str()), (2, "unread 2"));
+    assert_eq!(
+        b.receipt(&Conversation::Direct).await.expect("seen"),
+        Receipt::Delivered,
+        "A's device has it"
+    );
+    read_chat(&network, DIRECT).await;
+    assert_eq!(row(&network, DIRECT).await.unread, 0);
+    assert_eq!(
+        b.receipt(&Conversation::Direct).await.expect("seen"),
+        Receipt::Read
+    );
+    // A's own messages are never unread; a reaction is not a message.
+    network
+        .send_message(A, DIRECT, "mine", None, &SendOptions::default())
+        .await
+        .expect("sent");
+    b.react(&Conversation::Direct, "mine", "👍", true)
+        .await
+        .expect("reacted");
+    let preview = row(&network, DIRECT).await;
+    assert_eq!((preview.unread, preview.marked_unread), (0, false));
+    // A deleted unread message is no longer counted.
+    b.send(&Conversation::Direct, "gone 1").await.expect("sent");
+    b.send(&Conversation::Direct, "gone 2").await.expect("sent");
+    b.delete(&Conversation::Direct, "gone 2", true)
+        .await
+        .expect("deleted");
+    assert_eq!(row(&network, DIRECT).await.unread, 1);
+}
+
+#[tokio::test]
+async fn reading_elsewhere_clears_here_and_reading_here_shows_elsewhere() {
+    let network = online("elsewhere").await;
+    let b = network.peer_b();
+    let elsewhere = network.elsewhere();
+    let _ = network.updates(A, true).await.expect("first");
+    b.send(&Conversation::Direct, "elsewhere 1")
+        .await
+        .expect("sent");
+    b.send(&Conversation::Direct, "elsewhere 2")
+        .await
+        .expect("sent");
+    assert_eq!(row(&network, DIRECT).await.unread, 2);
+    elsewhere.read(&Conversation::Direct).await.expect("read");
+    assert_eq!(row(&network, DIRECT).await.unread, 0);
+    let events = network.updates(A, false).await.expect("events");
+    let last_row = events
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            LiveEvent::Preview { preview } if preview.id == DIRECT => Some(preview.unread),
+            _ => None,
+        })
+        .expect("a row update");
+    assert_eq!(last_row, 0);
+    b.send(&Conversation::Direct, "read here")
+        .await
+        .expect("sent");
+    let view = elsewhere.view(&Conversation::Direct).await.expect("view");
+    assert_eq!(view.preview.unread, 1);
+    read_chat(&network, DIRECT).await;
+    let view = elsewhere.view(&Conversation::Direct).await.expect("view");
+    assert_eq!(view.preview.unread, 0);
+    // A message A sends elsewhere shows here as A's own and leaves it read.
+    elsewhere
+        .send(&Conversation::Direct, "mine elsewhere")
+        .await
+        .expect("sent");
+    let events = network.updates(A, false).await.expect("events");
+    assert!(events.iter().any(|e| matches!(
+        e,
+        LiveEvent::Message { message, .. } if message.outgoing && message.text == "mine elsewhere"
+    )));
+    assert_eq!(row(&network, DIRECT).await.unread, 0);
+}
+
+#[tokio::test]
+async fn receipts_go_sent_then_delivered_then_read() {
+    let network = online("receipts").await;
+    let b = network.peer_b();
+    b.go_offline().await.expect("offline");
+    let sent = network
+        .send_message(A, DIRECT, "tick 3", None, &SendOptions::default())
+        .await
+        .expect("sent");
+    assert!(sent.sending.is_none(), "the network took it");
+    assert_eq!(row(&network, DIRECT).await.receipt, Receipt::Sent);
+    b.go_online().await.expect("online");
+    let preview = row(&network, DIRECT).await;
+    assert_eq!(preview.receipt, Receipt::Delivered);
+    assert_eq!(preview.read_outbox, "");
+    network
+        .send_message(A, DIRECT, "batch", None, &SendOptions::default())
+        .await
+        .expect("sent");
+    b.read(&Conversation::Direct).await.expect("read");
+    let preview = row(&network, DIRECT).await;
+    assert_eq!(preview.receipt, Receipt::Read);
+    let newest: u64 = preview.read_outbox.parse().expect("an id");
+    let tick: u64 = sent.id.parse().expect("an id");
+    assert!(newest > tick, "every earlier message is read too");
+}
+
+#[tokio::test]
+async fn notices_are_one_per_chat_with_the_last_five() {
+    let network = online("notices").await;
+    network
+        .set_push_address(A, Some(address()))
+        .await
+        .expect("address");
+    network.close().await;
+    let b = network.peer_b();
+    for n in 1..=7 {
+        b.send(&Conversation::Direct, &format!("five {n}"))
+            .await
+            .expect("sent");
+    }
+    b.send(&Conversation::Group("Test group".into()), "group note")
+        .await
+        .expect("sent");
+    let pushes = network.pushes(0);
+    assert_eq!(pushes.len(), 8, "a push per message while A is closed");
+    let last_direct = &pushes[6];
+    let groups = network
+        .pushed(A, &last_direct.payload)
+        .await
+        .expect("pushed");
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].chat_id, DIRECT);
+    assert_eq!(groups[0].title, "B");
+    assert_eq!(
+        texts(&groups[0]),
+        ["five 3", "five 4", "five 5", "five 6", "five 7"]
+    );
+    assert!(network
+        .pushed("someone else", &last_direct.payload)
+        .await
+        .expect("pushed")
+        .is_empty());
+    let all = network.notices(A).await.expect("notices");
+    assert_eq!(all.len(), 2);
+    let group = all
+        .iter()
+        .find(|g| g.chat_id == GROUP)
+        .expect("the group's");
+    assert!(group.is_group);
+    assert_eq!(group.title, "Test group");
+    assert_eq!(group.notices[0].sender, "B");
+    // Read elsewhere: an update push takes it down; notices agree.
+    network
+        .elsewhere()
+        .read(&Conversation::Direct)
+        .await
+        .expect("read");
+    let update = network.pushes(8).pop().expect("an update push");
+    let groups = network.pushed(A, &update.payload).await.expect("pushed");
+    assert!(groups[0].notices.is_empty(), "taken down");
+    let all = network.notices(A).await.expect("notices");
+    assert_eq!(all.len(), 1);
+    // Logged out: nothing.
+    network.logout(A).await.expect("logged out");
+    assert!(network.notices(A).await.expect("notices").is_empty());
+}
+
+#[tokio::test]
+async fn a_muted_chat_counts_but_never_notifies() {
+    let network = online("muted").await;
+    network
+        .set_push_address(A, Some(address()))
+        .await
+        .expect("address");
+    network
+        .mute()
+        .expect("mute")
+        .set_muted(A, DIRECT, true)
+        .await
+        .expect("muted");
+    assert!(row(&network, DIRECT).await.muted);
+    assert!(
+        network
+            .elsewhere()
+            .view(&Conversation::Direct)
+            .await
+            .expect("view")
+            .preview
+            .muted
+    );
+    network.close().await;
+    let b = network.peer_b();
+    b.send(&Conversation::Direct, "muted 1")
+        .await
+        .expect("sent");
+    b.send(&Conversation::Direct, "muted 2")
+        .await
+        .expect("sent");
+    assert!(network.pushes(0).is_empty(), "no push for a muted chat");
+    assert!(network.notices(A).await.expect("notices").is_empty());
+    network.restore().await.expect("restored");
+    assert_eq!(row(&network, DIRECT).await.unread, 2);
+}
+
+#[tokio::test]
+async fn what_came_while_closed_is_there_after_a_restart() {
+    let dir = root("restart");
+    let network = MockNetwork::new(dir.clone());
+    fast(&network);
+    network.restore().await.expect("restored");
+    read_chat(&network, DIRECT).await;
+    network.close().await;
+    let b = network.peer_b();
+    for n in 1..=3 {
+        b.send(&Conversation::Direct, &format!("away {n}"))
+            .await
+            .expect("sent");
+    }
+    b.react(&Conversation::Direct, "away 1", "👍", true)
+        .await
+        .expect("reacted");
+    network
+        .set_draft(A, DIRECT, "half written")
+        .await
+        .expect("draft");
+    drop(network);
+    // A new process on the same root: the shell started again.
+    let again = MockNetwork::new(dir);
+    fast(&again);
+    let accounts = again.restore().await.expect("restored");
+    assert_eq!(accounts.len(), 1);
+    assert!(
+        again.chat_previews(A).await.is_ok(),
+        "the list shows before the connection is ready"
+    );
+    let preview = row(&again, DIRECT).await;
+    assert_eq!(preview.unread, 3);
+    assert_eq!(preview.text, "away 3");
+    assert_eq!(preview.draft, "half written");
+    let messages = again.messages(A, DIRECT, None).await.expect("history");
+    let last: Vec<&str> = messages
+        .iter()
+        .rev()
+        .take(3)
+        .rev()
+        .map(|m| m.text.as_str())
+        .collect();
+    assert_eq!(last, ["away 1", "away 2", "away 3"]);
+    assert_eq!(messages[messages.len() - 3].reactions[0].emoji, "👍");
+    assert_eq!(
+        again.connection(A).await.expect("connection"),
+        Connection::Ready
+    );
+}
+
+#[tokio::test]
+async fn edits_and_deletes_keep_their_copies_until_forgotten() {
+    let network = online("kept").await;
+    let b = network.peer_b();
+    b.send(&Conversation::Direct, "before edit")
+        .await
+        .expect("sent");
+    b.edit(&Conversation::Direct, "before edit", "after edit")
+        .await
+        .expect("edited");
+    b.send(&Conversation::Direct, "B deletes this")
+        .await
+        .expect("sent");
+    b.delete(&Conversation::Direct, "B deletes this", true)
+        .await
+        .expect("deleted");
+    let messages = network.messages(A, DIRECT, None).await.expect("history");
+    let edited = messages
+        .iter()
+        .find(|m| m.text == "after edit")
+        .expect("edited");
+    assert!(edited.edited);
+    assert_eq!(edited.earlier, ["before edit"]);
+    let gone = messages
+        .iter()
+        .find(|m| m.text == "B deletes this")
+        .expect("kept");
+    assert!(gone.deleted);
+    assert!(b
+        .received(&Conversation::Direct)
+        .await
+        .expect("seen")
+        .iter()
+        .all(|m| m.text != "B deletes this"));
+    let kept = network.kept_deletes().expect("kept");
+    assert_eq!(kept.clear_deleted(A, DIRECT).await.expect("cleared"), 1);
+    let messages = network.messages(A, DIRECT, None).await.expect("history");
+    assert!(messages.iter().all(|m| m.text != "B deletes this"));
+}
+
+#[tokio::test]
+async fn ghost_mode_reads_here_only() {
+    let network = online("ghost").await;
+    network.set_ghost(A, true).await.expect("ghost");
+    let b = network.peer_b();
+    b.send(&Conversation::Direct, "ghost read")
+        .await
+        .expect("sent");
+    read_chat(&network, DIRECT).await;
+    assert_eq!(row(&network, DIRECT).await.unread, 0);
+    assert_ne!(
+        b.receipt(&Conversation::Direct).await.expect("seen"),
+        Receipt::Read
+    );
+    network
+        .typing()
+        .expect("typing")
+        .chat_action(A, DIRECT, crm_chat_core::Activity::Typing)
+        .await
+        .expect("typed");
+    let view = b.view(&Conversation::Direct).await.expect("view");
+    assert_eq!(view.activity, None);
+    assert!(!matches!(
+        view.presence,
+        Some(crm_chat_core::Presence::Online)
+    ));
+    network.set_ghost(A, false).await.expect("ghost off");
+    read_chat(&network, DIRECT).await;
+    assert_eq!(
+        b.receipt(&Conversation::Direct).await.expect("seen"),
+        Receipt::Read
+    );
+}
+
+#[tokio::test]
+async fn updates_bring_connection_and_messages_live() {
+    let network = online("live").await;
+    let first = network.updates(A, true).await.expect("first");
+    assert!(matches!(
+        first.first(),
+        Some(LiveEvent::Connection {
+            state: Connection::Ready
+        })
+    ));
+    let waiter = {
+        let network = network.clone();
+        tokio::spawn(async move { network.updates(A, false).await })
+    };
+    tokio::task::yield_now().await;
+    network
+        .peer_b()
+        .send(&Conversation::Direct, "hello from B")
+        .await
+        .expect("sent");
+    let events = waiter.await.expect("joined").expect("events");
+    assert!(events.iter().any(|e| matches!(
+        e,
+        LiveEvent::Message { chat_id, message } if chat_id == DIRECT && message.text == "hello from B" && !message.outgoing
+    )));
+    // A lost network: sends wait, then go out once.
+    network.drop_connections(A).await.expect("dropped");
+    assert_eq!(
+        network.connection(A).await.expect("state"),
+        Connection::WaitingForNetwork
+    );
+    let queued = network
+        .send_message(A, DIRECT, "queued", None, &SendOptions::default())
+        .await
+        .expect("queued");
+    assert!(queued.sending.is_some());
+    let b = network.peer_b();
+    assert!(b
+        .received(&Conversation::Direct)
+        .await
+        .expect("seen")
+        .iter()
+        .all(|m| m.text != "queued"));
+    network.network_changed(A).await.expect("back");
+    let at_b: Vec<_> = b
+        .received(&Conversation::Direct)
+        .await
+        .expect("seen")
+        .into_iter()
+        .filter(|m| m.text == "queued")
+        .collect();
+    assert_eq!(at_b.len(), 1);
+}
+
+#[tokio::test]
+async fn every_login_kind_walks_its_steps() {
+    let network = mock("login");
+    network.reset(&Setup {
+        logged_out: true,
+        password: Some("hunter2".into()),
+        ..Setup::default()
+    });
+    fast(&network);
+    assert!(network.restore().await.expect("restored").is_empty());
+    // QR: a fresh code when nobody scans, then approved elsewhere.
+    network
+        .write(|state| {
+            state.world.settings.qr_seconds = 0;
+            Ok(())
+        })
+        .expect("set");
+    let AuthStep::Qr { link, .. } = network.begin_login("q", LoginMethod::Qr).await.expect("qr")
+    else {
+        panic!("a QR code");
+    };
+    let AuthStep::Qr { link: next, .. } = network.poll("q").await.expect("poll") else {
+        panic!("still a QR code");
+    };
+    assert_ne!(link, next);
+    network
+        .approve_login()
+        .expect("approve")
+        .confirm_qr("other", &next)
+        .await
+        .expect("approved");
+    assert!(matches!(
+        network.poll("q").await.expect("poll"),
+        AuthStep::Authorized { .. }
+    ));
+    // Phone: a wrong code, the code, a wrong password, the password.
+    let step = network
+        .begin_login(
+            "p",
+            LoginMethod::Phone {
+                phone: "+999".into(),
+            },
+        )
+        .await
+        .expect("phone");
+    assert!(matches!(step, AuthStep::Code { .. }));
+    let wrong = network
+        .submit("p", LoginInput::Code { code: "0".into() })
+        .await
+        .expect_err("wrong code");
+    assert!(wrong.text().contains("wrong"));
+    assert!(matches!(
+        network.poll("p").await.expect("poll"),
+        AuthStep::Code { .. }
+    ));
+    let step = network
+        .submit(
+            "p",
+            LoginInput::Code {
+                code: "12345".into(),
+            },
+        )
+        .await
+        .expect("code");
+    assert!(matches!(step, AuthStep::Password { .. }));
+    assert!(network
+        .submit(
+            "p",
+            LoginInput::Password {
+                password: "x".into()
+            }
+        )
+        .await
+        .is_err());
+    let step = network
+        .submit(
+            "p",
+            LoginInput::Password {
+                password: "hunter2".into(),
+            },
+        )
+        .await
+        .expect("password");
+    let AuthStep::Authorized { account } = step else {
+        panic!("logged in");
+    };
+    assert!(account.chats.iter().any(|c| c.id == "p:b"));
+    // The login window.
+    let step = network
+        .begin_login("w", LoginMethod::Window)
+        .await
+        .expect("window");
+    assert!(matches!(step, AuthStep::Window { .. }));
+    let page = network.login_page().expect("a page");
+    let mut login = WindowLogin {
+        url: page.url.clone(),
+        cookies: Vec::new(),
+        identity: BrowserIdentity {
+            user_agent: "test".into(),
+            client_hints: Vec::new(),
+            accept_language: "en".into(),
+            time_zone: String::new(),
+        },
+        stored: Default::default(),
+        late: false,
+    };
+    assert_eq!(
+        network
+            .finish_window("w", login.clone())
+            .await
+            .expect("asked"),
+        None
+    );
+    login.url = page.url.replace("/login", "/logged-in");
+    assert!(matches!(
+        network.finish_window("w", login).await.expect("finished"),
+        Some(AuthStep::Authorized { .. })
+    ));
+    // Ended elsewhere: logged out here.
+    network.elsewhere().end_session(Some("w")).expect("ended");
+    assert_eq!(
+        network.connection("w").await.expect("state"),
+        Connection::LoggedOut
+    );
+    assert!(network.notices("w").await.expect("notices").is_empty());
+}
+
+#[tokio::test]
+async fn the_mock_has_every_capability() {
+    let network = mock("capabilities");
+    let names = network.capabilities();
+    for name in vocabulary::ALL {
+        assert!(names.has(name), "the mock lacks {name}");
+    }
+}
+
+#[tokio::test]
+async fn media_downloads_whole_and_large_files_stream() {
+    let network = online("media").await;
+    let b = network.peer_b();
+    let (id, sha) = b
+        .send_spec(
+            &crate::Place::Direct,
+            &crate::MediaSpec {
+                kind: Some(MediaKind::Voice),
+                duration: 10,
+                ..Default::default()
+            },
+        )
+        .expect("sent");
+    let messages = network.messages(A, DIRECT, None).await.expect("history");
+    let voice = messages.iter().find(|m| m.id == id).expect("there");
+    let media = voice.media.as_ref().expect("media");
+    assert_eq!((media.kind, media.duration), (MediaKind::Voice, 10));
+    let bytes = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        network.file(A, media.file_id).await.expect("file"),
+    )
+    .expect("base64");
+    assert_eq!(crate::samples::sha256(&bytes), sha);
+    let (_, big) = b
+        .send_spec(
+            &crate::Place::Direct,
+            &crate::MediaSpec {
+                kind: Some(MediaKind::Document),
+                size: Some(3 * 1024 * 1024),
+                ..Default::default()
+            },
+        )
+        .expect("sent");
+    let messages = network.messages(A, DIRECT, None).await.expect("history");
+    let file_id = messages
+        .last()
+        .and_then(|m| m.media.as_ref())
+        .expect("media")
+        .file_id;
+    let path = network.file_path(A, file_id).await.expect("path");
+    assert_eq!(
+        crate::samples::sha256_file(path.as_ref()).expect("hash"),
+        big
+    );
+    let events = network.updates(A, false).await.expect("events");
+    assert!(events.iter().any(|e| matches!(
+        e,
+        LiveEvent::Progress {
+            complete: true,
+            upload: false,
+            ..
+        }
+    )));
+}
+
+/// One request to the control port.
+async fn call(port: u16, path: &str, body: Value) -> (u16, Value) {
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connected");
+    let body = body.to_string();
+    let request = format!(
+        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).await.expect("written");
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).await.expect("read");
+    let text = String::from_utf8(answer).expect("utf-8");
+    let status = text[9..12].parse().expect("a status");
+    let json = text
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| serde_json::from_str(body).unwrap_or(Value::Null))
+        .unwrap_or(Value::Null);
+    (status, json)
+}
+
+#[tokio::test]
+async fn the_control_port_drives_the_other_side() {
+    let network = online("control").await;
+    let address = network.start_control_on(0).await.expect("listening");
+    let port = address.port();
+    assert_eq!(network.control_port(), Some(port));
+    let (status, sent) = call(port, "/peer/b/send", json!({ "text": "over the port" })).await;
+    assert_eq!(status, 200, "{sent}");
+    assert!(sent["ok"]["id"].is_string());
+    assert_eq!(row(&network, DIRECT).await.text, "over the port");
+    network
+        .send_message(A, DIRECT, "**strong** words", None, &SendOptions::default())
+        .await
+        .expect("sent");
+    let (_, view) = call(port, "/peer/b/view", json!({ "chat": "direct" })).await;
+    let messages = view["ok"]["messages"].as_array().expect("messages");
+    let last = messages.last().expect("one");
+    assert_eq!(last["text"], "strong words");
+    assert_eq!(last["entities"][0]["type"], "bold");
+    let (_, _) = call(port, "/peer/b/read", json!({})).await;
+    assert_eq!(row(&network, DIRECT).await.receipt, Receipt::Read);
+    let (_, _) = call(
+        port,
+        "/peer/elsewhere/change_chat",
+        json!({ "chat": { "group": "Test group" }, "pinned": true }),
+    )
+    .await;
+    assert!(row(&network, GROUP).await.pinned);
+    let (_, pushes) = call(port, "/world/push", json!({ "kind": "wake" })).await;
+    assert!(pushes["ok"]["seq"].is_number());
+    let (_, sample) = call(port, "/world/sample", json!({ "kind": "photo" })).await;
+    assert_eq!(sample["ok"]["mime"], "image/png");
+    let (status, error) = call(
+        port,
+        "/peer/b/edit",
+        json!({ "text": "nothing like it", "newText": "x" }),
+    )
+    .await;
+    assert_eq!(status, 400);
+    assert!(error["error"]
+        .as_str()
+        .expect("text")
+        .contains("no message"));
+    let (status, _) = call(port, "/nowhere", json!({})).await;
+    assert_eq!(status, 404);
+    let (status, capabilities) = call(port, "/world/capabilities", json!({})).await;
+    assert_eq!(status, 200);
+    assert!(capabilities["ok"]
+        .as_array()
+        .expect("names")
+        .iter()
+        .any(|n| n == "readPush"));
+}

@@ -1,0 +1,2315 @@
+//! The mock's world: every chat, message and mark of A, B, "A elsewhere"
+//! and the third account C, in one place, kept as JSON under the mock's
+//! root so a restarted shell finds it as it was.
+//!
+//! Users are `a`, `b` and `c` ([`A`], [`B`], [`C`]). Account A on the
+//! shell's side is a *session* of user `a` (one per logged-in account id);
+//! "A elsewhere" is user `a` without a session (another device): it sees
+//! A's network state (read marks, pins, drafts) but none of the device's
+//! own (ghost-mode reads, kept copies of deleted messages).
+//!
+//! Chats are keyed by a short name (`b`, `g`, `ch`, …); A's chat ids are
+//! `<account>:<key>`, with `~t<topic>` for a forum topic and `~c<post>` for
+//! a channel post's comments. Message ids are numbers, per chat, in the
+//! order the network took them.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crm_chat_core::{
+    Account, Activity, AuthStep, Chat, ChatActivity, ChatKind, ChatPreview, Connection, Entity,
+    Forward, ForwardOrigin, LinkMedia, LiveEvent, Media, MediaKind, Message, Notice, NoticeGroup,
+    Poll, PollOption, Presence, PushAddress, Reaction, Receipt, Reply, Schedule, Sender, Sending,
+};
+use crm_chat_network::{notices, Error, Result};
+use serde::{Deserialize, Serialize};
+
+use crate::format;
+use crate::samples;
+
+/// User A, the account under test (its sessions are the shell's accounts).
+pub const A: &str = "a";
+/// User B, the other person.
+pub const B: &str = "b";
+/// User C, the third account: a stranger to A until it writes.
+pub const C: &str = "c";
+
+/// A user's display name.
+pub fn name_of(user: &str) -> &'static str {
+    match user {
+        A => "A",
+        B => "B",
+        C => "C",
+        _ => "Someone",
+    }
+}
+
+/// The chat keys the mock seeds.
+pub mod keys {
+    /// The plain direct chat of A and B.
+    pub const DIRECT: &str = "b";
+    /// The end-to-end encrypted direct chat of A and B.
+    pub const ENCRYPTED: &str = "b-e2e";
+    /// The direct chat of A and C (made when C first writes).
+    pub const STRANGER: &str = "c";
+    /// "Test group": A and B.
+    pub const GROUP: &str = "g";
+    /// "Test channel": B owns it, A follows it.
+    pub const CHANNEL: &str = "ch";
+    /// "Test forum": A and B, topics "General" (1) and "Test topic" (2).
+    pub const FORUM: &str = "f";
+}
+
+/// The notes chat of a user.
+pub fn notes_key(user: &str) -> String {
+    format!("notes-{user}")
+}
+
+// ---------------------------------------------------------------------
+// What is kept on disk.
+
+/// How the world behaves; set over the control port.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    /// How long `updates` waits for something, in ms (25 s, as a network's
+    /// long poll).
+    pub poll_ms: u64,
+    /// How long a (re)connecting account says `Connecting` before `Ready`.
+    pub connect_ms: u64,
+    /// How long a QR code lives before `poll` shows a new one, in seconds.
+    pub qr_seconds: i64,
+    /// Messages per history page.
+    pub page: usize,
+    /// The code a phone login takes.
+    pub code: String,
+    /// A's two-step password; `None`: no password step.
+    pub password: Option<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            poll_ms: 25_000,
+            connect_ms: 300,
+            qr_seconds: 10,
+            page: 30,
+            code: "12345".into(),
+            password: None,
+        }
+    }
+}
+
+/// How the world starts (`reset`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Setup {
+    /// Start with A logged out (no session).
+    pub logged_out: bool,
+    /// A's account id when logged in; `a` by default.
+    pub account: Option<String>,
+    /// The direct chats with B to seed: `plain`, `encrypted`; `[plain]` by
+    /// default.
+    pub dialogs: Vec<String>,
+    /// A's two-step password.
+    pub password: Option<String>,
+    /// A starts outside "Test channel".
+    pub not_in_channel: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Member {
+    /// The newest message this user read (told to the network).
+    pub read: u64,
+    /// The newest message that reached this user's device.
+    pub delivered: u64,
+    pub pinned: bool,
+    pub pin_seq: u64,
+    pub archived: bool,
+    pub muted: bool,
+    pub marked_unread: bool,
+    pub draft: String,
+    /// What the user is doing in the chat, as the others see it.
+    pub activity: Option<Activity>,
+    /// How many activity reports (including stops) the user sent here.
+    pub activity_reports: u32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PollData {
+    pub question: String,
+    pub options: Vec<String>,
+    pub anonymous: bool,
+    pub multiple: bool,
+    pub quiz: bool,
+    pub correct: Option<i32>,
+    pub explanation: String,
+    pub closed: bool,
+    /// Each voter's chosen options.
+    pub votes: BTreeMap<String, Vec<i32>>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Msg {
+    pub id: u64,
+    pub from: String,
+    pub text: String,
+    pub entities: Vec<Entity>,
+    pub date: i32,
+    pub media: Option<Media>,
+    pub reply_to: Option<u64>,
+    pub forward: Option<Forward>,
+    pub album: Option<String>,
+    pub edited: bool,
+    pub earlier: Vec<String>,
+    pub deleted: bool,
+    /// Who deleted it for everyone; "" for the network (a timer).
+    pub deleted_by: Option<String>,
+    pub hidden_for: BTreeSet<String>,
+    /// Each user's reactions.
+    pub reactions: BTreeMap<String, BTreeSet<String>>,
+    pub poll: Option<PollData>,
+    pub scheduled: Option<Schedule>,
+    pub silent: bool,
+    /// Who played it (voice, round video).
+    pub listened: BTreeSet<String>,
+    /// Who opened it (view-once media).
+    pub opened: BTreeSet<String>,
+    /// Destroyed at this time once opened (view-once media).
+    pub destroy_at: Option<i32>,
+    pub thread: Option<String>,
+    /// Sent while A's network was lost: only A has it, marked sending.
+    pub pending: bool,
+    /// For a copy in someone's notes: the chat it was forwarded from.
+    pub saved_from: Option<String>,
+    pub pinned: bool,
+    pub link_media: Option<LinkMedia>,
+    /// Deleted by the chat's auto-delete timer at this time.
+    pub expires: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatData {
+    pub key: String,
+    pub kind: ChatKind,
+    /// Groups and channels; a dialog is titled by the other member's name.
+    pub title: String,
+    pub username: String,
+    pub description: String,
+    pub dialog: Option<String>,
+    pub members: Vec<String>,
+    pub owner: String,
+    pub messages: Vec<Msg>,
+    pub next_id: u64,
+    pub users: BTreeMap<String, Member>,
+    pub auto_delete: i32,
+    pub forum: bool,
+    pub topics: BTreeMap<i32, String>,
+    pub discussion: Option<String>,
+    /// The user for whom the chat is a message request, until accepted.
+    pub request_for: Option<String>,
+    pub last_seq: u64,
+}
+
+impl ChatData {
+    fn new(key: &str, kind: ChatKind, title: &str, members: &[&str], owner: &str) -> Self {
+        Self {
+            key: key.into(),
+            kind,
+            title: title.into(),
+            username: String::new(),
+            description: String::new(),
+            dialog: None,
+            members: members.iter().map(|m| (*m).to_owned()).collect(),
+            owner: owner.into(),
+            messages: Vec::new(),
+            next_id: 1,
+            users: members
+                .iter()
+                .map(|m| ((*m).to_owned(), Member::default()))
+                .collect(),
+            auto_delete: 0,
+            forum: false,
+            topics: BTreeMap::new(),
+            discussion: None,
+            request_for: None,
+            last_seq: 0,
+        }
+    }
+
+    pub fn msg(&self, id: u64) -> Option<&Msg> {
+        self.messages.iter().find(|m| m.id == id)
+    }
+
+    fn msg_mut(&mut self, id: u64) -> Result<&mut Msg> {
+        self.messages
+            .iter_mut()
+            .find(|m| m.id == id)
+            .ok_or_else(|| Error::new(format!("No message {id}")))
+    }
+
+    fn member(&mut self, user: &str) -> &mut Member {
+        self.users.entry(user.to_owned()).or_default()
+    }
+
+    /// The other members.
+    fn others<'a>(&'a self, user: &'a str) -> impl Iterator<Item = &'a String> + 'a {
+        self.members.iter().filter(move |m| m.as_str() != user)
+    }
+
+    pub fn title_for(&self, user: &str) -> String {
+        match self.kind {
+            ChatKind::Dialog => self
+                .others(user)
+                .next()
+                .map_or("Deleted account", |u| name_of(u))
+                .into(),
+            ChatKind::Saved => "Saved Messages".into(),
+            _ => self.title.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileData {
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    /// Under `<root>/files`.
+    pub path: String,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackData {
+    pub id: String,
+    pub name: String,
+    pub title: String,
+    /// File id and emoji of each sticker.
+    pub stickers: Vec<(i32, String)>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SessionData {
+    pub account: String,
+    pub ghost: bool,
+    pub push: Option<PushAddress>,
+    /// Reads this device made without telling the network (ghost mode).
+    pub local_read: BTreeMap<String, u64>,
+    /// Kept deleted messages this device forgot (`<key>/<id>`).
+    pub cleared: BTreeSet<String>,
+    /// The session was ended on the network (logged out elsewhere).
+    pub logged_out: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LoginData {
+    /// `qr`, `code`, `password`, `window`.
+    pub step: String,
+    pub link: String,
+    pub link_at: i64,
+    pub links: u32,
+    pub approved: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct World {
+    pub settings: Settings,
+    pub clock_offset: i64,
+    pub seq: u64,
+    pub next_file: i32,
+    pub chats: BTreeMap<String, ChatData>,
+    pub sessions: BTreeMap<String, SessionData>,
+    /// Whether B and C are online (A's is its sessions').
+    pub online: BTreeMap<String, bool>,
+    /// When A was last online.
+    pub a_seen: i32,
+    pub files: BTreeMap<i32, FileData>,
+    pub packs: Vec<PackData>,
+    /// A's installed packs.
+    pub installed: BTreeSet<String>,
+    pub recent_stickers: Vec<i32>,
+    pub logins: BTreeMap<String, LoginData>,
+    pub background: bool,
+    pub backfill_done: u32,
+    /// Upload parts: name to (path under `<root>/uploads`, bytes so far).
+    pub uploads: BTreeMap<String, u64>,
+    pub next_upload: u64,
+    pub next_chat: u64,
+}
+
+// ---------------------------------------------------------------------
+// What lives only while the process does.
+
+/// A session's connection and its queue of live events.
+#[derive(Debug)]
+pub struct SessionRt {
+    pub open: bool,
+    pub opened_at: Instant,
+    pub dropped: bool,
+    pub queue: VecDeque<LiveEvent>,
+    pub last_conn: Option<Connection>,
+    /// `OnlineStatus::set_online`; `None` until asked.
+    pub online: Option<bool>,
+}
+
+impl Default for SessionRt {
+    fn default() -> Self {
+        Self {
+            open: false,
+            opened_at: Instant::now(),
+            dropped: false,
+            queue: VecDeque::new(),
+            last_conn: None,
+            online: None,
+        }
+    }
+}
+
+/// A push the mock made: for its account, to its address.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PushRecord {
+    pub seq: u64,
+    pub account: String,
+    pub endpoint: Option<String>,
+    pub payload: String,
+    pub date: i32,
+}
+
+/// What a push carries (the payload, as JSON text). `kind`: `message` (a
+/// new message), `update` (read, edited or deleted elsewhere: the chat's
+/// group as it stands, maybe with no notices: take it down) or `wake`
+/// (nothing: connect and ask `notices`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PushPayload {
+    pub mock: u32,
+    pub kind: String,
+    pub account: String,
+    #[serde(default)]
+    pub chat_id: Option<String>,
+    #[serde(default)]
+    pub groups: Vec<PushGroup>,
+}
+
+/// A `NoticeGroup` that also decodes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PushGroup {
+    pub account: String,
+    pub group: i32,
+    pub chat_id: String,
+    pub title: String,
+    pub is_group: bool,
+    pub notices: Vec<PushNotice>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PushNotice {
+    pub id: i32,
+    pub date: i32,
+    pub sender: String,
+    pub text: String,
+    pub silent: bool,
+}
+
+impl From<NoticeGroup> for PushGroup {
+    fn from(group: NoticeGroup) -> Self {
+        Self {
+            account: group.account,
+            group: group.group,
+            chat_id: group.chat_id,
+            title: group.title,
+            is_group: group.is_group,
+            notices: group
+                .notices
+                .into_iter()
+                .map(|n| PushNotice {
+                    id: n.id,
+                    date: n.date,
+                    sender: n.sender,
+                    text: n.text,
+                    silent: n.silent,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<PushGroup> for NoticeGroup {
+    fn from(group: PushGroup) -> Self {
+        Self {
+            account: group.account,
+            group: group.group,
+            chat_id: group.chat_id,
+            title: group.title,
+            is_group: group.is_group,
+            notices: group
+                .notices
+                .into_iter()
+                .map(|n| Notice {
+                    id: n.id,
+                    date: n.date,
+                    sender: n.sender,
+                    text: n.text,
+                    silent: n.silent,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Runtime {
+    pub sessions: HashMap<String, SessionRt>,
+    pub pushes: Vec<PushRecord>,
+    pub push_seq: u64,
+    /// Pushes to hand to a local HTTP endpoint, after the lock is let go.
+    pub deliveries: Vec<(String, String)>,
+}
+
+/// Who looks: a user, and for A the session (this device) if any.
+#[derive(Debug, Clone, Copy)]
+pub struct Who<'a> {
+    pub user: &'a str,
+    pub account: Option<&'a str>,
+}
+
+impl<'a> Who<'a> {
+    pub fn device(account: &'a str) -> Self {
+        Self {
+            user: A,
+            account: Some(account),
+        }
+    }
+
+    pub fn user(user: &'a str) -> Self {
+        Self {
+            user,
+            account: None,
+        }
+    }
+}
+
+/// What a new message carries.
+#[derive(Debug, Clone, Default)]
+pub struct Content {
+    pub text: String,
+    pub entities: Vec<Entity>,
+    pub media: Option<Media>,
+    pub reply_to: Option<u64>,
+    pub forward: Option<Forward>,
+    pub album: Option<String>,
+    pub poll: Option<PollData>,
+    pub schedule: Option<Schedule>,
+    pub silent: bool,
+    pub saved_from: Option<String>,
+}
+
+impl Content {
+    /// Text with its markdown made entities.
+    pub fn text(source: &str) -> Self {
+        let (text, entities) = format::parse(source);
+        Self {
+            text,
+            entities,
+            ..Self::default()
+        }
+    }
+}
+
+/// The world and the process's own state, behind one lock.
+pub struct State {
+    pub root: PathBuf,
+    pub world: World,
+    pub rt: Runtime,
+}
+
+fn system_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+fn bad(text: impl Into<String>) -> Error {
+    Error::new(text)
+}
+
+/// A message id from the page.
+pub fn mid(id: &str) -> Result<u64> {
+    id.parse()
+        .map_err(|_| bad(format!("Not a message id: {id:?}")))
+}
+
+impl State {
+    /// The world kept under `root`, or a new one.
+    pub fn load(root: &Path) -> Self {
+        let path = root.join("world.json");
+        let world = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<World>(&bytes).ok());
+        let mut state = Self {
+            root: root.to_owned(),
+            world: World::default(),
+            rt: Runtime::default(),
+        };
+        match world {
+            Some(world) => state.world = world,
+            None => state.reset(&Setup::default()),
+        }
+        state
+    }
+
+    /// Writes the world to `<root>/world.json` (a new file, then renamed).
+    pub fn save(&self) {
+        let _ = std::fs::create_dir_all(&self.root);
+        let path = self.root.join("world.json");
+        let temp = self.root.join("world.json.tmp");
+        if let Ok(bytes) = serde_json::to_vec(&self.world) {
+            if std::fs::write(&temp, bytes).is_ok() {
+                let _ = std::fs::rename(&temp, &path);
+            }
+        }
+    }
+
+    pub fn now(&self) -> i32 {
+        (system_now() + self.world.clock_offset) as i32
+    }
+
+    // -----------------------------------------------------------------
+    // Setup.
+
+    /// A new world: the seeded chats, A logged in (unless `logged_out`).
+    pub fn reset(&mut self, setup: &Setup) {
+        let settings = Settings {
+            password: setup.password.clone(),
+            ..Settings::default()
+        };
+        self.world = World {
+            settings,
+            next_file: 1,
+            ..World::default()
+        };
+        self.rt = Runtime::default();
+        let _ = std::fs::remove_dir_all(self.root.join("files"));
+        let _ = std::fs::remove_dir_all(self.root.join("uploads"));
+        self.world.online.insert(B.into(), true);
+        self.world.online.insert(C.into(), true);
+        self.world.a_seen = self.now();
+
+        let dialogs = if setup.dialogs.is_empty() {
+            vec!["plain".to_owned()]
+        } else {
+            setup.dialogs.clone()
+        };
+        for dialog in dialogs {
+            let key = if dialog == "encrypted" {
+                keys::ENCRYPTED
+            } else {
+                keys::DIRECT
+            };
+            let mut chat = ChatData::new(key, ChatKind::Dialog, "", &[A, B], A);
+            chat.dialog = Some(dialog);
+            chat.username = "b_mock".into();
+            self.world.chats.insert(key.into(), chat);
+        }
+        let mut group = ChatData::new(keys::GROUP, ChatKind::Group, "Test group", &[A, B], B);
+        group.username = "test_group".into();
+        self.world.chats.insert(keys::GROUP.into(), group);
+        let channel_members: &[&str] = if setup.not_in_channel { &[B] } else { &[B, A] };
+        let mut channel = ChatData::new(
+            keys::CHANNEL,
+            ChatKind::Channel,
+            "Test channel",
+            channel_members,
+            B,
+        );
+        channel.username = "test_channel".into();
+        channel.description = "The mock network's test channel".into();
+        channel.discussion = Some(keys::CHANNEL.into());
+        self.world.chats.insert(keys::CHANNEL.into(), channel);
+        let mut forum = ChatData::new(keys::FORUM, ChatKind::Group, "Test forum", &[A, B], B);
+        forum.username = "test_forum".into();
+        forum.forum = true;
+        forum.topics.insert(1, "General".into());
+        forum.topics.insert(2, "Test topic".into());
+        self.world.chats.insert(keys::FORUM.into(), forum);
+        for user in [A, B, C] {
+            let key = notes_key(user);
+            let chat = ChatData::new(&key, ChatKind::Saved, "Saved Messages", &[user], user);
+            self.world.chats.insert(key, chat);
+        }
+        // The channel has a post, read by A.
+        let _ = self.post(
+            Who::user(B),
+            keys::CHANNEL,
+            None,
+            Content::text("Welcome to the test channel"),
+        );
+        let last = self.world.chats[keys::CHANNEL].next_id - 1;
+        if let Some(channel) = self.world.chats.get_mut(keys::CHANNEL) {
+            channel.member(A).read = last;
+        }
+        self.seed_packs();
+        if !setup.logged_out {
+            let account = setup.account.clone().unwrap_or_else(|| A.into());
+            self.world.sessions.insert(
+                account.clone(),
+                SessionData {
+                    account,
+                    ..SessionData::default()
+                },
+            );
+        }
+        self.rt.pushes.clear();
+    }
+
+    fn seed_packs(&mut self) {
+        let mut stickers = Vec::new();
+        for (index, emoji) in ["😺", "🐶", "🦊"].into_iter().enumerate() {
+            let bytes = samples::png(128, 128, index as u8 + 3);
+            let id = self.store_bytes(&format!("sticker{index}.png"), "image/png", &bytes);
+            stickers.push((id, emoji.to_owned()));
+        }
+        self.world.packs.push(PackData {
+            id: format::CUSTOM_EMOJI.2.into(),
+            name: "test_pack".into(),
+            title: "Test pack".into(),
+            stickers,
+        });
+        let bytes = samples::png(128, 128, 9);
+        let id = self.store_bytes("other.png", "image/png", &bytes);
+        self.world.packs.push(PackData {
+            id: "other_pack".into(),
+            name: "other_pack".into(),
+            title: "Other pack".into(),
+            stickers: vec![(id, "🌵".into())],
+        });
+    }
+
+    /// Adds `count` older-looking messages, alternately from B and A, all
+    /// read and delivered, to the chat (for paging).
+    pub fn seed_history(&mut self, key: &str, count: usize) -> Result<()> {
+        let now = self.now();
+        let chat = self.chat_mut(key)?;
+        let members = chat.members.clone();
+        for n in 0..count {
+            let from = if n % 2 == 0 {
+                members.iter().find(|m| m.as_str() != A).cloned()
+            } else {
+                Some(A.to_owned())
+            }
+            .unwrap_or_else(|| A.to_owned());
+            let id = chat.next_id;
+            chat.next_id += 1;
+            chat.messages.push(Msg {
+                id,
+                from,
+                text: format!("history {}", n + 1),
+                date: now - (count - n) as i32,
+                ..Msg::default()
+            });
+        }
+        let last = chat.next_id - 1;
+        for member in members {
+            let m = chat.member(&member);
+            m.read = last;
+            m.delivered = last;
+        }
+        self.world.seq += 1;
+        let seq = self.world.seq;
+        self.chat_mut(key)?.last_seq = seq;
+        self.refresh(key);
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------
+    // Lookups.
+
+    pub fn chat(&self, key: &str) -> Result<&ChatData> {
+        self.world
+            .chats
+            .get(key)
+            .ok_or_else(|| bad(format!("No chat {key}")))
+    }
+
+    pub fn chat_mut(&mut self, key: &str) -> Result<&mut ChatData> {
+        self.world
+            .chats
+            .get_mut(key)
+            .ok_or_else(|| bad(format!("No chat {key}")))
+    }
+
+    /// A session of A, logged in.
+    pub fn session(&self, account: &str) -> Result<&SessionData> {
+        self.world
+            .sessions
+            .get(account)
+            .ok_or_else(|| bad(format!("No account {account}")))
+    }
+
+    fn session_mut(&mut self, account: &str) -> Result<&mut SessionData> {
+        self.world
+            .sessions
+            .get_mut(account)
+            .ok_or_else(|| bad(format!("No account {account}")))
+    }
+
+    /// The chat key and thread an A chat id names.
+    pub fn parse_chat(&self, account: &str, chat_id: &str) -> Result<(String, Option<String>)> {
+        let rest = chat_id
+            .strip_prefix(account)
+            .and_then(|r| r.strip_prefix(':'))
+            .ok_or_else(|| bad(format!("Not a chat of {account}: {chat_id}")))?;
+        let (key, thread) = match rest.split_once('~') {
+            Some((key, thread)) => (key, Some(thread.to_owned())),
+            None => (rest, None),
+        };
+        self.chat(key)?;
+        Ok((key.to_owned(), thread))
+    }
+
+    /// The id `who` knows the chat by.
+    pub fn chat_id(who: Who, key: &str, thread: Option<&str>) -> String {
+        let base = match who.account {
+            Some(account) => format!("{account}:{key}"),
+            None => key.to_owned(),
+        };
+        match thread {
+            Some(thread) => format!("{base}~{thread}"),
+            None => base,
+        }
+    }
+
+    pub fn online(&self, user: &str) -> bool {
+        if user == A {
+            return self.a_online();
+        }
+        self.world.online.get(user).copied().unwrap_or(false)
+    }
+
+    /// Whether A's client is connected anywhere (and shows online).
+    pub fn a_connected(&self) -> bool {
+        self.rt
+            .sessions
+            .iter()
+            .any(|(account, rt)| rt.open && !rt.dropped && self.logged_in(account))
+    }
+
+    fn a_online(&self) -> bool {
+        self.rt.sessions.iter().any(|(account, rt)| {
+            rt.open
+                && !rt.dropped
+                && rt.online != Some(false)
+                && self
+                    .world
+                    .sessions
+                    .get(account)
+                    .is_some_and(|s| !s.ghost && !s.logged_out)
+        })
+    }
+
+    pub fn logged_in(&self, account: &str) -> bool {
+        self.world
+            .sessions
+            .get(account)
+            .is_some_and(|s| !s.logged_out)
+    }
+
+    /// A user's presence as others see it.
+    pub fn presence(&self, user: &str) -> Presence {
+        if self.online(user) {
+            Presence::Online
+        } else if user == A {
+            Presence::Offline {
+                was_online: self.world.a_seen,
+            }
+        } else {
+            Presence::Offline {
+                was_online: self.now() - 60,
+            }
+        }
+    }
+
+    fn read_mark(&self, chat: &ChatData, who: Who) -> u64 {
+        let network = chat.users.get(who.user).map_or(0, |m| m.read);
+        let local = who
+            .account
+            .and_then(|a| self.world.sessions.get(a))
+            .and_then(|s| s.local_read.get(&chat.key).copied())
+            .unwrap_or(0);
+        network.max(local)
+    }
+
+    fn kept_for(&self, chat: &ChatData, m: &Msg, who: Who) -> bool {
+        let Some(account) = who.account else {
+            return false;
+        };
+        m.from != who.user
+            && m.deleted_by.as_deref() != Some(who.user)
+            && !self
+                .world
+                .sessions
+                .get(account)
+                .is_some_and(|s| s.cleared.contains(&format!("{}/{}", chat.key, m.id)))
+    }
+
+    /// Whether `who` sees the message in the chat, or in `thread`.
+    pub fn visible(&self, chat: &ChatData, m: &Msg, who: Who, thread: Option<&str>) -> bool {
+        if m.scheduled.is_some() || (m.pending && m.from != who.user) {
+            return false;
+        }
+        if m.hidden_for.contains(who.user) {
+            return false;
+        }
+        match thread {
+            Some(thread) => {
+                if m.thread.as_deref() != Some(thread) {
+                    return false;
+                }
+            }
+            None => {
+                if m.thread.as_deref().is_some_and(|t| t.starts_with('c')) {
+                    return false;
+                }
+            }
+        }
+        !m.deleted || self.kept_for(chat, m, who)
+    }
+
+    fn unread(&self, chat: &ChatData, who: Who, thread: Option<&str>) -> i32 {
+        let mark = self.read_mark(chat, who);
+        chat.messages
+            .iter()
+            .filter(|m| {
+                m.id > mark
+                    && m.from != who.user
+                    && !m.deleted
+                    && self.visible(chat, m, who, thread)
+            })
+            .count() as i32
+    }
+
+    fn receipt_of(&self, chat: &ChatData, m: &Msg) -> Receipt {
+        let mut others = chat.others(&m.from).peekable();
+        if others.peek().is_none() {
+            return Receipt::Read;
+        }
+        let (mut read, mut delivered) = (false, false);
+        for other in others {
+            let member = chat.users.get(other).cloned().unwrap_or_default();
+            read |= member.read >= m.id;
+            delivered |= member.delivered >= m.id;
+        }
+        if read {
+            Receipt::Read
+        } else if delivered {
+            Receipt::Delivered
+        } else {
+            Receipt::Sent
+        }
+    }
+
+    /// The text a chat list shows for a message.
+    fn line_of(m: &Msg) -> String {
+        if !m.text.is_empty() {
+            return m.text.clone();
+        }
+        if let Some(poll) = &m.poll {
+            return format!("📊 {}", poll.question);
+        }
+        match m.media.as_ref().map(|media| media.kind) {
+            Some(MediaKind::Photo) => "Photo",
+            Some(MediaKind::Video) => "Video",
+            Some(MediaKind::Animation) => "GIF",
+            Some(MediaKind::Sticker) => "Sticker",
+            Some(MediaKind::Voice) => "Voice message",
+            Some(MediaKind::VideoNote) => "Video message",
+            Some(MediaKind::Audio) => "Music",
+            Some(MediaKind::Document) => "File",
+            None => "",
+        }
+        .into()
+    }
+
+    /// The chat's row as `who` sees it.
+    pub fn preview(&self, chat: &ChatData, who: Who) -> ChatPreview {
+        let last = chat
+            .messages
+            .iter()
+            .rev()
+            .find(|m| !m.deleted && self.visible(chat, m, who, None));
+        let member = chat.users.get(who.user).cloned().unwrap_or_default();
+        let read_outbox = chat
+            .others(who.user)
+            .filter_map(|o| chat.users.get(o).map(|m| m.read))
+            .max()
+            .unwrap_or(0);
+        let order = if member.pinned {
+            1_000_000_000_000_000 + member.pin_seq
+        } else {
+            chat.last_seq
+        };
+        ChatPreview {
+            id: Self::chat_id(who, &chat.key, None),
+            text: last.map(Self::line_of).unwrap_or_default(),
+            date: last.map_or(0, |m| m.date),
+            unread: self.unread(chat, who, None),
+            receipt: match last {
+                Some(m) if m.from == who.user => self.receipt_of(chat, m),
+                _ => Receipt::None,
+            },
+            draft: member.draft.clone(),
+            photo: None,
+            mini: None,
+            title: chat.title_for(who.user),
+            kind: chat.kind,
+            pinned: member.pinned,
+            archived: member.archived,
+            order: order.to_string(),
+            muted: member.muted,
+            folders: Vec::new(),
+            marked_unread: member.marked_unread,
+            read_outbox: if read_outbox == 0 {
+                String::new()
+            } else {
+                read_outbox.to_string()
+            },
+            auto_delete: chat.auto_delete,
+            can_delete_for_all: chat.kind == ChatKind::Dialog || chat.owner == who.user,
+            forum: chat.forum,
+            thread: last.and_then(|m| m.thread.clone()),
+            scheduled: chat
+                .messages
+                .iter()
+                .any(|m| m.scheduled.is_some() && m.from == who.user),
+        }
+    }
+
+    /// Whether the chat is in `user`'s list.
+    pub fn listed(&self, chat: &ChatData, user: &str) -> bool {
+        chat.members.iter().any(|m| m == user)
+            && chat.request_for.as_deref() != Some(user)
+            && (chat.kind != ChatKind::Saved || !chat.messages.is_empty())
+    }
+
+    /// `who`'s chat list, first first.
+    pub fn previews(&self, who: Who) -> Vec<ChatPreview> {
+        let mut rows: Vec<_> = self
+            .world
+            .chats
+            .values()
+            .filter(|chat| self.listed(chat, who.user))
+            .map(|chat| self.preview(chat, who))
+            .collect();
+        rows.sort_by(|x, y| {
+            let key = |p: &ChatPreview| p.order.parse::<u64>().unwrap_or(0);
+            key(y).cmp(&key(x))
+        });
+        rows
+    }
+
+    fn view_poll(poll: &PollData, user: &str) -> Poll {
+        let total = poll.votes.len() as i32;
+        let voted = poll.votes.contains_key(user);
+        let mine = poll.votes.get(user).cloned().unwrap_or_default();
+        let options = poll
+            .options
+            .iter()
+            .enumerate()
+            .map(|(index, text)| {
+                let index = index as i32;
+                let voters = poll.votes.values().filter(|v| v.contains(&index)).count() as i32;
+                PollOption {
+                    id: index,
+                    text: text.clone(),
+                    entities: Vec::new(),
+                    voters,
+                    percent: if total == 0 { 0 } else { voters * 100 / total },
+                    chosen: mine.contains(&index),
+                    pending: false,
+                }
+            })
+            .collect();
+        let shown = poll.quiz && (voted || poll.closed);
+        Poll {
+            id: String::new(),
+            question: poll.question.clone(),
+            question_entities: Vec::new(),
+            options,
+            total,
+            anonymous: poll.anonymous,
+            multiple: poll.multiple,
+            quiz: poll.quiz,
+            correct: if shown {
+                poll.correct.into_iter().collect()
+            } else {
+                Vec::new()
+            },
+            explanation: if shown {
+                poll.explanation.clone()
+            } else {
+                String::new()
+            },
+            explanation_entities: Vec::new(),
+            closed: poll.closed,
+            revocable: !poll.quiz,
+            hidden_results: false,
+            restricted: String::new(),
+            close_date: 0,
+        }
+    }
+
+    fn reactions_of(m: &Msg, user: &str) -> Vec<Reaction> {
+        let mut counts: BTreeMap<&str, (i32, bool)> = BTreeMap::new();
+        for (reactor, emojis) in &m.reactions {
+            for emoji in emojis {
+                let entry = counts.entry(emoji.as_str()).or_default();
+                entry.0 += 1;
+                entry.1 |= reactor == user;
+            }
+        }
+        counts
+            .into_iter()
+            .map(|(emoji, (count, chosen))| Reaction {
+                emoji: emoji.into(),
+                count,
+                chosen,
+                custom: None,
+            })
+            .collect()
+    }
+
+    /// The message as `who` sees it.
+    pub fn view_message(&self, chat: &ChatData, m: &Msg, who: Who) -> Message {
+        let outgoing = m.from == who.user;
+        let media = m.media.clone().map(|mut media| {
+            media.listened = if outgoing {
+                m.listened.iter().any(|u| u != &m.from) || m.opened.iter().any(|u| u != &m.from)
+            } else {
+                m.listened.contains(who.user)
+            };
+            if m.deleted && media.secret {
+                media.destroyed = true;
+            }
+            if m.deleted {
+                media.kept = true;
+            }
+            media
+        });
+        let reply = m
+            .reply_to
+            .and_then(|id| chat.msg(id))
+            .map(|original| Reply {
+                message_id: original.id.to_string(),
+                chat_id: String::new(),
+                sender: name_of(&original.from).into(),
+                text: if original.deleted {
+                    String::new()
+                } else {
+                    Self::line_of(original)
+                },
+            });
+        let comments = (chat.kind == ChatKind::Channel && m.thread.is_none()).then(|| {
+            let thread = format!("c{}", m.id);
+            chat.messages
+                .iter()
+                .filter(|c| c.thread.as_deref() == Some(&thread) && !c.deleted)
+                .count() as i32
+        });
+        Message {
+            id: m.id.to_string(),
+            text: m.text.clone(),
+            entities: m.entities.clone(),
+            big_emoji: None,
+            outgoing,
+            date: m.date,
+            media,
+            sending: m.pending.then_some(Sending::Pending),
+            sender: Some(Sender {
+                id: format!("user:{}", m.from),
+                name: name_of(&m.from).into(),
+            }),
+            reply,
+            forward: m.forward.clone(),
+            album: m.album.clone(),
+            edited: m.edited,
+            reactions: Self::reactions_of(m, who.user),
+            earlier: if who.account.is_some() && !outgoing {
+                m.earlier.clone()
+            } else {
+                Vec::new()
+            },
+            deleted: m.deleted,
+            pinned: m.pinned,
+            thread: m.thread.clone(),
+            comments,
+            poll: m.poll.as_ref().map(|p| Self::view_poll(p, who.user)),
+            scheduled: m.scheduled,
+            link_preview: None,
+            link_media: m.link_media.clone(),
+        }
+    }
+
+    /// The messages `who` sees in the chat (or thread), oldest first.
+    pub fn visible_messages(
+        &self,
+        key: &str,
+        thread: Option<&str>,
+        who: Who,
+    ) -> Result<Vec<Message>> {
+        let chat = self.chat(key)?;
+        Ok(chat
+            .messages
+            .iter()
+            .filter(|m| self.visible(chat, m, who, thread))
+            .map(|m| self.view_message(chat, m, who))
+            .collect())
+    }
+
+    /// A page of history: the newest, or the one before `before`.
+    pub fn page(
+        &self,
+        key: &str,
+        thread: Option<&str>,
+        who: Who,
+        before: Option<u64>,
+    ) -> Result<Vec<Message>> {
+        let all = self.visible_messages(key, thread, who)?;
+        let end = match before {
+            Some(before) => all
+                .iter()
+                .position(|m| m.id.parse::<u64>().unwrap_or(0) >= before)
+                .unwrap_or(all.len()),
+            None => all.len(),
+        };
+        let start = end.saturating_sub(self.world.settings.page);
+        Ok(all[start..end].to_vec())
+    }
+
+    /// The newest message `who` sees with this text (or matching `test`).
+    pub fn find(&self, key: &str, who: Who, test: impl Fn(&Msg) -> bool) -> Option<u64> {
+        let chat = self.chat(key).ok()?;
+        chat.messages
+            .iter()
+            .rev()
+            .find(|m| !m.deleted && test(m) && self.visible_any_thread(chat, m, who))
+            .map(|m| m.id)
+    }
+
+    fn visible_any_thread(&self, chat: &ChatData, m: &Msg, who: Who) -> bool {
+        self.visible(chat, m, who, m.thread.as_deref())
+    }
+
+    // -----------------------------------------------------------------
+    // Live events and pushes.
+
+    /// Hands every open session of A an event made for its account.
+    pub fn tell_a(&mut self, make: impl Fn(&State, &str) -> Option<LiveEvent>) {
+        let accounts: Vec<String> = self
+            .rt
+            .sessions
+            .iter()
+            .filter(|(account, rt)| rt.open && self.logged_in(account))
+            .map(|(account, _)| account.clone())
+            .collect();
+        for account in accounts {
+            if let Some(event) = make(self, &account) {
+                if let Some(rt) = self.rt.sessions.get_mut(&account) {
+                    rt.queue.push_back(event);
+                }
+            }
+        }
+    }
+
+    /// A's chat-list row of the chat changed: tell A's open sessions.
+    pub fn refresh(&mut self, key: &str) {
+        self.tell_a(|state, account| {
+            let chat = state.world.chats.get(key)?;
+            if !state.listed(chat, A) {
+                return None;
+            }
+            Some(LiveEvent::Preview {
+                preview: state.preview(chat, Who::device(account)),
+            })
+        });
+    }
+
+    /// The notification group of a chat for an account, as `notices` would
+    /// make it now (no notices: take it down).
+    pub fn group_now(&self, account: &str, key: &str) -> Option<NoticeGroup> {
+        let chat = self.world.chats.get(key)?;
+        let who = Who::device(account);
+        let preview = self.preview(chat, who);
+        if preview.unread > 0 && !preview.muted && chat.kind != ChatKind::Saved {
+            let messages = self.page(key, None, who, None).unwrap_or_default();
+            Some(notices::group(account, &preview, &messages))
+        } else {
+            Some(NoticeGroup {
+                account: account.into(),
+                group: notices::group_of(&preview.id),
+                chat_id: preview.id,
+                title: preview.title,
+                is_group: chat.kind != ChatKind::Dialog,
+                notices: Vec::new(),
+            })
+        }
+    }
+
+    /// Records a push for each logged-in session of A that is closed and has
+    /// an address: `message` for a new message (not in muted chats),
+    /// `update` for a change elsewhere, `wake` for none.
+    pub fn push(&mut self, key: Option<&str>, kind: &str) {
+        if let Some(key) = key {
+            let ours = self
+                .world
+                .chats
+                .get(key)
+                .is_some_and(|c| c.members.iter().any(|m| m == A));
+            if !ours {
+                return;
+            }
+        }
+        let accounts: Vec<String> = self
+            .world
+            .sessions
+            .values()
+            .filter(|s| !s.logged_out && s.push.is_some())
+            .filter(|s| !self.rt.sessions.get(&s.account).is_some_and(|rt| rt.open))
+            .map(|s| s.account.clone())
+            .collect();
+        for account in accounts {
+            let group = key.and_then(|key| self.group_now(&account, key));
+            if kind == "message" && group.as_ref().is_some_and(|g| g.notices.is_empty()) {
+                continue;
+            }
+            self.push_to(&account, kind, key, group);
+        }
+    }
+
+    /// Records one push for `account`.
+    pub fn push_to(
+        &mut self,
+        account: &str,
+        kind: &str,
+        key: Option<&str>,
+        group: Option<NoticeGroup>,
+    ) {
+        let endpoint = self
+            .world
+            .sessions
+            .get(account)
+            .and_then(|s| s.push.as_ref())
+            .map(|p| p.endpoint.clone());
+        let payload = PushPayload {
+            mock: 1,
+            kind: kind.into(),
+            account: account.into(),
+            chat_id: key.map(|key| Self::chat_id(Who::device(account), key, None)),
+            groups: group.into_iter().map(PushGroup::from).collect(),
+        };
+        let payload = serde_json::to_string(&payload).unwrap_or_default();
+        self.rt.push_seq += 1;
+        let record = PushRecord {
+            seq: self.rt.push_seq,
+            account: account.into(),
+            endpoint: endpoint.clone(),
+            payload: payload.clone(),
+            date: self.now(),
+        };
+        self.rt.pushes.push(record);
+        if let Some(endpoint) = endpoint {
+            if endpoint.starts_with("http://127.0.0.1") || endpoint.starts_with("http://localhost")
+            {
+                self.rt.deliveries.push((endpoint, payload));
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Time passing.
+
+    /// Sends what is due: scheduled messages, auto-deletes, view-once
+    /// media whose timer ran out. Answers whether anything changed.
+    pub fn tick(&mut self) -> bool {
+        let now = self.now();
+        let mut due: Vec<(String, u64)> = Vec::new();
+        let mut expired: Vec<(String, u64)> = Vec::new();
+        for chat in self.world.chats.values() {
+            for m in &chat.messages {
+                match m.scheduled {
+                    Some(Schedule::At { date }) if date <= now => {
+                        due.push((chat.key.clone(), m.id));
+                    }
+                    Some(Schedule::WhenOnline)
+                        if chat.kind == ChatKind::Dialog
+                            && chat.others(&m.from).any(|o| self.online(o)) =>
+                    {
+                        due.push((chat.key.clone(), m.id));
+                    }
+                    _ => {}
+                }
+                if !m.deleted
+                    && (m.expires.is_some_and(|e| e <= now)
+                        || m.destroy_at.is_some_and(|d| d <= now))
+                {
+                    expired.push((chat.key.clone(), m.id));
+                }
+            }
+        }
+        let changed = !due.is_empty() || !expired.is_empty();
+        for (key, id) in due {
+            let _ = self.send_scheduled_now(&key, id);
+        }
+        for (key, id) in expired {
+            if let Some(chat) = self.world.chats.get_mut(&key) {
+                if let Ok(m) = chat.msg_mut(id) {
+                    m.deleted = true;
+                    m.deleted_by = Some(String::new());
+                }
+            }
+            self.tell_a(|_, account| {
+                Some(LiveEvent::Deleted {
+                    chat_id: Self::chat_id(Who::device(account), &key, None),
+                    message_ids: vec![id.to_string()],
+                    kept: vec![id.to_string()],
+                })
+            });
+            self.refresh(&key);
+        }
+        changed
+    }
+
+    // -----------------------------------------------------------------
+    // Messages.
+
+    /// Takes a new message from `who` into the chat; answers its id.
+    pub fn post(
+        &mut self,
+        who: Who,
+        key: &str,
+        thread: Option<String>,
+        content: Content,
+    ) -> Result<u64> {
+        let user = who.user.to_owned();
+        if !self.world.chats.contains_key(key) && key == keys::STRANGER && user == C {
+            let mut chat = ChatData::new(keys::STRANGER, ChatKind::Dialog, "", &[A, C], C);
+            chat.dialog = Some("plain".into());
+            chat.request_for = Some(A.into());
+            self.world.chats.insert(key.into(), chat);
+        }
+        let now = self.now();
+        let pending = who
+            .account
+            .is_some_and(|account| self.rt.sessions.get(account).is_some_and(|rt| rt.dropped));
+        let chat = self.chat_mut(key)?;
+        if !chat.members.contains(&user) {
+            return Err(bad(format!("{} is not in this chat", name_of(&user))));
+        }
+        let comment = thread.as_deref().is_some_and(|t| t.starts_with('c'));
+        if chat.kind == ChatKind::Channel && chat.owner != user && !comment {
+            return Err(bad("You cannot write in this channel"));
+        }
+        if chat.request_for.as_deref() == Some(user.as_str()) {
+            chat.request_for = None;
+        }
+        let id = chat.next_id;
+        chat.next_id += 1;
+        let expires = (chat.auto_delete > 0).then(|| now + chat.auto_delete);
+        chat.messages.push(Msg {
+            id,
+            from: user.clone(),
+            text: content.text,
+            entities: content.entities,
+            date: now,
+            media: content.media,
+            reply_to: content.reply_to,
+            forward: content.forward,
+            album: content.album,
+            poll: content.poll,
+            scheduled: content.schedule,
+            silent: content.silent,
+            thread,
+            pending,
+            saved_from: content.saved_from,
+            expires,
+            ..Msg::default()
+        });
+        if let Some(schedule) = content.schedule {
+            let due = match schedule {
+                Schedule::At { date } => date <= now,
+                Schedule::WhenOnline => {
+                    let chat = self.chat(key)?;
+                    chat.kind == ChatKind::Dialog && chat.others(&user).any(|o| self.online(o))
+                }
+            };
+            if due {
+                self.send_scheduled_now(key, id)?;
+            } else {
+                self.refresh(key);
+            }
+            return Ok(id);
+        }
+        if !pending {
+            self.deliver(who, key, id);
+        } else {
+            self.refresh(key);
+        }
+        Ok(id)
+    }
+
+    /// A message the network took: delivery, events, pushes.
+    fn deliver(&mut self, who: Who, key: &str, id: u64) {
+        self.world.seq += 1;
+        let seq = self.world.seq;
+        let online: Vec<(String, bool)> = self
+            .chat(key)
+            .map(|c| c.members.clone())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|m| {
+                let on = if m == A {
+                    self.a_connected()
+                } else {
+                    self.online(&m)
+                };
+                (m, on)
+            })
+            .collect();
+        let user = who.user.to_owned();
+        let mut stopped = false;
+        if let Ok(chat) = self.chat_mut(key) {
+            chat.last_seq = seq;
+            for (member, on) in &online {
+                if member != &user && *on {
+                    chat.member(member).delivered = id;
+                }
+            }
+            let sender = chat.member(&user);
+            if sender.activity.take().is_some() && user != A {
+                stopped = true;
+            }
+            if who.account.is_some() {
+                sender.draft.clear();
+            }
+        }
+        let thread = self
+            .chat(key)
+            .ok()
+            .and_then(|c| c.msg(id))
+            .and_then(|m| m.thread.clone());
+        if stopped {
+            let name = self.sender_name_in(key, &user);
+            self.tell_a(|_, account| {
+                Some(LiveEvent::Activity(ChatActivity {
+                    chat_id: Self::chat_id(Who::device(account), key, None),
+                    sender_id: format!("user:{user}"),
+                    name: name.clone(),
+                    action: Activity::Cancel,
+                }))
+            });
+        }
+        let from_device = who.account.map(str::to_owned);
+        self.tell_a(|state, account| {
+            if from_device.as_deref() == Some(account) {
+                return None;
+            }
+            let chat = state.world.chats.get(key)?;
+            if chat.request_for.as_deref() == Some(A) || !chat.members.iter().any(|m| m == A) {
+                return None;
+            }
+            let m = chat.msg(id)?;
+            let viewer = Who::device(account);
+            let event_thread = thread.as_deref().filter(|t| t.starts_with('c'));
+            Some(LiveEvent::Message {
+                chat_id: Self::chat_id(viewer, key, event_thread),
+                message: state.view_message(chat, m, viewer),
+            })
+        });
+        self.refresh(key);
+        if user != A {
+            self.push(Some(key), "message");
+        }
+    }
+
+    fn sender_name_in(&self, key: &str, user: &str) -> String {
+        match self.chat(key).map(|c| c.kind) {
+            Ok(ChatKind::Dialog) => String::new(),
+            _ => name_of(user).into(),
+        }
+    }
+
+    fn send_scheduled_now(&mut self, key: &str, id: u64) -> Result<()> {
+        let now = self.now();
+        let from = {
+            let chat = self.chat_mut(key)?;
+            let m = chat.msg_mut(id)?;
+            if m.scheduled.is_none() {
+                return Ok(());
+            }
+            m.scheduled = None;
+            m.date = now;
+            m.from.clone()
+        };
+        // Sent by the network on A's behalf: every session hears of it.
+        self.deliver(Who::user(&from), key, id);
+        Ok(())
+    }
+
+    /// The pending messages of a session go out (its network is back).
+    pub fn flush_pending(&mut self, account: &str) {
+        let mut sent = Vec::new();
+        for chat in self.world.chats.values_mut() {
+            for m in chat.messages.iter_mut() {
+                if m.pending && m.from == A {
+                    m.pending = false;
+                    sent.push((chat.key.clone(), m.id));
+                }
+            }
+        }
+        for (key, id) in sent {
+            self.tell_a(|state, acc| {
+                if acc != account {
+                    return None;
+                }
+                let chat = state.world.chats.get(&key)?;
+                let m = chat.msg(id)?;
+                let viewer = Who::device(acc);
+                Some(LiveEvent::Sent {
+                    chat_id: Self::chat_id(viewer, &key, None),
+                    old_id: id.to_string(),
+                    message: state.view_message(chat, m, viewer),
+                })
+            });
+            self.deliver(Who::user(A), &key, id);
+        }
+    }
+
+    /// Reads up to `upto` in the chat (for `who`; a device in ghost mode
+    /// only here).
+    pub fn read(&mut self, who: Who, key: &str, upto: u64) -> Result<()> {
+        let ghost = who
+            .account
+            .and_then(|a| self.world.sessions.get(a))
+            .is_some_and(|s| s.ghost);
+        let user = who.user.to_owned();
+        if ghost {
+            let account = who.account.unwrap_or_default().to_owned();
+            let session = self.session_mut(&account)?;
+            let local = session.local_read.entry(key.to_owned()).or_default();
+            *local = (*local).max(upto);
+            self.chat_mut(key)?.member(&user).marked_unread = false;
+        } else {
+            let chat = self.chat_mut(key)?;
+            let member = chat.member(&user);
+            member.read = member.read.max(upto);
+            member.delivered = member.delivered.max(upto);
+            member.marked_unread = false;
+        }
+        self.refresh(key);
+        if user == A && who.account.is_none() {
+            self.push(Some(key), "update");
+        }
+        Ok(())
+    }
+
+    /// Reads the whole chat.
+    pub fn read_all(&mut self, who: Who, key: &str) -> Result<()> {
+        let last = self
+            .chat(key)?
+            .messages
+            .iter()
+            .filter(|m| m.scheduled.is_none() && !m.pending)
+            .map(|m| m.id)
+            .max()
+            .unwrap_or(0);
+        self.read(who, key, last)
+    }
+
+    pub fn edit(&mut self, who: Who, key: &str, id: u64, source: &str) -> Result<Message> {
+        let (text, entities) = format::parse(source);
+        {
+            let chat = self.chat_mut(key)?;
+            let m = chat.msg_mut(id)?;
+            if m.from != who.user {
+                return Err(bad("Only your own messages can be edited"));
+            }
+            let old = std::mem::replace(&mut m.text, text.clone());
+            if old != text {
+                m.earlier.push(old);
+            }
+            m.entities = entities.clone();
+            m.edited = true;
+            if let Some(media) = m.media.as_mut() {
+                media.caption = text.clone();
+            }
+        }
+        self.message_changed(who, key, id);
+        let chat = self.chat(key)?;
+        let m = chat.msg(id).ok_or_else(|| bad("gone"))?;
+        Ok(self.view_message(chat, m, who))
+    }
+
+    /// Tells A's sessions (but the one that made it) that a message changed.
+    fn message_changed(&mut self, who: Who, key: &str, id: u64) {
+        let from_device = who.account.map(str::to_owned);
+        self.tell_a(|state, account| {
+            if from_device.as_deref() == Some(account) {
+                return None;
+            }
+            let chat = state.world.chats.get(key)?;
+            let m = chat.msg(id)?;
+            let viewer = Who::device(account);
+            let message = state.view_message(chat, m, viewer);
+            Some(LiveEvent::Edited {
+                chat_id: Self::chat_id(viewer, key, None),
+                message_id: id.to_string(),
+                text: message.text,
+                entities: message.entities,
+                media: message.media,
+                poll: message.poll,
+                link_preview: None,
+            })
+        });
+        self.refresh(key);
+        if who.user != A || who.account.is_none() {
+            self.push(Some(key), "update");
+        }
+    }
+
+    pub fn delete(&mut self, who: Who, key: &str, ids: &[u64], revoke: bool) -> Result<()> {
+        let mut gone = Vec::new();
+        let mut kept = Vec::new();
+        {
+            let user = who.user.to_owned();
+            let chat = self.chat_mut(key)?;
+            for id in ids {
+                let index = chat
+                    .messages
+                    .iter()
+                    .position(|m| m.id == *id)
+                    .ok_or_else(|| bad(format!("No message {id}")))?;
+                let m = &mut chat.messages[index];
+                if m.scheduled.is_some() {
+                    chat.messages.remove(index);
+                    gone.push(id.to_string());
+                    continue;
+                }
+                if revoke {
+                    m.deleted = true;
+                    m.deleted_by = Some(user.clone());
+                    if m.from != A && user != A {
+                        kept.push(id.to_string());
+                    }
+                } else {
+                    m.hidden_for.insert(user.clone());
+                }
+                gone.push(id.to_string());
+            }
+        }
+        let from_device = who.account.map(str::to_owned);
+        if revoke || who.user == A {
+            self.tell_a(|_, account| {
+                if from_device.as_deref() == Some(account) {
+                    return None;
+                }
+                Some(LiveEvent::Deleted {
+                    chat_id: Self::chat_id(Who::device(account), key, None),
+                    message_ids: gone.clone(),
+                    kept: kept.clone(),
+                })
+            });
+        }
+        self.refresh(key);
+        if revoke && (who.user != A || who.account.is_none()) {
+            self.push(Some(key), "update");
+        }
+        Ok(())
+    }
+
+    pub fn react(&mut self, who: Who, key: &str, id: u64, emoji: &str, add: bool) -> Result<()> {
+        {
+            let chat = self.chat_mut(key)?;
+            let m = chat.msg_mut(id)?;
+            let mine = m.reactions.entry(who.user.to_owned()).or_default();
+            if add {
+                mine.insert(emoji.to_owned());
+            } else {
+                mine.remove(emoji);
+            }
+            if mine.is_empty() {
+                m.reactions.remove(who.user);
+            }
+        }
+        let from_device = who.account.map(str::to_owned);
+        self.tell_a(|state, account| {
+            if from_device.as_deref() == Some(account) {
+                return None;
+            }
+            let chat = state.world.chats.get(key)?;
+            let m = chat.msg(id)?;
+            Some(LiveEvent::Reactions {
+                chat_id: Self::chat_id(Who::device(account), key, None),
+                message_id: id.to_string(),
+                reactions: Self::reactions_of(m, A),
+                comments: None,
+            })
+        });
+        Ok(())
+    }
+
+    pub fn pin_message(&mut self, who: Who, key: &str, id: u64, pinned: bool) -> Result<()> {
+        self.chat_mut(key)?.msg_mut(id)?.pinned = pinned;
+        let from_device = who.account.map(str::to_owned);
+        self.tell_a(|_, account| {
+            if from_device.as_deref() == Some(account) {
+                return None;
+            }
+            Some(LiveEvent::Pinned {
+                chat_id: Self::chat_id(Who::device(account), key, None),
+                message_id: id.to_string(),
+                pinned,
+            })
+        });
+        Ok(())
+    }
+
+    /// The newest pinned message `who` sees.
+    pub fn pinned_message(&self, key: &str, who: Who) -> Result<Option<Message>> {
+        let chat = self.chat(key)?;
+        Ok(chat
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.pinned && !m.deleted && self.visible(chat, m, who, None))
+            .map(|m| self.view_message(chat, m, who)))
+    }
+
+    /// Someone's activity in a chat. A's goes nowhere in ghost mode.
+    pub fn activity(&mut self, who: Who, key: &str, action: Activity) -> Result<()> {
+        if who.user == A {
+            let ghost = who
+                .account
+                .and_then(|a| self.world.sessions.get(a))
+                .is_some_and(|s| s.ghost);
+            if ghost {
+                return Ok(());
+            }
+        }
+        let user = who.user.to_owned();
+        {
+            let member = self.chat_mut(key)?.member(&user);
+            member.activity_reports += 1;
+            member.activity = (action != Activity::Cancel).then_some(action);
+        }
+        if user != A {
+            let name = self.sender_name_in(key, &user);
+            self.tell_a(|_, account| {
+                Some(LiveEvent::Activity(ChatActivity {
+                    chat_id: Self::chat_id(Who::device(account), key, None),
+                    sender_id: format!("user:{user}"),
+                    name: name.clone(),
+                    action,
+                }))
+            });
+        }
+        Ok(())
+    }
+
+    /// B or C goes online or offline: delivery, presence, sends waiting
+    /// for them.
+    pub fn set_online(&mut self, user: &str, online: bool) {
+        self.world.online.insert(user.to_owned(), online);
+        let mut touched = Vec::new();
+        if online {
+            for chat in self.world.chats.values_mut() {
+                if chat.members.iter().any(|m| m == user) {
+                    let last = chat
+                        .messages
+                        .iter()
+                        .filter(|m| m.scheduled.is_none() && !m.pending)
+                        .map(|m| m.id)
+                        .max()
+                        .unwrap_or(0);
+                    let member = chat.member(user);
+                    if member.delivered < last {
+                        member.delivered = last;
+                        touched.push(chat.key.clone());
+                    }
+                }
+            }
+        }
+        for key in &touched {
+            self.refresh(key);
+        }
+        let status = self.presence(user);
+        let dialogs: Vec<String> = self
+            .world
+            .chats
+            .values()
+            .filter(|c| {
+                c.kind == ChatKind::Dialog
+                    && c.members.iter().any(|m| m == user)
+                    && c.members.iter().any(|m| m == A)
+            })
+            .map(|c| c.key.clone())
+            .collect();
+        for key in dialogs {
+            let status = status.clone();
+            self.tell_a(|_, account| {
+                Some(LiveEvent::Status {
+                    chat_id: Self::chat_id(Who::device(account), &key, None),
+                    status: status.clone(),
+                })
+            });
+        }
+        self.tick();
+    }
+
+    /// Plays (voice, round video) a message; nothing in ghost mode.
+    pub fn listen(&mut self, who: Who, key: &str, id: u64) -> Result<()> {
+        if self.ghost(who) {
+            return Ok(());
+        }
+        self.chat_mut(key)?
+            .msg_mut(id)?
+            .listened
+            .insert(who.user.to_owned());
+        self.message_changed(who, key, id);
+        Ok(())
+    }
+
+    /// Opens view-once media; the network destroys it after its timer.
+    /// In ghost mode the sender is not told (and the timer does not run).
+    pub fn open_secret(&mut self, who: Who, key: &str, id: u64) -> Result<Message> {
+        let ghost = self.ghost(who);
+        let now = self.now();
+        {
+            let m = self.chat_mut(key)?.msg_mut(id)?;
+            let after = m
+                .media
+                .as_ref()
+                .and_then(|media| media.destruct.as_ref())
+                .map_or(0, |d| d.after);
+            if !ghost {
+                m.opened.insert(who.user.to_owned());
+                m.destroy_at.get_or_insert(now + after.max(1));
+            }
+        }
+        if !ghost {
+            let from_device = who.account.map(str::to_owned);
+            self.tell_a(|_, account| {
+                if from_device.as_deref() == Some(account) {
+                    return None;
+                }
+                Some(LiveEvent::Opened {
+                    chat_id: Self::chat_id(Who::device(account), key, None),
+                    message_id: id.to_string(),
+                })
+            });
+        }
+        let chat = self.chat(key)?;
+        let m = chat.msg(id).ok_or_else(|| bad("gone"))?;
+        let mut message = self.view_message(chat, m, who);
+        if let Some(media) = message.media.as_mut() {
+            media.kept = true;
+        }
+        Ok(message)
+    }
+
+    pub fn ghost(&self, who: Who) -> bool {
+        who.account
+            .and_then(|a| self.world.sessions.get(a))
+            .is_some_and(|s| s.ghost)
+    }
+
+    /// Changes `user`'s own marks on a chat (pin, archive, mute, unread,
+    /// draft); A's open sessions hear of it.
+    pub fn set_member(
+        &mut self,
+        user: &str,
+        key: &str,
+        change: impl FnOnce(&mut Member, u64),
+    ) -> Result<()> {
+        self.world.seq += 1;
+        let seq = self.world.seq;
+        change(self.chat_mut(key)?.member(user), seq);
+        self.refresh(key);
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------
+    // Files.
+
+    /// Keeps bytes as a file; answers its id.
+    pub fn store_bytes(&mut self, name: &str, mime: &str, bytes: &[u8]) -> i32 {
+        let id = self.world.next_file.max(1);
+        self.world.next_file = id + 1;
+        let dir = self.root.join("files");
+        let _ = std::fs::create_dir_all(&dir);
+        let path = format!("{id}");
+        let _ = std::fs::write(dir.join(&path), bytes);
+        self.world.files.insert(
+            id,
+            FileData {
+                name: name.into(),
+                mime: mime.into(),
+                size: bytes.len() as u64,
+                path,
+                sha256: samples::sha256(bytes),
+            },
+        );
+        id
+    }
+
+    /// Generates a file of `size` bytes; answers its id.
+    pub fn store_generated(&mut self, name: &str, mime: &str, size: u64) -> Result<i32> {
+        let id = self.world.next_file.max(1);
+        self.world.next_file = id + 1;
+        let dir = self.root.join("files");
+        std::fs::create_dir_all(&dir).map_err(|e| bad(e.to_string()))?;
+        let path = format!("{id}");
+        let sha256 = samples::write_generated(&dir.join(&path), size, id as u64 * 7919)
+            .map_err(|e| bad(e.to_string()))?;
+        self.world.files.insert(
+            id,
+            FileData {
+                name: name.into(),
+                mime: mime.into(),
+                size,
+                path,
+                sha256,
+            },
+        );
+        Ok(id)
+    }
+
+    /// Takes an upload part's file as a file of its own.
+    pub fn store_part(&mut self, part: &str, name: &str, mime: &str) -> Result<i32> {
+        let size = *self
+            .world
+            .uploads
+            .get(part)
+            .ok_or_else(|| bad(format!("No upload part {part}")))?;
+        let source = self.root.join("uploads").join(part);
+        let id = self.world.next_file.max(1);
+        self.world.next_file = id + 1;
+        let dir = self.root.join("files");
+        std::fs::create_dir_all(&dir).map_err(|e| bad(e.to_string()))?;
+        let path = format!("{id}");
+        std::fs::rename(&source, dir.join(&path)).map_err(|e| bad(e.to_string()))?;
+        self.world.uploads.remove(part);
+        let sha256 = samples::sha256_file(&dir.join(&path)).map_err(|e| bad(e.to_string()))?;
+        self.world.files.insert(
+            id,
+            FileData {
+                name: name.into(),
+                mime: mime.into(),
+                size,
+                path,
+                sha256,
+            },
+        );
+        Ok(id)
+    }
+
+    pub fn file_path(&self, file_id: i32) -> Result<PathBuf> {
+        let file = self
+            .world
+            .files
+            .get(&file_id)
+            .ok_or_else(|| bad(format!("No file {file_id}")))?;
+        Ok(self.root.join("files").join(&file.path))
+    }
+
+    /// A media record for a stored file.
+    pub fn media_for(&self, kind: MediaKind, file_id: i32) -> Media {
+        let file = self.world.files.get(&file_id).cloned();
+        let (name, mime, size) = file.map_or((String::new(), String::new(), 0), |f| {
+            (f.name, f.mime, f.size as i64)
+        });
+        Media {
+            kind,
+            file_id,
+            thumb_file_id: None,
+            mini: None,
+            width: 0,
+            height: 0,
+            duration: 0,
+            name,
+            mime,
+            size,
+            caption: String::new(),
+            secret: false,
+            spoiler: false,
+            destruct: None,
+            kept: false,
+            waveform: Vec::new(),
+            destroyed: false,
+            set_id: None,
+            listened: false,
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Sessions and login.
+
+    pub fn account(&self, account: &str) -> Account {
+        let who = Who::device(account);
+        Account {
+            id: account.into(),
+            title: "A".into(),
+            network: crm_chat_core::Network::Telegram,
+            chats: self
+                .previews(who)
+                .into_iter()
+                .map(|p| Chat {
+                    id: p.id,
+                    title: p.title,
+                    kind: p.kind,
+                })
+                .collect(),
+        }
+    }
+
+    /// Opens a session (restore, or a finished login): connecting, then
+    /// ready; what reached A meanwhile is delivered.
+    pub fn open_session(&mut self, account: &str) {
+        let rt = self.rt.sessions.entry(account.to_owned()).or_default();
+        rt.open = true;
+        rt.opened_at = Instant::now();
+        rt.dropped = false;
+        rt.queue.clear();
+        rt.last_conn = None;
+        for chat in self.world.chats.values_mut() {
+            if chat.members.iter().any(|m| m == A) {
+                let last = chat
+                    .messages
+                    .iter()
+                    .filter(|m| m.scheduled.is_none() && !m.pending)
+                    .map(|m| m.id)
+                    .max()
+                    .unwrap_or(0);
+                let member = chat.member(A);
+                member.delivered = member.delivered.max(last);
+            }
+        }
+    }
+
+    /// Closes every session (the app closed).
+    pub fn close_sessions(&mut self) {
+        for rt in self.rt.sessions.values_mut() {
+            rt.open = false;
+            rt.queue.clear();
+            rt.last_conn = None;
+        }
+        self.world.a_seen = self.now();
+    }
+
+    pub fn connection(&self, account: &str, connect: Duration) -> Result<Connection> {
+        let session = self.session(account)?;
+        if session.logged_out {
+            return Ok(Connection::LoggedOut);
+        }
+        let Some(rt) = self.rt.sessions.get(account) else {
+            return Ok(Connection::Connecting);
+        };
+        Ok(if !rt.open {
+            Connection::Connecting
+        } else if rt.dropped {
+            Connection::WaitingForNetwork
+        } else if rt.opened_at.elapsed() < connect {
+            Connection::Connecting
+        } else {
+            Connection::Ready
+        })
+    }
+
+    fn qr_link(&mut self, id: &str) -> String {
+        let now = system_now();
+        let login = self.world.logins.entry(id.to_owned()).or_default();
+        login.links += 1;
+        login.link_at = now;
+        login.link = format!("tg://login?token=mock-{id}-{}", login.links);
+        login.link.clone()
+    }
+
+    pub fn begin_login(&mut self, id: &str, step: &str) -> AuthStep {
+        self.world.logins.insert(
+            id.to_owned(),
+            LoginData {
+                step: step.into(),
+                ..LoginData::default()
+            },
+        );
+        match step {
+            "qr" => AuthStep::Qr {
+                id: id.into(),
+                link: self.qr_link(id),
+            },
+            "code" => AuthStep::Code { id: id.into() },
+            _ => AuthStep::Window { id: id.into() },
+        }
+    }
+
+    /// The login is done: a session for `id`, open.
+    pub fn finish_login(&mut self, id: &str) -> AuthStep {
+        self.world.logins.remove(id);
+        self.world.sessions.insert(
+            id.to_owned(),
+            SessionData {
+                account: id.into(),
+                ..SessionData::default()
+            },
+        );
+        self.open_session(id);
+        AuthStep::Authorized {
+            account: self.account(id),
+        }
+    }
+
+    pub fn poll_login(&mut self, id: &str) -> Result<AuthStep> {
+        if self.logged_in(id) {
+            return Ok(AuthStep::Authorized {
+                account: self.account(id),
+            });
+        }
+        let login = self
+            .world
+            .logins
+            .get(id)
+            .cloned()
+            .ok_or_else(|| bad(format!("No login under way for {id}")))?;
+        if login.approved {
+            return Ok(self.finish_login(id));
+        }
+        Ok(match login.step.as_str() {
+            "qr" => {
+                let link = if system_now() - login.link_at >= self.world.settings.qr_seconds {
+                    self.qr_link(id)
+                } else {
+                    login.link
+                };
+                AuthStep::Qr {
+                    id: id.into(),
+                    link,
+                }
+            }
+            "code" => AuthStep::Code { id: id.into() },
+            "password" => AuthStep::Password { id: id.into() },
+            _ => AuthStep::Window { id: id.into() },
+        })
+    }
+
+    /// Approves a QR login: the one showing `link`, or any.
+    pub fn approve_qr(&mut self, link: Option<&str>) -> Result<()> {
+        let login = self
+            .world
+            .logins
+            .values_mut()
+            .find(|l| l.step == "qr" && link.is_none_or(|link| l.link == link))
+            .ok_or_else(|| bad("No QR login shows that code"))?;
+        login.approved = true;
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------
+    // What the control port shows of a chat to a peer.
+
+    /// Per message: who read, played, opened it, its reactions and votes by
+    /// user, whether it was sent silently.
+    pub fn marks(&self, key: &str, who: Who, thread: Option<&str>) -> Result<serde_json::Value> {
+        let chat = self.chat(key)?;
+        let marks: Vec<serde_json::Value> = chat
+            .messages
+            .iter()
+            .filter(|m| self.visible(chat, m, who, thread))
+            .map(|m| {
+                let read_by: Vec<&String> = chat
+                    .others(&m.from)
+                    .filter(|o| chat.users.get(*o).is_some_and(|u| u.read >= m.id))
+                    .collect();
+                let delivered_to: Vec<&String> = chat
+                    .others(&m.from)
+                    .filter(|o| chat.users.get(*o).is_some_and(|u| u.delivered >= m.id))
+                    .collect();
+                serde_json::json!({
+                    "id": m.id.to_string(),
+                    "from": m.from,
+                    "text": m.text,
+                    "readBy": read_by,
+                    "deliveredTo": delivered_to,
+                    "playedBy": m.listened,
+                    "openedBy": m.opened,
+                    "reactions": m.reactions,
+                    "votes": m.poll.as_ref().map(|p| p.votes.clone()),
+                    "pollClosed": m.poll.as_ref().map(|p| p.closed),
+                    "silent": m.silent,
+                    "forwarded": m.forward.is_some(),
+                    "replyTo": m.reply_to.map(|r| r.to_string()),
+                    "thread": m.thread,
+                    "pinned": m.pinned,
+                    "kind": m.media.as_ref().map(|media| media.kind),
+                    "fileId": m.media.as_ref().map(|media| media.file_id),
+                    "duration": m.media.as_ref().map(|media| media.duration),
+                    "setId": m.media.as_ref().and_then(|media| media.set_id.clone()),
+                    "sha256": m.media.as_ref().and_then(|media| self.world.files.get(&media.file_id)).map(|f| f.sha256.clone()),
+                })
+            })
+            .collect();
+        Ok(serde_json::Value::Array(marks))
+    }
+
+    /// A's devices' and the network's notification-relevant state, for
+    /// tests: the groups `notices` would answer now for `account`.
+    pub fn notice_groups(&self, account: &str) -> Vec<NoticeGroup> {
+        if !self.logged_in(account) {
+            return Vec::new();
+        }
+        let who = Who::device(account);
+        let mut groups = Vec::new();
+        for chat in self.world.chats.values() {
+            if !self.listed(chat, A) {
+                continue;
+            }
+            let preview = self.preview(chat, who);
+            if notices::unread(std::slice::from_ref(&preview)).is_empty() {
+                continue;
+            }
+            let messages = self.page(&chat.key, None, who, None).unwrap_or_default();
+            groups.push(notices::group(account, &preview, &messages));
+        }
+        groups
+    }
+
+    /// The forward record for a copy of `m` from `key`.
+    pub fn forward_of(&self, key: &str, m: &Msg) -> Forward {
+        if let Some(existing) = &m.forward {
+            return existing.clone();
+        }
+        let channel = self.chat(key).is_ok_and(|c| c.kind == ChatKind::Channel);
+        Forward {
+            from: if channel {
+                self.chat(key).map(|c| c.title.clone()).unwrap_or_default()
+            } else {
+                name_of(&m.from).into()
+            },
+            source: if channel {
+                format!("chat:{key}")
+            } else {
+                format!("user:{}", m.from)
+            },
+            origin: if channel {
+                ForwardOrigin::Channel
+            } else {
+                ForwardOrigin::User
+            },
+            chat_id: key.into(),
+            message_id: m.id.to_string(),
+            saved_chat_id: String::new(),
+            saved_message_id: String::new(),
+        }
+    }
+}

@@ -951,6 +951,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "crm-chat-mock-network"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "crm-chat-core",
+ "crm-chat-network",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+]
+
+[[package]]
 name = "crm-chat-network"
 version = "0.1.0"
 dependencies = [
