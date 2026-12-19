@@ -32,6 +32,7 @@ pub mod session;
 
 mod client;
 mod convert;
+mod push;
 mod store;
 
 pub use client::{Client, Upload, UploadKind, Viewer};

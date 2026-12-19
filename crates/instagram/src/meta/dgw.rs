@@ -44,16 +44,26 @@ pub enum Frame {
     Ping,
     Pong,
     /// Opens (client) or confirms (server) a stream; the payload is JSON.
-    Open { stream: u16, payload: Vec<u8> },
+    Open {
+        stream: u16,
+        payload: Vec<u8>,
+    },
     Data {
         stream: u16,
         seq: u16,
         ack_wanted: bool,
         payload: Vec<u8>,
     },
-    Ack { stream: u16, seq: u16 },
+    Ack {
+        stream: u16,
+        seq: u16,
+    },
     /// A kind this client does not know.
-    Other { kind: u8, stream: u16, payload: Vec<u8> },
+    Other {
+        kind: u8,
+        stream: u16,
+        payload: Vec<u8>,
+    },
 }
 
 fn header(out: &mut Vec<u8>, kind: u8, stream: u16, length: usize) {
@@ -278,7 +288,10 @@ mod tests {
     fn decodes_acks_pings_and_streams() {
         assert_eq!(
             Frame::decode_all(&hex("0c 00 00 02 00 00 12 00")).unwrap(),
-            vec![Frame::Ack { stream: 0, seq: 0x12 }]
+            vec![Frame::Ack {
+                stream: 0,
+                seq: 0x12
+            }]
         );
         assert_eq!(Frame::decode_all(&[0x09]).unwrap(), vec![Frame::Ping]);
         assert_eq!(Frame::decode_all(&[0x0a]).unwrap(), vec![Frame::Pong]);

@@ -3014,6 +3014,7 @@ export const update = AppDef.update({
     return next
   },
   SelectedAccount: ($, { id }) => selectAccount($, id),
+  NotifiedChat: $ => $.run(Commands.TakeNotifiedChat.make()),
   ClickedRefresh: $ => {
     const { model } = $
     return model.fixturePreview ||
@@ -3930,36 +3931,40 @@ export const update = AppDef.update({
     const { model } = known
     const first = accounts[0]
     if (first !== undefined && model.login._tag === 'Editing') {
-      return known
-        .evolve({
-          starting: false,
-          login: Login.Closed(),
-          // readAccount already filled these previews. Leaving status Busy
-          // until a second Refresh kept the list on "Loading chats…" and
-          // kind labels whenever that refresh never finished.
-          status: 'Ready',
-          error: '',
-          accounts,
-          selectedAccountId: first.id,
-          faces: current =>
-            faces === undefined ? current : mergeFaces(current, faces),
-        })
-        .pipe(next =>
-          // Every account's chats share the list: each one's avatars.
-          accounts.reduce(
-            (step, account) =>
-              loadFiles(
-                step,
-                account.id,
-                avatarFiles(
-                  (faces ?? []).filter(face =>
-                    face.id.startsWith(`${account.id}:`),
+      return (
+        known
+          .evolve({
+            starting: false,
+            login: Login.Closed(),
+            // readAccount already filled these previews. Leaving status Busy
+            // until a second Refresh kept the list on "Loading chats…" and
+            // kind labels whenever that refresh never finished.
+            status: 'Ready',
+            error: '',
+            accounts,
+            selectedAccountId: first.id,
+            faces: current =>
+              faces === undefined ? current : mergeFaces(current, faces),
+          })
+          .pipe(next =>
+            // Every account's chats share the list: each one's avatars.
+            accounts.reduce(
+              (step, account) =>
+                loadFiles(
+                  step,
+                  account.id,
+                  avatarFiles(
+                    (faces ?? []).filter(face =>
+                      face.id.startsWith(`${account.id}:`),
+                    ),
                   ),
                 ),
-              ),
-            next,
-          ),
-        )
+              next,
+            ),
+          )
+          // A notification that started the app opens its chat.
+          .run(Commands.TakeNotifiedChat.make())
+      )
     }
     if (
       first === undefined &&
@@ -5485,6 +5490,12 @@ export const BACK_EVENT = 'crm:back'
 export const APP_EVENT = 'crm:app'
 
 /**
+ * A tapped notification has a chat to open, sent by the Android app
+ * (MainActivity.kt). The page asks the app which (`TakeNotifiedChat`).
+ */
+export const NOTIFIED_CHAT_EVENT = 'crm:notified-chat'
+
+/**
  * What Back does here: the message of the control that closes the topmost
  * thing open, as a tap on it would, or none when nothing is open.
  */
@@ -6011,6 +6022,16 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
         ? Message.ChangedVisibility({ visible: detail, at: Date.now() })
         : undefined,
     ),
+    // Before the accounts are back the chat waits in the app; restoring
+    // takes it (CompletedRestore).
+    ...(model.starting
+      ? []
+      : [
+          HtmlSubscription.onCustomEvent(
+            NOTIFIED_CHAT_EVENT,
+            Message.NotifiedChat(),
+          ),
+        ]),
     ...networkChanges(model),
     ...backgroundDownloads(model),
     ...firstLoadPopup(model),

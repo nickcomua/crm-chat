@@ -11,6 +11,8 @@ mod login_window;
 mod messenger;
 mod messenger_login;
 mod networks;
+mod notices;
+mod push;
 mod tiktok;
 mod tiktok_login;
 mod whatsapp;
@@ -30,26 +32,43 @@ fn on_heap<'a, F: Future + Send + 'a>(
     Box::pin(work)
 }
 
-struct TelegramState {
-    client: std::sync::Mutex<Option<std::sync::Arc<crm_chat_telegram::Client>>>,
-}
+/// The process's one Telegram client. TDLib runs one receive loop per
+/// process, so the Tauri commands and Android's push service (`push.rs`),
+/// which may run before any window, share it.
+static TELEGRAM: std::sync::Mutex<Option<std::sync::Arc<crm_chat_telegram::Client>>> =
+    std::sync::Mutex::new(None);
 
-fn client(app: &tauri::AppHandle) -> Result<std::sync::Arc<crm_chat_telegram::Client>, String> {
-    let state = app
-        .try_state::<TelegramState>()
-        .ok_or("Telegram is not running")?;
-    let mut guard = state.client.lock().expect("telegram state");
+/// The Telegram client, opened on `root` (the app data directory's `tdlib`)
+/// if it is not open yet.
+fn telegram_at(
+    root: std::path::PathBuf,
+) -> Result<std::sync::Arc<crm_chat_telegram::Client>, String> {
+    let mut guard = TELEGRAM.lock().expect("telegram state");
     if let Some(client) = guard.as_ref() {
         return Ok(std::sync::Arc::clone(client));
     }
+    let client = std::sync::Arc::new(crm_chat_telegram::Client::open(root)?);
+    // The Android app shows notifications (`push.rs`).
+    if cfg!(target_os = "android") {
+        client.enable_push();
+    }
+    *guard = Some(std::sync::Arc::clone(&client));
+    Ok(client)
+}
+
+/// The Telegram client if this process has opened it.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn telegram_open() -> Option<std::sync::Arc<crm_chat_telegram::Client>> {
+    TELEGRAM.lock().expect("telegram state").clone()
+}
+
+fn client(app: &tauri::AppHandle) -> Result<std::sync::Arc<crm_chat_telegram::Client>, String> {
     let root = app
         .path()
         .app_data_dir()
         .map_err(|_| "could not resolve the desktop data directory".to_owned())?
         .join("tdlib");
-    let client = std::sync::Arc::new(crm_chat_telegram::Client::open(root)?);
-    *guard = Some(std::sync::Arc::clone(&client));
-    Ok(client)
+    telegram_at(root)
 }
 
 fn parse_api_id(value: &str) -> Result<i32, String> {
@@ -1112,9 +1131,6 @@ pub fn run() {
         )
         .plugin(build_stamp())
         .plugin(login_window::plugin())
-        .manage(TelegramState {
-            client: std::sync::Mutex::new(None),
-        })
         .manage(discord::DiscordState::new())
         .register_asynchronous_uri_scheme_protocol(files::SCHEME, |context, request, responder| {
             let app = context.app_handle().clone();

@@ -29,7 +29,9 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), Error> {
 }
 
 /// Reads a JSON file of the account's directory; `None` when it is absent.
-pub(crate) fn read_json<T: for<'de> serde::Deserialize<'de>>(path: &Path) -> Result<Option<T>, Error> {
+pub(crate) fn read_json<T: for<'de> serde::Deserialize<'de>>(
+    path: &Path,
+) -> Result<Option<T>, Error> {
     match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .map(Some)

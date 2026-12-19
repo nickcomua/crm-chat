@@ -864,6 +864,26 @@ export const SetSecure = Command.make(
     }),
 )
 
+/**
+ * The chat a tapped notification opens. The Android app keeps it until the
+ * page takes it (`takeChat` in MainActivity.kt), so a notification that
+ * started the app opens its chat once the accounts are back.
+ */
+export const TakeNotifiedChat = Command.make('TakeNotifiedChat', {}, () =>
+  Effect.sync(() => {
+    const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
+    if (typeof bridge !== 'object' || bridge === null) {
+      return Message.CompletedQuietly()
+    }
+    const take: unknown = Reflect.get(bridge, 'takeChat')
+    const id: unknown =
+      typeof take === 'function' ? Reflect.apply(take, bridge, []) : ''
+    return typeof id === 'string' && id !== ''
+      ? Message.ClickedChat({ id })
+      : Message.CompletedQuietly()
+  }),
+)
+
 /** Keeps the per-device settings in localStorage. */
 export const StoreSettings = Command.make(
   'StoreSettings',

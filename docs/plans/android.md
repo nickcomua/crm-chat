@@ -202,6 +202,105 @@ Kotlin: no capability names it, so the page cannot.
   speak the desktop site's protocols with the identity the login had.
 - Back goes back in the login's page, then closes it; so does the ✕.
 
+## Notifications
+
+New messages on Telegram, WhatsApp, Messenger and Instagram show as Android
+notifications while the app is closed, through a UnifiedPush distributor
+such as Sunup: no server of ours, and no Google services. The distributor
+gives the app a Web Push address (an endpoint and its keys) per account; the
+app gives it to the network as the network's web client registers a
+browser's. The network then sends the account's pushes to the distributor's
+server (Mozilla's, for Sunup), and the distributor wakes the app.
+
+Telegram and Meta encrypt their pushes as `aesgcm` (the older Web Push
+draft), whose salt and key travel in the HTTP headers `Encryption` and
+`Crypto-Key`. Sunup drops them; the fork at
+[github.com/nickcomua/sunup](https://github.com/nickcomua/sunup) puts them
+before the body, as the UnifiedPush gateways do. The app keeps its own
+Web Push keys (`PushKeys.kt`, in place of the connector's key manager) and
+decrypts both `aesgcm` so framed and `aes128gcm` (RFC 8291):
+
+- A Telegram push it reads goes to TDLib as it is
+  (`processPushNotification`), which shows it without connecting first.
+- A push it cannot read (upstream Sunup, or keys from before the app kept
+  its own) still says "this account has something": the app connects the
+  account, waits until it has caught up, and shows what is unread.
+- An Instagram push it reads is shown at once from what it says (the text,
+  the sender's username and ids, the thread's legacy id; see
+  `crates/instagram/src/push.rs`) and the chat list the app keeps
+  (`Accounts::pushed`, JNI `networkPushed`), joining the chat's
+  notification if it is up. Then the account connects as for any push, to
+  bring the notifications up to date; the chat just shown stays up even if
+  Instagram does not count it unread yet. A push for a chat not kept yet,
+  or not a message, is left to that catch-up.
+- WhatsApp's and Messenger's pushes are not read yet: they wake the
+  account.
+
+- `Pushes.kt` picks the distributor (the one installed) at start and
+  registers one UnifiedPush instance per account: a Telegram account by
+  its folder under `tdlib/`, the others as `network:account`. When the app
+  goes to the background it registers new accounts and unregisters those
+  logged out. With no distributor installed the app says so once.
+- `PushReceiver.kt`, the app's own UnifiedPush receiver (the connector's
+  stands back for it), gets the address and the pushes. The address goes to
+  the account's client, which keeps it in the account's folder
+  (`push.json`) and registers it whenever the account is connected, so an
+  address that arrives while it is not is not lost:
+  - Telegram: TDLib's `registerDevice` (`deviceTokenWebPush`),
+    `crates/telegram/src/push.rs`.
+  - WhatsApp: an IQ in `urn:xmpp:whatsapp:push` with a `web` config, as
+    WhatsApp Web sends it, `crates/whatsapp/src/push.rs`.
+  - Messenger: `/push/register/service_worker/` on facebook.com for the
+    chats that are not end-to-end encrypted, and the WhatsApp IQ on the
+    encrypted chats' connection for those (`E2ee::register_push`),
+    `crates/messenger/src/push.rs`. Facebook takes both, but in a test on
+    2026-12-19 no push came for a message in an encrypted chat (most
+    Messenger chats are). mautrix-meta dropped the second registration in
+    September 2026: "Cookie-only Messenger sessions cannot register native
+    encrypted push notifications" (its PR #351).
+  - Instagram: `/api/v1/web/push/register/` on instagram.com,
+    `crates/instagram/src/push.rs`.
+
+  WhatsApp, Messenger and Instagram are sent an address only when it
+  changed since they were last given one; none of them has a request to
+  take one back.
+- A push goes to `PushWork.kt`, a foreground service while it works (the
+  distributor raises the app to the foreground for a push, which allows
+  starting one). It calls the Rust library through JNI (`TelegramPush.kt`,
+  `desktop/src/push.rs`). The process may have no window and no Tauri app
+  then, so the clients are the process's own (`telegram_at` in
+  `desktop/src/lib.rs`, `accounts_at` in `whatsapp.rs`, `messenger.rs` and
+  `instagram.rs`), which the Tauri commands use too once the window opens.
+  The Telegram application id and hash the accounts log in with are saved
+  beside them (`tdlib/application.json`) for that.
+- Telegram: TDLib turns what came into notification groups, one per chat
+  (`notification_group_count_max` set), and leaves out muted chats itself;
+  a group that empties (read on another device, or deleted) takes its
+  notification down.
+- The others: once the account is connected and has read its chat list
+  (`caught_up` in `desktop/src/notices.rs`: at most 8 s; WhatsApp gets
+  2.5 s more, for what it hands over after connecting), every unread chat
+  that is not muted gets a notification with its newest unread messages.
+  The answer is the account's whole list, so the account's other
+  notifications come down.
+- `Notices.kt` shows each chat as one notification (MessagingStyle), tagged
+  by the account, with Reply and Mark read. A tap opens the app on the chat
+  (`takeChat`, then `crm:notified-chat` and `TakeNotifiedChat` in the
+  page).
+- The app asks for Android 13's notification permission at start.
+
+The log has a line per push (`adb logcat -s CrmChatPush`): how long it took,
+or why it was not shown. Never contents.
+
+To see what a network pushes without a phone, run a Web Push receiver on
+the computer and give a test account its address. The receiver connects to
+Mozilla's push service as Sunup does and decrypts with the app's `Aesgcm`
+(PushKeys.kt compiled for the JVM): `integration/push-probe/run.sh OUT`.
+`push_check`, an example in the Instagram and Messenger crates, gives a test account under
+`~/.local/share/crm-chat-dev/` the address (`register ADDRESS_JSON
+ACCOUNT`) and sends from the other one (`send ACCOUNT CHAT_TITLE TEXT`).
+An Instagram push came 0.4 s after the send.
+
 ## Saving files and streamer mode
 
 The WebView ignores a page's download links, so Save did nothing here. The

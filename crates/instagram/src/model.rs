@@ -51,6 +51,10 @@ pub struct Chat {
     /// has, or Instagram did not say).
     #[serde(default)]
     pub read_outbox: i64,
+    /// The thread's long legacy id (`thread_id`), which pushes name it by;
+    /// "" when Instagram did not say.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub legacy_id: String,
 }
 
 /// A page of the chat list; `cursor` fetches the next one.
@@ -173,7 +177,9 @@ pub enum Connection {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LiveEvent {
     /// A new message, incoming or sent from any device.
-    Message { message: Box<Message> },
+    Message {
+        message: Box<Message>,
+    },
     Edited {
         chat_id: String,
         message_id: String,
@@ -196,5 +202,7 @@ pub enum LiveEvent {
         /// Unix seconds.
         date: i64,
     },
-    Connection { state: Connection },
+    Connection {
+        state: Connection,
+    },
 }

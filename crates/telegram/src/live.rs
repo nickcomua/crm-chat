@@ -126,7 +126,7 @@ pub(crate) fn file_progress(shared: &Shared, client_id: i32, event: LiveEvent) {
         .send_modify(|tick| *tick = tick.wrapping_add(1));
 }
 
-fn account_for(shared: &Shared, client_id: i32) -> Option<String> {
+pub(crate) fn account_for(shared: &Shared, client_id: i32) -> Option<String> {
     shared
         .ids
         .lock()

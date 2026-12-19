@@ -253,7 +253,11 @@ impl Http {
                 put("sec-fetch-mode", "cors");
                 put(
                     "sec-fetch-site",
-                    if same_site { "same-origin" } else { "same-site" },
+                    if same_site {
+                        "same-origin"
+                    } else {
+                        "same-site"
+                    },
                 );
             }
             Fetch::Media => {
@@ -371,10 +375,7 @@ impl Http {
 /// A request body.
 pub enum Body {
     Form(Vec<(String, String)>),
-    Bytes {
-        content_type: String,
-        data: Vec<u8>,
-    },
+    Bytes { content_type: String, data: Vec<u8> },
     Multipart(reqwest::multipart::Form),
 }
 

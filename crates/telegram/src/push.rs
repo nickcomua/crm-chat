@@ -1,0 +1,622 @@
+//! Push notifications, for the Android app (`docs/plans/android.md`,
+//! "Notifications").
+//!
+//! The app gets a Web Push address from a UnifiedPush distributor (Sunup)
+//! and hands it here; Telegram is told with `registerDevice`
+//! (`deviceTokenWebPush`), as Telegram Web does with a browser's address.
+//! Telegram then sends the account's pushes to that address, encrypted to
+//! its keys; the distributor wakes the app, which decrypts the push and
+//! passes it to [`Client::process_push`]. TDLib turns it into notifications
+//! (`updateNotificationGroup`), and honours each chat's mute settings while
+//! doing so. The app shows what this module hands back.
+//!
+//! TDLib keeps no notifications unless asked (`notification_group_count_max`
+//! is 0 by default), so only a client with [`Client::enable_push`] has them.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tdlib_rs::enums::{self, MessageSender, NotificationType, PushMessageContent, Update};
+use tdlib_rs::{functions, types};
+
+use crate::{public_error, rt, Client, Shared};
+
+// The address is kept in the account's folder, so that a login finishing
+// later registers it.
+use crm_chat_core::{Notice, NoticeGroup, PushAddress};
+
+/// The notification groups TDLib has told a client of.
+#[derive(Default)]
+pub(crate) struct Groups {
+    groups: HashMap<i32, Group>,
+    /// Groups that changed since the app last asked.
+    changed: BTreeSet<i32>,
+    /// Notifications are on and the address registered (`push_ready`).
+    ready: bool,
+}
+
+struct Group {
+    chat_id: i64,
+    notifications: Vec<types::Notification>,
+}
+
+pub(crate) type Notifications = HashMap<i32, Groups>;
+
+/// Notifications to keep per chat; Android's own shows the last few lines.
+const GROUP_SIZE: i64 = 10;
+/// Chats with notifications at once.
+const GROUP_COUNT: i64 = 20;
+/// TDLib answers `processPushNotification` once it has sent its updates; the
+/// update task may still be applying them.
+const SETTLE: Duration = Duration::from_millis(300);
+/// How long a push may take: opening the account and handling it.
+const PUSH_TIMEOUT: Duration = Duration::from_secs(20);
+/// A wake-up waits at most this long for TDLib to connect and catch up
+/// (`catch_up`), then this long for its notifications.
+const CATCH_UP: Duration = Duration::from_secs(12);
+const CAUGHT_UP: Duration = Duration::from_secs(2);
+
+const ADDRESS_FILE: &str = "push.json";
+
+/// Applies a notification update; others are not this module's.
+pub(crate) fn record(shared: &Shared, client_id: i32, update: Update) -> Option<Update> {
+    let mut all = shared.notifications.lock().expect("notifications");
+    match update {
+        Update::ActiveNotifications(update) => {
+            let groups = all.entry(client_id).or_default();
+            let old = std::mem::take(&mut groups.groups);
+            groups.changed.extend(old.keys());
+            for group in update.groups {
+                groups.changed.insert(group.id);
+                groups.groups.insert(
+                    group.id,
+                    Group {
+                        chat_id: group.chat_id,
+                        notifications: group.notifications,
+                    },
+                );
+            }
+            None
+        }
+        Update::NotificationGroup(update) => {
+            let groups = all.entry(client_id).or_default();
+            let group = groups
+                .groups
+                .entry(update.notification_group_id)
+                .or_insert_with(|| Group {
+                    chat_id: update.chat_id,
+                    notifications: Vec::new(),
+                });
+            group.chat_id = update.chat_id;
+            group
+                .notifications
+                .retain(|notification| !update.removed_notification_ids.contains(&notification.id));
+            for added in update.added_notifications {
+                group.notifications.retain(|old| old.id != added.id);
+                group.notifications.push(added);
+            }
+            group.notifications.sort_by_key(|notification| notification.id);
+            if group.notifications.is_empty() {
+                groups.groups.remove(&update.notification_group_id);
+            }
+            groups.changed.insert(update.notification_group_id);
+            None
+        }
+        Update::Notification(update) => {
+            let groups = all.entry(client_id).or_default();
+            let changed = update.notification;
+            if let Some(group) = groups.groups.get_mut(&update.notification_group_id) {
+                for notification in &mut group.notifications {
+                    if notification.id == changed.id {
+                        *notification = changed.clone();
+                    }
+                }
+                groups.changed.insert(update.notification_group_id);
+            }
+            None
+        }
+        other => Some(other),
+    }
+}
+
+/// The address saved for the account in `directory`, if any.
+fn saved_address(directory: &Path) -> Option<PushAddress> {
+    let text = std::fs::read_to_string(directory.join(ADDRESS_FILE)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// The application the accounts log in as, saved beside them so that a push
+/// can open an account before the page has run (`telegramApp.ts`; not
+/// secret).
+#[derive(Serialize, Deserialize, PartialEq)]
+struct Application {
+    api_id: i32,
+    api_hash: String,
+}
+
+const APPLICATION_FILE: &str = "application.json";
+
+pub(crate) fn save_application(root: &Path, api_id: i32, api_hash: &str) {
+    let application = Application {
+        api_id,
+        api_hash: api_hash.to_owned(),
+    };
+    let path = root.join(APPLICATION_FILE);
+    let same = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Application>(&text).ok())
+        .is_some_and(|saved| saved == application);
+    if !same {
+        if let Ok(text) = serde_json::to_string(&application) {
+            let _ = std::fs::write(path, text);
+        }
+    }
+}
+
+fn saved_application(root: &Path) -> Option<(i32, String)> {
+    let text = std::fs::read_to_string(root.join(APPLICATION_FILE)).ok()?;
+    let application: Application = serde_json::from_str(&text).ok()?;
+    Some((application.api_id, application.api_hash))
+}
+
+impl Client {
+    /// Has TDLib keep notifications for every account, and register each
+    /// account's push address once it is logged in. The Android app's
+    /// client alone.
+    pub fn enable_push(&self) {
+        self.shared
+            .push
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub(crate) fn push_enabled(&self) -> bool {
+        self.shared.push.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// For a client that has just logged in: notifications on, and its push
+    /// address registered with Telegram.
+    pub(crate) async fn push_ready(&self, id: &str, client_id: i32) {
+        if !self.push_enabled() {
+            return;
+        }
+        // Once per client: the page reads an account again and again.
+        let first = {
+            let mut all = self.shared.notifications.lock().expect("notifications");
+            let groups = all.entry(client_id).or_default();
+            !std::mem::replace(&mut groups.ready, true)
+        };
+        if !first {
+            return;
+        }
+        for (name, value) in [
+            ("notification_group_count_max", GROUP_COUNT),
+            ("notification_group_size_max", GROUP_SIZE),
+        ] {
+            let _ = functions::set_option(
+                name.to_owned(),
+                Some(enums::OptionValue::Integer(types::OptionValueInteger {
+                    value,
+                })),
+                client_id,
+            )
+            .await;
+        }
+        let directory = self.root.join(id);
+        if let Some(address) = rt::blocking(move || saved_address(&directory)).await {
+            if let Err(error) = register(client_id, &address).await {
+                crate::diag!("push: registering the address failed ({error})");
+            }
+        }
+    }
+
+    /// Saves where the account's pushes go, or forgets it (`None`), and tells
+    /// Telegram at once if the account is logged in; else when it is.
+    pub async fn set_push_address(
+        &self,
+        id: &str,
+        address: Option<PushAddress>,
+    ) -> Result<(), String> {
+        crate::valid_account_id(id)?;
+        let directory = self.root.join(id);
+        let saved = address.clone();
+        rt::blocking(move || {
+            if !directory.is_dir() {
+                return Err("no such account".to_owned());
+            }
+            let path = directory.join(ADDRESS_FILE);
+            match saved {
+                Some(address) => serde_json::to_string(&address)
+                    .map_err(|_| "could not save the push address".to_owned())
+                    .and_then(|text| {
+                        std::fs::write(path, text)
+                            .map_err(|_| "could not save the push address".to_owned())
+                    }),
+                None => {
+                    let _ = std::fs::remove_file(path);
+                    Ok(())
+                }
+            }
+        })
+        .await?;
+        let Ok(client_id) = self.ready_client(id) else {
+            return Ok(());
+        };
+        let address = address.unwrap_or(PushAddress {
+            endpoint: String::new(),
+            p256dh: String::new(),
+            auth: String::new(),
+        });
+        register(client_id, &address).await
+    }
+
+    /// Opens an account for a push that came while the app was closed: the
+    /// application saved beside the accounts, and TDLib's own database.
+    pub async fn open_for_push(&self, id: &str) -> Result<i32, String> {
+        if let Ok(client_id) = self.ready_client(id) {
+            return Ok(client_id);
+        }
+        let root = self.root.clone();
+        let (api_id, api_hash) = rt::blocking(move || saved_application(&root))
+            .await
+            .ok_or("the app has not opened Telegram yet")?;
+        let client_id = self.ensure(id, api_id, &api_hash).await?;
+        let phase = self
+            .wait_until(client_id, crate::OPEN_TIMEOUT, |_, phase| {
+                matches!(
+                    phase,
+                    crate::Phase::Ready | crate::Phase::WaitPhone | crate::Phase::Failed(_)
+                )
+            })
+            .await
+            .unwrap_or(crate::Phase::Failed("timeout".into()));
+        if !matches!(phase, crate::Phase::Ready) {
+            return Err("account is not logged in".into());
+        }
+        self.push_ready(id, client_id).await;
+        Ok(client_id)
+    }
+
+    /// Hands TDLib a decrypted push for the account, then returns the chats
+    /// whose notifications changed. An empty payload is a push the app could
+    /// not decrypt (a format the UnifiedPush connector does not read): it only
+    /// wakes the account, which catches up with Telegram, and TDLib makes the
+    /// notifications from what arrives.
+    pub async fn process_push(&self, id: &str, payload: &str) -> Result<Vec<NoticeGroup>, String> {
+        let work = async {
+            let client_id = self.open_for_push(id).await?;
+            if payload.is_empty() {
+                self.catch_up(client_id).await;
+                return Ok::<_, String>(());
+            }
+            functions::process_push_notification(payload.to_owned(), client_id)
+                .await
+                .map_err(public_error)?;
+            rt::sleep(SETTLE).await;
+            Ok(())
+        };
+        let outcome = rt::timeout(PUSH_TIMEOUT, work)
+            .await
+            .unwrap_or_else(|_| Err("the push took too long".into()));
+        // What changed is shown even when TDLib refused this push.
+        let notices = self.notices().await;
+        outcome.map(|()| notices)
+    }
+
+    /// Waits until TDLib is connected and up to date, then a little longer
+    /// for the notifications it makes of what came.
+    async fn catch_up(&self, client_id: i32) {
+        let deadline = std::time::Instant::now() + CATCH_UP;
+        while std::time::Instant::now() < deadline {
+            let ready = self
+                .shared
+                .connection
+                .lock()
+                .expect("connection")
+                .get(&client_id)
+                .is_some_and(|state| matches!(state, crate::Connection::Ready));
+            if ready {
+                break;
+            }
+            rt::sleep(Duration::from_millis(200)).await;
+        }
+        rt::sleep(CAUGHT_UP).await;
+    }
+
+    /// Every account's chats whose notifications changed since the last call.
+    pub async fn notices(&self) -> Vec<NoticeGroup> {
+        let changed = {
+            let mut all = self.shared.notifications.lock().expect("notifications");
+            let mut changed = Vec::new();
+            for (client_id, groups) in all.iter_mut() {
+                for group_id in std::mem::take(&mut groups.changed) {
+                    let group = groups.groups.get(&group_id);
+                    changed.push((
+                        *client_id,
+                        group_id,
+                        group.map(|group| group.chat_id),
+                        group
+                            .map(|group| group.notifications.clone())
+                            .unwrap_or_default(),
+                    ));
+                }
+            }
+            changed
+        };
+        let mut out = Vec::new();
+        for (client_id, group, chat_id, notifications) in changed {
+            let Some(account) = crate::live::account_for(&self.shared, client_id) else {
+                continue;
+            };
+            out.push(notice_group(&account, client_id, group, chat_id, notifications).await);
+        }
+        out
+    }
+
+    /// Reply from a notification: sends `text` to the chat and marks what it
+    /// answers read, as the reply shows it was.
+    pub async fn reply_from_notice(&self, id: &str, group: i32, text: &str) -> Result<(), String> {
+        let client_id = self.open_for_push(id).await?;
+        let Some((chat_id, _)) = self.group_messages(client_id, group) else {
+            return Err("the notification is gone".into());
+        };
+        let chat = format!("{id}:{chat_id}");
+        self.send_message(id, &chat, text, None).await?;
+        self.read_notice(id, group).await
+    }
+
+    /// Mark read from a notification: the chat's messages it showed.
+    pub async fn read_notice(&self, id: &str, group: i32) -> Result<(), String> {
+        let client_id = self.open_for_push(id).await?;
+        let Some((chat_id, message_ids)) = self.group_messages(client_id, group) else {
+            return Ok(());
+        };
+        if !message_ids.is_empty() {
+            let chat = format!("{id}:{chat_id}");
+            let ids = message_ids.iter().map(i64::to_string).collect::<Vec<_>>();
+            self.mark_read(id, &chat, &ids).await?;
+        }
+        let max = {
+            let all = self.shared.notifications.lock().expect("notifications");
+            all.get(&client_id)
+                .and_then(|groups| groups.groups.get(&group))
+                .and_then(|group| group.notifications.iter().map(|n| n.id).max())
+        };
+        if let Some(max) = max {
+            functions::remove_notification_group(group, max, client_id)
+                .await
+                .map_err(public_error)?;
+        }
+        Ok(())
+    }
+
+    /// A notification group's chat and the messages its notifications show.
+    fn group_messages(&self, client_id: i32, group: i32) -> Option<(i64, Vec<i64>)> {
+        let all = self.shared.notifications.lock().expect("notifications");
+        let group = all.get(&client_id)?.groups.get(&group)?;
+        let ids = group
+            .notifications
+            .iter()
+            .filter_map(|notification| match &notification.r#type {
+                NotificationType::NewMessage(new) => Some(new.message.id),
+                NotificationType::NewPushMessage(push) => Some(push.message_id),
+                _ => None,
+            })
+            .collect();
+        Some((group.chat_id, ids))
+    }
+}
+
+/// `registerDevice` with the address; an empty one unregisters.
+async fn register(client_id: i32, address: &PushAddress) -> Result<(), String> {
+    functions::register_device(
+        enums::DeviceToken::WebPush(types::DeviceTokenWebPush {
+            endpoint: address.endpoint.clone(),
+            p256dh_base64url: address.p256dh.clone(),
+            auth_base64url: address.auth.clone(),
+        }),
+        Vec::new(),
+        client_id,
+    )
+    .await
+    .map(|_| ())
+    .map_err(public_error)
+}
+
+async fn notice_group(
+    account: &str,
+    client_id: i32,
+    group: i32,
+    chat_id: Option<i64>,
+    notifications: Vec<types::Notification>,
+) -> NoticeGroup {
+    let chat_id = chat_id.unwrap_or_default();
+    let (title, is_group) = match functions::get_chat(chat_id, client_id).await {
+        Ok(enums::Chat::Chat(chat)) => {
+            let is_group = !matches!(
+                chat.r#type,
+                enums::ChatType::Private(_) | enums::ChatType::Secret(_)
+            );
+            (chat.title, is_group)
+        }
+        Err(_) => (String::new(), false),
+    };
+    let mut notices = Vec::new();
+    for notification in notifications {
+        let (sender, text) = notice_text(client_id, notification.r#type).await;
+        notices.push(Notice {
+            id: notification.id,
+            date: notification.date,
+            sender,
+            text,
+            silent: notification.is_silent,
+        });
+    }
+    NoticeGroup {
+        account: account.to_owned(),
+        group,
+        chat_id: format!("{account}:{chat_id}"),
+        title,
+        is_group,
+        notices,
+    }
+}
+
+/// Who a notification is from and what it says.
+async fn notice_text(client_id: i32, kind: NotificationType) -> (String, String) {
+    match kind {
+        NotificationType::NewMessage(new) => {
+            let sender = sender_name(client_id, &new.message.sender_id).await;
+            let text = if new.show_preview {
+                crate::rich::preview_text(new.message.content)
+            } else {
+                String::new()
+            };
+            (sender, or_new_message(text))
+        }
+        NotificationType::NewPushMessage(push) => {
+            (push.sender_name, or_new_message(push_text(push.content)))
+        }
+        NotificationType::NewSecretChat => (String::new(), "Secret chat".into()),
+        NotificationType::NewCall(_) => (String::new(), "Call".into()),
+    }
+}
+
+fn or_new_message(text: String) -> String {
+    if text.trim().is_empty() {
+        "New message".into()
+    } else {
+        text
+    }
+}
+
+async fn sender_name(client_id: i32, sender: &MessageSender) -> String {
+    match sender {
+        MessageSender::User(user) => match functions::get_user(user.user_id, client_id).await {
+            Ok(enums::User::User(user)) => format!("{} {}", user.first_name, user.last_name)
+                .trim()
+                .to_owned(),
+            Err(_) => String::new(),
+        },
+        MessageSender::Chat(chat) => match functions::get_chat(chat.chat_id, client_id).await {
+            Ok(enums::Chat::Chat(chat)) => chat.title,
+            Err(_) => String::new(),
+        },
+    }
+}
+
+/// A push's text before TDLib has the message itself: the words the chat
+/// list uses for each kind.
+fn push_text(content: PushMessageContent) -> String {
+    let labelled = |caption: String, label: &str| {
+        if caption.trim().is_empty() {
+            label.to_owned()
+        } else {
+            caption
+        }
+    };
+    match content {
+        PushMessageContent::Text(text) => text.text,
+        PushMessageContent::Photo(photo) => labelled(photo.caption, "Photo"),
+        PushMessageContent::Video(video) => labelled(video.caption, "Video"),
+        PushMessageContent::Animation(gif) => labelled(gif.caption, "GIF"),
+        PushMessageContent::Document(_) => "File".into(),
+        PushMessageContent::Sticker(sticker) => labelled(sticker.emoji, "Sticker"),
+        PushMessageContent::VoiceNote(_) => "Voice message".into(),
+        PushMessageContent::VideoNote(_) => "Video message".into(),
+        PushMessageContent::Audio(_) => "Audio file".into(),
+        PushMessageContent::Contact(_) => "Contact".into(),
+        PushMessageContent::Location(_) => "Location".into(),
+        PushMessageContent::Poll(poll) => labelled(poll.question, "Poll"),
+        PushMessageContent::MediaAlbum(_) => "Album".into(),
+        _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{record, saved_address, PushAddress};
+    use crate::Shared;
+    use tdlib_rs::enums::{self, NotificationType, Update};
+    use tdlib_rs::types;
+
+    fn push_notification(id: i32) -> types::Notification {
+        types::Notification {
+            id,
+            date: 1,
+            is_silent: false,
+            r#type: NotificationType::NewPushMessage(types::NotificationTypeNewPushMessage {
+                message_id: i64::from(id) << 20,
+                sender_id: enums::MessageSender::User(types::MessageSenderUser { user_id: 7 }),
+                sender_name: "Ann".into(),
+                is_outgoing: false,
+                content: enums::PushMessageContent::Text(types::PushMessageContentText {
+                    text: "hi".into(),
+                    is_pinned: false,
+                }),
+            }),
+        }
+    }
+
+    fn group_update(added: Vec<i32>, removed: Vec<i32>) -> Update {
+        Update::NotificationGroup(types::UpdateNotificationGroup {
+            notification_group_id: 3,
+            r#type: enums::NotificationGroupType::Messages,
+            chat_id: 42,
+            notification_settings_chat_id: 42,
+            notification_sound_id: 0,
+            total_count: added.len() as i32,
+            added_notifications: added.into_iter().map(push_notification).collect(),
+            removed_notification_ids: removed,
+        })
+    }
+
+    #[test]
+    fn a_group_gains_and_loses_notifications_and_is_marked_changed() {
+        let shared = Shared::new();
+        assert!(record(&shared, 1, group_update(vec![1, 2], vec![])).is_none());
+        {
+            let mut all = shared.notifications.lock().unwrap();
+            let groups = all.get_mut(&1).unwrap();
+            assert_eq!(groups.groups[&3].notifications.len(), 2);
+            assert_eq!(groups.groups[&3].chat_id, 42);
+            assert!(groups.changed.contains(&3));
+            groups.changed.clear();
+        }
+        record(&shared, 1, group_update(vec![], vec![1, 2]));
+        let all = shared.notifications.lock().unwrap();
+        let groups = &all[&1];
+        assert!(!groups.groups.contains_key(&3), "an empty group is gone");
+        assert!(groups.changed.contains(&3), "and the app is told");
+    }
+
+    #[test]
+    fn other_updates_pass_through() {
+        let shared = Shared::new();
+        let update = Update::HavePendingNotifications(types::UpdateHavePendingNotifications {
+            have_delayed_notifications: false,
+            have_unreceived_notifications: false,
+        });
+        assert!(record(&shared, 1, update).is_some());
+    }
+
+    #[test]
+    fn the_address_is_read_back_as_saved() {
+        let directory = std::env::temp_dir().join(format!("crm-chat-push-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        assert_eq!(saved_address(&directory), None);
+        let address = PushAddress {
+            endpoint: "https://push.example/wpush/v1/abc".into(),
+            p256dh: "BKey".into(),
+            auth: "secret".into(),
+        };
+        std::fs::write(
+            directory.join(super::ADDRESS_FILE),
+            serde_json::to_string(&address).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved_address(&directory), Some(address));
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+}

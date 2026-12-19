@@ -61,7 +61,8 @@ mod tests {
 
     #[test]
     fn saves_and_loads_privately() {
-        let dir = std::env::temp_dir().join(format!("crm-chat-ig-session-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("crm-chat-ig-session-{}", uuid::Uuid::new_v4()));
         assert_eq!(Session::load(&dir).unwrap(), None);
         let cookies = CookieJar::import(
             r#"{"sessionid":"s","csrftoken":"c","ds_user_id":"42"}"#,
@@ -75,7 +76,10 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(Session::path(&dir)).unwrap().permissions().mode();
+            let mode = std::fs::metadata(Session::path(&dir))
+                .unwrap()
+                .permissions()
+                .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
         std::fs::remove_dir_all(dir).unwrap();
@@ -83,7 +87,8 @@ mod tests {
 
     #[test]
     fn refuses_a_logged_out_browser() {
-        let cookies = CookieJar::import(r#"{"csrftoken":"c","mid":"m"}"#, ".instagram.com").unwrap();
+        let cookies =
+            CookieJar::import(r#"{"csrftoken":"c","mid":"m"}"#, ".instagram.com").unwrap();
         assert!(Session::from_cookies(cookies, BrowserIdentity::default()).is_err());
     }
 }

@@ -1,0 +1,69 @@
+package app.crmchat.android
+
+/**
+ * The Telegram client's push calls (desktop/src/push.rs). Each blocks until
+ * TDLib answers, so call them off the main thread. `dataDir` is the app's
+ * data directory, which holds TDLib's (`tdlib/<account>`).
+ */
+object TelegramPush {
+  init {
+    System.loadLibrary("crm_chat_desktop_lib")
+  }
+
+  /** A decrypted push: `{"groups": [...]}` or `{"error": "..."}`. */
+  @JvmStatic external fun process(dataDir: String, account: String, payload: String): String
+
+  /** Notification groups that changed since the last call, as [process]. */
+  @JvmStatic external fun notices(): String
+
+  /** Where the account's pushes go; an empty endpoint forgets it. "" or an error. */
+  @JvmStatic external fun address(
+    dataDir: String,
+    account: String,
+    endpoint: String,
+    p256dh: String,
+    auth: String,
+  ): String
+
+  /** Sends `text` to the notification's chat and marks it read. "" or an error. */
+  @JvmStatic external fun reply(dataDir: String, account: String, group: Int, text: String): String
+
+  /** Marks the notification's messages read. "" or an error. */
+  @JvmStatic external fun read(dataDir: String, account: String, group: Int): String
+
+  // WhatsApp, Messenger and Instagram (`network` is the app data folder's
+  // name for them): a push wakes the account. Instagram's push is first
+  // shown as it says.
+
+  /** Wakes the account: every chat that should show a notification now, as [process]. */
+  @JvmStatic external fun wake(dataDir: String, network: String, account: String): String
+
+  /**
+   * The push's message as a notification, from the push and the chat list
+   * the app keeps, without connecting: as [process], with no groups when
+   * the push cannot be shown so.
+   */
+  @JvmStatic external fun networkPushed(dataDir: String, network: String, account: String, payload: String): String
+
+  /** Where the account's pushes go; an empty endpoint forgets it. "" or an error. */
+  @JvmStatic external fun networkAddress(
+    dataDir: String,
+    network: String,
+    account: String,
+    endpoint: String,
+    p256dh: String,
+    auth: String,
+  ): String
+
+  /** Sends `text` to the chat and marks it read. "" or an error. */
+  @JvmStatic external fun networkReply(
+    dataDir: String,
+    network: String,
+    account: String,
+    chatId: String,
+    text: String,
+  ): String
+
+  /** Marks the chat read. "" or an error. */
+  @JvmStatic external fun networkRead(dataDir: String, network: String, account: String, chatId: String): String
+}

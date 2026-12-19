@@ -314,6 +314,35 @@ impl E2ee {
         Ok(answer)
     }
 
+    /// Where this device's encrypted-chat pushes go: Web Push (`platform`
+    /// `web`), as WhatsApp Web registers (`urn:xmpp:whatsapp:push`, keys in
+    /// standard base64 with padding). Encrypted chats are notified this
+    /// way only; the page's `/push/register/service_worker/` is for the
+    /// rest (`crate::push`).
+    pub async fn register_push(&self, address: &crm_chat_core::PushAddress) -> Result<(), Error> {
+        use base64::Engine as _;
+        let standard = |key: &str| {
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(
+                    key.trim_end_matches('=')
+                        .replace('+', "-")
+                        .replace('/', "_"),
+                )
+                .ok()
+                .filter(|bytes| !bytes.is_empty())
+                .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes))
+                .ok_or_else(|| Error::Protocol("the push address's keys are not base64url".into()))
+        };
+        let config = Stanza::new("config")
+            .attr("platform", "web")
+            .attr("endpoint", address.endpoint.as_str())
+            .attr("auth", standard(&address.auth)?)
+            .attr("p256dh", standard(&address.p256dh)?);
+        self.iq("urn:xmpp:whatsapp:push", "set", vec![config])
+            .await?;
+        Ok(())
+    }
+
     /// Uploads one-time pre-keys when the server holds too few.
     async fn stock_pre_keys(&self) -> Result<(), Error> {
         let answer = self

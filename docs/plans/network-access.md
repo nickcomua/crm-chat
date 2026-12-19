@@ -9,7 +9,8 @@ desktop and Android apps" ([ADR 0003](../adr/0003-several-networks-one-chat-list
 No server of ours sits between a shell and a network, and none holds an
 account's login.
 
-Two exceptions, both started by the person:
+Three exceptions, the first two started by the person and the third set up
+by them:
 
 - **A link they tap** opens in their own browser, mail or phone app
   (`open_link` in `desktop/src/lib.rs`, `openUrl` in `MainActivity.kt`, a new
@@ -21,6 +22,15 @@ Two exceptions, both started by the person:
   Shorts or YouTube Music link only when the person presses play or download
   on it. A link arriving in a chat contacts no one. The web shell has no
   link media: it shows Telegram's link preview, and a tap opens the link.
+- **Push notifications** (Android). Telegram, WhatsApp, Messenger and
+  Instagram send an account's pushes to the Web Push address of the
+  UnifiedPush distributor the person installed (Sunup uses Mozilla's push
+  service), encrypted to keys only the app holds. Each network is given
+  the address as its web client gives it a browser's: one request per
+  account, when the address is new. The app itself contacts no one new:
+  the distributor app holds the connection, and a push makes the app
+  connect the account as opening it would (`docs/plans/android.md`,
+  "Notifications").
 
 ## What each shell contacts
 

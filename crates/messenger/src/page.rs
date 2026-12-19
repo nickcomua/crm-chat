@@ -667,6 +667,7 @@ async fn keep_open(
                 match open(dir.clone(), options.clone()).await {
                     Ok((source, events)) => {
                         live.connected(source);
+                        push_on_connect(&dir, &live.source());
                         events
                     }
                     Err(error @ (Error::LoggedOut(_) | Error::Session(_))) => {
@@ -732,6 +733,14 @@ async fn keep_open(
     }
 }
 
+/// A connection stands: the push address goes to Facebook if it changed
+/// (`push`).
+fn push_on_connect(dir: &Path, source: &Source) {
+    if let Source::Client(client) = source {
+        crate::push::on_connect(dir.to_owned(), client.clone());
+    }
+}
+
 fn fresh_part_name() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
@@ -780,8 +789,14 @@ impl Accounts {
         }
     }
 
-    fn dir(&self, id: &str) -> PathBuf {
+    pub(crate) fn dir(&self, id: &str) -> PathBuf {
         self.root.join(id)
+    }
+
+    /// Account `id`'s client, while it is connected.
+    pub(crate) async fn connected_client(&self, id: &str) -> Option<Arc<Client>> {
+        let live = self.open.lock().await.get(id).cloned()?;
+        live.client().ok()
     }
 
     async fn live(&self, id: &str) -> Result<Arc<Live>, String> {
@@ -811,6 +826,7 @@ impl Accounts {
                     error.for_person()
                 )
             })?;
+        push_on_connect(&self.dir(id), &source);
         let live = Arc::new(Live::new(id, source, core::Connection::Ready));
         self.run(&live, Some(events));
         open.insert(id.to_owned(), live.clone());
@@ -1074,6 +1090,14 @@ impl Accounts {
             done.map_err(|error| error.to_string())
         })
         .await
+    }
+
+    /// Where account `id`'s connection stands, without taking any of its
+    /// events (Android's push handling waits for `Ready`).
+    pub async fn connection(&self, id: &str) -> Result<core::Connection, String> {
+        let live = self.live(id).await?;
+        let state = *lock(&live.connection);
+        Ok(state)
     }
 
     /// The account's live events: waits up to 25 s for one, then returns

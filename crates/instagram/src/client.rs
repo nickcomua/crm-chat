@@ -172,8 +172,9 @@ impl Client {
 
     /// Opens the account saved in `dir`.
     pub fn open(dir: &Path) -> Result<Self, Error> {
-        let session = Session::load(dir)?
-            .ok_or_else(|| Error::Session(format!("no session in {}: log in first", dir.display())))?;
+        let session = Session::load(dir)?.ok_or_else(|| {
+            Error::Session(format!("no session in {}: log in first", dir.display()))
+        })?;
         Self::from_session(dir, session)
     }
 
@@ -224,7 +225,10 @@ impl Client {
         self.save_cookies()?;
         let path = reply.url.path();
         if path.starts_with("/accounts/login") {
-            return Err(Error::LoggedOut(format!("the inbox redirects to {}", reply.url)));
+            return Err(Error::LoggedOut(format!(
+                "the inbox redirects to {}",
+                reply.url
+            )));
         }
         if path.starts_with("/challenge")
             || path.starts_with("/auth_platform")
@@ -233,12 +237,17 @@ impl Client {
             return Err(Error::Checkpoint(reply.url.to_string()));
         }
         if !(200..300).contains(&reply.status) {
-            return Err(Error::Http(format!("the inbox page answered {}", reply.status)));
+            return Err(Error::Http(format!(
+                "the inbox page answered {}",
+                reply.status
+            )));
         }
         let html = reply.text();
         let page = PageConfig::parse(&html)?;
         if !page.logged_in() {
-            return Err(Error::LoggedOut("the inbox page has no logged-in user".into()));
+            return Err(Error::LoggedOut(
+                "the inbox page has no logged-in user".into(),
+            ));
         }
         let data = crate::meta::page::define::<PolarisViewer>(&html, "PolarisViewer")
             .and_then(|v| v.data)
@@ -256,12 +265,7 @@ impl Client {
             name: data.full_name,
             igid: page.non_facebook_user_id.clone().unwrap_or_default(),
         };
-        let dpr = self
-            .http
-            .identity()
-            .hint("dpr")
-            .unwrap_or("1")
-            .to_owned();
+        let dpr = self.http.identity().hint("dpr").unwrap_or("1").to_owned();
         let requests = PageRequests::new(
             page.clone(),
             viewer.igid.clone(),
@@ -286,6 +290,15 @@ impl Client {
         Ok(viewer)
     }
 
+    /// The inbox page's tokens and build, once `connect` loaded it.
+    pub(crate) fn page_config(&self) -> Result<PageConfig, Error> {
+        self.page
+            .lock()
+            .expect("page lock")
+            .clone()
+            .ok_or_else(|| Error::Session("not connected: call connect first".into()))
+    }
+
     fn requests(&self) -> Result<std::sync::Arc<PageRequests>, Error> {
         self.requests
             .lock()
@@ -295,10 +308,17 @@ impl Client {
     }
 
     /// The headers Instagram's page adds to its API calls.
-    fn api_headers(&self, requests: &PageRequests, operation: Operation) -> Vec<(&'static str, String)> {
+    fn api_headers(
+        &self,
+        requests: &PageRequests,
+        operation: Operation,
+    ) -> Vec<(&'static str, String)> {
         let mut headers = vec![
             ("x-asbd-id", crate::api::ASBD_ID.to_owned()),
-            ("x-csrftoken", self.http.cookie("csrftoken").unwrap_or_default()),
+            (
+                "x-csrftoken",
+                self.http.cookie("csrftoken").unwrap_or_default(),
+            ),
             ("x-root-field-name", String::new()),
         ];
         headers.retain(|(_, v)| !v.is_empty());
@@ -338,11 +358,7 @@ impl Client {
 
     fn people(&self) -> Result<People, Error> {
         self.requests()?;
-        let me = self
-            .people
-            .lock()
-            .expect("people lock")
-            .clone();
+        let me = self.people.lock().expect("people lock").clone();
         Ok(me.unwrap_or_else(|| People::new(String::new(), self.user_id())))
     }
 
@@ -407,10 +423,10 @@ impl Client {
                         people.me = interop.clone();
                     }
                 }
-                self.threads
-                    .lock()
-                    .expect("threads lock")
-                    .insert(thread.thread_fbid.clone(), thread.thread_id.clone().unwrap_or_default());
+                self.threads.lock().expect("threads lock").insert(
+                    thread.thread_fbid.clone(),
+                    thread.thread_id.clone().unwrap_or_default(),
+                );
                 chats.push(convert::chat_from(thread, &mut people));
             }
         }
@@ -442,7 +458,10 @@ impl Client {
         let connection = match cursor {
             None => {
                 let data: api::ThreadData = self
-                    .graphql(api::THREAD, &api::ThreadVariables::new(chat_id, limit.max(1)))
+                    .graphql(
+                        api::THREAD,
+                        &api::ThreadVariables::new(chat_id, limit.max(1)),
+                    )
                     .await?;
                 let thread = data
                     .get_slide_thread_nullable
@@ -458,10 +477,10 @@ impl Client {
                 {
                     people.me = interop;
                 }
-                self.threads
-                    .lock()
-                    .expect("threads lock")
-                    .insert(thread.thread_fbid.clone(), thread.thread_id.clone().unwrap_or_default());
+                self.threads.lock().expect("threads lock").insert(
+                    thread.thread_fbid.clone(),
+                    thread.thread_id.clone().unwrap_or_default(),
+                );
                 thread.slide_messages.unwrap_or_else(empty_connection)
             }
             Some(cursor) => {
@@ -540,7 +559,12 @@ impl Client {
 
     /// Sets (`emoji`) or removes (`None`) this account's reaction to a
     /// message.
-    pub async fn react(&self, chat_id: &str, message_id: &str, emoji: Option<&str>) -> Result<(), Error> {
+    pub async fn react(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+        emoji: Option<&str>,
+    ) -> Result<(), Error> {
         let data: api::ReactData = self
             .graphql(
                 api::REACT,
@@ -549,14 +573,23 @@ impl Client {
                         emoji: emoji.unwrap_or(""),
                         item_id: message_id,
                         message_id,
-                        reaction_status: if emoji.is_some() { "created" } else { "deleted" },
+                        reaction_status: if emoji.is_some() {
+                            "created"
+                        } else {
+                            "deleted"
+                        },
                         thread_id: chat_id,
                     },
                 },
             )
             .await?;
-        if !data.xig_direct_reaction_send_with_slide_messaging_response.success {
-            return Err(Error::Protocol("Instagram did not accept the reaction".into()));
+        if !data
+            .xig_direct_reaction_send_with_slide_messaging_response
+            .success
+        {
+            return Err(Error::Protocol(
+                "Instagram did not accept the reaction".into(),
+            ));
         }
         Ok(())
     }
@@ -575,7 +608,9 @@ impl Client {
             .graphql(
                 api::MARK_READ,
                 &api::MarkReadVariables {
-                    metadata: api::MarkReadMetadata { ig_thread_igid: &legacy },
+                    metadata: api::MarkReadMetadata {
+                        ig_thread_igid: &legacy,
+                    },
                     data: api::MarkReadData {
                         item_id: message_id,
                         message_id,
@@ -755,7 +790,10 @@ impl Client {
     ) -> Result<Option<crate::model::LiveEvent>, Error> {
         use crate::model::LiveEvent;
         Ok(match mutation {
-            api::Mutation::SlideUQPPNewMessage { thread_fbid, message } => {
+            api::Mutation::SlideUQPPNewMessage {
+                thread_fbid,
+                message,
+            } => {
                 if message.is_reaction_log() {
                     return Ok(None);
                 }

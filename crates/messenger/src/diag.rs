@@ -32,6 +32,7 @@ const WHOLE: &[&str] = &[
     "no c_user cookie",
     "no xs cookie",
     "no saved login",
+    "push registration ",
 ];
 
 /// Errors that go on with something from outside: only this much is said.

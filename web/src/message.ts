@@ -90,6 +90,8 @@ export const Message = UiSchema.TaggedEnum({
   SelectedAccount: { id: Schema.String },
   ClickedRefresh: {},
   ClickedChat: { id: Schema.String },
+  // A tapped notification asks the page to open its chat (Android).
+  NotifiedChat: {},
   ClickedBack: {},
   ClickedMenu: {},
   ClickedHeaderMenu: {},

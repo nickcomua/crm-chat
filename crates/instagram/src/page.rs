@@ -323,7 +323,7 @@ pub fn valid_id(id: &str) -> Result<(), String> {
     }
 }
 
-fn namespaced(account: &str, chat: &str) -> String {
+pub(crate) fn namespaced(account: &str, chat: &str) -> String {
     format!("{account}:{chat}")
 }
 
@@ -1339,6 +1339,8 @@ async fn session(live: &std::sync::Weak<Live>, open: &Opener, start: Start) -> E
     let restart = match live.upgrade() {
         Some(account) => {
             account.connected(client.clone());
+            // The push address, when it changed since Instagram was last told.
+            crate::push::on_connect(account.dir.clone(), client.clone());
             account.restart.clone()
         }
         None => return Ended::Dropped,
@@ -1532,8 +1534,14 @@ impl Accounts {
         }
     }
 
-    fn dir(&self, id: &str) -> PathBuf {
+    pub(crate) fn dir(&self, id: &str) -> PathBuf {
         self.root.join(id)
+    }
+
+    /// Account `id`'s client while it is connected.
+    pub(crate) async fn connected_client(&self, id: &str) -> Option<Arc<Client>> {
+        let live = self.open.lock().await.get(id).cloned()?;
+        live.client().ok()
     }
 
     async fn live(&self, id: &str) -> Result<Arc<Live>, String> {
@@ -1626,6 +1634,8 @@ impl Accounts {
             session.save(&dir).map_err(shown)?;
             // A login that ended here before is not this one's.
             let _ = std::fs::remove_file(dir.join(LOGGED_OUT));
+            // Nor was the push address registered for this session.
+            crate::push::forget_registration(&dir);
             let (client, viewer) = (self.opener)(dir.clone()).await.map_err(shown)?;
             let live = Arc::new(Live::new(
                 id,
@@ -1742,6 +1752,31 @@ impl Accounts {
             out.extend(live.page_messages(message)?);
         }
         Ok(out)
+    }
+
+    /// Account `id`'s user id and chat list as last kept, without
+    /// connecting (Android shows a push's message from it).
+    pub(crate) async fn saved_chats(&self, id: &str) -> Result<(String, Vec<Chat>), String> {
+        valid_id(id)?;
+        let open = self.open.lock().await.get(id).cloned();
+        if let Some(live) = open {
+            let overview = lock(&live.overview);
+            return Ok((overview.user_id.clone(), overview.chats.clone()));
+        }
+        let dir = self.dir(id);
+        let session = Session::load(&dir)
+            .map_err(shown)?
+            .ok_or("no saved login")?;
+        let overview = Overview::load(&dir, &session.user_id);
+        Ok((overview.user_id, overview.chats))
+    }
+
+    /// Where account `id`'s connection stands, without taking any of its
+    /// events (Android's push handling waits for `Ready`).
+    pub async fn connection(&self, id: &str) -> Result<core::Connection, String> {
+        let live = self.live(id).await?;
+        let state = *lock(&live.connection);
+        Ok(state)
     }
 
     /// The account's live events: waits up to 25 s for one, then returns
@@ -2179,6 +2214,7 @@ mod tests {
             pinned: false,
             request: false,
             read_outbox: 0,
+            legacy_id: String::new(),
         }
     }
 

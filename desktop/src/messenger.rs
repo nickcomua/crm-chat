@@ -31,9 +31,14 @@ fn accounts(app: &tauri::AppHandle) -> Result<Arc<Accounts>, String> {
         .app_data_dir()
         .map_err(|_| "could not resolve the desktop data directory".to_owned())?
         .join("messenger");
-    Ok(Arc::clone(ACCOUNTS.get_or_init(|| {
-        Arc::new(Accounts::new(root, ReceiptPolicy::All))
-    })))
+    Ok(accounts_at(root))
+}
+
+/// The accounts under `root` (the app data directory's `messenger`), made
+/// if they are not yet: Android's push handling opens them without a
+/// window (`push.rs`).
+pub(crate) fn accounts_at(root: std::path::PathBuf) -> Arc<Accounts> {
+    Arc::clone(ACCOUNTS.get_or_init(|| Arc::new(Accounts::new(root, ReceiptPolicy::All))))
 }
 
 /// Opens Facebook's login page in a window (`messenger_login.rs`).

@@ -1,10 +1,13 @@
 package app.crmchat.android
 
+import android.Manifest
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -21,6 +24,8 @@ import java.io.File
 import org.json.JSONObject
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
@@ -51,6 +56,57 @@ class MainActivity : TauriActivity() {
       view.setPadding(clear.left, clear.top, clear.right, clear.bottom)
       WindowInsetsCompat.CONSUMED
     }
+    noteChat(intent)
+    askForNotifications()
+    Pushes.setUp(this, ::sayNoDistributor)
+  }
+
+  /**
+   * A tapped notification opens the app on its chat: the page takes the
+   * chat (`takeChat`) once its accounts are back, or now if they are.
+   */
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    if (noteChat(intent)) {
+      page?.evaluateJavascript(
+        "document.dispatchEvent(new CustomEvent('crm:notified-chat'))",
+        null,
+      )
+    }
+  }
+
+  private fun noteChat(intent: Intent?): Boolean {
+    val chat = intent?.takeIf { it.action == ACTION_OPEN_CHAT }?.getStringExtra(EXTRA_CHAT)
+    if (chat.isNullOrEmpty()) {
+      return false
+    }
+    synchronized(Companion) { notifiedChat = chat }
+    return true
+  }
+
+  /** Android 13 and later show notifications only once allowed. */
+  private fun askForNotifications() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+      ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+      PackageManager.PERMISSION_GRANTED
+    ) {
+      ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
+    }
+  }
+
+  /**
+   * Notifications come through a UnifiedPush distributor, and the phone has
+   * none: said once.
+   */
+  private fun sayNoDistributor() {
+    AlertDialog.Builder(this)
+      .setTitle("No notifications yet")
+      .setMessage(
+        "New messages show as notifications through a UnifiedPush app, such as " +
+          "Sunup. Install one, then open this app again.",
+      )
+      .setPositiveButton("OK", null)
+      .show()
   }
 
   /**
@@ -159,10 +215,14 @@ class MainActivity : TauriActivity() {
       return
     }
     tellPage(true)
+    PushWork.refresh(this)
   }
 
   override fun onStop() {
     tellPage(false)
+    // Accounts added or logged out while the app was open.
+    Pushes.sync(this)
+    PushWork.refresh(this)
     super.onStop()
   }
 
@@ -230,6 +290,17 @@ class MainActivity : TauriActivity() {
      */
     @JavascriptInterface
     fun build(): String = buildStamp
+
+    /**
+     * The chat a tapped notification opens, once (`TakeNotifiedChat` in
+     * web/src/commands.ts); "" when there is none.
+     */
+    @JavascriptInterface
+    fun takeChat(): String = synchronized(Companion) {
+      val chat = notifiedChat
+      notifiedChat = ""
+      chat
+    }
 
     /** Streamer mode: hides the app from screenshots and screen capture. */
     @JavascriptInterface
@@ -338,19 +409,25 @@ class MainActivity : TauriActivity() {
     return candidate
   }
 
-  private companion object {
-    const val LOG_TAG = "CrmChatPage"
-    const val BUILD_ASSET = "crm-chat-build.txt"
+  companion object {
+    const val ACTION_OPEN_CHAT = "app.crmchat.android.OPEN_CHAT"
+    const val EXTRA_CHAT = "chat"
+
+    // The chat a tapped notification opens, until the page takes it.
+    private var notifiedChat = ""
+
+    private const val LOG_TAG = "CrmChatPage"
+    private const val BUILD_ASSET = "crm-chat-build.txt"
 
     // At most this many reloads of the page within the window. The times
     // outlive the activity, which each reload makes anew.
-    const val MAX_RESTARTS = 3
-    const val RESTART_WINDOW_MS = 60_000L
-    val restarts = ArrayDeque<Long>()
+    private const val MAX_RESTARTS = 3
+    private const val RESTART_WINDOW_MS = 60_000L
+    private val restarts = ArrayDeque<Long>()
 
     // BACK_EVENT in web/src/main.ts. Its result is "true" when the page
     // cancelled the event; before the page loads it is "false" or "null".
-    const val ASK_PAGE =
+    private const val ASK_PAGE =
       "(() => { const back = new CustomEvent('crm:back', { cancelable: true });" +
         " document.dispatchEvent(back); return back.defaultPrevented })()"
   }

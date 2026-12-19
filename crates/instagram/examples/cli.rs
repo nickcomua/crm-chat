@@ -135,17 +135,15 @@ async fn login(args: &Args, dir: &Path) -> Result<()> {
             chromium,
             &profile,
             "https://www.instagram.com/accounts/login/?next=%2Fdirect%2Finbox%2F",
-            |cookies, identity| {
-                match Session::from_cookies(cookies.clone(), identity.clone())
-                    .and_then(|session| session.save(dir).map(|()| session))
-                {
-                    Ok(session) => println!(
-                        "logged in as Instagram user {}; session saved in {}",
-                        session.user_id,
-                        dir.display()
-                    ),
-                    Err(error) => eprintln!("could not save the session: {error}"),
-                }
+            |cookies, identity| match Session::from_cookies(cookies.clone(), identity.clone())
+                .and_then(|session| session.save(dir).map(|()| session))
+            {
+                Ok(session) => println!(
+                    "logged in as Instagram user {}; session saved in {}",
+                    session.user_id,
+                    dir.display()
+                ),
+                Err(error) => eprintln!("could not save the session: {error}"),
             },
         )
         .await?;
@@ -186,7 +184,12 @@ async fn page(args: &Args, dir: &Path) -> Result<()> {
         .get(url, crm_chat_instagram::meta::http::Fetch::Document)
         .await?;
     std::fs::write(out, &reply.body)?;
-    println!("{} {} ({} bytes)", reply.status, reply.url, reply.body.len());
+    println!(
+        "{} {} ({} bytes)",
+        reply.status,
+        reply.url,
+        reply.body.len()
+    );
     for (name, value) in &reply.headers {
         if name == "set-cookie" {
             let text = value.to_str().unwrap_or_default();
@@ -200,7 +203,9 @@ async fn page(args: &Args, dir: &Path) -> Result<()> {
 /// with VARIABLES (JSON) and writes its `data` to OUT, for reading the
 /// shapes Instagram answers with.
 async fn raw(args: &Args, dir: &Path) -> Result<()> {
-    let (Some(name), Some(variables), Some(out)) = (args.rest.first(), args.rest.get(1), args.rest.get(2)) else {
+    let (Some(name), Some(variables), Some(out)) =
+        (args.rest.first(), args.rest.get(1), args.rest.get(2))
+    else {
         return Err("usage: raw NAME VARIABLES OUT".into());
     };
     use crm_chat_instagram::api;
@@ -294,7 +299,12 @@ fn print_message(m: &crm_chat_instagram::model::Message) {
         line += &format!(" (reply to {}: {})", reply.message_id, reply.text);
     }
     for r in &m.reactions {
-        line += &format!(" {{{} x{}{}}}", r.emoji, r.count, if r.chosen { " mine" } else { "" });
+        line += &format!(
+            " {{{} x{}{}}}",
+            r.emoji,
+            r.count,
+            if r.chosen { " mine" } else { "" }
+        );
     }
     println!("{line}");
 }
@@ -302,7 +312,12 @@ fn print_message(m: &crm_chat_instagram::model::Message) {
 /// `history CHAT [PAGES]`: a chat's newest messages, PAGES pages deep.
 async fn history(args: &Args, dir: &Path) -> Result<()> {
     let chat = args.rest.first().ok_or("usage: history CHAT [PAGES]")?;
-    let pages: u32 = args.rest.get(1).map(|p| p.parse()).transpose()?.unwrap_or(1);
+    let pages: u32 = args
+        .rest
+        .get(1)
+        .map(|p| p.parse())
+        .transpose()?
+        .unwrap_or(1);
     let (client, _) = connected(dir).await?;
     let mut cursor = None;
     for _ in 0..pages {
@@ -336,10 +351,7 @@ async fn sendfile(args: &Args, dir: &Path) -> Result<()> {
     };
     let path = Path::new(path);
     let data = std::fs::read(path)?;
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("file");
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -365,7 +377,9 @@ async fn sendfile(args: &Args, dir: &Path) -> Result<()> {
         Upload::file(name, mime, data)
     };
     let (client, _) = connected(dir).await?;
-    let id = client.send_media(chat, &upload, args.flag("--reply")).await?;
+    let id = client
+        .send_media(chat, &upload, args.flag("--reply"))
+        .await?;
     println!("sent {id}");
     Ok(())
 }
@@ -373,7 +387,10 @@ async fn sendfile(args: &Args, dir: &Path) -> Result<()> {
 /// `watch [--seconds N] [--raw DIR]`: prints live changes for N seconds
 /// (default 120); with `--raw`, writes each raw change to DIR.
 async fn watch(args: &Args, dir: &Path) -> Result<()> {
-    let seconds: u64 = args.flag("--seconds").and_then(|s| s.parse().ok()).unwrap_or(120);
+    let seconds: u64 = args
+        .flag("--seconds")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(120);
     let raw = args.flag("--raw").map(PathBuf::from);
     let (client, _) = connected(dir).await?;
     let mut live = client.live().await?;

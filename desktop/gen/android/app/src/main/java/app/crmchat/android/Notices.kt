@@ -1,0 +1,214 @@
+package app.crmchat.android
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
+import androidx.core.app.RemoteInput
+import org.json.JSONObject
+
+/**
+ * The app's message notifications: one per chat, as TDLib's notification
+ * groups stand (`NoticeGroup` in crates/telegram/src/push.rs). TDLib has
+ * already left out muted chats. A group with no notices left (read
+ * elsewhere, or deleted) takes its notification down.
+ */
+object Notices {
+  const val CHANNEL = "messages"
+  const val WORK_CHANNEL = "background"
+
+  /** At most this many messages in a notification (as desktop/src/notices.rs). */
+  private const val SHOWN = 5
+
+  /** The newest notice each notification has sounded for, by tag and group. */
+  private val sounded = HashMap<String, Int>()
+
+  fun channels(context: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+      return
+    }
+    val manager = context.getSystemService(NotificationManager::class.java)
+    manager.createNotificationChannel(
+      NotificationChannel(CHANNEL, "Messages", NotificationManager.IMPORTANCE_HIGH),
+    )
+    manager.createNotificationChannel(
+      NotificationChannel(WORK_CHANNEL, "Checking for messages", NotificationManager.IMPORTANCE_MIN),
+    )
+  }
+
+  /**
+   * Applies `{"groups": [...]}` from `network`'s client; logs
+   * `{"error": ...}`. With `complete`, a registration whose answer lists
+   * every chat to show (the woken networks'), that registration's other
+   * notifications are taken down, but for those in `keep`. Returns the
+   * groups shown.
+   */
+  fun show(
+    context: Context,
+    answer: String,
+    network: String,
+    complete: String? = null,
+    keep: Set<Int> = emptySet(),
+    add: Boolean = false,
+  ): Set<Int> {
+    val json = try {
+      JSONObject(answer)
+    } catch (error: Exception) {
+      return emptySet()
+    }
+    if (json.has("error")) {
+      // TDLib's error codes and our own words, never message contents.
+      Log.e(Pushes.LOG_TAG, "crm-chat: push not shown: ${json.optString("error").take(120)}")
+    }
+    val groups = json.optJSONArray("groups") ?: return emptySet()
+    channels(context)
+    val shown = HashSet<Int>()
+    for (index in 0 until groups.length()) {
+      groups.optJSONObject(index)?.let {
+        shown.add(it.optInt("group"))
+        show(context, it, network, add)
+      }
+    }
+    if (complete != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      val manager = context.getSystemService(NotificationManager::class.java)
+      for (active in manager.activeNotifications) {
+        if (active.tag == complete && active.id !in shown && active.id !in keep) {
+          cancel(context, complete, active.id)
+        }
+      }
+    }
+    return shown
+  }
+
+  /** With `add`, the notices join the messages the chat's notification shows. */
+  private fun show(context: Context, group: JSONObject, network: String, add: Boolean) {
+    // The notification's tag: the registration, which tells the networks'
+    // accounts apart.
+    val account = Pushes.Instance(network, group.optString("account")).name
+    val id = group.optInt("group")
+    val notices = group.optJSONArray("notices")
+    if (notices == null || notices.length() == 0) {
+      cancel(context, account, id)
+      return
+    }
+    val title = group.optString("title")
+    val isGroup = group.optBoolean("isGroup")
+    val me = Person.Builder().setName("You").build()
+    val style = NotificationCompat.MessagingStyle(me)
+      .setGroupConversation(isGroup)
+    if (isGroup) {
+      style.setConversationTitle(title)
+    }
+    if (add) {
+      // A pushed message: the ones already shown stay above it.
+      earlier(context, account, id)?.let { old ->
+        val newest = notices.optJSONObject(0)?.optLong("date")?.times(1000) ?: Long.MAX_VALUE
+        old.messages.filter { it.timestamp < newest }.takeLast(SHOWN - 1).forEach { style.addMessage(it) }
+      }
+    }
+    var newest = 0
+    var loud = false
+    for (index in 0 until notices.length()) {
+      val notice = notices.optJSONObject(index) ?: continue
+      val name = notice.optString("sender").ifEmpty { title }
+      style.addMessage(
+        notice.optString("text"),
+        notice.optLong("date") * 1000,
+        Person.Builder().setName(name.ifEmpty { "Telegram" }).build(),
+      )
+      val noticeId = notice.optInt("id")
+      newest = maxOf(newest, noticeId)
+      // Only a notice not shown before makes a sound, and not a silent one.
+      if (noticeId > (sounded[key(account, id)] ?: 0) && !notice.optBoolean("silent")) {
+        loud = true
+      }
+    }
+    sounded[key(account, id)] = maxOf(newest, sounded[key(account, id)] ?: 0)
+    val request = key(account, id).hashCode()
+    val reply = NotificationCompat.Action.Builder(
+      0,
+      "Reply",
+      PushWork.replyIntent(context, account, id, group.optString("chatId"), request),
+    )
+      .addRemoteInput(RemoteInput.Builder(PushWork.REPLY_KEY).setLabel("Message").build())
+      .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+      .setShowsUserInterface(false)
+      .build()
+    val read = NotificationCompat.Action.Builder(
+      0,
+      "Mark read",
+      PushWork.readIntent(context, account, id, group.optString("chatId"), request),
+    )
+      .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
+      .setShowsUserInterface(false)
+      .build()
+    val notification = NotificationCompat.Builder(context, CHANNEL)
+      .setSmallIcon(R.drawable.ic_notification)
+      .setContentTitle(title)
+      .setStyle(style)
+      .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setContentIntent(openChat(context, group.optString("chatId"), request))
+      .setAutoCancel(true)
+      .setSilent(!loud)
+      .addAction(reply)
+      .addAction(read)
+      .build()
+    try {
+      NotificationManagerCompat.from(context).notify(account, id, notification)
+    } catch (error: SecurityException) {
+      // Notifications are not allowed (Android 13's permission).
+    }
+  }
+
+  /** The messages the chat's notification shows now, if it is up. */
+  private fun earlier(context: Context, account: String, group: Int): NotificationCompat.MessagingStyle? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+      return null
+    }
+    val manager = context.getSystemService(NotificationManager::class.java)
+    val active = manager.activeNotifications.firstOrNull { it.tag == account && it.id == group } ?: return null
+    return NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(active.notification)
+  }
+
+  fun cancel(context: Context, account: String, group: Int) {
+    sounded.remove(key(account, group))
+    NotificationManagerCompat.from(context).cancel(account, group)
+  }
+
+  /** Puts `line` in place of the chat's notification, for a reply that failed. */
+  fun failed(context: Context, account: String, group: Int, line: String) {
+    val notification = NotificationCompat.Builder(context, CHANNEL)
+      .setSmallIcon(R.drawable.ic_notification)
+      .setContentTitle(line)
+      .setAutoCancel(true)
+      .build()
+    try {
+      NotificationManagerCompat.from(context).notify(account, group, notification)
+    } catch (error: SecurityException) {
+      // Notifications are not allowed.
+    }
+  }
+
+  /** Opens the app on the chat (`takeChat` in MainActivity). */
+  private fun openChat(context: Context, chatId: String, request: Int): PendingIntent {
+    val intent = Intent(context, MainActivity::class.java)
+      .setAction(MainActivity.ACTION_OPEN_CHAT)
+      .putExtra(MainActivity.EXTRA_CHAT, chatId)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    return PendingIntent.getActivity(
+      context,
+      request,
+      intent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+  }
+
+  private fun key(account: String, group: Int) = "$account/$group"
+}

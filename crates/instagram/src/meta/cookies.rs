@@ -66,7 +66,8 @@ impl Cookie {
         let path = url.path();
         let path_ok = path == self.path
             || (path.starts_with(&self.path)
-                && (self.path.ends_with('/') || path.as_bytes().get(self.path.len()) == Some(&b'/')));
+                && (self.path.ends_with('/')
+                    || path.as_bytes().get(self.path.len()) == Some(&b'/')));
         host_ok && path_ok
     }
 
@@ -190,7 +191,13 @@ impl CookieJar {
             let pairs: Vec<Cookie> = header
                 .split(';')
                 .filter_map(|pair| pair.trim().split_once('='))
-                .map(|(name, value)| bare(name.trim().to_owned(), value.trim().to_owned(), default_domain))
+                .map(|(name, value)| {
+                    bare(
+                        name.trim().to_owned(),
+                        value.trim().to_owned(),
+                        default_domain,
+                    )
+                })
                 .collect();
             if pairs.is_empty() {
                 return Err(Error::Session(
@@ -201,7 +208,9 @@ impl CookieJar {
         };
         let jar = Self::new(cookies);
         if jar.cookies.is_empty() {
-            return Err(Error::Session("every cookie in the file has expired".into()));
+            return Err(Error::Session(
+                "every cookie in the file has expired".into(),
+            ));
         }
         Ok(jar)
     }
@@ -245,7 +254,11 @@ impl CookieJar {
     /// applies. Longer paths first, as browsers send them.
     pub fn header_for(&self, url: &Url) -> Option<String> {
         let now = unix_now();
-        let mut matching: Vec<&Cookie> = self.cookies.iter().filter(|c| c.matches(url, now)).collect();
+        let mut matching: Vec<&Cookie> = self
+            .cookies
+            .iter()
+            .filter(|c| c.matches(url, now))
+            .collect();
         matching.sort_by_key(|c| std::cmp::Reverse(c.path.len()));
         let header = matching
             .iter()
@@ -318,7 +331,11 @@ impl CookieJar {
                 "{}{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                 if c.http_only { "#HttpOnly_" } else { "" },
                 c.domain,
-                if c.domain.starts_with('.') { "TRUE" } else { "FALSE" },
+                if c.domain.starts_with('.') {
+                    "TRUE"
+                } else {
+                    "FALSE"
+                },
                 c.path,
                 if c.secure { "TRUE" } else { "FALSE" },
                 c.expires.unwrap_or(0),
@@ -390,12 +407,24 @@ mod tests {
         );
         let jar = CookieJar::import(&text, ".instagram.com").unwrap();
         assert_eq!(jar.get("sessionid"), Some("1%3Axyz"));
-        assert!(jar.cookies().iter().find(|c| c.name == "sessionid").unwrap().http_only);
+        assert!(
+            jar.cookies()
+                .iter()
+                .find(|c| c.name == "sessionid")
+                .unwrap()
+                .http_only
+        );
         assert_eq!(jar.get("old"), None, "expired cookies are dropped");
-        jar.require(&["sessionid", "csrftoken", "ds_user_id"]).unwrap();
-        let header = jar.header_for(&url("https://www.instagram.com/api/graphql")).unwrap();
+        jar.require(&["sessionid", "csrftoken", "ds_user_id"])
+            .unwrap();
+        let header = jar
+            .header_for(&url("https://www.instagram.com/api/graphql"))
+            .unwrap();
         assert!(header.contains("sessionid=1%3Axyz"));
-        assert!(header.contains("ds_user_id=42"), "subdomains TRUE makes a domain cookie");
+        assert!(
+            header.contains("ds_user_id=42"),
+            "subdomains TRUE makes a domain cookie"
+        );
     }
 
     #[test]
@@ -416,14 +445,18 @@ mod tests {
 
     #[test]
     fn imports_a_map_and_a_header() {
-        let jar = CookieJar::import(r#"{"sessionid":"s","csrftoken":"c"}"#, ".instagram.com").unwrap();
+        let jar =
+            CookieJar::import(r#"{"sessionid":"s","csrftoken":"c"}"#, ".instagram.com").unwrap();
         assert_eq!(
             jar.header_for(&url("https://i.instagram.com/")).unwrap(),
             "csrftoken=c; sessionid=s"
         );
-        let err = jar.require(&["sessionid", "ds_user_id", "mid"]).unwrap_err();
+        let err = jar
+            .require(&["sessionid", "ds_user_id", "mid"])
+            .unwrap_err();
         assert!(err.to_string().contains("ds_user_id, mid"));
-        let header = CookieJar::import("Cookie: sessionid=1; ds_user_id=2", ".instagram.com").unwrap();
+        let header =
+            CookieJar::import("Cookie: sessionid=1; ds_user_id=2", ".instagram.com").unwrap();
         assert_eq!(header.get("ds_user_id"), Some("2"));
         assert!(CookieJar::import("  ", ".instagram.com").is_err());
         assert!(CookieJar::import("hello world", ".instagram.com").is_err());
@@ -442,17 +475,25 @@ mod tests {
         }]);
         assert_eq!(jar.header_for(&url("https://i.instagram.com/direct")), None);
         assert_eq!(jar.header_for(&url("https://www.instagram.com/")), None);
-        assert_eq!(jar.header_for(&url("https://www.instagram.com/directory")), None);
-        assert_eq!(jar.header_for(&url("http://www.instagram.com/direct/x")), None);
         assert_eq!(
-            jar.header_for(&url("wss://www.instagram.com/direct/inbox")).as_deref(),
+            jar.header_for(&url("https://www.instagram.com/directory")),
+            None
+        );
+        assert_eq!(
+            jar.header_for(&url("http://www.instagram.com/direct/x")),
+            None
+        );
+        assert_eq!(
+            jar.header_for(&url("wss://www.instagram.com/direct/inbox"))
+                .as_deref(),
             Some("host=1")
         );
     }
 
     #[test]
     fn applies_set_cookie_updates_and_deletes() {
-        let mut jar = CookieJar::import(r#"{"rur":"old","sessionid":"s"}"#, ".instagram.com").unwrap();
+        let mut jar =
+            CookieJar::import(r#"{"rur":"old","sessionid":"s"}"#, ".instagram.com").unwrap();
         let from = url("https://www.instagram.com/api/graphql");
         assert!(jar.apply_set_cookie(
             &from,
@@ -467,7 +508,11 @@ mod tests {
         assert!(!jar.apply_set_cookie(&from, "evil=1; Domain=.facebook.com; Path=/"));
         assert!(jar.apply_set_cookie(&from, "wd=1280x720; Path=/"));
         assert_eq!(
-            jar.cookies().iter().find(|c| c.name == "wd").unwrap().domain,
+            jar.cookies()
+                .iter()
+                .find(|c| c.name == "wd")
+                .unwrap()
+                .domain,
             "www.instagram.com"
         );
     }

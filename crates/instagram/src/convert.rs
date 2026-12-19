@@ -83,7 +83,13 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
         .unwrap_or_else(|| {
             members
                 .iter()
-                .map(|m| if m.name.is_empty() { m.username.clone() } else { m.name.clone() })
+                .map(|m| {
+                    if m.name.is_empty() {
+                        m.username.clone()
+                    } else {
+                        m.name.clone()
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join(", ")
         });
@@ -133,7 +139,9 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
         .map(|e| &e.node)
         .find(|m| !m.is_reaction_log());
     let unread_by_receipt = match (newest_shown, my_watermark) {
-        (Some(m), Some(watermark)) => m.sender_fbid != people.me && millis(&m.timestamp_ms) > watermark,
+        (Some(m), Some(watermark)) => {
+            m.sender_fbid != people.me && millis(&m.timestamp_ms) > watermark
+        }
         _ => false,
     };
     let folder = thread
@@ -157,6 +165,7 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
         pinned: thread.is_pin.unwrap_or(false),
         request: folder == "PENDING",
         read_outbox,
+        legacy_id: thread.thread_id.clone().unwrap_or_default(),
     }
 }
 
@@ -182,7 +191,11 @@ fn filled(text: &Option<String>) -> Option<String> {
 fn share_url(target: &str) -> Option<String> {
     let mut url = url::Url::parse(target).ok()?;
     if url.host_str() == Some("l.instagram.com") {
-        let to = url.query_pairs().find(|(key, _)| key == "u")?.1.into_owned();
+        let to = url
+            .query_pairs()
+            .find(|(key, _)| key == "u")?
+            .1
+            .into_owned();
         url = url::Url::parse(&to).ok()?;
     }
     if !matches!(url.scheme(), "https" | "http") {
@@ -215,9 +228,7 @@ fn share_from(content: &api::Content) -> Option<Share> {
     let description = lines.collect::<Vec<_>>().join("\n");
     let image = xma.preview_image.as_ref();
     Some(Share {
-        reel: image
-            .and_then(|i| i.preview_image_decoration_type.as_deref())
-            == Some("REEL")
+        reel: image.and_then(|i| i.preview_image_decoration_type.as_deref()) == Some("REEL")
             || url.contains("instagram.com/reel"),
         url,
         title,
@@ -274,13 +285,18 @@ fn media_from(content: &api::Content) -> Vec<Media> {
         api::Content::SlideMessageFilesContent { file_attachments } => {
             (MediaKind::Document, file_attachments)
         }
-        api::Content::SlideMessageMultiMediaContent { attachments } => (MediaKind::Photo, attachments),
+        api::Content::SlideMessageMultiMediaContent { attachments } => {
+            (MediaKind::Photo, attachments)
+        }
         _ => return Vec::new(),
     };
     attachments
         .iter()
         .filter_map(|a| {
-            let url = a.attachment_cdn_url.clone().or_else(|| a.preview_cdn_url.clone())?;
+            let url = a
+                .attachment_cdn_url
+                .clone()
+                .or_else(|| a.preview_cdn_url.clone())?;
             let mime = a.mimetype.clone().unwrap_or_else(|| {
                 match kind {
                     MediaKind::Photo => "image/jpeg",
@@ -353,9 +369,12 @@ pub fn message_from(message: &api::SlideMessage, chat_id: &str, people: &mut Peo
         .clone()
         .or_else(|| match &message.content {
             Some(api::Content::SlideMessageText { text_body }) => text_body.clone(),
-            Some(api::Content::SlideMessageAdminText { text_fragments, .. }) => {
-                Some(text_fragments.iter().map(|f| f.plaintext.as_str()).collect())
-            }
+            Some(api::Content::SlideMessageAdminText { text_fragments, .. }) => Some(
+                text_fragments
+                    .iter()
+                    .map(|f| f.plaintext.as_str())
+                    .collect(),
+            ),
             _ => None,
         })
         .unwrap_or_default();
@@ -440,7 +459,10 @@ mod tests {
         assert!(!message.outgoing);
         assert_eq!(message.media.len(), 1);
         assert_eq!(message.media[0].kind, MediaKind::Photo);
-        assert_eq!((message.media[0].width, message.media[0].height), (320, 240));
+        assert_eq!(
+            (message.media[0].width, message.media[0].height),
+            (320, 240)
+        );
         assert_eq!(message.date, 1_797_361_191);
         assert_eq!(message.client_id.as_deref(), Some("7538679232622483861"));
     }
@@ -448,8 +470,7 @@ mod tests {
     #[test]
     fn a_shared_reel_is_a_card() {
         let mut people = people();
-        let raw: api::SlideMessage =
-            serde_json::from_str(crate::api::tests::REEL_MESSAGE).unwrap();
+        let raw: api::SlideMessage = serde_json::from_str(crate::api::tests::REEL_MESSAGE).unwrap();
         let message = message_from(&raw, "900000000000001", &mut people);
         assert_eq!(message.unsupported, None);
         assert_eq!(message.text, "https://www.instagram.com/reel/DhBEiNEouMO/");
@@ -477,7 +498,8 @@ mod tests {
             .unwrap();
             message_from(&raw, "9", &mut people)
         };
-        let gone = card(r#"{"title_text":"Message unavailable","caption_body_text":"It was deleted."}"#);
+        let gone =
+            card(r#"{"title_text":"Message unavailable","caption_body_text":"It was deleted."}"#);
         assert_eq!(gone.text, "Message unavailable\nIt was deleted.");
         assert_eq!(gone.share, None);
         assert_eq!(card("null").unsupported.as_deref(), Some("Shared post"));
@@ -487,9 +509,18 @@ mod tests {
     #[test]
     fn links_lose_redirects_and_tracking() {
         let cases = [
-            ("https://www.instagram.com/p/AbC/?id=1&x=2", Some("https://www.instagram.com/p/AbC/")),
-            ("https://l.instagram.com/?u=https%3A%2F%2Fa.example%2Fb%3Fc%3D1&e=x", Some("https://a.example/b?c=1")),
-            ("https://www.instagram.com/stories/bob/12/?x=1", Some("https://www.instagram.com/stories/bob/12/?x=1")),
+            (
+                "https://www.instagram.com/p/AbC/?id=1&x=2",
+                Some("https://www.instagram.com/p/AbC/"),
+            ),
+            (
+                "https://l.instagram.com/?u=https%3A%2F%2Fa.example%2Fb%3Fc%3D1&e=x",
+                Some("https://a.example/b?c=1"),
+            ),
+            (
+                "https://www.instagram.com/stories/bob/12/?x=1",
+                Some("https://www.instagram.com/stories/bob/12/?x=1"),
+            ),
             ("instagram://reel", None),
         ];
         for (from, to) in cases {

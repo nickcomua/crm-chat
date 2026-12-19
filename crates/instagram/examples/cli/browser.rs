@@ -327,7 +327,8 @@ pub async fn login(
                 read_identity(&mut identity, &extra);
             }
         }
-        let cookies: Result<Cookies, String> = cdp.call("Storage.getCookies", NoParams {}, None).await;
+        let cookies: Result<Cookies, String> =
+            cdp.call("Storage.getCookies", NoParams {}, None).await;
         let Ok(cookies) = cookies else {
             break;
         };

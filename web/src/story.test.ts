@@ -5,6 +5,7 @@ import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import { LiveEvent, Presence } from './chatFace'
+import { TakeNotifiedChat } from './commands'
 import {
   App,
   BeginLogin,
@@ -225,6 +226,8 @@ test('startup restores a saved account', () => {
         ],
       }),
     )
+    // The app has no chat from a notification to open.
+    s.resolve(TakeNotifiedChat, quiet)
     expect(s.model.login._tag).toBe('Closed')
     expect(s.model.status).toBe('Ready')
     expect(s.model.accounts).toEqual([first])
@@ -372,6 +375,7 @@ test('startup keeps the loading view until restore, then shows chats or login', 
     const restored = yield* Story.make(App, {})
     expect(restored.model.starting).toBe(true)
     restored.resolve(Restore, Message.CompletedRestore({ accounts: [first] }))
+    restored.resolve(TakeNotifiedChat, quiet)
     expect(restored.model.starting).toBe(false)
     expect(restored.model.login._tag).toBe('Closed')
 
@@ -1265,5 +1269,26 @@ test('a refused message shows why, and can be sent again or deleted', () => {
       Message.ClickedDeleteFailed({ chatId: 'first:1', messageId: '902' }),
     ).resolve(DeleteMessages, quiet)
     expect(line()).toBeUndefined()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+// A tapped notification (the Android app's) opens its chat: the page asks
+// the app which, then opens it as a click would.
+test('a notified chat opens once the page takes it from the app', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(signedIn)
+      .send(Message.NotifiedChat())
+      .resolve(TakeNotifiedChat, Message.ClickedChat({ id: 'first:1' }))
+    expect(s.model.maybeOpenChatId).toEqual(Option.some('first:1'))
+    s.resolve(LoadPresence, quiet).resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'first:1',
+        lines: [],
+        oldestId: '',
+        complete: true,
+      }),
+    )
   }).pipe(Effect.scoped, Effect.runSync)
 })

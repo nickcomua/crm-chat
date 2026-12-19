@@ -704,12 +704,22 @@ pub(crate) mod tests {
     #[test]
     fn reads_live_mutations() {
         let reaction: Mutation = serde_json::from_str(r#"{"__isSlideUQPPMutationWithThreadKey":"SlideUQPPCreateReaction","__typename":"SlideUQPPCreateReaction","message_id":"mid.$m","reacted_to_message_sender_fbid":"2","reaction":{"log_message_id":"mid.$l","reaction":"x","reaction_timestamp_ms":"1","sender_fbid":"1"},"thread_fbid":"9","uq_seq_id":"33"}"#).unwrap();
-        assert!(matches!(reaction, Mutation::SlideUQPPCreateReaction { ref message_id, .. } if message_id == "mid.$m"));
+        assert!(
+            matches!(reaction, Mutation::SlideUQPPCreateReaction { ref message_id, .. } if message_id == "mid.$m")
+        );
         let read: Mutation = serde_json::from_str(r#"{"__typename":"SlideUQPPReadReceipt","read_receipt":{"participant_fbid":"1","read_action_timestamp_ms":"5","watermark_timestamp_ms":"4000"},"thread_fbid":"9","uq_seq_id":"34"}"#).unwrap();
-        assert!(matches!(read, Mutation::SlideUQPPReadReceipt { ref read_receipt, .. } if read_receipt.watermark_timestamp_ms == "4000"));
-        let message = format!(r#"{{"__typename":"SlideUQPPNewMessage","thread_fbid":"9","uq_seq_id":"32","message":{PHOTO_MESSAGE}}}"#);
-        assert!(matches!(serde_json::from_str::<Mutation>(&message).unwrap(), Mutation::SlideUQPPNewMessage { .. }));
-        let other: Mutation = serde_json::from_str(r#"{"__typename":"SlideUQPPThreadName","x":1}"#).unwrap();
+        assert!(
+            matches!(read, Mutation::SlideUQPPReadReceipt { ref read_receipt, .. } if read_receipt.watermark_timestamp_ms == "4000")
+        );
+        let message = format!(
+            r#"{{"__typename":"SlideUQPPNewMessage","thread_fbid":"9","uq_seq_id":"32","message":{PHOTO_MESSAGE}}}"#
+        );
+        assert!(matches!(
+            serde_json::from_str::<Mutation>(&message).unwrap(),
+            Mutation::SlideUQPPNewMessage { .. }
+        ));
+        let other: Mutation =
+            serde_json::from_str(r#"{"__typename":"SlideUQPPThreadName","x":1}"#).unwrap();
         assert!(matches!(other, Mutation::Other));
     }
 
@@ -727,18 +737,21 @@ pub(crate) mod tests {
         };
         assert_eq!(xma.target_url.as_deref(), Some("https://a.example/"));
         assert!(xma.preview_image.is_none());
-        let content: Content =
-            serde_json::from_str(r#"{"__typename":"SlideMessageXMAContent","xma":{"target_url":7}}"#)
-                .unwrap();
-        assert!(matches!(content, Content::SlideMessageXMAContent { xma: None }));
+        let content: Content = serde_json::from_str(
+            r#"{"__typename":"SlideMessageXMAContent","xma":{"target_url":7}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            content,
+            Content::SlideMessageXMAContent { xma: None }
+        ));
     }
 
     #[test]
     fn unknown_content_is_other() {
-        let content: Content = serde_json::from_str(
-            r#"{"__typename":"SlideMessageMusicStickerXMAContent","x":1}"#,
-        )
-        .unwrap();
+        let content: Content =
+            serde_json::from_str(r#"{"__typename":"SlideMessageMusicStickerXMAContent","x":1}"#)
+                .unwrap();
         assert!(matches!(content, Content::Other));
     }
 

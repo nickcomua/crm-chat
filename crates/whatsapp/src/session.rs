@@ -493,6 +493,7 @@ impl Inner {
         self.remember_account(&own)?;
         self.set_own(own);
         self.emit(Update::Connection(Connection::Ready));
+        crate::push::on_connected(self, client);
         if self.titles_fetched.swap(true, Ordering::Relaxed) {
             return Ok(());
         }

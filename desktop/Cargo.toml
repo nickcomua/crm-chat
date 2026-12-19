@@ -28,3 +28,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 tokio = { version = "1", features = ["fs", "sync", "time"] }
+
+# Android's push service calls the Telegram client from Kotlin (src/push.rs).
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"

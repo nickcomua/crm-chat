@@ -481,6 +481,23 @@ impl Accounts {
         self.root.join(id)
     }
 
+    /// Account `id`'s directory, when `id` is one.
+    pub(crate) fn account_dir(&self, id: &str) -> Result<PathBuf, String> {
+        valid_id(id)?;
+        Ok(self.dir(id))
+    }
+
+    /// Account `id`'s client, when it is open and logged in to WhatsApp's
+    /// servers (connected).
+    pub(crate) async fn connected_client(
+        &self,
+        id: &str,
+    ) -> Option<Arc<whatsapp_rust::prelude::Client>> {
+        let live = self.live(id).await.ok()?;
+        let client = live.whatsapp.inner.client().ok()?;
+        client.is_logged_in().then_some(client)
+    }
+
     async fn live(&self, id: &str) -> Result<Arc<Live>, String> {
         valid_id(id)?;
         self.open
@@ -696,6 +713,14 @@ impl Accounts {
             .map_err(|error| error.to_string())?;
         page.reverse();
         page.iter().map(|message| live.message(message)).collect()
+    }
+
+    /// Where account `id`'s connection stands, without taking any of its
+    /// events (Android's push handling waits for `Ready`).
+    pub async fn connection(&self, id: &str) -> Result<core::Connection, String> {
+        let live = self.live(id).await?;
+        let state = *lock(&live.connection);
+        Ok(state)
     }
 
     /// The account's live events: waits up to 25 s for one, then returns

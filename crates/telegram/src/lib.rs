@@ -42,6 +42,7 @@ mod outbox;
 mod parts;
 mod polls;
 mod profile;
+mod push;
 mod rich;
 mod rt;
 mod schedule;
@@ -60,6 +61,7 @@ pub use media::{
 };
 pub use origin::{ForwardOrigin, ForwardTarget};
 pub use polls::{NewPoll, Poll, PollOption};
+pub use crm_chat_core::{Notice, NoticeGroup, PushAddress};
 pub use profile::{ChatProfile, SavedTopic, SharedCount, SharedKind, SharedPage};
 pub use rich::{BigEmoji, CustomEmoji, Entity, EntityKind};
 pub use schedule::{Schedule, SendOptions};
@@ -166,6 +168,11 @@ struct Shared {
     live: Mutex<live::Queues>,
     /// Bumped whenever `live` gains an update, to wake pollers.
     live_tick: watch::Sender<u64>,
+    /// Notification groups per TDLib client (`push.rs`), kept only with
+    /// `push`.
+    notifications: Mutex<push::Notifications>,
+    /// The app shows notifications: TDLib keeps them (`Client::enable_push`).
+    push: AtomicBool,
 }
 
 impl Shared {
@@ -183,6 +190,8 @@ impl Shared {
             uploads: Mutex::new(std::collections::HashMap::new()),
             live: Mutex::new(std::collections::HashMap::new()),
             live_tick: watch::Sender::new(0),
+            notifications: Mutex::new(std::collections::HashMap::new()),
+            push: AtomicBool::new(false),
         }
     }
 }
@@ -194,7 +203,11 @@ async fn handle_update(shared: &Shared, client_id: i32, update: Update) {
         Update::AuthorizationState(update) => {
             apply_authorization(shared, client_id, update.authorization_state).await;
         }
-        update => live::record(shared, client_id, update),
+        update => {
+            if let Some(update) = push::record(shared, client_id, update) {
+                live::record(shared, client_id, update);
+            }
+        }
     }
 }
 
@@ -588,6 +601,7 @@ impl Client {
         if !matches!(self.phase(client_id), Phase::Ready) {
             return Err("account is not logged in".into());
         }
+        self.push_ready(id, client_id).await;
         self.read_account(id, client_id).await
     }
 
@@ -1397,6 +1411,7 @@ impl Client {
                 // Uploads interrupted by the restart (a page reload) start
                 // over cleanly rather than through TDLib's own resume.
                 outbox::recover(&self.root.join(&id), client_id).await;
+                self.push_ready(&id, client_id).await;
                 accounts.push(self.read_account(&id, client_id).await?);
             }
         }
@@ -1410,6 +1425,11 @@ impl Client {
         }
         if let Some(client_id) = self.ids().get(id).copied() {
             return Ok(client_id);
+        }
+        if self.push_enabled() {
+            let root = self.root.clone();
+            let api_hash = api_hash.to_owned();
+            rt::blocking(move || push::save_application(&root, api_id, &api_hash)).await;
         }
         let directory = self.root.join(id);
         let directory = rt::blocking(move || {

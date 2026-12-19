@@ -137,12 +137,16 @@ pub struct GraphQlError {
 
 impl GraphQlError {
     fn text(&self) -> String {
-        [Some(self.message.as_str()), self.summary.as_deref(), self.description.as_deref()]
-            .into_iter()
-            .flatten()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(": ")
+        [
+            Some(self.message.as_str()),
+            self.summary.as_deref(),
+            self.description.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(": ")
     }
 }
 
@@ -300,7 +304,10 @@ mod tests {
         .unwrap_err();
         assert!(err.to_string().contains("A server error occured"));
         assert!(matches!(
-            decode::<Sent>("Send", br#"{"error":1357001,"errorSummary":"Not logged in"}"#),
+            decode::<Sent>(
+                "Send",
+                br#"{"error":1357001,"errorSummary":"Not logged in"}"#
+            ),
             Err(Error::LoggedOut(_))
         ));
         assert!(matches!(

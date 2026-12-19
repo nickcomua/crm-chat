@@ -1,0 +1,342 @@
+//! Android notifications: what `TelegramPush.kt` calls from Kotlin
+//! (`docs/plans/android.md`, "Notifications").
+//!
+//! A push can come while the app is closed: Android then starts the app's
+//! process for the push service alone, with no window and no Tauri app. So
+//! these calls reach the Telegram client directly, the same one the Tauri
+//! commands use once the window opens (`crate::telegram_at`). Each call
+//! blocks the Kotlin thread it came on, never the main one.
+
+#[cfg(target_os = "android")]
+mod android {
+    use std::path::PathBuf;
+
+    use jni::objects::{JClass, JString};
+    use jni::sys::{jint, jstring};
+    use jni::JNIEnv;
+    use serde_json::json;
+
+    fn text(env: &mut JNIEnv, value: &JString) -> String {
+        env.get_string(value).map(String::from).unwrap_or_default()
+    }
+
+    fn answer(env: &mut JNIEnv, value: String) -> jstring {
+        env.new_string(value)
+            .map(|value| value.into_raw())
+            .unwrap_or(std::ptr::null_mut())
+    }
+
+    fn root(data_dir: &str) -> PathBuf {
+        PathBuf::from(data_dir).join("tdlib")
+    }
+
+    /// `{"error": …}` or `{"groups": [NoticeGroup…]}`, as JSON.
+    fn groups(outcome: Result<Vec<crm_chat_telegram::NoticeGroup>, String>) -> String {
+        match outcome {
+            Ok(groups) => json!({ "groups": groups }).to_string(),
+            Err(error) => json!({ "error": error }).to_string(),
+        }
+    }
+
+    /// "" when it worked, else the error.
+    fn done(outcome: Result<(), String>) -> String {
+        outcome.err().unwrap_or_default()
+    }
+
+    /// A decrypted push for `account`: the chats whose notifications
+    /// changed.
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_process<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        data_dir: JString<'local>,
+        account: JString<'local>,
+        payload: JString<'local>,
+    ) -> jstring {
+        let data_dir = text(&mut env, &data_dir);
+        let account = text(&mut env, &account);
+        let payload = text(&mut env, &payload);
+        let outcome = crate::telegram_at(root(&data_dir)).and_then(|client| {
+            tauri::async_runtime::block_on(client.process_push(&account, &payload))
+        });
+        let out = groups(outcome);
+        answer(&mut env, out)
+    }
+
+    /// The chats whose notifications changed since the last call, across
+    /// accounts; none when Telegram is not open in this process.
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_notices<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+    ) -> jstring {
+        let outcome = match crate::telegram_open() {
+            Some(client) => tauri::async_runtime::block_on(client.notices()),
+            None => Vec::new(),
+        };
+        let out = groups(Ok(outcome));
+        answer(&mut env, out)
+    }
+
+    /// Where `account`'s pushes go now; an empty endpoint forgets it.
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_address<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        data_dir: JString<'local>,
+        account: JString<'local>,
+        endpoint: JString<'local>,
+        p256dh: JString<'local>,
+        auth: JString<'local>,
+    ) -> jstring {
+        let data_dir = text(&mut env, &data_dir);
+        let account = text(&mut env, &account);
+        let endpoint = text(&mut env, &endpoint);
+        let address = (!endpoint.is_empty()).then(|| crm_chat_telegram::PushAddress {
+            endpoint,
+            p256dh: text(&mut env, &p256dh),
+            auth: text(&mut env, &auth),
+        });
+        let outcome = crate::telegram_at(root(&data_dir)).and_then(|client| {
+            tauri::async_runtime::block_on(client.set_push_address(&account, address))
+        });
+        let out = done(outcome);
+        answer(&mut env, out)
+    }
+
+    /// Reply from the notification of `group`.
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_reply<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        data_dir: JString<'local>,
+        account: JString<'local>,
+        group: jint,
+        message: JString<'local>,
+    ) -> jstring {
+        let data_dir = text(&mut env, &data_dir);
+        let account = text(&mut env, &account);
+        let message = text(&mut env, &message);
+        let outcome = crate::telegram_at(root(&data_dir)).and_then(|client| {
+            tauri::async_runtime::block_on(client.reply_from_notice(&account, group, &message))
+        });
+        let out = done(outcome);
+        answer(&mut env, out)
+    }
+
+    /// Mark read from the notification of `group`.
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_read<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        data_dir: JString<'local>,
+        account: JString<'local>,
+        group: jint,
+    ) -> jstring {
+        let data_dir = text(&mut env, &data_dir);
+        let account = text(&mut env, &account);
+        let outcome = crate::telegram_at(root(&data_dir))
+            .and_then(|client| tauri::async_runtime::block_on(client.read_notice(&account, group)));
+        let out = done(outcome);
+        answer(&mut env, out)
+    }
+
+    // WhatsApp, Messenger and Instagram: a push wakes the account, which
+    // catches up and is asked what is unread (`crate::notices`). Before
+    // that, Instagram's push is shown as it says (`networkPushed`).
+
+    /// The longest a woken account gets to catch up before it is asked.
+    const CATCH_UP: std::time::Duration = std::time::Duration::from_secs(8);
+
+    /// How long after `Ready` the account is still given: WhatsApp says
+    /// `Ready` on connecting and then hands over what came while away;
+    /// Meta's networks say it once the chat list is read, and a message
+    /// sent as the push came may still be on its way.
+    fn grace(network: &str) -> std::time::Duration {
+        std::time::Duration::from_millis(if network == "whatsapp" { 2_500 } else { 800 })
+    }
+
+    /// Runs `$body` with `$accounts` bound to `$network`'s accounts under
+    /// `$data_dir`, opening them if this process has not.
+    macro_rules! with_accounts {
+        ($network:expr, $data_dir:expr, $accounts:ident => $body:expr) => {{
+            let data = PathBuf::from($data_dir);
+            match $network {
+                "whatsapp" => {
+                    let $accounts = crate::whatsapp::accounts_at(data.join("whatsapp"));
+                    tauri::async_runtime::block_on(async { $body })
+                }
+                "messenger" => {
+                    let $accounts = crate::messenger::accounts_at(data.join("messenger"));
+                    tauri::async_runtime::block_on(async { $body })
+                }
+                "instagram" => {
+                    let $accounts = crate::instagram::accounts_at(data.join("instagram"));
+                    tauri::async_runtime::block_on(async { $body })
+                }
+                _ => Err("no notifications for this network".to_owned()),
+            }
+        }};
+    }
+
+    /// A push for `account` of `network`: `{"groups": [...]}` with every
+    /// chat that should show a notification now, or `{"error": ...}`.
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_wake<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        data_dir: JString<'local>,
+        network: JString<'local>,
+        account: JString<'local>,
+    ) -> jstring {
+        let data_dir = text(&mut env, &data_dir);
+        let network = text(&mut env, &network);
+        let account = text(&mut env, &account);
+        let outcome = with_accounts!(network.as_str(), &data_dir, accounts => {
+            // Opens the network's saved accounts, or finds them open.
+            accounts.restore().await?;
+            crate::notices::caught_up(CATCH_UP, grace(&network), || accounts.connection(&account)).await;
+            let previews = accounts.chat_previews(&account).await?;
+            let mut groups = Vec::new();
+            for chat in crate::notices::unread(&previews) {
+                let messages = accounts
+                    .messages(&account, &chat.id, None)
+                    .await
+                    .unwrap_or_default();
+                groups.push(crate::notices::group(&account, chat, &messages));
+            }
+            Ok::<_, String>(groups)
+        });
+        let out = groups(outcome);
+        answer(&mut env, out)
+    }
+
+    /// A push's message as a notification, read from the push itself and
+    /// the account's kept chat list, without connecting:
+    /// `{"groups": [one]}`, or `{"groups": []}` when the push says nothing
+    /// shown so (not a message, a chat not known yet, a network whose
+    /// pushes are not read). The app then wakes the account all the same.
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_networkPushed<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        data_dir: JString<'local>,
+        network: JString<'local>,
+        account: JString<'local>,
+        payload: JString<'local>,
+    ) -> jstring {
+        let data_dir = text(&mut env, &data_dir);
+        let network = text(&mut env, &network);
+        let account = text(&mut env, &account);
+        let payload = text(&mut env, &payload);
+        let group = match network.as_str() {
+            "instagram" => {
+                let accounts =
+                    crate::instagram::accounts_at(PathBuf::from(&data_dir).join("instagram"));
+                tauri::async_runtime::block_on(accounts.pushed(&account, &payload))
+            }
+            _ => None,
+        };
+        let shown = group
+            .map(|mut group| {
+                group.group = crate::notices::group_of(&group.chat_id);
+                group
+            })
+            .into_iter()
+            .collect::<Vec<_>>();
+        let out = groups(Ok(shown));
+        answer(&mut env, out)
+    }
+
+    /// Where `account` of `network` gets its pushes; an empty endpoint
+    /// forgets it.
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_networkAddress<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        data_dir: JString<'local>,
+        network: JString<'local>,
+        account: JString<'local>,
+        endpoint: JString<'local>,
+        p256dh: JString<'local>,
+        auth: JString<'local>,
+    ) -> jstring {
+        let data_dir = text(&mut env, &data_dir);
+        let network = text(&mut env, &network);
+        let account = text(&mut env, &account);
+        let endpoint = text(&mut env, &endpoint);
+        let address = (!endpoint.is_empty()).then(|| crm_chat_core::PushAddress {
+            endpoint,
+            p256dh: text(&mut env, &p256dh),
+            auth: text(&mut env, &auth),
+        });
+        let outcome = with_accounts!(network.as_str(), &data_dir, accounts => {
+            accounts.set_push_address(&account, address).await
+        });
+        let out = done(outcome);
+        answer(&mut env, out)
+    }
+
+    /// Reply from a chat's notification: sends `message`, then marks the
+    /// chat read.
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_networkReply<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        data_dir: JString<'local>,
+        network: JString<'local>,
+        account: JString<'local>,
+        chat_id: JString<'local>,
+        message: JString<'local>,
+    ) -> jstring {
+        let data_dir = text(&mut env, &data_dir);
+        let network = text(&mut env, &network);
+        let account = text(&mut env, &account);
+        let chat_id = text(&mut env, &chat_id);
+        let message = text(&mut env, &message);
+        let outcome = with_accounts!(network.as_str(), &data_dir, accounts => {
+            accounts.restore().await?;
+            accounts.send_message(&account, &chat_id, &message, None).await?;
+            let messages = accounts.messages(&account, &chat_id, None).await?;
+            let ids = incoming(&messages);
+            accounts.mark_read(&account, &chat_id, &ids).await
+        });
+        let out = done(outcome);
+        answer(&mut env, out)
+    }
+
+    /// Mark read from a chat's notification.
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_networkRead<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        data_dir: JString<'local>,
+        network: JString<'local>,
+        account: JString<'local>,
+        chat_id: JString<'local>,
+    ) -> jstring {
+        let data_dir = text(&mut env, &data_dir);
+        let network = text(&mut env, &network);
+        let account = text(&mut env, &account);
+        let chat_id = text(&mut env, &chat_id);
+        let outcome = with_accounts!(network.as_str(), &data_dir, accounts => {
+            accounts.restore().await?;
+            let messages = accounts.messages(&account, &chat_id, None).await?;
+            let ids = incoming(&messages);
+            accounts.mark_read(&account, &chat_id, &ids).await
+        });
+        let out = done(outcome);
+        answer(&mut env, out)
+    }
+
+    /// The ids of the newest messages from others, which marking read takes.
+    fn incoming(messages: &[crm_chat_core::Message]) -> Vec<String> {
+        messages
+            .iter()
+            .rev()
+            .filter(|message| !message.outgoing)
+            .take(20)
+            .map(|message| message.id.clone())
+            .collect()
+    }
+}

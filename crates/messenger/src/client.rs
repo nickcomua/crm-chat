@@ -188,6 +188,15 @@ impl Client {
         self.mailbox.contact_name(user_id)
     }
 
+    /// Tells Facebook where this account's pushes go (`push`).
+    pub(crate) async fn register_push(
+        &self,
+        address: &crm_chat_core::PushAddress,
+    ) -> Result<(), Error> {
+        crate::push::register(&self.http, &self.graphql, address).await?;
+        self.e2ee.register_push(address).await
+    }
+
     /// The encrypted-chat device number of this client.
     pub fn device(&self) -> u16 {
         self.e2ee.device()
@@ -252,9 +261,7 @@ impl Client {
                     .await;
                 match older {
                     // What came from a backup that is gone stays here.
-                    Ok(()) | Err(BackupError::Gone) => {
-                        Ok(self.e2ee.history(chat, before, limit))
-                    }
+                    Ok(()) | Err(BackupError::Gone) => Ok(self.e2ee.history(chat, before, limit)),
                     Err(error) => Err(error.into()),
                 }
             }

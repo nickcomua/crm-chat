@@ -121,9 +121,15 @@ pub struct Response {
 /// One operation of an `LSResponse`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Operation {
-    Subscribed { subscribed: Option<i64>, latest: Option<i64> },
+    Subscribed {
+        subscribed: Option<i64>,
+        latest: Option<i64>,
+    },
     /// The server cannot continue from our point: load the inbox again.
-    Resnapshot { message: String, kind: i64 },
+    Resnapshot {
+        message: String,
+        kind: i64,
+    },
     /// A delta's JSON.
     Delta(String),
     Noop,
@@ -182,7 +188,9 @@ fn fields(mut bytes: &[u8]) -> Result<Vec<(u64, Value<'_>)>, Error> {
                 }
                 let (value, rest) = bytes.split_at(4);
                 bytes = rest;
-                Value::Int(u64::from(u32::from_le_bytes(value.try_into().expect("4 bytes"))))
+                Value::Int(u64::from(u32::from_le_bytes(
+                    value.try_into().expect("4 bytes"),
+                )))
             }
             kind => return Err(Error::Protocol(format!("protobuf wire type {kind}"))),
         };
@@ -418,7 +426,11 @@ impl Live {
                     for mutation in mutations(&delta)? {
                         if let Some(seq) = mutation
                             .get("uq_seq_id")
-                            .and_then(|s| s.as_str().map(str::to_owned).or_else(|| s.as_i64().map(|i| i.to_string())))
+                            .and_then(|s| {
+                                s.as_str()
+                                    .map(str::to_owned)
+                                    .or_else(|| s.as_i64().map(|i| i.to_string()))
+                            })
                             .and_then(|s| s.parse::<i64>().ok())
                         {
                             if seq <= self.params.seq_id {
@@ -454,8 +466,8 @@ pub fn mutations(delta: &str) -> Result<Vec<serde_json::Value>, Error> {
         #[serde(default)]
         slide_delta_processor: Vec<serde_json::Value>,
     }
-    let items: Option<Vec<Item>> = serde_json::from_str(delta)
-        .map_err(|e| Error::Protocol(format!("delta JSON: {e}")))?;
+    let items: Option<Vec<Item>> =
+        serde_json::from_str(delta).map_err(|e| Error::Protocol(format!("delta JSON: {e}")))?;
     Ok(items
         .unwrap_or_default()
         .into_iter()
@@ -495,7 +507,9 @@ mod tests {
                 Operation::Noop,
             ]
         );
-        let Operation::Delta(delta) = &operations[1] else { unreachable!() };
+        let Operation::Delta(delta) = &operations[1] else {
+            unreachable!()
+        };
         let found = mutations(delta).unwrap();
         assert_eq!(found[0]["__typename"], "SlideUQPPNewMessage");
     }

@@ -20,6 +20,7 @@ mod live;
 pub mod model;
 mod ogg;
 pub mod page;
+mod push;
 pub mod qr;
 mod session;
 mod store;
