@@ -91,7 +91,15 @@ struct Buffer {
     saved: Option<Instant>,
     /// The saved buffer was read (or is being read).
     opened: bool,
+    /// The saved buffer is in `messages`.
+    restored: bool,
+    /// Deletes TDLib reported before the saved buffer was in: at a start,
+    /// those made while the client was closed come first.
+    early_deletes: Vec<(i64, Vec<i64>)>,
 }
+
+/// The most early deletes a buffer holds until it is restored.
+const EARLY_DELETES: usize = 1000;
 
 /// The incoming messages this client has shown, per TDLib client.
 #[derive(Default)]
@@ -273,9 +281,14 @@ impl Seen {
 
     /// Messages deleted: the ones this client had shown.
     pub fn deleted(&mut self, client_id: i32, chat_id: i64, ids: &[i64]) -> Vec<Change> {
-        let Some(buffer) = self.buffers.get_mut(&client_id) else {
+        let buffer = self.buffer(client_id);
+        if !buffer.restored {
+            // Kept for when the saved buffer is in (`restore`).
+            if buffer.early_deletes.len() < EARLY_DELETES {
+                buffer.early_deletes.push((chat_id, ids.to_vec()));
+            }
             return Vec::new();
-        };
+        }
         let mut changes = Vec::new();
         for id in ids {
             let at = (chat_id, *id);
@@ -298,7 +311,19 @@ impl Seen {
 
     /// Puts messages read from the saved buffer behind the ones remembered
     /// since; the oldest past the limit are forgotten.
-    fn restore(&mut self, client_id: i32, saved: Vec<(i64, Vec<Message>)>) {
+    /// Returns the deletes reported early, now applied.
+    fn restore(&mut self, client_id: i32, saved: Vec<(i64, Vec<Message>)>) -> Vec<Change> {
+        self.restore_saved(client_id, saved);
+        let buffer = self.buffer(client_id);
+        buffer.restored = true;
+        let early = std::mem::take(&mut buffer.early_deletes);
+        early
+            .into_iter()
+            .flat_map(|(chat_id, ids)| self.deleted(client_id, chat_id, &ids))
+            .collect()
+    }
+
+    fn restore_saved(&mut self, client_id: i32, saved: Vec<(i64, Vec<Message>)>) {
         let buffer = self.buffer(client_id);
         let mut older: Vec<(i32, i64, At, Message)> = Vec::new();
         for (chat_id, messages) in saved {
@@ -417,7 +442,10 @@ pub async fn open(seen: &Mutex<Seen>, account_dir: &Path, client_id: i32) {
             .collect::<Vec<_>>()
     })
     .await;
-    seen.lock().expect("history").restore(client_id, saved);
+    let early = seen.lock().expect("history").restore(client_id, saved);
+    if !early.is_empty() {
+        persist(account_dir, client_id, early).await;
+    }
     let dir = files_dir(account_dir);
     let names = blocking(move || {
         std::fs::read_dir(&dir)
@@ -955,6 +983,7 @@ mod tests {
     #[test]
     fn a_deleted_message_returns_to_its_place_marked_deleted() {
         let mut seen = Seen::default();
+        assert!(seen.restore(1, Vec::new()).is_empty());
         seen.remember(1, 7, &message("20", "gone", false));
         let changes = seen.deleted(1, 7, &[20]);
         let Some(Change::Deleted { message: kept, .. }) = changes.into_iter().next() else {
@@ -977,8 +1006,24 @@ mod tests {
     }
 
     #[test]
+    fn a_delete_reported_before_the_saved_buffer_is_in_keeps_the_message() {
+        let mut seen = Seen::default();
+        // At a start TDLib tells of a delete made while the client was
+        // closed before the saved buffer is read.
+        assert!(seen.deleted(1, 7, &[20]).is_empty());
+        let changes = seen.restore(1, vec![(7, vec![message("20", "gone", false)])]);
+        assert!(matches!(
+            changes.as_slice(),
+            [Change::Deleted { chat_id: 7, message }] if message.deleted && message.text == "gone"
+        ));
+        assert!(seen.deleted(1, 7, &[20]).is_empty(), "kept once");
+    }
+
+    #[test]
     fn each_account_forgets_its_own_oldest_messages() {
         let mut seen = Seen::default();
+        seen.restore(1, Vec::new());
+        seen.restore(2, Vec::new());
         for id in 0..=SEEN_LIMIT {
             seen.remember(1, 7, &message(&id.to_string(), "text", false));
         }
