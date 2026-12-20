@@ -371,6 +371,10 @@ fn valid_account_id(id: &str) -> Result<(), String> {
 /// Keeps Telegram's upper-case error codes. Free-text messages can echo
 /// request contents, so they become `REQUEST_FAILED`.
 fn public_error(error: types::Error) -> String {
+    // A flood wait names itself, so a caller can tell it from a refusal.
+    if let Some(wait) = backfill::retry_after(&error) {
+        return format!("FLOOD_WAIT_{}", wait.as_secs());
+    }
     let message = error.message;
     if !message.is_empty()
         && message.chars().all(|character| {
