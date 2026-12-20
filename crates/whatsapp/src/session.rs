@@ -117,6 +117,15 @@ impl ReadElsewhere {
     }
 }
 
+/// The server's answer to a sent message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ack {
+    /// The nack code when the server refused the message.
+    pub refused: Option<String>,
+    /// When the server took it (Unix seconds): the time the other side sees.
+    pub at: Option<i64>,
+}
+
 /// How many acknowledged message ids are kept for a send to find.
 const ACKS_KEPT: usize = 256;
 
@@ -125,8 +134,8 @@ const ACKS_KEPT: usize = 256;
 /// it starts waiting.
 #[derive(Default)]
 pub(crate) struct Acks {
-    /// Message id, and the nack code when the server refused it.
-    seen: Mutex<std::collections::VecDeque<(String, Option<String>)>>,
+    /// By message id.
+    seen: Mutex<std::collections::VecDeque<(String, Ack)>>,
     came: tokio::sync::Notify,
 }
 
@@ -142,24 +151,30 @@ impl Acks {
         if seen.len() >= ACKS_KEPT {
             seen.pop_front();
         }
-        seen.push_back((ack.id.clone(), ack.error.clone()));
+        seen.push_back((
+            ack.id.clone(),
+            Ack {
+                refused: ack.error.clone(),
+                at: ack.timestamp.map(|at| at.as_secs()),
+            },
+        ));
         drop(seen);
         self.came.notify_waiters();
     }
 
-    fn find(&self, id: &str) -> Option<Option<String>> {
+    fn find(&self, id: &str) -> Option<Ack> {
         self.seen
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .iter()
             .rev()
             .find(|(seen, _)| seen == id)
-            .map(|(_, error)| error.clone())
+            .map(|(_, ack)| ack.clone())
     }
 
-    /// Waits up to `limit` for the server to take message `id`: `Some(None)`
-    /// taken, `Some(Some(code))` refused, `None` no answer yet.
-    pub(crate) async fn wait(&self, id: &str, limit: Duration) -> Option<Option<String>> {
+    /// Waits up to `limit` for the server's answer to message `id`; `None`
+    /// when none came.
+    pub(crate) async fn wait(&self, id: &str, limit: Duration) -> Option<Ack> {
         let deadline = tokio::time::Instant::now() + limit;
         loop {
             let came = self.came.notified();
@@ -729,7 +744,8 @@ mod tests {
 
     use whatsapp_rust::wacore::types::events::ServerAck;
 
-    use super::{Acks, ReadElsewhere};
+    use super::{Ack, Acks, ReadElsewhere};
+    use whatsapp_rust::wacore::time::Timestamp;
 
     #[test]
     fn a_read_elsewhere_covers_what_it_named_and_what_came_before_it() {
@@ -752,7 +768,15 @@ mod tests {
             .id(id.to_owned())
             .class(class.to_owned())
             .maybe_error(error.map(str::to_owned))
+            .maybe_timestamp(Timestamp::from_secs(1_700_000_000))
             .build()
+    }
+
+    fn answer(refused: Option<&str>) -> Option<Ack> {
+        Some(Ack {
+            refused: refused.map(str::to_owned),
+            at: Some(1_700_000_000),
+        })
     }
 
     #[tokio::test]
@@ -762,8 +786,8 @@ mod tests {
         acks.take(&ack("refused", "message", Some("479")));
         acks.take(&ack("receipt", "receipt", None));
         let wait = Duration::from_millis(50);
-        assert_eq!(acks.wait("early", wait).await, Some(None));
-        assert_eq!(acks.wait("refused", wait).await, Some(Some("479".into())));
+        assert_eq!(acks.wait("early", wait).await, answer(None));
+        assert_eq!(acks.wait("refused", wait).await, answer(Some("479")));
         assert_eq!(acks.wait("receipt", wait).await, None, "not a message's");
         assert_eq!(acks.wait("never", wait).await, None);
         let acks = std::sync::Arc::new(acks);
@@ -772,6 +796,9 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
             later.take(&ack("late", "message", None));
         });
-        assert_eq!(acks.wait("late", Duration::from_secs(5)).await, Some(None));
+        assert_eq!(
+            acks.wait("late", Duration::from_secs(5)).await,
+            answer(None)
+        );
     }
 }

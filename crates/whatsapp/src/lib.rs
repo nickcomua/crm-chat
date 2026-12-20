@@ -967,12 +967,12 @@ impl WhatsApp {
             .map_err(wa_error)?;
         // Written to the socket is not taken by the server: an account closed
         // at once could lose it.
-        if let Some(Some(code)) = self
+        let ack = self
             .inner
             .acks
             .wait(sent.message_id.as_str(), ACK_WAIT)
-            .await
-        {
+            .await;
+        if let Some(code) = ack.as_ref().and_then(|ack| ack.refused.as_ref()) {
             return Err(Error::WhatsApp(format!(
                 "WhatsApp refused the message (error {code})"
             )));
@@ -982,7 +982,8 @@ impl WhatsApp {
             id: sent.message_id.as_str().to_owned(),
             sender: String::new(),
             from_me: true,
-            ts: view::now(),
+            // The server's time, which the other side sees too.
+            ts: ack.and_then(|ack| ack.at).unwrap_or_else(view::now),
             receipt: Receipt::Sent,
             edited_text: None,
             deleted: false,
