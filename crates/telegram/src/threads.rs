@@ -278,9 +278,15 @@ async fn roots(chat: i64, root: i64, client_id: i32) -> Vec<Message> {
 /// TDLib takes a topic's unread count from the server's topic list and
 /// does not add new messages to it: a topic whose newest message came in
 /// after it was last read can still say 0 (the forum's row says 1). Then
-/// the topic's history after the read mark is counted, up to a page.
+/// the topic's history after the read mark is counted, up to a page. The
+/// mark is the topic's or the forum's, the later: reading the forum's
+/// history reads its topics too, and TDLib's topic mark can lag it.
 async fn topic_unread(topic: &types::ForumTopic, chat: i64, client_id: i32) -> i32 {
-    let read = topic.last_read_inbox_message_id;
+    let chat_read = match functions::get_chat(chat, client_id).await {
+        Ok(enums::Chat::Chat(chat)) => chat.last_read_inbox_message_id,
+        Err(_) => 0,
+    };
+    let read = topic.last_read_inbox_message_id.max(chat_read);
     let newer_incoming = topic
         .last_message
         .as_ref()
