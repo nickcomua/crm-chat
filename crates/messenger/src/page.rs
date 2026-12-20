@@ -34,6 +34,8 @@ const POLL_WAIT: Duration = Duration::from_secs(25);
 /// each time, up to the last, until one has held for `STABLE`.
 const RETRY_FIRST: Duration = Duration::from_secs(5);
 const RETRY_LAST: Duration = Duration::from_secs(300);
+/// The longest a connection may take to open before it is tried again.
+const OPEN_LIMIT: Duration = Duration::from_secs(60);
 const STABLE: Duration = Duration::from_secs(60);
 const HISTORY_LIMIT: usize = 40;
 const OLDER_PAGE: usize = 100;
@@ -666,7 +668,17 @@ async fn keep_open(
                 // Both sockets go, and what the old client holds is written
                 // before the new one reads it.
                 let _ = live.source().close();
-                match open(dir.clone(), options.clone()).await {
+                // A connection that never answers is tried again, as one that
+                // fails is.
+                let opened = tokio::time::timeout(OPEN_LIMIT, open(dir.clone(), options.clone()))
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err(Error::Http(format!(
+                            "no connection after {} s",
+                            OPEN_LIMIT.as_secs()
+                        )))
+                    });
+                match opened {
                     Ok((source, events)) => {
                         live.connected(source);
                         push_on_connect(&dir, &live.source());
