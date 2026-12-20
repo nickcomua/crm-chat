@@ -455,9 +455,16 @@ export class World {
     return this.page.locator(`.tg-message[data-message-id="${id}"]`)
   }
 
-  /** Opens a message's context menu (a right click on its bubble). */
+  /**
+   * Opens a message's context menu (a right click on its bubble), and waits
+   * until Telegram has said what the message allows: until then the menu
+   * shows a guess, and the entries move when the answer comes, so a click
+   * aimed at Delete could land on Details.
+   */
   async messageMenu(id) {
     await this.bubbleLocator(id).locator('.tg-bubble, .tg-bare').first().rightClick()
+    const settled = this.page.locator('[role=menu][aria-label="Message menu"][aria-busy=false]')
+    await eventually(DEFAULT, async () => (await settled.count()) > 0, "the message menu says what the message allows")
   }
 
   /** Picks `name` from the open menu. */
