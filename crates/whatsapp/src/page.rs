@@ -893,11 +893,25 @@ impl Accounts {
             .read(|db| db.file(i64::from(file_id)))
             .map_err(|error| error.to_string())?
             .ok_or("FILE_NOT_FOUND")?;
+        // The download comes whole from whatsapp-rust: the page is told it
+        // began and that it ended, so a big file shows it is coming.
+        let progress = |done: i64, complete: bool| core::LiveEvent::Progress {
+            file_id,
+            done,
+            total: if complete { done } else { 0 },
+            upload: false,
+            complete,
+        };
+        live.push([progress(0, false)]);
         let path = live
             .whatsapp
             .download(&chat, &message, &self.dir(id).join(FILES))
             .await
             .map_err(|error| error.to_string())?;
+        let size = tokio::fs::metadata(&path)
+            .await
+            .map_or(0, |meta| i64::try_from(meta.len()).unwrap_or(i64::MAX));
+        live.push([progress(size, true)]);
         Ok(path.to_string_lossy().into_owned())
     }
 
