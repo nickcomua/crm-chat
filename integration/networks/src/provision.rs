@@ -224,11 +224,24 @@ async fn forum(a: &Account<'_>, b: &Account<'_>) -> Result<(String, String)> {
     let a_join = a.network.joining().ok_or_else(|| anyhow!("no join"))?;
     let b_join = b.network.joining().ok_or_else(|| anyhow!("no join"))?;
     let mut title = "crm-chat test forum".to_owned();
+    let rows = a.network.chat_previews(a.id).await?;
+    // Earlier tries that Telegram made broadcast channels go.
+    let made = |row: &crm_chat_core::ChatPreview| {
+        row.title == title || row.title.starts_with("crm-chat forum ")
+    };
+    if let Some(delete) = a.network.delete_chats() {
+        for row in rows
+            .iter()
+            .filter(|row| made(row) && row.kind == ChatKind::Channel)
+        {
+            println!("  deleting the channel {:?} an earlier try made", row.title);
+            if let Err(error) = delete.delete_chat(a.id, &row.id, true).await {
+                println!("  it stays: {error}");
+            }
+        }
+    }
     // One an earlier provisioning made, else a new one.
-    let listed = a
-        .network
-        .chat_previews(a.id)
-        .await?
+    let listed = rows
         .into_iter()
         .find(|row| row.title == title && row.kind == ChatKind::Group);
     let mut chat = match listed {
