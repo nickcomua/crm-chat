@@ -599,6 +599,8 @@ export const uiOnly = [
     const post = await bubbleWith(w, a.text(0))
     if (post === undefined) throw new Error(`no post ${a.text(0)} in the open chat`)
     await w.bubbleLocator(post.id).getByRole('button', { name: /comment/i }).first().click()
+    // The comments, not the channel, before A writes.
+    await eventually(DEFAULT, async () => (await w.thread()).title === 'Comments', 'the comments open')
     await w.send('a comment')
     await eventually(DEFAULT, async () => (await w.thread()).messages.some(m => m.mine && m.text === 'a comment'), 'the comment shows')
     await w.page.getByRole('button', { name: 'Back', exact: true }).first().click()
