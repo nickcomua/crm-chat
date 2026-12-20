@@ -160,6 +160,9 @@ struct Live {
     work: tokio::sync::RwLock<()>,
     /// The account is being removed: that work stops.
     ended: watch::Sender<bool>,
+    /// Texts sent while the connection was down, waiting for it: per
+    /// chat (Messenger's id), shown at the end of its newest page.
+    outbox: Mutex<Vec<(ChatId, core::Message)>>,
     /// Told when the device's network changed: a connection waiting to
     /// be tried again is tried now.
     retry_now: Arc<Notify>,
@@ -291,6 +294,76 @@ fn reactions(me: &str, list: &[crate::Reaction]) -> Vec<core::Reaction> {
     rows
 }
 
+/// How long a text sent while the connection was down waits for it.
+const OUTBOX_WAITS: Duration = Duration::from_secs(600);
+
+/// Holds a text sent while the connection is down: it shows as sending at
+/// the end of its chat's newest page, goes once the connection stands
+/// again, and is then replaced by what was sent (`Sent`), or marked failed.
+fn queue(live: Arc<Live>, chat: ChatId, text: &str, reply_to: Option<&str>) -> core::Message {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let old_id = format!(
+        "outbox-{}",
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
+    let date = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |now| i32::try_from(now.as_secs()).unwrap_or(i32::MAX));
+    let waiting = core::Message {
+        id: old_id.clone(),
+        text: text.to_owned(),
+        outgoing: true,
+        date,
+        sending: Some(core::Sending::Pending),
+        ..core::Message::default()
+    };
+    lock(&live.outbox).push((chat.clone(), waiting.clone()));
+    let (text, reply_to) = (text.to_owned(), reply_to.map(str::to_owned));
+    tokio::spawn(async move {
+        let chat_id = namespaced(&live.id, &chat);
+        let started = tokio::time::Instant::now();
+        let outcome = loop {
+            if *live.ended.borrow() {
+                return;
+            }
+            let ready = *lock(&live.connection) == core::Connection::Ready;
+            if let (true, Ok(client)) = (ready, live.client()) {
+                match client.send_text(&chat, &text, reply_to.as_deref()).await {
+                    Ok(sent) => break live.message(&sent),
+                    Err(Error::Http(_)) if *lock(&live.connection) != core::Connection::Ready => {}
+                    Err(error) => break Err(error.to_string()),
+                }
+            }
+            if started.elapsed() >= OUTBOX_WAITS {
+                break Err("the connection did not come back".to_owned());
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        };
+        let waiting = {
+            let mut outbox = lock(&live.outbox);
+            let at = outbox.iter().position(|(_, message)| message.id == old_id);
+            at.map(|at| outbox.remove(at).1)
+        };
+        let event = match outcome {
+            Ok(message) => core::LiveEvent::Sent {
+                chat_id,
+                old_id,
+                message,
+            },
+            Err(error) => core::LiveEvent::SendFailed {
+                chat_id,
+                old_id,
+                message: core::Message {
+                    sending: Some(core::Sending::Failed { error, retry: true }),
+                    ..waiting.unwrap_or_default()
+                },
+            },
+        };
+        live.push([event]);
+    });
+    waiting
+}
+
 /// The row's tick: on this account's own last message, read once the other
 /// side read up to its time (`read_outbox`, Unix seconds).
 fn receipt(chat: &Chat, read_outbox: i64) -> core::Receipt {
@@ -364,6 +437,7 @@ impl Live {
             times: Mutex::new(HashMap::new()),
             work: tokio::sync::RwLock::new(()),
             ended: watch::Sender::new(false),
+            outbox: Mutex::new(Vec::new()),
             retry_now: Arc::new(Notify::new()),
         }
     }
@@ -1084,7 +1158,19 @@ impl Accounts {
             .await?
             .messages;
         page.reverse();
-        page.iter().map(|message| live.message(message)).collect()
+        let mut page = page
+            .iter()
+            .map(|message| live.message(message))
+            .collect::<Result<Vec<_>, _>>()?;
+        if before.is_none() {
+            page.extend(
+                lock(&live.outbox)
+                    .iter()
+                    .filter(|(waiting, _)| *waiting == chat)
+                    .map(|(_, message)| message.clone()),
+            );
+        }
+        Ok(page)
     }
 
     /// Whether this chat's earlier messages can come from the account's
@@ -1187,12 +1273,25 @@ impl Accounts {
     ) -> Result<core::Message, String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
-        let sent = live
-            .client()?
-            .send_text(&chat, text, reply_to)
-            .await
-            .map_err(|error| error.to_string())?;
-        live.message(&sent)
+        // A connection that stood and dropped is coming back: a text waits
+        // for it. Before the first one, or once logged out, it fails.
+        let dropped = || {
+            matches!(&*live.source(), Source::Client(_))
+                && matches!(
+                    *lock(&live.connection),
+                    core::Connection::WaitingForNetwork | core::Connection::Connecting
+                )
+        };
+        if dropped() {
+            return Ok(queue(live, chat, text, reply_to));
+        }
+        match live.client()?.send_text(&chat, text, reply_to).await {
+            Ok(sent) => live.message(&sent),
+            // The connection went while sending (the first request only
+            // asks for the devices to encrypt to): it waits.
+            Err(Error::Http(_)) if dropped() => Ok(queue(live, chat, text, reply_to)),
+            Err(error) => Err(error.to_string()),
+        }
     }
 
     /// Read receipts, in encrypted dialogs (the mailbox's are not sent),
