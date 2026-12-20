@@ -519,6 +519,18 @@ pub async fn flush(seen: &Mutex<Seen>, account_dir: &Path, client_id: i32, chang
     }
 }
 
+/// Writes what is pending now, however recently the buffer was saved:
+/// the client is closing, and what it has shown since must outlast it.
+pub async fn save_now(
+    seen: &Mutex<Seen>,
+    account_dir: &Path,
+    client_id: i32,
+    changes: Vec<Change>,
+) {
+    seen.lock().expect("history").buffer(client_id).saved = None;
+    flush(seen, account_dir, client_id, changes).await;
+}
+
 /// Writes chats' parts of the buffer; a chat with none left loses its file.
 async fn save(account_dir: &Path, chats: Vec<(i64, Vec<Message>)>) {
     let writes = chats

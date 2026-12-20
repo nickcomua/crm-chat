@@ -1305,8 +1305,13 @@ impl Client {
     /// Closes every open TDLib client and waits until each has closed, so
     /// its database directory can be removed safely. Sessions stay valid.
     pub async fn close(&self) {
-        let clients = self.ids().values().copied().collect::<Vec<_>>();
-        for client_id in clients {
+        let clients = self
+            .ids()
+            .iter()
+            .map(|(id, client_id)| (id.clone(), *client_id))
+            .collect::<Vec<_>>();
+        for (id, client_id) in clients {
+            self.save_history(&id, client_id).await;
             let _ = functions::close(client_id).await;
             let _ = self
                 .wait_until(client_id, OPEN_TIMEOUT, |_, phase| {
@@ -1317,11 +1322,31 @@ impl Client {
         self.ids().clear();
     }
 
+    /// Writes the account's remembered messages and its pending edits and
+    /// deletes (`history.rs`) before its client closes: they are otherwise
+    /// written at most every few seconds, and what was shown just before a
+    /// close would be forgotten.
+    async fn save_history(&self, id: &str, client_id: i32) {
+        if valid_account_id(id).is_err() {
+            return;
+        }
+        let kept = self
+            .shared
+            .live
+            .lock()
+            .expect("live")
+            .get_mut(&client_id)
+            .map(live::Queue::take_kept)
+            .unwrap_or_default();
+        history::save_now(&self.shared.history, &self.root.join(id), client_id, kept).await;
+    }
+
     /// Closes one account's TDLib client, as `close` does every one's.
     pub async fn close_account(&self, id: &str) {
         let Some(client_id) = self.ids().get(id).copied() else {
             return;
         };
+        self.save_history(id, client_id).await;
         let _ = functions::close(client_id).await;
         let _ = self
             .wait_until(client_id, OPEN_TIMEOUT, |_, phase| {

@@ -86,6 +86,11 @@ pub struct Queue {
 }
 
 impl Queue {
+    /// Edits and deletes not yet kept, taken from the queue.
+    pub(crate) fn take_kept(&mut self) -> Vec<Change> {
+        std::mem::take(&mut self.kept)
+    }
+
     fn push(&mut self, event: LiveEvent) {
         if self.events.len() >= QUEUE_LIMIT {
             self.events.pop_front();
