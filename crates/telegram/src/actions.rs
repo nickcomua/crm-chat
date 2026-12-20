@@ -337,7 +337,10 @@ impl Client {
         static CUTS: Mutex<Option<HashMap<i32, u64>>> = Mutex::new(None);
         let latest = |client_id: i32, next: bool| {
             let mut cuts = CUTS.lock().unwrap_or_else(PoisonError::into_inner);
-            let count = cuts.get_or_insert_with(HashMap::new).entry(client_id).or_default();
+            let count = cuts
+                .get_or_insert_with(HashMap::new)
+                .entry(client_id)
+                .or_default();
             *count += u64::from(next);
             *count
         };
