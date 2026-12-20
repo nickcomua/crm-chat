@@ -675,10 +675,14 @@ pub async fn quotes(w: &mut World, a: Args, deleted: bool) -> Result<()> {
     let message = a.msg(0)?;
     eventually!(a.bound(), {
         let (chat, found) = w.find(&message).await?;
-        let reply = found
-            .reply
-            .clone()
-            .ok_or_else(|| anyhow!("it quotes nothing"))?;
+        let reply = found.reply.clone().ok_or_else(|| {
+            anyhow!(
+                "it quotes nothing (id {}, edited {}, deleted {})",
+                found.id,
+                found.edited,
+                found.deleted
+            )
+        })?;
         if deleted {
             let history = w.history(&chat).await?;
             let target = history.iter().find(|m| m.id == reply.message_id);
