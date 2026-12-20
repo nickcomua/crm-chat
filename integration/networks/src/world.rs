@@ -184,6 +184,11 @@ pub struct World {
     pub b_log: Log,
     b_pump: Option<JoinHandle<()>>,
     pub stranger: bool,
+    /// Chats other than the chat with B that had a notification when A
+    /// first came online in the scenario: the test account's own unread
+    /// chats (strangers, spam), which the scenario does not touch. Counting
+    /// A's notifications leaves them out.
+    pub background: Option<HashSet<String>>,
     pub elsewhere: Option<Arc<AccountPeer>>,
     pub ghost: bool,
     /// Where each named text was sent in this scenario.
@@ -307,6 +312,12 @@ impl World {
         let _ = b_other.network.restore().await;
         ready(b_other.network.as_ref(), &b_other.id, run.connect).await;
         let b = Arc::new(peer("B", &b_other, &run.config.mention));
+        // A's second session is opened as B is: its network is one of its
+        // own, which nothing else restores.
+        if let Some(other) = &run.elsewhere {
+            let _ = other.network.restore().await;
+            ready(other.network.as_ref(), &other.id, run.connect).await;
+        }
         let elsewhere = run
             .elsewhere
             .as_ref()
@@ -324,6 +335,7 @@ impl World {
             b_log: Log::default(),
             b_pump: None,
             stranger: false,
+            background: None,
             elsewhere,
             ghost: false,
             sent_in: HashMap::new(),
@@ -697,6 +709,9 @@ impl World {
         self.online_at = Instant::now();
         self.note_connection().await;
         self.start_a_pump();
+        if self.background.is_none() {
+            self.background = Some(self.background_unread().await);
+        }
         if wait {
             eventually!(self.run.connect, {
                 let state = self.connection().await?;
@@ -705,6 +720,17 @@ impl World {
             })?;
         }
         Ok(())
+    }
+
+    /// The chats with a notification now (unread, not muted), but the
+    /// chat with B: see [`World::background`].
+    async fn background_unread(&self) -> HashSet<String> {
+        let previews = self.a.chat_previews(&self.aid).await.unwrap_or_default();
+        crm_chat_network::notices::unread(&previews)
+            .into_iter()
+            .map(|chat| chat.id.clone())
+            .filter(|id| *id != self.run.a_direct)
+            .collect()
     }
 
     pub async fn go_offline(&mut self) {

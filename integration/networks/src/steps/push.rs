@@ -297,8 +297,19 @@ pub async fn has_notification(w: &mut World, a: Args, positive: bool) -> Result<
     Ok(())
 }
 
+/// A's notifications, but those of the test account's own unread chats
+/// (`World::background`).
 fn mine(w: &World) -> usize {
-    w.shown.groups.iter().filter(|g| g.account == w.aid).count()
+    w.shown
+        .groups
+        .iter()
+        .filter(|g| g.account == w.aid)
+        .filter(|g| {
+            !w.background
+                .as_ref()
+                .is_some_and(|b| b.contains(&g.chat_id))
+        })
+        .count()
 }
 
 pub async fn count(w: &mut World, a: Args) -> Result<()> {
