@@ -538,6 +538,13 @@ impl Client {
     /// Makes a group of this account and `members` (messaging ids) and
     /// names it `title`; answers its thread id.
     pub async fn create_group(&self, title: &str, members: &[String]) -> Result<String, Error> {
+        // With one other person Instagram answers the dialog with them (and
+        // would name it): a group is three people or more.
+        if members.len() < 2 {
+            return Err(Error::Protocol(
+                "Instagram makes a group of at least two other people".into(),
+            ));
+        }
         let otid = offline_threading_id();
         let data: api::CreateGroupData = self
             .graphql(

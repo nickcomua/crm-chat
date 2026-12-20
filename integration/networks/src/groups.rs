@@ -96,10 +96,34 @@ impl Groups {
             .context("B's user id")?;
         let title = title_for(alias, &run.nonce);
         println!("  making the group {title:?} for {alias:?}");
-        let chat = a_admin
-            .create_group(&run.a_id, &title, &[b_user])
-            .await
-            .with_context(|| format!("making the group {title:?}"))?;
+        let chat = match a_admin.create_group(&run.a_id, &title, &[b_user.clone()]).await {
+            Ok(chat) => chat,
+            // Some networks (Instagram) make a group of three people or
+            // more only: the stranger joins it, where there is one.
+            Err(error) => {
+                let third = run
+                    .third
+                    .as_ref()
+                    .and_then(|third| Some((third, third.network.group_admin()?)));
+                let Some((third, admin)) = third else {
+                    return Err(anyhow!(error).context(format!("making the group {title:?}")));
+                };
+                println!("  {error}; again with C");
+                let _ = third.network.restore().await;
+                crate::world::ready(third.network.as_ref(), &third.id, run.connect).await;
+                let c_user = admin.own_user_id(&third.id).await.context("C's user id")?;
+                a_admin
+                    .create_group(&run.a_id, &title, &[b_user, c_user])
+                    .await
+                    .with_context(|| format!("making the group {title:?}"))?
+            }
+        };
+        anyhow::ensure!(
+            chat.kind == ChatKind::Group,
+            "making the group {title:?} answered a {:?} chat, {}",
+            chat.kind,
+            chat.id
+        );
         let made = Made {
             title: title.clone(),
             a_chat: chat.id.clone(),

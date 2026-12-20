@@ -358,7 +358,9 @@ pub trait GroupAdmin: MaybeSendSync {
 
     /// Makes a group titled `title` of the account and `members`, owned by
     /// the account; answers it as it is in the account's chat list (kind
-    /// `Group`), which may take a moment to list it.
+    /// `Group`), which may take a moment to list it. A network that makes
+    /// groups of more people only (Instagram: three) answers an error for
+    /// fewer, never a dialog.
     async fn create_group(&self, id: &str, title: &str, members: &[String]) -> Result<Chat>;
 
     /// The account leaves the group: it no longer gets its messages and
