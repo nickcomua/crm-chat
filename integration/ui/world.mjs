@@ -402,8 +402,16 @@ export class World {
     return index()
   }
 
+  /**
+   * Clicks the chat's row, found by its title when clicked: rows move (a
+   * chat with a new message goes to the top), so the row at an index read
+   * a moment before may be another chat's by then.
+   */
   async clickRow(chat) {
-    await this.page.locator('.chat-row').nth(await this.rowIndex(chat)).click()
+    await this.rowIndex(chat)
+    const title = this.titleOf(chat).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const titled = this.page.locator('.min-w-0.flex-1 > :first-child > :first-child').filter({ hasText: new RegExp(`^${title}$`, 'u') })
+    await this.page.locator('.chat-row').filter({ has: titled }).first().click()
   }
 
   /** Back to the chat list. */
