@@ -1,6 +1,8 @@
 # TDLib's JSON interface, libtdjson.so, for one Android ABI. The flags follow
-# TDLib's example/android/build-tdlib.sh with TDLIB_INTERFACE=JSON: OpenSSL
-# and libc++ are linked in statically, and the library is stripped. The Rust
+# TDLib's example/android/build-tdlib.sh with TDLIB_INTERFACE=JSON: the TLS
+# library and libc++ are linked in statically, and the library is stripped.
+# The TLS library is BoringSSL, the build the Rust side links for the same
+# ABI (nix/boringssl.nix), its symbols kept inside libtdjson.so. The Rust
 # client links it dynamically and the APK ships it next to the app's library.
 #
 # A cross build cannot run TDLib's code generators, so a native configure of
@@ -12,7 +14,7 @@
   gperf,
   ninja,
   android,
-  opensslAndroid,
+  boringsslAndroid,
   abi,
   tdlibSrc,
   tdlibVersion,
@@ -45,7 +47,11 @@ stdenv.mkDerivation {
       -DANDROID_ABI=${abi} \
       -DANDROID_PLATFORM=android-${toString android.minSdk} \
       -DANDROID_STL=c++_static \
-      -DOPENSSL_ROOT_DIR=${opensslAndroid} \
+      -DOPENSSL_ROOT_DIR=${boringsslAndroid} \
+      -DOPENSSL_INCLUDE_DIR=${boringsslAndroid}/include \
+      -DOPENSSL_CRYPTO_LIBRARY=${boringsslAndroid}/lib/libcrypto.a \
+      -DOPENSSL_SSL_LIBRARY=${boringsslAndroid}/lib/libssl.a \
+      -DCMAKE_SHARED_LINKER_FLAGS=-Wl,--exclude-libs,libcrypto.a:libssl.a \
       -DCMAKE_BUILD_TYPE=RelWithDebInfo \
       -DTD_ANDROID_JSON=ON
     ${android.cmake}/cmake --build build-android --target tdjson

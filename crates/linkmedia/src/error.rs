@@ -1,4 +1,5 @@
 use crate::model::Site;
+use crm_chat_chrome_net::wreq;
 
 /// Why a link could not be resolved or downloaded.
 #[derive(Debug, thiserror::Error)]
@@ -21,7 +22,7 @@ pub enum Error {
     #[error("{url} answered HTTP {status}")]
     Status { url: String, status: u16 },
     #[error("HTTP: {0}")]
-    Http(#[from] reqwest::Error),
+    Http(#[from] wreq::Error),
     #[error("JSON: {0}")]
     Json(#[from] serde_json::Error),
     #[error(transparent)]

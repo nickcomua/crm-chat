@@ -1,0 +1,128 @@
+diff --git a/include/openssl/ssl.h b/include/openssl/ssl.h
+index dd81949..85e9a84 100644
+--- a/include/openssl/ssl.h
++++ b/include/openssl/ssl.h
+@@ -3218,6 +3218,17 @@ OPENSSL_EXPORT int SSL_CTX_set1_requested_trust_anchors(SSL_CTX *ctx,
+                                                         const uint8_t *ids,
+                                                         size_t ids_len);
+ 
++// SSL_set_chrome_client_hello_extras (crm-chat) sets what a client context
++// with GREASE enabled adds to its ClientHello, as Chrome does: a GREASE value
++// and then |sigalgs| ahead of its own signature algorithms (advertised only:
++// a server that picks one fails the handshake), and |trust_anchors|, the
++// encoded list of trust anchor IDs, in a trust_anchors extension when the
++// context requested none of its own. Process-wide: call it before the first
++// handshake. It returns one on success and zero if a list is too long.
++OPENSSL_EXPORT int SSL_set_chrome_client_hello_extras(
++    const uint16_t *sigalgs, size_t num_sigalgs, const uint8_t *trust_anchors,
++    size_t trust_anchors_len);
++
+ // SSL_set1_requested_trust_anchors behaves like
+ // |SSL_CTX_set1_requested_trust_anchors| but configures the value on |ssl|.
+ OPENSSL_EXPORT int SSL_set1_requested_trust_anchors(SSL *ssl,
+diff --git a/ssl/extensions.cc b/ssl/extensions.cc
+index 1240cc6..a4e8fcb 100644
+--- a/ssl/extensions.cc
++++ b/ssl/extensions.cc
+@@ -313,6 +313,13 @@ static Span<const uint16_t> tls12_get_verify_sigalgs(const SSL_HANDSHAKE *hs) {
+   return hs->config->verify_sigalgs;
+ }
+ 
++// What a GREASE-enabled client adds to its ClientHello
++// (|SSL_set_chrome_client_hello_extras|).
++static uint16_t g_chrome_sigalgs[16];
++static size_t g_chrome_num_sigalgs = 0;
++static uint8_t g_chrome_trust_anchors[1024];
++static size_t g_chrome_trust_anchors_len = 0;
++
+ bool tls12_add_verify_sigalgs(const SSL_HANDSHAKE *hs, CBB *out) {
+   for (uint16_t sigalg : tls12_get_verify_sigalgs(hs)) {
+     if (!CBB_add_u16(out, sigalg)) {
+@@ -994,8 +1001,20 @@ static bool ext_sigalgs_add_clienthello(const SSL_HANDSHAKE *hs, CBB *out,
+   CBB contents, sigalgs_cbb;
+   if (!CBB_add_u16(out_compressible, TLSEXT_TYPE_signature_algorithms) ||
+       !CBB_add_u16_length_prefixed(out_compressible, &contents) ||
+-      !CBB_add_u16_length_prefixed(&contents, &sigalgs_cbb) ||
+-      !tls12_add_verify_sigalgs(hs, &sigalgs_cbb) ||
++      !CBB_add_u16_length_prefixed(&contents, &sigalgs_cbb)) {
++    return false;
++  }
++  if (hs->ssl->ctx->grease_enabled) {
++    if (!CBB_add_u16(&sigalgs_cbb, ssl_get_grease_value(hs, ssl_grease_sigalg))) {
++      return false;
++    }
++    for (size_t i = 0; i < g_chrome_num_sigalgs; i++) {
++      if (!CBB_add_u16(&sigalgs_cbb, g_chrome_sigalgs[i])) {
++        return false;
++      }
++    }
++  }
++  if (!tls12_add_verify_sigalgs(hs, &sigalgs_cbb) ||
+       !CBB_flush(out_compressible)) {
+     return false;
+   }
+@@ -2667,7 +2686,16 @@ bool ssl_is_valid_trust_anchor_list(Span<const uint8_t> in) {
+ static bool ext_trust_anchors_add_clienthello(const SSL_HANDSHAKE *hs, CBB *out,
+                                               CBB *out_compressible,
+                                               ssl_client_hello_type_t type) {
+-  if (!hs->config->requested_trust_anchors.has_value()) {
++  const uint8_t *ids;
++  size_t ids_len;
++  if (hs->config->requested_trust_anchors.has_value()) {
++    ids = hs->config->requested_trust_anchors->data();
++    ids_len = hs->config->requested_trust_anchors->size();
++  } else if (hs->ssl->ctx->grease_enabled && g_chrome_trust_anchors_len > 0 &&
++             hs->max_version >= TLS1_3_VERSION) {
++    ids = g_chrome_trust_anchors;
++    ids_len = g_chrome_trust_anchors_len;
++  } else {
+     return true;
+   }
+   // TODO(crbug.com/398275713): What should this send in ClientHelloOuter?
+@@ -2675,8 +2703,7 @@ static bool ext_trust_anchors_add_clienthello(const SSL_HANDSHAKE *hs, CBB *out,
+   if (!CBB_add_u16(out_compressible, TLSEXT_TYPE_trust_anchors) ||  //
+       !CBB_add_u16_length_prefixed(out_compressible, &contents) ||  //
+       !CBB_add_u16_length_prefixed(&contents, &list) ||             //
+-      !CBB_add_bytes(&list, hs->config->requested_trust_anchors->data(),
+-                     hs->config->requested_trust_anchors->size()) ||
++      !CBB_add_bytes(&list, ids, ids_len) ||
+       !CBB_flush(out_compressible)) {
+     return false;
+   }
+@@ -4949,3 +4976,22 @@ int SSL_early_callback_ctx_extension_get(const SSL_CLIENT_HELLO *client_hello,
+   *out_len = CBS_len(&cbs);
+   return 1;
+ }
++
++int SSL_set_chrome_client_hello_extras(const uint16_t *sigalgs,
++                                       size_t num_sigalgs,
++                                       const uint8_t *trust_anchors,
++                                       size_t trust_anchors_len) {
++  if (num_sigalgs > std::size(g_chrome_sigalgs) ||
++      trust_anchors_len > sizeof(g_chrome_trust_anchors)) {
++    return 0;
++  }
++  if (num_sigalgs > 0) {
++    OPENSSL_memcpy(g_chrome_sigalgs, sigalgs, num_sigalgs * sizeof(uint16_t));
++  }
++  g_chrome_num_sigalgs = num_sigalgs;
++  if (trust_anchors_len > 0) {
++    OPENSSL_memcpy(g_chrome_trust_anchors, trust_anchors, trust_anchors_len);
++  }
++  g_chrome_trust_anchors_len = trust_anchors_len;
++  return 1;
++}
+diff --git a/ssl/internal.h b/ssl/internal.h
+index c80e565..dfde68c 100644
+--- a/ssl/internal.h
++++ b/ssl/internal.h
+@@ -1612,7 +1612,8 @@ enum ssl_grease_index_t {
+   ssl_grease_version,
+   ssl_grease_ticket_extension,
+   ssl_grease_ech_config_id,
+-  ssl_grease_last_index = ssl_grease_ech_config_id,
++  ssl_grease_sigalg,
++  ssl_grease_last_index = ssl_grease_sigalg,
+ };
+ 
+ enum tls12_server_hs_state_t {

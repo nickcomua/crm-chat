@@ -180,8 +180,12 @@ impl Inner {
             .ok_or_else(|| Error::Io(format!("not a UTF-8 path: {}", path.display())))?;
         let backend = SqliteStore::open(path).await.map_err(wa_error)?;
         let (events, receiver) = mpsc::unbounded_channel();
+        let http = crate::transport::ChromeHttpClient::new()
+            .map_err(|err| Error::Io(format!("HTTP client: {err}")))?;
         let mut builder = Bot::builder()
             .with_backend(backend)
+            .with_transport_factory(crate::transport::ChromeTransportFactory::new())
+            .with_http_client(http)
             .with_device_props(device_props())
             .with_event_handler(Forward(events));
         let linked = self

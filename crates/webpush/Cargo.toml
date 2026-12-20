@@ -9,7 +9,7 @@ description = "Web Push in Rust: P-256 keys, aesgcm and aes128gcm decryption, an
 # The receiver (`autopush`): a WebSocket client for Mozilla's push service,
 # for the network half of the integration test. The app's own decryption
 # (Android) needs only the keys and the crypto.
-receiver = ["dep:tokio", "dep:tokio-tungstenite", "dep:futures-util", "dep:rustls", "dep:serde_json"]
+receiver = ["dep:tokio", "dep:tokio-tungstenite", "dep:futures-util", "dep:crm-chat-chrome-net", "dep:serde_json"]
 
 [dependencies]
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
@@ -19,10 +19,10 @@ hkdf = "0.13"
 p256 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdh", "std"] }
 sha2 = "0.11"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"], optional = true }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+crm-chat-chrome-net = { path = "../chrome-net", optional = true }
 serde_json = { version = "1", optional = true }
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"], optional = true }
-tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"], optional = true }
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"], optional = true }
 
 [dev-dependencies]
 serde_json = "1"

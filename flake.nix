@@ -55,7 +55,24 @@
           ])
           fenix.packages.${system}.targets.wasm32-unknown-unknown.latest.rust-std
         ];
-        tdlib = pkgs.callPackage ./nix/tdlib.nix {};
+        # The one TLS and crypto library: the Rust networks link it (btls,
+        # through BORING_BSSL_PATH) and so does TDLib.
+        boringssl = pkgs.callPackage ./nix/boringssl.nix {};
+        tdlib = pkgs.callPackage ./nix/tdlib.nix {inherit boringssl;};
+        # btls-sys links this build instead of compiling its own copy.
+        boringEnv = {
+          BORING_BSSL_PATH = "${boringssl}";
+          BORING_BSSL_INCLUDE_PATH = "${boringssl}/include";
+        };
+        # The same for the scripts that run cargo themselves, with what
+        # bindgen (btls-sys) needs: libclang and the C library's headers.
+        boringShellEnv = ''
+          export BORING_BSSL_PATH=${boringssl}
+          export BORING_BSSL_INCLUDE_PATH=${boringssl}/include
+          export LIBCLANG_PATH=${pkgs.llvmPackages.libclang.lib}/lib
+          BINDGEN_EXTRA_CLANG_ARGS="$(< ${pkgs.stdenv.cc}/nix-support/libc-cflags) -isystem $(echo ${pkgs.llvmPackages.libclang.lib}/lib/clang/*/include)"
+          export BINDGEN_EXTRA_CLANG_ARGS
+        '';
         # The browser build: Emscripten, then OpenSSL and TDLib as static
         # libraries, merged into one archive that crates/telegram-web links.
         emscripten = pkgs.callPackage ./nix/emscripten.nix {};
@@ -84,10 +101,23 @@
         android = import ./nix/android-sdk.nix {inherit (androidPkgs) androidenv;};
         # arm64-v8a for phones; x86_64 for Waydroid and the emulator.
         androidAbis = ["arm64-v8a" "x86_64"];
+        # BoringSSL for an Android ABI, with the NDK's compilers (`ndkBin`, or
+        # their native stand-ins on aarch64): what btls-sys links and TDLib.
+        androidRustTarget = {
+          "arm64-v8a" = "aarch64-linux-android";
+          "x86_64" = "x86_64-linux-android";
+        };
+        boringsslAndroidWith = ndkBin:
+          pkgs.lib.genAttrs (builtins.attrValues androidRustTarget) (androidTarget:
+            pkgs.callPackage ./nix/boringssl.nix {
+              inherit androidTarget ndkBin;
+              androidApi = android.minSdk;
+            });
+        boringsslAndroid = boringsslAndroidWith "${android.ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin";
         tdlibAndroidFor = abi:
           pkgs.callPackage ./nix/tdlib-android.nix {
             inherit android abi;
-            opensslAndroid = pkgs.callPackage ./nix/openssl-android.nix {inherit android abi;};
+            boringsslAndroid = boringsslAndroid.${androidRustTarget.${abi}};
             tdlibSrc = tdlib.src;
             tdlibVersion = tdlib.version;
           };
@@ -126,6 +156,7 @@
           # Non-Rust files the crates compile in (include_str!/include_bytes!).
           ./crates/webpush/tests/vectors.json
           ./crates/mock-network/samples
+          ./crates/chrome-net/tests/fixtures
         ];
         src = pkgs.lib.fileset.toSource {
           root = ./.;
@@ -165,24 +196,26 @@
             cp -r ${real}/. $out/
             chmod -R u+w $out
           '';
-        commonArgs = {
-          inherit src;
-          pname = "crm-chat";
-          version = "0.1.0";
-          strictDeps = true;
-          nativeBuildInputs = [
-            pkgs.pkg-config
-            pkgs.perl
-            tdlib
-          ];
-          buildInputs = [
-            pkgs.webkitgtk_4_1
-            pkgs.openssl
-            pkgs.glib-networking
-            pkgs.librsvg
-            tdlib
-          ];
-        };
+        commonArgs =
+          boringEnv
+          // {
+            inherit src;
+            pname = "crm-chat";
+            version = "0.1.0";
+            strictDeps = true;
+            nativeBuildInputs = [
+              pkgs.pkg-config
+              pkgs.perl
+              pkgs.rustPlatform.bindgenHook
+              tdlib
+            ];
+            buildInputs = [
+              pkgs.webkitgtk_4_1
+              pkgs.glib-networking
+              pkgs.librsvg
+              tdlib
+            ];
+          };
         # The crates.io and git dependencies in the release profile, for
         # clippy (`cargo check --all-targets`) and the desktop app. The build
         # step matches `cargo tauri build`'s (the app's package, with
@@ -206,7 +239,7 @@
               cargo test --no-run -p crm-chat-core -p crm-chat-telegram --locked
               cargo test --no-run -p crm-chat-integration-desktop --locked
               cargo build -p crm-chat-integration-desktop --locked
-              cargo test --no-run -p crm-chat-network -p crm-chat-webpush -p crm-chat-integration-networks --locked
+              cargo test --no-run -p crm-chat-network -p crm-chat-webpush -p crm-chat-chrome-net -p crm-chat-integration-networks --locked
             '';
           });
         # What the desktop app and the Android library compile: everything
@@ -222,7 +255,7 @@
           ./crates/network
           ./crates/tiktok
           ./crates/linkmedia
-          ./crates/network
+          ./crates/chrome-net
           ./third_party/tdlib-rs
         ];
         appFiles = [
@@ -297,7 +330,7 @@
           // (
             if system == "x86_64-linux"
             then {
-              inherit tdlibAndroid;
+              inherit tdlibAndroid boringsslAndroid;
               abis = androidAbis;
             }
             else androidArm
@@ -316,6 +349,7 @@
           inherit (perSystem.x86_64-linux.packages) tdlibAndroid;
           abis = ["arm64-v8a"];
           ndkBin = tools.bin;
+          boringsslAndroid = boringsslAndroidWith tools.bin;
           aapt2Path = tools.aapt2;
         };
 
@@ -447,7 +481,6 @@
                     pkgs.libsoup_3
                     pkgs.librsvg
                     tdlib
-                    pkgs.openssl
                     pkgs.zlib
                   ]
                 }" $out/bin/.crm-chat-desktop-unwrapped
@@ -623,6 +656,7 @@
                 ./integration/desktop
                 ./third_party/tdlib-rs
                 ./crates/network
+                ./crates/chrome-net
                 ./crates/webpush
                 ./integration/networks
                 # The networks the network half runs (its registry).
@@ -637,12 +671,13 @@
                 ./web/src/networks.ts
                 # Web Push test vectors; the scenarios the harness binds.
                 ./crates/webpush/tests/vectors.json
+                ./crates/chrome-net/tests/fixtures
                 ./scenarios
               ];
             inherit cargoVendorDir;
             doInstallCargoArtifacts = false;
             buildPhaseCargoCommand = ''
-              export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.openssl pkgs.zlib]}
+              export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.zlib]}
               cargo test -p crm-chat-core -p crm-chat-telegram --locked
               # Offline half of the desktop integration test. Credentials and
               # saved accounts stay in the integration-test app (network, BWS).
@@ -651,7 +686,8 @@
               # The network contract, Web Push decryption (fixed vectors), and
               # the network half's offline part: every scenario step bound once.
               # The scenarios themselves run in integration-test-networks.
-              cargo test -p crm-chat-network -p crm-chat-webpush -p crm-chat-integration-networks --locked
+              # The TLS and HTTP/2 fingerprint against the Chromium capture.
+              cargo test -p crm-chat-network -p crm-chat-webpush -p crm-chat-chrome-net -p crm-chat-integration-networks --locked
             '';
             installPhaseCommand = ''
               mkdir -p $out
@@ -670,8 +706,9 @@
             ]
           }:$PATH
           export CRM_CHAT_TDLIB=${tdlib}
-          export PKG_CONFIG_PATH=${tdlib}/lib/pkgconfig:${pkgs.openssl.dev}/lib/pkgconfig:${pkgs.zlib.dev}/lib/pkgconfig
-          export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.openssl pkgs.zlib]}
+          export PKG_CONFIG_PATH=${tdlib}/lib/pkgconfig:${pkgs.zlib.dev}/lib/pkgconfig
+          export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.zlib]}
+          ${boringShellEnv}
           export CRM_CHAT_INVOCATION_DIR="$PWD"
           export CRM_CHAT_SECRETS=${./secretspec.toml}
           exec ${pkgs.bash}/bin/bash ${./integration/run.sh}
@@ -693,8 +730,9 @@
             ]
           }:$PATH
           export CRM_CHAT_TDLIB=${tdlib}
-          export PKG_CONFIG_PATH=${tdlib}/lib/pkgconfig:${pkgs.openssl.dev}/lib/pkgconfig:${pkgs.zlib.dev}/lib/pkgconfig
-          export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.openssl pkgs.zlib]}
+          export PKG_CONFIG_PATH=${tdlib}/lib/pkgconfig:${pkgs.zlib.dev}/lib/pkgconfig
+          export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.zlib]}
+          ${boringShellEnv}
           cache=''${XDG_CACHE_HOME:-$HOME/.cache}/crm-chat
           export CRM_CHAT_SCENARIOS="$PWD/scenarios"
           exec cargo run --release --locked --manifest-path "$PWD/Cargo.toml" \
@@ -723,8 +761,9 @@
               pkgs.gcc
             ]
           }:$PATH
-          export PKG_CONFIG_PATH=${tdlib}/lib/pkgconfig:${pkgs.openssl.dev}/lib/pkgconfig:${pkgs.zlib.dev}/lib/pkgconfig
-          export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.openssl pkgs.zlib]}
+          export PKG_CONFIG_PATH=${tdlib}/lib/pkgconfig:${pkgs.zlib.dev}/lib/pkgconfig
+          export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.zlib]}
+          ${boringShellEnv}
           cache=''${XDG_CACHE_HOME:-$HOME/.cache}/crm-chat
           cargo build --release --manifest-path "$PWD/integration/desktop/Cargo.toml" \
             --target-dir "$cache/integration-target"
@@ -932,8 +971,9 @@
             ]
           }:$PATH
           export CRM_CHAT_TDLIB=${tdlib}
-          export PKG_CONFIG_PATH=${tdlib}/lib/pkgconfig:${pkgs.openssl.dev}/lib/pkgconfig:${pkgs.zlib.dev}/lib/pkgconfig
-          export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.openssl pkgs.zlib]}
+          export PKG_CONFIG_PATH=${tdlib}/lib/pkgconfig:${pkgs.zlib.dev}/lib/pkgconfig
+          export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.zlib]}
+          ${boringShellEnv}
           export CRM_CHAT_INVOCATION_DIR="$PWD"
           export CRM_CHAT_SECRETS=${./secretspec.toml}
           exec ${pkgs.bash}/bin/bash ${./integration/login.sh} "$@"
@@ -1027,10 +1067,11 @@
             pkgs.cargo-tauri
             pkgs.pkg-config
             pkgs.webkitgtk_4_1
-            pkgs.openssl
             tdlib
+            pkgs.rustPlatform.bindgenHook
             pkgs.importNpmLock.hooks.linkNodeModulesHook
           ];
+          inherit (boringEnv) BORING_BSSL_PATH BORING_BSSL_INCLUDE_PATH;
         };
         # The Vite dev server serves /tdlib/* from here; only the website
         # build copies the wasm into public/tdlib.

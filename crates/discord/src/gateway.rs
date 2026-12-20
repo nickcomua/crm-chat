@@ -278,9 +278,7 @@ enum ConnectionOutcome {
 
 #[allow(clippy::too_many_arguments)]
 async fn run_single_connection(
-    mut ws: tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
+    mut ws: tls::WsStream,
     rest: &RestClient,
     store: &SessionStore,
     state: &Arc<RwLock<ClientStateCache>>,
@@ -824,23 +822,16 @@ async fn connect_gateway_ws(
     url: &str,
     identity: &WebIdentity,
     locale: &str,
-) -> Result<
-    tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
-> {
+) -> Result<tls::WsStream> {
     let req = gateway_request(url, identity, locale)?;
-    let (ws, _resp) =
-        tokio_tungstenite::connect_async_tls_with_config(req, None, false, Some(tls::ws_connector()))
-            .await
-            .map_err(|err| Error::Gateway(format!("connect gateway {url}: {err}")))?;
+    let ws = tls::connect_ws(req, &identity.user_agent)
+        .await
+        .map_err(|err| Error::Gateway(format!("connect gateway {url}: {err}")))?;
     Ok(ws)
 }
 
 async fn send_ws_json<T: serde::Serialize>(
-    ws: &mut tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
+    ws: &mut tls::WsStream,
     value: &T,
 ) -> Result<()> {
     let text = serde_json::to_string(value)

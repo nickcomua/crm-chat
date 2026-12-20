@@ -24,10 +24,11 @@ Everything is a pure flake output, cached like the rest:
   `androidenv`. The SDK is unfree and licence-gated, so `flake.nix` imports
   nixpkgs a second time with `android_sdk.accept_license` and `allowUnfree`
   for the SDK alone.
-- `nix/openssl-android.nix`, `nix/tdlib-android.nix`: OpenSSL as static
+- `nix/boringssl.nix`, `nix/tdlib-android.nix`: BoringSSL as static
   libraries and TDLib's JSON interface as `libtdjson.so`, one per ABI, built
-  the way TDLib's `example/android` scripts build them (static OpenSSL and
-  libc++, 16 KB pages). TDLib's generators run in a native configure first.
+  the way TDLib's `example/android` scripts build them (static TLS library
+  and libc++, 16 KB pages). The Rust side (btls-sys) links the same BoringSSL
+  build for its target; `docs/plans/client-identity.md` has why. TDLib's generators run in a native configure first.
   The cross build uses the SDK's CMake: nixpkgs' CMake drops `/usr` from its
   search prefixes, so it cannot find the NDK sysroot's zlib. `.#tdlibAndroid`
   lays them out as `<abi>/libtdjson.so`.

@@ -1,8 +1,8 @@
 //! Discord user-account client for `crm-chat`.
 //!
 //! Covers personal Discord accounts over Gateway v9 (`zlib-stream`), REST API v9,
-//! and QR Remote Auth v2 (`wss://remote-auth-gateway.discord.gg/?v=2`) using pure-Rust
-//! `rustls` (`ring` + `webpki-roots`).
+//! and QR Remote Auth v2 (`wss://remote-auth-gateway.discord.gg/?v=2`) over BoringSSL with
+//! Chrome's TLS and HTTP/2 fingerprint (`crm-chat-chrome-net`).
 //!
 //! Vocabulary (`GLOSSARY.md` and `docs/plans/networks.md`):
 //! - A Discord DM is a [`ChatKind::Dialog`].

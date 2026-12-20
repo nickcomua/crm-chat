@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use crm_chat_chrome_net::wreq;
 use url::Url;
 
 use super::http::{Body, Fetch, Http};
@@ -246,7 +247,7 @@ pub async fn call<V: Serialize, R: DeserializeOwned>(
     all.extend(headers.iter().cloned());
     let response = http
         .send(
-            reqwest::Method::POST,
+            wreq::Method::POST,
             endpoint.clone(),
             Fetch::Api,
             &all,
