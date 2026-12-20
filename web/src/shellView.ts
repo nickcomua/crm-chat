@@ -277,14 +277,18 @@ const shownChats = (model: Model): ReadonlyArray<Chat> => {
   // A search looks in both lists; otherwise one list shows.
   return [
     ...Array.filter(listedChats(model), chat =>
-      needle === ''
-        ? model.archiveOpen
-          ? isArchived(model, chat.id)
-          : // A Telegram folder holds what it holds, archived or not.
-            folder.startsWith('f')
-            ? inFolder(model, chat, folder)
-            : !isArchived(model, chat.id) && inFolder(model, chat, folder)
-        : chat.title.toLowerCase().includes(needle),
+      // In no list of Telegram's (order 0: left, or a channel only looked
+      // at from its link): no row, though it may be open.
+      faceFor(model.faces, chat.id).order === '0'
+        ? false
+        : needle === ''
+          ? model.archiveOpen
+            ? isArchived(model, chat.id)
+            : // A Telegram folder holds what it holds, archived or not.
+              folder.startsWith('f')
+              ? inFolder(model, chat, folder)
+              : !isArchived(model, chat.id) && inFolder(model, chat, folder)
+          : chat.title.toLowerCase().includes(needle),
     ),
   ].sort(byOrder(model))
 }

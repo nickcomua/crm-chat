@@ -43,6 +43,7 @@ Feature: Polls, scheduling and channels as the page shows them
 
   @needs:join
   Scenario: A channel A is not in has Join in place of the message field
+    Given A is not in the channel "Test channel"
     When A opens the link to the channel "Test channel"
     Then the page shows Join channel and no message field
     When A joins the channel "Test channel"

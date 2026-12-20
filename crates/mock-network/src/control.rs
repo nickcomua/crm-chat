@@ -440,10 +440,15 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
             network.write(|state| {
                 let (key, _) = peer.resolve(state, &place)?;
                 let chat = state.chat_mut(&key)?;
+                let was = chat.members.contains(&user);
                 chat.members.retain(|m| *m != user);
                 if member {
                     chat.members.push(user.clone());
-                    chat.users.entry(user).or_default();
+                    chat.users.entry(user.clone()).or_default();
+                }
+                if user == A && was && !member {
+                    // A left (or was removed): the chat leaves A's list.
+                    state.unlist_for_a(&key);
                 }
                 state.refresh(&key);
                 Ok(json!({}))

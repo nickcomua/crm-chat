@@ -418,7 +418,10 @@ impl MockNetwork {
             member,
             can_join: !member && chat.kind != ChatKind::Dialog,
             request: false,
-            join_to_send: chat.kind != ChatKind::Channel,
+            // A channel: only its admins post (crates/telegram has
+            // `is_channel || join_to_send_messages`). The mock's groups let
+            // only members write.
+            join_to_send: true,
         }
     }
 

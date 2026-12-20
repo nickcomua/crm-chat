@@ -961,10 +961,15 @@ impl State {
             .filter_map(|o| chat.users.get(o).map(|m| m.read))
             .max()
             .unwrap_or(0);
-        let order = if member.pinned {
+        // In none of `who`'s lists (not a member, say): no place, as
+        // TDLib's chat with no positions.
+        let order = if !self.listed(chat, who.user) {
+            0
+        } else if member.pinned {
             1_000_000_000_000_000 + member.pin_seq
         } else {
-            chat.last_seq
+            // Never 0 while listed, so an empty chat keeps its row.
+            chat.last_seq.max(1)
         };
         ChatPreview {
             id: Self::chat_id(who, &chat.key, None),
@@ -1236,6 +1241,17 @@ impl State {
                 }
             }
         }
+    }
+
+    /// A is no longer in the chat: its row goes from each of A's sessions'
+    /// lists (a preview with no place in any list, as Telegram's `order` 0).
+    pub fn unlist_for_a(&mut self, key: &str) {
+        self.tell_a(|state, account| {
+            let chat = state.world.chats.get(key)?;
+            Some(LiveEvent::Preview {
+                preview: state.preview(chat, Who::device(account)),
+            })
+        });
     }
 
     /// A's chat-list row of the chat changed: tell A's open sessions.
