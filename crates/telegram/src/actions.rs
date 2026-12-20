@@ -431,6 +431,11 @@ impl Client {
     pub async fn set_chat_read(&self, id: &str, chat_id: &str, read: bool) -> Result<(), String> {
         let client_id = self.ready_client(id)?;
         let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        // The mark first: reading clears TDLib's own mark, after which TDLib
+        // takes the toggle as done and Telegram (A's other devices) keeps it.
+        functions::toggle_chat_is_marked_as_unread(td_chat_id, !read, client_id)
+            .await
+            .map_err(public_error)?;
         if read {
             let enums::Chat::Chat(chat) = functions::get_chat(td_chat_id, client_id)
                 .await
@@ -441,9 +446,7 @@ impl Client {
                     .map_err(public_error)?;
             }
         }
-        functions::toggle_chat_is_marked_as_unread(td_chat_id, !read, client_id)
-            .await
-            .map_err(public_error)
+        Ok(())
     }
 }
 
