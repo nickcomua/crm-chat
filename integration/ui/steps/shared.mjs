@@ -1279,7 +1279,7 @@ export const shared = [
       await w.open({ kind: 'notes' })
       await w.page.getByRole('button', { name: 'Chat info' }).click()
       const profile = w.page.getByRole('complementary', { name: 'Profile' })
-      await profile.getByRole('tab', { name: 'Chats' }).click()
+      await openProfileTab(profile, 'Chats')
       await eventually(a.bound(), async () => (await profile.getByText(nameOf(w.b), { exact: true }).count()) > 0, "the profile's Chats tab lists B")
     },
   ],
@@ -1996,11 +1996,30 @@ const receives = async (w, kind, chat, bound) => {
   )
 }
 
+/**
+ * Opens a tab of a chat's profile, until it reads selected. The profile
+ * shows every tab until Telegram has counted them, then only those with
+ * something in them: the tabs close up, and a press on one as they do ends
+ * on another spot and opens nothing.
+ */
+export const openProfileTab = async (profile, name) => {
+  const tab = profile.getByRole('tab', { name, exact: true })
+  await eventually(
+    DEFAULT,
+    async () => {
+      if ((await tab.getAttribute('aria-selected')) === 'true') return true
+      await tab.click({ timeout: 3000 })
+      return (await tab.getAttribute('aria-selected')) === 'true' || { seen: 'not selected after a click' }
+    },
+    `the profile's ${name} tab opens`,
+  )
+}
+
 const sharedTab = async (w, chat, tab, msg, bound) => {
   await w.open(chat)
   await w.page.getByRole('button', { name: 'Chat info' }).click()
   const profile = w.page.getByRole('complementary', { name: 'Profile' })
-  await profile.getByRole('tab', { name: tab, exact: true }).click()
+  await openProfileTab(profile, tab)
   await eventually(
     bound,
     async () => {

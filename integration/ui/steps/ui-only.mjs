@@ -16,7 +16,7 @@ import { inflateSync } from 'node:zlib'
 import { holdAndLock } from '../../driver.mjs'
 import { parseKind, parseMsg, showMsg } from '../sentence.mjs'
 import { DEFAULT, Skip, eventually, stays } from '../world.mjs'
-import { bubbleOf, chatLayout, sendKind } from './shared.mjs'
+import { bubbleOf, chatLayout, openProfileTab, sendKind } from './shared.mjs'
 
 /** A binding not written yet: fails when it runs. */
 export const pending = reason => {
@@ -302,7 +302,7 @@ export const uiOnly = [
     /^A chooses Show in chat on (?:"([^"]*)"|a document|a voice message) in the (Links|Files|Voice) tab$/u,
     async (w, a) => {
       const profile = w.page.getByRole('complementary', { name: 'Profile' })
-      await profile.getByRole('tab', { name: a.text(1), exact: true }).click()
+      await openProfileTab(profile, a.text(1))
       const panel = profile.getByRole('tabpanel')
       // A Links tab row is a link, with Show in chat beside it.
       if (a.text(1) === 'Links') {
@@ -410,12 +410,12 @@ export const uiOnly = [
   [/^the messages saved from the chat with B show$/u, async w => eventually(DEFAULT, async () => (await w.page.locator('.tg-saved-message, .tg-saved-topic').count()) > 0, 'the saved messages show')],
   [/^the profile's Media tab lists B's last photo$/u, async w => {
     const profile = w.page.getByRole('complementary', { name: 'Profile' })
-    await profile.getByRole('tab', { name: 'Media', exact: true }).click()
+    await openProfileTab(profile, 'Media')
     await profile.locator('.tg-shared-cell').first().waitFor({ timeout: DEFAULT })
   }],
   [/^the (Files|Voice) tab lists B's last (document|voice message)$/u, async (w, a) => {
     const profile = w.page.getByRole('complementary', { name: 'Profile' })
-    await profile.getByRole('tab', { name: a.text(0), exact: true }).click()
+    await openProfileTab(profile, a.text(0))
     const panel = profile.getByRole('tabpanel')
     await eventually(
       DEFAULT,
@@ -426,12 +426,12 @@ export const uiOnly = [
   }],
   [/^A opens B's last photo from the Media tab$/u, async w => {
     const profile = w.page.getByRole('complementary', { name: 'Profile' })
-    await profile.getByRole('tab', { name: 'Media', exact: true }).click()
+    await openProfileTab(profile, 'Media')
     await profile.locator('.tg-shared-cell').first().click()
   }],
   [/^A plays B's last voice message from the Voice tab$/u, async w => {
     const profile = w.page.getByRole('complementary', { name: 'Profile' })
-    await profile.getByRole('tab', { name: 'Voice', exact: true }).click()
+    await openProfileTab(profile, 'Voice')
     await profile.getByRole('button', { name: 'Play voice message' }).first().click()
   }],
   [/^it plays, and the chat stays open behind the profile$/u, async w => {
