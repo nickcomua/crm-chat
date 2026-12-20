@@ -68,11 +68,13 @@
 //! | `loginPassword` | `LoginKind::Password` in [`Network::login_kinds`] | |
 //! | `loginWindow` | `LoginKind::Window` in [`Network::login_kinds`] | |
 //!
-//! Two names are not the network's but the test run's ([`TEST_ONLY`]):
-//! `secondSession` (the run has a second session of A, "A elsewhere") and
-//! `thirdAccount` (the run has a third account, for strangers). The
-//! network-half configuration adds them (`peer::NetworkRun`), never
-//! [`Capabilities::of`]; the mock's run has both.
+//! Three names are not the network's but the test run's ([`TEST_ONLY`]):
+//! `secondSession` (the run has a second session of A, "A elsewhere"),
+//! `thirdAccount` (the run has a third account, for strangers) and
+//! `peerOffline` (B going offline takes all of B offline: no other device
+//! of B's stays online to receive for it, as a WhatsApp account's phone
+//! does). The network-half configuration adds them (`peer::NetworkRun`),
+//! never [`Capabilities::of`]; the mock's run has all three.
 //!
 //! What every network has (the core trait: chat list, history, text,
 //! replies, reactions, files, read, push address) has no name: a scenario
@@ -145,9 +147,12 @@ pub const LOGIN_WINDOW: &str = "loginWindow";
 pub const SECOND_SESSION: &str = "secondSession";
 /// Test-only: the run has a third account (a stranger to A).
 pub const THIRD_ACCOUNT: &str = "thirdAccount";
+/// Test-only: B going offline takes all of B offline (no other device of
+/// B's receives meanwhile).
+pub const PEER_OFFLINE: &str = "peerOffline";
 
 /// The names a test run adds, never a network.
-pub const TEST_ONLY: [&str; 2] = [SECOND_SESSION, THIRD_ACCOUNT];
+pub const TEST_ONLY: [&str; 3] = [SECOND_SESSION, THIRD_ACCOUNT, PEER_OFFLINE];
 
 /// Every name, in the table's order.
 pub const ALL: [&str; 56] = [

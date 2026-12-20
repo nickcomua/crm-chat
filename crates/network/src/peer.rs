@@ -28,7 +28,7 @@ use crm_chat_core::{
     SendOptions, Upload,
 };
 
-use crate::vocabulary::{self, SECOND_SESSION, THIRD_ACCOUNT};
+use crate::vocabulary::{self, PEER_OFFLINE, SECOND_SESSION, THIRD_ACCOUNT};
 use crate::{Capabilities, DialogKind, Error, MaybeSendSync, Network, Result};
 
 /// A chat the peer shares with A.
@@ -185,22 +185,27 @@ pub struct NetworkRun {
     pub second_session: bool,
     /// A third account is configured (a stranger to A, `thirdAccount`).
     pub third_account: bool,
+    /// B going offline takes all of B offline (`peerOffline`): no other
+    /// device of B's stays online and receives for it.
+    pub peer_offline: bool,
 }
 
 impl NetworkRun {
-    /// Every kind of direct chat the network has, without a second session
-    /// or a third account.
+    /// Every kind of direct chat the network has, without a second session,
+    /// a third account or a B that goes wholly offline.
     pub fn of(network: &dyn Network) -> Self {
         Self {
             network: network.network(),
             dialog_kinds: network.dialog_kinds().to_vec(),
             second_session: false,
             third_account: false,
+            peer_offline: false,
         }
     }
 
     /// The capabilities a scenario's `@needs:` tags are checked against:
-    /// the network's, and the run's `secondSession` and `thirdAccount`.
+    /// the network's, and the run's `secondSession`, `thirdAccount` and
+    /// `peerOffline`.
     pub fn capabilities(&self, network: &dyn Network) -> Capabilities {
         let mut test = Vec::new();
         if self.second_session {
@@ -208,6 +213,9 @@ impl NetworkRun {
         }
         if self.third_account {
             test.push(THIRD_ACCOUNT);
+        }
+        if self.peer_offline {
+            test.push(PEER_OFFLINE);
         }
         network.capabilities().with_test_run(&test)
     }
@@ -815,5 +823,8 @@ mod tests {
         let capabilities = run.capabilities(network.as_ref());
         assert!(capabilities.has("secondSession") && !capabilities.has("thirdAccount"));
         assert!(capabilities.has("edit"));
+        assert!(!capabilities.has("peerOffline"));
+        run.peer_offline = true;
+        assert!(run.capabilities(network.as_ref()).has("peerOffline"));
     }
 }

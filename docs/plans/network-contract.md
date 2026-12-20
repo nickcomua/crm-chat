@@ -474,11 +474,13 @@ These decisions are settled. They bring `crates/network` in line with
    - `draftSync` comes from `draft_sync()`.
    - `largeFiles` means `upload_limit()` is at least `LARGE_FILE` (70 MB).
 
-   `secondSession` and `thirdAccount` (`vocabulary::TEST_ONLY`) are never
-   read off a network. The test run adds them:
+   `secondSession`, `thirdAccount` and `peerOffline` (`vocabulary::TEST_ONLY`)
+   are never read off a network. The test run adds them:
    `peer::NetworkRun {network, dialog_kinds, second_session,
-   third_account}.capabilities(network)`, through
-   `Capabilities::with_test_run`. The mock's run has both. The scenarios'
+   third_account, peer_offline}.capabilities(network)`, through
+   `Capabilities::with_test_run`. The mock's run has all three. WhatsApp's
+   run has no `peerOffline`: its B is a linked device, and the account's
+   phone stays online and marks messages delivered. The scenarios'
    `@needs:second-session` is therefore spelled
    `@needs:secondSession`.
 4. **Ghost mode can be switched.** `Network::set_ghost(id, on)` sits next to

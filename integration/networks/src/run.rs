@@ -234,6 +234,7 @@ pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
             dialog_kinds: vec![kind],
             second_session: elsewhere.is_some(),
             third_account: third.is_some(),
+            peer_offline: entry.peer_offline,
         }
         .capabilities(a.as_ref());
         runs.push(Arc::new(Run {
@@ -308,6 +309,7 @@ async fn self_test(entry: &Entry, root: &Path, nonce: String) -> Result<Vec<Arc<
                 dialog_kinds: vec![kind],
                 second_session: false,
                 third_account: false,
+                peer_offline: false,
             }
             .capabilities(a.as_ref());
             Arc::new(Run {

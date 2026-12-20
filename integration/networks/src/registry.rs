@@ -25,6 +25,10 @@ pub struct Entry {
     pub open: Open,
     /// Runs without test accounts or configuration (the self-test).
     pub self_test: bool,
+    /// B going offline takes all of B offline (`peerOffline`). Not on
+    /// WhatsApp: B is a linked device, and the account's phone stays online
+    /// and receives (and marks delivered) for it.
+    pub peer_offline: bool,
 }
 
 /// Every network the runner can run.
@@ -39,6 +43,7 @@ pub fn registry() -> Vec<Entry> {
                 })
             },
             self_test: true,
+            peer_offline: true,
         },
         Entry {
             name: "instagram",
@@ -49,6 +54,7 @@ pub fn registry() -> Vec<Entry> {
                 })
             },
             self_test: false,
+            peer_offline: true,
         },
         Entry {
             // `a/`, `b/`: one account each, as `crates/messenger/examples/cli.rs`
@@ -64,6 +70,7 @@ pub fn registry() -> Vec<Entry> {
                 })
             },
             self_test: false,
+            peer_offline: true,
         },
         Entry {
             // A test account's directory is one linked device (`session.db`
@@ -76,6 +83,7 @@ pub fn registry() -> Vec<Entry> {
                 })
             },
             self_test: false,
+            peer_offline: false,
         },
         // `tiktok/test-a`, `tiktok/test-b`: single accounts as the crate's
         // CLI saves them (`session.json` in the directory).
@@ -88,11 +96,13 @@ pub fn registry() -> Vec<Entry> {
                 })
             },
             self_test: false,
+            peer_offline: true,
         },
         Entry {
             name: "discord",
             open: |dir| Box::pin(async move { Ok(discord(&dir)) }),
             self_test: false,
+            peer_offline: true,
         },
         Entry {
             // `a/`, `b/`, …: one TDLib database each (`td.binlog` in it).
@@ -100,6 +110,7 @@ pub fn registry() -> Vec<Entry> {
             name: "telegram",
             open: |dir| Box::pin(async move { telegram(&dir) }),
             self_test: false,
+            peer_offline: true,
         },
     ]
 }
