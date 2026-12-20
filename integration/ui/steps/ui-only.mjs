@@ -535,11 +535,11 @@ const settingValue = async (w, label) => {
 const voiceButton = (w, which) =>
   w.page.locator('.tg-open-chat').getByRole('button', { name: /Play voice message|Pause voice message/ }).nth(which === 'first' ? 0 : 1)
 
+// The photo's zoom as shown: its width on screen against its laid-out
+// width. The viewer scales the element that holds the photo (viewerZoom.ts),
+// not the <img> itself, so the img's own transform stays none.
 const photoScale = w =>
-  w.page.locator('img.tg-viewer-media').evaluate(img => {
-    const matrix = new DOMMatrix(getComputedStyle(img).transform)
-    return Math.hypot(matrix.a, matrix.b)
-  })
+  w.page.locator('img.tg-viewer-media').evaluate(img => img.getBoundingClientRect().width / img.offsetWidth)
 
 const zoom = async (w, direction, gesture) => {
   if (gesture === 'a pinch' || gesture === 'a double tap') {
@@ -553,6 +553,10 @@ const zoom = async (w, direction, gesture) => {
     return
   }
   if (gesture === 'Ctrl and the wheel') {
+    // WebKitWebDriver sends a wheel without the held Ctrl (ctrlKey false,
+    // then a second wheel the other way): the desktop shell cannot be
+    // driven with this gesture. "a Ctrl and wheel page event" covers it there.
+    if (w.options.shell === 'desktop') throw new Skip("the desktop shell's WebDriver sends no Ctrl with a wheel")
     await w.page.wheelAt(x, y, direction === 'in' ? -400 : 400, { ctrl: true })
     return
   }

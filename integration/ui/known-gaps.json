@@ -77,9 +77,6 @@
     "ui-only/viewer.feature: A big video shows its download progress over the preview, then plays": "not bound yet: the download ring over a full-size preview",
     "ui-only/viewer.feature: A round video message full screen goes on from where its circle was": "not bound yet: a round video message full screen",
     "ui-only/viewer.feature: A video plays in the viewer, pauses, plays on and seeks while held": "not bound yet: the viewer's video player",
-    "ui-only/viewer.feature: The chat keeps its layout once the viewer closes": "not bound yet: the chat layout before and after the viewer",
-    "ui-only/viewer.feature: Zooming a photo zooms the photo, never the page [Ctrl and the wheel]": "fails at \"the photo is zoomed more than 1.2x\": the photo is zoomed: not within 15 s; last saw false",
-    "ui-only/viewer.feature: Zooming a photo zooms the photo, never the page [a Ctrl and wheel page event]": "fails at \"the photo is zoomed more than 1.2x\": the photo is zoomed: not within 15 s; last saw false",
-    "ui-only/viewer.feature: Zooming a photo zooms the photo, never the page [a double click]": "fails at \"the photo is zoomed more than 1.2x\": the photo is zoomed: not within 15 s; last saw false"
+    "ui-only/viewer.feature: The chat keeps its layout once the viewer closes": "not bound yet: the chat layout before and after the viewer"
   }
 }
