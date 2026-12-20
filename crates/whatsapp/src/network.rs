@@ -19,7 +19,7 @@
 //!   trait's default, from the chat list) once the woken account caught
 //!   up. WhatsApp says `Ready` on connecting and hands over what came while
 //!   away after it, hence the longer [`catch_up_grace`](Network::catch_up_grace).
-//! - Capabilities: Saved Messages ("Message yourself"), making, leaving
+//! - Capabilities: Saved Messages ("Message yourself"), muting, making, leaving
 //!   and (by emptying and leaving) deleting groups. Voice messages are
 //!   sendable; a video or GIF that is not MP4 goes as a document.
 
@@ -30,7 +30,7 @@ use crm_chat_core::{
     PushAddress, SendOptions, Upload,
 };
 use crm_chat_network::{
-    Error, GroupAdmin, LoginInput, LoginKind, LoginMethod, Network, Result, SavedMessages,
+    Error, GroupAdmin, LoginInput, LoginKind, LoginMethod, Mute, Network, Result, SavedMessages,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -234,6 +234,10 @@ impl Network for Accounts {
     fn saved(&self) -> Option<&dyn SavedMessages> {
         Some(self)
     }
+
+    fn mute(&self) -> Option<&dyn Mute> {
+        Some(self)
+    }
 }
 
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
@@ -241,6 +245,16 @@ impl Network for Accounts {
 impl SavedMessages for Accounts {
     async fn saved_messages(&self, id: &str) -> Result<Chat> {
         Ok(Accounts::saved_messages(self, id).await?)
+    }
+}
+
+/// Muting is for ever or not at all, as the page offers it; it reaches the
+/// account's other devices through WhatsApp's app state.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Mute for Accounts {
+    async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<()> {
+        Ok(Accounts::set_muted(self, id, chat_id, muted).await?)
     }
 }
 
@@ -290,7 +304,10 @@ mod tests {
         assert_eq!(network.catch_up_grace(), Duration::from_millis(2_500));
         let capabilities = network.capabilities();
         // The page's row for WhatsApp (`web/src/networks.ts`).
-        assert_eq!(capabilities.page_features(), ["savedMessages", "voice"]);
+        assert_eq!(
+            capabilities.page_features(),
+            ["mute", "savedMessages", "voice"]
+        );
         for name in [
             "loginQr",
             "push",

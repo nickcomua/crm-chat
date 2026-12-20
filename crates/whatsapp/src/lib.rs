@@ -13,6 +13,10 @@
 //! `messages.db` (this crate's chats and messages) and, while linking,
 //! `qr.png`. Both databases are SQLite, compiled in.
 
+// whatsapp-rust's app-state futures (muting) nest deeper than the default
+// limit lets the compiler prove them `Send`.
+#![recursion_limit = "256"]
+
 mod content;
 mod history;
 mod ids;
@@ -733,6 +737,67 @@ impl WhatsApp {
             self.inner.emit(Update::Chat { chat });
         }
         Ok(())
+    }
+
+    /// Mutes a chat for ever, or unmutes it, as WhatsApp Web does: an app
+    /// state mutation, which the account's other devices take too. WhatsApp
+    /// does not send one's own mutation back, so the chat is changed here.
+    pub async fn set_muted(&self, chat_id: &str, muted: bool) -> Result<(), Error> {
+        let client = self.ready_client().await?;
+        let jid = self.app_state_jid(&client, chat_id).await?;
+        let actions = client.chat_actions();
+        let sent = if muted {
+            actions.mute_chat(&jid).await
+        } else {
+            actions.unmute_chat(&jid).await
+        };
+        sent.map_err(wa_error)?;
+        let chat = self
+            .inner
+            .store
+            .write(|db| {
+                let Some(mut row) = db.chat(chat_id)? else {
+                    return Ok(None);
+                };
+                row.muted_until = if muted { -1 } else { 0 };
+                db.put_chat(&row)?;
+                view::chat(db, &row).map(Some)
+            })
+            .map_err(store_error)?;
+        if let Some(chat) = chat {
+            self.inner.emit(Update::Chat { chat });
+        }
+        Ok(())
+    }
+
+    /// The JID a chat's app state is kept under: a dialog by the person's
+    /// LID once the account has moved to LIDs, as WhatsApp Web keys it.
+    async fn app_state_jid(
+        &self,
+        client: &whatsapp_rust::prelude::Client,
+        chat_id: &str,
+    ) -> Result<Jid, Error> {
+        let chat = self
+            .inner
+            .store
+            .read(|db| db.chat(chat_id))
+            .map_err(store_error)?
+            .ok_or_else(|| Error::NoChat(chat_id.to_owned()))?;
+        let jid = parse_chat(chat_id)?;
+        if chat.kind == ChatKind::Dialog
+            && jid.server.is_pn_family()
+            && client.is_lid_migrated().await
+        {
+            let lid = self
+                .inner
+                .store
+                .read(|db| db.lid_for_pn(&jid.user))
+                .map_err(store_error)?;
+            if let Some(lid) = lid {
+                return Ok(Jid::lid(lid));
+            }
+        }
+        Ok(jid)
     }
 
     /// Downloads and decrypts a message's photo, video, voice message,

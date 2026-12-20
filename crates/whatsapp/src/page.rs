@@ -864,6 +864,17 @@ impl Accounts {
             .map_err(|error| error.to_string())
     }
 
+    /// Mutes a chat (for ever, as the page offers it) or unmutes it, on
+    /// every device of the account.
+    pub async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.whatsapp
+            .set_muted(chat, muted)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     /// Puts (`add`) or takes back this account's reaction on a message. A
     /// WhatsApp account has one reaction per message: a new one replaces
     /// the old.
