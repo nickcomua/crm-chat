@@ -821,6 +821,13 @@ check makes up for each difference rather than listing what it breaks:
   may start the login itself and the button go. In the app, the viewer's
   buttons are keyed: Save, shown once the full photo loads, comes in before
   Show in chat and took its node, so a click on Show in chat saved instead.
+  The profile's parts are keyed too: its info, loaded after it opens,
+  came in before the tabs and could take their node. Its tabs still close
+  up once Telegram has counted them (the empty ones go), so a press on a
+  tab as they do ends on another spot: the steps click a profile tab until
+  it reads selected. And when Telegram's Sent (a
+  message's temporary id swapped for the server's) came before the
+  send's own reply, an empty open chat never showed the message.
 - **A lost automation session:** about one start in ten, the app closes
   WebKit's automation connection as it starts and runs on (the cause is in
   WebKit's or wry's automation start, not found). The driver sees
