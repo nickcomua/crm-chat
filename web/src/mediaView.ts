@@ -1200,7 +1200,10 @@ const viewerButton = (
   size: 'top' | 'side',
   h: Html.H<Message>,
 ) =>
+  // Keyed by its label: Save comes in before Show in chat once the full
+  // photo loads, and would otherwise take Show in chat's node.
   h.button
+    .key(label)
     .class(
       `flex cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-white hover:bg-[rgba(255,255,255,0.12)] ${
         size === 'side' ? 'size-[56px] text-[40px]' : 'size-[44px] text-[22px]'
