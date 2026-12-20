@@ -74,8 +74,13 @@ const LOGINS: &[LoginKind] = &[
 
 const DIALOGS: &[DialogKind] = &[DialogKind::Plain, DialogKind::Encrypted];
 
-/// Above this size a file's download and upload report progress.
+/// Above this size a file's download and upload take a while and report
+/// progress, as a real network's do: `TRANSFER_STEP` bytes every
+/// `TRANSFER_TICK` (16 MiB a second), four steps at least, so the page's
+/// ring shows on its way and a restart can come in the middle.
 const PROGRESS_FROM: i64 = 1024 * 1024;
+const TRANSFER_STEP: i64 = 4 * 1024 * 1024;
+const TRANSFER_TICK: Duration = Duration::from_millis(250);
 
 fn bad(text: impl Into<String>) -> Error {
     Error::new(text)
@@ -322,22 +327,30 @@ impl MockNetwork {
         Ok(content)
     }
 
-    /// Progress events for a file to account `id`.
-    fn progress(state: &mut State, id: &str, file_id: i32, upload: bool) {
+    /// A file's size, when it is big enough to move with progress.
+    fn big(state: &State, file_id: i32) -> Option<i64> {
         let total = state.world.files.get(&file_id).map_or(0, |f| f.size as i64);
-        if total < PROGRESS_FROM {
-            return;
-        }
-        if let Some(rt) = state.rt.sessions.get_mut(id) {
-            for step in 1..=4i64 {
-                rt.queue.push_back(LiveEvent::Progress {
-                    file_id,
-                    done: total * step / 4,
-                    total,
-                    upload,
-                    complete: step == 4,
-                });
-            }
+        (total >= PROGRESS_FROM).then_some(total)
+    }
+
+    /// Moves a big file to or from account `id` over time, with a
+    /// `Progress` event for each step.
+    async fn transfer(&self, id: &str, file_id: i32, total: i64, upload: bool) {
+        let steps = (total / TRANSFER_STEP).clamp(4, 64);
+        for step in 1..=steps {
+            tokio::time::sleep(TRANSFER_TICK).await;
+            let _ = self.write(|state| {
+                if let Some(rt) = state.rt.sessions.get_mut(id) {
+                    rt.queue.push_back(LiveEvent::Progress {
+                        file_id,
+                        done: total * step / steps,
+                        total,
+                        upload,
+                        complete: step == steps,
+                    });
+                }
+                Ok(())
+            });
         }
     }
 
@@ -479,6 +492,7 @@ impl Network for MockNetwork {
             let ids: Vec<String> = state.world.sessions.keys().cloned().collect();
             for id in &ids {
                 state.open_session(id);
+                state.finish_uploads(id);
             }
             Ok(ids
                 .iter()
@@ -799,12 +813,15 @@ impl Network for MockNetwork {
     }
 
     async fn file_path(&self, id: &str, file_id: i32) -> Result<String> {
-        self.write(|state| {
+        let (path, big) = self.write(|state| {
             Self::signed_in(state, id)?;
             let path = state.file_path(file_id)?;
-            Self::progress(state, id, file_id, false);
-            Ok(path.to_string_lossy().into_owned())
-        })
+            Ok((path.to_string_lossy().into_owned(), Self::big(state, file_id)))
+        })?;
+        if let Some(total) = big {
+            self.transfer(id, file_id, total, false).await;
+        }
+        Ok(path)
     }
 
     async fn upload_part(
@@ -853,13 +870,29 @@ impl Network for MockNetwork {
 
     async fn send_media(&self, id: &str, chat_id: &str, upload: Upload) -> Result<Message> {
         let (key, thread) = self.chat(id, chat_id)?;
-        self.write(|state| {
-            let content = Self::upload_content(state, &upload)?;
+        let (message, big) = self.write(|state| {
+            let mut content = Self::upload_content(state, &upload)?;
             let file_id = content.media.as_ref().map_or(0, |m| m.file_id);
-            Self::progress(state, id, file_id, true);
+            let big = Self::big(state, file_id);
+            // A big file goes up over time: the message stays sending,
+            // seen by nobody else, until its upload ends.
+            content.uploading = big.is_some();
             let message_id = state.post(Who::device(id), &key, thread, content)?;
-            Self::message_in(state, id, &key, message_id)
-        })
+            let message = Self::message_in(state, id, &key, message_id)?;
+            Ok((message, big.map(|total| (file_id, total, message_id))))
+        })?;
+        if let Some((file_id, total, message_id)) = big {
+            let network = self.clone();
+            let account = id.to_owned();
+            tokio::spawn(async move {
+                network.transfer(&account, file_id, total, true).await;
+                let _ = network.write(|state| {
+                    state.finish_upload(&account, &key, message_id);
+                    Ok(())
+                });
+            });
+        }
+        Ok(message)
     }
 
     fn sendable(&self) -> &'static [MediaKind] {

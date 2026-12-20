@@ -1263,7 +1263,18 @@ export const shared = [
       await w.page.press('Escape')
     },
   ],
-  ['A sees download progress for {msg}', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.downloading, 'the download ring')],
+  [
+    'A sees download progress for {msg}',
+    async (w, a) => {
+      // A document is not downloaded until A taps it (Telegram's apps
+      // download a big file only when asked): A taps its Download.
+      const msg = parseMsg(a.text(0))
+      const bubble = await bubbleOf(w, msg)
+      const download = w.bubbleLocator(bubble.id).getByRole('button', { name: /^Download / })
+      if (!bubble.downloading && (await download.count()) > 0) await download.first().click()
+      await withBubble(w, msg, a.bound(), b => b.downloading, 'the download ring')
+    },
+  ],
   ['A sees upload progress for {msg}', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.uploading, 'the upload ring')],
   ['the shared media of {chat} include {msg}', async (w, a) => sharedTab(w, a.chat(0), 'Media', parseMsg(a.text(1)), a.bound())],
   ['the shared files of {chat} include {msg}', async (w, a) => sharedTab(w, a.chat(0), 'Files', parseMsg(a.text(1)), a.bound())],

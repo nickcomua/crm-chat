@@ -181,6 +181,9 @@ pub struct Msg {
     pub thread: Option<String>,
     /// Sent while A's network was lost: only A has it, marked sending.
     pub pending: bool,
+    /// A big file still going up: pending until its upload ends.
+    #[serde(default)]
+    pub uploading: bool,
     /// For a copy in someone's notes: the chat it was forwarded from.
     pub saved_from: Option<String>,
     pub pinned: bool,
@@ -514,6 +517,9 @@ pub struct Content {
     pub schedule: Option<Schedule>,
     pub silent: bool,
     pub saved_from: Option<String>,
+    /// A big file whose upload takes a while: the message stays pending
+    /// (only A has it, marked sending) until `State::finish_upload`.
+    pub uploading: bool,
 }
 
 impl Content {
@@ -1409,9 +1415,10 @@ impl State {
             self.world.chats.insert(key.into(), chat);
         }
         let now = self.now();
-        let pending = who
-            .account
-            .is_some_and(|account| self.rt.sessions.get(account).is_some_and(|rt| rt.dropped));
+        let pending = content.uploading
+            || who
+                .account
+                .is_some_and(|account| self.rt.sessions.get(account).is_some_and(|rt| rt.dropped));
         let chat = self.chat_mut(key)?;
         if !chat.members.contains(&user) {
             return Err(bad(format!("{} is not in this chat", name_of(&user))));
@@ -1441,6 +1448,7 @@ impl State {
             silent: content.silent,
             thread,
             pending,
+            uploading: content.uploading,
             saved_from: content.saved_from,
             expires,
             ..Msg::default()
@@ -1574,7 +1582,7 @@ impl State {
         let mut sent = Vec::new();
         for chat in self.world.chats.values_mut() {
             for m in chat.messages.iter_mut() {
-                if m.pending && m.from == A {
+                if m.pending && !m.uploading && m.from == A {
                     m.pending = false;
                     sent.push((chat.key.clone(), m.id));
                 }
@@ -1583,6 +1591,50 @@ impl State {
         for (key, id) in sent {
             self.tell_sent(account, &key, id);
             self.deliver(Who::user(A), &key, id);
+        }
+    }
+
+    /// A big file's upload ended: the message goes out, as a send does
+    /// (`LiveEvent::Sent`, then delivery), unless A's network is lost
+    /// meanwhile; then it goes with the other pending sends when it is back.
+    pub fn finish_upload(&mut self, account: &str, key: &str, id: u64) {
+        let dropped = self.rt.sessions.get(account).is_some_and(|rt| rt.dropped);
+        let Some(m) = self
+            .world
+            .chats
+            .get_mut(key)
+            .and_then(|chat| chat.messages.iter_mut().find(|m| m.id == id))
+        else {
+            return;
+        };
+        if !m.uploading {
+            return;
+        }
+        m.uploading = false;
+        if dropped {
+            return;
+        }
+        m.pending = false;
+        self.tell_sent(account, key, id);
+        self.deliver(Who::device(account), key, id);
+    }
+
+    /// Uploads cut off by the app closing go on once it is back, as
+    /// TDLib's do: they end now.
+    pub fn finish_uploads(&mut self, account: &str) {
+        let cut: Vec<(String, u64)> = self
+            .world
+            .chats
+            .values()
+            .flat_map(|chat| {
+                chat.messages
+                    .iter()
+                    .filter(|m| m.uploading && m.from == A)
+                    .map(|m| (chat.key.clone(), m.id))
+            })
+            .collect();
+        for (key, id) in cut {
+            self.finish_upload(account, &key, id);
         }
     }
 
