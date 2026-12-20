@@ -54,8 +54,7 @@ pub async fn in_group(w: &mut World, a: Args, forum: bool) -> Result<()> {
     let alias = a.text(0);
     // No group configured and none of that title: the run makes one (a
     // forum it cannot).
-    if !forum && !w.run.config.aliases.contains_key(alias) && w.run.groups.title(alias).is_none()
-    {
+    if !forum && !w.run.config.aliases.contains_key(alias) && w.run.groups.title(alias).is_none() {
         crate::world::ready(w.a.as_ref(), &w.aid, w.run.connect).await;
         let rows = w.previews().await?;
         if !rows

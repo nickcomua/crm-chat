@@ -806,7 +806,6 @@ impl Joining for Everything {
     }
 }
 
-
 #[async_trait]
 impl GroupAdmin for Everything {
     async fn own_user_id(&self, _: &str) -> Result<String> {

@@ -772,7 +772,10 @@ async fn a_group_is_made_left_and_deleted() {
     admin.leave_group(A, &made.id).await.expect("left");
     assert!(!listed(&network, &made.id).await);
     b.send(&group, "after A left").await.expect("B still in it");
-    assert!(admin.leave_group(A, &made.id).await.is_err(), "left already");
+    assert!(
+        admin.leave_group(A, &made.id).await.is_err(),
+        "left already"
+    );
 
     // Deleted by its owner: gone for B too.
     let other = admin

@@ -714,7 +714,11 @@ impl Accounts {
         let live = self.live(id).await?;
         let members: Vec<String> = members
             .iter()
-            .map(|member| local(id, member).map(str::to_owned).unwrap_or(member.clone()))
+            .map(|member| {
+                local(id, member)
+                    .map(str::to_owned)
+                    .unwrap_or(member.clone())
+            })
             .collect();
         let chat = live
             .whatsapp

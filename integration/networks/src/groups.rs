@@ -73,10 +73,11 @@ impl Groups {
         if let Some(made) = self.lock().get(alias).cloned() {
             return Ok(made);
         }
-        let a_admin = run
-            .a
-            .group_admin()
-            .ok_or_else(|| anyhow!("no group {alias:?} is configured and the network cannot make one (no groupAdmin)"))?;
+        let a_admin = run.a.group_admin().ok_or_else(|| {
+            anyhow!(
+                "no group {alias:?} is configured and the network cannot make one (no groupAdmin)"
+            )
+        })?;
         let b_admin = run
             .b
             .network
