@@ -212,6 +212,15 @@ pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
         Some(n) => Some(account_id(n.as_ref(), &config, "elsewhere").await?),
         None => None,
     };
+    // A's second session is open for the whole run, as a second device
+    // is (A and B are opened by the scenarios; a configured account id
+    // means `account_id` opened nothing).
+    if let (Some(network), Some(id)) = (&elsewhere, &elsewhere_id) {
+        if let Err(error) = network.restore().await {
+            println!("  A's second session did not open: {error}");
+        }
+        crate::world::ready(network.as_ref(), id, crate::world::CONNECT).await;
+    }
     let third_id = match &third {
         Some(n) => Some(account_id(n.as_ref(), &config, "third").await?),
         None => None,
