@@ -699,9 +699,13 @@ export const uiOnly = [
   [/^A closes the viewer$/u, async w => w.page.getByRole('dialog', { name: 'Media viewer' }).getByRole('button', { name: 'Close', exact: true }).click()],
   [/^the viewer is closed$/u, async w => eventually(DEFAULT, async () => (await w.page.getByRole('dialog', { name: 'Media viewer' }).count()) === 0, 'the viewer is closed')],
   [/^the viewer shows the photo larger than half the screen$/u, async w => {
-    const box = await w.page.locator('img.tg-viewer-media').boundingBox()
+    // Once it is here: a big photo downloads first.
     const view = await w.page.viewport()
-    if (box.width * box.height < (view.width * view.height) / 4 && box.width < view.width / 2 && box.height < view.height / 2) throw new Error(`the photo is ${box.width}x${box.height}`)
+    await eventually(DEFAULT, async () => {
+      const box = await w.page.locator('img.tg-viewer-media').boundingBox()
+      const large = box !== null && (box.width * box.height >= (view.width * view.height) / 4 || box.width >= view.width / 2 || box.height >= view.height / 2)
+      return large ? true : { seen: box === null ? 'no photo' : `the photo is ${box.width}x${box.height}` }
+    }, 'the photo shows larger than half the screen')
   }],
   [/^A zooms (in|out) by (Ctrl and the wheel|a Ctrl and wheel page event|a double click|a double tap|a pinch)$/u, async (w, a) => zoom(w, a.text(0), a.text(1))],
   [/^the photo is zoomed more than 1\.2x$/u, async w => eventually(DEFAULT, async () => (await photoScale(w)) > 1.2, 'the photo is zoomed')],
