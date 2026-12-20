@@ -97,7 +97,9 @@ pub(crate) fn record(shared: &Shared, client_id: i32, update: Update) -> Option<
                 group.notifications.retain(|old| old.id != added.id);
                 group.notifications.push(added);
             }
-            group.notifications.sort_by_key(|notification| notification.id);
+            group
+                .notifications
+                .sort_by_key(|notification| notification.id);
             if group.notifications.is_empty() {
                 groups.groups.remove(&update.notification_group_id);
             }
@@ -267,13 +269,34 @@ impl Client {
         if registered(&self.shared) {
             return Ok(());
         }
-        register(client_id, &address).await?;
-        self.shared
-            .registered
-            .lock()
-            .expect("registered")
-            .insert(id.to_owned(), address);
-        Ok(())
+        match register(client_id, &address).await {
+            Ok(()) => {
+                remember_registered(&self.shared, id, address);
+                Ok(())
+            }
+            Err(error) => {
+                // Telegram named its wait: the address is tried again once
+                // it is over, and the caller may wait it out too.
+                if let Some(wait) = flood_wait(&error) {
+                    let shared = self.shared.clone();
+                    let id = id.to_owned();
+                    let directory = self.root.join(&id);
+                    let _ = crate::backfill::spawn(self, async move {
+                        rt::sleep(wait + Duration::from_secs(1)).await;
+                        // Unless it was taken meanwhile, or another replaced
+                        // it.
+                        let taken = shared.registered.lock().expect("registered").get(&id)
+                            == Some(&address);
+                        let saved = rt::blocking(move || saved_address(&directory)).await;
+                        let wanted = !taken && saved.as_ref() == Some(&address);
+                        if wanted && register(client_id, &address).await.is_ok() {
+                            remember_registered(&shared, &id, address);
+                        }
+                    });
+                }
+                Err(error)
+            }
+        }
     }
 
     /// Opens an account for a push that came while the app was closed: the
@@ -431,6 +454,22 @@ impl Client {
             .collect();
         Some((group.chat_id, ids))
     }
+}
+
+fn remember_registered(shared: &Shared, id: &str, address: PushAddress) {
+    shared
+        .registered
+        .lock()
+        .expect("registered")
+        .insert(id.to_owned(), address);
+}
+
+/// The wait a `FLOOD_WAIT_N` error names (as `public_error` writes it).
+pub fn flood_wait(error: &str) -> Option<Duration> {
+    error
+        .strip_prefix("FLOOD_WAIT_")
+        .and_then(|seconds| seconds.parse::<u64>().ok())
+        .map(Duration::from_secs)
 }
 
 /// `registerDevice` with the address; an empty one unregisters.
@@ -643,5 +682,19 @@ mod tests {
         .unwrap();
         assert_eq!(saved_address(&directory), Some(address));
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod flood_tests {
+    use std::time::Duration;
+
+    #[test]
+    fn a_flood_wait_names_its_seconds() {
+        assert_eq!(
+            super::flood_wait("FLOOD_WAIT_602"),
+            Some(Duration::from_secs(602))
+        );
+        assert_eq!(super::flood_wait("PEER_FLOOD"), None);
     }
 }
