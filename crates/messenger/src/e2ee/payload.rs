@@ -327,6 +327,8 @@ pub struct UploadedMedia {
     pub height: u32,
     pub seconds: u32,
     pub key_timestamp: i64,
+    /// Sent with a photo or a video (Messenger's other files have none).
+    pub caption: String,
 }
 
 fn wa_media_transport(media: &UploadedMedia) -> mt::WaMediaTransport {
@@ -387,7 +389,10 @@ pub fn consumer_bytes(outgoing: &Outgoing<'_>) -> Vec<u8> {
                         .encode_to_vec(),
                         1,
                     )),
-                    caption: Some(MessageText::default()),
+                    caption: Some(MessageText {
+                        text: Some(media.caption.clone()).filter(|c| !c.is_empty()),
+                        ..Default::default()
+                    }),
                 }),
                 MediaKind::Video | MediaKind::Animation => {
                     C::VideoMessage(ca::ConsumerApplicationVideoMessage {
@@ -404,7 +409,10 @@ pub fn consumer_bytes(outgoing: &Outgoing<'_>) -> Vec<u8> {
                             .encode_to_vec(),
                             1,
                         )),
-                        caption: Some(MessageText::default()),
+                        caption: Some(MessageText {
+                        text: Some(media.caption.clone()).filter(|c| !c.is_empty()),
+                        ..Default::default()
+                    }),
                     })
                 }
                 MediaKind::Voice | MediaKind::Audio => {

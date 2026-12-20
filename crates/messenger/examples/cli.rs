@@ -432,6 +432,7 @@ async fn command(
                         width,
                         height,
                         seconds: if kind == MediaKind::Voice { 3 } else { 0 },
+                        caption: "",
                     },
                     None,
                 )

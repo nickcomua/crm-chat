@@ -1306,8 +1306,9 @@ impl Accounts {
         }
     }
 
-    /// Sends a photo, video, voice message, audio or file, then its caption
-    /// as a message of its own (Messenger has no captions).
+    /// Sends a photo, video, voice message, audio or file. A photo or a
+    /// video takes its caption; another file's caption follows as a
+    /// message of its own (Messenger's other files have none).
     pub async fn send_media(
         &self,
         id: &str,
@@ -1346,13 +1347,14 @@ impl Accounts {
                     width: dimension(upload.width),
                     height: dimension(upload.height),
                     seconds: dimension(upload.duration),
+                    caption: upload.caption.trim(),
                 },
                 upload.reply_to.as_deref(),
             )
             .await
             .map_err(|error| error.to_string())?;
         let caption = upload.caption.trim();
-        if !caption.is_empty() {
+        if !caption.is_empty() && !crate::client::takes_caption(kind) {
             let text = live
                 .client()?
                 .send_text(&chat, caption, None)

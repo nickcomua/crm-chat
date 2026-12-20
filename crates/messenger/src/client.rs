@@ -72,6 +72,15 @@ pub struct Upload<'a> {
     pub width: u32,
     pub height: u32,
     pub seconds: u32,
+    /// Sent with the file where Messenger takes one (a photo or a
+    /// video, [`takes_caption`]); "" for none.
+    pub caption: &'a str,
+}
+
+/// Whether Messenger sends a caption with a file of this kind: with a photo
+/// or a video. Other files go without, and a caption as a message of its own.
+pub fn takes_caption(kind: MediaKind) -> bool {
+    matches!(kind, MediaKind::Photo | MediaKind::Video | MediaKind::Animation)
 }
 
 /// A logged-in Messenger account.
@@ -389,6 +398,11 @@ impl Client {
             height: upload.height,
             seconds: upload.seconds,
             key_timestamp: crate::meta::cookies::unix_now(),
+            caption: if takes_caption(upload.kind) {
+                upload.caption.to_owned()
+            } else {
+                String::new()
+            },
         };
         let reply = reply_to.map(|id| self.reply_ref(chat, id));
         self.e2ee
