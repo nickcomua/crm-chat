@@ -13,7 +13,7 @@ use crm_chat_network::Network;
 use super::{gap, Args};
 use crate::eventually;
 use crate::sentence::{ChatRef, Kind, MsgRef, Named, Side};
-use crate::world::{generated, peer, World, DEFAULT};
+use crate::world::{generated_media, peer, World, DEFAULT};
 
 /// Above this many bytes, a file goes up in parts.
 const INLINE: usize = 4 * 1024 * 1024;
@@ -462,7 +462,7 @@ pub async fn sends_media(w: &mut World, a: Args, size: Size) -> Result<()> {
     let (name, bytes) = match megabytes {
         Some(mb) => (
             kind.sample().to_owned(),
-            generated(mb * 1000 * 1000, kind as u8),
+            generated_media(kind, mb * 1000 * 1000),
         ),
         None => w.sample(kind, seconds),
     };

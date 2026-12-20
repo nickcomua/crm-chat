@@ -11,7 +11,7 @@ use crm_chat_network::peer::{AccountPeer, Conversation, Peer, PeerMedia};
 use super::Args;
 use crate::sentence::{ChatRef, Kind, MsgRef, Named, Side};
 use crate::text::plain;
-use crate::world::{generated, World};
+use crate::world::{generated_media, World};
 
 fn elsewhere(w: &World) -> Result<Arc<AccountPeer>> {
     w.elsewhere
@@ -291,7 +291,7 @@ pub async fn sends_media(w: &mut World, a: Args, how: Media) -> Result<()> {
     let (name, bytes) = match megabytes {
         Some(mb) => (
             kind.sample().to_owned(),
-            generated(mb * 1000 * 1000, kind as u8),
+            generated_media(kind, mb * 1000 * 1000),
         ),
         None => w.sample(kind, seconds),
     };
