@@ -18,9 +18,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crm_chat_core::{
-    Account, Activity, AuthStep, Chat, ChatActivity, ChatKind, ChatPreview, Connection, Entity,
-    Forward, ForwardOrigin, LinkMedia, LiveEvent, Media, MediaKind, Message, Notice, NoticeGroup,
-    Poll, PollOption, Presence, PushAddress, Reaction, Receipt, Reply, Schedule, Sender, Sending,
+    Account, Activity, AuthStep, BigEmoji, Chat, ChatActivity, ChatKind, ChatPreview, Connection,
+    Entity, Forward, ForwardOrigin, LinkMedia, LiveEvent, Media, MediaKind, Message, Notice,
+    NoticeGroup, Poll, PollOption, Presence, PushAddress, Reaction, Receipt, Reply, Schedule,
+    Sender, Sending,
 };
 use crm_chat_network::{notices, Error, Result};
 use serde::{Deserialize, Serialize};
@@ -348,6 +349,10 @@ pub struct World {
     pub uploads: BTreeMap<String, u64>,
     pub next_upload: u64,
     pub next_chat: u64,
+    /// The animation one-emoji messages of `samples::ANIMATED_EMOJI` come
+    /// with (0 before it is stored).
+    #[serde(default)]
+    pub emoji_animation: i32,
 }
 
 // ---------------------------------------------------------------------
@@ -701,6 +706,8 @@ impl State {
             title: "Other pack".into(),
             stickers: vec![(id, "🌵".into())],
         });
+        self.world.emoji_animation =
+            self.store_bytes("emoji.tgs", "application/x-tgsticker", &samples::tgs());
     }
 
     /// Adds `count` older-looking messages, alternately from B and A, all
@@ -1142,7 +1149,16 @@ impl State {
             id: m.id.to_string(),
             text: m.text.clone(),
             entities: m.entities.clone(),
-            big_emoji: None,
+            big_emoji: (self.world.emoji_animation != 0
+                && m.media.is_none()
+                && m.entities.is_empty()
+                && samples::ANIMATED_EMOJI.contains(&m.text.trim()))
+            .then(|| BigEmoji {
+                file_id: self.world.emoji_animation,
+                mime: "application/x-tgsticker".into(),
+                width: 512,
+                height: 512,
+            }),
             outgoing,
             date: m.date,
             media,

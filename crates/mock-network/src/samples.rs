@@ -129,6 +129,29 @@ pub fn png(width: u32, height: u32, seed: u8) -> Vec<u8> {
     out
 }
 
+/// The emoji whose one-emoji messages come with an animation, as
+/// Telegram's animated emoji (TDLib's `messageAnimatedEmoji`).
+pub const ANIMATED_EMOJI: &[&str] = &["👍", "❤️", "😀", "🎉"];
+
+/// A Telegram animated sticker (TGS): a gzipped Lottie JSON, here a
+/// circle that grows and shrinks over a second.
+pub fn tgs() -> Vec<u8> {
+    let lottie = r#"{"v":"5.5.2","fr":30,"ip":0,"op":30,"w":512,"h":512,"nm":"mock","ddd":0,"assets":[],"layers":[{"ddd":0,"ind":1,"ty":4,"nm":"circle","sr":1,"ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":0,"k":[256,256,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":1,"k":[{"t":0,"s":[60,60,100],"i":{"x":[0.5],"y":[1]},"o":{"x":[0.5],"y":[0]}},{"t":15,"s":[100,100,100],"i":{"x":[0.5],"y":[1]},"o":{"x":[0.5],"y":[0]}},{"t":30,"s":[60,60,100]}]}},"ao":0,"shapes":[{"ty":"el","p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[400,400]},"nm":"e"},{"ty":"fl","c":{"a":0,"k":[1,0.8,0.2,1]},"o":{"a":0,"k":100},"r":1,"nm":"f"}],"ip":0,"op":30,"st":0,"bm":0}]}"#;
+    gzip_stored(lottie.as_bytes())
+}
+
+/// `data` as a gzip file of stored (uncompressed) deflate blocks.
+fn gzip_stored(data: &[u8]) -> Vec<u8> {
+    let zlib = zlib_stored(data);
+    // The deflate blocks without zlib's 2-byte header and 4-byte checksum.
+    let deflate = &zlib[2..zlib.len() - 4];
+    let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
+    out.extend_from_slice(deflate);
+    out.extend_from_slice(&crc32(data).to_le_bytes());
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out
+}
+
 fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&(data.len() as u32).to_be_bytes());
     let start = out.len();
