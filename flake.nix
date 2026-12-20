@@ -482,6 +482,8 @@
                     pkgs.librsvg
                     tdlib
                     pkgs.zlib
+                    # libstdc++: BoringSSL (btls-sys) is C++.
+                    pkgs.stdenv.cc.cc.lib
                   ]
                 }" $out/bin/.crm-chat-desktop-unwrapped
               '';
