@@ -238,6 +238,23 @@ async fn send(w: &mut World, chat: &ChatRef, text: &str) -> Result<()> {
     }
     w.sent_in.insert(plain(text), chat.clone());
     w.sent_in.insert(text.to_owned(), chat.clone());
+    // `Peer::send` answers once B's network took it: a real network may
+    // still be sending it, and what comes next is ordered after it.
+    if !w.b_offline && !matches!(chat, ChatRef::Topic { .. }) {
+        let message = MsgRef {
+            what: Named::Text(plain(text)),
+            chat: Some(chat.clone()),
+        };
+        let _ = crate::eventually!(crate::world::ARRIVAL, {
+            let found = w.b_find(&message).await?;
+            anyhow::ensure!(
+                found.sending != Some(crm_chat_core::Sending::Pending),
+                "B's {:?} is still being sent",
+                found.text
+            );
+            Ok(())
+        });
+    }
     Ok(())
 }
 

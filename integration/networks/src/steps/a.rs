@@ -302,6 +302,16 @@ pub async fn sends(w: &mut World, a: Args, how: Send) -> Result<()> {
         }
     };
     send_text(w, &chat_ref, &text, None, &options).await?;
+    if matches!(how, Send::Plain) && w.online {
+        // What comes next is ordered after it: wait until the network has
+        // it (a real network numbers messages as they reach it).
+        let _ = w
+            .find_arrived(&MsgRef {
+                what: Named::Text(text.clone()),
+                chat: Some(chat_ref.clone()),
+            })
+            .await;
+    }
     Ok(())
 }
 
