@@ -1383,7 +1383,11 @@ impl Client {
         };
         backfill::stop_client(&self.shared, client_id);
         // A new session registers its push address again.
-        self.shared.registered.lock().expect("registered").remove(id);
+        self.shared
+            .registered
+            .lock()
+            .expect("registered")
+            .remove(id);
         if let Err(error) = functions::log_out(client_id).await {
             let error = public_error(error);
             if error != "REQUEST_FAILED" {

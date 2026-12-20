@@ -708,7 +708,10 @@ mod tests {
     fn an_online_status_runs_out() {
         use tdlib_rs::{enums, types};
         let online = enums::UserStatus::Online(types::UserStatusOnline { expires: 100 });
-        assert_eq!(super::presence_at(&online, 99), crm_chat_core::Presence::Online);
+        assert_eq!(
+            super::presence_at(&online, 99),
+            crm_chat_core::Presence::Online
+        );
         assert_eq!(
             super::presence_at(&online, 100),
             crm_chat_core::Presence::Offline { was_online: 100 }

@@ -160,8 +160,11 @@ impl Network for Telegram {
             Some(ids) => {
                 for id in ids {
                     // Going away shows at once, not when Telegram's online
-                    // status runs out minutes later.
-                    let _ = self.client.set_online(&id, false).await;
+                    // status runs out minutes later. Closing at once would
+                    // drop the request that says so.
+                    if self.client.set_online(&id, false).await.is_ok() {
+                        crate::rt::sleep(std::time::Duration::from_secs(1)).await;
+                    }
                     self.client.close_account(&id).await;
                 }
             }
