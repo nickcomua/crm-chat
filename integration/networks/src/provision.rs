@@ -223,7 +223,7 @@ async fn forum(a: &Account<'_>, b: &Account<'_>) -> Result<(String, String)> {
     let forums = a.network.forums().ok_or_else(|| anyhow!("no forums"))?;
     let a_join = a.network.joining().ok_or_else(|| anyhow!("no join"))?;
     let b_join = b.network.joining().ok_or_else(|| anyhow!("no join"))?;
-    let title = "crm-chat test forum".to_owned();
+    let mut title = "crm-chat test forum".to_owned();
     // One an earlier provisioning made, else a new one.
     let listed = a
         .network
@@ -231,21 +231,35 @@ async fn forum(a: &Account<'_>, b: &Account<'_>) -> Result<(String, String)> {
         .await?
         .into_iter()
         .find(|row| row.title == title && row.kind == ChatKind::Group);
-    let chat = match listed {
+    let mut chat = match listed {
         Some(row) => row.id,
         None => {
             println!("  making A's forum {title:?}");
             forums.create_forum(a.id, &title).await?
         }
     };
-    // Telegram may make a new supergroup without topics.
-    if let Err(error) = forums.make_forum(a.id, &chat).await {
-        println!("  turning topics on: {error} (on already?)");
-    }
-    let topic = forums
-        .create_topic(a.id, &chat, "crm-chat test topic")
-        .await
-        .context("its topic")?;
+    let mut fresh = false;
+    let topic = loop {
+        // Telegram may make a new supergroup without topics.
+        if let Err(error) = forums.make_forum(a.id, &chat).await {
+            println!("  turning topics on: {error} (on already?)");
+        }
+        match forums
+            .create_topic(a.id, &chat, "crm-chat test topic")
+            .await
+        {
+            Ok(topic) => break topic,
+            // One left by an earlier try that takes no topics: a new one,
+            // under a name of its own (the alias records it).
+            Err(error) if !fresh => {
+                title = format!("crm-chat forum {}", Nonce::run());
+                println!("  its topic: {error}; making A's forum {title:?}");
+                chat = forums.create_forum(a.id, &title).await?;
+                fresh = true;
+            }
+            Err(error) => return Err(anyhow!(error).context("its topic")),
+        }
+    };
     let invite = a_join
         .invite_link(a.id, &chat)
         .await

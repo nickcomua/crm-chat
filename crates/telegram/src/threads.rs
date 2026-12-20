@@ -653,6 +653,9 @@ impl Client {
         let enums::ChatType::Supergroup(supergroup) = chat.r#type else {
             return Err("not a supergroup".into());
         };
+        if supergroup.is_channel {
+            return Err("a channel, not a group: it takes no topics".into());
+        }
         functions::toggle_supergroup_is_forum(
             supergroup.supergroup_id,
             true,
