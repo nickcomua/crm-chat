@@ -22,7 +22,8 @@ Feature: A chat's history
 
   @needs:firstMessage @needs:ghost
   Scenario: Paging back to the first message reads nothing
-    Given A turns ghost mode on
+    Given the chat with B has at least 3 pages of history
+    And A turns ghost mode on
     And B sends "before paging"
     When A pages the chat with B back to its first message
     Then A has the same first message of the chat with B as B

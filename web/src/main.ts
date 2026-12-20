@@ -1620,13 +1620,23 @@ const markOpenRead = (
 
 /**
  * A chat open in ghost mode is read here only: what Telegram counts unread
- * now comes off its badge (`ghostReads`).
+ * now comes off its badge (`ghostReads`). Not once its newest messages
+ * are not shown (after a jump to an older one, Go to first message): A
+ * left them, unread, until A comes back down to them.
  */
 const ghostRead = (
   $: Component.Step<Model, Message, never>,
   chatId: string,
 ): Component.Step<Model, Message, never> => {
-  const unread = $.model.faces.find(face => face.id === chatId)?.unread ?? 0
+  const face = $.model.faces.find(face => face.id === chatId)
+  if (face?.newer !== undefined) {
+    return chatId in $.model.ghostReads
+      ? $.evolve({
+          ghostReads: ({ [chatId]: _left, ...rest }) => rest,
+        })
+      : $
+  }
+  const unread = face?.unread ?? 0
   return $.model.ghostReads[chatId] === unread
     ? $
     : $.evolve({ ghostReads: reads => ({ ...reads, [chatId]: unread }) })
@@ -2290,7 +2300,9 @@ const applyLive = (
           return face.unread === 0
             ? rest
             : Option.contains($.model.maybeOpenChatId, face.id) &&
-                isGhost($.model, face.id)
+                isGhost($.model, face.id) &&
+                $.model.faces.find(known => known.id === face.id)?.newer ===
+                  undefined
               ? { ...rest, [face.id]: face.unread }
               : reads
         },
