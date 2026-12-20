@@ -275,6 +275,49 @@ async fn roots(chat: i64, root: i64, client_id: i32) -> Vec<Message> {
     messages
 }
 
+/// TDLib takes a topic's unread count from the server's topic list and
+/// does not add new messages to it: a topic whose newest message came in
+/// after it was last read can still say 0 (the forum's row says 1). Then
+/// the topic's history after the read mark is counted, up to a page. The
+/// mark is the topic's or the forum's, the later: reading the forum's
+/// history reads its topics too, and TDLib's topic mark can lag it.
+async fn topic_unread(topic: &types::ForumTopic, chat: i64, client_id: i32) -> i32 {
+    let chat_read = match functions::get_chat(chat, client_id).await {
+        Ok(enums::Chat::Chat(chat)) => chat.last_read_inbox_message_id,
+        Err(_) => 0,
+    };
+    let read = topic.last_read_inbox_message_id.max(chat_read);
+    let newer_incoming = topic
+        .last_message
+        .as_ref()
+        .is_some_and(|last| !last.is_outgoing && last.id > read);
+    if topic.unread_count > 0 || !newer_incoming {
+        return topic.unread_count.max(0);
+    }
+    let page = functions::get_forum_topic_history(
+        chat,
+        topic.info.forum_topic_id,
+        0,
+        0,
+        UNREAD_PAGE,
+        client_id,
+    )
+    .await;
+    let counted = match page {
+        Ok(enums::Messages::Messages(page)) => page
+            .messages
+            .into_iter()
+            .flatten()
+            .filter(|message| !message.is_outgoing && message.id > read)
+            .count(),
+        Err(_) => 0,
+    };
+    i32::try_from(counted).unwrap_or(i32::MAX).max(1)
+}
+
+/// The most messages [`topic_unread`] counts.
+const UNREAD_PAGE: i32 = 100;
+
 fn topic_from_td(topic: types::ForumTopic) -> ForumTopic {
     let thread = Thread::Topic(topic.info.forum_topic_id);
     ForumTopic {
@@ -323,11 +366,14 @@ impl Client {
         .await
         .map_err(public_error)?;
         let next = cursor(&page);
-        let mut topics = page
-            .topics
-            .into_iter()
-            .map(topic_from_td)
-            .collect::<Vec<_>>();
+        let mut topics = Vec::with_capacity(page.topics.len());
+        for topic in page.topics {
+            let unread = topic_unread(&topic, td_chat_id, client_id).await;
+            topics.push(ForumTopic {
+                unread,
+                ..topic_from_td(topic)
+            });
+        }
         self.enrich_topics(td_chat_id, client_id, &mut topics).await;
         Ok(TopicPage {
             topics,
@@ -350,7 +396,11 @@ impl Client {
             functions::get_forum_topic(td_chat_id, topic_id, client_id)
                 .await
                 .map_err(public_error)?;
-        let mut topics = vec![topic_from_td(topic)];
+        let unread = topic_unread(&topic, td_chat_id, client_id).await;
+        let mut topics = vec![ForumTopic {
+            unread,
+            ..topic_from_td(topic)
+        }];
         self.enrich_topics(td_chat_id, client_id, &mut topics).await;
         topics.pop().ok_or_else(|| "REQUEST_FAILED".to_owned())
     }
@@ -628,9 +678,11 @@ impl Client {
     /// Creates a forum supergroup owned by the account.
     pub async fn create_forum(&self, id: &str, title: &str) -> Result<String, String> {
         let client_id = self.ready_client(id)?;
+        // A plain supergroup, then topics on: asked for a forum straight
+        // away, Telegram made the test accounts a broadcast channel.
         let enums::Chat::Chat(chat) = functions::create_new_supergroup_chat(
             title.to_owned(),
-            true,
+            false,
             false,
             String::new(),
             None,
@@ -640,7 +692,9 @@ impl Client {
         )
         .await
         .map_err(public_error)?;
-        Ok(format!("{id}:{}", chat.id))
+        let chat_id = format!("{id}:{}", chat.id);
+        self.make_forum(id, &chat_id).await?;
+        Ok(chat_id)
     }
 
     /// Turns topics on in a supergroup the account owns (a test fixture:
@@ -653,6 +707,9 @@ impl Client {
         let enums::ChatType::Supergroup(supergroup) = chat.r#type else {
             return Err("not a supergroup".into());
         };
+        if supergroup.is_channel {
+            return Err("a channel, not a group: it takes no topics".into());
+        }
         functions::toggle_supergroup_is_forum(
             supergroup.supergroup_id,
             true,
@@ -684,7 +741,7 @@ impl Client {
             client_id,
         )
         .await
-        .map_err(public_error)?;
+        .map_err(|error| format!("{} ({})", public_error(error.clone()), error.message))?;
         Ok(topic_info_of(&info))
     }
 

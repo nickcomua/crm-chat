@@ -594,6 +594,7 @@ impl E2ee {
             timestamp_ms,
             text: match &outgoing {
                 Outgoing::Text(text) => (*text).to_owned(),
+                Outgoing::Media(media) => media.caption.clone(),
                 _ => String::new(),
             },
             media: match &outgoing {

@@ -364,7 +364,7 @@ async fn shows_chats_history_and_names() {
     assert!(accounts.messages("a", PAGE_CHAT, Some("t1")).await.unwrap().is_empty());
     // Bo has read up to the second message, which is this account's.
     until(&accounts, |event| {
-        matches!(event, core::LiveEvent::Preview { preview } if preview.read_outbox == "2")
+        matches!(event, core::LiveEvent::Preview { preview } if preview.read_outbox == "@2")
     })
     .await;
 }

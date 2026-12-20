@@ -116,6 +116,7 @@ Given, where it waits for that state.
 | `A and B are in the forum {text}` | as for a group, a forum with the aliased topic | the mock has the forum |
 | `B is a stranger to A` | B is played by the test configuration's third account, which has never written to A (`@needs:thirdAccount`) | the mock has no chat between A and B |
 | `A is not in the channel {text}` | A leaves the channel first if it is in it | the mock has A outside the channel |
+| `A is in the channel {text}` | A joins by the channel's public link first if it is not in it | the mock has A in the channel |
 | `A is logged out` | no saved session for A in the run's data directory | the shell opens on the login page |
 | `A's account has a password` | the test account with a two-step password is used | the mock asks for a password after the code |
 | `A is online` | `restore()`, then `connection(A)` until `Ready` | the shell open with A logged in; the Connection status gone |
@@ -236,11 +237,11 @@ and A's typing and online status.
 | `B sends {n} numbered messages {text}` [`in {chat}`] | `Peer::send` per message, in order | the same |
 | `B sends a {kind}` | `Peer::send_media(sample of that kind)` | the mock delivers that kind with the sample's bytes |
 | `B sends a {kind} of {n} MB` / `B sends a voice message of {n} seconds` | as above, with a generated file / voice sample | the same |
-| `B sends a document with the caption {text}` | `Peer::send_media(document, caption)` | the same |
+| `B sends a {kind} with the caption {text}` | `Peer::send_media(kind, caption)` | the same |
 | `B sends an album of {n} photos` | `Peer::send_album` | the same |
 | `B sends a sticker from the pack {text}` | `Peer::send_sticker` | the same |
-| `B sends a poll {text} with the options {text}` | `Peer::send_poll` (public, single answer) | the same |
-| `B sends a quiz {text} with the options {text}, the right one {text}, explained {text}` | `Peer::send_quiz` | the same |
+| `B sends a poll {text} with the options {text} in {chat}` | `Peer::send_poll` (public, single answer) | the same |
+| `B sends a quiz {text} with the options {text}, the right one {text}, explained {text}, in {chat}` | `Peer::send_quiz` | the same |
 | `B posts {text} in the channel {text}` | `Peer::send` in the channel B owns (`Conversation::Channel`) | the same |
 | `B has {text} in its own notes` | `Peer::send` to B's own notes (`Conversation::Notes`) | the mock has it |
 | `B forwards {msg} to the chat with A` | `Peer::forward` | the same |
@@ -264,7 +265,7 @@ and A's typing and online status.
 | `{chat} shows {n} unread` | `chat_previews(A)` row `unread == n` | the row's badge reads n; no badge at 0 |
 | `{chat} is {state}` | the row's `pinned`, `archived`, `marked_unread`, `muted`; `read` is `unread == 0 && !marked_unread` | the row's mark, its list (main or Archive), its badge |
 | `A elsewhere sees {chat} {state}` | the same on the second session's `chat_previews` | the mock's record of the network's state for A |
-| `{chat} is first in the chat list` | first of the main list in `chat_previews(A)` order (pinned first, then by date) | the first row |
+| `{chat} is first in the chat list` | no chat of the main list in `chat_previews(A)` above it (pinned first, then by date; chats written within the same second tie, as times are seconds) | the first row |
 | `{chat} is in the chat list` / `is not in the chat list` | present / absent in `chat_previews(A)` (main list) | the row shows / does not |
 | `A's chat list lists {chat}` | present in `chat_previews(A)` | the row shows |
 | `A's chat list lists {chat} before A is connected` | after `restore()`, present in `chat_previews(A)` while the connection is not yet Ready | the row shows while the Connection status still shows |
@@ -295,7 +296,7 @@ and A's typing and online status.
 | `{msg} now reads {text}, marked edited` | `text` and `edited` | the bubble's text and "edited" |
 | `{msg} keeps its earlier text {text}` | `earlier` contains it | "show the original" shows it |
 | `{msg} is gone from {chat}` | not in `messages(A, chat)` | no bubble |
-| `{msg} stays in {chat}, marked deleted` | in history with `deleted` | the bubble, marked deleted |
+| `{msg} stays in {chat}, marked deleted` | in history with `deleted` (secret media: `media.destroyed`) | the bubble, marked deleted |
 | `{msg} shows the reaction {emoji} from A` / `from B` | `reactions` has it, chosen by that side | the reaction under the bubble (A's highlighted) |
 | `{msg} shows no reactions` | `reactions` empty | none shown |
 | `{msg} shows it was forwarded from B` | `forward` names B | the "Forwarded from" line |
@@ -313,7 +314,7 @@ and A's typing and online status.
 | `{msg} is marked sending` | `sending == Pending` | the spinner |
 | `{msg} is marked sent` | `sending` absent, the network's id set | one check |
 | `{msg} is marked delivered` / `is not marked delivered` | `Receipt::Delivered` (or later) for it | two grey checks |
-| `{msg} is marked read` / `is not marked read` | its id at or below the chat's `read_outbox` (or `Receipt::Read` for the newest) | two checks, the image named "Read" |
+| `{msg} is marked read` / `is not marked read` | the chat's `read_outbox` covers it (`ReadMark`: an id at or above its id, or `@` a time at or after its date) (or `Receipt::Read` for the newest) | two checks, the image named "Read" |
 | `{msg} is marked sent or marked failed` | `sending` absent or `Failed`, never `Pending` past the bound | one check or the retry mark |
 | `{msg} is marked played` / `is not marked played` | `listened` | the dot by its length goes / stays |
 
@@ -324,7 +325,7 @@ and A's typing and online status.
 | `A receives a {kind} from B in {chat}` | an incoming message whose `media.kind` is that kind | the bubble shows that kind (img, Play video, the waveform, the circle, the file name) |
 | `A receives a voice message of {n} seconds from B in {chat}` | that kind, `duration` within ±1 s | the length by the waveform |
 | `A receives an album of {n} photos from B in {chat}` | {n} messages sharing one `album` id | one grouped bubble with {n} photos |
-| `{msg} downloads whole, with the bytes B sent` | `file(A, file_id)` gives a file whose hash equals the sample's | the page's file loads; the saved copy's hash matches |
+| `{msg} downloads whole, with the bytes B sent` | `file(A, file_id)` gives a file whose hash equals the sample's (a photo on a network that re-encodes photos, `keeps_photo_bytes` false: a picture of the same size) | the page's file loads; the saved copy's hash matches |
 | `{msg} has the caption {text}` | the message's `text` | the text under the media |
 | `{msg} belongs to the pack {text}` | the sticker's set | the pack it opens |
 | `A sees download progress for {msg}` / `A sees upload progress for {msg}` | `Progress` events between 0 and 100% | the ring or bar on the bubble |
@@ -340,7 +341,7 @@ and A's typing and online status.
 | `B does not have {text}` | none at B for the quiet period; while B is offline and its side cannot be read, nothing reaches it (checked when it comes back) | the mock got none |
 | `B receives {text} as a reply to {text}` / `as a comment on {text}` | its reply target / comment thread | the mock's record of the send |
 | `B receives {text} marked forwarded` / `sent without sound` | the forward origin / the silent flag | the same |
-| `B receives a {kind}` (`of {n} seconds`, `from the pack {text}`) / `with the bytes A sent` | the kind (length, pack) / the hash | the mock's upload |
+| `B receives a {kind}` (`of {n} seconds`, `from the pack {text}`) / `with the bytes A sent` | the kind (length, pack) / the hash (a re-encoded photo: its size, as above) | the mock's upload |
 | `B receives the poll {text} with the options {text}` | the poll's question and options | the same |
 | `B sees {msg} edited to {text}` / `B no longer has {msg}` | `Peer::received` | the mock's record |
 | `B sees {text} as bold in {msg}` | the entity at B | the mock's record of the entities sent |

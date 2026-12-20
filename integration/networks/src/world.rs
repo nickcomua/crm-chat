@@ -233,6 +233,10 @@ pub struct World {
     /// When the scenario began (Unix seconds), to tell its messages from
     /// older ones.
     pub started: i32,
+    /// A's messages in the chat with B before B last sent a file: what
+    /// A receives is none of them, though it may be dated as close as one
+    /// sent before the scenario began.
+    pub before_media: HashSet<String>,
     pub found: Option<Vec<(String, Message)>>,
     pub found_chats: Option<Vec<FoundChat>>,
     pub translation: Option<String>,
@@ -376,6 +380,7 @@ impl World {
             action_done: Instant::now(),
             woken: false,
             started: unix_now() - 5,
+            before_media: HashSet::new(),
             found: None,
             found_chats: None,
             translation: None,
@@ -798,6 +803,19 @@ impl World {
             .map(|chat| chat.id.clone())
             .filter(|id| *id != self.run.a_direct)
             .collect()
+    }
+
+    /// The scenario writes in `chat`: its notifications count, however
+    /// unread it was when A came online ([`World::background`]).
+    pub async fn touches(&mut self, chat: &ChatRef) {
+        if self.background.as_ref().is_none_or(HashSet::is_empty) {
+            return;
+        }
+        if let Ok(id) = self.a_chat(chat).await {
+            if let Some(background) = self.background.as_mut() {
+                background.remove(&id);
+            }
+        }
     }
 
     pub async fn go_offline(&mut self) {

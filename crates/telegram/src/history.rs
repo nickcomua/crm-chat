@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tdlib_rs::{enums, functions, types};
 
-use super::{chat_tdlib_id, enrich, valid_account_id, Client, Message};
+use super::{chat_tdlib_id, enrich, valid_account_id, Client, Message, Reply, DELETED_REPLY};
 use crate::kept::{kept_file_id, kept_path};
 use crate::media::MediaKind;
 use crate::rt::blocking;
@@ -91,7 +91,15 @@ struct Buffer {
     saved: Option<Instant>,
     /// The saved buffer was read (or is being read).
     opened: bool,
+    /// The saved buffer is in `messages`.
+    restored: bool,
+    /// Deletes TDLib reported before the saved buffer was in: at a start,
+    /// those made while the client was closed come first.
+    early_deletes: Vec<(i64, Vec<i64>)>,
 }
+
+/// The most early deletes a buffer holds until it is restored.
+const EARLY_DELETES: usize = 1000;
 
 /// The incoming messages this client has shown, per TDLib client.
 #[derive(Default)]
@@ -181,6 +189,18 @@ impl Seen {
     }
 
     /// Remembers an incoming message as shown.
+    /// The reply a remembered message had and `message`, the same one as
+    /// TDLib has it now, lost: quoting a message since deleted.
+    fn lost_reply(&mut self, client_id: i32, chat_id: i64, message: &Message) -> Option<Reply> {
+        let id = message.id.parse::<i64>().ok()?;
+        let old = self.buffer(client_id).messages.get(&(chat_id, id))?;
+        let reply = old.reply.as_ref()?;
+        Some(Reply {
+            text: DELETED_REPLY.to_owned(),
+            ..reply.clone()
+        })
+    }
+
     pub fn remember(&mut self, client_id: i32, chat_id: i64, message: &Message) {
         if !keepable(chat_id, message) {
             return;
@@ -261,9 +281,14 @@ impl Seen {
 
     /// Messages deleted: the ones this client had shown.
     pub fn deleted(&mut self, client_id: i32, chat_id: i64, ids: &[i64]) -> Vec<Change> {
-        let Some(buffer) = self.buffers.get_mut(&client_id) else {
+        let buffer = self.buffer(client_id);
+        if !buffer.restored {
+            // Kept for when the saved buffer is in (`restore`).
+            if buffer.early_deletes.len() < EARLY_DELETES {
+                buffer.early_deletes.push((chat_id, ids.to_vec()));
+            }
             return Vec::new();
-        };
+        }
         let mut changes = Vec::new();
         for id in ids {
             let at = (chat_id, *id);
@@ -286,7 +311,19 @@ impl Seen {
 
     /// Puts messages read from the saved buffer behind the ones remembered
     /// since; the oldest past the limit are forgotten.
-    fn restore(&mut self, client_id: i32, saved: Vec<(i64, Vec<Message>)>) {
+    /// Returns the deletes reported early, now applied.
+    fn restore(&mut self, client_id: i32, saved: Vec<(i64, Vec<Message>)>) -> Vec<Change> {
+        self.restore_saved(client_id, saved);
+        let buffer = self.buffer(client_id);
+        buffer.restored = true;
+        let early = std::mem::take(&mut buffer.early_deletes);
+        early
+            .into_iter()
+            .flat_map(|(chat_id, ids)| self.deleted(client_id, chat_id, &ids))
+            .collect()
+    }
+
+    fn restore_saved(&mut self, client_id: i32, saved: Vec<(i64, Vec<Message>)>) {
         let buffer = self.buffer(client_id);
         let mut older: Vec<(i32, i64, At, Message)> = Vec::new();
         for (chat_id, messages) in saved {
@@ -405,7 +442,10 @@ pub async fn open(seen: &Mutex<Seen>, account_dir: &Path, client_id: i32) {
             .collect::<Vec<_>>()
     })
     .await;
-    seen.lock().expect("history").restore(client_id, saved);
+    let early = seen.lock().expect("history").restore(client_id, saved);
+    if !early.is_empty() {
+        persist(account_dir, client_id, early).await;
+    }
     let dir = files_dir(account_dir);
     let names = blocking(move || {
         std::fs::read_dir(&dir)
@@ -437,18 +477,42 @@ pub async fn open(seen: &Mutex<Seen>, account_dir: &Path, client_id: i32) {
     }
 }
 
-/// A page of history was shown: its incoming messages are remembered.
+/// A page of history was shown: its incoming messages are remembered. One
+/// remembered with another text was edited while this client was closed
+/// (TDLib told nothing of it): its earlier text is kept, as a live edit's.
+/// One remembered as a reply that comes without it now replied to a message
+/// deleted for everyone (TDLib then drops the reply): it keeps quoting it,
+/// as deleted, as Telegram's apps do.
 pub async fn remember_page(
     seen: &Mutex<Seen>,
     account_dir: &Path,
     client_id: i32,
     chat_id: i64,
-    page: &[Message],
+    page: &mut [Message],
 ) {
     open(seen, account_dir, client_id).await;
-    let mut seen = seen.lock().expect("history");
-    for message in page {
-        seen.remember(client_id, chat_id, message);
+    let changes = {
+        let mut seen = seen.lock().expect("history");
+        let mut changes = Vec::new();
+        for message in page.iter_mut() {
+            if message.reply.is_none() {
+                message.reply = seen.lost_reply(client_id, chat_id, message);
+            }
+            if message.edited {
+                if let Ok(id) = message.id.parse::<i64>() {
+                    let shown = message
+                        .media
+                        .as_ref()
+                        .map_or(message.text.as_str(), |media| media.caption.as_str());
+                    changes.extend(seen.edited(client_id, chat_id, id, shown));
+                }
+            }
+            seen.remember(client_id, chat_id, message);
+        }
+        changes
+    };
+    if !changes.is_empty() {
+        persist(account_dir, client_id, changes).await;
     }
 }
 
@@ -517,6 +581,18 @@ pub async fn flush(seen: &Mutex<Seen>, account_dir: &Path, client_id: i32, chang
     if !work.save.is_empty() {
         save(account_dir, work.save).await;
     }
+}
+
+/// Writes what is pending now, however recently the buffer was saved:
+/// the client is closing, and what it has shown since must outlast it.
+pub async fn save_now(
+    seen: &Mutex<Seen>,
+    account_dir: &Path,
+    client_id: i32,
+    changes: Vec<Change>,
+) {
+    seen.lock().expect("history").buffer(client_id).saved = None;
+    flush(seen, account_dir, client_id, changes).await;
 }
 
 /// Writes chats' parts of the buffer; a chat with none left loses its file.
@@ -907,6 +983,7 @@ mod tests {
     #[test]
     fn a_deleted_message_returns_to_its_place_marked_deleted() {
         let mut seen = Seen::default();
+        assert!(seen.restore(1, Vec::new()).is_empty());
         seen.remember(1, 7, &message("20", "gone", false));
         let changes = seen.deleted(1, 7, &[20]);
         let Some(Change::Deleted { message: kept, .. }) = changes.into_iter().next() else {
@@ -929,8 +1006,24 @@ mod tests {
     }
 
     #[test]
+    fn a_delete_reported_before_the_saved_buffer_is_in_keeps_the_message() {
+        let mut seen = Seen::default();
+        // At a start TDLib tells of a delete made while the client was
+        // closed before the saved buffer is read.
+        assert!(seen.deleted(1, 7, &[20]).is_empty());
+        let changes = seen.restore(1, vec![(7, vec![message("20", "gone", false)])]);
+        assert!(matches!(
+            changes.as_slice(),
+            [Change::Deleted { chat_id: 7, message }] if message.deleted && message.text == "gone"
+        ));
+        assert!(seen.deleted(1, 7, &[20]).is_empty(), "kept once");
+    }
+
+    #[test]
     fn each_account_forgets_its_own_oldest_messages() {
         let mut seen = Seen::default();
+        seen.restore(1, Vec::new());
+        seen.restore(2, Vec::new());
         for id in 0..=SEEN_LIMIT {
             seen.remember(1, 7, &message(&id.to_string(), "text", false));
         }
@@ -940,6 +1033,61 @@ mod tests {
         assert_eq!(seen.deleted(2, 7, &[0]).len(), 1);
         let buffer = seen.buffers.get(&1).expect("buffer");
         assert_eq!(buffer.forgotten, [(7, 0)]);
+    }
+
+    #[test]
+    fn an_edit_made_while_closed_keeps_its_earlier_text() {
+        let dir = account_dir("closed-edit");
+        block_on(async {
+            let seen = Mutex::new(Seen::default());
+            remember_page(&seen, &dir, 1, 7, &mut [message("10", "before", false)]).await;
+            save_now(&seen, &dir, 1, Vec::new()).await;
+
+            // Reopened: TDLib's page has the new text, and no update came.
+            let after = Mutex::new(Seen::default());
+            let edited = Message {
+                edited: true,
+                ..message("10", "after", false)
+            };
+            remember_page(
+                &after,
+                &dir,
+                2,
+                7,
+                std::slice::from_mut(&mut edited.clone()),
+            )
+            .await;
+            let page = merge(&dir, 7, vec![edited], true).await;
+            assert_eq!(page[0].earlier, ["before"]);
+        });
+    }
+
+    #[test]
+    fn a_reply_whose_message_was_deleted_keeps_quoting_it() {
+        let dir = account_dir("lost-reply");
+        block_on(async {
+            let seen = Mutex::new(Seen::default());
+            let reply = Message {
+                reply: Some(Reply {
+                    message_id: "9".into(),
+                    text: "the question".into(),
+                    chat_id: String::new(),
+                    sender: "Ann".into(),
+                }),
+                ..message("10", "the answer", false)
+            };
+            remember_page(&seen, &dir, 1, 7, &mut [reply]).await;
+            // The question deleted for everyone: TDLib drops the reply.
+            let mut page = [message("10", "the answer", false)];
+            remember_page(&seen, &dir, 1, 7, &mut page).await;
+            let kept = page[0].reply.as_ref().expect("still a reply");
+            assert_eq!(kept.message_id, "9");
+            assert_eq!(kept.text, DELETED_REPLY);
+            // And it stays so the next time.
+            let mut again = [message("10", "the answer", false)];
+            remember_page(&seen, &dir, 1, 7, &mut again).await;
+            assert!(again[0].reply.is_some());
+        });
     }
 
     #[test]
@@ -953,7 +1101,7 @@ mod tests {
                 &dir,
                 1,
                 -100,
-                &[
+                &mut [
                     message("1048576", "kept", false),
                     message("2097152", "mine", true),
                 ],
@@ -1002,7 +1150,7 @@ mod tests {
         std::fs::write(&tdlib_file, b"jpeg").expect("photo");
         block_on(async {
             let seen = Mutex::new(Seen::default());
-            remember_page(&seen, &dir, 1, 7, &[photo("1048576", 31, Some(30))]).await;
+            remember_page(&seen, &dir, 1, 7, &mut [photo("1048576", 31, Some(30))]).await;
             // TDLib reports the photo downloaded; its preview never was.
             let reported = types::File {
                 id: 31,

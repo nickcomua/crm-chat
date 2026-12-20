@@ -18,7 +18,7 @@ crm-chat-discord = { path = "../../crates/discord", features = ["testing"] }
 crm-chat-instagram = { path = "../../crates/instagram", features = ["testing"] }
 crm-chat-messenger = { path = "../../crates/messenger", features = ["testing"] }
 crm-chat-network = { path = "../../crates/network", features = ["testing"] }
-crm-chat-telegram = { path = "../../crates/telegram" }
+crm-chat-telegram = { path = "../../crates/telegram", features = ["testing"] }
 crm-chat-whatsapp = { path = "../../crates/whatsapp", features = ["testing"] }
 crm-chat-tiktok = { path = "../../crates/tiktok" }
 crm-chat-webpush = { path = "../../crates/webpush", features = ["receiver"] }

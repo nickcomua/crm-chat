@@ -43,7 +43,8 @@ Feature: Channels, topics and comments
 
   @needs:comments
   Scenario: Commenting on a channel post
-    Given B posts "comment on me" in the channel "Test channel"
+    Given A is in the channel "Test channel"
+    And B posts "comment on me" in the channel "Test channel"
     When A comments "a comment" on "comment on me"
     Then B receives "a comment" as a comment on "comment on me"
     And "comment on me" counts 1 comment

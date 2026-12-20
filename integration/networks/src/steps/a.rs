@@ -73,8 +73,27 @@ async fn fresh(w: &World, row: &crm_chat_core::ChatPreview) -> Result<()> {
         }
     }
     if row.unread > 0 {
-        let history = w.history(id).await?;
-        w.a.mark_read(&w.aid, id, &incoming(&history)).await?;
+        // Until the row says 0: the network may count the read only once
+        // its server has it, and a message from the scenario before may come
+        // in after the history was read. A count left over would be added
+        // to what the next checks count.
+        for _ in 0..3 {
+            let history = w.history(id).await?;
+            w.a.mark_read(&w.aid, id, &incoming(&history)).await?;
+            let read = eventually!(Duration::from_secs(10), {
+                let now = w.row_of(id).await?;
+                ensure!(
+                    now.unread == 0,
+                    "{} still shows {} unread",
+                    now.title,
+                    now.unread
+                );
+                Ok(())
+            });
+            if read.is_ok() {
+                break;
+            }
+        }
     }
     if row.muted {
         if let Some(mute) = w.a.mute() {
@@ -169,6 +188,40 @@ pub async fn not_in_channel(w: &mut World, a: Args) -> Result<()> {
                 .any(|row| row.title == title && row.kind == ChatKind::Channel),
             "A is still in {title:?}"
         );
+        Ok(())
+    })
+}
+
+/// A is in the channel: it joins by the channel's public link when it is
+/// not (a scenario before may have left it).
+pub async fn in_channel(w: &mut World, a: Args) -> Result<()> {
+    if !w.online {
+        w.come_online(false).await?;
+    }
+    let title = w.alias(a.text(0));
+    let listed = |rows: &[crm_chat_core::ChatPreview]| {
+        rows.iter()
+            .any(|row| row.title == title && row.kind == ChatKind::Channel)
+    };
+    if listed(&w.previews().await?) {
+        return Ok(());
+    }
+    let joining =
+        w.a.joining()
+            .ok_or_else(|| anyhow!("A is not in {title:?} and the network has no join"))?;
+    let url = w
+        .run
+        .config
+        .channel_links(a.text(0))
+        .public
+        .ok_or_else(|| anyhow!("A is not in {title:?} and it has no public link"))?;
+    let chat = match joining.open_link(&w.aid, &url).await? {
+        LinkTarget::Chat { chat, .. } | LinkTarget::Message { chat, .. } => chat.id,
+        other => bail!("the link to {title:?} opened {other:?}"),
+    };
+    joining.join_chat(&w.aid, &chat).await?;
+    eventually!(DEFAULT, {
+        ensure!(listed(&w.previews().await?), "A is not in {title:?} yet");
         Ok(())
     })
 }
@@ -839,17 +892,19 @@ pub async fn pages_to_first(w: &mut World, a: Args) -> Result<()> {
 }
 
 /// The poll asking `question` in A's chats where it was sent (else the chat
-/// with B): its chat and message.
+/// with B): its chat and message. B's poll may still be on its way.
 pub async fn find_poll(w: &World, question: &str) -> Result<(String, crm_chat_core::Message)> {
     let chat_ref = w.sent_in.get(question).cloned().unwrap_or(ChatRef::Direct);
     let chat = w.a_chat(&chat_ref).await?;
-    let history = w.history(&chat).await?;
-    history
-        .into_iter()
-        .rev()
-        .find(|m| m.poll.as_ref().is_some_and(|p| w.is(&p.question, question)))
-        .map(|m| (chat.clone(), m))
-        .ok_or_else(|| anyhow!("no poll {question:?} in {chat}"))
+    crate::eventually!(crate::world::ARRIVAL, {
+        let history = w.history(&chat).await?;
+        history
+            .into_iter()
+            .rev()
+            .find(|m| m.poll.as_ref().is_some_and(|p| w.is(&p.question, question)))
+            .map(|m| (chat.clone(), m))
+            .ok_or_else(|| anyhow!("no poll {question:?} in {chat}"))
+    })
 }
 
 pub async fn votes(w: &mut World, a: Args, count: usize) -> Result<()> {
@@ -1019,10 +1074,9 @@ pub async fn ghost(w: &mut World, _: Args, on: bool) -> Result<()> {
         // it has, or after this long.
         use crm_chat_network::peer::Peer;
         let _ = eventually!(Duration::from_secs(30), {
-            let view = w
-                .b
-                .view(&crm_chat_network::peer::Conversation::Direct)
-                .await?;
+            let view =
+                w.b.view(&crm_chat_network::peer::Conversation::Direct)
+                    .await?;
             ensure!(
                 view.presence != Some(crm_chat_core::Presence::Online),
                 "B still sees A online"
@@ -1065,7 +1119,9 @@ pub async fn opens_link(w: &mut World, a: Args, which: Link) -> Result<()> {
     let links = w.run.config.channel_links(a.text(0));
     let url = match which {
         Link::Public => links.public,
-        Link::Post => links.post,
+        // The newest post's link now: a configured one names the newest
+        // only until something else is posted.
+        Link::Post => newest_post_link(w, a.text(0)).await.or(links.post),
         Link::Invite => links.invite,
         Link::Broken => Some(w.run.config.broken_invite()),
     }
@@ -1077,6 +1133,27 @@ pub async fn opens_link(w: &mut World, a: Args, which: Link) -> Result<()> {
             .map_err(|error| error.to_string()),
     );
     Ok(())
+}
+
+/// The link to the newest post of B's channel `alias`, as B's network
+/// gives it (`Details`); none where it gives none.
+async fn newest_post_link(w: &World, alias: &str) -> Option<String> {
+    let details = w.b_other.network.details()?;
+    let channel = w.b_chat(&ChatRef::Channel(alias.to_owned())).await.ok()?;
+    let newest = w
+        .b_other
+        .network
+        .messages(&w.b_other.id, &channel, None)
+        .await
+        .ok()?
+        .into_iter()
+        .rev()
+        .find(|m| !m.deleted && m.sending.is_none())?;
+    let found = details
+        .message_details(&w.b_other.id, &channel, &newest.id)
+        .await
+        .ok()?;
+    (!found.link.is_empty()).then_some(found.link)
 }
 
 /// The channel's chat id: from the link opened, else A's list.
@@ -1127,11 +1204,8 @@ pub async fn accepts_request(_: &mut World, _: Args) -> Result<()> {
 }
 
 pub async fn logs_out(w: &mut World, _: Args) -> Result<()> {
-    ensure!(
-        w.run.config.allow_logout || w.login.is_some(),
-        "refusing to log the test account out: set allow_logout in network-half.json for a \
-         session that may be lost"
-    );
+    // Not the run's own session, unless `allow_logout` says it may go.
+    super::login::disposable(w).await?;
     w.stop_a_pump();
     w.a.logout(&w.aid).await?;
     w.online = false;

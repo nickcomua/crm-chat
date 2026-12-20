@@ -89,9 +89,24 @@ impl Client {
                 }
                 delete_history(td_chat_id, false, client_id).await
             }
-            Removal::Leave => functions::leave_chat(td_chat_id, client_id)
-                .await
-                .map_err(public_error),
+            Removal::Leave => {
+                // Its owner deleting it for everyone takes it down; leaving
+                // would leave it without an owner.
+                if let (true, enums::ChatType::Supergroup(supergroup)) = (revoke, &chat.r#type) {
+                    if let Ok(enums::Supergroup::Supergroup(found)) =
+                        functions::get_supergroup(supergroup.supergroup_id, client_id).await
+                    {
+                        if matches!(found.status, enums::ChatMemberStatus::Creator(_)) {
+                            return functions::delete_chat(td_chat_id, client_id)
+                                .await
+                                .map_err(public_error);
+                        }
+                    }
+                }
+                functions::leave_chat(td_chat_id, client_id)
+                    .await
+                    .map_err(public_error)
+            }
         }
     }
 

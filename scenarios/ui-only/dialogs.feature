@@ -7,7 +7,7 @@ Feature: Polls, scheduling and channels as the page shows them
 
   @needs:polls
   Scenario: A poll's look before and after voting, and Retract vote
-    Given B sends a poll "Colour?" with the options "Red, Green, Blue"
+    Given B sends a poll "Colour?" with the options "Red, Green, Blue" in the chat with B
     Then the poll shows its question, "Public poll", "No votes" and three options to tap
     When A votes "Green" in the poll "Colour?"
     Then each option shows its share, Green as A's vote, "1 vote"
@@ -15,7 +15,7 @@ Feature: Polls, scheduling and channels as the page shows them
 
   @needs:polls
   Scenario: A quiz's menu has no Retract vote
-    Given B sends a quiz "Sky?" with the options "Red, Blue", the right one "Blue", explained "Rayleigh scattering"
+    Given B sends a quiz "Sky?" with the options "Red, Blue", the right one "Blue", explained "Rayleigh scattering", in the chat with B
     When A votes "Red" in the poll "Sky?"
     Then the poll's menu has no Retract vote
     And the quiz says "Quiz"

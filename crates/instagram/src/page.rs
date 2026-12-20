@@ -604,7 +604,7 @@ fn preview(account: &str, chat: &Chat, unread: i32, photo: Option<i32>) -> core:
         muted: chat.muted,
         folders: Vec::new(),
         marked_unread: false,
-        read_outbox: chat.read_outbox.max(0).to_string(),
+        read_outbox: core::ReadMark::until(chat.read_outbox),
         auto_delete: 0,
         can_delete_for_all: false,
         forum: false,

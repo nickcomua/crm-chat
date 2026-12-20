@@ -49,6 +49,11 @@ pub async fn logged_out(w: &mut World, a: Args) -> Result<()> {
             Ok(())
         });
     }
+    fresh_login(w).await
+}
+
+/// A fresh client with no session, to log A in on (`login/`).
+async fn fresh_login(w: &mut World) -> Result<()> {
     let dir = w.run.dir.join("login");
     if dir.exists() {
         std::fs::remove_dir_all(&dir).with_context(|| format!("clearing {}", dir.display()))?;
@@ -327,9 +332,75 @@ pub async fn logged_in(w: &mut World, a: Args) -> Result<()> {
     })
 }
 
-pub async fn ends_session(_: &mut World, _: Args) -> Result<()> {
-    super::gap(
-        "the trait has no way for one session to end another (Telegram terminateSession, Meta's \
-         device list)",
+/// A session of A that a scenario may lose ("A logs out", "A elsewhere
+/// ends A's session here"), on a network that does not allow losing the
+/// run's own (`allow_logout`): a fresh client logged in by a QR code that
+/// A's second session approves (`approveLogin`), as "Logging in by a QR
+/// code" does. From here on A is that session.
+pub async fn disposable(w: &mut World) -> Result<()> {
+    if w.run.config.allow_logout || w.login.is_some() {
+        return Ok(());
+    }
+    let other = w.run.elsewhere.clone().ok_or_else(|| {
+        anyhow!(
+            "refusing to lose the test account's session (allow_logout), and there is no \
+             second session of A to approve a disposable one"
+        )
+    })?;
+    let approve = other.network.approve_login().ok_or_else(|| {
+        anyhow!("refusing to lose the test account's session (allow_logout), and the network has no approveLogin to make a disposable one")
+    })?;
+    fresh_login(w).await?;
+    {
+        let login = login(w)?;
+        let answer = login.network.begin_login(&login.id, LoginMethod::Qr).await;
+        record(login, answer);
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let link = loop {
+        let login = login(w)?;
+        if let Some(link) = qr_links(login).last() {
+            break link.clone();
+        }
+        ensure!(
+            std::time::Instant::now() < deadline,
+            "no QR code for a disposable session: {:?}",
+            login.last
+        );
+        tokio::time::sleep(crate::world::POLL).await;
+        let answer = login.network.poll(&login.id).await;
+        record(login, answer);
+    };
+    approve.confirm_qr(&other.id, &link).await?;
+    logged_in(
+        w,
+        Args {
+            within: Some(Duration::from_secs(60)),
+            ..Args::default()
+        },
     )
+    .await?;
+    w.come_online(true).await?;
+    Ok(())
+}
+
+pub async fn ends_session(w: &mut World, _: Args) -> Result<()> {
+    disposable(w).await?;
+    let other = w
+        .run
+        .elsewhere
+        .clone()
+        .ok_or_else(|| anyhow!("the run has no second session of A"))?;
+    let here =
+        w.a.approve_login()
+            .ok_or_else(|| anyhow!("the network has no approveLogin"))?
+            .this_session(&w.aid)
+            .await?;
+    other
+        .network
+        .approve_login()
+        .ok_or_else(|| anyhow!("the network has no approveLogin"))?
+        .end_session(&other.id, &here)
+        .await?;
+    Ok(())
 }

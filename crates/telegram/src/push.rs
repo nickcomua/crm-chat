@@ -307,20 +307,42 @@ impl Client {
         if registered(&self.shared) {
             return Ok(());
         }
-        let receiver = register(client_id, &address, self.fcm_sender()).await?;
-        // Which account an FCM push is for: one token serves them all
-        // (`account_of_push`).
-        let directory = self.root.join(id);
-        rt::blocking(move || {
-            let _ = std::fs::write(directory.join(RECEIVER_FILE), receiver.to_string());
-        })
-        .await;
-        self.shared
-            .registered
-            .lock()
-            .expect("registered")
-            .insert(id.to_owned(), address);
-        Ok(())
+        let sender = self.fcm_sender();
+        match register(client_id, &address, sender).await {
+            Ok(receiver) => {
+                remember_receiver(&self.root.join(id), receiver).await;
+                remember_registered(&self.shared, id, address);
+                Ok(())
+            }
+            Err(error) => {
+                // Telegram named its wait: the address is tried again once
+                // it is over, and the caller may wait it out too.
+                if let Some(wait) = flood_wait(&error) {
+                    let shared = self.shared.clone();
+                    let id = id.to_owned();
+                    let directory = self.root.join(&id);
+                    let _ = crate::backfill::spawn(self, async move {
+                        rt::sleep(wait + Duration::from_secs(1)).await;
+                        // Unless it was taken meanwhile, or another replaced
+                        // it.
+                        let taken = shared.registered.lock().expect("registered").get(&id)
+                            == Some(&address);
+                        let saved = {
+                            let directory = directory.clone();
+                            rt::blocking(move || saved_address(&directory)).await
+                        };
+                        let wanted = !taken && saved.as_ref() == Some(&address);
+                        if wanted {
+                            if let Ok(receiver) = register(client_id, &address, sender).await {
+                                remember_receiver(&directory, receiver).await;
+                                remember_registered(&shared, &id, address);
+                            }
+                        }
+                    });
+                }
+                Err(error)
+            }
+        }
     }
 
     /// Opens an account for a push that came while the app was closed: the
@@ -556,6 +578,32 @@ fn forgetting(before: Option<&PushAddress>) -> PushAddress {
             auth: String::new(),
         }),
     }
+}
+
+/// Which account an FCM push is for: one token serves them all
+/// (`account_of_push`), so each account keeps the receiver id Telegram gave.
+async fn remember_receiver(directory: &Path, receiver: i64) {
+    let directory = directory.to_owned();
+    rt::blocking(move || {
+        let _ = std::fs::write(directory.join(RECEIVER_FILE), receiver.to_string());
+    })
+    .await;
+}
+
+fn remember_registered(shared: &Shared, id: &str, address: PushAddress) {
+    shared
+        .registered
+        .lock()
+        .expect("registered")
+        .insert(id.to_owned(), address);
+}
+
+/// The wait a `FLOOD_WAIT_N` error names (as `public_error` writes it).
+pub fn flood_wait(error: &str) -> Option<Duration> {
+    error
+        .strip_prefix("FLOOD_WAIT_")
+        .and_then(|seconds| seconds.parse::<u64>().ok())
+        .map(Duration::from_secs)
 }
 
 /// `registerDevice` with the address; an empty one unregisters.
@@ -837,5 +885,19 @@ mod tests {
         assert_eq!(account_with_receiver(&root, 11).as_deref(), Some("one"));
         assert_eq!(account_with_receiver(&root, 33), None);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod flood_tests {
+    use std::time::Duration;
+
+    #[test]
+    fn a_flood_wait_names_its_seconds() {
+        assert_eq!(
+            super::flood_wait("FLOOD_WAIT_602"),
+            Some(Duration::from_secs(602))
+        );
+        assert_eq!(super::flood_wait("PEER_FLOOD"), None);
     }
 }

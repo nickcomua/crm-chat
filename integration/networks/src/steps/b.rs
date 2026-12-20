@@ -222,6 +222,7 @@ pub async fn elsewhere_draft(w: &mut World, a: Args) -> Result<()> {
 /// B sends a text in a chat: through `Peer`, or B's network for a topic.
 async fn send(w: &mut World, chat: &ChatRef, text: &str) -> Result<()> {
     let tagged = w.expand(&w.tag(text));
+    w.touches(chat).await;
     match chat {
         ChatRef::Topic { .. } => {
             let id = w.b_chat(chat).await?;
@@ -286,7 +287,7 @@ pub async fn sends_media(w: &mut World, a: Args, how: Media) -> Result<()> {
         Media::Sample => (a.kind(0)?, None, None, None),
         Media::Megabytes => (a.kind(0)?, None, Some(a.n(1)? as usize), None),
         Media::Seconds => (Kind::Voice, Some(a.n(0)? as i32), None, None),
-        Media::Caption => (Kind::Document, None, None, Some(a.text(0).to_owned())),
+        Media::Caption => (a.kind(0)?, None, None, Some(a.text(1).to_owned())),
     };
     let (name, bytes) = match megabytes {
         Some(mb) => (
@@ -295,6 +296,11 @@ pub async fn sends_media(w: &mut World, a: Args, how: Media) -> Result<()> {
         ),
         None => w.sample(kind, seconds),
     };
+    if let Ok(chat) = w.a_chat(&ChatRef::Direct).await {
+        if let Ok(history) = w.history(&chat).await {
+            w.before_media = history.into_iter().map(|m| m.id).collect();
+        }
+    }
     let caption_text = caption.as_deref().map(|c| w.tag(c)).unwrap_or_default();
     if kind == Kind::ViewOnce {
         // `PeerMedia` has no self-destruct: B's network sends it.
@@ -380,8 +386,9 @@ pub async fn sends_poll(w: &mut World, a: Args, quiz: bool) -> Result<()> {
             String::new()
         },
     };
-    w.b.send_poll(&Conversation::Direct, &poll).await?;
-    w.sent_in.insert(a.text(0).to_owned(), ChatRef::Direct);
+    let chat = a.chat(if quiz { 4 } else { 2 })?;
+    w.b.send_poll(&w.b_conversation(&chat)?, &poll).await?;
+    w.sent_in.insert(a.text(0).to_owned(), chat);
     Ok(())
 }
 
@@ -450,7 +457,9 @@ pub async fn pins(w: &mut World, a: Args) -> Result<()> {
 }
 
 pub async fn votes(w: &mut World, a: Args) -> Result<()> {
-    w.b.vote(&Conversation::Direct, &w.tag(a.text(1)), a.text(0))
+    // In the chat the poll was sent in.
+    let chat = w.sent_in.get(a.text(1)).cloned().unwrap_or(ChatRef::Direct);
+    w.b.vote(&w.b_conversation(&chat)?, &w.tag(a.text(1)), a.text(0))
         .await?;
     Ok(())
 }

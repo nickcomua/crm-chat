@@ -197,6 +197,7 @@ fn table() -> Vec<Binding> {
         bind!("A and B are in the forum {text}", a::in_group, true),
         bind!("B is a stranger to A", a::stranger),
         bind!("A is not in the channel {text}", a::not_in_channel),
+        bind!("A is in the channel {text}", a::in_channel),
         bind!("A is logged out", login::logged_out),
         bind!("A's account has a password", login::has_password),
         bind!("A is online", a::online),
@@ -512,19 +513,19 @@ fn table() -> Vec<Binding> {
             b::Media::Seconds
         ),
         bind!(
-            "B sends a document with the caption {text}",
+            "B sends a {kind} with the caption {text}",
             b::sends_media,
             b::Media::Caption
         ),
         bind!("B sends an album of {n} photos", b::sends_album),
         bind!("B sends a sticker from the pack {text}", b::sends_sticker),
         bind!(
-            "B sends a poll {text} with the options {text}",
+            "B sends a poll {text} with the options {text} in {chat}",
             b::sends_poll,
             false
         ),
         bind!(
-            "B sends a quiz {text} with the options {text}, the right one {text}, explained {text}",
+            "B sends a quiz {text} with the options {text}, the right one {text}, explained {text}, in {chat}",
             b::sends_poll,
             true
         ),
