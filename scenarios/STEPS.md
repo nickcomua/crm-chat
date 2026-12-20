@@ -108,7 +108,7 @@ Given, where it waits for that state.
 
 | Step | Network half | UI half |
 |---|---|---|
-| `A has a chat with B` | `chat_previews(A)` has the private chat with B (test configuration names it); Peer has the chat with A | the mock's chat list has the chat with B |
+| `A has a chat with B` | `chat_previews(A)` has the private chat with B (test configuration names it); Peer has the chat with A. Leftovers of earlier scenarios are cleared: unread is marked read (`mark_read`), "marked unread" and mute are turned off where the network has them | the mock's chat list has the chat with B |
 | `A and B are in the group {text}` | both accounts are members of the aliased group | the mock has the group with A and B in it |
 | `A and B are in the forum {text}` | as for a group, a forum with the aliased topic | the mock has the forum |
 | `B is a stranger to A` | B is played by the test configuration's third account, which has never written to A (`@needs:thirdAccount`) | the mock has no chat between A and B |

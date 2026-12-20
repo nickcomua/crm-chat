@@ -32,14 +32,29 @@ pub async fn has_chat_with_b(w: &mut World, _: Args) -> Result<()> {
         w.come_online(false).await?;
     }
     let id = w.a_chat(&ChatRef::Direct).await?;
-    eventually!(w.run.connect, {
-        let rows = w.previews().await?;
-        ensure!(
-            rows.iter().any(|row| row.id == id),
-            "A's chat list has no chat {id} with B"
-        );
-        Ok(())
+    let row = eventually!(w.run.connect, {
+        w.previews()
+            .await?
+            .into_iter()
+            .find(|row| row.id == id)
+            .ok_or_else(|| anyhow!("A's chat list has no chat {id} with B"))
     })?;
+    // A real chat keeps what earlier scenarios left in it: start each one
+    // read, unmuted and not marked unread, as a fresh chat would be.
+    if row.unread > 0 {
+        let history = w.history(&id).await?;
+        w.a.mark_read(&w.aid, &id, &incoming(&history)).await?;
+    }
+    if row.marked_unread {
+        if let Some(marks) = w.a.mark_unread() {
+            marks.set_chat_read(&w.aid, &id, true).await?;
+        }
+    }
+    if row.muted {
+        if let Some(mute) = w.a.mute() {
+            mute.set_muted(&w.aid, &id, false).await?;
+        }
+    }
     use crm_chat_network::peer::Peer;
     w.b.view(&crm_chat_network::peer::Conversation::Direct)
         .await
