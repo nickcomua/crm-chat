@@ -692,6 +692,13 @@ describe('commands go to the account’s network', () => {
       'discord_poll',
       'discord_logout',
     ])
+    // The way in goes only when the person chose one.
+    expect(calls[0]?.args).toEqual({ id: 'dc-1' })
+    await beginNetworkLogin('discord', 'dc-2', 'Window')
+    expect(calls.at(-1)).toEqual({
+      command: 'discord_begin_login',
+      args: { id: 'dc-2', method: { _tag: 'Window' } },
+    })
   })
 
   test('the browser has Telegram only', async () => {

@@ -60,7 +60,7 @@ import {
   sharedItems,
 } from './linkMedia'
 import * as LinkMedia from './linkMediaUpdates'
-import { Login } from './login'
+import { Login, LoginMethod } from './login'
 import { loginScreen } from './loginView'
 import { mediaViewer, viewerItems } from './mediaView'
 import { AudioTrack, Message, Secret } from './message'
@@ -655,21 +655,22 @@ export const BeginLogin = Command.make(
 )
 /**
  * Begins logging in to a network other than Telegram as a new account: its
- * first QR code, or its login window (networkLogin.ts).
+ * first QR code, or its login window (networkLogin.ts); `method`, the way in
+ * the person chose where the network has more than one (Discord).
  */
 export const BeginNetworkLogin = Command.make(
   'BeginNetworkLogin',
   {
-    args: { network: Network },
+    args: { network: Network, method: Schema.optional(LoginMethod) },
   },
-  ({ network }) =>
+  ({ network, method }) =>
     Effect.gen(function* () {
       const random = yield* SecureRandom.SecureRandom
       const id = yield* random.uuidV4()
       return yield* Effect.tryPromise(() =>
         network === 'telegram'
           ? Promise.reject(new Error('Telegram has its own login'))
-          : beginNetworkLogin(network, id),
+          : beginNetworkLogin(network, id, method),
       )
     }).pipe(
       Effect.provide(BrowserCrypto.layerSecureRandom),
@@ -2443,6 +2444,10 @@ const isNumberId = (id: string): boolean => /^\d+$/.test(id)
 const networkLoginId = (login: Login): string | undefined =>
   login._tag === 'Network' ? login.id : undefined
 
+/** The way in a network's login view began, kept as its steps come. */
+const wayIn = (login: Login & { readonly _tag: 'Network' }) =>
+  login.method === undefined ? {} : { method: login.method }
+
 /**
  * Whether `line` comes after `other` in its thread: by id where ids are
  * numbers (Telegram), else by time (other networks' ids are their own
@@ -3058,7 +3063,9 @@ export const update = AppDef.update({
       : next.run(Disconnect.make({ id: begun }))
   },
   // Telegram's login as before; another network's view (networkLogin.ts).
-  ClickedNetwork: ($, { network }) => {
+  // In the network's view, Try again or the other way in (Discord's QR code
+  // or login window) begins a new account; the one under way goes.
+  ClickedNetwork: ($, { network, method }) => {
     const { model } = $
     const retrying =
       model.login._tag === 'Network' && model.login.network === network
@@ -3069,12 +3076,21 @@ export const update = AppDef.update({
       return $
     }
     if (network !== 'telegram') {
-      const next = $.evolve({ login: Login.Network({ network }), error: '' })
-      return model.fixturePreview || !canLogIn(model, network)
-        ? next
-        : next
-            .evolve({ status: 'Busy' })
-            .run(BeginNetworkLogin.make({ network }))
+      const way = method === undefined ? {} : { method }
+      const next = $.evolve({
+        login: Login.Network({ network, ...way }),
+        error: '',
+      })
+      if (model.fixturePreview || !canLogIn(model, network)) {
+        return next
+      }
+      const begin = next
+        .evolve({ status: 'Busy' })
+        .run(BeginNetworkLogin.make({ network, ...way }))
+      const begun = networkLoginId(model.login)
+      return begun === undefined
+        ? begin
+        : begin.run(Disconnect.make({ id: begun }))
     }
     const next = $.evolve({
       login: Login.Editing(),
@@ -4114,6 +4130,7 @@ export const update = AppDef.update({
       return $.evolve({
         login: Login.Network({
           network: model.login.network,
+          ...wayIn(model.login),
           id: result.id,
         }),
         status: 'Ready',
@@ -4130,6 +4147,7 @@ export const update = AppDef.update({
         return $.evolve({
           login: Login.Network({
             network: model.login.network,
+            ...wayIn(model.login),
             id: result.id,
             image: result.image,
           }),

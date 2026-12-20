@@ -213,13 +213,40 @@ pub(crate) fn invoke(
     use tauri::Manager;
     let app = invoke.message.webview().app_handle().clone();
     invoke.resolver.respond_async(crate::on_heap(async move {
+        let window = crate::trait_login::page(network.network()).is_some()
+            && WINDOW_LOGIN_COMMANDS.contains(&command);
         let answer = if command == "save_file" {
             save_file(&app, &*network, &args).await
+        } else if window {
+            window_login(&app, &network, command, &args).await
         } else {
             call(&*network, command, &args).await
         };
         answer.map_err(tauri::ipc::InvokeError::from)
     }));
+}
+
+/// A [`WINDOW_LOGIN_COMMANDS`] command of a network whose login window
+/// this shell opens from the trait (`trait_login.rs`).
+async fn window_login(
+    app: &tauri::AppHandle,
+    network: &Arc<dyn Network>,
+    command: &str,
+    a: &Args,
+) -> Result<Value> {
+    let id = a.id()?;
+    match command {
+        "begin_login" => {
+            let method = match a.opt::<LoginMethod>("method")? {
+                Some(method) => method,
+                None => default_method(network.login_kinds())?,
+            };
+            json(crate::trait_login::begin(app, network, &id, method).await?)
+        }
+        "poll" => json(crate::trait_login::poll(app, network, &id).await?),
+        "logout" => json(crate::trait_login::logout(app, network, &id).await?),
+        other => Err(Error::new(format!("{other} is not a login command"))),
+    }
 }
 
 /// `save_file(id, fileId, name)`: the shell's, from the network's
@@ -1032,9 +1059,12 @@ mod tests {
                 .expect("routed");
             assert_eq!(command, "messages");
         }
+        // Discord has no module of its own: its login window is the
+        // trait's (`trait_login.rs`), opened from `dispatch::invoke`.
+        let no_module = |network: crm_chat_core::Network| network.as_str() != "discord";
         for command in super::WINDOW_LOGIN_COMMANDS {
             let (network, _) = registry
-                .route_from_page(&format!("discord_{command}"), every)
+                .route_from_page(&format!("discord_{command}"), no_module)
                 .expect("routed");
             assert_eq!(network.network().as_str(), "discord");
         }

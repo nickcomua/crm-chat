@@ -70,50 +70,9 @@ const whatsappLogin: LoginView = (model, h) => {
 const primaryClass =
   'w-full rounded-xl bg-tg-primary px-4 py-[0.8rem] text-[15px] font-semibold uppercase tracking-[0.04em] text-tg-primary-text disabled:opacity-50'
 
-/**
- * Discord: the account is logged in by scanning a QR code with Discord's
- * phone app (Remote Auth). The code lasts until the gateway closes; Try
- * again asks for a new one.
- */
-const discordLogin: LoginView = (model, h) => {
-  const image = model.login._tag === 'Network' ? model.login.image : undefined
-  return h.div.class('flex w-full flex-col items-center gap-4').children(
-    image === undefined
-      ? h.p
-          .class(noteClass)
-          .attr('role', 'status')
-          .children(
-            model.status === 'Busy'
-              ? 'Getting a code from Discord…'
-              : 'Scan a QR code with Discord on your phone.',
-          )
-      : h.img
-          .class('w-64 rounded-2xl bg-[#f4f8fb] p-3')
-          .attrs({ src: image, alt: 'Discord login QR code' }),
-    h.p
-      .class(noteClass)
-      .children('Scan with Discord on your phone to log in here.'),
-    h.ol
-      .class(
-        'm-0 flex w-full list-none flex-col gap-[0.55rem] p-0 text-[15px] leading-[1.35] text-tg-text [counter-reset:step]',
-      )
-      .children(
-        h.li.class(stepClass).children('Open Discord on your phone'),
-        h.li.class(stepClass).children('Go to Settings → Scan QR Code'),
-        h.li
-          .class(stepClass)
-          .children('Point your phone at this screen and confirm the login'),
-      ),
-    model.error === ''
-      ? null
-      : h.button
-          .class(primaryClass)
-          .attrs({ type: 'button' })
-          .disabled(model.status === 'Busy')
-          .on('click', Message.ClickedNetwork({ network: 'discord' }))
-          .children('Try again'),
-  )
-}
+// A button that reads as a link: Other networks, the other way in.
+const linkClass =
+  'bg-transparent px-2 py-[0.35rem] text-[15px] font-medium uppercase tracking-[0.04em] text-tg-primary disabled:opacity-50'
 
 /**
  * Messenger, Instagram and TikTok: the person logs in on the network's own
@@ -143,6 +102,94 @@ const windowLogin =
           `You give your password to ${site} only. The window closes once you are in, and your chats load here: that can take a minute.`,
         ),
     )
+
+/**
+ * Discord by QR code: Discord's phone app scans it (Remote Auth). The code
+ * lasts until the gateway closes; Try again asks for a new one.
+ */
+const discordQr: LoginView = (model, h) => {
+  const image = model.login._tag === 'Network' ? model.login.image : undefined
+  return h.div.class('flex w-full flex-col items-center gap-4').children(
+    image === undefined
+      ? h.p
+          .class(noteClass)
+          .attr('role', 'status')
+          .children(
+            model.status === 'Busy'
+              ? 'Getting a code from Discord…'
+              : 'Scan a QR code with Discord on your phone.',
+          )
+      : h.img
+          .class('w-64 rounded-2xl bg-[#f4f8fb] p-3')
+          .attrs({ src: image, alt: 'Discord login QR code' }),
+    h.p
+      .class(noteClass)
+      .children('Scan with Discord on your phone to log in here.'),
+    h.ol
+      .class(
+        'm-0 flex w-full list-none flex-col gap-[0.55rem] p-0 text-[15px] leading-[1.35] text-tg-text [counter-reset:step]',
+      )
+      .children(
+        h.li.class(stepClass).children('Open Discord on your phone'),
+        h.li.class(stepClass).children('Go to Settings → Scan QR Code'),
+        h.li
+          .class(stepClass)
+          .children('Point your phone at this screen and confirm the login'),
+      ),
+  )
+}
+
+/**
+ * Discord by email or phone and password, on Discord's own login page in a
+ * window the shell opens, as Messenger’s.
+ */
+const discordWindow = windowLogin(
+  'Discord',
+  'Discord’s own checks, such as a code from your authenticator app or a captcha, appear in that window.',
+)
+
+/**
+ * Discord: a QR code (its first way in), or Discord's login page in a
+ * window. The person picks; Try again begins the way they picked again, and
+ * the other way replaces the login under way (main.ts, ClickedNetwork).
+ */
+const discordLogin: LoginView = (model, h) => {
+  const method = model.login._tag === 'Network' ? model.login.method : undefined
+  const inWindow = method === 'Window'
+  return h.div.class('flex w-full flex-col items-center gap-4').children(
+    inWindow ? discordWindow(model, h) : discordQr(model, h),
+    model.error === ''
+      ? null
+      : h.button
+          .class(primaryClass)
+          .attrs({ type: 'button' })
+          .disabled(model.status === 'Busy')
+          .on(
+            'click',
+            Message.ClickedNetwork({
+              network: 'discord',
+              ...(method === undefined ? {} : { method }),
+            }),
+          )
+          .children('Try again'),
+    h.button
+      .class(linkClass)
+      .attrs({ type: 'button' })
+      .disabled(model.status === 'Busy')
+      .on(
+        'click',
+        Message.ClickedNetwork({
+          network: 'discord',
+          method: inWindow ? 'Qr' : 'Window',
+        }),
+      )
+      .children(
+        inWindow
+          ? 'Use a QR code instead'
+          : 'Log in with email or phone instead',
+      ),
+  )
+}
 
 /** Each network's login, by its worker. */
 const loginViews: { readonly [N in OtherNetwork]?: LoginView } = {
@@ -239,9 +286,7 @@ export const networkLogin = (
           .attr('role', 'status')
           .children(note ?? ''),
     h.button
-      .class(
-        'bg-transparent px-2 py-[0.35rem] text-[15px] font-medium uppercase tracking-[0.04em] text-tg-primary disabled:opacity-50',
-      )
+      .class(linkClass)
       .attrs({ type: 'button' })
       .disabled(model.status === 'Busy')
       .on('click', Message.ClickedAddAccount())

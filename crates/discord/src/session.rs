@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::properties::FALLBACK_CLIENT_BUILD_NUMBER;
+use crate::properties::{HeartbeatSession, WebIdentity, FALLBACK_CLIENT_BUILD_NUMBER};
 
 const SESSION_FILE: &str = "session.json";
 /// Refresh cached `client_build_number` after 24 hours.
@@ -51,6 +51,20 @@ pub struct Session {
     /// Last Gateway resume URL provided in `READY`.
     #[serde(default)]
     pub resume_gateway_url: Option<String>,
+    /// The browser this account's client is (User-Agent, client hints),
+    /// the same on every request and after every restart.
+    #[serde(default)]
+    pub identity: WebIdentity,
+    /// `X-Installation-ID`, from `/experiments`' `installation`.
+    #[serde(default)]
+    pub installation_id: Option<String>,
+    /// The `client_heartbeat_session_id` in use.
+    #[serde(default)]
+    pub heartbeat_session: Option<HeartbeatSession>,
+    /// READY's and `AUTH_SESSION_CHANGE`'s `auth_session_id_hash`: which of
+    /// the account's logins this token belongs to.
+    #[serde(default)]
+    pub auth_session_id_hash: Option<String>,
 }
 
 fn default_build_number() -> u64 {
@@ -90,6 +104,10 @@ impl Session {
             ack_token: None,
             gateway_session_id: None,
             resume_gateway_url: None,
+            identity: WebIdentity::default(),
+            installation_id: None,
+            heartbeat_session: None,
+            auth_session_id_hash: None,
         }
     }
 
@@ -98,6 +116,27 @@ impl Session {
         let now = now_unix_secs();
         self.build_number_fetched_at == 0
             || now.saturating_sub(self.build_number_fetched_at) >= BUILD_NUMBER_TTL_SECS
+    }
+
+    /// The `client_heartbeat_session_id` to send now, renewed as the web
+    /// client renews it (30 minutes after its last use).
+    pub fn use_heartbeat_session(&mut self) -> String {
+        let session = HeartbeatSession::at(self.heartbeat_session.as_ref(), now_unix_ms());
+        let id = session.uuid.clone();
+        self.heartbeat_session = Some(session);
+        id
+    }
+
+    /// The properties this account's client sends now (`X-Super-Properties`
+    /// and IDENTIFY's `properties`).
+    pub fn client_properties(&mut self) -> crate::properties::ClientProperties {
+        let heartbeat = self.use_heartbeat_session();
+        crate::properties::ClientProperties::new(
+            &self.identity,
+            self.client_build_number,
+            &self.locale,
+            Some(&heartbeat),
+        )
     }
 
     /// Records cookies parsed from HTTP `Set-Cookie` response headers.
@@ -152,9 +191,12 @@ impl SessionStore {
         let path = self.session_path();
         match tokio::fs::read(&path).await {
             Ok(bytes) => {
-                let session: Session = serde_json::from_slice(&bytes).map_err(|err| {
+                let mut session: Session = serde_json::from_slice(&bytes).map_err(|err| {
                     Error::Storage(format!("parse session {}: {err}", path.display()))
                 })?;
+                // A presented Chrome updates as Chrome does; the change is
+                // saved with the session's next save.
+                session.identity.follow_chrome();
                 Ok(Some(session))
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -219,6 +261,13 @@ impl SessionStore {
             ))),
         }
     }
+}
+
+pub fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 pub fn now_unix_secs() -> u64 {

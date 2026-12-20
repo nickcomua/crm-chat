@@ -17,6 +17,7 @@ import {
 } from './chatFace'
 import { joinMessages } from './joinLink'
 import { linkMediaMessages } from './linkMedia'
+import { LoginMethod } from './login'
 import { messageInfoMessages } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
 import { pollMessages } from './poll'
@@ -85,7 +86,9 @@ export const Message = UiSchema.TaggedEnum({
   SubmittedAnswer: {},
   ClickedAddAccount: {},
   // Add account's network: Telegram's login, or the network's view.
-  ClickedNetwork: { network: Network },
+  // In the view, `method` is the way in the person chose (Discord's QR code
+  // or its login window); Try again begins the same way again.
+  ClickedNetwork: { network: Network, method: Schema.optional(LoginMethod) },
   ClickedCancel: {},
   SelectedAccount: { id: Schema.String },
   ClickedRefresh: {},

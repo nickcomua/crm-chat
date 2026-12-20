@@ -63,8 +63,21 @@ const UNREAD_FILE: &str = "unread.json";
 /// How many chats one run of an account counts from their history at
 /// most; the others show Discord's own number until a message comes.
 const MAX_COUNTS: usize = 10;
-/// The pause before each count, so the counts are no burst.
+/// The pause before each count, so the counts are no burst ([`paced`]).
 const COUNT_SPACING: Duration = Duration::from_millis(300);
+/// The pause between the chats `AccountRuntime::catch_up` reads at a
+/// connect ([`paced`]). Discord's own client reads a channel's history
+/// only when it is opened, so a catch-up is spread out as a person
+/// opening a few chats would.
+const CATCH_UP_SPACING: Duration = Duration::from_millis(700);
+
+/// `base`, give or take: the pause between requests the person did not
+/// ask for one by one, never the same twice, so they do not come at a
+/// machine's even beat. Between 0.8 and 1.6 times `base`.
+fn paced(base: Duration) -> Duration {
+    use rand::Rng;
+    base.mul_f64(rand::thread_rng().gen_range(0.8..1.6))
+}
 
 /// Telegram's six standard topic icon colors so Discord topics render cleanly in
 /// the shared forum-topic list.
@@ -600,7 +613,7 @@ impl AccountRuntime {
         let weak = Arc::downgrade(self);
         tokio::spawn(async move {
             for chat_id in queued {
-                tokio::time::sleep(COUNT_SPACING).await;
+                tokio::time::sleep(paced(COUNT_SPACING)).await;
                 let Some(rt) = weak.upgrade() else {
                     return;
                 };
@@ -986,7 +999,11 @@ impl AccountRuntime {
             let now = snowflake::parse_id(chat.last_message_id.as_deref()?).ok()?;
             (now > since).then_some((chat.id.clone(), since))
         });
-        for (chat_id, since) in newer.take(CATCH_UP_CHATS).collect::<Vec<_>>() {
+        let newer: Vec<_> = newer.take(CATCH_UP_CHATS).collect();
+        for (at, (chat_id, since)) in newer.into_iter().enumerate() {
+            if at > 0 {
+                tokio::time::sleep(paced(CATCH_UP_SPACING)).await;
+            }
             let Ok(page) = client.history(&chat_id, None, HISTORY_LIMIT).await else {
                 continue;
             };
@@ -1842,22 +1859,53 @@ impl Accounts {
             }
             QrPollState::Authorized(session) => {
                 self.logins.write().await.remove(id);
-                let dir = self.root.join(id);
-                SessionStore::new(&dir)
-                    .save(&session)
-                    .await
-                    .map_err(|err| err.to_string())?;
-                // A login anew takes an earlier refusal back.
-                let _ = tokio::fs::remove_file(dir.join(LOGGED_OUT_FILE)).await;
-                let rt = AccountRuntime::open(id.to_owned(), dir).await?;
-                if !rt.try_connect(&self.connect).await {
-                    rt.keep_connecting(Arc::clone(&self.connect), self.first_wait);
-                }
-                let account = rt.build_account().await?;
-                self.accounts.write().await.insert(id.to_owned(), rt);
-                Ok(AuthStep::Authorized { account })
+                self.adopt(id, *session).await
             }
         }
+    }
+
+    /// Saves a logged-in session as account `id` and connects it.
+    async fn adopt(&self, id: &str, session: crate::Session) -> Result<AuthStep, String> {
+        let dir = self.root.join(id);
+        SessionStore::new(&dir)
+            .save(&session)
+            .await
+            .map_err(|err| err.to_string())?;
+        // A login anew takes an earlier refusal back.
+        let _ = tokio::fs::remove_file(dir.join(LOGGED_OUT_FILE)).await;
+        let rt = AccountRuntime::open(id.to_owned(), dir).await?;
+        if !rt.try_connect(&self.connect).await {
+            rt.keep_connecting(Arc::clone(&self.connect), self.first_wait);
+        }
+        let account = rt.build_account().await?;
+        self.accounts.write().await.insert(id.to_owned(), rt);
+        Ok(AuthStep::Authorized { account })
+    }
+
+    /// A login on Discord's own page (`window_login.rs`): `None` while the
+    /// window holds no token yet; then the account, saved and connected,
+    /// as the browser that logged in.
+    pub async fn finish_window(
+        &self,
+        id: &str,
+        login: crm_chat_network::WindowLogin,
+    ) -> Result<Option<AuthStep>, String> {
+        valid_account_id(id)?;
+        let known = { self.accounts.read().await.get(id).cloned() };
+        if let Some(rt) = known.filter(|rt| !rt.logged_out.load(Ordering::Relaxed)) {
+            let account = rt.build_account().await?;
+            return Ok(Some(AuthStep::Authorized { account }));
+        }
+        let Some(provisional) = crate::window_login::session_from_window(
+            &login,
+            crate::properties::FALLBACK_CLIENT_BUILD_NUMBER,
+        ) else {
+            return Ok(None);
+        };
+        let session = crate::client::session_with_user(provisional)
+            .await
+            .map_err(|err| err.to_string())?;
+        self.adopt(id, session).await.map(Some)
     }
 
     /// Forgets the account here: its connection, its login under way, its
@@ -2516,6 +2564,16 @@ impl Accounts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pauses_are_uneven_and_near_their_base() {
+        let base = Duration::from_millis(700);
+        let pauses: Vec<Duration> = (0..50).map(|_| paced(base)).collect();
+        for pause in &pauses {
+            assert!(*pause >= base.mul_f64(0.8) && *pause < base.mul_f64(1.6));
+        }
+        assert!(pauses.iter().any(|pause| *pause != pauses[0]));
+    }
 
     /// A folder with one saved account, `dc-1`, and the root it is in.
     async fn saved_account(test: &str) -> PathBuf {

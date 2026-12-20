@@ -3,6 +3,14 @@ import { UiSchema } from 'effect/ui'
 
 import { Network } from './networks'
 
+/**
+ * How a network's login goes, where it has more than one way (Discord): a
+ * QR code its phone app scans, or its own login page in a window the shell
+ * opens. The shell's `LoginMethod` (`<network>_begin_login`'s `method`).
+ */
+export const LoginMethod = Schema.Literals(['Qr', 'Window'])
+export type LoginMethod = typeof LoginMethod.Type
+
 export const Login = UiSchema.TaggedEnum({
   Editing: {},
   Closed: {},
@@ -14,8 +22,11 @@ export const Login = UiSchema.TaggedEnum({
   // Logging in to a network other than Telegram (networkLogin.ts): once
   // begun, the new account's id and the QR code to scan, if the network
   // shows one (Messenger and Instagram open their own login page in a window).
+  // `method` is the way in the person chose, where the network has more
+  // than one (Discord); none is the network's first.
   Network: {
     network: Network,
+    method: Schema.optional(LoginMethod),
     id: Schema.optional(Schema.String),
     image: Schema.optional(Schema.String),
   },

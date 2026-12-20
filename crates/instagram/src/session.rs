@@ -29,8 +29,9 @@ const FILE: &str = "session.json";
 impl Session {
     /// A session from a browser's cookies. Fails without the cookies a
     /// logged-in browser always has (`REQUIRED_COOKIES`).
-    pub fn from_cookies(cookies: CookieJar, identity: BrowserIdentity) -> Result<Self, Error> {
+    pub fn from_cookies(cookies: CookieJar, mut identity: BrowserIdentity) -> Result<Self, Error> {
         cookies.require(REQUIRED_COOKIES)?;
+        identity.repair();
         let user_id = cookies.get("ds_user_id").unwrap_or_default().to_owned();
         Ok(Self {
             user_id,
@@ -45,7 +46,12 @@ impl Session {
 
     /// The saved session in `dir`, if there is one.
     pub fn load(dir: &Path) -> Result<Option<Self>, Error> {
-        crate::store::read_json(&Self::path(dir))
+        let mut session: Option<Self> = crate::store::read_json(&Self::path(dir))?;
+        if let Some(session) = session.as_mut() {
+            // Saved before the hints were made per version: made again.
+            session.identity.repair();
+        }
+        Ok(session)
     }
 
     /// Writes the session, readable by this user only.

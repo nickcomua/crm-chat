@@ -132,6 +132,11 @@ network with no entry contacts nothing.
     (`DEFAULT_GATEWAY_URL` in `crates/discord/src/gateway.rs`).
   - `wss://remote-auth-gateway.discord.gg` for QR Remote Auth v2 login
     (`REMOTE_AUTH_GATEWAY_URL` in `crates/discord/src/remote_auth.rs`).
+  - The other login: Discord's own page (`https://discord.com/login`) in a
+    window of its own (`desktop/src/trait_login.rs`), opened when the
+    person picks email or phone. The window may go to `discord.com` and
+    the captcha pages Discord's login puts in frames (`hcaptcha.com`,
+    `challenges.cloudflare.com`) and their subdomains only.
   - `https://cdn.discordapp.com` and `https://media.discordapp.net` for
     avatars, icons, stickers, and attachment downloads
     (`crates/discord/src/model.rs`, `crates/discord/src/rest.rs`).

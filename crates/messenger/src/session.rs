@@ -24,7 +24,8 @@ const FILE: &str = "session.json";
 impl Session {
     /// A session from a browser's cookies. Fails without the two cookies a
     /// logged-in browser always has: `c_user` and `xs`.
-    pub fn from_cookies(cookies: CookieJar, identity: BrowserIdentity) -> Result<Self, Error> {
+    pub fn from_cookies(cookies: CookieJar, mut identity: BrowserIdentity) -> Result<Self, Error> {
+        identity.repair();
         let user_id = cookies
             .get("c_user")
             .ok_or_else(|| Error::Session("no c_user cookie: not logged in".to_owned()))?
@@ -46,8 +47,12 @@ impl Session {
     /// The saved session in `dir`, if there is one.
     pub fn load(dir: &Path) -> Result<Option<Self>, Error> {
         match std::fs::read(Self::path(dir)) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map(Some)
+            Ok(bytes) => serde_json::from_slice::<Self>(&bytes)
+                .map(|mut session| {
+                    // Saved before the hints were made per version: made again.
+                    session.identity.repair();
+                    Some(session)
+                })
                 .map_err(|e| Error::Session(format!("{}: {e}", Self::path(dir).display()))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(Error::Io(format!("{}: {e}", Self::path(dir).display()))),

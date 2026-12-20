@@ -27,10 +27,11 @@ use crm_chat_core::{
 };
 use crm_chat_network::{
     Albums, Deletes, Edits, Error, Forums, GroupAdmin, LoginInput, LoginKind, LoginMethod,
-    MessagePins, Network, Result, Typing,
+    LoginPage, MessagePins, Network, Result, Typing, WindowLogin,
 };
 
 use crate::page::{valid_id, Accounts};
+use crate::window_login;
 
 /// What a page of Discord's makes in Discord's own app.
 const MADE_IN_DISCORD: &str = "Discord servers and their channels are made in Discord's own app";
@@ -58,26 +59,43 @@ impl Network for Accounts {
         Ok(Accounts::load_account(self, id).await?)
     }
 
+    /// A QR code scanned with Discord's app, or Discord's own login page in
+    /// a window (email or phone and password; Discord's second step and
+    /// captcha are its page's).
     fn login_kinds(&self) -> &'static [LoginKind] {
-        &[LoginKind::Qr]
+        &[LoginKind::Qr, LoginKind::Window]
     }
 
     async fn begin_login(&self, id: &str, method: LoginMethod) -> Result<AuthStep> {
         valid_id(id)?;
         match method {
             LoginMethod::Qr => Ok(Accounts::begin_login(self, id).await?),
-            LoginMethod::Phone { .. } | LoginMethod::Window => Err(Error::new(
-                "Discord logs in with a QR code from Discord's app",
+            LoginMethod::Window => Ok(AuthStep::Window { id: id.to_owned() }),
+            LoginMethod::Phone { .. } => Err(Error::new(
+                "Discord logs in with a QR code or on Discord's own page",
             )),
         }
     }
 
     async fn submit(&self, _id: &str, _input: LoginInput) -> Result<AuthStep> {
-        Err(Error::new("Discord's QR login asks for nothing typed"))
+        Err(Error::new("Discord asks for what it wants typed on its own page"))
     }
 
     async fn poll(&self, id: &str) -> Result<AuthStep> {
         Ok(Accounts::poll(self, id).await?)
+    }
+
+    fn login_page(&self) -> Option<LoginPage> {
+        Some(LoginPage {
+            url: window_login::LOGIN_PAGE.to_owned(),
+            cookie_sites: window_login::COOKIE_SITES.iter().map(|s| (*s).to_owned()).collect(),
+            storage: window_login::STORED.iter().map(|s| (*s).to_owned()).collect(),
+        })
+    }
+
+    async fn finish_window(&self, id: &str, login: WindowLogin) -> Result<Option<AuthStep>> {
+        valid_id(id)?;
+        Ok(Accounts::finish_window(self, id, login).await?)
     }
 
     async fn connection(&self, id: &str) -> Result<Connection> {
@@ -365,8 +383,11 @@ mod tests {
         let (accounts, _) = accounts();
         let network: &dyn Network = &accounts;
         assert_eq!(network.network(), crm_chat_core::Network::Discord);
-        assert_eq!(network.login_kinds(), [LoginKind::Qr]);
-        assert!(network.login_page().is_none());
+        assert_eq!(network.login_kinds(), [LoginKind::Qr, LoginKind::Window]);
+        assert_eq!(
+            network.login_page().map(|page| page.url),
+            Some("https://discord.com/login".to_owned())
+        );
         let capabilities = network.capabilities();
         // The page's row for Discord (`web/src/networks.ts`).
         assert_eq!(capabilities.page_features(), ["voice"]);
@@ -378,6 +399,7 @@ mod tests {
             "pinMessages",
             "forums",
             "loginQr",
+            "loginWindow",
             "groups",
         ] {
             assert!(capabilities.has(name), "{name}");
@@ -390,7 +412,6 @@ mod tests {
             "forward",
             "ghost",
             "silent",
-            "loginWindow",
             "largeFiles",
         ] {
             assert!(!capabilities.has(name), "{name}");
@@ -398,10 +419,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn login_is_a_qr_code_only() {
+    async fn login_is_a_qr_code_or_discords_page() {
         let (accounts, root) = accounts();
         let network: &dyn Network = &accounts;
-        assert!(network.begin_login("a", LoginMethod::Window).await.is_err());
+        assert_eq!(
+            network.begin_login("a", LoginMethod::Window).await,
+            Ok(AuthStep::Window { id: "a".to_owned() })
+        );
+        // A window that has not logged in yet is no account.
+        let waiting = WindowLogin {
+            url: "https://discord.com/login".to_owned(),
+            cookies: Vec::new(),
+            identity: crm_chat_network::BrowserIdentity {
+                user_agent: "UA".to_owned(),
+                client_hints: Vec::new(),
+                accept_language: String::new(),
+                time_zone: String::new(),
+            },
+            stored: Default::default(),
+            late: false,
+        };
+        assert_eq!(network.finish_window("a", waiting).await, Ok(None));
         let phone = LoginMethod::Phone {
             phone: "+31600000000".to_owned(),
         };

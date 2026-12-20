@@ -104,11 +104,14 @@ async fn login(args: &Args) -> Result<(), String> {
     let session = if let Some(file) = option(&args.command, "--cookies") {
         let text = std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
         let cookies = CookieJar::import(&text, ".facebook.com").map_err(|e| e.to_string())?;
-        let mut identity = BrowserIdentity::default();
-        if let Some(agent) = option(&args.command, "--user-agent") {
-            identity.user_agent = agent;
-            identity.client_hints.clear();
-        }
+        // Cookies replayed as another browser than the one they came from
+        // are what Facebook's checks look for (the second session of A
+        // was logged out so): the browser's User-Agent is required, and
+        // its hints are made as that Chrome makes them.
+        let agent = option(&args.command, "--user-agent").ok_or(
+            "--cookies needs --user-agent: the User-Agent of the browser the cookies came from",
+        )?;
+        let identity = BrowserIdentity::from_user_agent(&agent);
         Session::from_cookies(cookies, identity).map_err(|e| e.to_string())?
     } else {
         let chromium = option(&args.command, "--browser").unwrap_or_else(|| "chromium".to_owned());

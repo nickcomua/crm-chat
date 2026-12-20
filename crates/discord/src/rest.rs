@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, SET_COOKIE, USER_AGENT};
+use http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, SET_COOKIE};
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use reqwest::{Method, Response, StatusCode};
 use serde::de::DeserializeOwned;
@@ -18,7 +18,7 @@ use url::Url;
 
 use crate::error::{Error, Result};
 use crate::model::UploadMedia;
-use crate::properties::{self, web_headers, ClientProperties, WEB_USER_AGENT};
+use crate::properties::{self, cross_site_headers, web_headers, ClientProperties, RequestContext, WebIdentity};
 use crate::proto::gateway::WirePrivateChannel;
 use crate::proto::rest::{
     AckRequest, AckResponse, AllowedMentionsRequest, AttachmentUploadSlot,
@@ -27,7 +27,7 @@ use crate::proto::rest::{
     EditMessageRequest, ExperimentsResponse, MessageAttachmentRequest, MessageReferenceRequest,
     RefreshUrlsRequest, RefreshUrlsResponse, RemoteAuthLoginRequest, RemoteAuthLoginResponse,
 };
-use crate::session::{now_unix_secs, Session};
+use crate::session::{now_unix_secs, Session, SessionStore};
 use crate::snowflake;
 use crate::tls;
 use crate::voice;
@@ -51,10 +51,14 @@ pub struct RestClient {
     session: Arc<Mutex<Option<Session>>>,
     preauth_cookies: Arc<Mutex<BTreeMap<String, String>>>,
     preauth_fingerprint: Arc<Mutex<Option<String>>>,
+    preauth_installation: Arc<Mutex<Option<String>>>,
     rate_limits: Arc<Mutex<RateLimitState>>,
     fallback_build_number: Arc<Mutex<u64>>,
     locale: String,
     timezone: String,
+    /// Where the session is kept: a 401 reads it again, in case another
+    /// client of this account (a second process) took a rotated token.
+    store: Option<SessionStore>,
 }
 
 impl RestClient {
@@ -68,10 +72,12 @@ impl RestClient {
             session: Arc::new(Mutex::new(None)),
             preauth_cookies: Arc::new(Mutex::new(BTreeMap::new())),
             preauth_fingerprint: Arc::new(Mutex::new(None)),
+            preauth_installation: Arc::new(Mutex::new(None)),
             rate_limits: Arc::new(Mutex::new(RateLimitState::default())),
             fallback_build_number: Arc::new(Mutex::new(properties::FALLBACK_CLIENT_BUILD_NUMBER)),
             locale: "en-US".to_owned(),
             timezone: "UTC".to_owned(),
+            store: None,
         })
     }
 
@@ -88,10 +94,12 @@ impl RestClient {
             session: Arc::new(Mutex::new(Some(session))),
             preauth_cookies: Arc::new(Mutex::new(BTreeMap::new())),
             preauth_fingerprint: Arc::new(Mutex::new(None)),
+            preauth_installation: Arc::new(Mutex::new(None)),
             rate_limits: Arc::new(Mutex::new(RateLimitState::default())),
             fallback_build_number: Arc::new(Mutex::new(build_num)),
             locale,
             timezone,
+            store: None,
         })
     }
 
@@ -111,10 +119,39 @@ impl RestClient {
         *self.session.lock().await = Some(session);
     }
 
+    /// Keeps the session in `store` too: a refused token is read from there
+    /// again before the account counts as logged out.
+    pub fn with_store(mut self, store: SessionStore) -> Self {
+        self.store = Some(store);
+        self
+    }
+
+    /// Changes the session in place (the token READY rotated, the auth
+    /// session's hash) and answers the session as it is now. The Gateway and
+    /// this client share it, so both use the same token at once.
+    pub async fn update_session<F: FnOnce(&mut Session)>(&self, change: F) -> Option<Session> {
+        let mut guard = self.session.lock().await;
+        let session = guard.as_mut()?;
+        change(session);
+        Some(session.clone())
+    }
+
+    /// The browser this client presents.
+    pub async fn identity(&self) -> WebIdentity {
+        self.session
+            .lock()
+            .await
+            .as_ref()
+            .map(|s| s.identity.clone())
+            .unwrap_or_default()
+    }
+
     /// Discovers the current `client_build_number` from `https://discord.com/login` assets
     /// and caches it in the active session (if any).
     pub async fn refresh_client_build_number(&self) -> Result<u64> {
-        let build = properties::fetch_client_build_number(&self.raw_http).await?;
+        let identity = self.identity().await;
+        let build =
+            properties::fetch_client_build_number(&self.raw_http, &identity, &self.locale).await?;
         *self.fallback_build_number.lock().await = build;
         if let Some(sess) = self.session.lock().await.as_mut() {
             sess.client_build_number = build;
@@ -125,9 +162,9 @@ impl RestClient {
 
     /// Returns the active `ClientProperties` (consistent across REST and Gateway `IDENTIFY`).
     pub async fn client_properties(&self) -> ClientProperties {
-        let sess = self.session.lock().await;
-        if let Some(s) = sess.as_ref() {
-            ClientProperties::web(s.client_build_number, &s.locale)
+        let mut sess = self.session.lock().await;
+        if let Some(s) = sess.as_mut() {
+            s.client_properties()
         } else {
             let build = *self.fallback_build_number.lock().await;
             ClientProperties::web(build, &self.locale)
@@ -141,7 +178,7 @@ impl RestClient {
             .request_json(
                 Method::GET,
                 "GET /experiments",
-                "/experiments",
+                "/experiments?with_guild_experiments=true",
                 Option::<&()>::None,
                 false,
             )
@@ -152,7 +189,14 @@ impl RestClient {
                 sess.fingerprint = Some(fp.clone());
             }
         }
+        if let Some(installation) = resp.installation.as_ref().filter(|i| !i.is_empty()) {
+            *self.preauth_installation.lock().await = Some(installation.clone());
+            if let Some(sess) = self.session.lock().await.as_mut() {
+                sess.installation_id = Some(installation.clone());
+            }
+        }
         Ok(resp)
+
     }
 
     /// Exchanges a Remote Auth v2 `pending_login` ticket for an RSA-encrypted user token.
@@ -559,7 +603,7 @@ impl RestClient {
         let put_resp = self
             .raw_http
             .put(&target.upload_url)
-            .header(USER_AGENT, WEB_USER_AGENT)
+            .headers(cross_site_headers(&self.identity().await, &self.locale))
             .header(CONTENT_TYPE, mime)
             .body(bytes.to_vec())
             .send()
@@ -618,7 +662,7 @@ impl RestClient {
         let first = self
             .raw_http
             .get(&effective_url)
-            .header(USER_AGENT, WEB_USER_AGENT)
+            .headers(cross_site_headers(&self.identity().await, &self.locale))
             .send()
             .await?;
 
@@ -637,7 +681,7 @@ impl RestClient {
                 let retry = self
                     .raw_http
                     .get(new_url)
-                    .header(USER_AGENT, WEB_USER_AGENT)
+                    .headers(cross_site_headers(&self.identity().await, &self.locale))
                     .send()
                     .await?;
                 if retry.status().is_success() {
@@ -818,11 +862,13 @@ impl RestClient {
         auth: bool,
     ) -> Result<Response> {
         let url = format!("{API_BASE}{path}");
+        let mut reread = false;
 
         for attempt in 0..3u8 {
             self.wait_for_bucket(route_key).await;
 
             let (headers, auth_token, cookie_header) = self.build_request_headers(auth).await?;
+            let sent_token = auth_token.clone();
             let mut req = self.http.request(method.clone(), &url).headers(headers);
             if let Some(tok) = auth_token {
                 req = req.header(AUTHORIZATION, tok);
@@ -878,6 +924,13 @@ impl RestClient {
             }
 
             if status == StatusCode::UNAUTHORIZED {
+                // Another client of this account may hold a newer token (READY
+                // rotates it): take the saved one and ask once more before
+                // the login counts as over.
+                if auth && !reread && self.adopt_saved_token(sent_token.as_deref()).await {
+                    reread = true;
+                    continue;
+                }
                 return Err(Error::Unauthorized(truncate(&body_text, 300)));
             }
 
@@ -926,55 +979,77 @@ impl RestClient {
         })
     }
 
+    /// After a 401: whether the saved session has a token other than the one
+    /// refused, now taken into use.
+    async fn adopt_saved_token(&self, refused: Option<&str>) -> bool {
+        let Some(store) = &self.store else {
+            return false;
+        };
+        let Ok(Some(saved)) = store.load().await else {
+            return false;
+        };
+        if refused == Some(saved.token.as_str()) || saved.token.is_empty() {
+            return false;
+        }
+        let mut guard = self.session.lock().await;
+        match guard.as_mut() {
+            Some(session) if session.user_id == saved.user_id || session.user_id.is_empty() => {
+                session.token = saved.token;
+                true
+            }
+            _ => false,
+        }
+    }
+
     async fn build_request_headers(
         &self,
         auth: bool,
     ) -> Result<(http::HeaderMap, Option<String>, Option<String>)> {
-        let sess_guard = self.session.lock().await;
-        let (build_num, locale, timezone, fingerprint, token, cookies) =
-            if let Some(s) = sess_guard.as_ref() {
-                (
-                    s.client_build_number,
-                    s.locale.clone(),
-                    s.timezone.clone(),
-                    s.fingerprint.clone(),
-                    auth.then(|| s.token.clone()),
-                    s.cookie_header(),
-                )
-            } else {
-                if auth {
-                    return Err(Error::Unauthorized("no session token loaded".to_owned()));
-                }
-                let build_num = *self.fallback_build_number.lock().await;
-                let fp = self.preauth_fingerprint.lock().await.clone();
-                let preauth_cookie_header = {
-                    let cookies = self.preauth_cookies.lock().await;
-                    if cookies.is_empty() {
-                        None
-                    } else {
-                        Some(
-                            cookies
-                                .iter()
-                                .map(|(k, v)| format!("{k}={v}"))
-                                .collect::<Vec<_>>()
-                                .join("; "),
-                        )
-                    }
-                };
-                (
-                    build_num,
-                    self.locale.clone(),
-                    self.timezone.clone(),
-                    fp,
-                    None,
-                    preauth_cookie_header,
-                )
-            };
+        let mut sess_guard = self.session.lock().await;
+        if let Some(s) = sess_guard.as_mut() {
+            let props = s.client_properties();
+            let headers = web_headers(
+                &props,
+                &s.identity,
+                &RequestContext {
+                    locale: &s.locale,
+                    timezone: &s.timezone,
+                    fingerprint: s.fingerprint.as_deref(),
+                    installation_id: s.installation_id.as_deref(),
+                },
+            )?;
+            return Ok((headers, auth.then(|| s.token.clone()), s.cookie_header()));
+        }
         drop(sess_guard);
-
-        let props = ClientProperties::web(build_num, &locale);
-        let headers = web_headers(&props, &locale, &timezone, fingerprint.as_deref())?;
-        Ok((headers, token, cookies))
+        if auth {
+            return Err(Error::Unauthorized("no session token loaded".to_owned()));
+        }
+        let build_num = *self.fallback_build_number.lock().await;
+        let fingerprint = self.preauth_fingerprint.lock().await.clone();
+        let installation = self.preauth_installation.lock().await.clone();
+        let cookies = {
+            let cookies = self.preauth_cookies.lock().await;
+            (!cookies.is_empty()).then(|| {
+                cookies
+                    .iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            })
+        };
+        let identity = WebIdentity::default();
+        let props = ClientProperties::new(&identity, build_num, &self.locale, None);
+        let headers = web_headers(
+            &props,
+            &identity,
+            &RequestContext {
+                locale: &self.locale,
+                timezone: &self.timezone,
+                fingerprint: fingerprint.as_deref(),
+                installation_id: installation.as_deref(),
+            },
+        )?;
+        Ok((headers, None, cookies))
     }
 
     async fn wait_for_bucket(&self, route_key: &str) {
@@ -1164,5 +1239,64 @@ mod tests {
         assert!(!is_cdn_url_expired(
             "https://cdn.discordapp.com/avatars/1/hash.png?size=128"
         ));
+    }
+}
+
+#[cfg(test)]
+mod token_tests {
+    use super::*;
+
+    fn session(token: &str) -> Session {
+        Session::new(token.into(), "1".into(), "me".into(), None, None, 698_700)
+    }
+
+    #[tokio::test]
+    async fn a_refused_token_is_swapped_for_the_saved_one_once() {
+        let dir = std::env::temp_dir().join(format!(
+            "crm-chat-discord-token-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        let store = SessionStore::new(&dir);
+        let rest = RestClient::with_session(session("old"))
+            .expect("rest")
+            .with_store(store.clone());
+        // Nothing saved: the refusal stands.
+        assert!(!rest.adopt_saved_token(Some("old")).await);
+        // The same token saved: still refused.
+        store.save(&session("old")).await.expect("saved");
+        assert!(!rest.adopt_saved_token(Some("old")).await);
+        // Another client of the account saved the token READY gave it.
+        store.save(&session("rotated")).await.expect("saved");
+        assert!(rest.adopt_saved_token(Some("old")).await);
+        assert_eq!(rest.session_snapshot().await.expect("session").token, "rotated");
+        // Another account's session is never taken.
+        let mut other = session("theirs");
+        other.user_id = "2".into();
+        store.save(&other).await.expect("saved");
+        assert!(!rest.adopt_saved_token(Some("rotated")).await);
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+    }
+
+    #[tokio::test]
+    async fn requests_present_the_sessions_browser_and_heartbeat_session() {
+        let mut s = session("t");
+        s.installation_id = Some("inst".into());
+        let rest = RestClient::with_session(s).expect("rest");
+        let (headers, token, _) = rest.build_request_headers(true).await.expect("headers");
+        assert_eq!(token.as_deref(), Some("t"));
+        assert_eq!(headers["x-installation-id"], "inst");
+        let props: ClientProperties = serde_json::from_slice(
+            &base64::Engine::decode(
+                &base64::engine::general_purpose::STANDARD,
+                headers["x-super-properties"].to_str().unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let kept = rest.session_snapshot().await.unwrap().heartbeat_session.unwrap();
+        assert_eq!(props.client_heartbeat_session_id.as_deref(), Some(kept.uuid.as_str()));
+        assert_eq!(props.browser_user_agent, headers["user-agent"].to_str().unwrap());
     }
 }

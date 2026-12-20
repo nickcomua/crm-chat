@@ -13,6 +13,8 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+use crm_chat_network::browser::{self, ChromeBrand, Platform};
+
 use super::cookies::CookieJar;
 use crate::Error;
 
@@ -36,19 +38,22 @@ fn default_language() -> String {
     "en-US,en;q=0.9".to_owned()
 }
 
+/// The client hints Chrome sends on every request, asked for or not.
+fn is_default_hint(name: &str) -> bool {
+    ["sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform"]
+        .iter()
+        .any(|hint| hint.eq_ignore_ascii_case(name))
+}
+
 impl Default for BrowserIdentity {
-    /// Chromium 158 on Linux, the browser the development login uses.
+    /// Chromium on Linux at the version the clients present
+    /// (`crm_chat_network::browser::CHROME_MAJOR`), the browser the
+    /// development login uses.
     fn default() -> Self {
+        let user_agent = browser::chrome_user_agent(browser::CHROME_MAJOR, Platform::Linux);
         Self {
-            user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36".to_owned(),
-            client_hints: vec![
-                (
-                    "sec-ch-ua".to_owned(),
-                    r#""Not.A/Brand";v="24", "Chromium";v="158""#.to_owned(),
-                ),
-                ("sec-ch-ua-mobile".to_owned(), "?0".to_owned()),
-                ("sec-ch-ua-platform".to_owned(), r#""Linux""#.to_owned()),
-            ],
+            client_hints: browser::client_hints(&user_agent, ChromeBrand::Chromium),
+            user_agent,
             accept_language: default_language(),
         }
     }
@@ -65,43 +70,61 @@ impl BrowserIdentity {
         headers
     }
 
+    /// The headers of a request to `url_on_origin` (the site the session
+    /// is on) or elsewhere. The hints a site asked for with `Accept-CH`
+    /// (`sec-ch-ua-full-version-list`, `dpr`, …) go back to that site only;
+    /// the three Chrome sends everywhere go everywhere, as Chromium 159 does.
+    pub fn headers_for(&self, url_on_origin: bool) -> Vec<(String, String)> {
+        let mut headers = vec![
+            ("user-agent".to_owned(), self.user_agent.clone()),
+            ("accept-language".to_owned(), self.accept_language.clone()),
+        ];
+        headers.extend(
+            self.client_hints
+                .iter()
+                .filter(|(name, _)| url_on_origin || is_default_hint(name))
+                .cloned(),
+        );
+        headers
+    }
+
     /// A browser known only by its user agent (a cookie file exported
     /// from it): Chrome's three default hints when it is Chrome, none
     /// otherwise.
     pub fn from_user_agent(user_agent: &str) -> Self {
-        let major = user_agent
-            .split("Chrome/")
-            .nth(1)
-            .and_then(|rest| rest.split('.').next())
-            .filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit()));
-        let platform = if user_agent.contains("Windows") {
-            "Windows"
-        } else if user_agent.contains("Mac OS X") {
-            "macOS"
-        } else if user_agent.contains("Android") {
-            "Android"
-        } else {
-            "Linux"
-        };
-        let client_hints = match major {
-            Some(major) => vec![
-                (
-                    "sec-ch-ua".to_owned(),
-                    format!(r#""Not.A/Brand";v="24", "Chromium";v="{major}""#),
-                ),
-                (
-                    "sec-ch-ua-mobile".to_owned(),
-                    if platform == "Android" { "?1" } else { "?0" }.to_owned(),
-                ),
-                ("sec-ch-ua-platform".to_owned(), format!("\"{platform}\"")),
-            ],
-            None => Vec::new(),
-        };
         Self {
             user_agent: user_agent.to_owned(),
-            client_hints,
+            // The GREASE brand and the order follow the version, as
+            // Chromium makes them (`crm_chat_network::browser`).
+            client_hints: browser::client_hints(user_agent, ChromeBrand::GoogleChrome),
             accept_language: default_language(),
         }
+    }
+
+    /// Whether the User-Agent and the client hints are one browser's.
+    pub fn agrees(&self) -> bool {
+        browser::hints_agree(&self.user_agent, &self.client_hints)
+    }
+
+    /// Hints that disagree with the User-Agent (none for a Chrome, or
+    /// another version's) are made again from it, as that Chrome sends
+    /// them; the User-Agent is what the server checks first. Answers
+    /// whether they changed.
+    pub fn repair(&mut self) -> bool {
+        if self.agrees() {
+            return false;
+        }
+        let chromium_only = self
+            .client_hints
+            .iter()
+            .any(|(n, v)| n.eq_ignore_ascii_case("sec-ch-ua") && !v.contains("Google Chrome"));
+        let brand = if chromium_only {
+            ChromeBrand::Chromium
+        } else {
+            ChromeBrand::GoogleChrome
+        };
+        self.client_hints = browser::client_hints(&self.user_agent, brand);
+        true
     }
 
     /// One client hint's value, by header name.
@@ -232,10 +255,10 @@ impl Http {
                 headers.insert(name, value);
             }
         };
-        for (name, value) in self.identity.headers() {
+        let same_site = url.host_str() == self.origin.host_str();
+        for (name, value) in self.identity.headers_for(same_site) {
             put(&name, &value);
         }
-        let same_site = url.host_str() == self.origin.host_str();
         match fetch {
             Fetch::Document => {
                 put("accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8");
@@ -391,7 +414,7 @@ mod tests {
         assert_eq!(identity.hint("sec-ch-ua-platform"), Some("\"Windows\""));
         assert_eq!(
             identity.hint("Sec-CH-UA"),
-            Some(r#""Not.A/Brand";v="24", "Chromium";v="157""#)
+            Some(r#""Not-A.Brand";v="99", "Google Chrome";v="157", "Chromium";v="157""#)
         );
         let firefox = BrowserIdentity::from_user_agent(
             "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",

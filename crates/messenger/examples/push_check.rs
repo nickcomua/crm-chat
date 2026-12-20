@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! cargo run -p crm-chat-messenger --example push_check -- register ADDRESS_JSON ACCOUNT
-//! cargo run -p crm-chat-messenger --example push_check -- send ACCOUNT CHAT_TITLE TEXT
+//! cargo run -p crm-chat-messenger --example push_check -- send ACCOUNT CHAT_TITLE_OR_ID TEXT
 //! ```
 //!
 //! `register` gives test account `ACCOUNT` (under
@@ -92,12 +92,20 @@ async fn main() -> Result<(), String> {
             let accounts = Accounts::new(&root, crm_chat_messenger::ReceiptPolicy::None);
             accounts.restore().await?;
             ready(&accounts, account).await?;
-            let chats = accounts.chat_previews(account).await?;
-            let chat = chats
-                .iter()
-                .find(|chat| chat.title == *title)
-                .ok_or("no chat with that title")?;
-            accounts.send_message(account, &chat.id, text, None).await?;
+            // A chat id as `chats` and network-half.json name it (`b:m:…`),
+            // for a chat the list does not show, or a title.
+            let chat_id = if title.starts_with(&format!("{account}:")) {
+                (*title).to_owned()
+            } else {
+                let chats = accounts.chat_previews(account).await?;
+                chats
+                    .iter()
+                    .find(|chat| chat.title == *title)
+                    .ok_or("no chat with that title")?
+                    .id
+                    .clone()
+            };
+            accounts.send_message(account, &chat_id, text, None).await?;
             println!(
                 "push check: sent at {} ms",
                 std::time::SystemTime::now()
