@@ -21,8 +21,8 @@
 //!   away after it, hence the longer [`catch_up_grace`](Network::catch_up_grace).
 //! - Capabilities: editing and deleting messages (what others delete is
 //!   kept, marked deleted), Saved Messages ("Message yourself"), muting,
-//!   making, leaving
-//!   and (by emptying and leaving) deleting groups. Voice messages are
+//!   pinning, archiving and marking chats unread, making, leaving and (by
+//!   emptying and leaving) deleting groups. Voice messages are
 //!   sendable; a video or GIF that is not MP4 goes as a document.
 
 use std::time::Duration;
@@ -32,8 +32,8 @@ use crm_chat_core::{
     PushAddress, SendOptions, Upload,
 };
 use crm_chat_network::{
-    DeletedMessages, Deletes, Edits, Error, GroupAdmin, LoginInput, LoginKind, LoginMethod, Mute,
-    Network, Result, SavedMessages,
+    Archive, DeletedMessages, Deletes, Edits, Error, GroupAdmin, LoginInput, LoginKind,
+    LoginMethod, MarkUnread, Mute, Network, PinChats, Result, SavedMessages,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -249,6 +249,18 @@ impl Network for Accounts {
     fn mute(&self) -> Option<&dyn Mute> {
         Some(self)
     }
+
+    fn pin_chats(&self) -> Option<&dyn PinChats> {
+        Some(self)
+    }
+
+    fn archive(&self) -> Option<&dyn Archive> {
+        Some(self)
+    }
+
+    fn mark_unread(&self) -> Option<&dyn MarkUnread> {
+        Some(self)
+    }
 }
 
 /// Edits go to this account's text messages, for 15 minutes after the
@@ -314,6 +326,37 @@ impl Mute for Accounts {
     }
 }
 
+/// WhatsApp pins in the main list only: a pin in the Archive pins there.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl PinChats for Accounts {
+    async fn set_pinned(
+        &self,
+        id: &str,
+        chat_id: &str,
+        pinned: bool,
+        _archived: bool,
+    ) -> Result<()> {
+        Ok(Accounts::set_pinned(self, id, chat_id, pinned).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Archive for Accounts {
+    async fn set_archived(&self, id: &str, chat_id: &str, archived: bool) -> Result<()> {
+        Ok(Accounts::set_archived(self, id, chat_id, archived).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl MarkUnread for Accounts {
+    async fn set_chat_read(&self, id: &str, chat_id: &str, read: bool) -> Result<()> {
+        Ok(Accounts::set_chat_read(self, id, chat_id, read).await?)
+    }
+}
+
 /// Groups are made with members' JIDs (`<number>@s.whatsapp.net`).
 /// WhatsApp has no deleting a group: [`delete_group`](GroupAdmin::delete_group)
 /// removes every other member and leaves, which leaves the group with no
@@ -362,7 +405,14 @@ mod tests {
         // The page's row for WhatsApp (`web/src/networks.ts`).
         assert_eq!(
             capabilities.page_features(),
-            ["mute", "savedMessages", "voice"]
+            [
+                "archive",
+                "pinChats",
+                "mute",
+                "markUnread",
+                "savedMessages",
+                "voice"
+            ]
         );
         for name in [
             "loginQr",

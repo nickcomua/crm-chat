@@ -894,6 +894,70 @@ impl WhatsApp {
             actions.unmute_chat(&jid).await
         };
         sent.map_err(wa_error)?;
+        self.change_chat(chat_id, |row| row.muted_until = if muted { -1 } else { 0 })
+    }
+
+    /// Pins a chat to the top of the list, or unpins it, on every device of
+    /// the account (an app state mutation, as [`set_muted`](Self::set_muted)).
+    pub async fn set_pinned(&self, chat_id: &str, pinned: bool) -> Result<(), Error> {
+        let client = self.ready_client().await?;
+        let jid = self.app_state_jid(&client, chat_id).await?;
+        let actions = client.chat_actions();
+        let sent = if pinned {
+            actions.pin_chat(&jid).await
+        } else {
+            actions.unpin_chat(&jid).await
+        };
+        sent.map_err(wa_error)?;
+        let at = view::now().max(1);
+        self.change_chat(chat_id, |row| row.pinned = if pinned { at } else { 0 })
+    }
+
+    /// Moves a chat to the Archive, or back, on every device of the account.
+    /// An archived chat is not pinned, as on the phone.
+    pub async fn set_archived(&self, chat_id: &str, archived: bool) -> Result<(), Error> {
+        let client = self.ready_client().await?;
+        let jid = self.app_state_jid(&client, chat_id).await?;
+        let actions = client.chat_actions();
+        let sent = if archived {
+            actions.archive_chat(&jid, None).await
+        } else {
+            actions.unarchive_chat(&jid, None).await
+        };
+        sent.map_err(wa_error)?;
+        self.change_chat(chat_id, |row| {
+            row.archived = archived;
+            if archived {
+                row.pinned = 0;
+            }
+        })
+    }
+
+    /// Marks a whole chat read, or unread as the phone's "Mark as unread"
+    /// does, on every device of the account.
+    pub async fn set_chat_read(&self, chat_id: &str, read: bool) -> Result<(), Error> {
+        let client = self.ready_client().await?;
+        let jid = self.app_state_jid(&client, chat_id).await?;
+        client
+            .chat_actions()
+            .mark_chat_as_read(&jid, read, None)
+            .await
+            .map_err(wa_error)?;
+        self.change_chat(chat_id, |row| {
+            if read {
+                row.unread = 0;
+            }
+            row.marked_unread = !read;
+        })
+    }
+
+    /// Changes a chat's row here after one of this account's app state
+    /// mutations: WhatsApp does not send one's own back.
+    fn change_chat(
+        &self,
+        chat_id: &str,
+        change: impl FnOnce(&mut store::ChatRow),
+    ) -> Result<(), Error> {
         let chat = self
             .inner
             .store
@@ -901,7 +965,7 @@ impl WhatsApp {
                 let Some(mut row) = db.chat(chat_id)? else {
                     return Ok(None);
                 };
-                row.muted_until = if muted { -1 } else { 0 };
+                change(&mut row);
                 db.put_chat(&row)?;
                 view::chat(db, &row).map(Some)
             })

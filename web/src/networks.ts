@@ -101,10 +101,17 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // Telegram has no message requests.
   telegram: every.filter(feature => feature !== 'requests'),
   // WhatsApp: voice messages (Opus in Ogg, as the page records them),
-  // "Message yourself" as Saved Messages, and muting. Next: polls, stickers,
-  // archive, pinChats, markUnread, autoDelete (disappearing messages), ghost
-  // (read receipts).
-  whatsapp: ['voice', 'savedMessages', 'mute'],
+  // "Message yourself" as Saved Messages, muting, pinning, archiving and
+  // marking chats unread. Next: polls, stickers, autoDelete (disappearing
+  // messages), ghost (read receipts).
+  whatsapp: [
+    'voice',
+    'savedMessages',
+    'mute',
+    'archive',
+    'pinChats',
+    'markUnread',
+  ],
   // Instagram: voice messages. Next: mute, markUnread, stickers, ghost.
   instagram: ['voice'],
   // Messenger: voice messages. Next: mute, markUnread, archive, polls,

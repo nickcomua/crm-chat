@@ -926,6 +926,41 @@ impl Accounts {
             .map_err(|error| error.to_string())
     }
 
+    /// Pins a chat to the top of the list, or unpins it.
+    pub async fn set_pinned(&self, id: &str, chat_id: &str, pinned: bool) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.whatsapp
+            .set_pinned(chat, pinned)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Moves a chat to the Archive, or back.
+    pub async fn set_archived(
+        &self,
+        id: &str,
+        chat_id: &str,
+        archived: bool,
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.whatsapp
+            .set_archived(chat, archived)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Marks a whole chat read, or unread.
+    pub async fn set_chat_read(&self, id: &str, chat_id: &str, read: bool) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.whatsapp
+            .set_chat_read(chat, read)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     /// Replaces the text of one of this account's messages.
     pub async fn edit_message(
         &self,
