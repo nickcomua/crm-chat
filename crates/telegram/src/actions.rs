@@ -328,16 +328,30 @@ impl Client {
     /// `networkTypeOther`): TDLib reports waiting for the network, holds
     /// what is sent meanwhile, and connects again by itself. TDLib owns its
     /// sockets, so this is how a test drops them (the network half's
-    /// `drop_connections`).
+    /// `drop_connections`). Only the latest cut gives the network back: an
+    /// earlier cut's return must not end a later loss early.
     #[cfg(all(feature = "testing", not(target_os = "emscripten")))]
     pub async fn drop_connections(&self, id: &str) -> Result<(), String> {
+        use std::collections::HashMap;
+        use std::sync::{Mutex, PoisonError};
+        static CUTS: Mutex<Option<HashMap<i32, u64>>> = Mutex::new(None);
+        let latest = |client_id: i32, next: bool| {
+            let mut cuts = CUTS.lock().unwrap_or_else(PoisonError::into_inner);
+            let count = cuts.get_or_insert_with(HashMap::new).entry(client_id).or_default();
+            *count += u64::from(next);
+            *count
+        };
         let client_id = self.ready_client(id)?;
+        let cut = latest(client_id, true);
         functions::set_network_type(Some(enums::NetworkType::None), client_id)
             .await
             .map_err(public_error)?;
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(8)).await;
-            let _ = functions::set_network_type(Some(enums::NetworkType::Other), client_id).await;
+            if latest(client_id, false) == cut {
+                let _ =
+                    functions::set_network_type(Some(enums::NetworkType::Other), client_id).await;
+            }
         });
         Ok(())
     }
