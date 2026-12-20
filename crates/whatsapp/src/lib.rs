@@ -765,6 +765,10 @@ impl WhatsApp {
             return Err(Error::NoMedia);
         };
         let path = dir.join(file_name(message_id, &media));
+        // One download of a file at a time: a second asks while the first
+        // writes the same partial file, and finds it whole once it is.
+        let lock = download_lock(&path);
+        let _held = lock.lock().await;
         if let Ok(existing) = std::fs::metadata(&path) {
             if media.size == 0 || existing.len() == media.size {
                 return Ok(path);
@@ -893,6 +897,22 @@ pub fn dialog_id(phone: &str) -> Option<String> {
     (!digits.is_empty()).then(|| format!("{digits}@s.whatsapp.net"))
 }
 
+/// The lock of the download into `path`, while one is wanted.
+fn download_lock(path: &Path) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: std::sync::Mutex<
+        Option<std::collections::HashMap<PathBuf, std::sync::Weak<tokio::sync::Mutex<()>>>>,
+    > = std::sync::Mutex::new(None);
+    let mut locks = LOCKS.lock().unwrap_or_else(|poison| poison.into_inner());
+    let locks = locks.get_or_insert_with(Default::default);
+    locks.retain(|_, lock| lock.strong_count() > 0);
+    if let Some(lock) = locks.get(path).and_then(std::sync::Weak::upgrade) {
+        return lock;
+    }
+    let lock = Arc::new(tokio::sync::Mutex::new(()));
+    locks.insert(path.to_owned(), Arc::downgrade(&lock));
+    lock
+}
+
 fn parse_chat(chat_id: &str) -> Result<Jid, Error> {
     ids::parse(chat_id).ok_or_else(|| Error::NoChat(chat_id.to_owned()))
 }
@@ -969,6 +989,13 @@ fn mime_of(name: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_has_one_download_lock_while_it_is_held() {
+        let a = download_lock(Path::new("/files/a.pdf"));
+        assert!(Arc::ptr_eq(&a, &download_lock(Path::new("/files/a.pdf"))));
+        assert!(!Arc::ptr_eq(&a, &download_lock(Path::new("/files/b.pdf"))));
+    }
 
     fn media(kind: MediaKind, mime: &str, name: &str) -> Media {
         Media {
