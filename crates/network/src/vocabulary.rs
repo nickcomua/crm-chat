@@ -52,6 +52,7 @@
 //! | `voice` | `MediaKind::Voice` in [`Network::sendable`] | yes |
 //! | `roundVideo` | `MediaKind::VideoNote` in [`Network::sendable`] | yes |
 //! | `push` | [`Network::pushes`] | |
+//! | `nativePush` | [`Network::fcm_sender`] is `Some` | |
 //! | `pushContent` | [`Network::push_content`] | |
 //! | `readPush` | [`Network::read_push`] | |
 //! | `readReceipts` | [`Network::read_receipts`] | |
@@ -125,6 +126,7 @@ pub const GHOST: &str = "ghost";
 pub const VOICE: &str = "voice";
 pub const ROUND_VIDEO: &str = "roundVideo";
 pub const PUSH: &str = "push";
+pub const NATIVE_PUSH: &str = "nativePush";
 pub const PUSH_CONTENT: &str = "pushContent";
 pub const READ_PUSH: &str = "readPush";
 pub const READ_RECEIPTS: &str = "readReceipts";
@@ -150,7 +152,7 @@ pub const THIRD_ACCOUNT: &str = "thirdAccount";
 pub const TEST_ONLY: [&str; 2] = [SECOND_SESSION, THIRD_ACCOUNT];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 56] = [
+pub const ALL: [&str; 57] = [
     EDIT,
     DELETE,
     DELETE_CHAT,
@@ -192,6 +194,7 @@ pub const ALL: [&str; 56] = [
     VOICE,
     ROUND_VIDEO,
     PUSH,
+    NATIVE_PUSH,
     PUSH_CONTENT,
     READ_PUSH,
     READ_RECEIPTS,
@@ -238,7 +241,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 56] = [
+        let pairs: [(&'static str, bool); 57] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (DELETE_CHAT, network.delete_chats().is_some()),
@@ -280,6 +283,7 @@ impl Capabilities {
             (VOICE, sendable.contains(&MediaKind::Voice)),
             (ROUND_VIDEO, sendable.contains(&MediaKind::VideoNote)),
             (PUSH, network.pushes()),
+            (NATIVE_PUSH, network.fcm_sender().is_some()),
             (PUSH_CONTENT, network.push_content()),
             (READ_PUSH, network.read_push()),
             (READ_RECEIPTS, network.read_receipts()),

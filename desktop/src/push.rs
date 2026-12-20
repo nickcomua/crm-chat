@@ -92,10 +92,12 @@ mod android {
         let data_dir = text(&mut env, &data_dir);
         let account = text(&mut env, &account);
         let endpoint = text(&mut env, &endpoint);
-        let address = (!endpoint.is_empty()).then(|| crm_chat_telegram::PushAddress {
-            endpoint,
-            p256dh: text(&mut env, &p256dh),
-            auth: text(&mut env, &auth),
+        let address = (!endpoint.is_empty()).then(|| {
+            crm_chat_core::PushAddress::from(crm_chat_core::WebPushAddress {
+                endpoint,
+                p256dh: text(&mut env, &p256dh),
+                auth: text(&mut env, &auth),
+            })
         });
         let outcome = crate::telegram_at(root(&data_dir)).and_then(|client| {
             tauri::async_runtime::block_on(client.set_push_address(&account, address))
@@ -284,10 +286,12 @@ mod android {
         let network = text(&mut env, &network);
         let account = text(&mut env, &account);
         let endpoint = text(&mut env, &endpoint);
-        let address = (!endpoint.is_empty()).then(|| crm_chat_core::PushAddress {
-            endpoint,
-            p256dh: text(&mut env, &p256dh),
-            auth: text(&mut env, &auth),
+        let address = (!endpoint.is_empty()).then(|| {
+            crm_chat_core::PushAddress::from(crm_chat_core::WebPushAddress {
+                endpoint,
+                p256dh: text(&mut env, &p256dh),
+                auth: text(&mut env, &auth),
+            })
         });
         if let Some(on) = on_trait(&data_dir, &network) {
             let outcome = tauri::async_runtime::block_on(crate::notifier::address(

@@ -53,6 +53,9 @@ pub struct MockNetwork {
 /// The mock's name, for logs and reports.
 pub const NAME: &str = "mock";
 
+/// The FCM sender the mock says it sends from.
+pub const MOCK_FCM_SENDER: &str = "mock";
+
 /// Media the mock sends: every kind but stickers (those go through
 /// `Stickers`).
 const SENDABLE: &[MediaKind] = &[
@@ -982,6 +985,11 @@ impl Network for MockNetwork {
 
     fn pushes(&self) -> bool {
         true
+    }
+    /// Takes an FCM token for sender `mock` as well; its pushes are
+    /// recorded (`fcm:<token>`), not delivered.
+    fn fcm_sender(&self) -> Option<String> {
+        Some(MOCK_FCM_SENDER.to_owned())
     }
     fn push_content(&self) -> bool {
         true

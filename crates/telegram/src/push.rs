@@ -25,7 +25,7 @@ use crate::{public_error, rt, Client, Shared};
 
 // The address is kept in the account's folder, so that a login finishing
 // later registers it.
-use crm_chat_core::{Notice, NoticeGroup, PushAddress};
+use crm_chat_core::{FcmToken, Notice, NoticeGroup, PushAddress, WebPushAddress};
 
 /// The notification groups TDLib has told a client of.
 #[derive(Default)]
@@ -97,7 +97,9 @@ pub(crate) fn record(shared: &Shared, client_id: i32, update: Update) -> Option<
                 group.notifications.retain(|old| old.id != added.id);
                 group.notifications.push(added);
             }
-            group.notifications.sort_by_key(|notification| notification.id);
+            group
+                .notifications
+                .sort_by_key(|notification| notification.id);
             if group.notifications.is_empty() {
                 groups.groups.remove(&update.notification_group_id);
             }
@@ -219,12 +221,18 @@ impl Client {
         address: Option<PushAddress>,
     ) -> Result<(), String> {
         crate::valid_account_id(id)?;
+        if let Some(address) = &address {
+            // An FCM token Telegram cannot send to is refused here, before
+            // it replaces an address that works.
+            device_token(address, fcm_sender())?;
+        }
         let directory = self.root.join(id);
         let saved = address.clone();
-        rt::blocking(move || {
+        let before = rt::blocking(move || {
             if !directory.is_dir() {
                 return Err("no such account".to_owned());
             }
+            let before = saved_address(&directory);
             let path = directory.join(ADDRESS_FILE);
             match saved {
                 Some(address) => serde_json::to_string(&address)
@@ -232,22 +240,18 @@ impl Client {
                     .and_then(|text| {
                         std::fs::write(path, text)
                             .map_err(|_| "could not save the push address".to_owned())
-                    }),
+                    })?,
                 None => {
                     let _ = std::fs::remove_file(path);
-                    Ok(())
                 }
             }
+            Ok(before)
         })
         .await?;
         let Ok(client_id) = self.ready_client(id) else {
             return Ok(());
         };
-        let address = address.unwrap_or(PushAddress {
-            endpoint: String::new(),
-            p256dh: String::new(),
-            auth: String::new(),
-        });
+        let address = address.unwrap_or_else(|| forgetting(before.as_ref()));
         self.register_once(id, client_id, address).await
     }
 
@@ -433,20 +437,75 @@ impl Client {
     }
 }
 
+/// The Firebase project (sender) Telegram sends this app's FCM pushes from,
+/// when the build names one (`CRM_CHAT_TELEGRAM_FCM_SENDER`). Telegram
+/// keeps an FCM server credential per application (api_id), set up on
+/// Telegram's side; without one it cannot send to an FCM token, and the
+/// app gives Telegram a Web Push address instead
+/// (`docs/plans/android-native-push.md`).
+pub fn fcm_sender() -> Option<&'static str> {
+    option_env!("CRM_CHAT_TELEGRAM_FCM_SENDER").filter(|sender| !sender.is_empty())
+}
+
+/// What `registerDevice` is given for an address. An FCM token goes with
+/// `encrypt`: Telegram then encrypts the push with a key TDLib keeps, and
+/// `processPushNotification` reads it, so Google's servers carry no text.
+/// A token minted for a sender other than `sender` (the one Telegram sends
+/// from) is refused; an empty one (forgetting) is not checked.
+fn device_token(address: &PushAddress, sender: Option<&str>) -> Result<enums::DeviceToken, String> {
+    let fcm = match address {
+        PushAddress::WebPush(address) => {
+            return Ok(enums::DeviceToken::WebPush(types::DeviceTokenWebPush {
+                endpoint: address.endpoint.clone(),
+                p256dh_base64url: address.p256dh.clone(),
+                auth_base64url: address.auth.clone(),
+            }))
+        }
+        PushAddress::Fcm { fcm } => fcm,
+    };
+    if !fcm.token.is_empty() {
+        let Some(sender) = sender else {
+            return Err(
+                "Telegram has no FCM sender for this app; give it a Web Push address".into(),
+            );
+        };
+        if sender != fcm.sender {
+            return Err(format!(
+                "the FCM token is for sender {}, and Telegram sends from {sender}",
+                fcm.sender
+            ));
+        }
+    }
+    Ok(enums::DeviceToken::FirebaseCloudMessaging(
+        types::DeviceTokenFirebaseCloudMessaging {
+            token: fcm.token.clone(),
+            encrypt: true,
+        },
+    ))
+}
+
+/// The empty address that unregisters what was registered before, of the
+/// same kind: Telegram forgets a device by its token's kind.
+fn forgetting(before: Option<&PushAddress>) -> PushAddress {
+    match before {
+        Some(PushAddress::Fcm { fcm }) => PushAddress::from(FcmToken {
+            token: String::new(),
+            sender: fcm.sender.clone(),
+        }),
+        _ => PushAddress::from(WebPushAddress {
+            endpoint: String::new(),
+            p256dh: String::new(),
+            auth: String::new(),
+        }),
+    }
+}
+
 /// `registerDevice` with the address; an empty one unregisters.
 async fn register(client_id: i32, address: &PushAddress) -> Result<(), String> {
-    functions::register_device(
-        enums::DeviceToken::WebPush(types::DeviceTokenWebPush {
-            endpoint: address.endpoint.clone(),
-            p256dh_base64url: address.p256dh.clone(),
-            auth_base64url: address.auth.clone(),
-        }),
-        Vec::new(),
-        client_id,
-    )
-    .await
-    .map(|_| ())
-    .map_err(public_error)
+    functions::register_device(device_token(address, fcm_sender())?, Vec::new(), client_id)
+        .await
+        .map(|_| ())
+        .map_err(public_error)
 }
 
 async fn notice_group(
@@ -561,8 +620,9 @@ fn push_text(content: PushMessageContent) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{record, saved_address, PushAddress};
+    use super::{device_token, forgetting, record, saved_address, PushAddress};
     use crate::Shared;
+    use crm_chat_core::{FcmToken, WebPushAddress};
     use tdlib_rs::enums::{self, NotificationType, Update};
     use tdlib_rs::types;
 
@@ -631,11 +691,11 @@ mod tests {
         let directory = std::env::temp_dir().join(format!("crm-chat-push-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         assert_eq!(saved_address(&directory), None);
-        let address = PushAddress {
+        let address = PushAddress::from(WebPushAddress {
             endpoint: "https://push.example/wpush/v1/abc".into(),
             p256dh: "BKey".into(),
             auth: "secret".into(),
-        };
+        });
         std::fs::write(
             directory.join(super::ADDRESS_FILE),
             serde_json::to_string(&address).unwrap(),
@@ -643,5 +703,47 @@ mod tests {
         .unwrap();
         assert_eq!(saved_address(&directory), Some(address));
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    fn fcm(token: &str, sender: &str) -> PushAddress {
+        PushAddress::from(FcmToken {
+            token: token.into(),
+            sender: sender.into(),
+        })
+    }
+
+    #[test]
+    fn an_fcm_token_goes_encrypted_and_only_for_telegrams_sender() {
+        assert!(
+            device_token(&fcm("t", "1"), None).is_err(),
+            "no sender configured"
+        );
+        assert!(
+            device_token(&fcm("t", "1"), Some("2")).is_err(),
+            "another sender"
+        );
+        assert_eq!(
+            device_token(&fcm("t", "2"), Some("2")),
+            Ok(enums::DeviceToken::FirebaseCloudMessaging(
+                types::DeviceTokenFirebaseCloudMessaging {
+                    token: "t".into(),
+                    encrypt: true,
+                }
+            ))
+        );
+        assert!(
+            device_token(&fcm("", "1"), None).is_ok(),
+            "forgetting is not checked"
+        );
+    }
+
+    #[test]
+    fn forgetting_unregisters_the_kind_that_was_registered() {
+        assert_eq!(forgetting(Some(&fcm("t", "2"))), fcm("", "2"));
+        let web = forgetting(None);
+        assert_eq!(
+            web.web_push().map(|address| address.endpoint.as_str()),
+            Some("")
+        );
     }
 }

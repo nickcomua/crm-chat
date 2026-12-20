@@ -319,7 +319,10 @@ impl E2ee {
     /// standard base64 with padding). Encrypted chats are notified this
     /// way only; the page's `/push/register/service_worker/` is for the
     /// rest (`crate::push`).
-    pub async fn register_push(&self, address: &crm_chat_core::PushAddress) -> Result<(), Error> {
+    pub async fn register_push(
+        &self,
+        address: &crm_chat_core::WebPushAddress,
+    ) -> Result<(), Error> {
         use base64::Engine as _;
         let standard = |key: &str| {
             base64::engine::general_purpose::URL_SAFE_NO_PAD

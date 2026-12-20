@@ -355,6 +355,16 @@ pub trait Network: MaybeSendSync {
         false
     }
 
+    /// The FCM sender (Firebase project number) the network sends from when
+    /// it is given an FCM token: the app mints a token for this sender and
+    /// hands it to [`set_push_address`](Self::set_push_address) as
+    /// [`PushAddress::Fcm`] (`nativePush`). `None`, the default: Web Push
+    /// only, and an FCM token is refused, so the app gives the account a Web
+    /// Push address instead (`docs/plans/android-native-push.md`).
+    fn fcm_sender(&self) -> Option<String> {
+        None
+    }
+
     /// The push carries the message itself, so [`pushed`](Self::pushed)
     /// shows it without connecting (`pushContent`).
     fn push_content(&self) -> bool {

@@ -3,7 +3,7 @@ name = "crm-chat-webpush"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Web Push in Rust: P-256 keys, aesgcm and aes128gcm decryption, and a receiver on Mozilla's push service"
+description = "Web Push in Rust: P-256 keys, aesgcm and aes128gcm decryption, a receiver on Mozilla's push service, and the codec of Google's MCS push connection"
 
 [features]
 # The receiver (`autopush`): a WebSocket client for Mozilla's push service,
@@ -17,6 +17,7 @@ base64 = "0.23"
 getrandom = "0.3"
 hkdf = "0.13"
 p256 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdh", "std"] }
+prost = "0.14"
 sha2 = "0.11"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }

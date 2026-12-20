@@ -461,6 +461,7 @@ These decisions are settled. They bring `crates/network` in line with
    - `loginQr`, `loginCode`, `loginPassword` and `loginWindow` come from
      `Network::login_kinds() -> &[LoginKind]`. It is required, so every
      network declares how it logs in.
+   - `nativePush` comes from `fcm_sender()` answering `Some`.
    - `pushContent` comes from `push_content()`.
    - `readPush` comes from `read_push()`.
    - `readReceipts` comes from `read_receipts()`.

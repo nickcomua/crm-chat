@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
-use crm_chat_core::PushAddress;
+use crm_chat_core::{PushAddress, WebPushAddress};
 use serde::{Deserialize, Serialize};
 use whatsapp_rust::prelude::Client;
 use whatsapp_rust::request::InfoQuery;
@@ -39,14 +39,14 @@ const REGISTER_TIMEOUT: Duration = Duration::from_secs(20);
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Saved {
     /// Where the account's pushes are to go.
-    address: Option<PushAddress>,
+    address: Option<WebPushAddress>,
     /// The address WhatsApp was last given.
-    registered: Option<PushAddress>,
+    registered: Option<WebPushAddress>,
 }
 
 impl Saved {
     /// The address to give WhatsApp: one it has not been given yet.
-    fn to_register(&self) -> Option<&PushAddress> {
+    fn to_register(&self) -> Option<&WebPushAddress> {
         self.address
             .as_ref()
             .filter(|address| self.registered.as_ref() != Some(*address))
@@ -77,7 +77,7 @@ fn standard_base64(key: &str) -> Option<String> {
 }
 
 /// The `config` node of the registration.
-fn config_node(address: &PushAddress) -> Result<Node, String> {
+fn config_node(address: &WebPushAddress) -> Result<Node, String> {
     let auth =
         standard_base64(&address.auth).ok_or("the push address's auth key is not base64url")?;
     let p256dh =
@@ -91,7 +91,7 @@ fn config_node(address: &PushAddress) -> Result<Node, String> {
 }
 
 /// Gives WhatsApp the address.
-async fn register(client: &Client, address: &PushAddress) -> Result<(), String> {
+async fn register(client: &Client, address: &WebPushAddress) -> Result<(), String> {
     let config = config_node(address)?;
     let query = InfoQuery::set_ref(
         NAMESPACE,
@@ -147,6 +147,7 @@ impl Accounts {
         id: &str,
         address: Option<PushAddress>,
     ) -> Result<(), String> {
+        let address = PushAddress::web_push_only(address, "WhatsApp")?;
         let directory = self.account_dir(id)?;
         if !directory.is_dir() {
             return Err("no such account".into());
@@ -188,13 +189,13 @@ mod tests {
 
     /// A P-256 key (65 bytes) and an auth secret (16), base64url without
     /// padding as the connector gives them; both hold `-` and `_`.
-    fn address(endpoint: &str) -> PushAddress {
+    fn address(endpoint: &str) -> WebPushAddress {
         let url = base64::engine::general_purpose::URL_SAFE_NO_PAD;
         let mut key = vec![4, 0xfb, 0xff];
         key.extend(0..62);
         let mut auth = vec![0xfb, 0xff];
         auth.extend(0..14);
-        PushAddress {
+        WebPushAddress {
             endpoint: endpoint.into(),
             p256dh: url.encode(key),
             auth: url.encode(auth),
@@ -287,13 +288,13 @@ mod tests {
         let accounts = Accounts::new(&root);
         let first = address("https://push.example/1");
         assert!(accounts
-            .set_push_address("missing", Some(first.clone()))
+            .set_push_address("missing", Some(first.clone().into()))
             .await
             .is_err());
         assert!(accounts.set_push_address("../x", None).await.is_err());
         std::fs::create_dir_all(root.join("one")).unwrap();
         accounts
-            .set_push_address("one", Some(first.clone()))
+            .set_push_address("one", Some(first.clone().into()))
             .await
             .unwrap();
         let saved = load(&root.join("one"));

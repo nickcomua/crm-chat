@@ -19,7 +19,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crm_chat_core::PushAddress;
+use crm_chat_core::{PushAddress, WebPushAddress};
 use serde::{Deserialize, Serialize};
 
 use crate::diag::diag;
@@ -49,9 +49,9 @@ static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(())
 /// `push.json`: the address, and the one Facebook was last given.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Saved {
-    address: PushAddress,
+    address: WebPushAddress,
     #[serde(default)]
-    registered: Option<PushAddress>,
+    registered: Option<WebPushAddress>,
     /// Whether the encrypted chats were given it too (registrations
     /// before they were have this unset, and are sent again).
     #[serde(default)]
@@ -70,7 +70,7 @@ impl Saved {
     }
 
     /// The address, when Facebook has not been given it yet.
-    fn to_register(&self) -> Option<&PushAddress> {
+    fn to_register(&self) -> Option<&WebPushAddress> {
         Some(&self.address)
             .filter(|address| !self.encrypted || self.registered.as_ref() != Some(*address))
     }
@@ -85,6 +85,7 @@ impl Accounts {
         id: &str,
         address: Option<PushAddress>,
     ) -> Result<(), String> {
+        let address = PushAddress::web_push_only(address, "Messenger")?;
         valid_id(id)?;
         let dir = self.dir(id);
         if !Session::path(&dir).is_file() {
@@ -167,7 +168,7 @@ async fn register_saved(dir: &Path, client: &Client) -> Result<(), Error> {
 pub(crate) async fn register(
     http: &Http,
     graphql: &GraphQl,
-    address: &PushAddress,
+    address: &WebPushAddress,
 ) -> Result<(), Error> {
     let url = http.origin().join(PATH).expect("a fixed path joins");
     let headers = [
@@ -187,7 +188,7 @@ pub(crate) async fn register(
 
 /// The form: the page's usual fields, as mautrix-meta's `NewHTTPQuery` has
 /// them (`__aaid` but no `av`), and the address.
-fn form(params: Vec<(String, String)>, address: &PushAddress) -> Vec<(String, String)> {
+fn form(params: Vec<(String, String)>, address: &WebPushAddress) -> Vec<(String, String)> {
     // In mautrix-meta's order (its `PushKeys`).
     #[derive(Serialize)]
     struct Keys {
@@ -257,8 +258,8 @@ mod tests {
     use crate::meta::graphql::PageTokens;
     use crate::{BrowserIdentity, CookieJar, ReceiptPolicy};
 
-    fn address(endpoint: &str) -> PushAddress {
-        PushAddress {
+    fn address(endpoint: &str) -> WebPushAddress {
+        WebPushAddress {
             endpoint: endpoint.into(),
             p256dh: "BPk-key_1".into(),
             auth: "c2VjcmV0".into(),
@@ -370,7 +371,7 @@ mod tests {
         let accounts = Accounts::new(&root, ReceiptPolicy::None);
         let first = address("https://push.example/1");
         accounts
-            .set_push_address("a", Some(first.clone()))
+            .set_push_address("a", Some(first.clone().into()))
             .await
             .expect("kept");
         let saved = Saved::load(&dir).expect("saved");
@@ -385,7 +386,7 @@ mod tests {
         .expect("saves");
         let second = address("https://push.example/2");
         accounts
-            .set_push_address("a", Some(second.clone()))
+            .set_push_address("a", Some(second.clone().into()))
             .await
             .expect("kept");
         let saved = Saved::load(&dir).expect("saved");
@@ -394,7 +395,10 @@ mod tests {
         accounts.set_push_address("a", None).await.expect("forgot");
         assert!(!dir.join(FILE).exists());
         accounts.set_push_address("a", None).await.expect("forgot");
-        assert!(accounts.set_push_address("b", Some(second)).await.is_err());
+        assert!(accounts
+            .set_push_address("b", Some(second.into()))
+            .await
+            .is_err());
         assert!(accounts.set_push_address("../a", None).await.is_err());
         std::fs::remove_dir_all(root).expect("cleans up");
     }
