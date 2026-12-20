@@ -145,7 +145,7 @@ pub async fn run_one(run: Arc<Run>, dir: &Path, only: Option<&str>) -> Outcome {
                     return false;
                 }
                 if let Some(only) = &only {
-                    if !scenario.name.contains(only.as_str()) {
+                    if !only.split('|').any(|part| scenario.name.contains(part)) {
                         return false;
                     }
                 }
