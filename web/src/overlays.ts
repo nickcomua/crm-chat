@@ -1100,6 +1100,16 @@ export const settingsDialog = (model: Model, h: Html.H<Message>) =>
               Message.ToggledStreamer(),
               h,
             ),
+            model.androidApp
+              ? switchRow(
+                  bellIcon(h),
+                  'Native notifications',
+                  "Through Google's push service (FCM), as the official apps get them, for the networks that send it; the others keep using UnifiedPush (Sunup).",
+                  model.settings.nativePush === true,
+                  Message.ToggledNativePush(),
+                  h,
+                )
+              : null,
             switchRow(
               downloadIcon(h),
               'Download all chats in the background',

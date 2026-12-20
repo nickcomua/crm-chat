@@ -106,6 +106,77 @@ mod android {
         answer(&mut env, out)
     }
 
+    /// The FCM sender Telegram sends the accounts' pushes from, "" when it
+    /// sends none to this application (`docs/plans/android-native-push.md`).
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_fcmSender<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        data_dir: JString<'local>,
+    ) -> jstring {
+        let data_dir = text(&mut env, &data_dir);
+        let sender = crate::telegram_at(root(&data_dir))
+            .ok()
+            .and_then(|client| client.fcm_sender())
+            .unwrap_or_default()
+            .to_owned();
+        answer(&mut env, sender)
+    }
+
+    /// `account`'s pushes go to an FCM token minted for `sender`; an empty
+    /// token forgets it. "" or the error: on an error the app gives the
+    /// account a Web Push address instead.
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_fcmToken<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        data_dir: JString<'local>,
+        account: JString<'local>,
+        token: JString<'local>,
+        sender: JString<'local>,
+    ) -> jstring {
+        let data_dir = text(&mut env, &data_dir);
+        let account = text(&mut env, &account);
+        let token = text(&mut env, &token);
+        let address = (!token.is_empty()).then(|| {
+            crm_chat_core::PushAddress::from(crm_chat_core::FcmToken {
+                token,
+                sender: text(&mut env, &sender),
+            })
+        });
+        let outcome = crate::telegram_at(root(&data_dir)).and_then(|client| {
+            tauri::async_runtime::block_on(client.set_push_address(&account, address))
+        });
+        let out = done(outcome);
+        answer(&mut env, out)
+    }
+
+    /// An FCM push from Telegram (its data, as a JSON object): the account
+    /// it is for, found by its receiver id, handles it as `process` does.
+    /// `{"account": …, "groups": […]}` or `{"error": …}`.
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_fcmPush<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        data_dir: JString<'local>,
+        payload: JString<'local>,
+    ) -> jstring {
+        let data_dir = text(&mut env, &data_dir);
+        let payload = text(&mut env, &payload);
+        let outcome = crate::telegram_at(root(&data_dir)).and_then(|client| {
+            tauri::async_runtime::block_on(async {
+                let account = client.account_of_push(&payload).await?;
+                let groups = client.process_push(&account, &payload).await?;
+                Ok::<_, String>((account, groups))
+            })
+        });
+        let out = match outcome {
+            Ok((account, groups)) => json!({ "account": account, "groups": groups }).to_string(),
+            Err(error) => json!({ "error": error }).to_string(),
+        };
+        answer(&mut env, out)
+    }
+
     /// Reply from the notification of `group`.
     #[no_mangle]
     pub extern "system" fn Java_app_crmchat_android_TelegramPush_reply<'local>(

@@ -65,6 +65,7 @@ class PushWork : Service() {
 
   companion object {
     private const val ACTION_PUSH = "app.crmchat.android.PUSH"
+    private const val ACTION_FCM = "app.crmchat.android.FCM"
     private const val ACTION_REPLY = "app.crmchat.android.REPLY"
     private const val ACTION_READ = "app.crmchat.android.READ"
     private const val EXTRA_INSTANCE = "account"
@@ -93,6 +94,23 @@ class PushWork : Service() {
       } catch (error: Exception) {
         // Android refused a foreground start: do it here, while it lets us.
         Log.e(Pushes.LOG_TAG, "crm-chat: push work in the background: ${error.javaClass.simpleName}")
+        job(context, intent)?.let { worker.execute(it) }
+      }
+    }
+
+    /**
+     * An FCM push from Telegram, its data as JSON: TDLib finds the account
+     * it is for. Play Services lets a high-priority push start this
+     * foreground service.
+     */
+    fun fcm(context: Context, payload: String) {
+      val intent = Intent(context, PushWork::class.java)
+        .setAction(ACTION_FCM)
+        .putExtra(EXTRA_PAYLOAD, payload)
+      try {
+        androidx.core.content.ContextCompat.startForegroundService(context, intent)
+      } catch (error: Exception) {
+        Log.e(Pushes.LOG_TAG, "crm-chat: FCM push work in the background: ${error.javaClass.simpleName}")
         job(context, intent)?.let { worker.execute(it) }
       }
     }
@@ -163,6 +181,14 @@ class PushWork : Service() {
     private fun job(context: Context, intent: Intent): Runnable? {
       val app = context.applicationContext
       val data = dataDir(app)
+      if (intent.action == ACTION_FCM) {
+        val payload = intent.getStringExtra(EXTRA_PAYLOAD) ?: return null
+        return Runnable {
+          val started = System.currentTimeMillis()
+          Notices.show(app, TelegramPush.fcmPush(data, payload), Pushes.TELEGRAM)
+          Log.i(Pushes.LOG_TAG, "crm-chat: telegram FCM push handled in ${System.currentTimeMillis() - started} ms")
+        }
+      }
       val instance = intent.getStringExtra(EXTRA_INSTANCE) ?: return null
       val (network, account) = Pushes.instance(instance)
       val telegram = network == Pushes.TELEGRAM
