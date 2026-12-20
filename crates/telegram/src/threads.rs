@@ -628,9 +628,11 @@ impl Client {
     /// Creates a forum supergroup owned by the account.
     pub async fn create_forum(&self, id: &str, title: &str) -> Result<String, String> {
         let client_id = self.ready_client(id)?;
+        // A plain supergroup, then topics on: asked for a forum straight
+        // away, Telegram made the test accounts a broadcast channel.
         let enums::Chat::Chat(chat) = functions::create_new_supergroup_chat(
             title.to_owned(),
-            true,
+            false,
             false,
             String::new(),
             None,
@@ -640,7 +642,9 @@ impl Client {
         )
         .await
         .map_err(public_error)?;
-        Ok(format!("{id}:{}", chat.id))
+        let chat_id = format!("{id}:{}", chat.id);
+        self.make_forum(id, &chat_id).await?;
+        Ok(chat_id)
     }
 
     /// Turns topics on in a supergroup the account owns (a test fixture:
