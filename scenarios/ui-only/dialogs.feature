@@ -20,8 +20,12 @@ Feature: Polls, scheduling and channels as the page shows them
     Then the poll's menu has no Retract vote
     And the quiz says "Quiz"
 
-  @needs:polls
+  # Telegram's chat menu offers Create poll in groups and Saved Messages,
+  # not in a private chat with a person.
+  @needs:polls @needs:groups
   Scenario: The New poll dialog adds a field as the last option is typed
+    Given A and B are in the group "Test group"
+    And A has the group "Test group" open
     When A opens Create poll from the chat menu
     And A types the question and two options
     Then a third option field shows
