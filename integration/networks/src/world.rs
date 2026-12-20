@@ -193,6 +193,11 @@ pub struct World {
     pub network_lost: bool,
     /// When A last came online (restore).
     pub online_at: Instant,
+    /// What A had the moment `restore()` returned, before anything waited
+    /// on the network: its connection then and its chat list then. "before
+    /// A is connected" checks this, since a later look may find A already
+    /// connected.
+    pub restored: Option<(Connection, Vec<ChatPreview>)>,
     pub a_log: Log,
     a_pump: Option<JoinHandle<()>>,
     /// The chats A has open: incoming messages there are read at once.
@@ -358,6 +363,7 @@ impl World {
             online: false,
             network_lost: false,
             online_at: Instant::now(),
+            restored: None,
             a_log: Log::default(),
             a_pump: None,
             open: Arc::default(),
@@ -776,6 +782,11 @@ impl World {
             self.aid,
             accounts.iter().map(|a| &a.id).collect::<Vec<_>>()
         );
+        // Look at once, before the pump or a wait gives the client time to
+        // connect.
+        let state = self.a.connection(&self.aid).await?;
+        let previews = self.previews().await?;
+        self.restored = Some((state, previews));
         self.online = true;
         self.woken = false;
         self.online_at = Instant::now();

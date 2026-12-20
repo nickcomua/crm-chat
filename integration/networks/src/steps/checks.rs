@@ -142,15 +142,19 @@ pub async fn in_list(w: &mut World, a: Args, present: bool) -> Result<()> {
 pub async fn lists(w: &mut World, a: Args, before_connected: bool) -> Result<()> {
     let chat = a.chat(0)?;
     if before_connected {
-        // Read what the client has before it connects.
-        let state = w.a.connection(&w.aid).await?;
+        // What the client had the moment it was restored (`come_online`),
+        // before it could connect.
+        let (state, previews) = w
+            .restored
+            .clone()
+            .ok_or_else(|| anyhow!("A was not restored in this scenario"))?;
         ensure!(
             state != crm_chat_core::Connection::Ready,
-            "A is already connected ({state:?}): too late to look before it is"
+            "A was already connected when restored ({state:?}): too late to look before it was"
         );
         let id = w.a_chat(&chat).await?;
         ensure!(
-            w.previews().await?.iter().any(|row| row.id == id),
+            previews.iter().any(|row| row.id == id),
             "A's list does not have {chat} before connecting"
         );
         return Ok(());

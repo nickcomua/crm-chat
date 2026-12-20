@@ -25,8 +25,13 @@ Feature: Forwarding
     Then A's own notes list the chat with B as a source
     And the notes saved from the chat with B include "grouped note"
 
+  # B forwards its own message from a group, not from its own notes:
+  # Telegram puts no forward header on a message forwarded out of the
+  # sender's own Saved Messages (TDLib `create_message_forward_info`).
+  @needs:groups
   Scenario: B forwards a message to A
-    Given B has "from B's notes" in its own notes
-    When B forwards "from B's notes" to the chat with A
-    Then A sees "from B's notes" from B in the chat with B
-    And "from B's notes" shows it was forwarded from B
+    Given A and B are in the group "Test group"
+    And B sends "from the group" in the group "Test group"
+    When B forwards "from the group" to the chat with A
+    Then A sees "from the group" from B in the chat with B
+    And "from the group" shows it was forwarded from B
