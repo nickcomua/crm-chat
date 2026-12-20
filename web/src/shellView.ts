@@ -51,7 +51,7 @@ import {
   videoMessageIcon,
   voiceIcon,
 } from './icons'
-import { joinBar, joinable } from './join'
+import { joinBar, joinable, requestsButton, requestsList } from './join'
 import type { Model } from './main'
 import { avatar } from './mediaView'
 import { Message } from './message'
@@ -1176,77 +1176,80 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                 .class('px-4 py-2 text-sm text-[#9a9aa8]')
                 .children('Loading chats…')
             : null,
-          Array.match(chats, {
-            onEmpty: () =>
-              model.query.trim() !== ''
-                ? h.div
-                    .class(`${scrollClass} min-h-0 flex-1 overflow-y-auto`)
-                    .children(searchResults(model, chats, h))
-                : h.p
-                    .class('px-4 py-6 text-sm text-[#9a9aa8]')
-                    .attr('role', 'status')
-                    .children(
-                      emptyListText(model, tabNetwork(activeFolder(model))),
-                    ),
-            onNonEmpty: items =>
-              VirtualList(h, {
-                key: 'chat-list',
-                props: {
-                  count: items.length,
-                  itemSize: 72,
-                  keys: items.map(chat => chat.id),
-                  initialCount: 16,
-                },
-                view: virtualList =>
-                  virtualList
-                    .viewport(
-                      h.div.class(
-                        `${scrollClass} min-h-0 flex-1 overflow-y-auto px-2 py-2 md:rounded-b-2xl`,
-                      ),
-                    )
-                    .children(
-                      virtualList
-                        .list(h.ul.class('m-0 list-none p-0'))
+          model.archiveOpen ? null : requestsButton(model, h),
+          model.requests.open && !model.archiveOpen
+            ? requestsList(model, h)
+            : Array.match(chats, {
+                onEmpty: () =>
+                  model.query.trim() !== ''
+                    ? h.div
+                        .class(`${scrollClass} min-h-0 flex-1 overflow-y-auto`)
+                        .children(searchResults(model, chats, h))
+                    : h.p
+                        .class('px-4 py-6 text-sm text-[#9a9aa8]')
+                        .attr('role', 'status')
                         .children(
-                          virtualList.items.map(index => {
-                            const chat = items[index]!
-                            const selected = Option.match(
-                              model.maybeOpenChatId,
-                              {
-                                onNone: () => false,
-                                // A forum's topics and topics too.
-                                onSome: id => baseChatId(id) === chat.id,
-                              },
-                            )
-                            return (
-                              virtualList
-                                .item({ element: h.li.key(chat.id), index })
-                                .class(chatRowClass(selected))
-                                .on(
-                                  'click',
-                                  Message.ClickedChat({ id: chat.id }),
-                                )
-                                // A right click or a long press: pin, archive,
-                                // mute, read.
-                                .on(
-                                  'contextmenu',
-                                  ({ x, y }) =>
-                                    Message.OpenedChatMenu({
-                                      chatId: chat.id,
-                                      x,
-                                      y,
-                                    }),
-                                  { preventDefault: true },
-                                )
-                                .children(...chatRowContent(model, chat, h))
-                            )
-                          }),
+                          emptyListText(model, tabNetwork(activeFolder(model))),
                         ),
-                      // Telegram's own results follow the list's matches.
-                      searchResults(model, items, h),
-                    ),
+                onNonEmpty: items =>
+                  VirtualList(h, {
+                    key: 'chat-list',
+                    props: {
+                      count: items.length,
+                      itemSize: 72,
+                      keys: items.map(chat => chat.id),
+                      initialCount: 16,
+                    },
+                    view: virtualList =>
+                      virtualList
+                        .viewport(
+                          h.div.class(
+                            `${scrollClass} min-h-0 flex-1 overflow-y-auto px-2 py-2 md:rounded-b-2xl`,
+                          ),
+                        )
+                        .children(
+                          virtualList
+                            .list(h.ul.class('m-0 list-none p-0'))
+                            .children(
+                              virtualList.items.map(index => {
+                                const chat = items[index]!
+                                const selected = Option.match(
+                                  model.maybeOpenChatId,
+                                  {
+                                    onNone: () => false,
+                                    // A forum's topics and topics too.
+                                    onSome: id => baseChatId(id) === chat.id,
+                                  },
+                                )
+                                return (
+                                  virtualList
+                                    .item({ element: h.li.key(chat.id), index })
+                                    .class(chatRowClass(selected))
+                                    .on(
+                                      'click',
+                                      Message.ClickedChat({ id: chat.id }),
+                                    )
+                                    // A right click or a long press: pin, archive,
+                                    // mute, read.
+                                    .on(
+                                      'contextmenu',
+                                      ({ x, y }) =>
+                                        Message.OpenedChatMenu({
+                                          chatId: chat.id,
+                                          x,
+                                          y,
+                                        }),
+                                      { preventDefault: true },
+                                    )
+                                    .children(...chatRowContent(model, chat, h))
+                                )
+                              }),
+                            ),
+                          // Telegram's own results follow the list's matches.
+                          searchResults(model, items, h),
+                        ),
+                  }),
               }),
-          }),
         ),
       h.section
         .class(

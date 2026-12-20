@@ -52,7 +52,7 @@ import { deletedPanel } from './deletedView'
 import * as Details from './details'
 import { diag } from './diag'
 import * as Join from './join'
-import { InviteDialog, Membership } from './joinLink'
+import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
 import {
   LinkMediaState,
   initialLinkMedia,
@@ -282,6 +282,8 @@ export const Model = Schema.Struct({
   membership: Schema.Record(Schema.String, Membership),
   // An invite link's dialog.
   invite: Schema.Option(InviteDialog),
+  // The selected account's message requests (join.ts).
+  requests: Requests,
   // Temporary ids of sent messages that already got their server id.
   replacedIds: Schema.Array(Schema.String),
   // Each account's connection to Telegram.
@@ -546,16 +548,19 @@ const selectAccount = (
   $: Component.Step<Model, Message, never>,
   id: string,
 ): Component.Step<Model, Message, never> =>
-  storeDraft($).evolve({
-    selectedAccountId: id,
-    query: '',
-    draft: '',
-    maybeOpenChatId: Option.none(),
-    ...closedMenus,
-    ...leftChat,
-    audio: Option.none(),
-    viewer: Option.none(),
-  })
+  // The account's own message requests are asked for from now on.
+  Join.startRequests(
+    storeDraft($).evolve({
+      selectedAccountId: id,
+      query: '',
+      draft: '',
+      maybeOpenChatId: Option.none(),
+      ...closedMenus,
+      ...leftChat,
+      audio: Option.none(),
+      viewer: Option.none(),
+    }),
+  )
 
 /** What belongs to the open chat and goes when another one opens. */
 const leftChat = {
@@ -4057,6 +4062,8 @@ export const update = AppDef.update({
           )
           // A notification that started the app opens its chat.
           .run(Commands.TakeNotifiedChat.make())
+          // A restored account's message requests are asked for too.
+          .pipe(Join.startRequests)
       )
     }
     if (
@@ -4155,14 +4162,16 @@ export const update = AppDef.update({
   },
   SucceededRefresh: ($, { account, faces }) =>
     loadFiles(
-      $.evolve({
-        accounts: Array.map(current =>
-          current.id === account.id ? account : current,
-        ),
-        status: 'Ready',
-        faces: current =>
-          faces === undefined ? current : mergeFaces(current, faces),
-      }),
+      Join.startRequests(
+        $.evolve({
+          accounts: Array.map(current =>
+            current.id === account.id ? account : current,
+          ),
+          status: 'Ready',
+          faces: current =>
+            faces === undefined ? current : mergeFaces(current, faces),
+        }),
+      ),
       account.id,
       avatarFiles(faces ?? []),
     ),
@@ -5492,6 +5501,7 @@ export const initialModel: Model = {
   activity: noActivity,
   membership: {},
   invite: Option.none(),
+  requests: noRequests,
   replacedIds: [],
   connection: {},
   trouble: {},

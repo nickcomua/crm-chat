@@ -12,6 +12,9 @@
  *   the chat already; a public username opens its chat; a post opens its
  *   chat at the post. A link that leads nowhere says why; any other link
  *   opens outside, as before.
+ * - Message requests (networks with them): a stranger's chats wait apart
+ *   from the list, under "Message requests" over it, until Accept moves
+ *   one to the list.
  */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
@@ -31,10 +34,13 @@ import {
   isTelegramLink,
   joinByInvite,
   joinChat,
+  messageRequests,
+  noRequests,
   openTelegramLink,
 } from './joinLink'
 import type { Model } from './main'
 import { Message } from './message'
+import { canHere } from './networks'
 import { emojiText } from './richText'
 import { desktopFailure } from './telegram'
 
@@ -124,6 +130,61 @@ export const JoinByInvite = Command.make(
       }),
     ),
 )
+
+// How often the message requests are asked for again: the client tells
+// nothing when one comes.
+const REQUESTS_EVERY = 5_000
+
+/** The account's message requests, after `wait` ms. */
+export const LoadRequests = Command.make(
+  'LoadRequests',
+  { args: { accountId: Schema.String, wait: Schema.Number } },
+  ({ accountId, wait }) =>
+    Effect.sleep(wait).pipe(
+      Effect.andThen(Effect.tryPromise(() => messageRequests(accountId))),
+      Effect.match({
+        onSuccess: faces => Message.LoadedRequests({ accountId, faces }),
+        // Asked again later; what was known stays.
+        onFailure: () => Message.LoadedRequests({ accountId }),
+      }),
+    ),
+)
+
+/** A message request's Accept: the chat joins the list (`joinChat`). */
+export const AcceptRequest = Command.make(
+  'AcceptRequest',
+  { args: { accountId: Schema.String, chatId: Schema.String } },
+  ({ accountId, chatId }) =>
+    Effect.tryPromise(() => joinChat(accountId, chatId)).pipe(
+      Effect.match({
+        onSuccess: result =>
+          Message.AcceptedRequest({ accountId, chatId, result }),
+        onFailure: error =>
+          Message.AcceptedRequest({
+            accountId,
+            chatId,
+            result: failedJoin(error),
+          }),
+      }),
+    ),
+)
+
+/**
+ * The selected account's message requests begin to be asked for, where
+ * its network has them; once per account.
+ */
+export const startRequests = (step: Step): Step => {
+  const { model } = step
+  const accountId = model.selectedAccountId
+  return model.fixturePreview ||
+    accountId === '' ||
+    model.requests.accountId === accountId ||
+    !canHere(model, 'requests')
+    ? step
+    : step
+        .evolve({ requests: () => ({ ...noRequests, accountId }) })
+        .run(LoadRequests.make({ accountId, wait: 0 }))
+}
 
 /**
  * A tapped link: Telegram's open in the app (the client says what each
@@ -223,6 +284,67 @@ export const joinHandlers = (steps: JoinSteps) => ({
     accountId === $.model.selectedAccountId
       ? withMembership($, chatId, membership)
       : $,
+  LoadedRequests: (
+    $: Step,
+    { accountId, faces }: Of<'LoadedRequests'>,
+  ): Step => {
+    // Another account's, from before it was switched: its asking ends.
+    if (accountId !== $.model.requests.accountId) {
+      return $
+    }
+    if (accountId !== $.model.selectedAccountId) {
+      return $.evolve({ requests: () => noRequests })
+    }
+    const known =
+      faces === undefined
+        ? $
+        : $.evolve({
+            requests: requests => ({
+              ...requests,
+              faces,
+              open: requests.open && faces.length > 0,
+            }),
+          })
+    return known.run(LoadRequests.make({ accountId, wait: REQUESTS_EVERY }))
+  },
+  ClickedRequests: ($: Step): Step =>
+    $.evolve({ requests: requests => ({ ...requests, open: !requests.open }) }),
+  ClickedAcceptRequest: (
+    $: Step,
+    { chatId }: Of<'ClickedAcceptRequest'>,
+  ): Step =>
+    $.model.fixturePreview || $.model.selectedAccountId === ''
+      ? $
+      : $.run(
+          AcceptRequest.make({
+            accountId: $.model.selectedAccountId,
+            chatId,
+          }),
+        ),
+  AcceptedRequest: (
+    $: Step,
+    { accountId, chatId, result }: Of<'AcceptedRequest'>,
+  ): Step => {
+    if (accountId !== $.model.selectedAccountId) {
+      return $
+    }
+    switch (result._tag) {
+      case 'Joined': {
+        // Out of the requests, into the list, and open.
+        const left = $.evolve({
+          requests: requests => {
+            const faces = requests.faces.filter(face => face.id !== chatId)
+            return { ...requests, faces, open: false }
+          },
+        })
+        return steps.openChat(left, result.face, undefined)
+      }
+      case 'Requested':
+        return $
+      case 'Failed':
+        return $.evolve({ notice: result.error })
+    }
+  },
   ClickedJoin: ($: Step, { chatId }: Of<'ClickedJoin'>): Step => {
     const { model } = $
     const current = model.membership[chatId]
@@ -356,6 +478,85 @@ export const joinBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         .children(joinLabel(chat.kind, membership.request)),
     )
 }
+
+const requestsRow =
+  'mx-2 flex w-[calc(100%-1rem)] cursor-pointer items-center gap-3 rounded-xl border-0 bg-transparent px-3 py-2 text-left text-tg-text hover:bg-tg-hover'
+
+/** "Message requests" over the chat list, while any wait. */
+export const requestsButton = (model: Model, h: Html.H<Message>) => {
+  const count = model.requests.faces.length
+  return count === 0 || model.requests.open
+    ? null
+    : h.button
+        .class(`tg-requests ${requestsRow}`)
+        .attrs({ type: 'button' })
+        .on('click', Message.ClickedRequests())
+        .children(
+          h.span
+            .class('flex-1 text-[15px] font-medium')
+            .children('Message requests'),
+          h.span
+            .class(
+              'min-w-[1.4rem] rounded-full bg-tg-primary px-[0.4rem] text-center text-[12.5px] leading-[1.4rem] text-tg-primary-text',
+            )
+            .children(String(count)),
+        )
+}
+
+/**
+ * The message requests in place of the chat list: each chat's title and
+ * last message, and Accept.
+ */
+export const requestsList = (model: Model, h: Html.H<Message>) =>
+  h.div
+    .class('tg-requests-list min-h-0 flex-1 overflow-y-auto px-2 py-2')
+    .attrs({ role: 'region', 'aria-label': 'Message requests' })
+    .children(
+      h.div
+        .class('flex items-center gap-2 px-1 pb-2')
+        .children(
+          h.button
+            .class(
+              'flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-[20px] text-tg-muted hover:bg-tg-hover',
+            )
+            .attrs({ type: 'button', 'aria-label': 'Back to chats' })
+            .on('click', Message.ClickedRequests())
+            .children('←'),
+          h.h2
+            .class('m-0 flex-1 text-[18px] font-semibold')
+            .children('Message requests'),
+        ),
+      h.ul.class('m-0 list-none p-0').children(
+        model.requests.faces.map(face => {
+          const title = face.title ?? ''
+          return h.li
+            .key(face.id)
+            .class('flex items-center gap-3 rounded-xl px-3 py-2')
+            .children(
+              h.div
+                .class(
+                  `flex size-12 shrink-0 items-center justify-center rounded-full text-[18px] font-medium text-white ${tintFor(face.kind ?? 'Dialog')}`,
+                )
+                .children(markFor(title)),
+              h.div
+                .class('min-w-0 flex-1')
+                .children(
+                  h.div
+                    .class('truncate text-[15px] font-medium')
+                    .children(...emojiText(title, h)),
+                  h.div
+                    .class('truncate text-[14px] text-tg-muted')
+                    .children(...emojiText(face.preview, h)),
+                ),
+              h.button
+                .class(primaryButton)
+                .attrs({ type: 'button' })
+                .on('click', Message.ClickedAcceptRequest({ chatId: face.id }))
+                .children('Accept'),
+            )
+        }),
+      ),
+    )
 
 const dialogBackdrop =
   'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'

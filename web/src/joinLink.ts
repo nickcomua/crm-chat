@@ -75,8 +75,38 @@ export const JoinResult = UiSchema.TaggedEnum({
 })
 export type JoinResult = typeof JoinResult.Type
 
+/**
+ * Message requests (networks with them: `requests`): a stranger's chats,
+ * kept apart from the list until accepted. `accountId`: whose they are,
+ * '' before they were asked for; they are asked again now and then.
+ */
+export const Requests = Schema.Struct({
+  accountId: Schema.String,
+  faces: Schema.Array(StoredFace),
+  // The list of them shows in place of the chats.
+  open: Schema.Boolean,
+})
+export type Requests = typeof Requests.Type
+
+export const noRequests: Requests = { accountId: '', faces: [], open: false }
+
 /** The page's messages for joining and links (spread into `Message`). */
 export const joinMessages = {
+  // The account's message requests, as the client lists them (absent
+  // when it could not say).
+  LoadedRequests: {
+    accountId: Schema.String,
+    faces: Schema.optional(Schema.Array(StoredFace)),
+  },
+  // "Message requests" over the chat list: their list, or back.
+  ClickedRequests: {},
+  // A request's Accept, and how it went.
+  ClickedAcceptRequest: { chatId: Schema.String },
+  AcceptedRequest: {
+    accountId: Schema.String,
+    chatId: Schema.String,
+    result: JoinResult,
+  },
   // What a Telegram link the person tapped opens.
   FoundLinkTarget: {
     accountId: Schema.String,
@@ -202,6 +232,14 @@ const joinedFrom = (value: unknown): JoinResult => {
   return joined._tag === 'Joined'
     ? JoinResult.Joined({ face: faceOf(joined.chat) })
     : JoinResult.Requested()
+}
+
+/** The chats waiting among the account's message requests. */
+export const messageRequests = async (
+  id: string,
+): Promise<Array<StoredFace>> => {
+  const value = await accountCall(id, 'message_requests')
+  return Array.isArray(value) ? value.flatMap(decodeFace) : []
 }
 
 /** Joins a public group or channel. */

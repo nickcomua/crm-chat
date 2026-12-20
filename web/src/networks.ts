@@ -72,6 +72,8 @@ export const FEATURES = [
   'firstMessage',
   // Ghost mode here: no read receipts, typing or online status.
   'ghost',
+  // Message requests: a stranger's chats apart from the list.
+  'requests',
 ] as const
 export const Feature = Schema.Literals(FEATURES)
 export type Feature = typeof Feature.Type
@@ -96,7 +98,8 @@ export type ReportedFeatures = typeof ReportedFeatures.Type
  * lands.
  */
 const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
-  telegram: every,
+  // Telegram has no message requests.
+  telegram: every.filter(feature => feature !== 'requests'),
   // WhatsApp: voice messages (Opus in Ogg, as the page records them) and
   // "Message yourself" as Saved Messages. Next: polls, stickers, archive,
   // pinChats, mute, markUnread, autoDelete (disappearing messages), ghost
