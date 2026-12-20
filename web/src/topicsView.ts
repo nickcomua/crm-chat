@@ -14,7 +14,7 @@ import type { Model } from './main'
 import { avatar } from './mediaView'
 import { Message } from './message'
 import { previewText } from './overlays'
-import { emojiText } from './richText'
+import { emojiText, richText } from './richText'
 import type { ForumTopic } from './topicSchema'
 import { baseChatId, commentsLabel, rowTopicName } from './topics'
 
@@ -386,8 +386,9 @@ export const rowPreview = (
 ): ReadonlyArray<View.Input<Message>> => {
   const name =
     face.forum === true ? rowTopicName(model, chatId, face.thread) : undefined
+  const text = previewWithSpoilers(face, preview, h)
   return name === undefined
-    ? emojiText(preview, h)
+    ? text
     : [
         h.span
           .class(
@@ -395,6 +396,25 @@ export const rowPreview = (
           )
           .children(...emojiText(name, h)),
         ' · ',
-        ...emojiText(preview, h),
+        ...text,
       ]
+}
+
+/**
+ * The row's preview with its spoilers veiled, as Telegram's chat list
+ * shows them, when the newest message it comes from is loaded (a chat's
+ * preview carries no formatting of its own).
+ */
+const previewWithSpoilers = (
+  face: ChatFace,
+  preview: string,
+  h: Html.H<Message>,
+): Array<View.Input<Message>> => {
+  const line = [...face.lines].reverse().find(line => line.text === preview)
+  const spoilers = (line?.entities ?? []).filter(
+    entity => entity.type === 'spoiler',
+  )
+  return spoilers.length === 0
+    ? emojiText(preview, h)
+    : richText(preview, spoilers, () => undefined, h)
 }
