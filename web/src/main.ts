@@ -452,6 +452,10 @@ export const Model = Schema.Struct({
       messageIds: Schema.Array(Schema.String),
     }),
   ),
+  // Chats read here in ghost mode, by id: Telegram's unread count when
+  // they were (it still counts them, as nothing was told). The row takes
+  // that many off its badge, so they show read here only.
+  ghostReads: Schema.Record(Schema.String, Schema.Number),
   // Forums' topic lists, and the topics and comment threads the page
   // knows, by their chat ids (topics.ts).
   ...topicModel,
@@ -1582,6 +1586,9 @@ const markOpenRead = (
     return $
   }
   const skipped = readSkipped(model, chatId, lines, ids)
+  if (skipped !== undefined && skipped !== '' && isGhost(model, chatId)) {
+    return ghostRead($, chatId)
+  }
   if (skipped === undefined) {
     // A newer read replaces one waiting for a retry.
     const fresh = $.model.unsentReads.some(read => read.chatId === chatId)
@@ -1603,6 +1610,20 @@ const markOpenRead = (
   return network === undefined || network === 'telegram' || skipped === ''
     ? $
     : $.run(NoteReadSkipped.make({ network, reason: skipped }))
+}
+
+/**
+ * A chat open in ghost mode is read here only: what Telegram counts unread
+ * now comes off its badge (`ghostReads`).
+ */
+const ghostRead = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+): Component.Step<Model, Message, never> => {
+  const unread = $.model.faces.find(face => face.id === chatId)?.unread ?? 0
+  return $.model.ghostReads[chatId] === unread
+    ? $
+    : $.evolve({ ghostReads: reads => ({ ...reads, [chatId]: unread }) })
 }
 
 /**
@@ -2253,6 +2274,20 @@ const applyLive = (
       const { face } = event
       const next = $.evolve({
         faces: faces => mergeFaces(faces, [face]),
+        // Read elsewhere: Telegram's count is right again. A new count for
+        // the chat open here in ghost mode is read here as it comes.
+        ghostReads: reads => {
+          if (!(face.id in reads) && !isGhost($.model, face.id)) {
+            return reads
+          }
+          const { [face.id]: _was, ...rest } = reads
+          return face.unread === 0
+            ? rest
+            : Option.contains($.model.maybeOpenChatId, face.id) &&
+                isGhost($.model, face.id)
+              ? { ...rest, [face.id]: face.unread }
+              : reads
+        },
         // A chat new to this page (a first message, one unarchived) joins
         // its account's list. One in no list (order 0: deleted or left)
         // does not.
@@ -5483,6 +5518,7 @@ export const initialModel: Model = {
   hiddenSince: Option.none(),
   pendingSave: [],
   unsentReads: [],
+  ghostReads: {},
   emojiTab: 'Recent',
   recentEmoji: [],
   customEmoji: {},

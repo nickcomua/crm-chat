@@ -770,7 +770,13 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
                   `size-5 shrink-0 rounded-full ${face.muted === true ? 'bg-tg-badge-muted' : 'bg-tg-primary'} group-[.chat-row-selected]/row:bg-tg-selected-text`,
                 )
                 .attrs({ role: 'img', 'aria-label': 'Marked unread' })
-            : receipt(face.unread, face.receipt, face.muted === true, h),
+            : receipt(
+                // What was read here in ghost mode does not count.
+                Math.max(0, face.unread - (model.ghostReads[chat.id] ?? 0)),
+                face.receipt,
+                face.muted === true,
+                h,
+              ),
           face.unread === 0 && face.pinned === true
             ? h.span
                 .class(`${rowMetaClass} flex shrink-0`)
