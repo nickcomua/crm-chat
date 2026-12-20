@@ -216,18 +216,21 @@ pub async fn restarts_while_uploading(w: &mut World, a: Args) -> Result<()> {
 
 pub async fn loses_network(w: &mut World, _: Args) -> Result<()> {
     w.a.drop_connections(&w.aid).await?;
+    w.network_lost = true;
     Ok(())
 }
 
-pub async fn network_back(_: &mut World, _: Args) -> Result<()> {
+pub async fn network_back(w: &mut World, _: Args) -> Result<()> {
     // `drop_connections` cuts once and keeps nothing from connecting again,
     // so there is nothing to let go of: the client reconnects by itself.
+    w.network_lost = false;
     Ok(())
 }
 
 pub async fn network_changes(w: &mut World, _: Args) -> Result<()> {
     w.a.drop_connections(&w.aid).await?;
     w.a.network_changed(&w.aid).await?;
+    w.network_lost = false;
     Ok(())
 }
 

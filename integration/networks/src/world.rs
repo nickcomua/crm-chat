@@ -188,6 +188,9 @@ pub struct World {
     pub a: Arc<dyn Network>,
     pub aid: String,
     pub online: bool,
+    /// A lost its network ("A loses its network") and it has not come back
+    /// yet: what A sends meanwhile stays unsent.
+    pub network_lost: bool,
     /// When A last came online (restore).
     pub online_at: Instant,
     pub a_log: Log,
@@ -349,6 +352,7 @@ impl World {
             a: run.a.clone(),
             aid: run.a_id.clone(),
             online: false,
+            network_lost: false,
             online_at: Instant::now(),
             a_log: Log::default(),
             a_pump: None,
@@ -591,8 +595,9 @@ impl World {
     /// A's own still being sent, under an id the network replaces once it is
     /// (Telegram's): it is waited for, and taken as it is if it stays so.
     pub async fn find_arrived(&self, message: &MsgRef) -> Result<(String, Message)> {
-        if !self.online {
-            // Offline, what is being sent stays so: nothing to wait for.
+        if !self.online || self.network_lost {
+            // Offline, or without a network, what is being sent stays so:
+            // nothing to wait for.
             return self.find(message).await;
         }
         let sent = crate::eventually!(ARRIVAL, {
@@ -799,6 +804,7 @@ impl World {
         self.stop_a_pump();
         self.a.close().await;
         self.online = false;
+        self.network_lost = false;
         self.woken = false;
     }
 
