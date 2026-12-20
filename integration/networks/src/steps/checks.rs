@@ -15,41 +15,35 @@ use crate::text::{plain, utf16_slice};
 use crate::world::{is_kind, World, CONNECT};
 use crate::{check, eventually, holds};
 
+/// A forum's topic as A's topic list shows it.
+async fn topic_of(w: &World, topic: &str, forum: &str) -> Result<crm_chat_core::ForumTopic> {
+    let forums =
+        w.a.forums()
+            .ok_or_else(|| anyhow!("the network has no forums"))?;
+    let forum_id = w.a_chat(&ChatRef::Group(forum.to_owned())).await?;
+    let page = forums.forum_topics(&w.aid, &forum_id, None).await?;
+    let name = w.alias(topic);
+    page.topics
+        .into_iter()
+        .find(|t| t.info.name == name)
+        .ok_or_else(|| anyhow!("no topic {name:?}"))
+}
+
 /// A row's unread count; a topic's from `Forums`.
 async fn unread_of(w: &World, chat: &ChatRef) -> Result<i32> {
     if let ChatRef::Topic { topic, forum } = chat {
-        let forums =
-            w.a.forums()
-                .ok_or_else(|| anyhow!("the network has no forums"))?;
-        let forum_id = w.a_chat(&ChatRef::Group(forum.clone())).await?;
-        let page = forums.forum_topics(&w.aid, &forum_id, None).await?;
-        let name = w.alias(topic);
-        let unread = page
-            .topics
-            .iter()
-            .find(|t| t.info.name == name)
-            .map(|t| t.unread)
-            .ok_or_else(|| anyhow!("no topic {name:?}"))?;
-        if unread == 0 {
-            // Where the message went, when not here.
-            let all: Vec<String> = page
-                .topics
-                .iter()
-                .map(|t| {
-                    let last = t.last.as_ref().map_or("", |m| m.text.as_str());
-                    format!("{:?} {} unread, last {last:?}", t.info.name, t.unread)
-                })
-                .collect();
-            let row = w.row(&ChatRef::Group(forum.clone())).await.ok();
-            println!(
-                "      the forum's topics: {all:?}; its row: {:?} unread, {:?} muted",
-                row.as_ref().map(|r| r.unread),
-                row.as_ref().map(|r| r.muted)
-            );
-        }
-        return Ok(unread);
+        return Ok(topic_of(w, topic, forum).await?.unread);
     }
     Ok(w.row(chat).await?.unread)
+}
+
+/// What a row's preview reads; a topic's is its newest message.
+async fn preview_of(w: &World, chat: &ChatRef) -> Result<String> {
+    if let ChatRef::Topic { topic, forum } = chat {
+        let topic = topic_of(w, topic, forum).await?;
+        return Ok(topic.last.map(|m| m.text).unwrap_or_default());
+    }
+    Ok(w.row(chat).await?.text)
 }
 
 pub async fn shows_unread(w: &mut World, a: Args) -> Result<()> {
@@ -179,11 +173,10 @@ fn preview_shows(w: &World, line: &str, text: &str) -> bool {
 pub async fn preview_reads(w: &mut World, a: Args) -> Result<()> {
     let chat = a.chat(0)?;
     eventually!(a.bound(), {
-        let row = w.row(&chat).await?;
+        let text = preview_of(w, &chat).await?;
         ensure!(
-            preview_shows(w, &row.text, a.text(1)),
-            "the preview reads {:?}",
-            row.text
+            preview_shows(w, &text, a.text(1)),
+            "the preview reads {text:?}"
         );
         Ok(())
     })
@@ -407,7 +400,15 @@ fn seen(w: &World, pages: &[Vec<Message>]) -> Vec<Seen> {
     let mut all: Vec<Seen> = pages
         .iter()
         .flatten()
-        .filter(|m| !m.deleted)
+        // A view-once or timed file goes from one side and not the other
+        // (opened, or its time ran out): it is no gap.
+        .filter(|m| {
+            !m.deleted
+                && !m
+                    .media
+                    .as_ref()
+                    .is_some_and(|media| media.destruct.is_some() || media.destroyed)
+        })
         .map(|m| Seen {
             date: m.date,
             text: w.nonce.shown(&m.text).to_owned(),
