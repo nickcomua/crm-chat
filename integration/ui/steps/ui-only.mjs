@@ -229,7 +229,23 @@ export const uiOnly = [
     await w.page.locator('.tg-topic-list').getByText('General').first().waitFor({ timeout: DEFAULT })
   }],
   [/^the header names the topic "([^"]*)"$/u, async (w, a) => eventually(DEFAULT, async () => (await w.openTitle()) === a.text(0), 'the header names the topic')],
-  [/^A opens the search's first result$/u, async w => w.page.getByRole('region', { name: 'Search results' }).getByRole('button').first().click()],
+  [/^A opens the search's first result$/u, async w => {
+    // A chat's search shows its results one at a time, "1 of N" in its
+    // bar, and goes to each as it shows it (Older and Newer step through).
+    const bar = w.page.locator('.tg-chat-search')
+    await eventually(
+      DEFAULT,
+      async () => {
+        const count = (await bar.getByRole('status').textContent()) ?? ''
+        const at = /^(\d+) of \d+$/u.exec(count.trim())
+        if (at === null) return { seen: count }
+        if (at[1] === '1') return true
+        await bar.getByRole('button', { name: 'Newer result' }).click()
+        return { seen: count }
+      },
+      'the first result',
+    )
+  }],
   [/^A swipes (left on "([^"]*)"|right on the chat)$/u, skipOn(['desktop'], 'the desktop shell has no touch input')],
   [/^the profile is closed$/u, async w => eventually(DEFAULT, async () => (await w.page.getByRole('complementary', { name: 'Profile' }).count()) === 0, 'the profile is closed')],
   [/^A opens the profile of the chat with B$/u, async w => (await w.open(B_ROW), w.page.getByRole('button', { name: 'Chat info' }).click())],
