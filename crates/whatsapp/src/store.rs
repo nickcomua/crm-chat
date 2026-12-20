@@ -528,6 +528,47 @@ impl Db<'_> {
         Ok(changed)
     }
 
+    /// Drops messages and their reactions. Returns the ids
+    /// that were here.
+    pub fn remove_messages(&self, chat: &str, ids: &[String]) -> rusqlite::Result<Vec<String>> {
+        let mut found = Vec::new();
+        for id in ids {
+            self.0.execute(
+                "DELETE FROM reaction WHERE chat = ?1 AND message = ?2",
+                params![chat, id],
+            )?;
+            if self.0.execute(
+                "DELETE FROM message WHERE chat = ?1 AND id = ?2",
+                params![chat, id],
+            )? > 0
+            {
+                found.push(id.clone());
+            }
+        }
+        Ok(found)
+    }
+
+    /// The messages of a chat kept after someone deleted them, newest first.
+    pub fn deleted_messages(&self, chat: &str) -> rusqlite::Result<Vec<MessageRow>> {
+        let mut statement = self.0.prepare(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM message \
+             WHERE chat = ?1 AND deleted = 1 ORDER BY ts DESC, rowid DESC"
+        ))?;
+        let rows = statement.query_map([chat], message_row)?;
+        rows.collect()
+    }
+
+    /// The ids of a chat's newest `limit` messages from others, newest
+    /// first.
+    pub fn newest_incoming(&self, chat: &str, limit: i64) -> rusqlite::Result<Vec<String>> {
+        let mut statement = self.0.prepare(
+            "SELECT id FROM message WHERE chat = ?1 AND from_me = 0 \
+             ORDER BY ts DESC, rowid DESC LIMIT ?2",
+        )?;
+        let ids = statement.query_map(params![chat, limit], |row| row.get(0))?;
+        ids.collect()
+    }
+
     /// This account's messages waiting to go out
     /// ([`Receipt::Pending`]), oldest first.
     pub fn pending(&self) -> rusqlite::Result<Vec<MessageRow>> {

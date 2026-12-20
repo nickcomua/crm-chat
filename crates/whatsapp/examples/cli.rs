@@ -341,7 +341,12 @@ fn print_update(update: &Update) {
         Update::Deleted {
             chat_id,
             message_ids,
-        } => println!("[{chat_id}] deleted: {}", message_ids.join(", ")),
+            kept,
+        } => println!(
+            "[{chat_id}] deleted{}: {}",
+            if *kept { " (kept)" } else { "" },
+            message_ids.join(", ")
+        ),
         Update::Reactions {
             chat_id,
             message_id,

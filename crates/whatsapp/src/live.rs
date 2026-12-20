@@ -38,8 +38,11 @@ pub enum Effect {
     Reacted(String),
     /// The message with this id got this text.
     Edited(String, String),
-    /// These messages were deleted for everyone.
+    /// Someone else deleted these messages for everyone: kept, marked
+    /// deleted.
     Deleted(Vec<String>),
+    /// This account deleted its own messages (on another device): gone.
+    Removed(Vec<String>),
     Nothing,
 }
 
@@ -101,11 +104,14 @@ pub fn apply_content(
             let Some(target) = key.id.as_deref() else {
                 return Ok(Effect::Nothing);
             };
-            let found = db.mark_deleted(chat_id, &[target.to_owned()])?;
-            if found.is_empty() {
-                Effect::Nothing
+            let Some(row) = db.message(chat_id, target)? else {
+                return Ok(Effect::Nothing);
+            };
+            if row.from_me {
+                // As when it is deleted here.
+                Effect::Removed(db.remove_messages(chat_id, &[row.id])?)
             } else {
-                Effect::Deleted(found)
+                Effect::Deleted(db.mark_deleted(chat_id, &[row.id])?)
             }
         }
         Content::Nothing => Effect::Nothing,
@@ -417,6 +423,7 @@ fn on_message(
                 chat.last_ts = chat.last_ts.max(ts);
                 db.put_chat(&chat)?;
             }
+            let mut changed = false;
             match effect {
                 Effect::Inserted(row) => updates.push(Update::Message {
                     message: Box::new(view::message(db, &row, kind)?),
@@ -431,13 +438,34 @@ fn on_message(
                     message_id,
                     text,
                 }),
-                Effect::Deleted(message_ids) => updates.push(Update::Deleted {
-                    chat_id: chat_id.clone(),
-                    message_ids,
-                }),
+                Effect::Deleted(message_ids) => {
+                    // An unread message deleted is not counted any more.
+                    let unread = db.newest_incoming(&chat_id, i64::from(chat.unread))?;
+                    let counted = message_ids.iter().filter(|id| unread.contains(id)).count();
+                    if counted > 0 {
+                        chat.unread = chat
+                            .unread
+                            .saturating_sub(u32::try_from(counted).unwrap_or(u32::MAX));
+                        db.put_chat(&chat)?;
+                    }
+                    updates.push(Update::Deleted {
+                        chat_id: chat_id.clone(),
+                        message_ids,
+                        kept: true,
+                    });
+                    changed = true;
+                }
+                Effect::Removed(message_ids) => {
+                    updates.push(Update::Deleted {
+                        chat_id: chat_id.clone(),
+                        message_ids,
+                        kept: false,
+                    });
+                    changed = true;
+                }
                 Effect::Nothing => {}
             }
-            if inserted || new {
+            if inserted || new || changed {
                 updates.extend(chat_update(db, &chat_id)?);
             }
             Ok((updates, kind == ChatKind::Group && chat.title.is_empty()))
@@ -620,6 +648,24 @@ mod tests {
                 let row = db.message(chat, "A1")?.unwrap();
                 assert!(row.deleted);
                 assert_eq!(row.edited_text.as_deref(), Some("hi!"));
+
+                // This account's own, deleted on another device, goes.
+                assert!(matches!(
+                    apply_content(db, chat, ChatKind::Dialog, &incoming("M1", "", true, 14), &wa::Message::text("mine"))?,
+                    Effect::Inserted(_)
+                ));
+                let mut mine = wa::Message::default();
+                mine.protocol_message = MessageField::some({
+                    let mut p = wa::message::ProtocolMessage::default();
+                    p.key = key("M1");
+                    p.r#type = Some(wa::message::protocol_message::Type::REVOKE);
+                    p
+                });
+                assert!(matches!(
+                    apply_content(db, chat, ChatKind::Dialog, &incoming("D2", "", true, 15), &mine)?,
+                    Effect::Removed(ids) if ids == ["M1"]
+                ));
+                assert!(db.message(chat, "M1")?.is_none());
                 Ok(())
             })
             .unwrap();

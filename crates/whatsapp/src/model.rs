@@ -229,6 +229,10 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub album: Option<String>,
     pub edited: bool,
+    /// The text before it was edited (its first), as this client received
+    /// it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<String>,
     /// Deleted for everyone; this client kept what it had received.
     pub deleted: bool,
     pub forwarded: bool,
@@ -313,11 +317,13 @@ pub enum Update {
         message_id: String,
         text: String,
     },
-    /// Messages were deleted for everyone (or for this account on another
-    /// device). This client keeps them, marked deleted.
+    /// Messages were deleted. Someone else's deleted for everyone are
+    /// `kept` here, marked deleted; this account's own (here or on another
+    /// device) are gone.
     Deleted {
         chat_id: String,
         message_ids: Vec<String>,
+        kept: bool,
     },
     /// A message's reactions changed.
     Reactions {

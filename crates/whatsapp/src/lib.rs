@@ -656,6 +656,161 @@ impl WhatsApp {
         Ok(())
     }
 
+    /// Replaces the text of one of this account's text messages (WhatsApp
+    /// takes edits for 15 minutes after the send). The earlier text stays
+    /// here ([`Message::earlier`]).
+    pub async fn edit_text(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+        text: &str,
+    ) -> Result<Message, Error> {
+        let client = self.ready_client().await?;
+        let row = self.message_row(chat_id, message_id)?;
+        if !row.from_me {
+            return Err(Error::Unsupported(
+                "WhatsApp edits only this account's messages".into(),
+            ));
+        }
+        let body = codec::message_decode(&row.body).map_err(wa_error)?;
+        if content::media_of(&body).is_some() {
+            return Err(Error::Unsupported(
+                "this client edits only text messages on WhatsApp".into(),
+            ));
+        }
+        let chat = parse_chat(chat_id)?;
+        let kind = ids::chat_kind(&chat, &self.inner.own().jids())
+            .ok_or_else(|| Error::NoChat(chat_id.to_owned()))?;
+        let reference = MessageRef::new(
+            &chat,
+            MessageId::new(message_id).map_err(wa_error)?,
+            None,
+            true,
+        )
+        .map_err(wa_error)?;
+        client
+            .edit_message(whatsapp_rust::EditRequest::new(
+                reference,
+                wa::Message::text(text),
+            ))
+            .await
+            .map_err(wa_error)?;
+        let message = self
+            .inner
+            .store
+            .write(|db| {
+                db.edit_message(chat_id, message_id, text)?;
+                let row = db
+                    .message(chat_id, message_id)?
+                    .unwrap_or_else(|| row.clone());
+                view::message(db, &row, kind)
+            })
+            .map_err(store_error)?;
+        self.inner.emit(Update::Edited {
+            chat_id: chat_id.to_owned(),
+            message_id: message_id.to_owned(),
+            text: text.to_owned(),
+        });
+        Ok(message)
+    }
+
+    /// Deletes messages: for everyone with `revoke` (one's own, or anyone's
+    /// in a group one runs), else only here. Either way they go from here.
+    pub async fn delete_messages(
+        &self,
+        chat_id: &str,
+        message_ids: &[String],
+        revoke: bool,
+    ) -> Result<(), Error> {
+        if revoke {
+            let client = self.ready_client().await?;
+            let chat = parse_chat(chat_id)?;
+            for message_id in message_ids {
+                let row = self.message_row(chat_id, message_id)?;
+                let sender = match row.sender.as_str() {
+                    "" => None,
+                    sender => Some(
+                        ids::parse(sender)
+                            .ok_or_else(|| Error::NoMessage(message_id.to_owned()))?,
+                    ),
+                };
+                let reference = MessageRef::new(
+                    &chat,
+                    MessageId::new(message_id.as_str()).map_err(wa_error)?,
+                    sender.as_ref(),
+                    row.from_me,
+                )
+                .map_err(wa_error)?;
+                client.revoke_message(&reference).await.map_err(wa_error)?;
+            }
+        }
+        let (removed, chat) = self
+            .inner
+            .store
+            .write(|db| {
+                let removed = db.remove_messages(chat_id, message_ids)?;
+                let chat = db
+                    .chat(chat_id)?
+                    .map(|chat| view::chat(db, &chat))
+                    .transpose()?;
+                Ok((removed, chat))
+            })
+            .map_err(store_error)?;
+        if !removed.is_empty() {
+            self.inner.emit(Update::Deleted {
+                chat_id: chat_id.to_owned(),
+                message_ids: removed,
+                kept: false,
+            });
+        }
+        if let Some(chat) = chat {
+            self.inner.emit(Update::Chat { chat });
+        }
+        Ok(())
+    }
+
+    /// The messages of a chat this client kept after others deleted them,
+    /// newest first.
+    pub fn deleted_messages(&self, chat_id: &str) -> Result<Vec<Message>, Error> {
+        let jid = parse_chat(chat_id)?;
+        let kind = ids::chat_kind(&jid, &self.inner.own().jids())
+            .ok_or_else(|| Error::NoChat(chat_id.to_owned()))?;
+        self.inner
+            .store
+            .read(|db| {
+                db.deleted_messages(chat_id)?
+                    .iter()
+                    .map(|row| view::message(db, row, kind))
+                    .collect()
+            })
+            .map_err(store_error)
+    }
+
+    /// Forgets the kept deleted messages of a chat; answers how many went.
+    pub fn forget_deleted(&self, chat_id: &str) -> Result<usize, Error> {
+        let ids: Vec<String> = self
+            .inner
+            .store
+            .read(|db| db.deleted_messages(chat_id))
+            .map_err(store_error)?
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        let removed = self
+            .inner
+            .store
+            .write(|db| db.remove_messages(chat_id, &ids))
+            .map_err(store_error)?;
+        if !removed.is_empty() {
+            self.inner.emit(Update::Deleted {
+                chat_id: chat_id.to_owned(),
+                message_ids: removed.clone(),
+                kept: false,
+            });
+        }
+        Ok(removed.len())
+    }
+
     /// Marks a chat read: its unread count goes to 0 here, and the senders
     /// of `message_ids` get read receipts (blue ticks). A channel gets none.
     pub async fn mark_read(&self, chat_id: &str, message_ids: &[String]) -> Result<(), Error> {

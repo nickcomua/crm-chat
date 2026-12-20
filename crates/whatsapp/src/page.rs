@@ -298,6 +298,7 @@ impl Live {
             }),
             album: message.album.clone(),
             edited: message.edited,
+            earlier: message.earlier.clone(),
             reactions: reactions(&message.reactions),
             deleted: message.deleted,
             sending: (message.receipt == model::Receipt::Pending).then_some(core::Sending::Pending),
@@ -385,10 +386,15 @@ impl Live {
             Update::Deleted {
                 chat_id,
                 message_ids,
+                kept,
             } => vec![core::LiveEvent::Deleted {
                 chat_id: namespaced(id, &chat_id),
-                // This client keeps what it received, marked deleted.
-                kept: message_ids.clone(),
+                // What others deleted this client keeps, marked deleted.
+                kept: if kept {
+                    message_ids.clone()
+                } else {
+                    Vec::new()
+                },
                 message_ids,
             }],
             Update::Reactions {
@@ -917,6 +923,65 @@ impl Accounts {
         live.whatsapp
             .set_muted(chat, muted)
             .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Replaces the text of one of this account's messages.
+    pub async fn edit_message(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+        text: &str,
+    ) -> Result<core::Message, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        let edited = live
+            .whatsapp
+            .edit_text(chat, message_id, text)
+            .await
+            .map_err(|error| error.to_string())?;
+        live.message(&edited)
+    }
+
+    /// Deletes messages, for everyone with `revoke`.
+    pub async fn delete_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+        revoke: bool,
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.whatsapp
+            .delete_messages(chat, message_ids, revoke)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// The messages of a chat kept after others deleted them, newest first.
+    pub async fn deleted_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+    ) -> Result<Vec<core::Message>, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.whatsapp
+            .deleted_messages(chat)
+            .map_err(|error| error.to_string())?
+            .iter()
+            .map(|message| live.message(message))
+            .collect()
+    }
+
+    /// Forgets the kept deleted messages of a chat; answers how many went.
+    pub async fn clear_deleted(&self, id: &str, chat_id: &str) -> Result<usize, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.whatsapp
+            .forget_deleted(chat)
             .map_err(|error| error.to_string())
     }
 

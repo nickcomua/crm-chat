@@ -19,7 +19,9 @@
 //!   trait's default, from the chat list) once the woken account caught
 //!   up. WhatsApp says `Ready` on connecting and hands over what came while
 //!   away after it, hence the longer [`catch_up_grace`](Network::catch_up_grace).
-//! - Capabilities: Saved Messages ("Message yourself"), muting, making, leaving
+//! - Capabilities: editing and deleting messages (what others delete is
+//!   kept, marked deleted), Saved Messages ("Message yourself"), muting,
+//!   making, leaving
 //!   and (by emptying and leaving) deleting groups. Voice messages are
 //!   sendable; a video or GIF that is not MP4 goes as a document.
 
@@ -30,7 +32,8 @@ use crm_chat_core::{
     PushAddress, SendOptions, Upload,
 };
 use crm_chat_network::{
-    Error, GroupAdmin, LoginInput, LoginKind, LoginMethod, Mute, Network, Result, SavedMessages,
+    DeletedMessages, Deletes, Edits, Error, GroupAdmin, LoginInput, LoginKind, LoginMethod, Mute,
+    Network, Result, SavedMessages,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -231,8 +234,65 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn edits(&self) -> Option<&dyn Edits> {
+        Some(self)
+    }
+
+    fn deletes(&self) -> Option<&dyn Deletes> {
+        Some(self)
+    }
+
+    fn kept_deletes(&self) -> Option<&dyn DeletedMessages> {
+        Some(self)
+    }
+
     fn mute(&self) -> Option<&dyn Mute> {
         Some(self)
+    }
+}
+
+/// Edits go to this account's text messages, for 15 minutes after the
+/// send (WhatsApp's limit); the earlier text stays here.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Edits for Accounts {
+    async fn edit_message(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        text: &str,
+    ) -> Result<Message> {
+        Ok(Accounts::edit_message(self, id, chat_id, message, text).await?)
+    }
+}
+
+/// For everyone: one's own messages, or anyone's in a group one runs.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Deletes for Accounts {
+    async fn delete_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+        revoke: bool,
+    ) -> Result<()> {
+        Ok(Accounts::delete_messages(self, id, chat_id, message_ids, revoke).await?)
+    }
+}
+
+/// What others deleted for everyone stays here, marked deleted, until it
+/// is forgotten.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl DeletedMessages for Accounts {
+    async fn deleted_messages(&self, id: &str, chat_id: &str) -> Result<Vec<Message>> {
+        Ok(Accounts::deleted_messages(self, id, chat_id).await?)
+    }
+
+    async fn clear_deleted(&self, id: &str, chat_id: &str) -> Result<usize> {
+        Ok(Accounts::clear_deleted(self, id, chat_id).await?)
     }
 }
 
@@ -311,14 +371,15 @@ mod tests {
             "deliveryReceipts",
             "groups",
             "largeFiles",
+            "edit",
+            "delete",
+            "kept",
         ] {
             assert!(capabilities.has(name), "{name}");
         }
         for name in [
             "pushContent",
             "loginCode",
-            "edit",
-            "delete",
             "ghost",
             "silent",
             "draftSync",
