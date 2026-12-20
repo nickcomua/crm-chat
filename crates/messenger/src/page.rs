@@ -19,6 +19,9 @@ use crm_chat_core as core;
 use tokio::sync::{mpsc, watch, Notify};
 use tokio::time::Instant;
 
+/// How long a read made before the connection stands waits for it.
+const READ_WAITS: Duration = Duration::from_secs(60);
+
 use crate::backup::{self, Backup, Secret, Standing};
 use crate::diag::diag;
 use crate::kept::Kept;
@@ -1166,7 +1169,24 @@ impl Accounts {
         if chat.encrypted_user().is_none() {
             return Ok(());
         }
-        live.client()?
+        // Read straight after a start, before the connection stands: the
+        // read waits for it rather than being lost.
+        let mut waited = Duration::ZERO;
+        let client = loop {
+            match live.client() {
+                Ok(client) => break client,
+                Err(error)
+                    if waited >= READ_WAITS || !matches!(&*live.source(), Source::Kept(_)) =>
+                {
+                    return Err(error)
+                }
+                Err(_) => {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    waited += Duration::from_millis(250);
+                }
+            }
+        };
+        client
             .mark_read(&chat, message_ids)
             .map_err(|error| error.to_string())?;
         live.push(live.preview_of(&chat));
