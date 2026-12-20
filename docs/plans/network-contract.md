@@ -759,6 +759,9 @@ shared, equal to the network half's; 225 UI-only, 48 of them pending).
 | local, after the scenario fixes (2026-12-20, 3 jobs; every failure a known gap) | 236 | 9 | 42 |
 | of which shared scenarios | 164 | 4 | 29 |
 | of which UI-only | 72 | 5 | 13 |
+| `nix flake check` sandbox, before the sandbox fixes (2026-12-20) | 221 | 24 | 42 |
+| sandbox, after them (8 cores; `integration-ui` passes) | 239 | 6 | 42 |
+| sandbox, last run (16 cores, loaded; fails on history paging only) | 238 | 7 | 42 |
 
 Fixed while wiring it (they failed at first):
 
