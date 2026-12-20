@@ -116,6 +116,7 @@ Given, where it waits for that state.
 | `A and B are in the forum {text}` | as for a group, a forum with the aliased topic | the mock has the forum |
 | `B is a stranger to A` | B is played by the test configuration's third account, which has never written to A (`@needs:thirdAccount`) | the mock has no chat between A and B |
 | `A is not in the channel {text}` | A leaves the channel first if it is in it | the mock has A outside the channel |
+| `A is in the channel {text}` | A joins by the channel's public link first if it is not in it | the mock has A in the channel |
 | `A is logged out` | no saved session for A in the run's data directory | the shell opens on the login page |
 | `A's account has a password` | the test account with a two-step password is used | the mock asks for a password after the code |
 | `A is online` | `restore()`, then `connection(A)` until `Ready` | the shell open with A logged in; the Connection status gone |

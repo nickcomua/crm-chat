@@ -197,6 +197,7 @@ fn table() -> Vec<Binding> {
         bind!("A and B are in the forum {text}", a::in_group, true),
         bind!("B is a stranger to A", a::stranger),
         bind!("A is not in the channel {text}", a::not_in_channel),
+        bind!("A is in the channel {text}", a::in_channel),
         bind!("A is logged out", login::logged_out),
         bind!("A's account has a password", login::has_password),
         bind!("A is online", a::online),

@@ -187,6 +187,40 @@ pub async fn not_in_channel(w: &mut World, a: Args) -> Result<()> {
     })
 }
 
+/// A is in the channel: it joins by the channel's public link when it is
+/// not (a scenario before may have left it).
+pub async fn in_channel(w: &mut World, a: Args) -> Result<()> {
+    if !w.online {
+        w.come_online(false).await?;
+    }
+    let title = w.alias(a.text(0));
+    let listed = |rows: &[crm_chat_core::ChatPreview]| {
+        rows.iter()
+            .any(|row| row.title == title && row.kind == ChatKind::Channel)
+    };
+    if listed(&w.previews().await?) {
+        return Ok(());
+    }
+    let joining =
+        w.a.joining()
+            .ok_or_else(|| anyhow!("A is not in {title:?} and the network has no join"))?;
+    let url = w
+        .run
+        .config
+        .channel_links(a.text(0))
+        .public
+        .ok_or_else(|| anyhow!("A is not in {title:?} and it has no public link"))?;
+    let chat = match joining.open_link(&w.aid, &url).await? {
+        LinkTarget::Chat { chat, .. } | LinkTarget::Message { chat, .. } => chat.id,
+        other => bail!("the link to {title:?} opened {other:?}"),
+    };
+    joining.join_chat(&w.aid, &chat).await?;
+    eventually!(DEFAULT, {
+        ensure!(listed(&w.previews().await?), "A is not in {title:?} yet");
+        Ok(())
+    })
+}
+
 pub async fn online(w: &mut World, _: Args) -> Result<()> {
     w.come_online(true).await?;
     // A scenario before may have left ghost mode on.

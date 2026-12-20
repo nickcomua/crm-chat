@@ -341,6 +341,13 @@ export const shared = [
     },
   ],
   [
+    'A is in the channel {text}',
+    async (w, a) => {
+      // The mock has A in it unless a scenario said otherwise.
+      if (w.started) await w.world('membership', { chat: { channel: a.text(0) }, member: true })
+    },
+  ],
+  [
     'A is not in the channel {text}',
     async (w, a) => {
       if (w.started) await w.world('membership', { chat: { channel: a.text(0) }, member: false })
