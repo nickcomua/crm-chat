@@ -1,7 +1,10 @@
 #!/bin/bash
 # One-time TDLib login for an integration-test Telegram account.
-# Invoked by `nix run .#login-test-account -- <1|2>`.
-# Writes the account database under the desktop shell data directory.
+# Invoked by `nix run .#login-test-account -- <account id>` (a phone number and
+# the code Telegram sends), or `-- elsewhere <from> <account id>` (a second
+# session of a logged-in account, approved from it: no code).
+# Writes the account database under $CRM_CHAT_TDLIB_DIR, else the desktop
+# shell data directory.
 # Never print session bytes, user ids, phone numbers, API hashes, or vault ids.
 # Does not create, delete, overwrite, or change BWS entries.
 set -euo pipefail
@@ -24,15 +27,16 @@ fi
 : "${CRM_CHAT_TDLIB:?login-test-account: CRM_CHAT_TDLIB is unset}"
 
 usage() {
-  echo "usage: nix run .#login-test-account --accept-flake-config -- <1|2>" >&2
+  echo "usage: nix run .#login-test-account --accept-flake-config -- <account id> | elsewhere <from> <account id>" >&2
+  echo "  The TDLib root is CRM_CHAT_TDLIB_DIR, else the desktop shell's; the desktop" >&2
+  echo "  tests use accounts 1 and 2, the network half a, b, c (and a2 elsewhere)." >&2
   exit 2
 }
 
-if [ "$#" -ne 1 ]; then
-  usage
-fi
-case "$1" in
-  1|2) ;;
+case "$#:${1:-}" in
+  1:elsewhere) usage ;;
+  1:*) ;;
+  3:elsewhere) ;;
   *) usage ;;
 esac
 
@@ -45,4 +49,8 @@ echo "login-test-account: building TDLib login"
 cargo build --release --manifest-path "$manifest" --target-dir "$target"
 desktop=$target/release/crm-chat-integration-desktop
 
-exec secretspec run -f "$CRM_CHAT_SECRETS" --provider bws --scope app -- "$desktop" login "$1"
+# `login <id>` or `elsewhere <from> <id>`.
+if [ "$1" != elsewhere ]; then
+  set -- login "$@"
+fi
+exec secretspec run -f "$CRM_CHAT_SECRETS" --provider bws --scope app -- "$desktop" "$@"
