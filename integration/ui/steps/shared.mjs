@@ -1244,7 +1244,8 @@ export const shared = [
   [
     'B receives {text} as a reply to {text}',
     async (w, a) =>
-      bReceivesWith(w, 'direct', a.bound(), (m, marks) => m.text === a.text(0) && marks.find(o => o.id === m.replyTo)?.text === a.text(1), `B receives ${a.text(0)} as a reply`),
+      // In the chat A replied in (the group's, for a reply in a group).
+      bReceivesWith(w, mockChat(w.openChat ?? w.lastChat ?? { kind: 'direct' }), a.bound(), (m, marks) => m.text === a.text(0) && marks.find(o => o.id === m.replyTo)?.text === a.text(1), `B receives ${a.text(0)} as a reply`),
   ],
   [
     'B receives {text} as a comment on {text}',
