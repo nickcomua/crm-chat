@@ -1661,6 +1661,9 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                         .onMount(
                                           EmojiField({
                                             text: model.draft,
+                                            ...(model.draftTaken === 0
+                                              ? {}
+                                              : { taken: model.draftTaken }),
                                           }).pipe(
                                             Mount.map(event =>
                                               event.kind === 'send'

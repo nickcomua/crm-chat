@@ -192,6 +192,10 @@ export const Model = Schema.Struct({
   reportedFeatures: Schema.Array(ReportedFeatures),
   query: Schema.String,
   draft: Schema.String,
+  // Times a send took the composer's text: the field then shows `draft`
+  // even when the page's draft looks unchanged (typed and sent before the
+  // page drew the typing, it went from '' to '' again).
+  draftTaken: Schema.Number,
   maybeOpenChatId: Schema.Option(Schema.String),
   menuOpen: Schema.Boolean,
   headerMenuOpen: Schema.Boolean,
@@ -1198,6 +1202,7 @@ export const sendDraft = (
     const { messageId } = editing.value
     const next = $.evolve({
       draft: draftFor(model, chatId),
+      draftTaken: taken => taken + 1,
       editing: Option.none(),
       error: '',
       faces: faces =>
@@ -1232,6 +1237,7 @@ export const sendDraft = (
   // copy needs clearing.
   return $.evolve({
     draft: '',
+    draftTaken: taken => taken + 1,
     composerTool: 'Closed',
     reply: Option.none(),
     // Back to the newest messages, where this one goes.
@@ -5447,6 +5453,7 @@ export const initialModel: Model = {
   reportedFeatures: [],
   query: '',
   draft: '',
+  draftTaken: 0,
   maybeOpenChatId: Option.none(),
   menuOpen: false,
   headerMenuOpen: false,
