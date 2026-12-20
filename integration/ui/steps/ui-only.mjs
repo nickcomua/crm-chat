@@ -382,9 +382,9 @@ export const uiOnly = [
     await dialog.getByRole('textbox', { name: 'Option 2' }).fill('Two')
   }],
   [/^a third option field shows$/u, async w => w.page.getByRole('textbox', { name: 'Option 3' }).waitFor({ timeout: DEFAULT })],
-  [/^the picker offers "Send today at HH:MM" or "Send tomorrow at HH:MM"$/u, async w => eventually(DEFAULT, async () => /Send (today|tomorrow) at \d{1,2}:\d{2}/.test(await w.pageText()), 'the picker offers it')],
+  [/^the picker offers "Send today at HH:MM" or "Send tomorrow at HH:MM"$/u, async w => eventually(DEFAULT, async () => (await w.page.getByRole('button', { name: /^Send (today|tomorrow) at \d{1,2}:\d{2}$/ }).count()) > 0, 'the picker offers it')],
   [/^A picks the first time offered$/u, async w => w.page.getByRole('button', { name: /^Send (today|tomorrow) at/ }).first().click()],
-  [/^the picker closes and the message field is empty$/u, async w => eventually(DEFAULT, async () => !/Send (today|tomorrow) at/.test(await w.pageText()) && (await fieldText(w))?.trim() === '', 'the picker closes')],
+  [/^the picker closes and the message field is empty$/u, async w => eventually(DEFAULT, async () => (await w.page.getByRole('dialog', { name: 'Schedule message' }).count()) === 0 && (await fieldText(w))?.trim() === '', 'the picker closes')],
   [/^the Scheduled messages list shows "([^"]*)" with its time$/u, async (w, a) => {
     await w.page.getByRole('button', { name: 'Scheduled messages' }).click()
     await eventually(DEFAULT, async () => { const t = await w.pageText(); return t.includes(a.text(0)) && /\d{1,2}:\d{2}/.test(t) }, 'the list shows it')
