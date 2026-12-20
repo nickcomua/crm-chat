@@ -276,6 +276,7 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `forums` | `Forums` | `forums` |
 | `comments` | `Comments` | `comments` |
 | `joining` | `Joining` | `join` |
+| `group_admin` | `GroupAdmin` (`own_user_id`, `create_group`, `leave_group`, `delete_group`, `deletes_groups`) | `groupAdmin` |
 | `profiles` | `Profiles` | `profile` |
 | `saved` | `SavedMessages` | **`savedMessages`** |
 | `saved_topic_list` | `SavedTopics` | `savedTopics` |
