@@ -388,7 +388,17 @@ export const uiOnly = [
   }],
   [/^under "([^"]*)" it says "Leave a comment"$/u, async (w, a) => eventually(DEFAULT, async () => (await bubbleWith(w, a.text(0)))?.all.includes('Leave a comment') === true, 'Leave a comment')],
   [/^the comments open with the post on top$/u, async w => eventually(DEFAULT, async () => /comment/i.test((await w.thread()).status) || (await w.thread()).messages.length > 0, 'the comments open')],
-  [/^the channel shows "([^"]*)" with "1 comment" once A has commented$/u, async (w, a) => eventually(DEFAULT, async () => /(?:^|\D)1 comment\b/.test((await bubbleWith(w, a.text(0)))?.all ?? ''), '1 comment')],
+  [/^the channel shows "([^"]*)" with "1 comment" once A has commented$/u, async (w, a) => {
+    // A comments on the post (its comments opened from the post, as
+    // before), comes back, and the post counts that comment.
+    const post = await bubbleWith(w, a.text(0))
+    if (post === undefined) throw new Error(`no post ${a.text(0)} in the open chat`)
+    await w.bubbleLocator(post.id).getByRole('button', { name: /comment/i }).first().click()
+    await w.send('a comment')
+    await eventually(DEFAULT, async () => (await w.thread()).messages.some(m => m.mine && m.text === 'a comment'), 'the comment shows')
+    await w.page.getByRole('button', { name: 'Back', exact: true }).first().click()
+    await eventually(DEFAULT, async () => /(?:^|\D)1 comment\b/.test((await bubbleWith(w, a.text(0)))?.all ?? ''), '1 comment')
+  }],
 
   // Settings.
   [/^A switches Ghost mode (on|off) in Settings$/u, async (w, a) => switchSetting(w, 'Ghost mode', a.text(0) === 'on')],
