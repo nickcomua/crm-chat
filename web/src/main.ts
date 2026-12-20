@@ -4143,6 +4143,15 @@ export const update = AppDef.update({
         error: '',
       })
     }
+    // The poll answering the step already shown changes nothing: a wrong
+    // code or password stays said until A answers again.
+    if (
+      sourceId !== '' &&
+      model.login._tag === result._tag &&
+      model.login.id === result.id
+    ) {
+      return $
+    }
     return $.evolve({
       login:
         result._tag === 'Code' ? Login.Code(result) : Login.Password(result),
