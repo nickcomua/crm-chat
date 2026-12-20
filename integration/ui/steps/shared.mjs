@@ -660,6 +660,20 @@ export const shared = [
     'A pages {chat} back {n} pages',
     async (w, a) => {
       await w.open(a.chat(0))
+      // The newest page first, its top the same twice: read before it had
+      // drawn, its own arrival counted as an older page, one short.
+      let last
+      await eventually(
+        DEFAULT,
+        async () => {
+          const top = await topOfThread(w)
+          const settled = top !== undefined && top === last
+          last = top
+          if (!settled) await delay(300)
+          return settled || { seen: top }
+        },
+        'the newest page shows',
+      )
       for (let i = 0; i < a.n(1); i += 1) {
         // The thread draws only the rows near what is on screen, so a page
         // has come when the top of the thread is an older message than
