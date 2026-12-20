@@ -156,7 +156,9 @@ mod tests {
     #[test]
     fn the_login_and_its_checks_are_not_the_end() {
         assert!(!past_login(LOGIN_PAGE));
-        assert!(!past_login("https://discord.com/login?redirect_to=%2Fchannels%2F%40me"));
+        assert!(!past_login(
+            "https://discord.com/login?redirect_to=%2Fchannels%2F%40me"
+        ));
         assert!(!past_login("https://discord.com/verify#token=abc"));
         assert!(!past_login("https://discord.com.example.org/channels/@me"));
         assert!(!past_login("http://discord.com/channels/@me"));

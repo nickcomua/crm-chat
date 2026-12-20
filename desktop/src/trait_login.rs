@@ -252,16 +252,18 @@ mod tests {
         assert!(!DISCORD.allows(&url("https://discord.com.example.org/login")));
         assert!(!DISCORD.allows(&url("https://notdiscord.com/")));
         assert!(DISCORD.owns("discord-login-a"));
-        assert_eq!(page(NetworkName::Discord).map(|p| p.page), Some(DISCORD.page));
+        assert_eq!(
+            page(NetworkName::Discord).map(|p| p.page),
+            Some(DISCORD.page)
+        );
         assert!(page(NetworkName::Messenger).is_none());
     }
 
     #[test]
     fn the_window_is_the_one_the_network_names() {
-        let accounts = crm_chat_discord::page::Accounts::new(std::env::temp_dir().join(format!(
-            "crm-chat-trait-login-{}",
-            std::process::id()
-        )));
+        let accounts = crm_chat_discord::page::Accounts::new(
+            std::env::temp_dir().join(format!("crm-chat-trait-login-{}", std::process::id())),
+        );
         let named = Network::login_page(&accounts).expect("a login page");
         assert_eq!(named.url, DISCORD.page);
         for site in &named.cookie_sites {
@@ -273,10 +275,9 @@ mod tests {
     fn the_storage_script_names_the_keys() {
         let script = stored_script(&["token".to_owned(), "fingerprint".to_owned()]);
         assert!(script.contains(r#"(["token","fingerprint"])"#));
-        let answer: Stored = serde_json::from_str(
-            r#"{"timeZone":"Europe/Kyiv","found":{"token":"\"abc\""}}"#,
-        )
-        .expect("parses");
+        let answer: Stored =
+            serde_json::from_str(r#"{"timeZone":"Europe/Kyiv","found":{"token":"\"abc\""}}"#)
+                .expect("parses");
         assert_eq!(answer.time_zone, "Europe/Kyiv");
         assert_eq!(answer.found["token"], "\"abc\"");
     }

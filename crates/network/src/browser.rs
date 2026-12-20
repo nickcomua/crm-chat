@@ -89,7 +89,11 @@ pub fn chrome_major(user_agent: &str) -> Option<u32> {
 /// Chrome's reduced User-Agent for a major version and platform
 /// (`Mozilla/5.0 (X11; Linux x86_64) … Chrome/159.0.0.0 Safari/537.36`).
 pub fn chrome_user_agent(major: u32, platform: Platform) -> String {
-    let mobile = if platform == Platform::Android { " Mobile" } else { "" };
+    let mobile = if platform == Platform::Android {
+        " Mobile"
+    } else {
+        ""
+    };
     format!(
         "Mozilla/5.0 ({}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0{mobile} Safari/537.36",
         platform.user_agent_part()
@@ -117,8 +121,14 @@ pub fn sec_ch_ua(major: u32, brand: ChromeBrand) -> String {
             vec![(order[0], grease), (order[1], chromium)]
         }
         ChromeBrand::GoogleChrome => {
-            const ORDERS: [[usize; 3]; 6] =
-                [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+            const ORDERS: [[usize; 3]; 6] = [
+                [0, 1, 2],
+                [0, 2, 1],
+                [1, 0, 2],
+                [1, 2, 0],
+                [2, 0, 1],
+                [2, 1, 0],
+            ];
             let order = ORDERS[seed % 6];
             vec![
                 (order[0], grease),
@@ -139,15 +149,19 @@ pub fn sec_ch_ua(major: u32, brand: ChromeBrand) -> String {
 /// `sec-ch-ua-platform`); empty for a browser that sends none (Firefox,
 /// Safari, WebKitGTK).
 pub fn client_hints(user_agent: &str, brand: ChromeBrand) -> Vec<(String, String)> {
-    let (Some(major), Some(platform)) = (chrome_major(user_agent), Platform::of(user_agent))
-    else {
+    let (Some(major), Some(platform)) = (chrome_major(user_agent), Platform::of(user_agent)) else {
         return Vec::new();
     };
     vec![
         ("sec-ch-ua".to_owned(), sec_ch_ua(major, brand)),
         (
             "sec-ch-ua-mobile".to_owned(),
-            if platform == Platform::Android { "?1" } else { "?0" }.to_owned(),
+            if platform == Platform::Android {
+                "?1"
+            } else {
+                "?0"
+            }
+            .to_owned(),
         ),
         ("sec-ch-ua-platform".to_owned(), platform.hint().to_owned()),
     ]
@@ -231,10 +245,16 @@ mod tests {
     #[test]
     fn a_replayed_session_with_another_browsers_hints_disagrees() {
         let agent = chrome_user_agent(159, Platform::Linux);
-        let old = client_hints(&chrome_user_agent(158, Platform::Linux), ChromeBrand::Chromium);
+        let old = client_hints(
+            &chrome_user_agent(158, Platform::Linux),
+            ChromeBrand::Chromium,
+        );
         assert!(!hints_agree(&agent, &old));
         assert!(!hints_agree(&agent, &[]));
-        let windows = client_hints(&chrome_user_agent(159, Platform::Windows), ChromeBrand::Chromium);
+        let windows = client_hints(
+            &chrome_user_agent(159, Platform::Windows),
+            ChromeBrand::Chromium,
+        );
         assert!(!hints_agree(&agent, &windows));
     }
 }
