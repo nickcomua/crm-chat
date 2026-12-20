@@ -173,6 +173,10 @@ struct Shared {
     /// Notification groups per TDLib client (`push.rs`), kept only with
     /// `push`.
     notifications: Mutex<push::Notifications>,
+    /// The push address Telegram last took for each account in this
+    /// process: it keeps a session's address, so the same one is not sent
+    /// again (Telegram limits `registerDevice`).
+    registered: Mutex<std::collections::HashMap<String, PushAddress>>,
     /// The app shows notifications: TDLib keeps them (`Client::enable_push`).
     push: AtomicBool,
 }
@@ -193,6 +197,7 @@ impl Shared {
             live: Mutex::new(std::collections::HashMap::new()),
             live_tick: watch::Sender::new(0),
             notifications: Mutex::new(std::collections::HashMap::new()),
+            registered: Mutex::new(std::collections::HashMap::new()),
             push: AtomicBool::new(false),
         }
     }
@@ -1377,6 +1382,8 @@ impl Client {
             return Ok(());
         };
         backfill::stop_client(&self.shared, client_id);
+        // A new session registers its push address again.
+        self.shared.registered.lock().expect("registered").remove(id);
         if let Err(error) = functions::log_out(client_id).await {
             let error = public_error(error);
             if error != "REQUEST_FAILED" {
