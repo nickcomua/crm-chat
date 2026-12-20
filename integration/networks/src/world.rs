@@ -191,6 +191,9 @@ pub struct World {
     pub background: Option<HashSet<String>>,
     pub elsewhere: Option<Arc<AccountPeer>>,
     pub ghost: bool,
+    /// B went offline (`B goes offline`): its session is closed, so what
+    /// it has cannot be read, and nothing reaches it.
+    pub b_offline: bool,
     /// Where each named text was sent in this scenario.
     pub sent_in: HashMap<String, ChatRef>,
     /// Where B sent each named text, as B names the chat.
@@ -343,6 +346,7 @@ impl World {
             background: None,
             elsewhere,
             ghost: false,
+            b_offline: false,
             sent_in: HashMap::new(),
             b_sent_in: HashMap::new(),
             ids: Mutex::default(),

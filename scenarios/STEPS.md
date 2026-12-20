@@ -334,7 +334,7 @@ and A's typing and online status.
 | `B receives {text}` [`in {chat}`] | `Peer::received` has it, incoming | the mock got A's send |
 | `B has {text} exactly once` | exactly one such message at B | one send reached the mock |
 | `B has no more than one document from A` | at most one document from this run | at most one upload reached the mock |
-| `B does not have {text}` | none at B for the quiet period | the mock got none |
+| `B does not have {text}` | none at B for the quiet period; while B is offline and its side cannot be read, nothing reaches it (checked when it comes back) | the mock got none |
 | `B receives {text} as a reply to {text}` / `as a comment on {text}` | its reply target / comment thread | the mock's record of the send |
 | `B receives {text} marked forwarded` / `sent without sound` | the forward origin / the silent flag | the same |
 | `B receives a {kind}` (`of {n} seconds`, `from the pack {text}`) / `with the bytes A sent` | the kind (length, pack) / the hash | the mock's upload |

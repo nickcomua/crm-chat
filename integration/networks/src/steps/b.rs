@@ -475,6 +475,7 @@ pub async fn presence(w: &mut World, _: Args, online: bool) -> Result<()> {
     } else {
         w.b.go_offline().await?;
     }
+    w.b_offline = !online;
     Ok(())
 }
 
