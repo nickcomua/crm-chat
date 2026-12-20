@@ -820,7 +820,21 @@ pub enum Scheduled {
 }
 
 pub async fn scheduled(w: &mut World, a: Args, what: Scheduled) -> Result<()> {
-    let (chat, message) = find_scheduled(w, a.text(0)).await?;
+    // Just scheduled, it may still be on its way to the network, under an
+    // id the network replaces (Telegram's): wait, then take it as it is.
+    let waited = eventually!(crate::world::ARRIVAL, {
+        let (chat, message) = find_scheduled(w, a.text(0)).await?;
+        ensure!(
+            message.sending != Some(Sending::Pending),
+            "{:?} is still being scheduled",
+            message.text
+        );
+        Ok((chat, message))
+    });
+    let (chat, message) = match waited {
+        Ok(found) => found,
+        Err(_) => find_scheduled(w, a.text(0)).await?,
+    };
     let scheduling =
         w.a.scheduling()
             .ok_or_else(|| anyhow!("the network has no scheduling"))?;
