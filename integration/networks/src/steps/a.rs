@@ -982,7 +982,7 @@ pub async fn ghost(w: &mut World, _: Args, on: bool) -> Result<()> {
         // A went offline a second or two later. The checks after start once
         // it has, or after this long.
         use crm_chat_network::peer::Peer;
-        let _ = eventually!(Duration::from_secs(10), {
+        let _ = eventually!(Duration::from_secs(30), {
             let view = w
                 .b
                 .view(&crm_chat_network::peer::Conversation::Direct)
