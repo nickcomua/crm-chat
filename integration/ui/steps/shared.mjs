@@ -1739,10 +1739,29 @@ const recordRound = async (w, chat, seconds) => {
   w.actionDone = Date.now()
 }
 
+/**
+ * Records until the page's recording timer reads `seconds`, less half a
+ * second for the click on Send, as a user watches it. The recording runs
+ * from the press, so a fixed wait after holdAndLock overshot by its own
+ * time on a loaded machine (12 s for 10 in the build sandbox).
+ */
+const recordFor = async (w, seconds) => {
+  const timer = w.page.getByRole('status', { name: 'Recording voice message', exact: true })
+  await eventually(
+    seconds * 1000 + DEFAULT,
+    async () => {
+      const read = /(\d+):(\d{2}),(\d)/u.exec((await timer.textContent({ timeout: 1000 })) ?? '')
+      const elapsed = read === null ? undefined : Number(read[1]) * 60 + Number(read[2]) + Number(read[3]) / 10
+      return elapsed !== undefined && elapsed >= seconds - 0.5 ? true : { seen: elapsed }
+    },
+    `the recording timer reads ${seconds} s`,
+  )
+}
+
 const recordVoice = async (w, chat, seconds) => {
   await w.open(chat)
   await holdAndLock(w.page, w.page.getByRole('button', { name: 'Record voice message' }))
-  await delay(seconds * 1000)
+  await recordFor(w, seconds)
   await w.page.getByRole('button', { name: 'Send voice message' }).click()
   w.notes.sent = undefined
   w.actionDone = Date.now()
