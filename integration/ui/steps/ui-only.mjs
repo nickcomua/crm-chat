@@ -382,7 +382,12 @@ export const uiOnly = [
   [/^its header has no last-seen line$/u, async w => { const { status } = await w.thread(); if (status !== '') throw new Error(`the header says ${status}`) }],
 
   // Forwarded from, Details.
-  [/^A has a message forwarded from an account hidden in forwards$/u, pending('a forward from a hidden account: the mock has no such sender yet')],
+  [/^A has a message forwarded from an account hidden in forwards$/u, async w => {
+    // B forwards one from someone who hides their account in forwards.
+    await w.peer('b', 'send_hidden_forward', { chat: 'direct', text: 'from a hidden account' })
+    await w.open({ kind: 'direct' })
+    await eventually(DEFAULT, async () => (await w.page.locator('.tg-open-chat .tg-forwarded').count()) > 0, 'the forward shows')
+  }],
   [/^A opens its Forwarded from$/u, async w => w.page.locator('.tg-forwarded').last().click()],
   [/^A opens the Forwarded from of "([^"]*)" in A's own notes$/u, async (w, a) => {
     await w.open({ kind: 'notes' })

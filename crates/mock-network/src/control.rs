@@ -511,6 +511,9 @@ async fn peer_op_inner(peer: &MockPeer, op: &str, body: Value) -> Result<Value> 
             let silent: bool = arg_or(&body, "silent", false)?;
             json!({ "id": peer.send_text(&chat, &text()?, silent)? })
         }
+        "send_hidden_forward" => {
+            json!({ "id": peer.send_hidden_forward(&chat, &text()?)? })
+        }
         "send_mentioning_a" => {
             json!({ "id": peer.send_text(&chat, &format!("@a {}", text()?), false)? })
         }

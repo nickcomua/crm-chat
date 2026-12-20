@@ -2,7 +2,7 @@
 //! same world as A's [`MockNetwork`].
 
 use async_trait::async_trait;
-use crm_chat_core::{Activity, ChatKind, MediaKind, NewPoll, SendOptions};
+use crm_chat_core::{Activity, ChatKind, Forward, ForwardOrigin, MediaKind, NewPoll, SendOptions};
 use crm_chat_network::peer::{Conversation, Peer, PeerMedia, PeerView};
 use crm_chat_network::{DialogKind, Error, Result};
 use serde::Deserialize;
@@ -200,6 +200,22 @@ impl MockPeer {
     pub fn send_text(&self, place: &Place, text: &str, silent: bool) -> Result<String> {
         let mut content = Content::text(text);
         content.silent = silent;
+        self.post(place, content)
+    }
+
+    /// Sends `text` as a forward from someone who hides their account in
+    /// forwards (Telegram's `messageOriginHiddenUser`): only a name.
+    pub fn send_hidden_forward(&self, place: &Place, text: &str) -> Result<String> {
+        let mut content = Content::text(text);
+        content.forward = Some(Forward {
+            from: "Hidden Sender".into(),
+            source: String::new(),
+            origin: ForwardOrigin::Hidden,
+            chat_id: String::new(),
+            message_id: String::new(),
+            saved_chat_id: String::new(),
+            saved_message_id: String::new(),
+        });
         self.post(place, content)
     }
 

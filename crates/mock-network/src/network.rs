@@ -1220,6 +1220,12 @@ impl Forwards for MockNetwork {
     }
 
     async fn forward_target(&self, id: &str, forward: &Forward) -> Result<ForwardTarget> {
+        // Telegram's words (crates/telegram's `HIDDEN_ACCOUNT`).
+        if forward.origin == crm_chat_core::ForwardOrigin::Hidden {
+            return Ok(ForwardTarget::Notice {
+                reason: "The account was hidden by the user".into(),
+            });
+        }
         self.read(|state| {
             let Ok(chat) = state.chat(&forward.chat_id) else {
                 return Ok(ForwardTarget::Notice {
