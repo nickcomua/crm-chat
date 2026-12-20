@@ -30,8 +30,12 @@ Feature: Polls and quizzes
     And the quiz "Sky?" shows the explanation "Rayleigh scattering"
     And A cannot take back its vote in the poll "Sky?"
 
+  # Telegram takes polls in groups, channels and Saved Messages, not in a
+  # private chat with a person, so A makes this one in a group with B.
+  @needs:groups
   Scenario: Making a multiple-answer poll, voting twice and closing it
-    When A creates a multiple-answer poll "Lunch?" with the options "Soup, Salad, Pie" in the chat with B
+    Given A and B are in the group "Test group"
+    When A creates a multiple-answer poll "Lunch?" with the options "Soup, Salad, Pie" in the group "Test group"
     Then B receives the poll "Lunch?" with the options "Soup, Salad, Pie"
     When A votes "Soup" and "Salad" in the poll "Lunch?"
     Then the poll "Lunch?" shows 1 vote

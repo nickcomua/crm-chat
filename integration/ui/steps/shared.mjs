@@ -33,8 +33,62 @@ const markOf = async (w, msg, who = 'elsewhere', fallbackChat = undefined) => {
     msg.text !== undefined
       ? marks.find(m => m.text === msg.text || m.text.replace(/\*\*|\|\||__|~~/g, '') === msg.text)
       : marks.find(m => m.from === (msg.last === 'A' ? 'a' : w.b) && m.kind === msg.kind.media)
-  if (mark === undefined) throw new Error(`no ${showMsg(msg)} in the mock's record of ${showChat(chat)}`)
-  return { mark, chat, view }
+  // A message the network has since destroyed (a view-once photo) is gone
+  // from its record: the mark it had when last seen stands for it.
+  const key = `${showMsg(msg)} ${showChat(chat)}`
+  w.seenMarks ??= {}
+  if (mark !== undefined) w.seenMarks[key] = mark
+  const known = mark ?? w.seenMarks[key]
+  if (known === undefined) throw new Error(`no ${showMsg(msg)} in the mock's record of ${showChat(chat)}`)
+  return { mark: known, chat, view }
+}
+
+/**
+ * A message keeps the name a scenario first gave it after an edit ("bold
+ * first" edited to "bold second" is still "bold first"), as the network half
+ * names it: the texts it went by since, newest last.
+ */
+const namesOf = (w, text) => {
+  const names = [text]
+  for (let next = w.renamed?.[text]; next !== undefined && !names.includes(next); next = w.renamed?.[next]) names.push(next)
+  return names
+}
+
+/** Notes an edit of the message named `text` to `newText` (its markdown taken off, as the network shows it). */
+const rename = (w, text, newText) => {
+  w.renamed = { ...w.renamed, [text]: newText.replace(/\*\*|\|\||__|~~|`/g, '') }
+}
+
+/** Scrolls the open thread to its top; the id of the message drawn there. */
+const topOfThread = w =>
+  w.page.evaluate(() => {
+    const scroll = document.querySelector('.tg-open-chat .tg-scroll')
+    if (scroll !== null) scroll.scrollTop = 0
+    return document.querySelector('.tg-open-chat .tg-message[data-message-id]')?.getAttribute('data-message-id') ?? undefined
+  })
+
+/**
+ * Every message id the open thread holds, and whether a screen of it drew
+ * one message twice. The thread draws only the rows near the screen, so it
+ * is read a screen at a time from the top down, then left at its newest.
+ */
+const threadIds = async w => {
+  const ids = []
+  let repeated = false
+  for (let at = 0; ; ) {
+    const { seen, next, end } = await w.page.evaluate(top => {
+      const scroll = document.querySelector('.tg-open-chat .tg-scroll')
+      if (scroll === null) return { seen: [], next: 0, end: true }
+      scroll.scrollTop = top
+      const seen = [...document.querySelectorAll('.tg-open-chat .tg-message[data-message-id]')].map(m => m.getAttribute('data-message-id'))
+      return { seen, next: scroll.scrollTop + scroll.clientHeight / 2, end: scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 2 }
+    }, at)
+    if (new Set(seen).size !== seen.length) repeated = true
+    for (const id of seen) if (!ids.includes(id)) ids.push(id)
+    if (end) return { ids, repeated }
+    at = next
+    await delay(150)
+  }
 }
 
 /** The bubble of a message in the open chat (opening its chat first), now. */
@@ -43,8 +97,11 @@ const bubbleNow = async (w, msg, fallbackChat = undefined) => {
   await w.open(chat)
   const thread = await w.thread()
   if (msg.text !== undefined) {
-    const found = [...thread.messages].reverse().find(m => m.text === msg.text)
-    if (found !== undefined) return found
+    const names = namesOf(w, msg.text).reverse()
+    for (const name of names) {
+      const found = [...thread.messages].reverse().find(m => m.text === name)
+      if (found !== undefined) return found
+    }
   }
   const { mark } = await markOf(w, msg, 'elsewhere', chat).catch(() => ({}))
   const byId = mark === undefined ? undefined : thread.messages.find(m => m.id === mark.id)
@@ -54,8 +111,22 @@ const bubbleNow = async (w, msg, fallbackChat = undefined) => {
   return byId
 }
 
+/** Where the open chat and its message field are on the page. */
+export const chatLayout = w =>
+  w.page.evaluate(() => {
+    const box = el => {
+      const rect = el?.getBoundingClientRect()
+      return rect === undefined ? null : { left: Math.round(rect.left), top: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) }
+    }
+    return {
+      chat: box(document.querySelector('section[aria-label="Open chat"]')),
+      field: box(document.querySelector('[role=textbox][aria-label=Message]')),
+      window: { width: innerWidth, height: innerHeight },
+    }
+  })
+
 /** The bubble of a message, once it shows (within the default bound). */
-const bubbleOf = async (w, msg, fallbackChat = undefined) =>
+export const bubbleOf = async (w, msg, fallbackChat = undefined) =>
   (await eventually(DEFAULT, async () => ({ ok: true, bubble: await bubbleNow(w, msg, fallbackChat) }), `${showMsg(msg)} shows`)).bubble
 
 const withBubble = (w, msg, bound, test, what, fallbackChat) =>
@@ -109,9 +180,52 @@ const topicRowOf = async (w, topic) => {
   return { title: topic, line: lines.slice(1).join(' '), badge, marks: [], meta: '' }
 }
 
-/** The sample of a kind, from the mock, as a file in the profile. */
+/** A small animated GIF: `frames` frames of one colour each, 32 × 32. */
+const animatedGif = (side = 32, frames = 2) => {
+  const bytes = []
+  const u16 = n => bytes.push(n & 0xff, n >> 8)
+  bytes.push(...Buffer.from('GIF89a'))
+  u16(side); u16(side)
+  bytes.push(0xf1, 0, 0) // a global table of 4 colours
+  bytes.push(230, 60, 60, 60, 160, 90, 60, 110, 230, 255, 255, 255)
+  bytes.push(0x21, 0xff, 11, ...Buffer.from('NETSCAPE2.0'), 3, 1, 0, 0, 0) // loops
+  for (let frame = 0; frame < frames; frame += 1) {
+    bytes.push(0x21, 0xf9, 4, 0, 50, 0, 0, 0) // half a second each
+    bytes.push(0x2c); u16(0); u16(0); u16(side); u16(side); bytes.push(0)
+    // LZW kept at 3-bit codes: a clear code before every two pixels.
+    const codes = []
+    for (let pixel = 0; pixel < side * side; pixel += 1) {
+      if (pixel % 2 === 0) codes.push(4)
+      codes.push(frame % 4)
+    }
+    codes.push(5)
+    const data = []
+    let acc = 0
+    let bits = 0
+    for (const code of codes) {
+      acc |= code << bits
+      bits += 3
+      while (bits >= 8) { data.push(acc & 0xff); acc >>= 8; bits -= 8 }
+    }
+    if (bits > 0) data.push(acc & 0xff)
+    bytes.push(2)
+    for (let at = 0; at < data.length; at += 255) {
+      const block = data.slice(at, at + 255)
+      bytes.push(block.length, ...block)
+    }
+    bytes.push(0)
+  }
+  bytes.push(0x3b)
+  return Buffer.from(bytes)
+}
+
+/**
+ * A file to send of `kind`: the mock's sample, padded to `megabytes`. A GIF
+ * is a GIF file, as a user picks one: the mock's GIF sample is Telegram's
+ * MP4 copy, which the page rightly sends as a video.
+ */
 const sampleFile = async (w, kind, megabytes) => {
-  const sample = await w.world('sample', { kind: kind.media })
+  const sample = kind.media === 'animation' ? { name: 'animation.gif', data: animatedGif().toString('base64') } : await w.world('sample', { kind: kind.media })
   let bytes = Buffer.from(sample.data, 'base64')
   if (megabytes !== undefined) {
     const padded = Buffer.alloc(megabytes * 1024 * 1024)
@@ -358,7 +472,9 @@ export const shared = [
       await w.open(a.chat(1))
       await w.page.getByRole('button', { name: 'Emoji', exact: true }).click()
       await w.page.getByRole('tab', { name: 'Stickers', exact: true }).first().click()
-      await w.page.getByRole('group', { name: a.text(0) }).locator('.tg-sticker-choice, button').first().click()
+      // The panel's pack bar: a tab per pack, its stickers below.
+      await w.page.getByRole('tablist', { name: 'Sticker packs' }).getByRole('tab', { name: a.text(0), exact: true }).click()
+      await w.page.locator('[role=tablist][aria-label="Sticker packs"] + div button[aria-label^="Sticker "]').first().click()
     },
   ],
   [
@@ -371,8 +487,10 @@ export const shared = [
   [
     'A edits {msg} to {text}',
     async (w, a) => {
-      await messageAction(w, parseMsg(a.text(0)), 'Edit')
+      const msg = parseMsg(a.text(0))
+      await messageAction(w, msg, 'Edit')
       await w.send(a.text(1))
+      if (msg.text !== undefined) rename(w, msg.text, a.text(1))
     },
   ],
   [
@@ -478,8 +596,14 @@ export const shared = [
     async (w, a) => {
       const bubble = await bubbleOf(w, parseMsg(a.text(0)))
       const at = w.bubbleLocator(bubble.id)
+      // The chat as it was, to compare once the viewer closes.
+      w.notes.layout = await chatLayout(w)
+      // View-once media opens by its "🔥 Open · …" button (opening it
+      // tells Telegram); the photo itself only shows it here.
+      const secret = at.getByRole('button', { name: /^🔥 Open/u })
       const open = at.getByRole('button', { name: /^Open/ })
-      if ((await open.count()) > 0) await open.first().click()
+      if ((await secret.count()) > 0) await secret.first().click()
+      else if ((await open.count()) > 0) await open.first().click()
       else await at.locator('[aria-label="Open photo"], [aria-label="Play video"], img.tg-media-fill').first().click()
     },
   ],
@@ -532,12 +656,20 @@ export const shared = [
     async (w, a) => {
       await w.open(a.chat(0))
       for (let i = 0; i < a.n(1); i += 1) {
-        const before = (await w.thread()).messages.length
-        await w.page.evaluate(() => {
-          const scroll = document.querySelector('.tg-open-chat .tg-scroll')
-          if (scroll !== null) scroll.scrollTop = 0
-        })
-        await eventually(DEFAULT, async () => (await w.thread()).messages.length > before, `page ${i + 1} of older messages loads`)
+        // The thread draws only the rows near what is on screen, so a page
+        // has come when the top of the thread is an older message than
+        // before. Scrolled to the top until it is, as a person keeps
+        // scrolling: the thread keeps its place as a page lands, which can
+        // take back a scroll made just before.
+        const before = await topOfThread(w)
+        await eventually(
+          DEFAULT,
+          async () => {
+            const top = await topOfThread(w)
+            return top !== before && top !== undefined ? true : { seen: top }
+          },
+          `page ${i + 1} of older messages loads`,
+        )
       }
     },
   ],
@@ -549,6 +681,8 @@ export const shared = [
     'A creates a multiple-answer poll {text} with the options {text} in {chat}',
     async (w, a) => {
       await chatMenuAction(w, a.chat(2), 'Create poll')
+      // B's side reads the poll in the chat A made it in.
+      w.pollChats = { ...w.pollChats, [a.text(0)]: a.chat(2) }
       const dialog = w.page.getByRole('dialog', { name: /poll/i })
       await dialog.getByRole('textbox', { name: 'Question' }).fill(a.text(0))
       const options = a.text(1).split(',').map(o => o.trim())
@@ -596,7 +730,14 @@ export const shared = [
       await join.click()
     },
   ],
-  ['A leaves the channel {text}', async (w, a) => chatMenuAction(w, { kind: 'channel', name: a.text(0) }, 'Leave channel')],
+  [
+    'A leaves the channel {text}',
+    async (w, a) => {
+      await chatMenuAction(w, { kind: 'channel', name: a.text(0) }, 'Leave channel')
+      // The page asks first, as Telegram does.
+      await w.page.getByRole('dialog', { name: 'Leave channel' }).getByRole('button', { name: 'Leave channel', exact: true }).click()
+    },
+  ],
   [
     'A comments {text} on {msg}',
     async (w, a) => {
@@ -706,7 +847,8 @@ export const shared = [
     'A elsewhere edits {msg} to {text}',
     async (w, a) => {
       const msg = parseMsg(a.text(0))
-      await w.peer('elsewhere', 'edit', { chat: mockChat(msg.chat ?? { kind: 'direct' }), text: msg.text, newText: a.text(1) })
+      await w.peer('elsewhere', 'edit', { chat: mockChat(msg.chat ?? { kind: 'direct' }), text: namesOf(w, msg.text).at(-1), newText: a.text(1) })
+      rename(w, msg.text, a.text(1))
     },
   ],
   [
@@ -790,7 +932,8 @@ export const shared = [
     'B edits {msg} to {text}',
     async (w, a) => {
       const msg = parseMsg(a.text(0))
-      await w.peer('b', 'edit', { chat: mockChat(msg.chat ?? { kind: 'direct' }), text: msg.text, newText: a.text(1) })
+      await w.peer('b', 'edit', { chat: mockChat(msg.chat ?? { kind: 'direct' }), text: namesOf(w, msg.text).at(-1), newText: a.text(1) })
+      rename(w, msg.text, a.text(1))
     },
   ],
   [
@@ -996,28 +1139,38 @@ export const shared = [
   [
     'the chat with B has at least {n} pages of history',
     async (w, a) => {
-      await w.world('seed_history', { chat: 'direct', count: a.n(0) * 30 })
+      // "At least": one page more than named, since paging back n pages
+      // goes past the first (newest) page n times. The mock's page is 30.
+      await w.world('seed_history', { chat: 'direct', count: (a.n(0) + 1) * 30 })
     },
   ],
   [
     'each older page of {chat} ends just before the page after it',
     async (w, a) => {
-      const { view } = await markOf(w, { text: undefined, last: 'B', kind: parseKind('photo'), chat: a.chat(0) }, 'elsewhere').catch(async () => ({ view: await recordA(w, a.chat(0)) }))
-      const ids = (await w.thread()).messages.map(m => Number(m.id)).filter(Number.isFinite)
-      const gaps = ids.filter((id, i) => i > 0 && id !== ids[i - 1] + 1)
-      const repeated = ids.length !== new Set(ids).size
-      if (repeated || gaps.length > 0) throw new Error(`the thread has ${repeated ? 'a repeated message' : `gaps before ${short(gaps)}`}`)
-      void view
+      // Ids are opaque (the mock's step by 2^20, as TDLib's): the thread
+      // must be one unbroken run of the network's own messages, in order.
+      const { ids, repeated } = await threadIds(w)
+      const record = (await recordA(w, a.chat(0))).marks.map(m => m.id)
+      // One unbroken run of the network's messages: their places in its
+      // record go from the oldest shown to the newest with none left out.
+      const places = ids.map(id => record.indexOf(id))
+      const unknown = ids.filter((_, i) => places[i] < 0)
+      const span = places.length === 0 ? 0 : Math.max(...places) - Math.min(...places) + 1
+      const missing = record.slice(Math.min(...places), Math.max(...places) + 1).filter(id => !ids.includes(id))
+      if (repeated || unknown.length > 0 || span !== ids.length) {
+        throw new Error(`the thread has ${repeated ? 'a repeated message' : unknown.length > 0 ? `messages the network lacks: ${short(unknown)}` : `gaps: ${short(missing)}`}`)
+      }
     },
   ],
   [
     'A has the same last {n} pages of {chat} as B',
     async (w, a) => {
-      const shown = (await w.thread()).messages.map(m => m.id)
+      const shown = (await threadIds(w)).ids
       const { marks } = await w.view(a.chat(1), 'b')
       const theirs = marks.map(m => m.id).slice(-shown.length)
-      if (shown.length < a.n(0) * 30 || shown.join() !== theirs.join()) {
-        throw new Error(`the page shows ${shown.length} messages, ${shown.join() === theirs.join() ? 'the same as' : 'not the same as'} the mock's`)
+      const same = shown.length === theirs.length && theirs.every(id => shown.includes(id))
+      if (shown.length < a.n(0) * 30 || !same) {
+        throw new Error(`the page shows ${shown.length} messages, ${same ? 'the same as' : 'not the same as'} the mock's`)
       }
     },
   ],
@@ -1190,7 +1343,18 @@ export const shared = [
       await w.page.press('Escape')
     },
   ],
-  ['A sees download progress for {msg}', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.downloading, 'the download ring')],
+  [
+    'A sees download progress for {msg}',
+    async (w, a) => {
+      // A document is not downloaded until A taps it (Telegram's apps
+      // download a big file only when asked): A taps its Download.
+      const msg = parseMsg(a.text(0))
+      const bubble = await bubbleOf(w, msg)
+      const download = w.bubbleLocator(bubble.id).getByRole('button', { name: /^Download / })
+      if (!bubble.downloading && (await download.count()) > 0) await download.first().click()
+      await withBubble(w, msg, a.bound(), b => b.downloading, 'the download ring')
+    },
+  ],
   ['A sees upload progress for {msg}', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.uploading, 'the upload ring')],
   ['the shared media of {chat} include {msg}', async (w, a) => sharedTab(w, a.chat(0), 'Media', parseMsg(a.text(1)), a.bound())],
   ['the shared files of {chat} include {msg}', async (w, a) => sharedTab(w, a.chat(0), 'Files', parseMsg(a.text(1)), a.bound())],
@@ -1244,7 +1408,8 @@ export const shared = [
   [
     'B receives {text} as a reply to {text}',
     async (w, a) =>
-      bReceivesWith(w, 'direct', a.bound(), (m, marks) => m.text === a.text(0) && marks.find(o => o.id === m.replyTo)?.text === a.text(1), `B receives ${a.text(0)} as a reply`),
+      // In the chat A replied in (the group's, for a reply in a group).
+      bReceivesWith(w, mockChat(w.openChat ?? w.lastChat ?? { kind: 'direct' }), a.bound(), (m, marks) => m.text === a.text(0) && marks.find(o => o.id === m.replyTo)?.text === a.text(1), `B receives ${a.text(0)} as a reply`),
   ],
   [
     'B receives {text} as a comment on {text}',
@@ -1274,7 +1439,7 @@ export const shared = [
       await eventually(
         a.bound(),
         async () => {
-          const { messages } = await w.view({ kind: 'direct' }, 'b')
+          const { messages } = await w.view(w.pollChats?.[a.text(0)] ?? { kind: 'direct' }, 'b')
           const poll = messages.find(m => m.poll?.question === a.text(0))
           const options = poll?.poll.options.map(o => o.text) ?? []
           return options.join(', ') === list(a.text(1)).join(', ') ? true : { seen: options }
@@ -1532,15 +1697,17 @@ const peerReact = async (w, msgText, emoji, add) => {
 
 const hasReactionFrom = (mark, user) => JSON.stringify(mark.reactions ?? {}).includes(`"${user}"`)
 
-const votedBy = (mark, user, option) => {
-  const votes = mark.votes ?? {}
-  const mine = votes[user]
-  return Array.isArray(mine) ? mine.some(v => String(v) === option || v === option) : false
+/** Whether `user` voted `option` (its text): the mock records votes as option indexes. */
+const votedBy = (mark, user, option, poll) => {
+  const mine = (mark.votes ?? {})[user]
+  if (!Array.isArray(mine)) return false
+  const index = (poll?.options ?? []).findIndex(o => (o?.text ?? o) === option)
+  return mine.some(v => v === option || String(v) === option || (index >= 0 && Number(v) === index))
 }
 
-const sendKind = async (w, kind, chat, megabytes) => {
+export const sendKind = async (w, kind, chat, megabytes) => {
   if (kind.media === 'voice' && megabytes === undefined) return recordVoice(w, chat, 3)
-  if (kind.media === 'videoNote') throw new Error('not bound in the UI half yet: recording a round video message')
+  if (kind.media === 'videoNote') return recordRound(w, chat, 3)
   if (kind.media === 'sticker') throw new Error('a sticker is sent from the Stickers tab, not as a file')
   await w.open(chat)
   const file = await sampleFile(w, kind, megabytes)
@@ -1550,6 +1717,25 @@ const sendKind = async (w, kind, chat, megabytes) => {
   const send = w.page.getByRole('dialog').getByRole('button', { name: /^Send/ })
   await delay(500)
   if ((await send.count()) > 0) await send.first().click()
+  w.actionDone = Date.now()
+}
+
+/** Records a round video message: a click turns the record button to video, held and locked it records. */
+const recordRound = async (w, chat, seconds) => {
+  await w.open(chat)
+  const video = w.page.getByRole('button', { name: 'Record video message', exact: true })
+  if ((await video.count()) === 0) await w.page.getByRole('button', { name: 'Record voice message', exact: true }).click()
+  // The shell says so when it cannot record one (a notice that goes).
+  let told = false
+  await eventually(DEFAULT, async () => {
+    if ((await video.count()) > 0) return true
+    told ||= (await w.pageText()).includes('Video messages cannot be recorded here')
+    return { seen: told ? 'the page said: Video messages cannot be recorded here' : 'the record button stays on voice' }
+  }, 'the record button records a round video message')
+  await holdAndLock(w.page, video)
+  await delay(seconds * 1000)
+  await w.page.getByRole('button', { name: 'Send video message' }).click()
+  w.notes.sent = undefined
   w.actionDone = Date.now()
 }
 
@@ -1620,7 +1806,7 @@ const pollAtB = async (w, question, bound, test, what) => {
   await eventually(
     bound,
     async () => {
-      const { marks, messages } = await w.view({ kind: 'direct' }, 'b')
+      const { marks, messages } = await w.view(w.pollChats?.[question] ?? { kind: 'direct' }, 'b')
       const message = messages.find(m => m.poll?.question === question)
       const mark = marks.find(m => m.id === message?.id)
       return mark !== undefined && test(message.poll, mark) ? true : { seen: mark }
@@ -1690,7 +1876,8 @@ const stickerPacks = async (w, bound, test) => {
       const emoji = w.page.getByRole('button', { name: 'Emoji', exact: true })
       if ((await w.page.getByRole('tab', { name: 'Stickers' }).count()) === 0) await emoji.click()
       await w.page.getByRole('tab', { name: 'Stickers', exact: true }).first().click()
-      const packs = await w.page.locator('[role=group][aria-label]').evaluateAll(els => els.map(el => el.getAttribute('aria-label')))
+      // A tab per installed pack in the panel's pack bar.
+      const packs = await w.page.locator('[role=tablist][aria-label="Sticker packs"] [role=tab]').evaluateAll(els => els.map(el => el.getAttribute('aria-label')))
       return test(packs) ? true : { seen: packs }
     },
     'the Stickers tab',

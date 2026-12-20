@@ -49,6 +49,7 @@ import {
   App,
   BACK_EVENT,
   BeginLogin,
+  ListSavedMessages,
   LoadFile,
   LoadHistory,
   LoadPresence,
@@ -73,6 +74,12 @@ import { ViewerVideo } from './viewerVideo'
 import { ZoomPhoto } from './viewerZoom'
 
 const quiet = Message.CompletedQuietly()
+
+// Saved Messages, as the client gives it.
+const savedChat = {
+  accountId: 'a',
+  chat: { id: 'a:9', title: 'Saved Messages', kind: 'Saved' as const },
+}
 
 const line = (
   id: string,
@@ -429,6 +436,8 @@ test('selected messages forward to the chat picked, which opens', () => {
         messageIds: ['1048576', '2097152'],
       }),
     )
+      // The picker asks for Saved Messages, which it offers first.
+      .resolve(ListSavedMessages, Message.ListedSavedMessages(savedChat))
       .send(Message.ChoseForwardChat({ chatId: 'a:2' }))
       .resolve(LoadHistory, Message.LoadedHistory({ id: 'a:2', lines: [] }))
     expect(pendingArgs(s, 'Forward')).toEqual([
@@ -1264,8 +1273,9 @@ test('a message shows its reply, author, reactions and menu', () => {
       .expect(HtmlLocator.role('menu', { name: 'Message menu' }))
       .toHaveText(/Reply/)
       .click(HtmlLocator.role('menuitem', { name: 'Forward' }))
+      .resolve(ListSavedMessages, Message.ListedSavedMessages(savedChat))
       .expect(HtmlLocator.role('dialog', { name: 'Forward to' }))
-      .toExist()
+      .toHaveText(/Saved Messages/)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

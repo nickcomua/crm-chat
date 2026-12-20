@@ -5,12 +5,16 @@
 //!   compression crate is needed).
 //! - Video, round video and GIF are short H.264 MP4s, voice an Opus OGG and
 //!   music an MP3, made once with ffmpeg and kept in `samples/` (a few KB
-//!   each). Their durations are 2 s (video, round video), 1 s (GIF) and
-//!   3 s (voice, music). A voice message "of N seconds" carries N as its
-//!   duration but the 3 s clip's bytes.
+//!   each). Their durations are 2 s (video), 6 s (round video, long enough
+//!   to be watched part way), 1 s (GIF) and 3 s (voice, music). A voice
+//!   message "of N seconds" carries N as its duration but the 3 s clip's
+//!   bytes. The round video is one colour, [`ROUND_COLOUR`], so a check
+//!   can tell the circle's edge from the video.
 //! - A document is a short text file.
 //! - A file of a given size is a deterministic byte pattern (xorshift from a
-//!   seed), written to disk in 1 MiB chunks, never held whole in memory.
+//!   seed), written to disk in 1 MiB chunks, never held whole in memory; a
+//!   photo, video or sound has its sample in front, so it still shows or
+//!   plays.
 
 use std::io::Write;
 use std::path::Path;
@@ -32,6 +36,9 @@ pub struct Sample {
 
 const VIDEO: &[u8] = include_bytes!("../samples/video.mp4");
 const ROUND: &[u8] = include_bytes!("../samples/round.mp4");
+
+/// The round video sample's one colour (RGB), and its still's.
+pub const ROUND_COLOUR: [u8; 3] = [60, 130, 200];
 const ANIMATION: &[u8] = include_bytes!("../samples/animation.mp4");
 const VOICE: &[u8] = include_bytes!("../samples/voice.ogg");
 const MUSIC: &[u8] = include_bytes!("../samples/music.mp3");
@@ -51,7 +58,7 @@ pub fn sample(kind: MediaKind) -> Sample {
         MediaKind::Photo => make("photo.png", "image/png", png(800, 600, 0), 800, 600, 0),
         MediaKind::Sticker => make("sticker.png", "image/png", png(128, 128, 1), 128, 128, 0),
         MediaKind::Video => make("video.mp4", "video/mp4", VIDEO.to_vec(), 96, 64, 2),
-        MediaKind::VideoNote => make("round.mp4", "video/mp4", ROUND.to_vec(), 96, 96, 2),
+        MediaKind::VideoNote => make("round.mp4", "video/mp4", ROUND.to_vec(), 96, 96, 6),
         MediaKind::Animation => make("animation.mp4", "video/mp4", ANIMATION.to_vec(), 64, 64, 1),
         MediaKind::Voice => make("voice.ogg", "audio/ogg", VOICE.to_vec(), 0, 0, 3),
         MediaKind::Audio => make(
@@ -129,6 +136,49 @@ pub fn png(width: u32, height: u32, seed: u8) -> Vec<u8> {
     out
 }
 
+/// A PNG of one colour.
+pub fn solid_png(width: u32, height: u32, rgb: [u8; 3]) -> Vec<u8> {
+    let mut raw = Vec::with_capacity(((width * 3 + 1) * height) as usize);
+    for _ in 0..height {
+        raw.push(0); // filter: none
+        for _ in 0..width {
+            raw.extend_from_slice(&rgb);
+        }
+    }
+    let mut out = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    let mut header = Vec::new();
+    header.extend_from_slice(&width.to_be_bytes());
+    header.extend_from_slice(&height.to_be_bytes());
+    header.extend_from_slice(&[8, 2, 0, 0, 0]); // 8-bit, RGB, deflate, no filter, no interlace
+    chunk(&mut out, b"IHDR", &header);
+    chunk(&mut out, b"IDAT", &zlib_stored(&raw));
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+/// The emoji whose one-emoji messages come with an animation, as
+/// Telegram's animated emoji (TDLib's `messageAnimatedEmoji`).
+pub const ANIMATED_EMOJI: &[&str] = &["👍", "❤️", "😀", "🎉"];
+
+/// A Telegram animated sticker (TGS): a gzipped Lottie JSON, here a
+/// circle that grows and shrinks over a second.
+pub fn tgs() -> Vec<u8> {
+    let lottie = r#"{"v":"5.5.2","fr":30,"ip":0,"op":30,"w":512,"h":512,"nm":"mock","ddd":0,"assets":[],"layers":[{"ddd":0,"ind":1,"ty":4,"nm":"circle","sr":1,"ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":0,"k":[256,256,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":1,"k":[{"t":0,"s":[60,60,100],"i":{"x":[0.5],"y":[1]},"o":{"x":[0.5],"y":[0]}},{"t":15,"s":[100,100,100],"i":{"x":[0.5],"y":[1]},"o":{"x":[0.5],"y":[0]}},{"t":30,"s":[60,60,100]}]}},"ao":0,"shapes":[{"ty":"el","p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[400,400]},"nm":"e"},{"ty":"fl","c":{"a":0,"k":[1,0.8,0.2,1]},"o":{"a":0,"k":100},"r":1,"nm":"f"}],"ip":0,"op":30,"st":0,"bm":0}]}"#;
+    gzip_stored(lottie.as_bytes())
+}
+
+/// `data` as a gzip file of stored (uncompressed) deflate blocks.
+fn gzip_stored(data: &[u8]) -> Vec<u8> {
+    let zlib = zlib_stored(data);
+    // The deflate blocks without zlib's 2-byte header and 4-byte checksum.
+    let deflate = &zlib[2..zlib.len() - 4];
+    let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
+    out.extend_from_slice(deflate);
+    out.extend_from_slice(&crc32(data).to_le_bytes());
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out
+}
+
 fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&(data.len() as u32).to_be_bytes());
     let start = out.len();
@@ -201,13 +251,18 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Writes `size` bytes of the pattern `seed` makes to `path`, a chunk at a
-/// time; answers their SHA-256.
-pub fn write_generated(path: &Path, size: u64, seed: u64) -> std::io::Result<String> {
+/// Writes `size` bytes to `path`, a chunk at a time: `head` first, then the
+/// pattern `seed` makes. Answers their SHA-256.
+pub fn write_generated(path: &Path, size: u64, seed: u64, head: &[u8]) -> std::io::Result<String> {
     let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
     let mut hasher = Sha256::new();
+    // A sample first, so a big video still plays (its container ends
+    // before the padding).
+    let head = &head[..head.len().min(size as usize)];
+    file.write_all(head)?;
+    hasher.update(head);
     let mut state = seed | 1;
-    let mut left = size;
+    let mut left = size - head.len() as u64;
     let mut buffer = vec![0u8; 1 << 20];
     while left > 0 {
         let take = left.min(buffer.len() as u64) as usize;
@@ -256,8 +311,10 @@ mod tests {
     fn generated_files_are_deterministic() {
         let dir = std::env::temp_dir().join(format!("mock-gen-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
-        let one = write_generated(&dir.join("a"), 3 * 1024 * 1024 + 5, 7).expect("written");
-        let two = write_generated(&dir.join("b"), 3 * 1024 * 1024 + 5, 7).expect("written");
+        let one =
+            write_generated(&dir.join("a"), 3 * 1024 * 1024 + 5, 7, b"head").expect("written");
+        let two =
+            write_generated(&dir.join("b"), 3 * 1024 * 1024 + 5, 7, b"head").expect("written");
         assert_eq!(one, two);
         let bytes = std::fs::read(dir.join("a")).expect("read");
         assert_eq!(bytes.len(), 3 * 1024 * 1024 + 5);

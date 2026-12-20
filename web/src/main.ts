@@ -52,7 +52,7 @@ import { deletedPanel } from './deletedView'
 import * as Details from './details'
 import { diag } from './diag'
 import * as Join from './join'
-import { InviteDialog, Membership } from './joinLink'
+import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
 import {
   LinkMediaState,
   initialLinkMedia,
@@ -192,6 +192,10 @@ export const Model = Schema.Struct({
   reportedFeatures: Schema.Array(ReportedFeatures),
   query: Schema.String,
   draft: Schema.String,
+  // Times a send took the composer's text: the field then shows `draft`
+  // even when the page's draft looks unchanged (typed and sent before the
+  // page drew the typing, it went from '' to '' again).
+  draftTaken: Schema.Number,
   maybeOpenChatId: Schema.Option(Schema.String),
   menuOpen: Schema.Boolean,
   headerMenuOpen: Schema.Boolean,
@@ -278,6 +282,8 @@ export const Model = Schema.Struct({
   membership: Schema.Record(Schema.String, Membership),
   // An invite link's dialog.
   invite: Schema.Option(InviteDialog),
+  // The selected account's message requests (join.ts).
+  requests: Requests,
   // Temporary ids of sent messages that already got their server id.
   replacedIds: Schema.Array(Schema.String),
   // Each account's connection to Telegram.
@@ -452,6 +458,10 @@ export const Model = Schema.Struct({
       messageIds: Schema.Array(Schema.String),
     }),
   ),
+  // Chats read here in ghost mode, by id: Telegram's unread count when
+  // they were (it still counts them, as nothing was told). The row takes
+  // that many off its badge, so they show read here only.
+  ghostReads: Schema.Record(Schema.String, Schema.Number),
   // Forums' topic lists, and the topics and comment threads the page
   // knows, by their chat ids (topics.ts).
   ...topicModel,
@@ -538,16 +548,19 @@ const selectAccount = (
   $: Component.Step<Model, Message, never>,
   id: string,
 ): Component.Step<Model, Message, never> =>
-  storeDraft($).evolve({
-    selectedAccountId: id,
-    query: '',
-    draft: '',
-    maybeOpenChatId: Option.none(),
-    ...closedMenus,
-    ...leftChat,
-    audio: Option.none(),
-    viewer: Option.none(),
-  })
+  // The account's own message requests are asked for from now on.
+  Join.startRequests(
+    storeDraft($).evolve({
+      selectedAccountId: id,
+      query: '',
+      draft: '',
+      maybeOpenChatId: Option.none(),
+      ...closedMenus,
+      ...leftChat,
+      audio: Option.none(),
+      viewer: Option.none(),
+    }),
+  )
 
 /** What belongs to the open chat and goes when another one opens. */
 const leftChat = {
@@ -1089,6 +1102,36 @@ export const LoadSavedMessages = Command.make(
       }),
     ),
 )
+/**
+ * Saved Messages for the forward picker, which offers it first as
+ * Telegram's does, even before anything was saved there.
+ */
+export const ListSavedMessages = Command.make(
+  'ListSavedMessages',
+  { args: { accountId: Schema.String } },
+  ({ accountId }) =>
+    Effect.tryPromise(() => savedMessages(accountId)).pipe(
+      Effect.match({
+        onSuccess: chat => Message.ListedSavedMessages({ accountId, chat }),
+        onFailure: () => Message.CompletedQuietly(),
+      }),
+    ),
+)
+/** Saved Messages joins the account's chat list (at the top) if missing. */
+const listSaved = (
+  $: Component.Step<Model, Message, never>,
+  accountId: string,
+  chat: Model['accounts'][number]['chats'][number],
+): Component.Step<Model, Message, never> =>
+  $.evolve({
+    accounts: accounts =>
+      accounts.map(account =>
+        account.id !== accountId ||
+        account.chats.some(known => known.id === chat.id)
+          ? account
+          : { ...account, chats: [chat, ...account.chats] },
+      ),
+  })
 export const LoadPresence = Command.make(
   'LoadPresence',
   { args: { accountId: Schema.String, chatId: Schema.String } },
@@ -1164,6 +1207,7 @@ export const sendDraft = (
     const { messageId } = editing.value
     const next = $.evolve({
       draft: draftFor(model, chatId),
+      draftTaken: taken => taken + 1,
       editing: Option.none(),
       error: '',
       faces: faces =>
@@ -1198,6 +1242,7 @@ export const sendDraft = (
   // copy needs clearing.
   return $.evolve({
     draft: '',
+    draftTaken: taken => taken + 1,
     composerTool: 'Closed',
     reply: Option.none(),
     // Back to the newest messages, where this one goes.
@@ -1567,12 +1612,39 @@ const markOpenRead = (
       }),
     )
   }
+  // Read here in ghost mode: the row shows it read.
+  const read =
+    skipped !== '' && isGhost(model, chatId) ? ghostRead($, chatId) : $
   // Telegram's own unread count shows a skip; the other networks' rows
   // stay unread with nothing in the log but this.
   const network = accountOfChat(model.accounts, chatId)?.network
   return network === undefined || network === 'telegram' || skipped === ''
+    ? read
+    : read.run(NoteReadSkipped.make({ network, reason: skipped }))
+}
+
+/**
+ * A chat open in ghost mode is read here only: what Telegram counts unread
+ * now comes off its badge (`ghostReads`). Not once its newest messages
+ * are not shown (after a jump to an older one, Go to first message): A
+ * left them, unread, until A comes back down to them.
+ */
+const ghostRead = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+): Component.Step<Model, Message, never> => {
+  const face = $.model.faces.find(face => face.id === chatId)
+  if (face?.newer !== undefined) {
+    return chatId in $.model.ghostReads
+      ? $.evolve({
+          ghostReads: ({ [chatId]: _left, ...rest }) => rest,
+        })
+      : $
+  }
+  const unread = face?.unread ?? 0
+  return $.model.ghostReads[chatId] === unread
     ? $
-    : $.run(NoteReadSkipped.make({ network, reason: skipped }))
+    : $.evolve({ ghostReads: reads => ({ ...reads, [chatId]: unread }) })
 }
 
 /**
@@ -2223,6 +2295,22 @@ const applyLive = (
       const { face } = event
       const next = $.evolve({
         faces: faces => mergeFaces(faces, [face]),
+        // Read elsewhere: Telegram's count is right again. A new count for
+        // the chat open here in ghost mode is read here as it comes.
+        ghostReads: reads => {
+          if (!(face.id in reads) && !isGhost($.model, face.id)) {
+            return reads
+          }
+          const { [face.id]: _was, ...rest } = reads
+          return face.unread === 0
+            ? rest
+            : Option.contains($.model.maybeOpenChatId, face.id) &&
+                isGhost($.model, face.id) &&
+                $.model.faces.find(known => known.id === face.id)?.newer ===
+                  undefined
+              ? { ...rest, [face.id]: face.unread }
+              : reads
+        },
         // A chat new to this page (a first message, one unarchived) joins
         // its account's list. One in no list (order 0: deleted or left)
         // does not.
@@ -3071,17 +3159,10 @@ export const update = AppDef.update({
       return $
     }
     // Not in the chat list until something is saved: add it at the top.
-    const listed = $.evolve({
-      accounts: accounts =>
-        accounts.map(account =>
-          account.id !== accountId ||
-          account.chats.some(known => known.id === chat.id)
-            ? account
-            : { ...account, chats: [chat, ...account.chats] },
-        ),
-    })
-    return openChatStep(listed, chat.id)
+    return openChatStep(listSaved($, accountId, chat), chat.id)
   },
+  ListedSavedMessages: ($, { accountId, chat }) =>
+    accountId === $.model.selectedAccountId ? listSaved($, accountId, chat) : $,
   // From a topic to its forum's topics, from comments to their post.
   ClickedBack: $ => Topics.back($, threadSteps),
   ClickedMenu: $ =>
@@ -3981,6 +4062,8 @@ export const update = AppDef.update({
           )
           // A notification that started the app opens its chat.
           .run(Commands.TakeNotifiedChat.make())
+          // A restored account's message requests are asked for too.
+          .pipe(Join.startRequests)
       )
     }
     if (
@@ -4060,6 +4143,15 @@ export const update = AppDef.update({
         error: '',
       })
     }
+    // The poll answering the step already shown changes nothing: a wrong
+    // code or password stays said until A answers again.
+    if (
+      sourceId !== '' &&
+      model.login._tag === result._tag &&
+      model.login.id === result.id
+    ) {
+      return $
+    }
     return $.evolve({
       login:
         result._tag === 'Code' ? Login.Code(result) : Login.Password(result),
@@ -4079,14 +4171,16 @@ export const update = AppDef.update({
   },
   SucceededRefresh: ($, { account, faces }) =>
     loadFiles(
-      $.evolve({
-        accounts: Array.map(current =>
-          current.id === account.id ? account : current,
-        ),
-        status: 'Ready',
-        faces: current =>
-          faces === undefined ? current : mergeFaces(current, faces),
-      }),
+      Join.startRequests(
+        $.evolve({
+          accounts: Array.map(current =>
+            current.id === account.id ? account : current,
+          ),
+          status: 'Ready',
+          faces: current =>
+            faces === undefined ? current : mergeFaces(current, faces),
+        }),
+      ),
       account.id,
       avatarFiles(faces ?? []),
     ),
@@ -4656,15 +4750,29 @@ export const update = AppDef.update({
         }),
     }),
   ClickedCancelSelection: $ => $.evolve({ selection: Option.none() }),
-  ClickedForward: ($, { chatId, messageIds }) =>
-    $.evolve({
+  ClickedForward: ($, { chatId, messageIds }) => {
+    const { model } = $
+    const next = $.evolve({
       messageMenu: Option.none(),
       forward: Option.some({
         fromChatId: chatId,
         messageIds: messageIds.filter(isServerId),
         query: '',
       }),
-    }),
+    })
+    // The picker offers Saved Messages, which the list lacks until
+    // something is saved there: ask for it.
+    const listed =
+      model.accounts
+        .find(account => account.id === model.selectedAccountId)
+        ?.chats.some(chat => chat.kind === 'Saved') === true
+    return listed ||
+      model.fixturePreview ||
+      model.selectedAccountId === '' ||
+      !canHere(model, 'savedMessages')
+      ? next
+      : next.run(ListSavedMessages.make({ accountId: model.selectedAccountId }))
+  },
   UpdatedForwardQuery: ($, { value }) =>
     $.evolve({
       forward: forward =>
@@ -5375,6 +5483,7 @@ export const initialModel: Model = {
   reportedFeatures: [],
   query: '',
   draft: '',
+  draftTaken: 0,
   maybeOpenChatId: Option.none(),
   menuOpen: false,
   headerMenuOpen: false,
@@ -5401,6 +5510,7 @@ export const initialModel: Model = {
   activity: noActivity,
   membership: {},
   invite: Option.none(),
+  requests: noRequests,
   replacedIds: [],
   connection: {},
   trouble: {},
@@ -5444,6 +5554,7 @@ export const initialModel: Model = {
   hiddenSince: Option.none(),
   pendingSave: [],
   unsentReads: [],
+  ghostReads: {},
   emojiTab: 'Recent',
   recentEmoji: [],
   customEmoji: {},

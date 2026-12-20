@@ -74,8 +74,19 @@ const LOGINS: &[LoginKind] = &[
 
 const DIALOGS: &[DialogKind] = &[DialogKind::Plain, DialogKind::Encrypted];
 
-/// Above this size a file's download and upload report progress.
+/// Above this size a file's download and upload take a while and report
+/// progress, as a real network's do: `TRANSFER_STEP` bytes every
+/// `TRANSFER_TICK` (16 MiB a second), four steps at least, so the page's
+/// ring shows on its way and a restart can come in the middle.
 const PROGRESS_FROM: i64 = 1024 * 1024;
+const TRANSFER_STEP: i64 = 4 * 1024 * 1024;
+const TRANSFER_TICK: Duration = Duration::from_millis(250);
+/// The most bytes `file` answers, as crates/telegram's `MAX_FILE_BYTES`:
+/// past it the shell plays the file from `file_path`'s copy.
+const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+/// How long a page of history takes when `first_message` goes back
+/// through a chat, so the page's progress popup can be seen.
+const HISTORY_TICK: Duration = Duration::from_millis(400);
 
 fn bad(text: impl Into<String>) -> Error {
     Error::new(text)
@@ -309,6 +320,17 @@ impl MockNetwork {
         media.width = upload.width;
         media.height = upload.height;
         media.duration = upload.duration;
+        // The still a client sends with a video, kept as Telegram keeps it.
+        if let Some(thumb) = &upload.thumbnail {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(&thumb.data)
+                .map_err(|e| bad(format!("The thumbnail is not base64: {e}")))?;
+            media.thumb_file_id = Some(state.store_bytes("thumb.jpg", "image/jpeg", &bytes));
+            if media.width == 0 || media.height == 0 {
+                media.width = thumb.width;
+                media.height = thumb.height;
+            }
+        }
         media.secret = upload.self_destruct.is_some();
         media.destruct = upload
             .self_destruct
@@ -322,22 +344,58 @@ impl MockNetwork {
         Ok(content)
     }
 
-    /// Progress events for a file to account `id`.
-    fn progress(state: &mut State, id: &str, file_id: i32, upload: bool) {
+    /// A file's size, when it is big enough to move with progress.
+    fn big(state: &State, file_id: i32) -> Option<i64> {
         let total = state.world.files.get(&file_id).map_or(0, |f| f.size as i64);
-        if total < PROGRESS_FROM {
-            return;
+        (total >= PROGRESS_FROM).then_some(total)
+    }
+
+    /// Downloads a file to account `id`: a big one over time, with
+    /// progress, unless this device has it whole already. Answers its path.
+    async fn download(&self, id: &str, file_id: i32) -> Result<String> {
+        let (path, big) = self.read(|state| -> Result<_> {
+            Self::signed_in(state, id)?;
+            let path = state.file_path(file_id)?;
+            let here = state
+                .world
+                .sessions
+                .get(id)
+                .is_some_and(|s| s.downloaded.contains(&file_id));
+            Ok((
+                path.to_string_lossy().into_owned(),
+                Self::big(state, file_id).filter(|_| !here),
+            ))
+        })?;
+        if let Some(total) = big {
+            self.transfer(id, file_id, total, false).await;
+            self.write(|state| {
+                if let Some(session) = state.world.sessions.get_mut(id) {
+                    session.downloaded.insert(file_id);
+                }
+                Ok(())
+            })?;
         }
-        if let Some(rt) = state.rt.sessions.get_mut(id) {
-            for step in 1..=4i64 {
-                rt.queue.push_back(LiveEvent::Progress {
-                    file_id,
-                    done: total * step / 4,
-                    total,
-                    upload,
-                    complete: step == 4,
-                });
-            }
+        Ok(path)
+    }
+
+    /// Moves a big file to or from account `id` over time, with a
+    /// `Progress` event for each step.
+    async fn transfer(&self, id: &str, file_id: i32, total: i64, upload: bool) {
+        let steps = (total / TRANSFER_STEP).clamp(4, 64);
+        for step in 1..=steps {
+            tokio::time::sleep(TRANSFER_TICK).await;
+            let _ = self.write(|state| {
+                if let Some(rt) = state.rt.sessions.get_mut(id) {
+                    rt.queue.push_back(LiveEvent::Progress {
+                        file_id,
+                        done: total * step / steps,
+                        total,
+                        upload,
+                        complete: step == steps,
+                    });
+                }
+                Ok(())
+            });
         }
     }
 
@@ -405,7 +463,10 @@ impl MockNetwork {
             member,
             can_join: !member && chat.kind != ChatKind::Dialog,
             request: false,
-            join_to_send: chat.kind != ChatKind::Channel,
+            // A channel: only its admins post (crates/telegram has
+            // `is_channel || join_to_send_messages`). The mock's groups let
+            // only members write.
+            join_to_send: true,
         }
     }
 
@@ -479,6 +540,7 @@ impl Network for MockNetwork {
             let ids: Vec<String> = state.world.sessions.keys().cloned().collect();
             for id in &ids {
                 state.open_session(id);
+                state.finish_uploads(id);
             }
             Ok(ids
                 .iter()
@@ -773,12 +835,15 @@ impl Network for MockNetwork {
                 .is_some_and(|media| matches!(media.kind, MediaKind::Sticker));
             let reader = chat.kind == ChatKind::Channel && chat.owner != A;
             Ok(MessageActions {
-                can_edit: mine && !sticker && m.poll.is_none(),
+                // TDLib's `can_be_edited`: also an own poll, which is
+                // what stopPoll asks for.
+                can_edit: mine && !sticker,
                 can_delete_for_all: mine || chat.kind == ChatKind::Dialog || chat.owner == A,
                 can_delete_for_self: true,
                 can_forward: true,
                 can_reply: !reader,
-                can_save: m.media.as_ref().is_some_and(|media| media.secret),
+                // TDLib's `can_be_saved`: all but secret (view-once) media.
+                can_save: !m.media.as_ref().is_some_and(|media| media.secret),
                 can_translate: !mine && !m.text.is_empty(),
                 can_pin: !reader,
                 reactions: ["👍", "❤", "🔥", "🥰", "👏", "😁", "🤔", "😢"]
@@ -789,22 +854,22 @@ impl Network for MockNetwork {
         })
     }
 
+    /// As crates/telegram's: downloaded first (a big file with progress),
+    /// then its bytes, or `FILE_TOO_LARGE` past the byte limit.
     async fn file(&self, id: &str, file_id: i32) -> Result<String> {
-        let path = self.read(|state| {
-            Self::signed_in(state, id)?;
-            state.file_path(file_id)
-        })?;
+        let path = self.download(id, file_id).await?;
+        let size = std::fs::metadata(&path)
+            .map_err(|e| bad(e.to_string()))?
+            .len();
+        if size > MAX_FILE_BYTES {
+            return Err(bad("FILE_TOO_LARGE"));
+        }
         let bytes = std::fs::read(&path).map_err(|e| bad(e.to_string()))?;
         Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
     }
 
     async fn file_path(&self, id: &str, file_id: i32) -> Result<String> {
-        self.write(|state| {
-            Self::signed_in(state, id)?;
-            let path = state.file_path(file_id)?;
-            Self::progress(state, id, file_id, false);
-            Ok(path.to_string_lossy().into_owned())
-        })
+        self.download(id, file_id).await
     }
 
     async fn upload_part(
@@ -853,13 +918,29 @@ impl Network for MockNetwork {
 
     async fn send_media(&self, id: &str, chat_id: &str, upload: Upload) -> Result<Message> {
         let (key, thread) = self.chat(id, chat_id)?;
-        self.write(|state| {
-            let content = Self::upload_content(state, &upload)?;
+        let (message, big) = self.write(|state| {
+            let mut content = Self::upload_content(state, &upload)?;
             let file_id = content.media.as_ref().map_or(0, |m| m.file_id);
-            Self::progress(state, id, file_id, true);
+            let big = Self::big(state, file_id);
+            // A big file goes up over time: the message stays sending,
+            // seen by nobody else, until its upload ends.
+            content.uploading = big.is_some();
             let message_id = state.post(Who::device(id), &key, thread, content)?;
-            Self::message_in(state, id, &key, message_id)
-        })
+            let message = Self::message_in(state, id, &key, message_id)?;
+            Ok((message, big.map(|total| (file_id, total, message_id))))
+        })?;
+        if let Some((file_id, total, message_id)) = big {
+            let network = self.clone();
+            let account = id.to_owned();
+            tokio::spawn(async move {
+                network.transfer(&account, file_id, total, true).await;
+                let _ = network.write(|state| {
+                    state.finish_upload(&account, &key, message_id);
+                    Ok(())
+                });
+            });
+        }
+        Ok(message)
     }
 
     fn sendable(&self) -> &'static [MediaKind] {
@@ -1167,6 +1248,12 @@ impl Forwards for MockNetwork {
     }
 
     async fn forward_target(&self, id: &str, forward: &Forward) -> Result<ForwardTarget> {
+        // Telegram's words (crates/telegram's `HIDDEN_ACCOUNT`).
+        if forward.origin == crm_chat_core::ForwardOrigin::Hidden {
+            return Ok(ForwardTarget::Notice {
+                reason: "The account was hidden by the user".into(),
+            });
+        }
         self.read(|state| {
             let Ok(chat) = state.chat(&forward.chat_id) else {
                 return Ok(ForwardTarget::Notice {
@@ -1559,15 +1646,30 @@ impl Polls for MockNetwork {
 
 /// A new poll's message content.
 pub(crate) fn poll_content(poll: &NewPoll, options: &SendOptions) -> Content {
+    // As Telegram's client sends it: options trimmed, the empty ones (the
+    // dialog's next, unfilled field) left out, a quiz's right option counted
+    // among those left.
+    let kept: Vec<String> = poll
+        .options
+        .iter()
+        .map(|option| option.trim().to_owned())
+        .filter(|option| !option.is_empty())
+        .collect();
+    let correct = poll
+        .correct
+        .and_then(|place| usize::try_from(place).ok())
+        .and_then(|place| poll.options.get(place))
+        .and_then(|chosen| kept.iter().position(|option| option == chosen.trim()))
+        .and_then(|place| i32::try_from(place).ok());
     Content {
         text: String::new(),
         poll: Some(PollData {
-            question: poll.question.clone(),
-            options: poll.options.clone(),
+            question: poll.question.trim().to_owned(),
+            options: kept,
             anonymous: poll.anonymous,
             multiple: poll.multiple && !poll.quiz,
             quiz: poll.quiz,
-            correct: poll.correct,
+            correct,
             explanation: poll.explanation.clone(),
             closed: false,
             votes: Default::default(),
@@ -2457,22 +2559,55 @@ impl Backup for MockNetwork {
 
 #[async_trait]
 impl Backfill for MockNetwork {
+    /// As TDLib's apps find it: a page of history at a time, back to the
+    /// first, with a `HistoryProgress` after each page.
     async fn first_message(&self, id: &str, chat_id: &str) -> Result<Option<String>> {
         let (key, thread) = self.chat(id, chat_id)?;
-        self.write(|state| {
+        let fetched = format!("{key}/{}", thread.as_deref().unwrap_or(""));
+        let (first, total, page, chat_id, known) = self.read(|state| -> Result<_> {
             let all = state.visible_messages(&key, thread.as_deref(), Who::device(id))?;
-            let total = all.len() as u64;
-            let chat_id = State::chat_id(Who::device(id), &key, thread.as_deref());
-            if let Some(rt) = state.rt.sessions.get_mut(id) {
-                rt.queue.push_back(LiveEvent::HistoryProgress {
-                    chat_id,
-                    loaded: total,
-                    total,
-                    wait: 0,
-                });
+            Ok((
+                all.first().map(|m| m.id.clone()),
+                all.len() as u64,
+                state.world.settings.page.max(1) as u64,
+                State::chat_id(Who::device(id), &key, thread.as_deref()),
+                state
+                    .world
+                    .sessions
+                    .get(id)
+                    .is_some_and(|s| s.fetched.contains(&fetched)),
+            ))
+        })?;
+        // Fetched before: on this device already, no pages to wait for.
+        if known {
+            return Ok(first);
+        }
+        let mut loaded = 0;
+        loop {
+            loaded = (loaded + page).min(total);
+            self.write(|state| {
+                if let Some(rt) = state.rt.sessions.get_mut(id) {
+                    rt.queue.push_back(LiveEvent::HistoryProgress {
+                        chat_id: chat_id.clone(),
+                        loaded,
+                        total,
+                        wait: 0,
+                    });
+                }
+                Ok(())
+            })?;
+            if loaded >= total {
+                break;
             }
-            Ok(all.first().map(|m| m.id.clone()))
-        })
+            tokio::time::sleep(HISTORY_TICK).await;
+        }
+        self.write(|state| {
+            if let Some(session) = state.world.sessions.get_mut(id) {
+                session.fetched.insert(fetched);
+            }
+            Ok(())
+        })?;
+        Ok(first)
     }
 
     async fn cancel_first_message(&self, _id: &str, _chat_id: &str) -> Result<()> {
@@ -2561,6 +2696,8 @@ impl Details for MockNetwork {
         self.read(|state| {
             let chat = state.chat(&key)?;
             let m = chat.msg(message).ok_or_else(|| bad("No such message"))?;
+            let linkable = !chat.username.is_empty()
+                && matches!(chat.kind, ChatKind::Group | ChatKind::Channel);
             let peer = |user: &str| DetailsPeer {
                 id: format!("user:{user}"),
                 number: String::new(),
@@ -2594,12 +2731,15 @@ impl Details for MockNetwork {
                     duration: media.duration,
                     downloaded: true,
                 }),
-                link: if chat.username.is_empty() {
-                    String::new()
-                } else {
+                // Telegram links only to messages of groups and channels
+                // (getMessageLink): a dialog's other member's username
+                // gives none.
+                link: if linkable {
                     format!("https://t.me/{}/{}", chat.username, m.id)
+                } else {
+                    String::new()
                 },
-                link_public: !chat.username.is_empty(),
+                link_public: linkable,
             })
         })
     }

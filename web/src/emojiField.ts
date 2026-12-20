@@ -164,13 +164,21 @@ export type FieldEvent =
  */
 export const EmojiField = Mount.makeStream(
   'EmojiField',
-  { args: { text: Schema.String } },
+  {
+    args: {
+      text: Schema.String,
+      // How many sends took the field's text (left out before the first).
+      taken: Schema.optional(Schema.Number),
+    },
+  },
   (node: HTMLElement, first, changes) =>
     Stream.callback<FieldEvent>(
       Effect.fnUntraced(function* (queue) {
         // Texts reported and not yet back as `text`: those are this
         // field's own, not the page's changes.
         const reported: Array<string> = []
+        // How many sends the page has taken the field's text for.
+        let taken = first.taken
         render(node, first.text)
         const report = () => {
           const text = tidyField(node)
@@ -211,8 +219,15 @@ export const EmojiField = Mount.makeStream(
               node.removeEventListener('keydown', onKeydown)
             }),
         )
-        yield* Stream.runForEach(changes, ({ text }) =>
+        yield* Stream.runForEach(changes, args =>
           Effect.sync(() => {
+            const { text } = args
+            // A send took the text: what the page has now shows, whatever
+            // was reported before it.
+            if (args.taken !== taken) {
+              taken = args.taken
+              reported.length = 0
+            }
             const own = reported.indexOf(text)
             if (own >= 0) {
               reported.splice(0, own + 1)

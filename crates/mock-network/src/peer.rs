@@ -2,7 +2,7 @@
 //! same world as A's [`MockNetwork`].
 
 use async_trait::async_trait;
-use crm_chat_core::{Activity, ChatKind, MediaKind, NewPoll, SendOptions};
+use crm_chat_core::{Activity, ChatKind, Forward, ForwardOrigin, MediaKind, NewPoll, SendOptions};
 use crm_chat_network::peer::{Conversation, Peer, PeerMedia, PeerView};
 use crm_chat_network::{DialogKind, Error, Result};
 use serde::Deserialize;
@@ -203,6 +203,22 @@ impl MockPeer {
         self.post(place, content)
     }
 
+    /// Sends `text` as a forward from someone who hides their account in
+    /// forwards (Telegram's `messageOriginHiddenUser`): only a name.
+    pub fn send_hidden_forward(&self, place: &Place, text: &str) -> Result<String> {
+        let mut content = Content::text(text);
+        content.forward = Some(Forward {
+            from: "Hidden Sender".into(),
+            source: String::new(),
+            origin: ForwardOrigin::Hidden,
+            chat_id: String::new(),
+            message_id: String::new(),
+            saved_chat_id: String::new(),
+            saved_message_id: String::new(),
+        });
+        self.post(place, content)
+    }
+
     /// Sends a file described by `spec`; answers the message id and the
     /// file's SHA-256.
     pub fn send_spec(&self, place: &Place, spec: &MediaSpec) -> Result<(String, String)> {
@@ -380,13 +396,34 @@ fn media_content(state: &mut State, kind: MediaKind, spec: &MediaSpec) -> Result
             .map_err(|e| bad(format!("The file is not base64: {e}")))?;
         state.store_bytes(&name, &mime, &bytes)
     } else if let Some(size) = spec.size {
-        state.store_generated(&name, &mime, size)?
+        // Media keeps its sample in front, so it still shows or plays; a
+        // document is the pattern alone.
+        let head: &[u8] = if kind == MediaKind::Document {
+            &[]
+        } else {
+            &sample.bytes
+        };
+        state.store_generated(&name, &mime, size, head)?
     } else {
         state.store_bytes(&name, &mime, &sample.bytes)
     };
     let mut media = state.media_for(kind, file_id);
     media.width = sample.width;
     media.height = sample.height;
+    // Telegram keeps the still the sender's client made with a video.
+    if matches!(
+        kind,
+        MediaKind::Video | MediaKind::VideoNote | MediaKind::Animation
+    ) {
+        let (width, height) = (sample.width.max(1) as u32, sample.height.max(1) as u32);
+        // A round video's still is its one colour, as its first frame.
+        let still = if kind == MediaKind::VideoNote {
+            samples::solid_png(width, height, samples::ROUND_COLOUR)
+        } else {
+            samples::png(width, height, 2)
+        };
+        media.thumb_file_id = Some(state.store_bytes("thumb.png", "image/png", &still));
+    }
     media.duration = if spec.duration > 0 {
         spec.duration
     } else {

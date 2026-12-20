@@ -120,6 +120,7 @@
 //! |---|---|---|
 //! | `send` | `{chat, text, silent?}` | `{id}` |
 //! | `send_mentioning_a` | `{chat, text}` | `{id}` |
+//! | `send_hidden_forward` | `{chat, text}`: as a forward from an account hidden in forwards | `{id}` |
 //! | `send_media` | `{chat, kind, caption?, duration?, size?, data?, name?, selfDestruct?}` | `{id, sha256}` |
 //! | `send_album` | `{chat, count?}` or `{chat, items: [media]}` | `{ids}` |
 //! | `send_sticker` | `{chat, pack}` | `{id}` |

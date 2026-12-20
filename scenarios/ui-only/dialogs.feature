@@ -20,8 +20,12 @@ Feature: Polls, scheduling and channels as the page shows them
     Then the poll's menu has no Retract vote
     And the quiz says "Quiz"
 
-  @needs:polls
+  # Telegram's chat menu offers Create poll in groups and Saved Messages,
+  # not in a private chat with a person.
+  @needs:polls @needs:groups
   Scenario: The New poll dialog adds a field as the last option is typed
+    Given A and B are in the group "Test group"
+    And A has the group "Test group" open
     When A opens Create poll from the chat menu
     And A types the question and two options
     Then a third option field shows
@@ -39,6 +43,7 @@ Feature: Polls, scheduling and channels as the page shows them
 
   @needs:join
   Scenario: A channel A is not in has Join in place of the message field
+    Given A is not in the channel "Test channel"
     When A opens the link to the channel "Test channel"
     Then the page shows Join channel and no message field
     When A joins the channel "Test channel"

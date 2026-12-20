@@ -18,9 +18,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crm_chat_core::{
-    Account, Activity, AuthStep, Chat, ChatActivity, ChatKind, ChatPreview, Connection, Entity,
-    Forward, ForwardOrigin, LinkMedia, LiveEvent, Media, MediaKind, Message, Notice, NoticeGroup,
-    Poll, PollOption, Presence, PushAddress, Reaction, Receipt, Reply, Schedule, Sender, Sending,
+    Account, Activity, AuthStep, BigEmoji, Chat, ChatActivity, ChatKind, ChatPreview, Connection,
+    Entity, Forward, ForwardOrigin, LinkMedia, LiveEvent, Media, MediaKind, Message, Notice,
+    NoticeGroup, Poll, PollOption, Presence, PushAddress, Reaction, Receipt, Reply, Schedule,
+    Sender, Sending,
 };
 use crm_chat_network::{notices, Error, Result};
 use serde::{Deserialize, Serialize};
@@ -181,6 +182,9 @@ pub struct Msg {
     pub thread: Option<String>,
     /// Sent while A's network was lost: only A has it, marked sending.
     pub pending: bool,
+    /// A big file still going up: pending until its upload ends.
+    #[serde(default)]
+    pub uploading: bool,
     /// For a copy in someone's notes: the chat it was forwarded from.
     pub saved_from: Option<String>,
     pub pinned: bool,
@@ -309,6 +313,14 @@ pub struct SessionData {
     pub cleared: BTreeSet<String>,
     /// The session was ended on the network (logged out elsewhere).
     pub logged_out: bool,
+    /// Chats (and threads) whose whole history this device fetched: Go to
+    /// first message finds it there at once, as TDLib's database does.
+    #[serde(default)]
+    pub fetched: BTreeSet<String>,
+    /// Big files this device has downloaded whole: asked for again, they
+    /// are there at once, as in TDLib's files.
+    #[serde(default)]
+    pub downloaded: BTreeSet<i32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -345,6 +357,10 @@ pub struct World {
     pub uploads: BTreeMap<String, u64>,
     pub next_upload: u64,
     pub next_chat: u64,
+    /// The animation one-emoji messages of `samples::ANIMATED_EMOJI` come
+    /// with (0 before it is stored).
+    #[serde(default)]
+    pub emoji_animation: i32,
 }
 
 // ---------------------------------------------------------------------
@@ -514,6 +530,9 @@ pub struct Content {
     pub schedule: Option<Schedule>,
     pub silent: bool,
     pub saved_from: Option<String>,
+    /// A big file whose upload takes a while: the message stays pending
+    /// (only A has it, marked sending) until `State::finish_upload`.
+    pub uploading: bool,
 }
 
 impl Content {
@@ -695,6 +714,8 @@ impl State {
             title: "Other pack".into(),
             stickers: vec![(id, "🌵".into())],
         });
+        self.world.emoji_animation =
+            self.store_bytes("emoji.tgs", "application/x-tgsticker", &samples::tgs());
     }
 
     /// Adds `count` older-looking messages, alternately from B and A, all
@@ -955,10 +976,15 @@ impl State {
             .filter_map(|o| chat.users.get(o).map(|m| m.read))
             .max()
             .unwrap_or(0);
-        let order = if member.pinned {
+        // In none of `who`'s lists (not a member, say): no place, as
+        // TDLib's chat with no positions.
+        let order = if !self.listed(chat, who.user) {
+            0
+        } else if member.pinned {
             1_000_000_000_000_000 + member.pin_seq
         } else {
-            chat.last_seq
+            // Never 0 while listed, so an empty chat keeps its row.
+            chat.last_seq.max(1)
         };
         ChatPreview {
             id: Self::chat_id(who, &chat.key, None),
@@ -1131,7 +1157,16 @@ impl State {
             id: m.id.to_string(),
             text: m.text.clone(),
             entities: m.entities.clone(),
-            big_emoji: None,
+            big_emoji: (self.world.emoji_animation != 0
+                && m.media.is_none()
+                && m.entities.is_empty()
+                && samples::ANIMATED_EMOJI.contains(&m.text.trim()))
+            .then(|| BigEmoji {
+                file_id: self.world.emoji_animation,
+                mime: "application/x-tgsticker".into(),
+                width: 512,
+                height: 512,
+            }),
             outgoing,
             date: m.date,
             media,
@@ -1230,6 +1265,17 @@ impl State {
                 }
             }
         }
+    }
+
+    /// A is no longer in the chat: its row goes from each of A's sessions'
+    /// lists (a preview with no place in any list, as Telegram's `order` 0).
+    pub fn unlist_for_a(&mut self, key: &str) {
+        self.tell_a(|state, account| {
+            let chat = state.world.chats.get(key)?;
+            Some(LiveEvent::Preview {
+                preview: state.preview(chat, Who::device(account)),
+            })
+        });
     }
 
     /// A's chat-list row of the chat changed: tell A's open sessions.
@@ -1409,9 +1455,10 @@ impl State {
             self.world.chats.insert(key.into(), chat);
         }
         let now = self.now();
-        let pending = who
-            .account
-            .is_some_and(|account| self.rt.sessions.get(account).is_some_and(|rt| rt.dropped));
+        let pending = content.uploading
+            || who
+                .account
+                .is_some_and(|account| self.rt.sessions.get(account).is_some_and(|rt| rt.dropped));
         let chat = self.chat_mut(key)?;
         if !chat.members.contains(&user) {
             return Err(bad(format!("{} is not in this chat", name_of(&user))));
@@ -1441,6 +1488,7 @@ impl State {
             silent: content.silent,
             thread,
             pending,
+            uploading: content.uploading,
             saved_from: content.saved_from,
             expires,
             ..Msg::default()
@@ -1574,7 +1622,7 @@ impl State {
         let mut sent = Vec::new();
         for chat in self.world.chats.values_mut() {
             for m in chat.messages.iter_mut() {
-                if m.pending && m.from == A {
+                if m.pending && !m.uploading && m.from == A {
                     m.pending = false;
                     sent.push((chat.key.clone(), m.id));
                 }
@@ -1583,6 +1631,50 @@ impl State {
         for (key, id) in sent {
             self.tell_sent(account, &key, id);
             self.deliver(Who::user(A), &key, id);
+        }
+    }
+
+    /// A big file's upload ended: the message goes out, as a send does
+    /// (`LiveEvent::Sent`, then delivery), unless A's network is lost
+    /// meanwhile; then it goes with the other pending sends when it is back.
+    pub fn finish_upload(&mut self, account: &str, key: &str, id: u64) {
+        let dropped = self.rt.sessions.get(account).is_some_and(|rt| rt.dropped);
+        let Some(m) = self
+            .world
+            .chats
+            .get_mut(key)
+            .and_then(|chat| chat.messages.iter_mut().find(|m| m.id == id))
+        else {
+            return;
+        };
+        if !m.uploading {
+            return;
+        }
+        m.uploading = false;
+        if dropped {
+            return;
+        }
+        m.pending = false;
+        self.tell_sent(account, key, id);
+        self.deliver(Who::device(account), key, id);
+    }
+
+    /// Uploads cut off by the app closing go on once it is back, as
+    /// TDLib's do: they end now.
+    pub fn finish_uploads(&mut self, account: &str) {
+        let cut: Vec<(String, u64)> = self
+            .world
+            .chats
+            .values()
+            .flat_map(|chat| {
+                chat.messages
+                    .iter()
+                    .filter(|m| m.uploading && m.from == A)
+                    .map(|m| (chat.key.clone(), m.id))
+            })
+            .collect();
+        for (key, id) in cut {
+            self.finish_upload(account, &key, id);
         }
     }
 
@@ -1984,13 +2076,19 @@ impl State {
     }
 
     /// Generates a file of `size` bytes; answers its id.
-    pub fn store_generated(&mut self, name: &str, mime: &str, size: u64) -> Result<i32> {
+    pub fn store_generated(
+        &mut self,
+        name: &str,
+        mime: &str,
+        size: u64,
+        head: &[u8],
+    ) -> Result<i32> {
         let id = self.world.next_file.max(1);
         self.world.next_file = id + 1;
         let dir = self.root.join("files");
         std::fs::create_dir_all(&dir).map_err(|e| bad(e.to_string()))?;
         let path = format!("{id}");
-        let sha256 = samples::write_generated(&dir.join(&path), size, id as u64 * 7919)
+        let sha256 = samples::write_generated(&dir.join(&path), size, id as u64 * 7919, head)
             .map_err(|e| bad(e.to_string()))?;
         self.world.files.insert(
             id,
@@ -2230,7 +2328,13 @@ impl State {
             .values_mut()
             .find(|l| l.step == "qr" && link.is_none_or(|link| l.link == link))
             .ok_or_else(|| bad("No QR login shows that code"))?;
-        login.approved = true;
+        // An account with a password asks for it next, as Telegram does
+        // (authorizationStateWaitPassword after the code is accepted).
+        if self.world.settings.password.is_some() {
+            login.step = "password".into();
+        } else {
+            login.approved = true;
+        }
         Ok(())
     }
 

@@ -273,7 +273,7 @@ const secretPill = (
   const messageId = line.id
   if (media.destroyed === true) {
     return h.span
-      .class(`${SECRET} bg-[rgba(0,0,0,0.55)] text-white`)
+      .class(`tg-destroyed ${SECRET} bg-[rgba(0,0,0,0.55)] text-white`)
       .children('🔥 Deleted in Telegram · kept here')
   }
   const left = secondsLeft(model, chatId, messageId)
@@ -374,6 +374,14 @@ const loopVideo = (src: string, fit: Fit, h: Html.H<Message>) =>
     // The property, not the attribute, is what lets autoplay start.
     .prop('muted', true)
 
+/** A video's first frame, paused and muted: a video with no still yet
+ *  (one still uploading, its file the page's own) shows this instead. */
+const videoFrame = (src: string, h: Html.H<Message>) =>
+  h.video
+    .class(FILL.cover)
+    .attrs({ src, preload: 'auto', playsinline: '' })
+    .prop('muted', true)
+
 /** Photo, video and GIF: edge to edge in the bubble; a click opens the viewer. */
 const visual = (
   model: Model,
@@ -394,7 +402,9 @@ const visual = (
       ? loopVideo(full, 'cover', h)
       : media.kind === 'animation' && full !== undefined
         ? stillImage(full, false, media.caption || 'GIF', 'cover', h)
-        : stillImage(image, blurred, media.caption || media.kind, 'cover', h)
+        : media.kind === 'video' && image === undefined && full !== undefined
+          ? videoFrame(full, h)
+          : stillImage(image, blurred, media.caption || media.kind, 'cover', h)
   return h.div
     .class(
       cell === undefined

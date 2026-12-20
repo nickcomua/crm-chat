@@ -146,7 +146,8 @@ const readThread = () => {
       quote: m.querySelector('.tg-reply-quote') === null ? undefined : textOf(m.querySelector('.tg-reply-quote')).trim(),
       forwarded: m.querySelector('.tg-forwarded') === null ? undefined : textOf(m.querySelector('.tg-forwarded')).trim(),
       edited: m.querySelector('.tg-edited-mark') !== null,
-      deleted: m.classList.contains('tg-deleted') || m.querySelector('.tg-deleted-mark') !== null,
+      // Deleted, or view-once media Telegram destroyed, kept here.
+      deleted: m.classList.contains('tg-deleted') || m.querySelector('.tg-deleted-mark, .tg-destroyed') !== null,
       delivery: m.querySelector('.tg-delivery')?.getAttribute('aria-label') ?? undefined,
       failed: m.querySelector('.tg-failed') !== null,
       reactions: [...m.querySelectorAll('.tg-reaction')].map(r => ({
@@ -349,7 +350,9 @@ export class World {
     if ((await this.openTitle()) !== undefined) await this.back()
     if (chat.kind === 'topic') {
       await this.open({ kind: 'group', name: chat.forum })
-      await this.page.getByText(chat.name, { exact: true }).first().click()
+      // The topic's row in the forum's topic list (the chat list's row
+      // names the newest message's topic too).
+      await this.page.getByRole('button', { name: `Topic ${chat.name}`, exact: true }).first().click()
     } else if (chat.kind === 'notes' && (await this.row(chat)) === undefined) {
       // Unused notes have no row; the menu's Saved messages opens them.
       await this.page.getByRole('button', { name: 'Menu', exact: true }).click()
@@ -452,9 +455,16 @@ export class World {
     return this.page.locator(`.tg-message[data-message-id="${id}"]`)
   }
 
-  /** Opens a message's context menu (a right click on its bubble). */
+  /**
+   * Opens a message's context menu (a right click on its bubble), and waits
+   * until Telegram has said what the message allows: until then the menu
+   * shows a guess, and the entries move when the answer comes, so a click
+   * aimed at Delete could land on Details.
+   */
   async messageMenu(id) {
     await this.bubbleLocator(id).locator('.tg-bubble, .tg-bare').first().rightClick()
+    const settled = this.page.locator('[role=menu][aria-label="Message menu"][aria-busy=false]')
+    await eventually(DEFAULT, async () => (await settled.count()) > 0, "the message menu says what the message allows")
   }
 
   /** Picks `name` from the open menu. */

@@ -59,7 +59,7 @@
 //! | `recordingStatus` | [`Typing`](crate::Typing) and [`Network::recording_status`] | |
 //! | `groups` | [`Network::groups`] | |
 //! | `mentions` | [`Network::mentions`] | |
-//! | `requests` | [`Requests`](crate::Requests) | |
+//! | `requests` | [`Requests`](crate::Requests) | yes |
 //! | `formatting` | [`Network::formatting`] | |
 //! | `draftSync` | [`Network::draft_sync`] | |
 //! | `largeFiles` | [`Network::upload_limit`] at least [`LARGE_FILE`] | |
@@ -211,7 +211,7 @@ pub const ALL: [&str; 56] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 14] = [
+pub const PAGE_FEATURES: [&str; 15] = [
     POLLS,
     STICKERS,
     SCHEDULED,
@@ -226,6 +226,7 @@ pub const PAGE_FEATURES: [&str; 14] = [
     AUTO_DELETE,
     FIRST_MESSAGE,
     GHOST,
+    REQUESTS,
 ];
 
 /// The capabilities a network has, by name.

@@ -440,10 +440,15 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
             network.write(|state| {
                 let (key, _) = peer.resolve(state, &place)?;
                 let chat = state.chat_mut(&key)?;
+                let was = chat.members.contains(&user);
                 chat.members.retain(|m| *m != user);
                 if member {
                     chat.members.push(user.clone());
-                    chat.users.entry(user).or_default();
+                    chat.users.entry(user.clone()).or_default();
+                }
+                if user == A && was && !member {
+                    // A left (or was removed): the chat leaves A's list.
+                    state.unlist_for_a(&key);
                 }
                 state.refresh(&key);
                 Ok(json!({}))
@@ -505,6 +510,9 @@ async fn peer_op_inner(peer: &MockPeer, op: &str, body: Value) -> Result<Value> 
         "send" => {
             let silent: bool = arg_or(&body, "silent", false)?;
             json!({ "id": peer.send_text(&chat, &text()?, silent)? })
+        }
+        "send_hidden_forward" => {
+            json!({ "id": peer.send_hidden_forward(&chat, &text()?)? })
         }
         "send_mentioning_a" => {
             json!({ "id": peer.send_text(&chat, &format!("@a {}", text()?), false)? })

@@ -160,6 +160,8 @@ export const Message = UiSchema.TaggedEnum({
   // The menu's Saved messages: opens the chat with oneself.
   ClickedSavedMessages: {},
   GotSavedMessages: { accountId: Schema.String, chat: ChatSchema },
+  // Saved Messages fetched for the forward picker: listed, not opened.
+  ListedSavedMessages: { accountId: Schema.String, chat: ChatSchema },
   CompletedRestore: {
     accounts: Schema.Array(Account),
     faces: Schema.optional(Schema.Array(StoredFace)),

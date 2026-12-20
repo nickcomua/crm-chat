@@ -756,6 +756,9 @@ shared, equal to the network half's; 225 UI-only, 48 of them pending).
 | of which UI-only | 30 | 48 | 12 |
 | `nix flake check` sandbox, before the restart on a page that did not load | 150 | 96 | 41 |
 | `nix flake check` sandbox (`integration-ui` passes: every failure a known gap) | 168 | 78 | 41 |
+| local, after the scenario fixes (2026-12-20, 3 jobs; every failure a known gap) | 236 | 9 | 42 |
+| of which shared scenarios | 164 | 4 | 29 |
+| of which UI-only | 72 | 5 | 13 |
 
 Fixed while wiring it (they failed at first):
 
@@ -765,28 +768,33 @@ Fixed while wiring it (they failed at first):
   `message_actions` (edit only one's own, Telegram's reactions), links as
   `Url` entities, a camera-sized sample photo.
 
-What fails, by cause (`integration/ui/known-gaps.json` has each of the 83,
-with the step and the error; 12 of them `flaky:`):
+What fails, by cause, after the scenario fixes (`integration/ui/known-gaps.json`
+has each of the 20, with the step and the error; 14 of them `flaky:`). The
+rest of the first run's 83 were fixed in the app, the mock or the steps
+(message requests, the hidden forward, big-file progress, Go to first
+message, ghost mode's read, the player, the viewer's video controls, the
+round video's edge and full screen, and others), or the steps were bound.
 
-- **Not bound yet (26, UI-only):** the player (playing, paused, rate,
-  Seek drags, the waveform), recording a round video message, the
-  viewer's video player, pixel checks (a round video's edge, a photo
-  bubble's padding), sending through the paper clip while watching the
-  upload, Downloads.
-- **The page lacks it:** message requests (Telegram's page has no
-  requests list); a forward from an account hidden in forwards (the mock
-  has no such sender).
-- **Media progress:** upload and download rings on 70 MB files, a restart
-  mid-upload, and a GIF sent (the page shows it as a video) do not show
-  what the steps look for.
-- **Others to look at:** a forward to A's own notes (the copy does not
-  show there), paging back through history and Go to first message, the
-  forum topic thread opening from the topic list, a channel
-  opened by link showing Join, ghost mode's local read (the badge stays),
-  an album's unread count, the poll creation dialog, Auto-delete's
-  submenu, the Send menu's schedule picker, emoji images and animation,
-  spoiler veiling in the chat list, search results, the profile's shared
-  Links and Files tabs' Show in chat.
+- **WebKitGTK cannot play media from a custom URI scheme** (WebKit bug
+  146351): a big video downloads with its progress, but plays from
+  `tdfile:`, which GStreamer has no source for.
+- **The desktop app does not record round videos** (`videoRecorder.ts`:
+  WebKitGTK's MediaRecorder took the web process down), so the three
+  recording scenarios and sending a round video message fail.
+- **An album's unread count:** receiving opens and reads the chat, and the
+  mock counts the album's 3 messages, as Telegram's `unread_count` does,
+  where the scenario wants 1.
+- **WebKitGTK media under load (`flaky:`):** a voice message switched or
+  paused just after it starts can deadlock GStreamer (the oggdemux thread
+  waits on the main thread in `handleStreamCollectionMessage` while the
+  main thread's decodebin3 state change waits on that thread's pad lock),
+  freezing the web process: the player's Previous and Next, One thing
+  plays, and now and then Sending a video. A sent video's still, made from
+  the picked file, is missing when WebKit never decodes its `blob:` URL.
+- **The build sandbox (`flaky:`):** links in messages, sending media, the
+  connection status on coming online, Show in chat from the Files tab, and
+  a message deleted after a restart pass locally and failed in a sandbox
+  run.
 
 The build sandbox (`nix flake check`) differs a little from a local run:
 it has no network, so `GIO_USE_NETWORK_MONITOR=base` keeps WebKit's
