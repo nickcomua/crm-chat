@@ -87,7 +87,7 @@ const missing = new Map()
 // No push service but Android's (decision 7): the desktop and web shells
 // cannot be woken by a push.
 if (shell !== 'android') {
-  for (const name of ['push', 'pushContent', 'readPush']) missing.set(name, `the ${shell} shell has no push service`)
+  for (const name of ['push', 'nativePush', 'pushContent', 'readPush']) missing.set(name, `the ${shell} shell has no push service`)
 }
 // The page logs into the network the mock poses as the way that network
 // does: Telegram's page has no login window.

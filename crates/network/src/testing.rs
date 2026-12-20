@@ -424,6 +424,9 @@ impl Network for Everything {
     fn pushes(&self) -> bool {
         true
     }
+    fn fcm_sender(&self) -> Option<String> {
+        Some("0".to_owned())
+    }
     fn sends_silently(&self) -> bool {
         true
     }

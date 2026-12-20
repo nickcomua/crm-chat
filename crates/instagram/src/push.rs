@@ -69,7 +69,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crm_chat_core::{Notice, NoticeGroup, PushAddress};
+use crm_chat_core::{Notice, NoticeGroup, PushAddress, WebPushAddress};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -97,14 +97,14 @@ static REGISTERING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// was last told of in this login.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Saved {
-    address: Option<PushAddress>,
+    address: Option<WebPushAddress>,
     #[serde(default)]
-    registered: Option<PushAddress>,
+    registered: Option<WebPushAddress>,
 }
 
 impl Saved {
     /// The address to register: one Instagram has not been told of yet.
-    fn due(&self) -> Option<&PushAddress> {
+    fn due(&self) -> Option<&WebPushAddress> {
         self.address
             .as_ref()
             .filter(|address| self.registered.as_ref() != Some(*address))
@@ -154,7 +154,7 @@ pub(crate) fn on_connect(dir: PathBuf, client: Arc<Client>) {
 /// key, cookie or token in it.
 async fn sync<F, Fut>(dir: &Path, post: F) -> Result<(), Error>
 where
-    F: FnOnce(PushAddress) -> Fut,
+    F: FnOnce(WebPushAddress) -> Fut,
     Fut: Future<Output = Result<(), Error>>,
 {
     let _one = REGISTERING.lock().await;
@@ -179,7 +179,7 @@ where
 
 /// The form instagram.com's page posts (module docs), in its order.
 fn register_form(
-    address: &PushAddress,
+    address: &WebPushAddress,
     mid: Option<&str>,
     page: &PageConfig,
 ) -> Vec<(String, String)> {
@@ -262,7 +262,7 @@ fn parse_reply(status: u16, body: &str) -> Result<(), Error> {
 }
 
 /// Tells Instagram where this account's pushes go.
-async fn register(client: &Client, address: &PushAddress) -> Result<(), Error> {
+async fn register(client: &Client, address: &WebPushAddress) -> Result<(), Error> {
     let page = client.page_config()?;
     let http = client.http();
     let form = register_form(address, http.cookie("mid").as_deref(), &page);
@@ -293,6 +293,7 @@ impl crate::page::Accounts {
         id: &str,
         address: Option<PushAddress>,
     ) -> Result<(), String> {
+        let address = PushAddress::web_push_only(address, "Instagram")?;
         crate::page::valid_id(id)?;
         let dir = self.dir(id);
         if !crate::Session::path(&dir).is_file() {
@@ -502,8 +503,8 @@ mod tests {
         assert!(notice_of("a", "1001", &[], "not json").is_none());
     }
 
-    fn address(endpoint: &str) -> PushAddress {
-        PushAddress {
+    fn address(endpoint: &str) -> WebPushAddress {
+        WebPushAddress {
             endpoint: endpoint.into(),
             p256dh: "BKey-_x".into(),
             auth: "c2VjcmV0".into(),
@@ -637,7 +638,7 @@ mod tests {
         let posted = Arc::new(AtomicUsize::new(0));
         let post = |fail: bool| {
             let posted = posted.clone();
-            move |_: PushAddress| async move {
+            move |_: WebPushAddress| async move {
                 posted.fetch_add(1, Ordering::SeqCst);
                 if fail {
                     Err(Error::Http("offline".into()))
@@ -690,16 +691,16 @@ mod tests {
             .unwrap();
         let accounts = crate::page::Accounts::new(&root);
         assert!(accounts
-            .set_push_address("nobody", Some(address("a")))
+            .set_push_address("nobody", Some(address("a").into()))
             .await
             .is_err());
         assert!(accounts
-            .set_push_address("../x", Some(address("a")))
+            .set_push_address("../x", Some(address("a").into()))
             .await
             .is_err());
 
         accounts
-            .set_push_address("acc", Some(address("a")))
+            .set_push_address("acc", Some(address("a").into()))
             .await
             .unwrap();
         let saved = load(&dir).unwrap();

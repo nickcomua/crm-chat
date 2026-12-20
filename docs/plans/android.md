@@ -212,6 +212,10 @@ app gives it to the network as the network's web client registers a
 browser's. The network then sends the account's pushes to the distributor's
 server (Mozilla's, for Sunup), and the distributor wakes the app.
 
+Whether each network could instead push through Google's FCM, as its own
+app gets them, and the setting that would choose between the two:
+`android-native-push.md`.
+
 Telegram and Meta encrypt their pushes as `aesgcm` (the older Web Push
 draft), whose salt and key travel in the HTTP headers `Encryption` and
 `Crypto-Key`. Sunup drops them; the fork at

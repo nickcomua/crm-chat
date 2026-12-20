@@ -22,6 +22,9 @@
 //! - [`encrypt_aes128gcm`] and [`encrypt_aesgcm`]: the sender's side, with a
 //!   given sender key and salt, for tests and for a mock push service.
 //! - `autopush` (feature `receiver`): [`autopush::Receiver`].
+//! - [`mcs`]: the codec of Google's own push connection (FCM over
+//!   `mtalk.google.com`), for a network that pushes through FCM only
+//!   (`docs/plans/android-native-push.md`).
 //!
 //! This is a port of the app's Kotlin `Aesgcm` (Android `PushKeys.kt`) and
 //! `integration/push-probe`, which it replaces.
@@ -32,6 +35,7 @@ use base64::Engine;
 
 mod ece;
 mod keys;
+pub mod mcs;
 
 #[cfg(feature = "receiver")]
 pub mod autopush;

@@ -72,11 +72,12 @@ async fn read_chat(network: &MockNetwork, chat_id: &str) {
 }
 
 fn address() -> PushAddress {
-    PushAddress {
+    crm_chat_core::WebPushAddress {
         endpoint: "https://push.example/mock".into(),
         p256dh: "key".into(),
         auth: "auth".into(),
     }
+    .into()
 }
 
 fn texts(group: &crm_chat_core::NoticeGroup) -> Vec<String> {
@@ -814,4 +815,28 @@ async fn listed(network: &MockNetwork, chat_id: &str) -> bool {
         .expect("list")
         .iter()
         .any(|p| p.id == chat_id)
+}
+
+#[tokio::test]
+async fn a_push_to_an_fcm_token_is_recorded_for_it() {
+    let network = online("fcm").await;
+    let fcm = crm_chat_core::FcmToken {
+        token: "tok".into(),
+        sender: crate::network::MOCK_FCM_SENDER.into(),
+    };
+    network
+        .set_push_address(A, Some(fcm.into()))
+        .await
+        .expect("kept");
+    network.close().await;
+    network
+        .peer_b()
+        .send(&Conversation::Direct, "to the token")
+        .await
+        .expect("sent");
+    let pushes = network.pushes(0);
+    assert_eq!(
+        pushes.last().and_then(|push| push.endpoint.as_deref()),
+        Some("fcm:tok")
+    );
 }

@@ -16,7 +16,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use crm_chat_core::{Connection, PushAddress};
+use crm_chat_core::{Connection, WebPushAddress};
 use crm_chat_messenger::page::Accounts;
 
 fn data_home() -> PathBuf {
@@ -72,7 +72,7 @@ async fn main() -> Result<(), String> {
                     .map(str::to_owned)
                     .ok_or(format!("no {name}"))
             };
-            let address = PushAddress {
+            let address = WebPushAddress {
                 endpoint: field("endpoint")?,
                 p256dh: field("p256dh")?,
                 auth: field("auth")?,
@@ -81,7 +81,9 @@ async fn main() -> Result<(), String> {
             let accounts = Accounts::new(&root, crm_chat_messenger::ReceiptPolicy::None);
             accounts.restore().await?;
             ready(&accounts, account).await?;
-            let result = accounts.set_push_address(account, Some(address)).await;
+            let result = accounts
+                .set_push_address(account, Some(address.into()))
+                .await;
             accounts.close().await;
             let _ = std::fs::remove_dir_all(&root);
             result?;

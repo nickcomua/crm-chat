@@ -1,0 +1,303 @@
+# Android: native (FCM) pushes
+
+Status: research and offline code of 2026-12-20, branch
+`t3/android-native-fcm-push`. Nothing here sent traffic to any network,
+to Google's FCM servers, or to any login. What is marked *inferred* was
+reasoned from code and docs, not read in them.
+
+## The question
+
+The owner wants Android notifications to come "natively", through Google's
+Firebase Cloud Messaging (FCM) as the official apps get them, for Telegram,
+WhatsApp, Messenger, Instagram, Discord and TikTok. The Web Push path through
+a UnifiedPush distributor (Sunup; `android.md`, "Notifications") stays as an
+option in Settings.
+
+Where things stand:
+
+- Telegram: Web Push works live.
+- WhatsApp: Web Push is registered; nothing came in a live test.
+- Messenger: a cookie (web) login gets no pushes for end-to-end encrypted
+  chats (`client-identity.md`, "Why no push came for encrypted chats").
+- Instagram: Web Push is implemented; not tested live.
+- Discord and TikTok: no pushes at all.
+
+## How an FCM push can reach our app
+
+A network's server sends FCM with its own Firebase project's credentials. FCM
+delivers to a registration token, and a token takes pushes only from the
+sender (the Firebase project number) it was minted for. A mismatched sender
+gets `SENDER_ID_MISMATCH` (403)
+([FCM error codes](https://firebase.google.com/docs/cloud-messaging/error-codes)).
+So our app can receive a network's FCM in three ways.
+
+### (a) Play Services on the phone, for the network's sender
+
+This is the only way that adds no connection of its own: Play Services' one
+connection to Google carries it.
+
+- **The Firebase SDK cannot do it.** `FirebaseInstanceId.getToken(senderId,
+  scope)` went with `firebase-messaging` 22.0.0. `FirebaseMessaging.getToken()`
+  takes no sender. Google said there are "no plans" to add one, and pointed
+  to a second `FirebaseApp`
+  ([firebase-android-sdk#2778](https://github.com/firebase/firebase-android-sdk/issues/2778),
+  2021-10-26).
+- **A second `FirebaseApp` with the network's options is blocked.** It needs
+  a Firebase Installation (`firebaseinstallations.googleapis.com`), keyed by
+  the network's API key and app id. The official apps' keys are restricted to
+  their package and signing certificate, checked through the
+  `X-Android-Package` and `X-Android-Cert` headers
+  ([API key restrictions](https://docs.cloud.google.com/api-keys/docs/add-restrictions-api-keys);
+  [firebase-android-sdk#4053](https://github.com/firebase/firebase-android-sdk/issues/4053)).
+  Our package and certificate do not match. Sending theirs is impersonation.
+- **The newest model does not help either.** It moves to FIDs, and a second
+  sender must be invited into the app's project
+  ([tokens to FIDs](https://firebase.google.com/docs/cloud-messaging/migrate/tokens-to-fids)).
+- **Open: Play Services' own GCM registration.** This is the pre-Firebase
+  `com.google.android.c2dm.intent.REGISTER` with a `sender` extra. It mints a
+  token for our real package and certificate and for the network's sender,
+  which is what FCM's sender check asks for. Two things are unknown:
+  - whether current Play Services still serves it (*inferred* likely, since
+    `register3` itself does not need a Firebase Installation for app
+    registrations; [beeper/push-receiver `legacy_iid.go`](https://github.com/beeper/push-receiver/blob/main/legacy_iid.go));
+  - whether each network delivers to a token whose package is not its own
+    app. WeChat took such tokens and never delivered to them, until Beeper
+    registered with WeChat's own package, certificate and app id
+    ([mautrix/go#581](https://github.com/mautrix/go/pull/581),
+    [beeper/push-receiver#5](https://github.com/beeper/push-receiver/pull/5)).
+
+  Only a test on the phone answers this ("Live checks", 1). It is the route
+  to try first, because it is the only one that is really "native": no
+  connection of ours, and no claim to be anyone else.
+
+### (b) Our own Google connection: checkin, `register3`, MCS
+
+This is what [push-receiver](https://github.com/beeper/push-receiver) and
+microG do, and what Beeper runs for Messenger and Instagram.
+
+1. Check in at `android.clients.google.com/checkin` for an android id and a
+   security token.
+2. Register at `/c2dm/register3` for the network's sender.
+3. Hold a TLS connection to `mtalk.google.com:5228` speaking MCS: version 41,
+   a `LoginRequest`, then `DataMessageStanza`s and heartbeats.
+
+What it claims to be:
+
+- Beeper checks in as a Chrome browser (`DEVICE_CHROME_BROWSER`, Chrome 144
+  on Linux) and registers with `app=org.chromium.linux`, so it claims to be
+  Chrome to Google, not the network's app. Meta delivered encrypted Messenger
+  pushes to such a token
+  ([mautrix/meta#351](https://github.com/mautrix/meta/pull/351),
+  [beeper/push-receiver#4](https://github.com/beeper/push-receiver/pull/4)).
+- Its `LegacyIID` mode claims the official app's package, certificate and
+  Firebase app id. That is impersonating the network's app. It exists for
+  networks that do not deliver otherwise (WeChat).
+
+What it costs and gives:
+
+- It costs one persistent connection, as Sunup does. One connection serves
+  every sender, so it could replace Sunup's for every network, but it never
+  costs less than Sunup.
+- It is worth having only for a network that pushes through FCM but not
+  through Web Push: Messenger's and Instagram's native pushes, WhatsApp, and
+  Discord.
+- It works without Play Services.
+
+### (c) The network's own support for a third-party app's FCM
+
+Telegram alone has this.
+
+- `registerDevice` takes `deviceTokenFirebaseCloudMessaging {token,
+  encrypt}` ([td_api.tl](https://github.com/tdlib/td/blob/master/td/generate/scheme/td_api.tl)).
+- Telegram keeps an FCM server credential per application (api_id), so it can
+  send to the application's own Firebase project:
+  - mautrix-telegram registers FCM under its own api_id and has it delivered
+    straight to Beeper's app (`PushConfig{Native: true}`,
+    [mautrix/telegram `push.go`](https://github.com/mautrix/telegram/blob/main/pkg/connector/push.go)).
+  - Nekogram could not update the "FCM credentials" tied to its old api_id
+    once that account was banned
+    ([nekogram.app/api-id-migration](https://nekogram.app/api-id-migration)).
+- The credential is set up on Telegram's side. my.telegram.org has no field
+  for it (*inferred*; Telegram's docs say only that the application needs its
+  push key configured, [push-updates](https://core.telegram.org/api/push-updates)).
+- Using Telegram's own sender (760348033671, project `tmessages2`) would
+  deliver only with Telegram's own api_id, which is impersonating the official
+  app. We do not do that.
+
+## Per network
+
+| Network | Native FCM? | How | Login it needs | What a push says | Account risk | Effort |
+|---|---|---|---|---|---|---|
+| Telegram | Only with Telegram's help. Web Push already works. | (c): our Firebase project, set up on Telegram's side for our api_id; then `deviceTokenFirebaseCloudMessaging`, `encrypt: true`. | The existing one. | The message, encrypted with a key TDLib keeps (`"p"`). TDLib's `processPushNotification` reads it. Google sees no text. | Low: an official API. | Plumbing done (below). Then the app's Firebase setup and a request to Telegram. |
+| WhatsApp | Plausible. | IQ `urn:xmpp:whatsapp:push`, `<config platform="gcm" id=TOKEN num_acc=1>` from our linked device (whatsmeow `FCMPushConfig`). Token for WhatsApp's sender 293955441834, through (a), else (b). | The existing linked device. A linked device can register: whatsmeow sends it, and mautrix-whatsapp does so for Beeper ([client.go](https://github.com/mautrix/whatsapp/blob/main/pkg/connector/client.go)). So "only the primary phone gets FCM" is not right. | A wake-up only. The message is Signal-encrypted, so the push cannot carry it. mautrix-whatsapp ignores the data and syncs (*inferred* from its code). | Medium. WhatsApp Web never registers `gcm`, so a "web" companion that does is unusual, though Beeper does it at scale. | Small in Rust (one more `config` node). The token source is the work. |
+| Messenger | Yes, as Beeper does. Not with our current login. | Messenger Lite Android login (Bloks, app id 256002347743983, `b-graph.facebook.com`). Then `POST b-graph.facebook.com/me/register_push_tokens` with the token, an AES key and an HPKE public key. Then IQ `platform="fb" appid deviceid` on the encrypted connection, whose device must have been made with the session's device id. Token for sender 622912139302, through (b) as Chrome, or (a). ([mautrix/meta#351](https://github.com/mautrix/meta/pull/351), `pkg/messagix/nativepush.go`) | **A new login path**: the Android app's, replacing cookies, and a new encrypted device. | HPKE-sealed (P-256, HKDF-SHA256, AES-128-GCM), optionally zstd: type, time, message id, params. For encrypted chats it is in effect a wake-up; the text comes from the encrypted sync (*inferred*; [mautrix/meta#713](https://github.com/mautrix/meta/pull/713)). | **High.** A new login path: Beeper's tests met captcha, a choice of login method, then TOTP, through a residential proxy ([#607](https://github.com/mautrix/meta/pull/607)), and one unexplained logout ([#467](https://github.com/mautrix/meta/pull/467)). Our accounts were already logged out once. | Large: login, device pairing, registration, HPKE. |
+| Instagram | Yes, as Beeper does. Not with our current login. Web Push is untested. | Instagram Android session. `POST /api/v1/push/register/` with `device_type=android_fcm`, the token, ids and HPKE key. Sender 390017741467 ([mautrix/meta `instameow/push.go`](https://github.com/mautrix/meta/blob/main/pkg/instameow/push.go)). Or FBNS: Meta's own MQTT push (`mqtt-mini.facebook.com`, `device_type=android_mqtt`, [instagram_mqtt](https://github.com/Nerixyz/instagram_mqtt)), again a connection of our own. | **A new login path** (Android). | HPKE-sealed: message id, time. Beeper does not decrypt it yet. | **High**, as Messenger. | Large. Test Web Push first: it is built. |
+| Discord | Technically, yes. | `POST /users/@me/devices {provider: "gcm", token}` ([userdoccers](https://discord-userdoccers.pages.dev/topics/push-notifications)). Token for Discord's sender, which only the APK names (`gcm_defaultSenderId`), through (a) or (b). | The existing one, but our session presents itself as the web client in Chrome (`client-identity.md`), which never registers a `gcm` device. | Plain FCM data: `MESSAGE_CREATE` with the content, channel, guild and author. `CHANNEL_ACK` takes a notification down. | **High.** A web identity registering an Android push device is an inconsistency Discord can see, and `account1` was already logged out. Nobody is known to do this third-party. | Small in Rust, but needs the APK's sender id. |
+| TikTok | No known route. | None public: no sender id, no endpoint, no reimplementation. It would need the APK decompiled. | n/a | n/a | **High**: the accounts are blocked. | Not proposed. |
+
+## Battery
+
+- **(a) Play Services:** nothing extra. The phone's one Google connection
+  carries it ([ntfy FAQ](https://docs.ntfy.sh/faq/)).
+- **UnifiedPush (Sunup):** one WebSocket to Mozilla's autopush, shared by
+  every app that uses the distributor. About 1 % a day for several apps,
+  anecdotally ([Mozilla bug 1802846](https://bugzilla.mozilla.org/show_bug.cgi?id=1802846)).
+- **(b) Our own MCS connection:** one more socket with heartbeats, about what
+  Sunup costs (ntfy's own connection: "0–1 % of battery in 17 h"). Shared by
+  every network, never one per network. Moving every network to it would
+  swap Sunup's connection for ours, at no saving.
+- **A periodic background connect** (WorkManager, at best every 15 minutes)
+  wakes the radio each time and is late by design. It is the fallback for a
+  network with no push at all.
+
+So "native" saves battery only through (a). (b) earns its place only where
+Web Push gets nothing.
+
+## Recommended design
+
+**One setting**, in the app's Settings, under Notifications: "Native (FCM)"
+or "UnifiedPush (Sunup)".
+
+- The default stays UnifiedPush until a network has been shown to deliver
+  natively.
+- "Native" is offered only when Play Services is on the phone.
+
+**Per network, per account**, when the app registers pushes (`Pushes.sync`):
+
+1. When "Native" is picked and the network names a sender
+   (`Network::fcm_sender`), the app mints a token for that sender and gives it
+   to the account (`set_push_address` with `PushAddress::Fcm`).
+2. When the network names no sender, refuses the token, or Play Services
+   cannot mint one, the account gets its UnifiedPush registration as today.
+   So a phone has both at once: FCM for the networks that take it, Sunup for
+   the rest.
+3. A network with neither (Discord, TikTok, and Messenger's encrypted chats
+   until the owner decides) can get a periodic background catch-up, if the
+   owner wants it, behind its own setting.
+
+**Receiving:**
+
+- An FCM push arrives in the app's own receiver: the GCM `RECEIVE` intent for
+  route (a), or our MCS service for (b).
+- Its data, as a JSON object of the FCM data map, goes to `PushWork.push`
+  with the account's instance, as a decrypted UnifiedPush push does today.
+  The same Rust calls handle it:
+  - Telegram: `processPushNotification` takes the FCM payload as JSON.
+  - The others: `networkPushed`, else a wake.
+- Which account a push is for comes from the sender and the token: the app
+  keeps a map from token to instance.
+
+**Kotlin,** not written yet:
+
+- A `PushMode` preference.
+- A `FcmTokens` source: Play Services' GCM registration (route (a)). Route
+  (b) can be a second source later.
+- A receiver for `com.google.android.c2dm.intent.RECEIVE`.
+- JNI `networkFcmSender(network)` and `networkFcmToken(dataDir, network,
+  account, token, sender)` beside `networkAddress`.
+
+This adds no Firebase SDK, so no `google-services.json` and no new Gradle
+dependency for route (a). Telegram's route (c) needs our own Firebase project
+on the phone, which is the Firebase SDK and a `google-services.json`. That
+waits for Telegram's answer.
+
+## Core and trait changes (done on this branch)
+
+- `crm_chat_core::PushAddress` is now an enum:
+  - `WebPush(WebPushAddress)`: the old struct, serialized flat as before, so
+    existing `push.json` files read and are written back byte for byte.
+  - `Fcm { fcm: FcmToken { token, sender } }`: `{"fcm": {"token", "sender"}}`.
+  - `PushAddress::web_push_only` refuses an FCM token for a network that
+    takes Web Push only.
+- `Network::fcm_sender() -> Option<String>`: the sender a network sends FCM
+  from, `None` by default. Its vocabulary name is `nativePush`
+  (`vocabulary.rs`, `STEPS.md`, `network-contract.md`); the UI run lists it
+  as missing outside Android.
+- Telegram:
+  - `set_push_address` takes `Fcm` and registers
+    `deviceTokenFirebaseCloudMessaging` with `encrypt: true`.
+  - A token is refused unless the build names the sender Telegram sends from
+    (`CRM_CHAT_TELEGRAM_FCM_SENDER`, read at compile time) and the token was
+    minted for it. With no sender named, nothing changes.
+  - Forgetting unregisters a token of the kind that was registered.
+  - Unit-tested.
+- WhatsApp, Messenger, Instagram: their registration code works on
+  `WebPushAddress`. An FCM token is refused with a message that names the
+  network, and the app falls back to Web Push. Unit-tested through the
+  existing tests.
+- The mock network names a sender (`mock`) and keeps an FCM token. A push
+  to the token is recorded as going to `fcm:<token>` and is not delivered.
+- `crm-chat-webpush::mcs`: the codec of Google's MCS connection for route
+  (b), from Chromium's `mcs.proto`. It covers framing (version 41, tag,
+  varint length), the login request, heartbeats, data messages, selective
+  acknowledgement, and an incremental decoder.
+  - The tests pin the field numbers with a push written out by hand from the
+    proto, not with prost round trips only.
+  - There is no I/O, checkin or registration in it: those decide what we
+    claim to be ("Impersonation").
+  - No recorded traffic was used, because none was captured.
+
+## Impersonation
+
+| Route | What we claim | Flag |
+|---|---|---|
+| (a) Play Services GCM registration | Our own app, our own package and certificate | None. |
+| (b) checkin as Chrome, `app=org.chromium.linux` (Beeper's way) | To Google, that we are a Chrome browser. The network is told nothing false. | Flag: Google sees a "Chrome" that is not Chrome. The networks' own Web Push registrations already show Chrome-like identities (`client-identity.md`). |
+| (b) `LegacyIID` with the official package, certificate and app id | To Google, that we are the network's app | **Not without the owner.** It is impersonating the network's app. |
+| (c) Telegram's sender with Telegram's api_id | To Telegram, that we are the official app | **No.** |
+| Messenger and Instagram Android logins | To Meta, that we are its Android app | **Owner's decision.** It is a new login path and a new client identity, beyond what our clients present today (the web clients). |
+| Discord `gcm` device from a web session | A web client with an Android push device | **Owner's decision**, given the account already logged out. |
+
+## Live checks wanted (each needs the owner's approval)
+
+1. **Play Services on the phone**, with no network traffic: does the GCM
+   `REGISTER` intent hand our app a token for a foreign sender? Try WhatsApp's
+   293955441834. This is traffic to Google only. It decides whether route (a)
+   exists at all.
+2. **Instagram Web Push**, with the code as it is: `push_check register` on
+   a test account, one message from the other, the probe listening. It was
+   never tried.
+3. **WhatsApp:**
+   - First, why Web Push got nothing: is the IQ answered, is the
+     companion's address kept?
+   - Then, if 1 works, one `gcm` registration on a test account and one
+     message from B.
+4. **Telegram:** ask Telegram whether our api_id can have an FCM credential
+   for our Firebase project. That is correspondence, not a test.
+5. **Messenger native:** only if the owner accepts a new login path. One
+   Messenger Lite Android login of a fresh test account, then a registration,
+   then one message in an encrypted chat.
+6. **Discord:** read the sender id from the APK, offline. Any registration
+   waits for the owner.
+
+## Sources
+
+- mautrix-meta:
+  - PR [#351](https://github.com/mautrix/meta/pull/351) (merged 2026-09-15),
+    [#361](https://github.com/mautrix/meta/pull/361),
+    [#467](https://github.com/mautrix/meta/pull/467),
+    [#607](https://github.com/mautrix/meta/pull/607),
+    [#713](https://github.com/mautrix/meta/pull/713).
+  - `pkg/connector/push.go`, `pkg/messagix/nativepush.go`,
+    `pkg/messagix/pushcrypto/native.go`, `pkg/igconnector/push.go`.
+  - Local excerpts in `/var/cache/cargo/re/mautrix-meta/`, read as reference
+    only (AGPL; nothing copied).
+- [beeper/push-receiver](https://github.com/beeper/push-receiver):
+  `checkin.go`, `gcm.go`, `legacy_iid.go`, PRs #4 and #5.
+  [mautrix/go](https://github.com/mautrix/go) `bridgev2/networkinterface.go`
+  (`PushConfig`, `FCMPushConfig{SenderID, LegacyIID}`), PR #581.
+- whatsmeow `push.go` (`FCMPushConfig`, `WebPushConfig`,
+  `RegisterForPushNotifications`); mautrix-whatsapp
+  `pkg/connector/client.go`.
+- TDLib `td_api.tl` and `NotificationManager.cpp`;
+  [core.telegram.org/api/push-updates](https://core.telegram.org/api/push-updates);
+  Telegram-Android `google-services.json`; mautrix-telegram
+  `pkg/connector/push.go`.
+- [Discord userdoccers, push notifications](https://discord-userdoccers.pages.dev/topics/push-notifications).
+- Chromium `google_apis/gcm/protocol/mcs.proto`, `base/mcs_util.h`,
+  `engine/connection_handler_impl.cc`.
+- Firebase: [error codes](https://firebase.google.com/docs/cloud-messaging/error-codes),
+  [tokens to FIDs](https://firebase.google.com/docs/cloud-messaging/migrate/tokens-to-fids),
+  firebase-android-sdk [#2778](https://github.com/firebase/firebase-android-sdk/issues/2778)
+  and [#4053](https://github.com/firebase/firebase-android-sdk/issues/4053).
+- [ntfy FAQ](https://docs.ntfy.sh/faq/) for battery.

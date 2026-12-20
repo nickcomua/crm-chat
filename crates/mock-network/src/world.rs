@@ -1356,7 +1356,12 @@ impl State {
             .sessions
             .get(account)
             .and_then(|s| s.push.as_ref())
-            .map(|p| p.endpoint.clone());
+            // An FCM token is recorded as `fcm:<token>`; only a Web Push
+            // endpoint on this machine is delivered to.
+            .map(|address| match address {
+                PushAddress::WebPush(address) => address.endpoint.clone(),
+                PushAddress::Fcm { fcm } => format!("fcm:{}", fcm.token),
+            });
         let payload = PushPayload {
             mock: 1,
             kind: kind.into(),

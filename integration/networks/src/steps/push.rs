@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, ensure, Context as _, Result};
-use crm_chat_core::{NoticeGroup, PushAddress};
+use crm_chat_core::{NoticeGroup, WebPushAddress};
 use crm_chat_network::notices;
 use crm_chat_webpush::autopush::Receiver;
 use crm_chat_webpush::{decrypt, Keys};
@@ -70,12 +70,12 @@ async fn give_address(w: &mut World) -> Result<()> {
             (channel, keys)
         }
     };
-    let address = PushAddress {
+    let address = WebPushAddress {
         endpoint: channel.endpoint.clone(),
         p256dh: keys.p256dh(),
         auth: keys.auth(),
     };
-    w.a.set_push_address(&w.aid, Some(address)).await?;
+    w.a.set_push_address(&w.aid, Some(address.into())).await?;
     {
         let mut run_push = w.run.push.lock().unwrap_or_else(|e| e.into_inner());
         if run_push.is_none() {

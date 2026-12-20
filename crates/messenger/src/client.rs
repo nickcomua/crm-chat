@@ -191,7 +191,7 @@ impl Client {
     /// Tells Facebook where this account's pushes go (`push`).
     pub(crate) async fn register_push(
         &self,
-        address: &crm_chat_core::PushAddress,
+        address: &crm_chat_core::WebPushAddress,
     ) -> Result<(), Error> {
         crate::push::register(&self.http, &self.graphql, address).await?;
         self.e2ee.register_push(address).await

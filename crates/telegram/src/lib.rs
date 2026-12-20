@@ -53,6 +53,7 @@ mod threads;
 mod typing;
 
 pub use actions::{MessageActions, Translation};
+pub use crm_chat_core::{FcmToken, Notice, NoticeGroup, PushAddress, WebPushAddress};
 pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
 pub use join::{parse_link, ChatLink, InviteInfo, Joined, LinkTarget, Membership};
 pub use live::{Connection, Folder, LiveEvent, Presence};
@@ -63,7 +64,6 @@ pub use media::{
 pub use network::Telegram;
 pub use origin::{ForwardOrigin, ForwardTarget};
 pub use polls::{NewPoll, Poll, PollOption};
-pub use crm_chat_core::{Notice, NoticeGroup, PushAddress};
 pub use profile::{ChatProfile, SavedTopic, SharedCount, SharedKind, SharedPage};
 pub use rich::{BigEmoji, CustomEmoji, Entity, EntityKind};
 pub use schedule::{Schedule, SendOptions};
