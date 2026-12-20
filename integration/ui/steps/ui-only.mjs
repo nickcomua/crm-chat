@@ -138,7 +138,12 @@ export const uiOnly = [
 
   // Menus and choices.
   [/^A chooses "([^"]*)" in the list$/u, async (w, a) => w.page.getByText(a.text(0)).last().click()],
-  [/^A chooses (1 day|Off) in the Auto-delete menu$/u, async (w, a) => w.page.getByRole('menuitemradio', { name: a.text(0) }).first().click()],
+  [/^A chooses (1 day|Off) in the Auto-delete menu$/u, async (w, a) => {
+    // The Auto-delete menu is a submenu of the chat menu.
+    await w.chatMenu()
+    await w.entry('Auto-delete').click()
+    await w.page.getByRole('menuitemradio', { name: a.text(0) }).first().click()
+  }],
   [/^A chooses Call$/u, async w => w.page.getByRole('button', { name: 'Call', exact: true }).click()],
   [/^A chooses Clear$/u, async w => w.page.getByRole('button', { name: 'Clear', exact: true }).first().click()],
   [
@@ -189,7 +194,12 @@ export const uiOnly = [
     if (!(a.text(0) === 'Off' ? /Off/ : /1 day/).test(text)) throw new Error(`the chat menu reads ${text}`)
   }],
   [/^the Auto-delete menu marks 1 day, and only it$/u, async w => {
+    await w.chatMenu()
+    await w.entry('Auto-delete').click()
+    await w.page.getByRole('menuitemradio', { name: '1 day' }).first().waitFor({ timeout: DEFAULT })
     const checked = await w.page.locator('[role=menuitemradio][aria-checked=true]').allTextContents()
+    await w.page.press('Escape')
+    await w.page.press('Escape')
     if (checked.length !== 1 || !checked[0].includes('1 day')) throw new Error(`checked: ${checked.join(', ')}`)
   }],
   [/^a notice says calls are not supported yet$/u, async w => eventually(DEFAULT, async () => /call/i.test(await w.pageText()) && /not supported|not yet/i.test(await w.pageText()), 'the notice')],
