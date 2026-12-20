@@ -24,12 +24,25 @@ async fn unread_of(w: &World, chat: &ChatRef) -> Result<i32> {
         let forum_id = w.a_chat(&ChatRef::Group(forum.clone())).await?;
         let page = forums.forum_topics(&w.aid, &forum_id, None).await?;
         let name = w.alias(topic);
-        return page
+        let unread = page
             .topics
             .iter()
             .find(|t| t.info.name == name)
             .map(|t| t.unread)
-            .ok_or_else(|| anyhow!("no topic {name:?}"));
+            .ok_or_else(|| anyhow!("no topic {name:?}"))?;
+        if unread == 0 {
+            // Where the message went, when not here.
+            let all: Vec<String> = page
+                .topics
+                .iter()
+                .map(|t| {
+                    let last = t.last.as_ref().map_or("", |m| m.text.as_str());
+                    format!("{:?} {} unread, last {last:?}", t.info.name, t.unread)
+                })
+                .collect();
+            println!("      the forum's topics: {all:?}");
+        }
+        return Ok(unread);
     }
     Ok(w.row(chat).await?.unread)
 }
