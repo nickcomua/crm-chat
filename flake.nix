@@ -477,10 +477,14 @@
             # process pushing video frames (CoordinatedPlatformLayerBufferVideo)
             # once a chat had many videos and GIFs; without it, video is
             # painted the plain way. A default the user can override.
+            # WebKit types a picked file (File.type) by its name through
+            # shared-mime-info's database on XDG_DATA_DIRS; without one (a
+            # bare system, the build sandbox) every file is untyped and the
+            # page sends a photo, a video or a GIF as a plain file.
             makeWrapper $out/bin/.crm-chat-desktop-unwrapped $out/bin/crm-chat-desktop \
               --set-default WEBKIT_DISABLE_COMPOSITING_MODE 1 \
               --set CRM_CHAT_BUILD ${pkgs.lib.escapeShellArg buildStamp} \
-              --prefix XDG_DATA_DIRS : "${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}" \
+              --prefix XDG_DATA_DIRS : "${pkgs.shared-mime-info}/share:${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}" \
               --prefix GIO_EXTRA_MODULES : "${pkgs.glib-networking}/lib/gio/modules" \
               --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${
               pkgs.lib.makeSearchPathOutput "lib" "lib/gstreamer-1.0" (with pkgs.gst_all_1; [
@@ -1115,6 +1119,22 @@
             # offline, and the page "Waiting for network…" throughout; its
             # base monitor takes the network as there.
             export GIO_USE_NETWORK_MONITOR=base
+            # Nor has it /etc/fonts, whose conf.d gives fontconfig the
+            # generic families (sans-serif, serif, monospace). Without them
+            # WebKit finds no font for the page's font-family list and takes
+            # an empty last-resort face, of ascent and descent 0: text still
+            # draws (each character falls back to DejaVu), but inline text,
+            # such as a link in a message, is 0 px high and cannot be
+            # clicked. This is a system's configuration.
+            export FONTCONFIG_FILE=${pkgs.writeText "crm-chat-ui-fonts.conf" ''
+              <?xml version="1.0"?>
+              <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+              <fontconfig>
+                <include>${pkgs.fontconfig.out}/etc/fonts/conf.d</include>
+                <dir>${pkgs.dejavu_fonts}/share/fonts</dir>
+                <cachedir prefix="xdg">fontconfig</cachedir>
+              </fontconfig>
+            ''}
             export CRM_CHAT_SHELL=desktop
             export CRM_CHAT_UI_WORK=$TMPDIR/ui
             mkdir -p "$CRM_CHAT_UI_WORK"

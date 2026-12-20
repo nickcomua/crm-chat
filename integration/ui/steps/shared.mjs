@@ -377,6 +377,11 @@ export const shared = [
   [
     'A comes online',
     async (w, a) => {
+      // The mock says Connecting for 300 ms after the app opens its
+      // session: on a loaded machine (the build sandbox) that is over
+      // before the page shows the chat list, so the page is never seen
+      // saying it. Coming online, it says so long enough to be seen.
+      await w.world('settings', { connectMs: 4000 })
       await w.ensureShell()
       await w.chatList(a.bound(30_000))
     },
@@ -655,6 +660,20 @@ export const shared = [
     'A pages {chat} back {n} pages',
     async (w, a) => {
       await w.open(a.chat(0))
+      // The newest page first, its top the same twice: read before it had
+      // drawn, its own arrival counted as an older page, one short.
+      let last
+      await eventually(
+        DEFAULT,
+        async () => {
+          const top = await topOfThread(w)
+          const settled = top !== undefined && top === last
+          last = top
+          if (!settled) await delay(300)
+          return settled || { seen: top }
+        },
+        'the newest page shows',
+      )
       for (let i = 0; i < a.n(1); i += 1) {
         // The thread draws only the rows near what is on screen, so a page
         // has come when the top of the thread is an older message than
@@ -776,7 +795,9 @@ export const shared = [
         async () => {
           if ((await w.page.locator('img[alt="Telegram login QR code"]').count()) > 0) return true
           const button = w.page.getByRole('button', { name: 'Log in by QR code', exact: true })
-          if ((await button.count()) > 0) await button.click()
+          // A short click: the page may start the QR login itself meanwhile,
+          // and the button goes; the loop then sees the code.
+          if ((await button.count()) > 0) await button.click({ timeout: 3000 })
           return { seen: 'no QR login' }
         },
         'a QR login begins',
@@ -1272,7 +1293,7 @@ export const shared = [
       await w.open({ kind: 'notes' })
       await w.page.getByRole('button', { name: 'Chat info' }).click()
       const profile = w.page.getByRole('complementary', { name: 'Profile' })
-      await profile.getByRole('tab', { name: 'Chats' }).click()
+      await openProfileTab(profile, 'Chats')
       await eventually(a.bound(), async () => (await profile.getByText(nameOf(w.b), { exact: true }).count()) > 0, "the profile's Chats tab lists B")
     },
   ],
@@ -1739,10 +1760,29 @@ const recordRound = async (w, chat, seconds) => {
   w.actionDone = Date.now()
 }
 
+/**
+ * Records until the page's recording timer reads `seconds`, less half a
+ * second for the click on Send, as a user watches it. The recording runs
+ * from the press, so a fixed wait after holdAndLock overshot by its own
+ * time on a loaded machine (12 s for 10 in the build sandbox).
+ */
+const recordFor = async (w, seconds) => {
+  const timer = w.page.getByRole('status', { name: 'Recording voice message', exact: true })
+  await eventually(
+    seconds * 1000 + DEFAULT,
+    async () => {
+      const read = /(\d+):(\d{2}),(\d)/u.exec((await timer.textContent({ timeout: 1000 })) ?? '')
+      const elapsed = read === null ? undefined : Number(read[1]) * 60 + Number(read[2]) + Number(read[3]) / 10
+      return elapsed !== undefined && elapsed >= seconds - 0.5 ? true : { seen: elapsed }
+    },
+    `the recording timer reads ${seconds} s`,
+  )
+}
+
 const recordVoice = async (w, chat, seconds) => {
   await w.open(chat)
   await holdAndLock(w.page, w.page.getByRole('button', { name: 'Record voice message' }))
-  await delay(seconds * 1000)
+  await recordFor(w, seconds)
   await w.page.getByRole('button', { name: 'Send voice message' }).click()
   w.notes.sent = undefined
   w.actionDone = Date.now()
@@ -1970,11 +2010,30 @@ const receives = async (w, kind, chat, bound) => {
   )
 }
 
+/**
+ * Opens a tab of a chat's profile, until it reads selected. The profile
+ * shows every tab until Telegram has counted them, then only those with
+ * something in them: the tabs close up, and a press on one as they do ends
+ * on another spot and opens nothing.
+ */
+export const openProfileTab = async (profile, name) => {
+  const tab = profile.getByRole('tab', { name, exact: true })
+  await eventually(
+    DEFAULT,
+    async () => {
+      if ((await tab.getAttribute('aria-selected')) === 'true') return true
+      await tab.click({ timeout: 3000 })
+      return (await tab.getAttribute('aria-selected')) === 'true' || { seen: 'not selected after a click' }
+    },
+    `the profile's ${name} tab opens`,
+  )
+}
+
 const sharedTab = async (w, chat, tab, msg, bound) => {
   await w.open(chat)
   await w.page.getByRole('button', { name: 'Chat info' }).click()
   const profile = w.page.getByRole('complementary', { name: 'Profile' })
-  await profile.getByRole('tab', { name: tab, exact: true }).click()
+  await openProfileTab(profile, tab)
   await eventually(
     bound,
     async () => {

@@ -433,6 +433,7 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
     value === ''
       ? null
       : h.div
+          .key(label)
           .class('px-4 py-1.5')
           .children(
             h.div
@@ -462,8 +463,12 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
             .children(closeIcon(h)),
           h.span.class('text-[17px] font-semibold').children('Profile'),
         ),
+      // Its parts are keyed: the info and a topic come in once loaded, and
+      // unkeyed the tabs would take the info's node as it comes, under a
+      // press on a tab.
       h.div.class('min-h-0 flex-1 overflow-y-auto').children(
         h.div
+          .key('head')
           .class('flex flex-col items-center gap-1 px-4 pt-2 pb-3 text-center')
           .children(
             avatar(model, chat, 'size-[6.5rem] text-[2.25rem]', h),
@@ -477,6 +482,7 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
         info === undefined
           ? null
           : h.div
+              .key('info')
               .class('tg-profile-info pb-2')
               .children(
                 infoRow('Bio', info.bio),
@@ -489,6 +495,7 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
         topic === undefined
           ? null
           : h.div
+              .key('topic')
               .class(
                 'flex items-center gap-2 border-t border-tg-border px-4 py-2',
               )
@@ -509,6 +516,7 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
               ),
         // The tabs stay at the top while their list scrolls.
         h.div
+          .key('tabs')
           .class(
             `sticky top-0 z-1 flex gap-1 overflow-x-auto border-y border-tg-border bg-tg-card px-2 ${SIDE_SCROLL}`,
           )
@@ -543,6 +551,7 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
             }),
           ),
         h.div
+          .key('panel')
           .class('tg-profile-tab pb-4')
           .attrs({ role: 'tabpanel', 'aria-label': TAB_LABELS[profile.tab] })
           .children(tabContent(model, h)),

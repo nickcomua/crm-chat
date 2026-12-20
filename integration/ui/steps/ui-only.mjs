@@ -16,7 +16,7 @@ import { inflateSync } from 'node:zlib'
 import { holdAndLock } from '../../driver.mjs'
 import { parseKind, parseMsg, showMsg } from '../sentence.mjs'
 import { DEFAULT, Skip, eventually, stays } from '../world.mjs'
-import { bubbleOf, chatLayout, sendKind } from './shared.mjs'
+import { bubbleOf, chatLayout, openProfileTab, sendKind } from './shared.mjs'
 
 /** A binding not written yet: fails when it runs. */
 export const pending = reason => {
@@ -34,6 +34,14 @@ const skipOn = (shells, why) => w => {
 const q = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 const B_ROW = { kind: 'direct' }
+
+/** What a profile shows: its open tab, and its panel's text (Loading…,
+ *  Could not load these, the empty tab's line, or the rows). */
+const profileShows = profile =>
+  profile.evaluate(el => ({
+    selected: [...el.querySelectorAll('[role=tab][aria-selected=true]')].map(tab => tab.textContent),
+    panel: el.querySelector('[role=tabpanel]')?.textContent?.slice(0, 120),
+  }))
 
 /** The bubble with this text in the open chat. */
 /** The newest bubble `pick` finds in the open chat, once one shows (or undefined). */
@@ -275,7 +283,12 @@ export const uiOnly = [
   [
     /^A chooses (Edit|Reply) on "([^"]*)"$/u,
     async (w, a) => {
-      const bubble = await bubbleWith(w, a.text(1).replace(/\*\*/g, ''))
+      const text = a.text(1).replace(/\*\*/g, '')
+      const bubble = await bubbleWith(w, text)
+      if (bubble === undefined) {
+        const seen = (await w.thread()).messages.slice(-4).map(m => ({ text: m.text, all: m.all, delivery: m.delivery }))
+        throw new Error(`no bubble with "${text}" in the open chat; its newest show ${JSON.stringify(seen)}`)
+      }
       await w.messageMenu(bubble.id)
       await w.choose(a.text(0))
     },
@@ -289,11 +302,12 @@ export const uiOnly = [
     /^A chooses Show in chat on (?:"([^"]*)"|a document|a voice message) in the (Links|Files|Voice) tab$/u,
     async (w, a) => {
       const profile = w.page.getByRole('complementary', { name: 'Profile' })
-      await profile.getByRole('tab', { name: a.text(1), exact: true }).click()
+      await openProfileTab(profile, a.text(1))
       const panel = profile.getByRole('tabpanel')
       // A Links tab row is a link, with Show in chat beside it.
       if (a.text(1) === 'Links') {
         const row = panel.locator('div:has(> .tg-shared-link)').filter({ hasText: a.text(0) }).first()
+        await eventually(DEFAULT, async () => (await row.count()) > 0 || { seen: await profileShows(profile) }, `the Links tab lists ${a.text(0)}`)
         await row.getByRole('button', { name: 'Show in chat' }).click()
         return
       }
@@ -396,22 +410,28 @@ export const uiOnly = [
   [/^the messages saved from the chat with B show$/u, async w => eventually(DEFAULT, async () => (await w.page.locator('.tg-saved-message, .tg-saved-topic').count()) > 0, 'the saved messages show')],
   [/^the profile's Media tab lists B's last photo$/u, async w => {
     const profile = w.page.getByRole('complementary', { name: 'Profile' })
-    await profile.getByRole('tab', { name: 'Media', exact: true }).click()
+    await openProfileTab(profile, 'Media')
     await profile.locator('.tg-shared-cell').first().waitFor({ timeout: DEFAULT })
   }],
   [/^the (Files|Voice) tab lists B's last (document|voice message)$/u, async (w, a) => {
     const profile = w.page.getByRole('complementary', { name: 'Profile' })
-    await profile.getByRole('tab', { name: a.text(0), exact: true }).click()
-    await eventually(DEFAULT, async () => (await profile.getByRole('tabpanel').locator('li, .tg-shared-cell, button').count()) > 0, `the ${a.text(0)} tab lists it`)
+    await openProfileTab(profile, a.text(0))
+    const panel = profile.getByRole('tabpanel')
+    await eventually(
+      DEFAULT,
+      async () =>
+        (await panel.locator('li, .tg-shared-cell, button').count()) > 0 || { seen: await profileShows(profile) },
+      `the ${a.text(0)} tab lists it`,
+    )
   }],
   [/^A opens B's last photo from the Media tab$/u, async w => {
     const profile = w.page.getByRole('complementary', { name: 'Profile' })
-    await profile.getByRole('tab', { name: 'Media', exact: true }).click()
+    await openProfileTab(profile, 'Media')
     await profile.locator('.tg-shared-cell').first().click()
   }],
   [/^A plays B's last voice message from the Voice tab$/u, async w => {
     const profile = w.page.getByRole('complementary', { name: 'Profile' })
-    await profile.getByRole('tab', { name: 'Voice', exact: true }).click()
+    await openProfileTab(profile, 'Voice')
     await profile.getByRole('button', { name: 'Play voice message' }).first().click()
   }],
   [/^it plays, and the chat stays open behind the profile$/u, async w => {

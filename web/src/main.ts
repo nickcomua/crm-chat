@@ -2133,15 +2133,33 @@ const applyLive = (
         roundVideo: follow,
         replacedIds: ids => [...ids, oldId].slice(-200),
         faces: faces =>
-          mapLines(faces, chatId, lines => {
-            const index = lines.findIndex(known => known.id === oldId)
-            if (index >= 0) {
-              return lines.map((known, at) => (at === index ? line : known))
+          faces.map(face => {
+            if (face.id !== chatId) {
+              return face
             }
-            return lines.some(known => known.id === line.id) ||
-              lines.length === 0
-              ? lines
-              : [...lines, line]
+            const index = face.lines.findIndex(known => known.id === oldId)
+            if (index >= 0) {
+              return {
+                ...face,
+                lines: face.lines.map((known, at) =>
+                  at === index ? line : known,
+                ),
+              }
+            }
+            // The send's own reply can come after this, and is then
+            // dropped (its id is replaced), so an open or loaded thread
+            // takes the message here, as it would a new one: an empty chat
+            // too. A thread not loaded yet gets it with its history, and
+            // one scrolled back when it pages forward.
+            const unloaded =
+              face.lines.length === 0 &&
+              face.history !== 'Loaded' &&
+              !Option.contains($.model.maybeOpenChatId, chatId)
+            return face.lines.some(known => known.id === line.id) ||
+              unloaded ||
+              face.newer !== undefined
+              ? face
+              : { ...face, lines: [...face.lines, line] }
           }),
       })
     }

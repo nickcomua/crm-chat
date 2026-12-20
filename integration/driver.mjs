@@ -1213,8 +1213,12 @@ class DesktopShell extends Driver {
     // (CRM_CHAT_DESKTOP_LOAD_S, default 30 s: longer on a loaded machine).
     const deadline = Date.now() + Number(process.env.CRM_CHAT_DESKTOP_LOAD_S ?? 30) * 1000
     for (;;) {
-      const ready = await this.raw('return document.readyState !== "loading" && document.body !== null').catch(() => false)
-      if (ready) break
+      const ready = await this.raw('return document.readyState !== "loading" && document.body !== null').catch(error => error)
+      if (ready === true) break
+      // Now and then (more often in the build sandbox) the app closes
+      // WebKit's automation connection as it starts: the app runs on, but
+      // the session is gone, and no wait brings the page back.
+      if (ready?.code === 'invalid session id') throw new Error('the desktop page did not load: the app closed its automation session')
       if (Date.now() >= deadline) throw new Error('the desktop page did not load')
       await delay(100)
     }
@@ -1264,36 +1268,76 @@ class DesktopShell extends Driver {
    * then gets a real mouse click there. WebDriver's own element click checks
    * the hit before scrolling the element to the bottom edge, so a list that
    * moves in between sends the click to whatever is there instead.
+   *
+   * The page can still move between that check and the click (a message
+   * arriving pushes the thread up, a chat moves to the top of the list,
+   * tabs close up once counted), more often on a loaded machine. So, as
+   * Playwright's hit target check does, the click is guarded: a press that
+   * lands on another element is stopped before the page sees it, and the
+   * click is tried again.
    */
   async click(chain, timeout, button = 0) {
-    const result = await until(timeout, () =>
-      this.run(
-        `(async () => { ${ENGINE};
-          const q = globalThis.__crmq
-          const found = q.single(${json(chain)}, 'enabled')
-          if (found.el === undefined) return found
-          const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()))
-          const box = () => {
+    const deadline = Date.now() + timeout
+    for (;;) {
+      const result = await until(Math.max(0, deadline - Date.now()), () =>
+        this.run(
+          `(async () => { ${ENGINE};
+            const q = globalThis.__crmq
+            const found = q.single(${json(chain)}, 'enabled')
+            if (found.el === undefined) return found
+            const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()))
+            const box = () => {
+              const r = found.el.getBoundingClientRect()
+              return [r.x, r.y, r.width, r.height].map(Math.round).join(',')
+            }
+            await frame()
+            const before = box()
+            await frame()
+            await frame()
+            if (box() !== before) return { wait: 'the element is still moving' }
             const r = found.el.getBoundingClientRect()
-            return [r.x, r.y, r.width, r.height].map(Math.round).join(',')
-          }
-          await frame()
-          const before = box()
-          await frame()
-          await frame()
-          if (box() !== before) return { wait: 'the element is still moving' }
-          const r = found.el.getBoundingClientRect()
-          const x = Math.round(r.x + r.width / 2)
-          const y = Math.round(r.y + r.height / 2)
-          const hit = document.elementFromPoint(x, y)
-          if (hit === null || !(hit === found.el || found.el.contains(hit))) {
-            return { wait: 'another element would receive the click: ' + (hit?.outerHTML ?? 'nothing').slice(0, 120) }
-          }
-          return { x, y }
-        })()`,
-      ),
-    )
-    await this.clickAt(result.x, result.y, button)
+            const x = Math.round(r.x + r.width / 2)
+            const y = Math.round(r.y + r.height / 2)
+            const hit = document.elementFromPoint(x, y)
+            if (hit === null || !(hit === found.el || found.el.contains(hit))) {
+              return { wait: 'another element would receive the click: ' + (hit?.outerHTML ?? 'nothing').slice(0, 120) }
+            }
+            if (globalThis.__crmGuard === undefined) {
+              // One press (down to its click) is checked: the first event
+              // decides, and a miss stops every event of that press.
+              const guard = event => {
+                const target = globalThis.__crmTarget
+                if (target === undefined) return
+                if (target.hit === undefined) target.hit = event.composedPath().includes(target.el)
+                if (!target.hit) {
+                  event.preventDefault()
+                  event.stopImmediatePropagation()
+                }
+              }
+              for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'contextmenu']) {
+                window.addEventListener(type, guard, true)
+              }
+              globalThis.__crmGuard = guard
+            }
+            globalThis.__crmTarget = { el: found.el, hit: undefined }
+            return { x, y }
+          })()`,
+        ),
+      )
+      try {
+        await this.clickAt(result.x, result.y, button)
+      } finally {
+        // Missed: the press landed elsewhere and was stopped.
+        result.missed = await this.raw(
+          'const t = globalThis.__crmTarget; globalThis.__crmTarget = undefined; return t?.hit === false',
+        ).catch(() => false)
+      }
+      if (!result.missed) return
+      if (Date.now() >= deadline) {
+        throw new Error(`timed out after ${timeout}ms: the element moved away as it was clicked: ${JSON.stringify(chain).slice(0, 200)}`)
+      }
+      await delay(100)
+    }
   }
 
   async act(chain, action, value, timeout) {
@@ -1470,25 +1514,40 @@ class DesktopShell extends Driver {
     }
   }
 
-  /** A double click at (x, y): two presses in one WebDriver action. */
+  /**
+   * A double click at (x, y): two presses in one WebDriver action. WebKit's
+   * automation counts the second press as a double click only when it
+   * comes within GTK's double-click time (400 ms) of the first, as its UI
+   * process handles them; on a loaded machine (the build sandbox) the
+   * first press's handling can take longer, and the page gets two single
+   * clicks. So the page is watched for its `dblclick`, and the double
+   * click is made again, twice at most, when none came.
+   */
   async dblclickAt(x, y) {
-    await this.call('POST', '/actions', {
-      actions: [
-        {
-          type: 'pointer',
-          id: 'mouse',
-          parameters: { pointerType: 'mouse' },
-          actions: [
-            { type: 'pointerMove', x: Math.round(x), y: Math.round(y), origin: 'viewport', duration: 0 },
-            { type: 'pointerDown', button: 0 },
-            { type: 'pointerUp', button: 0 },
-            { type: 'pointerDown', button: 0 },
-            { type: 'pointerUp', button: 0 },
-          ],
-        },
-      ],
-    })
-    await this.call('DELETE', '/actions').catch(() => undefined)
+    for (let attempt = 1; ; attempt += 1) {
+      await this.raw(`globalThis.__crmDoubleClicks ??= (addEventListener('dblclick', () => { globalThis.__crmDoubleClicks += 1 }, true), 0)
+        globalThis.__crmDoubleClicks = 0`)
+      await this.call('POST', '/actions', {
+        actions: [
+          {
+            type: 'pointer',
+            id: 'mouse',
+            parameters: { pointerType: 'mouse' },
+            actions: [
+              { type: 'pointerMove', x: Math.round(x), y: Math.round(y), origin: 'viewport', duration: 0 },
+              { type: 'pointerDown', button: 0 },
+              { type: 'pointerUp', button: 0 },
+              { type: 'pointerDown', button: 0 },
+              { type: 'pointerUp', button: 0 },
+            ],
+          },
+        ],
+      })
+      await this.call('DELETE', '/actions').catch(() => undefined)
+      const doubled = await this.raw('return globalThis.__crmDoubleClicks > 0').catch(() => true)
+      if (doubled || attempt >= 3) return
+      await delay(300)
+    }
   }
 
   async screenshot(path) {
@@ -1512,9 +1571,53 @@ class DesktopShell extends Driver {
    * it again (the UI half's "A goes offline" and "A comes online").
    */
   async quit() {
-    await this.drain()
-    await this.call('DELETE', `/session/${this.session}`)
+    await this.drain().catch(() => undefined)
+    const session = this.session
     this.session = undefined
+    // The app must be gone before it starts again: a lingering one keeps
+    // the mock's port and world. Closed, it exits by itself; a session
+    // lost as the app started leaves it running.
+    try {
+      await this.call('DELETE', `/session/${session}`)
+    } catch (error) {
+      await this.endApp(0)
+      throw error
+    }
+    await this.endApp(10_000)
+  }
+
+  /** The app processes WebKitWebDriver started (its children). */
+  async appPids() {
+    const pids = []
+    for (const entry of await readdir('/proc').catch(() => [])) {
+      if (!/^\d+$/.test(entry)) continue
+      const status = await readFile(`/proc/${entry}/stat`, 'utf8').catch(() => '')
+      // pid (comm) state ppid …: comm may hold spaces, so read after it.
+      const [state, ppid] = status.slice(status.lastIndexOf(')') + 2).split(' ')
+      if (state !== 'Z' && Number(ppid) === this.webdriver?.pid) pids.push(Number(entry))
+    }
+    return pids
+  }
+
+  /** Waits for the app to exit, up to `grace` ms, then kills it. */
+  async endApp(grace) {
+    const by = Date.now() + grace
+    let pids = await this.appPids()
+    while (pids.length > 0 && Date.now() < by) {
+      await delay(100)
+      pids = await this.appPids()
+    }
+    for (const pid of pids) {
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {
+        // Gone already.
+      }
+    }
+    while (pids.length > 0 && Date.now() < by + 5_000) {
+      await delay(100)
+      pids = await this.appPids()
+    }
   }
 
   /** Runs `action`, which starts a download; resolves to its size in bytes. */
@@ -1577,6 +1680,7 @@ class DesktopShell extends Driver {
     if (this.session !== undefined) {
       await this.call('DELETE', `/session/${this.session}`).catch(() => undefined)
     }
+    await this.endApp(2_000)
     this.webdriver?.kill('SIGTERM')
     this.xvfb?.kill('SIGTERM')
     this.pulse?.kill('SIGTERM')
