@@ -24,8 +24,6 @@
     "ui-only/dialogs.feature: A channel A is not in has Join in place of the message field": "fails at \"the page shows Join channel and no message field\": timed out after 15000ms: waiting for the element to be visible",
     "ui-only/dialogs.feature: A forward from an account hidden in forwards says so": "not bound yet: a forward from a hidden account: the mock has no such sender yet",
     "ui-only/emoji.feature: A lone emoji shows big, without a bubble, animated": "fails at \"\"👍\" plays its animation\": the animation plays: not within 15 s; last saw false",
-    "ui-only/emoji.feature: Emoji show as Apple's images, and load": "not bound yet: an emoji drawn as Apple's image",
-    "ui-only/emoji.feature: The panel's sections put an emoji in the composer and remember it": "not bound yet: the emoji panel's Flags section",
     "ui-only/login-page.feature: A 2FA account with no stored password says so": "fails at \"the page asks for the 2FA password\": the password field: not within 15 s; last saw false",
     "ui-only/media-display.feature: A photo bubble has no frame": "not bound yet: a photo bubble's padding",
     "ui-only/media-display.feature: A round video message has a clean round edge": "not bound yet: a round video's edge pixels",

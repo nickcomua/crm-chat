@@ -42,6 +42,15 @@ const bubbleWhere = async (w, pick) => {
   }
 }
 
+/** The composer's emoji panel, open on its Emoji tab. */
+const emojiPanel = async w => {
+  if ((await w.page.getByRole('tablist', { name: 'Emoji sections' }).count()) > 0) return
+  if ((await w.page.getByRole('dialog', { name: 'Emoji and stickers' }).count()) === 0) {
+    await w.page.getByRole('button', { name: 'Emoji', exact: true }).click()
+  }
+  await w.page.getByRole('tab', { name: 'Emoji', exact: true }).first().click()
+}
+
 const bubbleWith = (w, text) => bubbleWhere(w, m => m.text === text || m.all.includes(text))
 
 const rowOfB = async w => {
@@ -379,10 +388,33 @@ export const uiOnly = [
   [/^A taps Send$/u, async w => w.page.getByRole('button', { name: /^Send/ }).first().click()],
 
   // Emoji.
-  [/^A picks "([^"]*)" from the panel's Flags section$/u, pending("the emoji panel's Flags section")],
-  [/^the panel's Recent section lists "([^"]*)"$/u, pending("the emoji panel's Recent section")],
-  [/^the emoji image has loaded$/u, pending('an emoji image loaded')],
-  [/^the emoji in "([^"]*)" is Apple's image$/u, pending("an emoji drawn as Apple's image")],
+  [/^A picks "([^"]*)" from the panel's Flags section$/u, async (w, a) => {
+    await emojiPanel(w)
+    await w.page.getByRole('tablist', { name: 'Emoji sections' }).getByRole('tab', { name: 'Flags', exact: true }).click()
+    await w.page.getByRole('group', { name: 'Flags', exact: true }).getByRole('button', { name: a.text(0), exact: true }).click()
+  }],
+  [/^the panel's Recent section lists "([^"]*)"$/u, async (w, a) => {
+    await emojiPanel(w)
+    await w.page.getByRole('tablist', { name: 'Emoji sections' }).getByRole('tab', { name: 'Recent', exact: true }).click()
+    await w.page.getByRole('group', { name: 'Recent', exact: true }).getByRole('button', { name: a.text(0), exact: true }).waitFor({ timeout: DEFAULT })
+  }],
+  [/^the emoji image has loaded$/u, async w => eventually(DEFAULT, () => w.page.evaluate(() => {
+    // The newest message's emoji images, drawn.
+    const bubbles = document.querySelectorAll('.tg-open-chat .tg-message[data-message-id]')
+    const images = [...(bubbles[bubbles.length - 1]?.querySelectorAll('img.tg-emoji') ?? [])]
+    return images.length > 0 && images.every(img => img.complete && img.naturalWidth > 0)
+  }), 'the emoji image loaded')],
+  [/^the emoji in "([^"]*)" is Apple's image$/u, async (w, a) => {
+    const emoji = [...a.text(0).matchAll(/\p{Extended_Pictographic}\uFE0F?/gu)].map(m => m[0])
+    await eventually(DEFAULT, async () => {
+      const bubble = await bubbleWith(w, a.text(0))
+      if (bubble === undefined) return false
+      // Apple's image (emoji-datasource-apple's, served under emoji/), with
+      // the emoji as its alt text.
+      const shown = await w.bubbleLocator(bubble.id).locator('img.tg-emoji').evaluateAll(els => els.map(img => ({ alt: img.getAttribute('alt'), src: img.getAttribute('src') ?? '' })))
+      return emoji.every(e => shown.some(img => img.alt === e && /\/emoji\/[^/]+\.webp$/.test(img.src))) ? true : { seen: shown }
+    }, "Apple's emoji image")
+  }],
   [/^the custom emoji in "([^"]*)" shows its sticker$/u, async (w, a) => eventually(DEFAULT, async () => (await bubbleWith(w, a.text(0).replace(/:test-custom-emoji:/, '').trim()))?.customEmoji === true, 'the custom emoji')],
 
   // Polls and scheduling.
