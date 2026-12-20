@@ -765,6 +765,7 @@ impl Client {
         .await;
         let mut page = history::merge(&account_dir, td_chat_id, page, newest).await;
         linked::attach(&mut page, &linked::all(&account_dir, td_chat_id).await);
+        push::mark_silent(&self.shared, client_id, td_chat_id, &mut page);
         page
     }
 
@@ -2073,6 +2074,7 @@ fn message_from_td(message: types::Message) -> Message {
         reply,
         forward,
         album: (message.media_album_id != 0).then(|| message.media_album_id.to_string()),
+        silent: false,
         edited: message.edit_date > 0,
         reactions,
         earlier: Vec::new(),

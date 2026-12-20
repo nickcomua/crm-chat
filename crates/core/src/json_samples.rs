@@ -87,6 +87,7 @@ fn sample_message() -> crate::Message {
             saved_message_id: "4194304".to_owned(),
         }),
         album: Some("777".to_owned()),
+        silent: false,
         edited: true,
         reactions: vec![
             crate::Reaction {

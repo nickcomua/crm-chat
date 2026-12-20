@@ -1178,6 +1178,7 @@ impl State {
             reply,
             forward: m.forward.clone(),
             album: m.album.clone(),
+            silent: m.silent,
             edited: m.edited,
             reactions: Self::reactions_of(m, who.user),
             earlier: if who.account.is_some() && !outgoing {

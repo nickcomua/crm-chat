@@ -34,6 +34,11 @@ pub struct Message {
     /// Messages sent together as an album share this id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub album: Option<String>,
+    /// Sent without sound. Telegram: as the message's notification said
+    /// (`is_silent`), so only a client that keeps notifications knows;
+    /// false elsewhere.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub silent: bool,
     /// Edited after it was sent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub edited: bool,

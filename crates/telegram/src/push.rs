@@ -35,6 +35,10 @@ pub(crate) struct Groups {
     changed: BTreeSet<i32>,
     /// Notifications are on and the address registered (`push_ready`).
     ready: bool,
+    /// Messages whose notification came without sound, by chat and message
+    /// id: TDLib's `message` has no `disable_notification`, only its
+    /// notification's `is_silent` tells. Kept after the notification goes.
+    silent: BTreeSet<(i64, i64)>,
 }
 
 struct Group {
@@ -63,6 +67,24 @@ const ADDRESS_FILE: &str = "push.json";
 /// Applies a notification update; others are not this module's.
 pub(crate) fn record(shared: &Shared, client_id: i32, update: Update) -> Option<Update> {
     let mut all = shared.notifications.lock().expect("notifications");
+    match &update {
+        Update::ActiveNotifications(update) => {
+            let groups = all.entry(client_id).or_default();
+            for group in &update.groups {
+                note_silent(groups, &group.notifications);
+            }
+        }
+        Update::NotificationGroup(update) => {
+            note_silent(all.entry(client_id).or_default(), &update.added_notifications);
+        }
+        Update::Notification(update) => {
+            note_silent(
+                all.entry(client_id).or_default(),
+                std::slice::from_ref(&update.notification),
+            );
+        }
+        _ => {}
+    }
     match update {
         Update::ActiveNotifications(update) => {
             let groups = all.entry(client_id).or_default();
@@ -120,6 +142,37 @@ pub(crate) fn record(shared: &Shared, client_id: i32, update: Update) -> Option<
             None
         }
         other => Some(other),
+    }
+}
+
+/// Notes the messages among `notifications` that came without sound.
+fn note_silent(groups: &mut Groups, notifications: &[types::Notification]) {
+    for notification in notifications {
+        if let (true, NotificationType::NewMessage(new)) =
+            (notification.is_silent, &notification.r#type)
+        {
+            groups.silent.insert((new.message.chat_id, new.message.id));
+        }
+    }
+}
+
+/// Marks the messages of `chat_id` in `page` that came without sound, as
+/// their notifications said. Only a client that keeps notifications
+/// ([`Client::enable_push`]) knows; for others every message stays unmarked.
+pub(crate) fn mark_silent(
+    shared: &Shared,
+    client_id: i32,
+    chat_id: i64,
+    page: &mut [crm_chat_core::Message],
+) {
+    let all = shared.notifications.lock().expect("notifications");
+    let Some(groups) = all.get(&client_id) else {
+        return;
+    };
+    for message in page {
+        if let Ok(id) = message.id.parse::<i64>() {
+            message.silent = groups.silent.contains(&(chat_id, id));
+        }
     }
 }
 

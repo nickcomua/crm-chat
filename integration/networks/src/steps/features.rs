@@ -37,10 +37,6 @@ fn named(text: &str, chat: Option<ChatRef>) -> MsgRef {
 }
 
 pub async fn b_receives(w: &mut World, a: Args, how: BGot) -> Result<()> {
-    if let BGot::Silent = how {
-        // `Message` carries no silent flag, at A or at B.
-        return super::gap("a message has no silent flag to check at B (crm_chat_core::Message)");
-    }
     let text = a.text(0).to_owned();
     let chat = match how {
         BGot::InChat => a.chat(1)?,
@@ -66,6 +62,7 @@ pub async fn b_receives(w: &mut World, a: Args, how: BGot) -> Result<()> {
                 );
             }
             BGot::Forwarded => ensure!(found.forward.is_some(), "it is not marked forwarded"),
+            BGot::Silent => ensure!(found.silent, "it came with sound"),
             _ => {}
         }
         Ok(())

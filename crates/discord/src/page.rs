@@ -1320,6 +1320,7 @@ fn convert_message(
         reply,
         forward: None,
         album: None,
+        silent: false,
         edited: msg.edited,
         reactions,
         earlier: Vec::new(),
