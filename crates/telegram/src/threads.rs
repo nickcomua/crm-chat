@@ -275,6 +275,43 @@ async fn roots(chat: i64, root: i64, client_id: i32) -> Vec<Message> {
     messages
 }
 
+/// TDLib takes a topic's unread count from the server's topic list and
+/// does not add new messages to it: a topic whose newest message came in
+/// after it was last read can still say 0 (the forum's row says 1). Then
+/// the topic's history after the read mark is counted, up to a page.
+async fn topic_unread(topic: &types::ForumTopic, chat: i64, client_id: i32) -> i32 {
+    let read = topic.last_read_inbox_message_id;
+    let newer_incoming = topic
+        .last_message
+        .as_ref()
+        .is_some_and(|last| !last.is_outgoing && last.id > read);
+    if topic.unread_count > 0 || !newer_incoming {
+        return topic.unread_count.max(0);
+    }
+    let page = functions::get_forum_topic_history(
+        chat,
+        topic.info.forum_topic_id,
+        0,
+        0,
+        UNREAD_PAGE,
+        client_id,
+    )
+    .await;
+    let counted = match page {
+        Ok(enums::Messages::Messages(page)) => page
+            .messages
+            .into_iter()
+            .flatten()
+            .filter(|message| !message.is_outgoing && message.id > read)
+            .count(),
+        Err(_) => 0,
+    };
+    i32::try_from(counted).unwrap_or(i32::MAX).max(1)
+}
+
+/// The most messages [`topic_unread`] counts.
+const UNREAD_PAGE: i32 = 100;
+
 fn topic_from_td(topic: types::ForumTopic) -> ForumTopic {
     let thread = Thread::Topic(topic.info.forum_topic_id);
     ForumTopic {
@@ -323,11 +360,14 @@ impl Client {
         .await
         .map_err(public_error)?;
         let next = cursor(&page);
-        let mut topics = page
-            .topics
-            .into_iter()
-            .map(topic_from_td)
-            .collect::<Vec<_>>();
+        let mut topics = Vec::with_capacity(page.topics.len());
+        for topic in page.topics {
+            let unread = topic_unread(&topic, td_chat_id, client_id).await;
+            topics.push(ForumTopic {
+                unread,
+                ..topic_from_td(topic)
+            });
+        }
         self.enrich_topics(td_chat_id, client_id, &mut topics).await;
         Ok(TopicPage {
             topics,
@@ -350,7 +390,11 @@ impl Client {
             functions::get_forum_topic(td_chat_id, topic_id, client_id)
                 .await
                 .map_err(public_error)?;
-        let mut topics = vec![topic_from_td(topic)];
+        let unread = topic_unread(&topic, td_chat_id, client_id).await;
+        let mut topics = vec![ForumTopic {
+            unread,
+            ..topic_from_td(topic)
+        }];
         self.enrich_topics(td_chat_id, client_id, &mut topics).await;
         topics.pop().ok_or_else(|| "REQUEST_FAILED".to_owned())
     }
