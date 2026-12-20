@@ -236,7 +236,7 @@ and A's typing and online status.
 | `B sends {n} numbered messages {text}` [`in {chat}`] | `Peer::send` per message, in order | the same |
 | `B sends a {kind}` | `Peer::send_media(sample of that kind)` | the mock delivers that kind with the sample's bytes |
 | `B sends a {kind} of {n} MB` / `B sends a voice message of {n} seconds` | as above, with a generated file / voice sample | the same |
-| `B sends a document with the caption {text}` | `Peer::send_media(document, caption)` | the same |
+| `B sends a {kind} with the caption {text}` | `Peer::send_media(kind, caption)` | the same |
 | `B sends an album of {n} photos` | `Peer::send_album` | the same |
 | `B sends a sticker from the pack {text}` | `Peer::send_sticker` | the same |
 | `B sends a poll {text} with the options {text} in {chat}` | `Peer::send_poll` (public, single answer) | the same |

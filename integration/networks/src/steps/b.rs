@@ -286,7 +286,7 @@ pub async fn sends_media(w: &mut World, a: Args, how: Media) -> Result<()> {
         Media::Sample => (a.kind(0)?, None, None, None),
         Media::Megabytes => (a.kind(0)?, None, Some(a.n(1)? as usize), None),
         Media::Seconds => (Kind::Voice, Some(a.n(0)? as i32), None, None),
-        Media::Caption => (Kind::Document, None, None, Some(a.text(0).to_owned())),
+        Media::Caption => (a.kind(0)?, None, None, Some(a.text(1).to_owned())),
     };
     let (name, bytes) = match megabytes {
         Some(mb) => (

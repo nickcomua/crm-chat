@@ -52,10 +52,11 @@ Feature: Photos, videos, voice messages and files
       | kind                |
       | round video message |
 
+  # A photo: Messenger takes a caption with a photo or a video only.
   Scenario: A caption comes with its file
-    When B sends a document with the caption "the notes"
-    Then A receives a document from B in the chat with B
-    And B's last document has the caption "the notes"
+    When B sends a photo with the caption "the notes"
+    Then A receives a photo from B in the chat with B
+    And B's last photo has the caption "the notes"
     And the preview of the chat with B reads "the notes"
 
   @needs:voice

@@ -512,7 +512,7 @@ fn table() -> Vec<Binding> {
             b::Media::Seconds
         ),
         bind!(
-            "B sends a document with the caption {text}",
+            "B sends a {kind} with the caption {text}",
             b::sends_media,
             b::Media::Caption
         ),
