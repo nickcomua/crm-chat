@@ -329,6 +329,9 @@ impl WhatsApp {
         before: Option<&str>,
         limit: usize,
     ) -> Result<Vec<Message>, Error> {
+        if before.is_none() {
+            self.watch_presence(chat_id);
+        }
         self.inner
             .store
             .read(|db| {
@@ -951,6 +954,75 @@ impl WhatsApp {
         })
     }
 
+    /// Subscribes to a person's presence, as WhatsApp Web does when their
+    /// chat opens: only a subscribed device hears that they are typing or
+    /// recording. Once per chat (whatsapp-rust renews it on every
+    /// reconnect); one that could not be sent is tried at the next opening.
+    fn watch_presence(&self, chat_id: &str) {
+        let Ok(jid) = parse_chat(chat_id) else {
+            return;
+        };
+        if ids::chat_kind(&jid, &self.inner.own().jids()) != Some(ChatKind::Dialog) {
+            return;
+        }
+        let (Ok(client), Ok(runtime)) =
+            (self.inner.client(), tokio::runtime::Handle::try_current())
+        else {
+            return;
+        };
+        if !self.inner.watch(chat_id) {
+            return;
+        }
+        let account = self.clone();
+        let chat_id = chat_id.to_owned();
+        runtime.spawn(async move {
+            // The person as WhatsApp Web addresses them: by LID once the
+            // account has moved to LIDs.
+            let subscribed = match account.app_state_jid(&client, &chat_id).await {
+                Ok(jid) => client.presence().subscribe(jid).await.map_err(wa_error),
+                Err(error) => Err(error),
+            };
+            if let Err(error) = subscribed {
+                log::warn!("whatsapp: presence subscription: {error}");
+                account.inner.unwatch(&chat_id);
+            }
+        });
+    }
+
+    /// Whether the person of a dialog is online, and when they were last
+    /// seen (Unix seconds) when they share it; `None` until they said. Asks
+    /// for it (a presence subscription) the first time.
+    pub fn presence(&self, chat_id: &str) -> Option<(bool, Option<i64>)> {
+        self.watch_presence(chat_id);
+        self.inner.presence_of(chat_id)
+    }
+
+    /// Shows this account online to its contacts (as an app in the
+    /// foreground does), or not.
+    pub async fn set_online(&self, online: bool) -> Result<(), Error> {
+        let client = self.ready_client().await?;
+        let presence = client.presence();
+        let sent = if online {
+            presence.set_available().await
+        } else {
+            presence.set_unavailable().await
+        };
+        sent.map_err(wa_error)
+    }
+
+    /// Tells a chat this account is typing, recording a voice message, or
+    /// stopped (WhatsApp's chat state).
+    pub async fn set_activity(&self, chat_id: &str, activity: Activity) -> Result<(), Error> {
+        let client = self.ready_client().await?;
+        let jid = self.app_state_jid(&client, chat_id).await?;
+        let state = match activity {
+            Activity::Typing => whatsapp_rust::types::presence::ChatActivity::Typing,
+            Activity::Recording => whatsapp_rust::types::presence::ChatActivity::RecordingAudio,
+            Activity::Idle => whatsapp_rust::types::presence::ChatActivity::Idle,
+        };
+        client.chatstate().send(&jid, state).await.map_err(wa_error)
+    }
+
     /// Changes a chat's row here after one of this account's app state
     /// mutations: WhatsApp does not send one's own back.
     fn change_chat(
@@ -976,8 +1048,9 @@ impl WhatsApp {
         Ok(())
     }
 
-    /// The JID a chat's app state is kept under: a dialog by the person's
-    /// LID once the account has moved to LIDs, as WhatsApp Web keys it.
+    /// The JID a chat's app state is kept under, and a person's presence and
+    /// chat states go to: a dialog by the person's LID once the account has
+    /// moved to LIDs, as WhatsApp Web addresses them.
     async fn app_state_jid(
         &self,
         client: &whatsapp_rust::prelude::Client,

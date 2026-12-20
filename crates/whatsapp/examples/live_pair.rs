@@ -48,6 +48,8 @@ fn chat_of(update: &Update) -> Option<&str> {
         | Update::Deleted { chat_id, .. }
         | Update::Reactions { chat_id, .. }
         | Update::Receipt { chat_id, .. }
+        | Update::Activity { chat_id, .. }
+        | Update::Presence { chat_id, .. }
         | Update::ChatRemoved { chat_id } => Some(chat_id),
         Update::Chat { chat } => Some(&chat.id),
         Update::Login(_)
@@ -120,6 +122,12 @@ fn describe(update: &Update) -> String {
             message_id, text, ..
         } => format!("edited {message_id}: {text}"),
         Update::Deleted { message_ids, .. } => format!("deleted {}", message_ids.join(", ")),
+        Update::Activity {
+            sender, activity, ..
+        } => format!("{sender}: {activity:?}"),
+        Update::Presence {
+            online, last_seen, ..
+        } => format!("online: {online}, last seen {last_seen:?}"),
         Update::Reactions {
             message_id,
             reactions,

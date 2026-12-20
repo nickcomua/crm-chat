@@ -394,6 +394,17 @@ fn print_update(update: &Update) {
             let way = if *upload { "up" } else { "down" };
             println!("file {file_id}: {done} of {total} bytes {way}");
         }
+        Update::Activity {
+            chat_id,
+            sender,
+            activity,
+            ..
+        } => println!("[{chat_id}] {sender}: {activity:?}"),
+        Update::Presence {
+            chat_id,
+            online,
+            last_seen,
+        } => println!("[{chat_id}] online: {online}, last seen {last_seen:?}"),
     }
 }
 

@@ -143,6 +143,18 @@ fn media_kind(kind: MediaKind) -> core::MediaKind {
     }
 }
 
+/// A person's presence as the page shows it: one who hides their last
+/// seen was seen recently.
+fn presence(online: bool, last_seen: Option<i64>) -> core::Presence {
+    match (online, last_seen) {
+        (true, _) => core::Presence::Online,
+        (false, Some(at)) => core::Presence::Offline {
+            was_online: clamp(at),
+        },
+        (false, None) => core::Presence::Recently,
+    }
+}
+
 /// WhatsApp's ticks as the page draws them: a played voice message is read.
 fn receipt(receipt: model::Receipt) -> core::Receipt {
     match receipt {
@@ -397,6 +409,29 @@ impl Live {
                 },
                 message_ids,
             }],
+            Update::Presence {
+                chat_id,
+                online,
+                last_seen,
+            } => vec![core::LiveEvent::Status {
+                chat_id: namespaced(id, &chat_id),
+                status: presence(online, last_seen),
+            }],
+            Update::Activity {
+                chat_id,
+                sender,
+                name,
+                activity,
+            } => vec![core::LiveEvent::Activity(core::ChatActivity {
+                chat_id: namespaced(id, &chat_id),
+                sender_id: sender,
+                name,
+                action: match activity {
+                    model::Activity::Typing => core::Activity::Typing,
+                    model::Activity::Recording => core::Activity::RecordingVoice,
+                    model::Activity::Idle => core::Activity::Cancel,
+                },
+            })],
             Update::Reactions {
                 chat_id,
                 message_id,
@@ -922,6 +957,50 @@ impl Accounts {
         let chat = local(id, chat_id)?;
         live.whatsapp
             .set_muted(chat, muted)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Whether the person of a dialog is online; `Hidden` for a group, or
+    /// before they said.
+    pub async fn presence(&self, id: &str, chat_id: &str) -> Result<core::Presence, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        Ok(match live.whatsapp.presence(chat) {
+            Some((online, last_seen)) => presence(online, last_seen),
+            None => core::Presence::Hidden,
+        })
+    }
+
+    /// Shows this account online to its contacts, or not.
+    pub async fn set_online(&self, id: &str, online: bool) -> Result<(), String> {
+        let live = self.live(id).await?;
+        live.whatsapp
+            .set_online(online)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Tells a chat what this account is doing: typing, recording a voice
+    /// or round video message (WhatsApp has one recording state), or
+    /// stopped. Anything else is said as stopped.
+    pub async fn chat_action(
+        &self,
+        id: &str,
+        chat_id: &str,
+        action: core::Activity,
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        let activity = match action {
+            core::Activity::Typing => model::Activity::Typing,
+            core::Activity::RecordingVoice | core::Activity::RecordingVideoNote => {
+                model::Activity::Recording
+            }
+            _ => model::Activity::Idle,
+        };
+        live.whatsapp
+            .set_activity(chat, activity)
             .await
             .map_err(|error| error.to_string())
     }

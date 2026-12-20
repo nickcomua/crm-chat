@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use whatsapp_rust::prelude::{Client, Event, InboundMessage, Jid};
-use whatsapp_rust::types::presence::ReceiptType;
+use whatsapp_rust::types::presence::{ChatActivity, PresenceStatus, ReceiptType};
 use whatsapp_rust::wacore::stanza::groups::GroupNotificationAction;
 use whatsapp_rust::waproto::codec;
 use whatsapp_rust::waproto::whatsapp as wa;
@@ -13,7 +13,7 @@ use whatsapp_rust::GroupHierarchy;
 
 use crate::content::{self, Content};
 use crate::ids;
-use crate::model::{ChatKind, Receipt, Update};
+use crate::model::{Activity, ChatKind, Receipt, Update};
 use crate::session::{store_error, Inner};
 use crate::store::{ChatRow, Db, MessageRow};
 use crate::view::{self, ME};
@@ -266,6 +266,8 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
             }
             Ok(())
         }
+        Event::ChatPresence(update) => on_activity(inner, update),
+        Event::Presence(update) => on_presence(inner, update),
         Event::PinUpdate(pin) => {
             let at = pin.timestamp.as_secs().max(1);
             let pinned = pin.action.pinned.unwrap_or(false);
@@ -345,6 +347,75 @@ fn change_chat(inner: &Inner, jid: &Jid, change: impl FnOnce(&mut ChatRow)) -> R
     if let Some(update) = update {
         inner.emit(update);
     }
+    Ok(())
+}
+
+/// A subscribed person came online or went offline.
+fn on_presence(
+    inner: &Arc<Inner>,
+    update: &whatsapp_rust::wacore::types::events::PresenceUpdate,
+) -> Result<(), Error> {
+    let jid = ids::bare(&update.from);
+    if ids::chat_kind(&jid, &inner.own().jids()) != Some(ChatKind::Dialog) {
+        return Ok(());
+    }
+    let chat_id = inner
+        .store
+        .read(|db| view::chat_key(db, &jid))
+        .map_err(store_error)?;
+    let online = update.status == PresenceStatus::Available;
+    let last_seen = update.last_seen.map(|at| at.as_secs());
+    inner.saw_presence(&chat_id, online, last_seen);
+    inner.emit(Update::Presence {
+        chat_id,
+        online,
+        last_seen,
+    });
+    Ok(())
+}
+
+/// Someone typing, recording or stopping in a chat. This account's own
+/// (from its other devices) is not shown.
+fn on_activity(
+    inner: &Arc<Inner>,
+    update: &whatsapp_rust::wacore::types::events::ChatPresenceUpdate,
+) -> Result<(), Error> {
+    let source = &update.source;
+    if source.is_from_me {
+        return Ok(());
+    }
+    let activity = match update.state {
+        ChatActivity::Typing => Activity::Typing,
+        ChatActivity::RecordingAudio => Activity::Recording,
+        _ => Activity::Idle,
+    };
+    let own = inner.own();
+    let chat_jid = ids::bare(&source.chat);
+    let Some(kind) = ids::chat_kind(&chat_jid, &own.jids()) else {
+        return Ok(());
+    };
+    let sender = ids::bare(&source.sender).to_string();
+    let update = inner
+        .store
+        .read(|db| {
+            let chat_id = view::chat_key(db, &chat_jid)?;
+            let (sender, name) = if kind == ChatKind::Group {
+                (
+                    view::person_key(db, &sender)?,
+                    view::person_name(db, &sender)?,
+                )
+            } else {
+                (chat_id.clone(), String::new())
+            };
+            Ok(Update::Activity {
+                chat_id,
+                sender,
+                name,
+                activity,
+            })
+        })
+        .map_err(store_error)?;
+    inner.emit(update);
     Ok(())
 }
 

@@ -94,6 +94,11 @@ pub struct Inner {
     downloads: Mutex<HashMap<PathBuf, Weak<tokio::sync::Mutex<()>>>>,
     /// Held while the messages written offline go out (`outbox`).
     pub(crate) outbox: tokio::sync::Mutex<()>,
+    /// The people whose presence this client subscribed to.
+    watched: Mutex<HashSet<String>>,
+    /// The last presence each subscribed person sent: online, and when
+    /// last seen (Unix seconds) when they share it.
+    presence: Mutex<HashMap<String, (bool, Option<i64>)>>,
     /// Group subjects and channel names were fetched since the last start.
     titles_fetched: AtomicBool,
 }
@@ -225,6 +230,8 @@ impl Inner {
             acks: Arc::new(Acks::default()),
             downloads: Mutex::new(HashMap::new()),
             outbox: tokio::sync::Mutex::new(()),
+            watched: Mutex::new(HashSet::new()),
+            presence: Mutex::new(HashMap::new()),
         })
     }
 
@@ -247,6 +254,40 @@ impl Inner {
             .unwrap_or_else(|poison| poison.into_inner())
             .get(chat_id)
             .is_some_and(|read| read.covers(id, ts))
+    }
+
+    /// Notes a chat whose person's presence is subscribed to; false when it
+    /// already was.
+    pub(crate) fn watch(&self, chat_id: &str) -> bool {
+        self.watched
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(chat_id.to_owned())
+    }
+
+    /// Keeps the presence a person (their chat) sent.
+    pub(crate) fn saw_presence(&self, chat_id: &str, online: bool, last_seen: Option<i64>) {
+        self.presence
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(chat_id.to_owned(), (online, last_seen));
+    }
+
+    /// The last presence a person (their chat) sent.
+    pub(crate) fn presence_of(&self, chat_id: &str) -> Option<(bool, Option<i64>)> {
+        self.presence
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(chat_id)
+            .copied()
+    }
+
+    /// Forgets a subscription that did not go through.
+    pub(crate) fn unwatch(&self, chat_id: &str) {
+        self.watched
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(chat_id);
     }
 
     /// The lock a download of the file at `path` holds while it writes it.
@@ -725,6 +766,8 @@ impl EventHandler for Forward {
             EventKind::StreamReplaced,
             EventKind::TemporaryBan,
             EventKind::ServerAck,
+            EventKind::ChatPresence,
+            EventKind::Presence,
         ])
     }
 }

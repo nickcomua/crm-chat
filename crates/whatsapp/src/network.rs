@@ -28,12 +28,12 @@
 use std::time::Duration;
 
 use crm_chat_core::{
-    Account, AuthStep, Chat, ChatPreview, Connection, LiveEvent, MediaKind, Message, NoticeGroup,
-    PushAddress, SendOptions, Upload,
+    Account, Activity, AuthStep, Chat, ChatPreview, Connection, LiveEvent, MediaKind, Message,
+    NoticeGroup, Presence, PushAddress, SendOptions, Upload,
 };
 use crm_chat_network::{
     Archive, DeletedMessages, Deletes, Edits, Error, GroupAdmin, LoginInput, LoginKind,
-    LoginMethod, MarkUnread, Mute, Network, PinChats, Result, SavedMessages,
+    LoginMethod, MarkUnread, Mute, Network, OnlineStatus, PinChats, Result, SavedMessages, Typing,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -250,6 +250,18 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn typing(&self) -> Option<&dyn Typing> {
+        Some(self)
+    }
+
+    fn recording_status(&self) -> bool {
+        true
+    }
+
+    fn online_status(&self) -> Option<&dyn OnlineStatus> {
+        Some(self)
+    }
+
     fn pin_chats(&self) -> Option<&dyn PinChats> {
         Some(self)
     }
@@ -323,6 +335,30 @@ impl SavedMessages for Accounts {
 impl Mute for Accounts {
     async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<()> {
         Ok(Accounts::set_muted(self, id, chat_id, muted).await?)
+    }
+}
+
+/// Online and last seen, as each person shares it; this account shows
+/// online while the page says it is in the foreground.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl OnlineStatus for Accounts {
+    async fn presence(&self, id: &str, chat_id: &str) -> Result<Presence> {
+        Ok(Accounts::presence(self, id, chat_id).await?)
+    }
+
+    async fn set_online(&self, id: &str, online: bool) -> Result<()> {
+        Ok(Accounts::set_online(self, id, online).await?)
+    }
+}
+
+/// WhatsApp's chat states: typing, recording (voice and round video
+/// messages alike), and stopped.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Typing for Accounts {
+    async fn chat_action(&self, id: &str, chat_id: &str, action: Activity) -> Result<()> {
+        Ok(Accounts::chat_action(self, id, chat_id, action).await?)
     }
 }
 
@@ -424,17 +460,13 @@ mod tests {
             "edit",
             "delete",
             "kept",
+            "typing",
+            "recordingStatus",
+            "presence",
         ] {
             assert!(capabilities.has(name), "{name}");
         }
-        for name in [
-            "pushContent",
-            "loginCode",
-            "ghost",
-            "silent",
-            "draftSync",
-            "typing",
-        ] {
+        for name in ["pushContent", "loginCode", "ghost", "silent", "draftSync"] {
             assert!(!capabilities.has(name), "{name}");
         }
     }

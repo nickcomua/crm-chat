@@ -325,6 +325,22 @@ pub enum Update {
         message_ids: Vec<String>,
         kept: bool,
     },
+    /// A person (their dialog) came online or went offline; `last_seen`
+    /// (Unix seconds) when they share it.
+    Presence {
+        chat_id: String,
+        online: bool,
+        last_seen: Option<i64>,
+    },
+    /// Someone is typing or recording in a chat, or stopped.
+    Activity {
+        chat_id: String,
+        /// Who: their person key, as a message's sender is named.
+        sender: String,
+        /// Their name in a group; empty in a dialog.
+        name: String,
+        activity: Activity,
+    },
     /// A message's reactions changed.
     Reactions {
         chat_id: String,
@@ -364,4 +380,15 @@ pub enum Update {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         progress: Option<u32>,
     },
+}
+
+/// What someone is doing in a chat (WhatsApp's chat states).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Activity {
+    Typing,
+    /// Recording a voice message.
+    Recording,
+    /// Stopped.
+    Idle,
 }
