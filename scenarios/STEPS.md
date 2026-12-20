@@ -125,7 +125,7 @@ Given, where it waits for that state.
 | `A's network changes` | the testing hook drops A's connections, then `network_changed(A)` at once | the shell's online/offline events, then the mock answers again |
 | `{n} seconds pass` | wait | wait |
 | `A has {chat} open` | the harness follows A's `updates` and, for each incoming message in {chat}, calls `mark_read(A, chat, ids)` with the ids the page would send (as `markOpenRead`) | open {chat}; it stays open |
-| `A reads {chat}` | `messages(A, chat, None)` (the newest page), then `mark_read(A, chat, ids)` with every incoming id of it; a chat marked unread by hand is then marked read (`set_chat_read`), as opening it does, unless in ghost mode | open {chat} (scrolled to the newest message), then go back to the list |
+| `A reads {chat}` | `messages(A, chat, None)` (the newest page), then `mark_read(A, chat, ids)` with every incoming id of it; a chat marked unread by hand is first marked read (`set_chat_read`), as opening it does, unless in ghost mode | open {chat} (scrolled to the newest message), then go back to the list |
 | `A reads {chat} before its history loads` | `mark_read(A, chat, ids)` with the ids of the messages the client kept from before the restart, before any `messages` call | open {chat} at once after the restart, before the mock answers its history |
 | `A sends {text} to {chat}` | `send_message(A, chat, text)` | type in the message field and send |
 | `A sends {n} numbered messages {text} to {chat}` | `send_message` per message, in order | the same, typed |

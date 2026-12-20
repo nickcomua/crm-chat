@@ -52,14 +52,15 @@ pub async fn has_chat_with_b(w: &mut World, _: Args) -> Result<()> {
 /// would be.
 async fn fresh(w: &World, row: &crm_chat_core::ChatPreview) -> Result<()> {
     let id = &row.id;
-    if row.unread > 0 {
-        let history = w.history(id).await?;
-        w.a.mark_read(&w.aid, id, &incoming(&history)).await?;
-    }
+    // The mark first, as `A reads` does.
     if row.marked_unread {
         if let Some(marks) = w.a.mark_unread() {
             marks.set_chat_read(&w.aid, id, true).await?;
         }
+    }
+    if row.unread > 0 {
+        let history = w.history(id).await?;
+        w.a.mark_read(&w.aid, id, &incoming(&history)).await?;
     }
     if row.muted {
         if let Some(mute) = w.a.mute() {
@@ -265,11 +266,13 @@ pub async fn reads(w: &mut World, a: Args) -> Result<()> {
             .any(|row| row.id == chat && row.marked_unread),
         None => false,
     };
-    let history = w.history(&chat).await?;
-    w.a.mark_read(&w.aid, &chat, &incoming(&history)).await?;
+    // The mark goes first: a client may take reading as clearing its own
+    // mark, and then not tell the network.
     if let (Some(marks), true) = (marks, marked) {
         marks.set_chat_read(&w.aid, &chat, true).await?;
     }
+    let history = w.history(&chat).await?;
+    w.a.mark_read(&w.aid, &chat, &incoming(&history)).await?;
     Ok(())
 }
 
