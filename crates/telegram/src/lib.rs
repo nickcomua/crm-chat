@@ -1998,6 +1998,20 @@ fn message_from_td(message: types::Message) -> Message {
                 .or_else(|| reply.content.clone().map(rich::preview_text))
                 .unwrap_or_default(),
         }),
+        // The message replied to is gone (deleted for everyone): TDLib keeps
+        // the reply but no id. Telegram's apps still quote it, as deleted.
+        Some(enums::MessageReplyTo::Message(reply))
+            if reply.origin.is_none()
+                && reply.content.is_none()
+                && (reply.chat_id == 0 || reply.chat_id == message.chat_id) =>
+        {
+            Some(Reply {
+                message_id: String::new(),
+                chat_id: String::new(),
+                sender: String::new(),
+                text: "Deleted message".to_owned(),
+            })
+        }
         _ => None,
     };
     let forward = message.forward_info.as_ref().map(origin::forward_of);
