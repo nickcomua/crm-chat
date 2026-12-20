@@ -16,6 +16,15 @@ object TelegramPush {
   /** Notification groups that changed since the last call, as [process]. */
   @JvmStatic external fun notices(): String
 
+  /** The FCM sender Telegram sends this app's pushes from, "" when none. */
+  @JvmStatic external fun fcmSender(dataDir: String): String
+
+  /** The account's pushes go to an FCM token for `sender`; an empty token forgets it. "" or an error. */
+  @JvmStatic external fun fcmToken(dataDir: String, account: String, token: String, sender: String): String
+
+  /** An FCM push from Telegram, its data as JSON: as [process], for the account it names. */
+  @JvmStatic external fun fcmPush(dataDir: String, payload: String): String
+
   /** Where the account's pushes go; an empty endpoint forgets it. "" or an error. */
   @JvmStatic external fun address(
     dataDir: String,

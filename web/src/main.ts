@@ -128,7 +128,7 @@ import {
   shellFeatures,
   shellNetworks,
 } from './telegram'
-import { telegramApp } from './telegramApp'
+import { inAndroidApp, telegramApp } from './telegramApp'
 import { topicModel } from './topicSchema'
 import * as Topics from './topics'
 import { activityHandlers, activitySubscriptions } from './typing'
@@ -146,6 +146,9 @@ export const Settings = Schema.Struct({
   streamer: Schema.Boolean,
   // Download every chat's whole history in the background.
   download: Schema.optional(Schema.Boolean),
+  // Android notifications through Google's FCM where a network sends
+  // them, instead of a UnifiedPush distributor (Sunup).
+  nativePush: Schema.optional(Schema.Boolean),
 })
 export type Settings = typeof Settings.Type
 
@@ -185,6 +188,8 @@ export const Model = Schema.Struct({
   selectedAccountId: Schema.String,
   // The page runs in the desktop or Android app, not a browser.
   inApp: Schema.Boolean,
+  // The page runs in the Android app.
+  androidApp: Schema.Boolean,
   // The networks this shell has a client for (networks.ts).
   networks: Schema.Array(Network),
   // What the shell reported its networks on the Rust trait have; the page
@@ -5307,6 +5312,12 @@ export const update = AppDef.update({
   },
   // On, each account's download runs while its subscription does
   // (`backgroundDownloads`); off, it stops and its progress goes.
+  ToggledNativePush: $ => {
+    const nativePush = $.model.settings.nativePush !== true
+    return storeSettings($, { ...$.model.settings, nativePush }).run(
+      Commands.SetPushMode.make({ native: nativePush }),
+    )
+  },
   ToggledBackgroundDownload: $ => {
     const download = $.model.settings.download !== true
     return storeSettings(download ? $ : $.evolve({ backfill: {} }), {
@@ -5497,6 +5508,7 @@ export const initialModel: Model = {
   accounts: [],
   selectedAccountId: '',
   inApp: false,
+  androidApp: false,
   networks: ['telegram'],
   reportedFeatures: [],
   query: '',
@@ -6234,12 +6246,25 @@ export const App = AppDef.make({
         starting: () => true,
         status: () => 'Busy' as const,
         inApp: () => inApp(),
+        androidApp: () => inAndroidApp(),
       }),
-    ).pipe(next =>
-      next.model.settings.streamer
-        ? next.run(Restore.make(), Commands.SetSecure.make({ secure: true }))
-        : next.run(Restore.make()),
-    ),
+    ).pipe(next => {
+      const shell = [
+        ...(next.model.settings.streamer
+          ? [Commands.SetSecure.make({ secure: true })]
+          : []),
+        // The Android app keeps the mode for pushes that come while the
+        // page is closed; this keeps it in step with the setting.
+        ...(next.model.androidApp
+          ? [
+              Commands.SetPushMode.make({
+                native: next.model.settings.nativePush === true,
+              }),
+            ]
+          : []),
+      ]
+      return next.run(Restore.make(), ...shell)
+    }),
   update,
   view,
   subscriptions,

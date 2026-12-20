@@ -163,7 +163,42 @@ fn saved_application(root: &Path) -> Option<(i32, String)> {
     Some((application.api_id, application.api_hash))
 }
 
+/// The push receiver id Telegram answered `registerDevice` with, kept in
+/// the account's folder.
+const RECEIVER_FILE: &str = "push_receiver";
+
+/// The account folder under `root` whose saved receiver id is `receiver`.
+fn account_with_receiver(root: &Path, receiver: i64) -> Option<String> {
+    let wanted = receiver.to_string();
+    std::fs::read_dir(root).ok()?.flatten().find_map(|entry| {
+        let saved = std::fs::read_to_string(entry.path().join(RECEIVER_FILE)).ok()?;
+        let name = entry.file_name().into_string().ok()?;
+        (saved.trim() == wanted && crate::valid_account_id(&name).is_ok()).then_some(name)
+    })
+}
+
 impl Client {
+    /// The sender Telegram sends this app's FCM pushes from, by the
+    /// application the accounts log in as ([`fcm_sender_for`]).
+    pub fn fcm_sender(&self) -> Option<&'static str> {
+        fcm_sender_for(saved_application(&self.root).map(|(api_id, _)| api_id))
+    }
+
+    /// The account an FCM push is for. Every account on the phone has the
+    /// same token, so the push names its account by a receiver id
+    /// (`getPushReceiverId`), which Telegram gave each account when it
+    /// registered.
+    pub async fn account_of_push(&self, payload: &str) -> Result<String, String> {
+        let receiver = match functions::get_push_receiver_id_sync(payload.to_owned()) {
+            Ok(enums::PushReceiverId::PushReceiverId(receiver)) => receiver.id,
+            Err(error) => return Err(public_error(error)),
+        };
+        let root = self.root.clone();
+        rt::blocking(move || account_with_receiver(&root, receiver))
+            .await
+            .ok_or_else(|| "no account here registered for this push".to_owned())
+    }
+
     /// Has TDLib keep notifications for every account, and register each
     /// account's push address once it is logged in. The Android app's
     /// client alone.
@@ -224,7 +259,7 @@ impl Client {
         if let Some(address) = &address {
             // An FCM token Telegram cannot send to is refused here, before
             // it replaces an address that works.
-            device_token(address, fcm_sender())?;
+            device_token(address, self.fcm_sender())?;
         }
         let directory = self.root.join(id);
         let saved = address.clone();
@@ -243,6 +278,7 @@ impl Client {
                     })?,
                 None => {
                     let _ = std::fs::remove_file(path);
+                    let _ = std::fs::remove_file(directory.join(RECEIVER_FILE));
                 }
             }
             Ok(before)
@@ -271,7 +307,14 @@ impl Client {
         if registered(&self.shared) {
             return Ok(());
         }
-        register(client_id, &address).await?;
+        let receiver = register(client_id, &address, self.fcm_sender()).await?;
+        // Which account an FCM push is for: one token serves them all
+        // (`account_of_push`).
+        let directory = self.root.join(id);
+        rt::blocking(move || {
+            let _ = std::fs::write(directory.join(RECEIVER_FILE), receiver.to_string());
+        })
+        .await;
         self.shared
             .registered
             .lock()
@@ -437,14 +480,29 @@ impl Client {
     }
 }
 
-/// The Firebase project (sender) Telegram sends this app's FCM pushes from,
-/// when the build names one (`CRM_CHAT_TELEGRAM_FCM_SENDER`). Telegram
-/// keeps an FCM server credential per application (api_id), set up on
-/// Telegram's side; without one it cannot send to an FCM token, and the
-/// app gives Telegram a Web Push address instead
-/// (`docs/plans/android-native-push.md`).
-pub fn fcm_sender() -> Option<&'static str> {
-    option_env!("CRM_CHAT_TELEGRAM_FCM_SENDER").filter(|sender| !sender.is_empty())
+/// Telegram for Android's application id, as its source publishes it
+/// (`BuildVars.java` in DrKLO/Telegram). Accounts logged in as it get
+/// FCM pushes from Telegram's own Firebase project, as Telegram's forks
+/// that keep its application id do (`docs/plans/android-native-push.md`).
+pub const TELEGRAM_ANDROID_API_ID: i32 = 4;
+
+/// The Firebase project (sender) Telegram sends Telegram for Android's
+/// pushes from: `project_number` in Telegram-Android's
+/// `google-services.json` (project `tmessages2`).
+pub const TELEGRAM_ANDROID_FCM_SENDER: &str = "760348033671";
+
+/// The sender Telegram sends FCM from to accounts logged in as `api_id`:
+/// the build's own (`CRM_CHAT_TELEGRAM_FCM_SENDER`, for an application
+/// whose FCM credential Telegram set up), else Telegram's for Telegram for
+/// Android's id. `None`: Telegram has no FCM credential for the
+/// application, and the app gives Telegram a Web Push address instead.
+pub fn fcm_sender_for(api_id: Option<i32>) -> Option<&'static str> {
+    if let Some(sender) =
+        option_env!("CRM_CHAT_TELEGRAM_FCM_SENDER").filter(|sender| !sender.is_empty())
+    {
+        return Some(sender);
+    }
+    (api_id == Some(TELEGRAM_ANDROID_API_ID)).then_some(TELEGRAM_ANDROID_FCM_SENDER)
 }
 
 /// What `registerDevice` is given for an address. An FCM token goes with
@@ -501,10 +559,14 @@ fn forgetting(before: Option<&PushAddress>) -> PushAddress {
 }
 
 /// `registerDevice` with the address; an empty one unregisters.
-async fn register(client_id: i32, address: &PushAddress) -> Result<(), String> {
-    functions::register_device(device_token(address, fcm_sender())?, Vec::new(), client_id)
+async fn register(
+    client_id: i32,
+    address: &PushAddress,
+    sender: Option<&str>,
+) -> Result<i64, String> {
+    functions::register_device(device_token(address, sender)?, Vec::new(), client_id)
         .await
-        .map(|_| ())
+        .map(|enums::PushReceiverId::PushReceiverId(receiver)| receiver.id)
         .map_err(public_error)
 }
 
@@ -620,7 +682,10 @@ fn push_text(content: PushMessageContent) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{device_token, forgetting, record, saved_address, PushAddress};
+    use super::{
+        account_with_receiver, device_token, fcm_sender_for, forgetting, record, saved_address,
+        PushAddress, RECEIVER_FILE, TELEGRAM_ANDROID_API_ID, TELEGRAM_ANDROID_FCM_SENDER,
+    };
     use crate::Shared;
     use crm_chat_core::{FcmToken, WebPushAddress};
     use tdlib_rs::enums::{self, NotificationType, Update};
@@ -745,5 +810,32 @@ mod tests {
             web.web_push().map(|address| address.endpoint.as_str()),
             Some("")
         );
+    }
+
+    #[test]
+    fn telegram_sends_fcm_for_its_android_application_only() {
+        if option_env!("CRM_CHAT_TELEGRAM_FCM_SENDER").is_some_and(|sender| !sender.is_empty()) {
+            return;
+        }
+        assert_eq!(
+            fcm_sender_for(Some(TELEGRAM_ANDROID_API_ID)),
+            Some(TELEGRAM_ANDROID_FCM_SENDER)
+        );
+        assert_eq!(fcm_sender_for(Some(705_358)), None);
+        assert_eq!(fcm_sender_for(None), None);
+    }
+
+    #[test]
+    fn a_push_finds_its_account_by_receiver_id() {
+        let root = std::env::temp_dir().join(format!("crm-chat-receiver-{}", std::process::id()));
+        for (account, receiver) in [("one", "11"), ("two", "-22")] {
+            std::fs::create_dir_all(root.join(account)).unwrap();
+            std::fs::write(root.join(account).join(RECEIVER_FILE), receiver).unwrap();
+        }
+        std::fs::create_dir_all(root.join("three")).unwrap();
+        assert_eq!(account_with_receiver(&root, -22).as_deref(), Some("two"));
+        assert_eq!(account_with_receiver(&root, 11).as_deref(), Some("one"));
+        assert_eq!(account_with_receiver(&root, 33), None);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

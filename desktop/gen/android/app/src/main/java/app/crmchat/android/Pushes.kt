@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.util.Log
 import java.io.File
+import java.util.concurrent.Executors
 import org.unifiedpush.android.connector.UnifiedPush
 
 /**
@@ -24,6 +25,8 @@ object Pushes {
    * and the person has not been told so yet.
    */
   fun setUp(activity: Activity, none: () -> Unit) {
+    // FCM needs no distributor.
+    syncNative(activity)
     UnifiedPush.tryUseCurrentOrDefaultDistributor(activity) { found ->
       if (found) {
         sync(activity)
@@ -55,13 +58,112 @@ object Pushes {
     // The app's keys (PushKeys): a registration made with the connector's
     // gets new ones here, and the networks are given them.
     val keys = PushKeys(context)
-    for (account in now) {
+    // An account on FCM has no UnifiedPush registration: its address would
+    // replace the token with Telegram.
+    val native = nativeInstances(context)
+    for (account in now - native) {
       UnifiedPush.register(context, account, label(instance(account).network), null, keys)
     }
     for (gone in before - now) {
       UnifiedPush.unregister(context, gone, keys)
     }
-    preferences.edit().putStringSet(INSTANCES, now).apply()
+    preferences.edit().putStringSet(INSTANCES, now - native).apply()
+    syncNative(context)
+  }
+
+  // Native notifications (docs/plans/android-native-push.md): the setting,
+  // the accounts whose pushes come through FCM now, and the sender each
+  // network's token was minted for.
+  private const val NATIVE = "native"
+  private const val NATIVE_INSTANCES = "native-instances"
+  private const val NATIVE_SENDER = "native-sender-"
+
+  /** One native sync at a time, off the main thread: tokens take a while. */
+  private val nativeWork = Executors.newSingleThreadExecutor()
+
+  /** Whether the person picked native notifications (the page's Settings). */
+  fun isNative(context: Context): Boolean =
+    context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getBoolean(NATIVE, false)
+
+  /** The setting changed: accounts move between FCM and UnifiedPush. */
+  fun setNative(context: Context, on: Boolean) {
+    val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+    if (preferences.getBoolean(NATIVE, false) == on) {
+      return
+    }
+    preferences.edit().putBoolean(NATIVE, on).apply()
+    syncNative(context)
+  }
+
+  /** The registrations whose pushes come through FCM now. */
+  fun nativeInstances(context: Context): Set<String> =
+    context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+      .getStringSet(NATIVE_INSTANCES, emptySet())?.toSet() ?: emptySet()
+
+  /** The sender `network`'s FCM token was minted for, "" when none. */
+  fun nativeSender(context: Context, network: String): String =
+    context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+      .getString(NATIVE_SENDER + network, "").orEmpty()
+
+  /**
+   * Moves Telegram's accounts to FCM when the setting is on, Play Services
+   * mints a token for Telegram's sender and Telegram takes it; every other
+   * account, and every account when the setting is off, has UnifiedPush.
+   * Only Telegram sends FCM to this app so far (`fcm_sender` on the Rust
+   * side answers for the others: none).
+   */
+  fun syncNative(context: Context) {
+    val app = context.applicationContext
+    nativeWork.execute {
+      try {
+        moveTelegram(app)
+      } catch (error: Exception) {
+        Log.e(LOG_TAG, "crm-chat: native notifications: ${error.javaClass.simpleName}")
+      }
+    }
+  }
+
+  private fun moveTelegram(context: Context) {
+    val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+    val data = context.applicationInfo.dataDir
+    val telegram = accounts(context).filter { instance(it).network == TELEGRAM }.toSet()
+    val before = nativeInstances(context)
+    val sender = if (isNative(context)) TelegramPush.fcmSender(data) else ""
+    val token = if (sender.isEmpty()) null else FcmTokens.token(context, sender)
+    val now = mutableSetOf<String>()
+    if (token != null) {
+      preferences.edit().putString(NATIVE_SENDER + TELEGRAM, sender).apply()
+      for (name in telegram) {
+        val error = TelegramPush.fcmToken(data, instance(name).account, token, sender)
+        if (error.isEmpty()) {
+          now.add(name)
+        } else {
+          Log.e(LOG_TAG, "crm-chat: Telegram did not take the FCM token: ${error.take(120)}")
+        }
+      }
+    } else if (sender.isNotEmpty()) {
+      Log.i(LOG_TAG, "crm-chat: no FCM token; Telegram stays on UnifiedPush")
+    }
+    // Before UnifiedPush hears of it, so its answer (unregistered) does not
+    // forget the token.
+    preferences.edit().putStringSet(NATIVE_INSTANCES, now).apply()
+    val keys = PushKeys(context)
+    val hasDistributor = UnifiedPush.getSavedDistributor(context) != null
+    for (name in now - before) {
+      if (hasDistributor) {
+        UnifiedPush.unregister(context, name, keys)
+      }
+    }
+    // Back to UnifiedPush: the token is forgotten, and the distributor's
+    // address (onNewEndpoint) goes to Telegram in its place.
+    val oldSender = nativeSender(context, TELEGRAM)
+    for (name in (before - now).filter { it in telegram }) {
+      TelegramPush.fcmToken(data, instance(name).account, "", oldSender)
+      if (hasDistributor) {
+        UnifiedPush.register(context, name, label(TELEGRAM), null, keys)
+      }
+    }
+    Log.i(LOG_TAG, "crm-chat: ${now.size} Telegram account(s) on FCM")
   }
 
   /** What the distributor may show for a registration. */

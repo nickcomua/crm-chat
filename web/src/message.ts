@@ -457,13 +457,15 @@ export const Message = UiSchema.TaggedEnum({
   ClosedPack: {},
   ClickedInstallPack: { setId: Schema.String, installed: Schema.Boolean },
   ChangedPack: { setId: Schema.String, installed: Schema.Boolean },
-  // Settings: ghost mode and streamer mode.
+  // Settings: ghost mode, streamer mode, background download, native
+  // notifications.
   ClickedSettings: {},
   ClosedSettings: {},
   ToggledGhost: {},
   ToggledGhostChat: { chatId: Schema.String },
   ToggledStreamer: {},
   ToggledBackgroundDownload: {},
+  ToggledNativePush: {},
   // The page became visible or hidden, `at` ms since the epoch: online
   // status follows, and coming back after a while reopens Telegram's
   // connections.

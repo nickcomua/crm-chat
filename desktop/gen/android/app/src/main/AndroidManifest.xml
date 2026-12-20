@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <!-- FCM pushes through Play Services (FcmReceiver.kt). -->
+    <uses-permission android:name="com.google.android.c2dm.permission.RECEIVE" />
     <!-- Not required, so phones without a camera can still install the app. -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.front" android:required="false" />
@@ -69,6 +71,19 @@
                 <action android:name="org.unifiedpush.android.connector.NEW_ENDPOINT" />
                 <action android:name="org.unifiedpush.android.connector.REGISTRATION_FAILED" />
                 <action android:name="org.unifiedpush.android.connector.TEMP_UNAVAILABLE" />
+            </intent-filter>
+        </receiver>
+        <!-- FCM pushes from Play Services, for tokens minted for a
+             network's sender (FcmReceiver.kt, FcmTokens.kt; no Firebase
+             SDK). Only Play Services holds the permission that may send
+             them. -->
+        <receiver
+            android:name=".FcmReceiver"
+            android:exported="true"
+            android:permission="com.google.android.c2dm.permission.SEND">
+            <intent-filter>
+                <action android:name="com.google.android.c2dm.intent.RECEIVE" />
+                <category android:name="${applicationId}" />
             </intent-filter>
         </receiver>
         <service

@@ -20,6 +20,10 @@ class PushReceiver : MessagingReceiver() {
   override fun getKeyManager(context: Context): KeyManager = PushKeys(context)
 
   override fun onNewEndpoint(context: Context, endpoint: PushEndpoint, instance: String) {
+    if (instance in Pushes.nativeInstances(context)) {
+      // On FCM: the address would replace the token.
+      return
+    }
     val keys = endpoint.pubKeySet
     if (keys == null) {
       // The keys are the app's; without them no network can encrypt.
@@ -50,6 +54,10 @@ class PushReceiver : MessagingReceiver() {
   }
 
   override fun onUnregistered(context: Context, instance: String) {
+    if (instance in Pushes.nativeInstances(context)) {
+      // Moved to FCM: forgetting the address would forget the token.
+      return
+    }
     PushWork.address(context, instance, "", "", "")
   }
 }

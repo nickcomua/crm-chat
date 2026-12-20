@@ -865,6 +865,27 @@ export const SetSecure = Command.make(
 )
 
 /**
+ * Where the Android app has notifications come from: Google's FCM for the
+ * networks that send it (`native`), else the UnifiedPush distributor
+ * (docs/plans/android-native-push.md). Nothing elsewhere.
+ */
+export const SetPushMode = Command.make(
+  'SetPushMode',
+  { args: { native: Schema.Boolean } },
+  ({ native }) =>
+    Effect.sync(() => {
+      const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
+      if (typeof bridge === 'object' && bridge !== null) {
+        const set: unknown = Reflect.get(bridge, 'setPushMode')
+        if (typeof set === 'function') {
+          Reflect.apply(set, bridge, [native])
+        }
+      }
+      return Message.CompletedQuietly()
+    }),
+)
+
+/**
  * The chat a tapped notification opens. The Android app keeps it until the
  * page takes it (`takeChat` in MainActivity.kt), so a notification that
  * started the app opens its chat once the accounts are back.

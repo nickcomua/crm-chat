@@ -367,10 +367,10 @@ impl Network for Telegram {
         true
     }
 
-    /// Only when the build names the Firebase project Telegram sends this
-    /// app's FCM pushes from (`push::fcm_sender`); Web Push otherwise.
+    /// When Telegram sends FCM for the application the accounts log in as
+    /// (`Client::fcm_sender`); Web Push otherwise.
     fn fcm_sender(&self) -> Option<String> {
-        crate::push::fcm_sender().map(str::to_owned)
+        self.client.fcm_sender().map(str::to_owned)
     }
 
     fn push_content(&self) -> bool {

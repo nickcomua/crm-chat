@@ -302,6 +302,15 @@ class MainActivity : TauriActivity() {
       chat
     }
 
+    /**
+     * Native notifications on or off (the page's Settings): accounts move
+     * between FCM and UnifiedPush (Pushes.setNative).
+     */
+    @JavascriptInterface
+    fun setPushMode(native: Boolean) {
+      Pushes.setNative(applicationContext, native)
+    }
+
     /** Streamer mode: hides the app from screenshots and screen capture. */
     @JavascriptInterface
     fun setSecure(secure: Boolean) {
