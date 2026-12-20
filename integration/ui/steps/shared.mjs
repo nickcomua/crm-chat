@@ -781,7 +781,9 @@ export const shared = [
         async () => {
           if ((await w.page.locator('img[alt="Telegram login QR code"]').count()) > 0) return true
           const button = w.page.getByRole('button', { name: 'Log in by QR code', exact: true })
-          if ((await button.count()) > 0) await button.click()
+          // A short click: the page may start the QR login itself meanwhile,
+          // and the button goes; the loop then sees the code.
+          if ((await button.count()) > 0) await button.click({ timeout: 3000 })
           return { seen: 'no QR login' }
         },
         'a QR login begins',
