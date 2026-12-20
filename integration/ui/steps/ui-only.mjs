@@ -585,7 +585,13 @@ export const uiOnly = [
   }],
   [/^no pixel at the circle's edge differs by more than 60 from the video's colour$/u, pending("a round video's edge pixels")],
   [/^A's last round video message plays in its circle$/u, pending('a sent round video playing')],
-  [/^A's last voice message plays$/u, pending('a sent voice message playing')],
+  [/^A's last voice message plays$/u, async w => {
+    // Played from its bubble, it plays.
+    const bubble = await bubbleOf(w, parseMsg("A's last voice message"))
+    const voice = w.bubbleLocator(bubble.id).locator('.tg-listen-voice')
+    await voice.getByRole('button', { name: 'Play voice message' }).click()
+    await eventually(DEFAULT, async () => (await voice.getAttribute('data-playing')) === 'true', "A's last voice message plays")
+  }],
   [/^the voice message shows its waveform$/u, async w => w.page.locator('.tg-open-chat .tg-wave-bar').first().waitFor({ timeout: DEFAULT })],
   [/^A plays the (first|second) voice message( to its end)?$/u, async (w, a) => voiceButton(w, a.text(0)).click()],
   [/^the (first|second) voice message (plays|is paused)$/u, async (w, a) => {
