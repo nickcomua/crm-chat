@@ -190,8 +190,9 @@ or "UnifiedPush (Sunup)".
   account by a receiver id (`getPushReceiverId`), which Telegram gave each
   account when it registered (`push_receiver` in the account's folder).
 
-**Built for Telegram** on this branch. It is compiled, but not yet run on a
-phone (live check 1):
+**Built for Telegram** on this branch. The Kotlin and the Android-only Rust
+have not been compiled yet: the APK build ran out of disk on 2026-12-20. None
+of it has run on a phone (live check 1):
 
 - **Settings → "Native notifications",** shown in the Android app only. It is
   kept with the page's other settings and passed to the app with
