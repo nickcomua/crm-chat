@@ -35,6 +35,14 @@ const q = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 const B_ROW = { kind: 'direct' }
 
+/** What a profile shows: its open tab, and its panel's text (Loading…,
+ *  Could not load these, the empty tab's line, or the rows). */
+const profileShows = profile =>
+  profile.evaluate(el => ({
+    selected: [...el.querySelectorAll('[role=tab][aria-selected=true]')].map(tab => tab.textContent),
+    panel: el.querySelector('[role=tabpanel]')?.textContent?.slice(0, 120),
+  }))
+
 /** The bubble with this text in the open chat. */
 /** The newest bubble `pick` finds in the open chat, once one shows (or undefined). */
 const bubbleWhere = async (w, pick) => {
@@ -299,6 +307,7 @@ export const uiOnly = [
       // A Links tab row is a link, with Show in chat beside it.
       if (a.text(1) === 'Links') {
         const row = panel.locator('div:has(> .tg-shared-link)').filter({ hasText: a.text(0) }).first()
+        await eventually(DEFAULT, async () => (await row.count()) > 0 || { seen: await profileShows(profile) }, `the Links tab lists ${a.text(0)}`)
         await row.getByRole('button', { name: 'Show in chat' }).click()
         return
       }
@@ -411,14 +420,7 @@ export const uiOnly = [
     await eventually(
       DEFAULT,
       async () =>
-        (await panel.locator('li, .tg-shared-cell, button').count()) > 0 || {
-          // What the profile shows instead: which tab is open, and its text
-          // (Loading…, Could not load these, or the empty tab's line).
-          seen: await profile.evaluate(el => ({
-            selected: [...el.querySelectorAll('[role=tab][aria-selected=true]')].map(tab => tab.textContent),
-            panel: el.querySelector('[role=tabpanel]')?.textContent?.slice(0, 120),
-          })),
-        },
+        (await panel.locator('li, .tg-shared-cell, button').count()) > 0 || { seen: await profileShows(profile) },
       `the ${a.text(0)} tab lists it`,
     )
   }],
