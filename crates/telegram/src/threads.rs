@@ -684,7 +684,7 @@ impl Client {
             client_id,
         )
         .await
-        .map_err(public_error)?;
+        .map_err(|error| format!("{} ({})", public_error(error.clone()), error.message))?;
         Ok(topic_info_of(&info))
     }
 

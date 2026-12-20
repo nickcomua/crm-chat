@@ -458,7 +458,7 @@ impl Client {
         };
         functions::set_supergroup_username(supergroup.supergroup_id, name.to_owned(), client_id)
             .await
-            .map_err(public_error)?;
+            .map_err(|error| format!("{} ({})", public_error(error.clone()), error.message))?;
         Ok(format!("https://t.me/{name}"))
     }
 

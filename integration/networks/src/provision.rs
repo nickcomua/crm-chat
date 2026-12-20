@@ -30,6 +30,9 @@ use crate::config::{Config, FILE};
 use crate::text::Nonce;
 use crate::world::{ready, CONNECT};
 
+/// The channel B makes, where the aliased one cannot be made public.
+const PUBLIC_CHANNEL: &str = "crm-chat public channel";
+
 /// Whether this run may make what the configuration lacks.
 pub fn wanted() -> bool {
     std::env::var("CRM_CHAT_PROVISION").is_ok_and(|v| v == "1")
@@ -56,18 +59,33 @@ pub async fn provision(dir: &Path, config: &Config, a: Account<'_>, b: Account<'
     let mut found = Value::Object(serde_json::Map::new());
     let mut any = false;
     if wants_channel {
-        match channel(config, &b).await {
-            Ok(links) => {
-                found["links"] = json!({ "Test channel": links });
-                any = true;
+        let aliased = config.alias("Test channel");
+        let made = match channel(&aliased, &b).await {
+            Ok(links) => Some((aliased, links)),
+            Err(error) => {
+                // Not B's own, say: a public channel of B's own instead.
+                println!("  {aliased:?} was not made public: {error:#}");
+                let own = PUBLIC_CHANNEL.to_owned();
+                match channel(&own, &b).await {
+                    Ok(links) => Some((own, links)),
+                    Err(error) => {
+                        println!("  the test channel's links were not made: {error:#}");
+                        None
+                    }
+                }
             }
-            Err(error) => println!("  the test channel's links were not made: {error:#}"),
+        };
+        if let Some((title, links)) = made {
+            found["links"]["Test channel"] = links;
+            found["aliases"]["Test channel"] = json!(title);
+            any = true;
         }
     }
     if wants_forum {
         match forum(&a, &b).await {
             Ok((title, topic)) => {
-                found["aliases"] = json!({ "Test forum": title, "Test topic": topic });
+                found["aliases"]["Test forum"] = json!(title);
+                found["aliases"]["Test topic"] = json!(topic);
                 any = true;
             }
             Err(error) => println!("  the test forum was not made: {error:#}"),
@@ -100,9 +118,9 @@ async fn open_both(a: &Account<'_>, b: &Account<'_>) {
 
 /// B's test channel made public, with a post and a discussion group:
 /// answers its links (`public`, `post`, `invite`).
-async fn channel(config: &Config, b: &Account<'_>) -> Result<Value> {
+async fn channel(title: &str, b: &Account<'_>) -> Result<Value> {
     let joining = b.network.joining().ok_or_else(|| anyhow!("no join"))?;
-    let title = config.alias("Test channel");
+    let title = title.to_owned();
     let listed = b
         .network
         .chat_previews(b.id)
@@ -195,8 +213,24 @@ async fn forum(a: &Account<'_>, b: &Account<'_>) -> Result<(String, String)> {
     let a_join = a.network.joining().ok_or_else(|| anyhow!("no join"))?;
     let b_join = b.network.joining().ok_or_else(|| anyhow!("no join"))?;
     let title = "crm-chat test forum".to_owned();
-    println!("  making A's forum {title:?}");
-    let chat = forums.create_forum(a.id, &title).await?;
+    // One an earlier provisioning made, else a new one.
+    let listed = a
+        .network
+        .chat_previews(a.id)
+        .await?
+        .into_iter()
+        .find(|row| row.title == title && row.kind == ChatKind::Group);
+    let chat = match listed {
+        Some(row) => row.id,
+        None => {
+            println!("  making A's forum {title:?}");
+            forums.create_forum(a.id, &title).await?
+        }
+    };
+    // Telegram may make a new supergroup without topics.
+    if let Err(error) = forums.make_forum(a.id, &chat).await {
+        println!("  turning topics on: {error} (on already?)");
+    }
     let topic = forums
         .create_topic(a.id, &chat, "crm-chat test topic")
         .await
