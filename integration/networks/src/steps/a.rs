@@ -51,7 +51,21 @@ pub async fn in_group(w: &mut World, a: Args, forum: bool) -> Result<()> {
     if !w.online {
         w.come_online(false).await?;
     }
-    let title = w.alias(a.text(0));
+    let alias = a.text(0);
+    // No group configured and none of that title: the run makes one (a
+    // forum it cannot).
+    if !forum && !w.run.config.aliases.contains_key(alias) && w.run.groups.title(alias).is_none() {
+        crate::world::ready(w.a.as_ref(), &w.aid, w.run.connect).await;
+        let rows = w.previews().await?;
+        if !rows
+            .iter()
+            .any(|row| row.title == alias && row.kind == ChatKind::Group)
+        {
+            let run = w.run.clone();
+            run.groups.ensure(&run, alias).await?;
+        }
+    }
+    let title = w.alias(alias);
     let row = eventually!(w.run.connect, {
         w.previews()
             .await?

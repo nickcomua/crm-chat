@@ -496,6 +496,9 @@ impl Network for Everything {
     fn comments(&self) -> Option<&dyn Comments> {
         Some(self)
     }
+    fn group_admin(&self) -> Option<&dyn GroupAdmin> {
+        Some(self)
+    }
     fn joining(&self) -> Option<&dyn Joining> {
         Some(self)
     }
@@ -803,6 +806,21 @@ impl Joining for Everything {
     }
 }
 
+#[async_trait]
+impl GroupAdmin for Everything {
+    async fn own_user_id(&self, _: &str) -> Result<String> {
+        Err(no())
+    }
+    async fn create_group(&self, _: &str, _: &str, _: &[String]) -> Result<Chat> {
+        Err(no())
+    }
+    async fn leave_group(&self, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    async fn delete_group(&self, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
 #[async_trait]
 impl Profiles for Everything {
     async fn chat_profile(&self, _: &str, _: &str) -> Result<ChatProfile> {

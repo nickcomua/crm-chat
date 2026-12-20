@@ -124,6 +124,9 @@ pub struct Run {
     pub connect: Duration,
     pub nonce: String,
     pub scenarios: AtomicUsize,
+    /// The groups the run made for aliases no configuration names
+    /// ([`crate::groups`]); shared by the network's runs.
+    pub groups: Arc<crate::groups::Groups>,
 }
 
 /// A login in progress (the login scenarios).
@@ -412,8 +415,16 @@ impl World {
             })
     }
 
+    /// What an alias names on this network: as configured, else the group
+    /// the run made for it, else itself.
     pub fn alias(&self, name: &str) -> String {
-        self.run.config.alias(name)
+        if self.run.config.aliases.contains_key(name) {
+            return self.run.config.alias(name);
+        }
+        self.run
+            .groups
+            .title(name)
+            .unwrap_or_else(|| name.to_owned())
     }
 
     /// B's name as A's account shows it; the stranger's when B is one.

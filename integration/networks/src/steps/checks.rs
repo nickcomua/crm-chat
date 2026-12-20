@@ -533,7 +533,12 @@ pub async fn sees(w: &mut World, a: Args, from_a: bool) -> Result<()> {
             if found.outgoing { "A's" } else { "not A's" }
         );
         if !from_a {
-            ensure!(w.from_is("B", &found), "{text:?} is not from B");
+            ensure!(
+                w.from_is("B", &found),
+                "{text:?} is not from B: its sender is {:?}, B is {:?}",
+                found.sender.as_ref().map(|s| s.name.as_str()),
+                w.b_name()
+            );
         }
         if a.within.is_some() && w.online && !from_a {
             let live = w.a_events(since).iter().any(

@@ -8,6 +8,7 @@
 //! (and reporting) those whose `@needs:` the run lacks.
 
 pub mod config;
+pub mod groups;
 pub mod registry;
 pub mod run;
 pub mod sentence;

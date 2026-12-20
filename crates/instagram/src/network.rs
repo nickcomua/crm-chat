@@ -19,7 +19,8 @@
 //! - Read receipts both ways: `mark_read` tells Instagram the chat is seen,
 //!   and the other side's seen mark comes as the chat's `read_outbox` (Unix
 //!   seconds: Instagram's message ids are not numbers).
-//! - Group chats; voice messages are sendable; a message's link can be
+//! - Group chats, made and left ([`GroupAdmin`]; Instagram deletes none);
+//!   voice messages are sendable; a message's link can be
 //!   downloaded ([`LinkDownloads`]). No edits, deletes, typing, drafts or
 //!   mute from here: Instagram's web protocol as this crate speaks it has
 //!   none of them yet.
@@ -27,11 +28,12 @@
 use std::path::PathBuf;
 
 use crm_chat_core::{
-    Account, AuthStep, ChatPreview, Connection, LinkMedia, LiveEvent, MediaKind, Message,
+    Account, AuthStep, Chat, ChatPreview, Connection, LinkMedia, LiveEvent, MediaKind, Message,
     NoticeGroup, PushAddress, SendOptions, Upload,
 };
 use crm_chat_network::{
-    notices, Error, LinkDownloads, LinkSlot, LoginInput, LoginKind, LoginMethod, LoginPage,
+    notices, Error, GroupAdmin, LinkDownloads, LinkSlot, LoginInput, LoginKind, LoginMethod,
+    LoginPage,
     Network, Result, WindowLogin,
 };
 
@@ -316,8 +318,39 @@ impl Network for Accounts {
         Ok(Accounts::drop_connections(self, id).await?)
     }
 
+    fn group_admin(&self) -> Option<&dyn GroupAdmin> {
+        Some(self)
+    }
+
     fn link_downloads(&self) -> Option<&dyn LinkDownloads> {
         Some(self)
+    }
+}
+
+/// Members are named by their messaging (interop) id. Instagram has no
+/// deleting a group, only leaving it (and hiding the thread), so
+/// [`deletes_groups`](GroupAdmin::deletes_groups) is false.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl GroupAdmin for Accounts {
+    async fn own_user_id(&self, id: &str) -> Result<String> {
+        Ok(Accounts::own_user_id(self, id).await?)
+    }
+
+    async fn create_group(&self, id: &str, title: &str, members: &[String]) -> Result<Chat> {
+        Ok(Accounts::create_group(self, id, title, members).await?)
+    }
+
+    async fn leave_group(&self, id: &str, chat_id: &str) -> Result<()> {
+        Ok(Accounts::leave_group(self, id, chat_id).await?)
+    }
+
+    async fn delete_group(&self, _: &str, _: &str) -> Result<()> {
+        Err(Error::unsupported("deleteGroup"))
+    }
+
+    fn deletes_groups(&self) -> bool {
+        false
     }
 }
 

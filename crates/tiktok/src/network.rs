@@ -17,7 +17,8 @@
 //!   scenario fails for what it is rather than passing on a fake.
 //! - Capabilities: deleting ([`Deletes`], for this account only: TikTok's
 //!   web client has no delete for everyone) and sending a refused message
-//!   again ([`Resend`]). No edits, forwards, typing, pins, mute or drafts.
+//!   again ([`Resend`]), and groups made, left and dissolved
+//!   ([`GroupAdmin`]). No edits, forwards, typing, pins, mute or drafts.
 //! - Push: none. TikTok has no push service an app outside its own can
 //!   register with, so [`pushes`](Network::pushes) is false and
 //!   [`set_push_address`](Network::set_push_address) keeps nothing;
@@ -27,11 +28,12 @@
 //! [`sendable`]: Network::sendable
 
 use crm_chat_core::{
-    Account, AuthStep, ChatPreview, Connection, LiveEvent, MediaKind, Message, MessageActions,
+    Account, AuthStep, Chat, ChatPreview, Connection, LiveEvent, MediaKind, Message, MessageActions,
     PushAddress, SendOptions, Upload,
 };
 use crm_chat_network::{
-    Deletes, Error, LoginInput, LoginKind, LoginMethod, LoginPage, Network, Resend, Result,
+    Deletes, Error, GroupAdmin, LoginInput, LoginKind, LoginMethod, LoginPage, Network, Resend,
+    Result,
     WindowLogin,
 };
 
@@ -303,6 +305,10 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn group_admin(&self) -> Option<&dyn GroupAdmin> {
+        Some(self)
+    }
+
     fn resending(&self) -> Option<&dyn Resend> {
         Some(self)
     }
@@ -321,6 +327,30 @@ impl Deletes for Accounts {
         revoke: bool,
     ) -> Result<()> {
         Ok(Accounts::delete_messages(self, id, chat_id, message_ids, revoke).await?)
+    }
+}
+
+/// Groups by TikTok user ids, as the web client's "New group" makes them
+/// (`CreateConversationV2`), left (`LeaveConversation`) and dissolved
+/// (`DissolveConversation`). Not checked live: the test accounts are
+/// blocked. A new group is listed once it has a message.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl GroupAdmin for Accounts {
+    async fn own_user_id(&self, id: &str) -> Result<String> {
+        Ok(Accounts::own_user_id(self, id).await?)
+    }
+
+    async fn create_group(&self, id: &str, title: &str, members: &[String]) -> Result<Chat> {
+        Ok(Accounts::create_group(self, id, title, members).await?)
+    }
+
+    async fn leave_group(&self, id: &str, chat_id: &str) -> Result<()> {
+        Ok(Accounts::leave_group(self, id, chat_id).await?)
+    }
+
+    async fn delete_group(&self, id: &str, chat_id: &str) -> Result<()> {
+        Ok(Accounts::delete_group(self, id, chat_id).await?)
     }
 }
 

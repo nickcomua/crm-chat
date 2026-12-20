@@ -531,6 +531,9 @@ pub trait Network: MaybeSendSync {
     fn comments(&self) -> Option<&dyn Comments> {
         None
     }
+    fn group_admin(&self) -> Option<&dyn GroupAdmin> {
+        None
+    }
     fn joining(&self) -> Option<&dyn Joining> {
         None
     }

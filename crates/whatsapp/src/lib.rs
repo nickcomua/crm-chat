@@ -38,6 +38,7 @@ use whatsapp_rust::proto_helpers::{build_quote_context, MessageBuilderExt, Messa
 use whatsapp_rust::wacore::download::{Downloadable, MediaType};
 use whatsapp_rust::waproto::codec;
 use whatsapp_rust::waproto::whatsapp as wa;
+use whatsapp_rust::{GroupCreateOptions, GroupParticipantOptions};
 
 pub use model::*;
 
@@ -184,6 +185,116 @@ impl WhatsApp {
                 view::chat(db, &row)
             })
             .map_err(store_error)
+    }
+
+    /// Makes a group titled `title` of this account and `members` (their
+    /// JIDs, `<number>@s.whatsapp.net`); the account is its admin. Kept
+    /// and listed at once, as WhatsApp's own notice of it may come late.
+    pub async fn create_group(&self, title: &str, members: &[String]) -> Result<Chat, Error> {
+        let client = self.ready_client().await?;
+        let mut participants = Vec::new();
+        for member in members {
+            participants.push(GroupParticipantOptions::new(parse_chat(member)?));
+        }
+        let mut options = GroupCreateOptions::new(title);
+        options.participants = participants;
+        let made = client
+            .groups()
+            .create_group(options)
+            .await
+            .map_err(|error| Error::WhatsApp(error.to_string()))?;
+        let id = ids::bare(&made.metadata.id).to_string();
+        let chat = self
+            .inner
+            .store
+            .write(|db| {
+                let (mut row, _) = db.ensure_chat(&id, ChatKind::Group)?;
+                row.title = made
+                    .metadata
+                    .subject
+                    .clone()
+                    .filter(|subject| !subject.is_empty())
+                    .unwrap_or_else(|| title.to_owned());
+                row.last_ts = row.last_ts.max(view::now());
+                db.put_chat(&row)?;
+                view::chat(db, &row)
+            })
+            .map_err(store_error)?;
+        self.inner.emit(Update::Chat { chat: chat.clone() });
+        Ok(chat)
+    }
+
+    /// Leaves a group; its chat goes from here.
+    pub async fn leave_group(&self, chat_id: &str) -> Result<(), Error> {
+        let client = self.ready_client().await?;
+        let jid = self.group_jid(chat_id)?;
+        client
+            .groups()
+            .leave(jid)
+            .await
+            .map_err(|error| Error::WhatsApp(error.to_string()))?;
+        self.forget_chat(chat_id)
+    }
+
+    /// Takes a group down as far as WhatsApp allows, which has no deleting
+    /// a group: its admin removes every other member, then leaves it.
+    pub async fn delete_group(&self, chat_id: &str) -> Result<(), Error> {
+        let client = self.ready_client().await?;
+        let jid = self.group_jid(chat_id)?;
+        let metadata = client
+            .groups()
+            .fetch_metadata(&jid)
+            .await
+            .map_err(|error| Error::WhatsApp(error.to_string()))?;
+        let own = self.inner.own();
+        let mine: Vec<Jid> = own.jids().into_iter().map(ids::bare).collect();
+        let others: Vec<Jid> = metadata
+            .participants
+            .iter()
+            .map(|p| p.jid.clone())
+            .filter(|jid| !mine.contains(&ids::bare(jid)))
+            .collect();
+        if !others.is_empty() {
+            let removed = client
+                .groups()
+                .remove_participants(jid.clone(), &others)
+                .await
+                .map_err(|error| Error::WhatsApp(error.to_string()))?;
+            if let Some(failed) = removed.iter().find(|change| !change.is_ok()) {
+                return Err(Error::WhatsApp(format!(
+                    "{} was not removed from the group: {}",
+                    failed.jid,
+                    failed.error.as_deref().unwrap_or("refused")
+                )));
+            }
+        }
+        client
+            .groups()
+            .leave(jid)
+            .await
+            .map_err(|error| Error::WhatsApp(error.to_string()))?;
+        self.forget_chat(chat_id)
+    }
+
+    fn group_jid(&self, chat_id: &str) -> Result<Jid, Error> {
+        let jid = parse_chat(chat_id)?;
+        let own = self.inner.own();
+        match ids::chat_kind(&jid, &own.jids()) {
+            Some(ChatKind::Group) => Ok(jid),
+            _ => Err(Error::WhatsApp(format!("{chat_id} is not a group"))),
+        }
+    }
+
+    /// Drops a chat this device no longer has.
+    fn forget_chat(&self, chat_id: &str) -> Result<(), Error> {
+        self.inner
+            .store
+            .write(|db| db.delete_chat(chat_id))
+            .map_err(store_error)?;
+        self.inner.emit(Update::ChatRemoved {
+            chat_id: chat_id.to_owned(),
+        });
+        Ok(())
     }
 
     pub fn chat(&self, chat_id: &str) -> Result<Chat, Error> {

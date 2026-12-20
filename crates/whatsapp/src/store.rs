@@ -585,6 +585,19 @@ impl Db<'_> {
         )? > 0)
     }
 
+    /// The address-book name and the WhatsApp name, each "" when unknown.
+    pub fn names(&self, jid: &str) -> rusqlite::Result<(String, String)> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT contact, push FROM name WHERE jid = ?1",
+                [jid],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .unwrap_or_default())
+    }
+
     /// The address-book name, else the WhatsApp name; "" when neither.
     pub fn name(&self, jid: &str) -> rusqlite::Result<String> {
         let names: Option<(String, String)> = self

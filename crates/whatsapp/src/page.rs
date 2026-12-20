@@ -694,6 +694,64 @@ impl Accounts {
         })
     }
 
+    /// The account's own JID (`<number>@s.whatsapp.net`), as another
+    /// account names it among a group's members.
+    pub async fn own_user_id(&self, id: &str) -> Result<String, String> {
+        let live = self.live(id).await?;
+        live.whatsapp
+            .account()
+            .map(|account| account.id)
+            .ok_or_else(|| "WhatsApp account is not linked".into())
+    }
+
+    /// Makes a group of the account and `members` (JIDs).
+    pub async fn create_group(
+        &self,
+        id: &str,
+        title: &str,
+        members: &[String],
+    ) -> Result<core::Chat, String> {
+        let live = self.live(id).await?;
+        let members: Vec<String> = members
+            .iter()
+            .map(|member| {
+                local(id, member)
+                    .map(str::to_owned)
+                    .unwrap_or(member.clone())
+            })
+            .collect();
+        let chat = live
+            .whatsapp
+            .create_group(title, &members)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(core::Chat {
+            id: namespaced(id, &chat.id),
+            title: chat.title,
+            kind: kind(chat.kind),
+        })
+    }
+
+    pub async fn leave_group(&self, id: &str, chat_id: &str) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.whatsapp
+            .leave_group(chat)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Removes every other member, then leaves: WhatsApp has no deleting a
+    /// group.
+    pub async fn delete_group(&self, id: &str, chat_id: &str) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.whatsapp
+            .delete_group(chat)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     pub async fn chat_previews(&self, id: &str) -> Result<Vec<core::ChatPreview>, String> {
         let live = self.live(id).await?;
         Ok(live

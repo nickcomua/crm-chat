@@ -60,7 +60,10 @@ Given, where it waits for that state.
 - **Names are aliases.** `"Test group"`, `"Test channel"`, `"Test forum"`,
   `"Test topic"`, `"Test pack"` and `:test-custom-emoji:` are names the run
   maps to real chats and packs (the network half's test configuration, next
-  to the test secrets), and that the mock creates. `B` in a table's `from`
+  to the test secrets), and that the mock creates. A group the
+  configuration does not name, and A has no group of that title, the
+  network half makes with A and B (`GroupAdmin`, `groupAdmin`) and takes
+  down after the run. `B` in a table's `from`
   column or in a title is B's display name as A's account sees it.
 - **Numbered messages.** `{n} numbered messages "<prefix>"` are `"<prefix>
   1"` to `"<prefix> {n}"`, sent in that order, one at a time, each after the
@@ -109,7 +112,7 @@ Given, where it waits for that state.
 | Step | Network half | UI half |
 |---|---|---|
 | `A has a chat with B` | `chat_previews(A)` has the private chat with B (test configuration names it); Peer has the chat with A | the mock's chat list has the chat with B |
-| `A and B are in the group {text}` | both accounts are members of the aliased group | the mock has the group with A and B in it |
+| `A and B are in the group {text}` | both accounts are members of the aliased group (made by the run when not configured) | the mock has the group with A and B in it |
 | `A and B are in the forum {text}` | as for a group, a forum with the aliased topic | the mock has the forum |
 | `B is a stranger to A` | B is played by the test configuration's third account, which has never written to A (`@needs:thirdAccount`) | the mock has no chat between A and B |
 | `A is not in the channel {text}` | A leaves the channel first if it is in it | the mock has A outside the channel |

@@ -19,7 +19,8 @@
 //!   trait's default, from the chat list) once the woken account caught
 //!   up. WhatsApp says `Ready` on connecting and hands over what came while
 //!   away after it, hence the longer [`catch_up_grace`](Network::catch_up_grace).
-//! - Capabilities: Saved Messages ("Message yourself"). Voice messages are
+//! - Capabilities: Saved Messages ("Message yourself"), making, leaving
+//!   and (by emptying and leaving) deleting groups. Voice messages are
 //!   sendable; a video or GIF that is not MP4 goes as a document.
 
 use std::time::Duration;
@@ -28,7 +29,9 @@ use crm_chat_core::{
     Account, AuthStep, Chat, ChatPreview, Connection, LiveEvent, MediaKind, Message, NoticeGroup,
     PushAddress, SendOptions, Upload,
 };
-use crm_chat_network::{Error, LoginInput, LoginKind, LoginMethod, Network, Result, SavedMessages};
+use crm_chat_network::{
+    Error, GroupAdmin, LoginInput, LoginKind, LoginMethod, Network, Result, SavedMessages,
+};
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
 
@@ -224,6 +227,10 @@ impl Network for Accounts {
         Ok(())
     }
 
+    fn group_admin(&self) -> Option<&dyn GroupAdmin> {
+        Some(self)
+    }
+
     fn saved(&self) -> Option<&dyn SavedMessages> {
         Some(self)
     }
@@ -234,6 +241,30 @@ impl Network for Accounts {
 impl SavedMessages for Accounts {
     async fn saved_messages(&self, id: &str) -> Result<Chat> {
         Ok(Accounts::saved_messages(self, id).await?)
+    }
+}
+
+/// Groups are made with members' JIDs (`<number>@s.whatsapp.net`).
+/// WhatsApp has no deleting a group: [`delete_group`](GroupAdmin::delete_group)
+/// removes every other member and leaves, which leaves the group with no
+/// one in it.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl GroupAdmin for Accounts {
+    async fn own_user_id(&self, id: &str) -> Result<String> {
+        Ok(Accounts::own_user_id(self, id).await?)
+    }
+
+    async fn create_group(&self, id: &str, title: &str, members: &[String]) -> Result<Chat> {
+        Ok(Accounts::create_group(self, id, title, members).await?)
+    }
+
+    async fn leave_group(&self, id: &str, chat_id: &str) -> Result<()> {
+        Ok(Accounts::leave_group(self, id, chat_id).await?)
+    }
+
+    async fn delete_group(&self, id: &str, chat_id: &str) -> Result<()> {
+        Ok(Accounts::delete_group(self, id, chat_id).await?)
     }
 }
 

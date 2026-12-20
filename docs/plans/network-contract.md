@@ -182,6 +182,16 @@ network, shell or page uses it yet; the migration (decision 11) is next.
   `Accounts` keep one account per subdirectory on a private temporary root
   linking to it (`accounts_root`). Run it with
   `nix run .#integration-test-networks`.
+- Groups the scenarios need (`A and B are in the group "Test group"`)
+  that `network-half.json` does not alias, and that A has none of by that
+  title, the run makes through `GroupAdmin` with A and B (and the stranger
+  C when the network refuses a group of two), titled `Test group
+  (crm-chat <nonce>)`, the first time a scenario asks
+  (`src/groups.rs`). When the network's runs end, whatever they did, B
+  leaves each made group and A deletes it (or leaves it, where the network
+  cannot delete groups); a group left up is reported and fails the run.
+  Before making one, groups an earlier run left behind (titled so) are
+  taken down. Forums and channels are not made.
 - `crates/webpush` (`crm-chat-webpush`): Web Push keys, `aesgcm` and
   `aes128gcm` decryption (and encryption, for tests), and, with feature
   `receiver`, a client of Mozilla's autopush that registers addresses and
@@ -276,6 +286,7 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `forums` | `Forums` | `forums` |
 | `comments` | `Comments` | `comments` |
 | `joining` | `Joining` | `join` |
+| `group_admin` | `GroupAdmin` (`own_user_id`, `create_group`, `leave_group`, `delete_group`, `deletes_groups`) | `groupAdmin` |
 | `profiles` | `Profiles` | `profile` |
 | `saved` | `SavedMessages` | **`savedMessages`** |
 | `saved_topic_list` | `SavedTopics` | `savedTopics` |
@@ -365,6 +376,33 @@ messages are found by their text, as the scenarios write them.
   `kept_deletes`.
 - `Joining::add_member` takes the user id as a string (Telegram takes an
   `i64`).
+- `GroupAdmin` (`groupAdmin`) makes, leaves and deletes groups, so the
+  network half needs no group configured. Members are the network's user
+  ids as `own_user_id` answers them for the other account.
+  `deletes_groups()` says whether `delete_group` takes a group down; where
+  the network has no deleting a group, it is done as the network's own
+  apps allow:
+  - mock: made with B or C, left, deleted by its owner.
+  - WhatsApp: made with members' JIDs; deleting removes every other
+    member, then leaves (WhatsApp has no deleting a group). Checked live.
+  - Discord: group DMs, made empty, each member (a friend) added, then
+    named; deleting removes every other member and leaves, which ends it.
+    Checked live.
+  - Instagram: made with messaging (interop) ids through the web client's
+    `useCreateOpenGroupThreadOffMsysMutation`, named, left with
+    `useIGDLeaveChatMutation` (`doc_id`s from mautrix-meta). Instagram
+    makes a group of three people or more (with one other person it
+    answers the dialog), and deletes none (`deletes_groups` false). Not
+    checked live past the create call: the test accounts are two.
+  - TikTok: `CreateConversationV2`, `LeaveConversation`,
+    `DissolveConversation`, bodies extracted from the web client's
+    `im_proto` chunk. Not checked live (the accounts are blocked); a new
+    group is listed once it has a message.
+  - Messenger: none. Its crate sends only to end-to-end encrypted chats,
+    and a plain group (LightSpeed tasks 130, 140, 146) could not be
+    written to; an encrypted group needs WhatsApp's group protocol over
+    Messenger's. It is not in the network half's registry either.
+  - Telegram: not on the trait yet.
 - `LinkDownloads` puts Telegram's `linked::Target` and Instagram's
   `LinkTarget` behind one `LinkSlot` trait. `kept(url)` answers the message.
 - Left out of the trait, because they are shell-side or test-only:

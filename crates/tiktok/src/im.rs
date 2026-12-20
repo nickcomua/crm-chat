@@ -30,6 +30,8 @@ const PROTOBUF: &str = "application/x-protobuf";
 /// The inbox of direct chats, and that of groups.
 pub const INBOX_MAIN: i32 = 0;
 pub const INBOX_GROUPS: i32 = 1;
+/// `conversation_type` of a group chat.
+pub const CONVERSATION_GROUP: i32 = 2;
 
 /// `message_type` of text (and replies, which are text with a reference).
 pub const TYPE_TEXT: i32 = 7;
@@ -540,6 +542,60 @@ impl Im {
         };
         let body = pb::RequestBody { delete_message_body: Some(body), ..Default::default() };
         self.call_in(conversation.inbox_type, 701, "v1/message/delete", body, false).await.map(drop)
+    }
+
+    /// Makes a group chat named `name` of this account and `members` (user
+    /// ids), as the page's "New group" does (`CreateConversationV2`, with
+    /// an idempotent id so a retried request makes one group).
+    pub async fn create_group(&self, name: &str, members: &[i64]) -> Result<Conversation> {
+        let me = self.my_id();
+        let mut participants = vec![me];
+        participants.extend(members.iter().copied().filter(|m| *m != me));
+        let body = pb::CreateConversationV2RequestBody {
+            conversation_type: Some(CONVERSATION_GROUP),
+            participants,
+            persistent: Some(true),
+            idempotent_id: Some(new_client_id()),
+            name: Some(name.to_owned()),
+            ..Default::default()
+        };
+        let body = pb::RequestBody { create_conversation_v2_body: Some(body), ..Default::default() };
+        let answer = self.call(609, "v2/conversation/create", body, false).await?;
+        let made = answer
+            .create_conversation_v2_body
+            .ok_or_else(|| Error::Protocol("making a group answered no conversation".into()))?;
+        if made.status.unwrap_or_default() != 0 || made.check_code.unwrap_or_default() != 0 {
+            return Err(Error::Refused {
+                code: made.check_code.unwrap_or_else(|| i64::from(made.status.unwrap_or_default())),
+                message: made.check_message.unwrap_or_default(),
+            });
+        }
+        let info = made
+            .conversation
+            .ok_or_else(|| Error::Protocol("making a group answered no conversation".into()))?;
+        Ok(Conversation::from_info(&info))
+    }
+
+    /// Leaves a group chat.
+    pub async fn leave(&self, conversation: &Conversation) -> Result<()> {
+        let body = pb::ConversationLeaveRequestBody {
+            conversation_id: Some(conversation.id.clone()),
+            conversation_short_id: Some(conversation.short_id),
+            conversation_type: Some(conversation.kind),
+        };
+        let body = pb::RequestBody { leave_conversation_body: Some(body), ..Default::default() };
+        self.call_in(conversation.inbox_type, 652, "v1/conversation/leave", body, false).await.map(drop)
+    }
+
+    /// Dissolves a group chat this account owns: it ends for everyone.
+    pub async fn dissolve(&self, conversation: &Conversation) -> Result<()> {
+        let body = pb::DissolveConversationRequestBody {
+            conversation_id: Some(conversation.id.clone()),
+            conversation_short_id: Some(conversation.short_id),
+            conversation_type: Some(conversation.kind),
+        };
+        let body = pb::RequestBody { dissolve_conversation_body: Some(body), ..Default::default() };
+        self.call_in(conversation.inbox_type, 614, "v1/conversation/dissolve", body, false).await.map(drop)
     }
 
     /// Up to which index each person in the chat has read it, by user id.

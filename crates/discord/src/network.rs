@@ -14,19 +14,20 @@
 //!   [`Deletes`]), typing ([`Typing`]), pinned messages ([`MessagePins`]),
 //!   the servers' channels and threads as forum topics ([`Forums`]: listed
 //!   and opened; servers and channels are made in Discord's own app), and
-//!   several files at once ([`Albums`], one message each). Voice messages
+//!   several files at once ([`Albums`], one message each), and group DMs
+//!   made, left and ended ([`GroupAdmin`]). Voice messages
 //!   are sendable.
 //! - Not here, though the page asked the old commands for them (which
 //!   answered nothing): online status (the gateway's presences are not read
 //!   yet) and played marks (Discord has none).
 
 use crm_chat_core::{
-    Account, Activity, AuthStep, ChatPreview, Connection, ForumTopic, LiveEvent, MediaKind,
+    Account, Activity, AuthStep, Chat, ChatPreview, Connection, ForumTopic, LiveEvent, MediaKind,
     Message, MessageActions, PushAddress, SendOptions, TopicInfo, TopicPage, Upload,
 };
 use crm_chat_network::{
-    Albums, Deletes, Edits, Error, Forums, LoginInput, LoginKind, LoginMethod, MessagePins,
-    Network, Result, Typing,
+    Albums, Deletes, Edits, Error, Forums, GroupAdmin, LoginInput, LoginKind, LoginMethod,
+    MessagePins, Network, Result, Typing,
 };
 
 use crate::page::{valid_id, Accounts};
@@ -217,8 +218,36 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn group_admin(&self) -> Option<&dyn GroupAdmin> {
+        Some(self)
+    }
+
     fn forums(&self) -> Option<&dyn Forums> {
         Some(self)
+    }
+}
+
+/// Group DMs: members are user ids, and only the account's friends can be
+/// added. Discord has no deleting a group DM;
+/// [`delete_group`](GroupAdmin::delete_group) removes every other member
+/// and leaves, which ends it.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl GroupAdmin for Accounts {
+    async fn own_user_id(&self, id: &str) -> Result<String> {
+        Ok(Accounts::own_user_id(self, id).await?)
+    }
+
+    async fn create_group(&self, id: &str, title: &str, members: &[String]) -> Result<Chat> {
+        Ok(Accounts::create_group(self, id, title, members).await?)
+    }
+
+    async fn leave_group(&self, id: &str, chat_id: &str) -> Result<()> {
+        Ok(Accounts::leave_group(self, id, chat_id).await?)
+    }
+
+    async fn delete_group(&self, id: &str, chat_id: &str) -> Result<()> {
+        Ok(Accounts::delete_group(self, id, chat_id).await?)
     }
 }
 

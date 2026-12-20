@@ -34,6 +34,7 @@
 //! | `forums` | [`Forums`](crate::Forums) | |
 //! | `comments` | [`Comments`](crate::Comments) | |
 //! | `join` | [`Joining`](crate::Joining) | |
+//! | `groupAdmin` | [`GroupAdmin`](crate::GroupAdmin) | |
 //! | `profile` | [`Profiles`](crate::Profiles) | |
 //! | `savedMessages` | [`SavedMessages`](crate::SavedMessages) | yes |
 //! | `savedTopics` | [`SavedTopics`](crate::SavedTopics) | |
@@ -106,6 +107,7 @@ pub const CUSTOM_EMOJI: &str = "customEmoji";
 pub const FORUMS: &str = "forums";
 pub const COMMENTS: &str = "comments";
 pub const JOIN: &str = "join";
+pub const GROUP_ADMIN: &str = "groupAdmin";
 pub const PROFILE: &str = "profile";
 pub const SAVED_MESSAGES: &str = "savedMessages";
 pub const SAVED_TOPICS: &str = "savedTopics";
@@ -148,7 +150,7 @@ pub const THIRD_ACCOUNT: &str = "thirdAccount";
 pub const TEST_ONLY: [&str; 2] = [SECOND_SESSION, THIRD_ACCOUNT];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 55] = [
+pub const ALL: [&str; 56] = [
     EDIT,
     DELETE,
     DELETE_CHAT,
@@ -172,6 +174,7 @@ pub const ALL: [&str; 55] = [
     FORUMS,
     COMMENTS,
     JOIN,
+    GROUP_ADMIN,
     PROFILE,
     SAVED_MESSAGES,
     SAVED_TOPICS,
@@ -234,7 +237,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 55] = [
+        let pairs: [(&'static str, bool); 56] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (DELETE_CHAT, network.delete_chats().is_some()),
@@ -258,6 +261,7 @@ impl Capabilities {
             (FORUMS, network.forums().is_some()),
             (COMMENTS, network.comments().is_some()),
             (JOIN, network.joining().is_some()),
+            (GROUP_ADMIN, network.group_admin().is_some()),
             (PROFILE, network.profiles().is_some()),
             (SAVED_MESSAGES, network.saved().is_some()),
             (SAVED_TOPICS, network.saved_topic_list().is_some()),

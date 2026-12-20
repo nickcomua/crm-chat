@@ -343,6 +343,43 @@ pub trait Joining: MaybeSendSync {
     async fn add_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()>;
 }
 
+/// Making a group with chosen members, leaving it and taking it down
+/// (`groupAdmin`). The network half makes the groups the scenarios need
+/// with it ("Test group") and removes them after the run.
+///
+/// Members are named by the network's user id as a string, as
+/// [`own_user_id`](Self::own_user_id) answers it for another account.
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait GroupAdmin: MaybeSendSync {
+    /// The account's own user id, as another account names it in
+    /// [`create_group`](Self::create_group)'s `members`.
+    async fn own_user_id(&self, id: &str) -> Result<String>;
+
+    /// Makes a group titled `title` of the account and `members`, owned by
+    /// the account; answers it as it is in the account's chat list (kind
+    /// `Group`), which may take a moment to list it. A network that makes
+    /// groups of more people only (Instagram: three) answers an error for
+    /// fewer, never a dialog.
+    async fn create_group(&self, id: &str, title: &str, members: &[String]) -> Result<Chat>;
+
+    /// The account leaves the group: it no longer gets its messages and
+    /// the chat goes from its list. The group goes on for the others.
+    async fn leave_group(&self, id: &str, chat_id: &str) -> Result<()>;
+
+    /// Takes down a group the account owns, for every member, as far as
+    /// the network allows; [`deletes_groups`](Self::deletes_groups) says
+    /// whether it can. One that cannot answers
+    /// `Error::unsupported("deleteGroup")`, and leaving is all there is.
+    async fn delete_group(&self, id: &str, chat_id: &str) -> Result<()>;
+
+    /// Whether [`delete_group`](Self::delete_group) takes a group down. By
+    /// default it does.
+    fn deletes_groups(&self) -> bool {
+        true
+    }
+}
+
 /// A chat's profile and its shared media tabs (`profile`).
 #[cfg_attr(not(target_os = "emscripten"), async_trait)]
 #[cfg_attr(target_os = "emscripten", async_trait(?Send))]
