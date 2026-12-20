@@ -81,6 +81,9 @@ const DIALOGS: &[DialogKind] = &[DialogKind::Plain, DialogKind::Encrypted];
 const PROGRESS_FROM: i64 = 1024 * 1024;
 const TRANSFER_STEP: i64 = 4 * 1024 * 1024;
 const TRANSFER_TICK: Duration = Duration::from_millis(250);
+/// The most bytes `file` answers, as crates/telegram's `MAX_FILE_BYTES`:
+/// past it the shell plays the file from `file_path`'s copy.
+const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// How long a page of history takes when `first_message` goes back
 /// through a chat, so the page's progress popup can be seen.
 const HISTORY_TICK: Duration = Duration::from_millis(400);
@@ -345,6 +348,34 @@ impl MockNetwork {
     fn big(state: &State, file_id: i32) -> Option<i64> {
         let total = state.world.files.get(&file_id).map_or(0, |f| f.size as i64);
         (total >= PROGRESS_FROM).then_some(total)
+    }
+
+    /// Downloads a file to account `id`: a big one over time, with
+    /// progress, unless this device has it whole already. Answers its path.
+    async fn download(&self, id: &str, file_id: i32) -> Result<String> {
+        let (path, big) = self.read(|state| -> Result<_> {
+            Self::signed_in(state, id)?;
+            let path = state.file_path(file_id)?;
+            let here = state
+                .world
+                .sessions
+                .get(id)
+                .is_some_and(|s| s.downloaded.contains(&file_id));
+            Ok((
+                path.to_string_lossy().into_owned(),
+                Self::big(state, file_id).filter(|_| !here),
+            ))
+        })?;
+        if let Some(total) = big {
+            self.transfer(id, file_id, total, false).await;
+            self.write(|state| {
+                if let Some(session) = state.world.sessions.get_mut(id) {
+                    session.downloaded.insert(file_id);
+                }
+                Ok(())
+            })?;
+        }
+        Ok(path)
     }
 
     /// Moves a big file to or from account `id` over time, with a
@@ -823,28 +854,22 @@ impl Network for MockNetwork {
         })
     }
 
+    /// As crates/telegram's: downloaded first (a big file with progress),
+    /// then its bytes, or `FILE_TOO_LARGE` past the byte limit.
     async fn file(&self, id: &str, file_id: i32) -> Result<String> {
-        let path = self.read(|state| {
-            Self::signed_in(state, id)?;
-            state.file_path(file_id)
-        })?;
+        let path = self.download(id, file_id).await?;
+        let size = std::fs::metadata(&path)
+            .map_err(|e| bad(e.to_string()))?
+            .len();
+        if size > MAX_FILE_BYTES {
+            return Err(bad("FILE_TOO_LARGE"));
+        }
         let bytes = std::fs::read(&path).map_err(|e| bad(e.to_string()))?;
         Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
     }
 
     async fn file_path(&self, id: &str, file_id: i32) -> Result<String> {
-        let (path, big) = self.write(|state| {
-            Self::signed_in(state, id)?;
-            let path = state.file_path(file_id)?;
-            Ok((
-                path.to_string_lossy().into_owned(),
-                Self::big(state, file_id),
-            ))
-        })?;
-        if let Some(total) = big {
-            self.transfer(id, file_id, total, false).await;
-        }
-        Ok(path)
+        self.download(id, file_id).await
     }
 
     async fn upload_part(

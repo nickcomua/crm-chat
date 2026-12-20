@@ -79,8 +79,8 @@ impl Registry {
         Self { networks: kept }
     }
 
-    /// The network whose name is `name` (Android's push service).
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    /// The network whose name is `name` (Android's push service, the
+    /// `tdfile:` protocol).
     pub(crate) fn get(&self, name: &str) -> Option<&Arc<dyn Network>> {
         self.networks
             .iter()

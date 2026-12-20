@@ -317,6 +317,10 @@ pub struct SessionData {
     /// first message finds it there at once, as TDLib's database does.
     #[serde(default)]
     pub fetched: BTreeSet<String>,
+    /// Big files this device has downloaded whole: asked for again, they
+    /// are there at once, as in TDLib's files.
+    #[serde(default)]
+    pub downloaded: BTreeSet<i32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -2072,13 +2076,19 @@ impl State {
     }
 
     /// Generates a file of `size` bytes; answers its id.
-    pub fn store_generated(&mut self, name: &str, mime: &str, size: u64) -> Result<i32> {
+    pub fn store_generated(
+        &mut self,
+        name: &str,
+        mime: &str,
+        size: u64,
+        head: &[u8],
+    ) -> Result<i32> {
         let id = self.world.next_file.max(1);
         self.world.next_file = id + 1;
         let dir = self.root.join("files");
         std::fs::create_dir_all(&dir).map_err(|e| bad(e.to_string()))?;
         let path = format!("{id}");
-        let sha256 = samples::write_generated(&dir.join(&path), size, id as u64 * 7919)
+        let sha256 = samples::write_generated(&dir.join(&path), size, id as u64 * 7919, head)
             .map_err(|e| bad(e.to_string()))?;
         self.world.files.insert(
             id,

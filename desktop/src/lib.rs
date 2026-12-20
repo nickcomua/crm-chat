@@ -330,6 +330,15 @@ async fn file_response(
         discord::file_path_if_owned(&wanted.account, wanted.file_id).await
     {
         discord_path
+    } else if let Some(network) =
+        dispatch::registry(&app).and_then(|registry| registry.get("telegram"))
+    {
+        // Telegram's commands on the trait (the test build's mock): its
+        // file_path, as the page's other calls for the account go there.
+        network
+            .file_path(&wanted.account, wanted.file_id)
+            .await
+            .map_err(|error| error.to_string())
     } else {
         match client(&app) {
             Ok(client) => client.file_path(&wanted.account, wanted.file_id).await,

@@ -12,7 +12,9 @@
 //!   can tell the circle's edge from the video.
 //! - A document is a short text file.
 //! - A file of a given size is a deterministic byte pattern (xorshift from a
-//!   seed), written to disk in 1 MiB chunks, never held whole in memory.
+//!   seed), written to disk in 1 MiB chunks, never held whole in memory; a
+//!   photo, video or sound has its sample in front, so it still shows or
+//!   plays.
 
 use std::io::Write;
 use std::path::Path;
@@ -249,13 +251,18 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Writes `size` bytes of the pattern `seed` makes to `path`, a chunk at a
-/// time; answers their SHA-256.
-pub fn write_generated(path: &Path, size: u64, seed: u64) -> std::io::Result<String> {
+/// Writes `size` bytes to `path`, a chunk at a time: `head` first, then the
+/// pattern `seed` makes. Answers their SHA-256.
+pub fn write_generated(path: &Path, size: u64, seed: u64, head: &[u8]) -> std::io::Result<String> {
     let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
     let mut hasher = Sha256::new();
+    // A sample first, so a big video still plays (its container ends
+    // before the padding).
+    let head = &head[..head.len().min(size as usize)];
+    file.write_all(head)?;
+    hasher.update(head);
     let mut state = seed | 1;
-    let mut left = size;
+    let mut left = size - head.len() as u64;
     let mut buffer = vec![0u8; 1 << 20];
     while left > 0 {
         let take = left.min(buffer.len() as u64) as usize;
@@ -304,8 +311,10 @@ mod tests {
     fn generated_files_are_deterministic() {
         let dir = std::env::temp_dir().join(format!("mock-gen-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
-        let one = write_generated(&dir.join("a"), 3 * 1024 * 1024 + 5, 7).expect("written");
-        let two = write_generated(&dir.join("b"), 3 * 1024 * 1024 + 5, 7).expect("written");
+        let one =
+            write_generated(&dir.join("a"), 3 * 1024 * 1024 + 5, 7, b"head").expect("written");
+        let two =
+            write_generated(&dir.join("b"), 3 * 1024 * 1024 + 5, 7, b"head").expect("written");
         assert_eq!(one, two);
         let bytes = std::fs::read(dir.join("a")).expect("read");
         assert_eq!(bytes.len(), 3 * 1024 * 1024 + 5);

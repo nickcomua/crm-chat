@@ -17,6 +17,6 @@
     "ui-only/recording.feature: Dragging far to the left cancels a recording": "the desktop app does not record round videos (videoRecorder.ts: WebKitGTK's MediaRecorder took the web process down), so the record button stays on voice and says 'Video messages cannot be recorded here'",
     "ui-only/recording.feature: Recording a round video message in a circle": "the desktop app does not record round videos (videoRecorder.ts: WebKitGTK's MediaRecorder took the web process down), so the record button stays on voice and says 'Video messages cannot be recorded here'",
     "ui-only/recording.feature: With no camera, holding the button says so": "the desktop app does not record round videos (videoRecorder.ts: WebKitGTK's MediaRecorder took the web process down), so the record button stays on voice and says 'Video messages cannot be recorded here'",
-    "ui-only/viewer.feature: A big video shows its download progress over the preview, then plays": "not bound yet: the download ring over a full-size preview"
+    "ui-only/viewer.feature: A big video shows its download progress over the preview, then plays": "fails at \"the video plays once downloaded\": the desktop app's WebKitGTK does not play media from the tdfile: scheme (MEDIA_ERR_SRC_NOT_SUPPORTED, a small video too; WebKit bug 146351), and a video past the page's 64 MiB byte limit is played from there"
   }
 }

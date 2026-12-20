@@ -673,8 +673,29 @@ export const uiOnly = [
       return (await timer.count()) > 0 && /^🔥 \d+s$/u.test((await timer.textContent()).trim()) ? true : { seen: await w.pageText() }
     }, 'a countdown')],
   [/^B's last document shows a Downloading ring$/u, async w => w.page.getByRole('progressbar', { name: 'Downloading' }).last().waitFor({ timeout: DEFAULT })],
-  [/^the download progress is centred over a full-size preview$/u, pending('the download ring over a full-size preview')],
-  [/^the video plays once downloaded$/u, pending('a downloaded video playing')],
+  [/^the download progress is centred over a full-size preview$/u, async w => eventually(DEFAULT, async () => {
+    // The ring's centre is the preview's, and the preview holds the place
+    // the video will take: at least its thumbnail's own size, never shrunk.
+    const seen = await w.page.evaluate(() => {
+      const viewer = document.querySelector('[role=dialog][aria-label="Media viewer"]')
+      const ring = viewer?.querySelector('[role=progressbar][aria-label=Downloading]')
+      const still = viewer?.querySelector('.tg-viewer-still')
+      if (ring == null || still == null) return { ring: ring != null, still: still != null }
+      const r = ring.getBoundingClientRect()
+      const p = still.getBoundingClientRect()
+      return {
+        dx: Math.round(r.left + r.width / 2 - (p.left + p.width / 2)),
+        dy: Math.round(r.top + r.height / 2 - (p.top + p.height / 2)),
+        width: Math.round(p.width),
+        natural: still.naturalWidth,
+      }
+    })
+    return Math.abs(seen.dx) <= 2 && Math.abs(seen.dy) <= 2 && seen.natural > 0 && seen.width >= seen.natural - 1 ? true : { seen }
+  }, 'the ring centred over a full-size preview')],
+  [/^the video plays once downloaded$/u, async w => eventually(120_000, async () => {
+    const at = await viewerAt(w)
+    return at !== null && at.time > 0 && (!at.paused || at.ended) ? true : { seen: at }
+  }, 'the video plays')],
   [/^A closes the viewer$/u, async w => w.page.getByRole('dialog', { name: 'Media viewer' }).getByRole('button', { name: 'Close', exact: true }).click()],
   [/^the viewer is closed$/u, async w => eventually(DEFAULT, async () => (await w.page.getByRole('dialog', { name: 'Media viewer' }).count()) === 0, 'the viewer is closed')],
   [/^the viewer shows the photo larger than half the screen$/u, async w => {

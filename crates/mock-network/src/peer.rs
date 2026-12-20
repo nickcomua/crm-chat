@@ -396,7 +396,14 @@ fn media_content(state: &mut State, kind: MediaKind, spec: &MediaSpec) -> Result
             .map_err(|e| bad(format!("The file is not base64: {e}")))?;
         state.store_bytes(&name, &mime, &bytes)
     } else if let Some(size) = spec.size {
-        state.store_generated(&name, &mime, size)?
+        // Media keeps its sample in front, so it still shows or plays; a
+        // document is the pattern alone.
+        let head: &[u8] = if kind == MediaKind::Document {
+            &[]
+        } else {
+            &sample.bytes
+        };
+        state.store_generated(&name, &mime, size, head)?
     } else {
         state.store_bytes(&name, &mime, &sample.bytes)
     };
