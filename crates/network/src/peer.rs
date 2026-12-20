@@ -28,7 +28,7 @@ use crm_chat_core::{
     SendOptions, Upload,
 };
 
-use crate::vocabulary::{self, PEER_OFFLINE, SECOND_SESSION, THIRD_ACCOUNT};
+use crate::vocabulary::{self, CUSTOM_EMOJI_TEXT, PEER_OFFLINE, SECOND_SESSION, THIRD_ACCOUNT};
 use crate::{Capabilities, DialogKind, Error, MaybeSendSync, Network, Result};
 
 /// A chat the peer shares with A.
@@ -188,6 +188,9 @@ pub struct NetworkRun {
     /// B going offline takes all of B offline (`peerOffline`): no other
     /// device of B's stays online and receives for it.
     pub peer_offline: bool,
+    /// The configuration gives a text with a custom emoji B can send
+    /// (`customEmojiText`).
+    pub custom_emoji_text: bool,
 }
 
 impl NetworkRun {
@@ -200,12 +203,13 @@ impl NetworkRun {
             second_session: false,
             third_account: false,
             peer_offline: false,
+            custom_emoji_text: false,
         }
     }
 
     /// The capabilities a scenario's `@needs:` tags are checked against:
-    /// the network's, and the run's `secondSession`, `thirdAccount` and
-    /// `peerOffline`.
+    /// the network's, and the run's `secondSession`, `thirdAccount`,
+    /// `peerOffline` and `customEmojiText`.
     pub fn capabilities(&self, network: &dyn Network) -> Capabilities {
         let mut test = Vec::new();
         if self.second_session {
@@ -216,6 +220,9 @@ impl NetworkRun {
         }
         if self.peer_offline {
             test.push(PEER_OFFLINE);
+        }
+        if self.custom_emoji_text {
+            test.push(CUSTOM_EMOJI_TEXT);
         }
         network.capabilities().with_test_run(&test)
     }
@@ -826,5 +833,8 @@ mod tests {
         assert!(!capabilities.has("peerOffline"));
         run.peer_offline = true;
         assert!(run.capabilities(network.as_ref()).has("peerOffline"));
+        assert!(!run.capabilities(network.as_ref()).has("customEmojiText"));
+        run.custom_emoji_text = true;
+        assert!(run.capabilities(network.as_ref()).has("customEmojiText"));
     }
 }

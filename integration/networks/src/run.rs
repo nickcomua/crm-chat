@@ -255,6 +255,9 @@ pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
             second_session: elsewhere.is_some(),
             third_account: third.is_some(),
             peer_offline: entry.peer_offline,
+            // B can send a custom emoji only when the configuration gives
+            // a text with one (on Telegram, written by a Premium B).
+            custom_emoji_text: config.aliases.contains_key(":test-custom-emoji:"),
         }
         .capabilities(a.as_ref());
         runs.push(Arc::new(Run {
@@ -330,6 +333,8 @@ async fn self_test(entry: &Entry, root: &Path, nonce: String) -> Result<Vec<Arc<
                 second_session: false,
                 third_account: false,
                 peer_offline: false,
+                // The mock reads `:test-custom-emoji:` as a custom emoji.
+                custom_emoji_text: true,
             }
             .capabilities(a.as_ref());
             Arc::new(Run {

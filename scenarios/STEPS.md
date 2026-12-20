@@ -1,3 +1,4 @@
+| in `chat_previews(A)` read the moment `restore()` returns, when the connection read then was not yet Ready || `customEmojiText` | the test configuration gives `:test-custom-emoji:`, a text with a custom emoji B can send (on Telegram B needs Premium, or the server strips the emoji) |
 # Scenario steps
 
 The shared scenarios (`scenarios/*.feature`) run in both halves

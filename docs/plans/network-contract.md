@@ -489,11 +489,13 @@ These decisions are settled. They bring `crates/network` in line with
    - `draftSync` comes from `draft_sync()`.
    - `largeFiles` means `upload_limit()` is at least `LARGE_FILE` (70 MB).
 
-   `secondSession`, `thirdAccount` and `peerOffline` (`vocabulary::TEST_ONLY`)
-   are never read off a network. The test run adds them:
-   `peer::NetworkRun {network, dialog_kinds, second_session,
-   third_account, peer_offline}.capabilities(network)`, through
-   `Capabilities::with_test_run`. The mock's run has all three. WhatsApp's
+   `secondSession`, `thirdAccount`, `peerOffline` and `customEmojiText`
+   (`vocabulary::TEST_ONLY`) are never read off a network. The test run
+   adds them: `peer::NetworkRun {network, dialog_kinds, second_session,
+   third_account, peer_offline, custom_emoji_text}.capabilities(network)`,
+   through `Capabilities::with_test_run`. `customEmojiText` is there when
+   the configuration has the alias `:test-custom-emoji:`: Telegram strips
+   a custom emoji from what a non-Premium B sends. WhatsApp's
    run has no `peerOffline`: its B is a linked device, and the account's
    phone stays online and marks messages delivered. The scenarios'
    `@needs:second-session` is therefore spelled
