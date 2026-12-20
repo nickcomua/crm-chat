@@ -660,7 +660,9 @@ pub async fn marked_deleted(w: &mut World, a: Args) -> Result<()> {
     message.chat = Some(a.chat(1)?);
     eventually!(a.bound(), {
         let (_, found) = w.find(&message).await?;
-        ensure!(found.deleted, "it is not marked deleted");
+        // Secret media the network destroyed stays as this client's copy.
+        let destroyed = found.media.as_ref().is_some_and(|m| m.destroyed);
+        ensure!(found.deleted || destroyed, "it is not marked deleted");
         Ok(())
     })
 }

@@ -295,7 +295,7 @@ and A's typing and online status.
 | `{msg} now reads {text}, marked edited` | `text` and `edited` | the bubble's text and "edited" |
 | `{msg} keeps its earlier text {text}` | `earlier` contains it | "show the original" shows it |
 | `{msg} is gone from {chat}` | not in `messages(A, chat)` | no bubble |
-| `{msg} stays in {chat}, marked deleted` | in history with `deleted` | the bubble, marked deleted |
+| `{msg} stays in {chat}, marked deleted` | in history with `deleted` (secret media: `media.destroyed`) | the bubble, marked deleted |
 | `{msg} shows the reaction {emoji} from A` / `from B` | `reactions` has it, chosen by that side | the reaction under the bubble (A's highlighted) |
 | `{msg} shows no reactions` | `reactions` empty | none shown |
 | `{msg} shows it was forwarded from B` | `forward` names B | the "Forwarded from" line |
