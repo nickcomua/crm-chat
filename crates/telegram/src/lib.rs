@@ -373,6 +373,11 @@ fn valid_account_id(id: &str) -> Result<(), String> {
     }
 }
 
+/// A session as all the account's sessions name it.
+fn session_name(session: &types::Session) -> String {
+    format!("{}:{}", session.log_in_date, session.device_model)
+}
+
 /// Keeps Telegram's upper-case error codes. Free-text messages can echo
 /// request contents, so they become `REQUEST_FAILED`.
 fn public_error(error: types::Error) -> String {
@@ -601,7 +606,11 @@ impl Client {
         Ok(())
     }
 
-    /// This session's id among the account's active sessions.
+    /// This session, as the account's other sessions see it. Telegram
+    /// gives a session its own id as 0 (the id is the authorization's
+    /// hash, which only the others are told), so it is named by what every
+    /// session sees alike: when it logged in and on which device,
+    /// `<log_in_date>:<device_model>`.
     pub async fn this_session(&self, id: &str) -> Result<String, String> {
         let client_id = self.ready_client(id)?;
         let enums::Sessions::Sessions(sessions) = functions::get_active_sessions(client_id)
@@ -611,17 +620,23 @@ impl Client {
             .sessions
             .iter()
             .find(|session| session.is_current)
-            .map(|session| session.id.to_string())
+            .map(session_name)
             .ok_or_else(|| "Telegram lists no current session".to_owned())
     }
 
-    /// Ends another of the account's sessions (`terminateSession`).
+    /// Ends another of the account's sessions (`terminateSession`), named
+    /// as [`this_session`](Self::this_session) names it there.
     pub async fn end_session(&self, id: &str, session: &str) -> Result<(), String> {
         let client_id = self.ready_client(id)?;
-        let session = session
-            .parse::<i64>()
-            .map_err(|_| "not a Telegram session id".to_owned())?;
-        functions::terminate_session(session, client_id)
+        let enums::Sessions::Sessions(sessions) = functions::get_active_sessions(client_id)
+            .await
+            .map_err(public_error)?;
+        let found = sessions
+            .sessions
+            .iter()
+            .find(|other| !other.is_current && session_name(other) == session)
+            .ok_or_else(|| format!("no other session of the account is {session}"))?;
+        functions::terminate_session(found.id, client_id)
             .await
             .map_err(public_error)
     }
