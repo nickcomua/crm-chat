@@ -443,7 +443,7 @@ pub async fn edits(w: &mut World, a: Args) -> Result<()> {
         w.a.edits()
             .ok_or_else(|| anyhow!("the network has no edit"))?;
     let message = a.msg(0)?;
-    let (chat, found) = w.find(&message).await?;
+    let (chat, found) = w.find_arrived(&message).await?;
     let text = a.text(1).to_owned();
     edits
         .edit_message(&w.aid, &chat, &found.id, &w.tag(&text))
@@ -461,7 +461,7 @@ pub async fn deletes(w: &mut World, a: Args) -> Result<()> {
     let deletes =
         w.a.deletes()
             .ok_or_else(|| anyhow!("the network has no delete"))?;
-    let (chat, found) = w.find(&a.msg(0)?).await?;
+    let (chat, found) = w.find_arrived(&a.msg(0)?).await?;
     deletes
         .delete_messages(&w.aid, &chat, &[found.id], true)
         .await?;
@@ -499,7 +499,7 @@ pub async fn pins_message(w: &mut World, a: Args, pinned: bool) -> Result<()> {
     let pins =
         w.a.message_pins()
             .ok_or_else(|| anyhow!("the network has no pinMessages"))?;
-    let (chat, found) = w.find(&a.msg(0)?).await?;
+    let (chat, found) = w.find_arrived(&a.msg(0)?).await?;
     pins.set_message_pinned(&w.aid, &chat, &found.id, pinned)
         .await?;
     Ok(())
@@ -563,7 +563,7 @@ pub async fn typing(w: &mut World, a: Args, activity: Activity) -> Result<()> {
 }
 
 pub async fn plays(w: &mut World, a: Args) -> Result<()> {
-    let (chat, found) = w.find(&a.msg(0)?).await?;
+    let (chat, found) = w.find_arrived(&a.msg(0)?).await?;
     let media = found
         .media
         .clone()
@@ -582,7 +582,7 @@ pub async fn opens(w: &mut World, a: Args) -> Result<()> {
     let secret =
         w.a.secret_media()
             .ok_or_else(|| anyhow!("the network has no secretMedia"))?;
-    let (chat, found) = w.find(&a.msg(0)?).await?;
+    let (chat, found) = w.find_arrived(&a.msg(0)?).await?;
     let opened = secret.open_secret(&w.aid, &chat, &found.id).await?;
     if let Some(media) = opened.media.or(found.media) {
         w.a.file_path(&w.aid, media.file_id).await?;
@@ -594,7 +594,7 @@ pub async fn translates(w: &mut World, a: Args) -> Result<()> {
     let translate =
         w.a.translation()
             .ok_or_else(|| anyhow!("the network has no translate"))?;
-    let (chat, found) = w.find(&a.msg(0)?).await?;
+    let (chat, found) = w.find_arrived(&a.msg(0)?).await?;
     let translation = translate.translate(&w.aid, &chat, &found.id, "en").await?;
     w.translation = Some(translation.text);
     Ok(())
@@ -924,7 +924,7 @@ pub async fn comments(w: &mut World, a: Args) -> Result<()> {
         w.a.comments()
             .ok_or_else(|| anyhow!("the network has no comments"))?;
     let message = a.msg(1)?;
-    let (chat, post) = w.find(&message).await?;
+    let (chat, post) = w.find_arrived(&message).await?;
     let thread = comments.comment_thread(&w.aid, &chat, &post.id).await?;
     w.a.send_message(
         &w.aid,

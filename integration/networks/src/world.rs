@@ -317,6 +317,11 @@ impl World {
         if let Some(other) = &run.elsewhere {
             let _ = other.network.restore().await;
             ready(other.network.as_ref(), &other.id, run.connect).await;
+            // A device in the background: it does not keep A online, which
+            // the presence and ghost scenarios check.
+            if let Some(status) = other.network.online_status() {
+                let _ = status.set_online(&other.id, false).await;
+            }
         }
         let elsewhere = run
             .elsewhere
@@ -555,9 +560,27 @@ impl World {
     }
 
     /// [`find`](Self::find) for A acting on a message: B's message may still
-    /// be on its way to A (a real network delivers in a second or two).
+    /// be on its way to A (a real network delivers in a second or two), and
+    /// A's own still being sent, under an id the network replaces once it is
+    /// (Telegram's): it is waited for, and taken as it is if it stays so.
     pub async fn find_arrived(&self, message: &MsgRef) -> Result<(String, Message)> {
-        crate::eventually!(ARRIVAL, { self.find(message).await })
+        if !self.online {
+            // Offline, what is being sent stays so: nothing to wait for.
+            return self.find(message).await;
+        }
+        let sent = crate::eventually!(ARRIVAL, {
+            let (chat, found) = self.find(message).await?;
+            anyhow::ensure!(
+                found.sending != Some(crm_chat_core::Sending::Pending),
+                "{:?} is still being sent",
+                found.text
+            );
+            Ok((chat, found))
+        });
+        match sent {
+            Ok(found) => Ok(found),
+            Err(_) => self.find(message).await,
+        }
     }
 
     /// Picks `message` out of a history page of `chat_id`.
