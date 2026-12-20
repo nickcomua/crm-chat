@@ -25,5 +25,9 @@ wasm-bindgen = "0.2.129"
 wasm-bindgen-futures = "0.4.79"
 js-sys = "0.3.106"
 
+[features]
+# Test hooks of the network contract (`drop_connections`), for the network half.
+testing = ["crm-chat-network/testing"]
+
 [dev-dependencies]
 log = "0.4"

@@ -323,6 +323,25 @@ impl Client {
             .map_err(public_error)
     }
 
+    /// Takes the account's network away for a few seconds, as a lost
+    /// network does, and gives it back (`networkTypeNone`, then
+    /// `networkTypeOther`): TDLib reports waiting for the network, holds
+    /// what is sent meanwhile, and connects again by itself. TDLib owns its
+    /// sockets, so this is how a test drops them (the network half's
+    /// `drop_connections`).
+    #[cfg(all(feature = "testing", not(target_os = "emscripten")))]
+    pub async fn drop_connections(&self, id: &str) -> Result<(), String> {
+        let client_id = self.ready_client(id)?;
+        functions::set_network_type(Some(enums::NetworkType::None), client_id)
+            .await
+            .map_err(public_error)?;
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+            let _ = functions::set_network_type(Some(enums::NetworkType::Other), client_id).await;
+        });
+        Ok(())
+    }
+
     /// The chat's pinned message, the newest one when several are; None
     /// when nothing is pinned.
     pub async fn pinned_message(&self, id: &str, chat_id: &str) -> Result<Option<Message>, String> {

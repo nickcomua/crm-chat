@@ -225,6 +225,11 @@ impl Network for Telegram {
         Ok(self.client.network_changed(id).await?)
     }
 
+    #[cfg(all(feature = "testing", not(target_os = "emscripten")))]
+    async fn drop_connections(&self, id: &str) -> Result<()> {
+        Ok(self.client.drop_connections(id).await?)
+    }
+
     async fn chat_previews(&self, id: &str) -> Result<Vec<ChatPreview>> {
         let mut previews = self.client.chat_previews(id).await?;
         // What was read here in ghost mode shows read until more comes.
