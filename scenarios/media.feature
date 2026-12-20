@@ -69,11 +69,13 @@ Feature: Photos, videos, voice messages and files
     When B sends a voice message of 10 seconds
     Then A receives a voice message of 10 seconds from B in the chat with B
 
+  # Each photo of an album is a message of its own, and Telegram (as WhatsApp)
+  # counts each unread.
   @needs:albums
   Scenario: An album arrives as one group
     When B sends an album of 3 photos
     Then A receives an album of 3 photos from B in the chat with B
-    And the chat with B shows 1 unread
+    And the chat with B shows 3 unread
 
   @needs:largeFiles
   Scenario: A big file downloads whole, with progress on the way
