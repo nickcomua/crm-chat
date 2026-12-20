@@ -538,10 +538,13 @@ pub async fn sees(w: &mut World, a: Args, from_a: bool) -> Result<()> {
     let since = w.action_at;
     eventually!(a.bound(), {
         let (_, found) = w.find(&message).await?;
+        // Everything in A's own notes is A's: Telegram marks a message A
+        // forwarded there from B incoming, shown as its origin's.
+        let mine = found.outgoing || (chat == ChatRef::Notes && found.forward.is_some());
         ensure!(
-            found.outgoing == from_a,
+            mine == from_a,
             "{text:?} is {}",
-            if found.outgoing { "A's" } else { "not A's" }
+            if mine { "A's" } else { "not A's" }
         );
         if !from_a {
             ensure!(
