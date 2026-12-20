@@ -89,6 +89,9 @@ const viewerAt = w =>
 /** The viewer's own video controls. */
 const viewerControls = w => w.page.getByRole('dialog', { name: 'Media viewer' }).getByRole('group', { name: 'Video controls' })
 
+/** The record button, as voice or video. */
+const recordButton = w => w.page.getByRole('button', { name: /^Record (voice|video) message$/ })
+
 const bubbleWith = (w, text) => bubbleWhere(w, m => m.text === text || m.all.includes(text))
 
 const rowOfB = async w => {
@@ -763,13 +766,23 @@ export const uiOnly = [
     await bars.nth(Math.floor((await bars.count()) / 2)).click()
   }],
   [/^the waveform fills as it plays$/u, async w => eventually(DEFAULT, async () => (await w.page.locator('.tg-open-chat .tg-listen-voice').first().locator('.tg-wave-played').count()) > 0, 'the waveform fills')],
-  [/^A clicks the record button$/u, async w => w.page.getByRole('button', { name: 'Record voice message' }).click()],
+  [/^A clicks the record button$/u, async w => recordButton(w).click()],
   [/^A holds the record button( and locks it| and drags it far to the left)?$/u, async (w, a) => {
-    if (a.text(0) === ' and locks it') await holdAndLock(w.page, w.page.getByRole('button', { name: 'Record voice message' }))
-    else throw new Error('not bound in the UI half yet: holding the record button without locking it')
+    const how = a.text(0) ?? ''
+    if (how === ' and locks it') return holdAndLock(w.page, recordButton(w))
+    // Held down, past the hold: it records until let go.
+    const box = await recordButton(w).boundingBox()
+    if (box === null) throw new Error('the record button is not on screen')
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    w.held = await w.page.pointer('mouse')
+    await w.held.down(x, y)
+    await delay(600)
+    // Far to the left: past where letting go cancels.
+    if (how === ' and drags it far to the left') await w.held.move(x - 200, y, 8)
   }],
   [/^the recording shows the microphone level$/u, async w => w.page.locator('.tg-recording-level').first().waitFor({ timeout: DEFAULT })],
-  [/^the recording says "Release to cancel"$/u, pending('the recording while dragged left')],
+  [/^the recording says "Release to cancel"$/u, async w => eventually(DEFAULT, async () => (await w.pageText()).includes('Release to cancel') ? true : { seen: await w.pageText() }, 'Release to cancel')],
   [/^the bar counts the time, with Cancel$/u, async w => w.page.getByRole('status', { name: 'Recording voice message' }).waitFor({ timeout: DEFAULT })],
   [/^A records for (\d+) seconds and taps Send$/u, async (w, a) => {
     // A recording held and locked by the step before goes on; else one starts.
@@ -779,11 +792,34 @@ export const uiOnly = [
     await delay(a.n(0) * 1000)
     await w.page.getByRole('button', { name: 'Send voice message' }).click()
   }],
-  [/^the record button records a round video message(, or A is told this shell cannot record one)?$/u, pending('recording a round video message')],
-  [/^a circle over the thread shows the camera$/u, pending('the round video recorder')],
-  [/^the circle goes$/u, pending('the round video recorder')],
-  [/^the camera and microphone are off$/u, pending('the camera and microphone')],
-  [/^A is told there is no camera$/u, pending('no camera')],
+  [/^the record button records a round video message(, or A is told this shell cannot record one)?$/u, async (w, a) => {
+    const video = w.page.getByRole('button', { name: 'Record video message', exact: true })
+    const cannot = 'Video messages cannot be recorded here'
+    if (a.text(0) === undefined || a.text(0) === '') {
+      // Set up: one click switches the button from voice to video.
+      if ((await video.count()) === 0) await recordButton(w).click()
+    }
+    await eventually(DEFAULT, async () => {
+      if ((await video.count()) > 0) return true
+      const text = await w.pageText()
+      return a.text(0) && text.includes(cannot) ? true : { seen: text }
+    }, 'the record button records a round video message')
+  }],
+  [/^a circle over the thread shows the camera$/u, async w => eventually(DEFAULT, async () => {
+    const seen = await w.page.evaluate(() => {
+      const video = document.querySelector('.tg-round-recorder video')
+      return video === null ? null : { width: video.videoWidth, live: video.srcObject?.getVideoTracks().some(t => t.readyState === 'live') ?? false }
+    })
+    return seen?.live && seen.width > 0 ? true : { seen: seen ?? (await w.pageText()) }
+  }, 'the camera in a circle')],
+  [/^the circle goes$/u, async w => eventually(DEFAULT, async () => (await w.page.locator('.tg-round-recorder').count()) === 0, 'the circle goes')],
+  [/^the camera and microphone are off$/u, async w => eventually(DEFAULT, async () => {
+    // No element of the page holds a live camera or microphone track.
+    const live = await w.page.evaluate(() =>
+      [...document.querySelectorAll('video, audio')].flatMap(el => el.srcObject?.getTracks?.() ?? []).filter(t => t.readyState === 'live').map(t => t.kind))
+    return live.length === 0 ? true : { seen: live }
+  }, 'the camera and microphone are off')],
+  [/^A is told there is no camera$/u, async w => eventually(DEFAULT, async () => (await w.pageText()).includes('No camera to record a video message with.') ? true : { seen: await w.pageText() }, 'told there is no camera')],
   [/^A saves B's last document$/u, async w => {
     // The document B sent, by its id in the mock's record, once it shows
     // (the chat's older text messages from B are no documents).
