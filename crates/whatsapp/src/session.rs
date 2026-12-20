@@ -494,6 +494,14 @@ impl Inner {
         self.set_own(own);
         self.emit(Update::Connection(Connection::Ready));
         crate::push::on_connected(self, client);
+        // What went out as the connection dropped goes out again.
+        let inner = self.clone();
+        let resend = client.clone();
+        tokio::spawn(async move {
+            if let Err(error) = live::resend_pending(&inner, &resend).await {
+                log::warn!("whatsapp: sending again: {error}");
+            }
+        });
         if self.titles_fetched.swap(true, Ordering::Relaxed) {
             return Ok(());
         }
@@ -564,6 +572,7 @@ impl EventHandler for Forward {
             EventKind::ConnectFailure,
             EventKind::Messages,
             EventKind::Receipt,
+            EventKind::ServerAck,
             EventKind::GroupUpdate,
             EventKind::ContactUpdate,
             EventKind::SelfPushNameUpdated,

@@ -524,6 +524,54 @@ impl Db<'_> {
         Ok(changed)
     }
 
+    /// The server took the message this client sent under `id`: a pending
+    /// one is sent now. Returns it when it was pending.
+    pub fn acked(&self, id: &str) -> rusqlite::Result<Option<MessageRow>> {
+        let changed = self.0.execute(
+            "UPDATE message SET receipt = ?2 WHERE id = ?1 AND from_me = 1 AND receipt = ?3",
+            params![id, Receipt::Sent.code(), Receipt::Pending.code()],
+        )?;
+        if changed == 0 {
+            return Ok(None);
+        }
+        self.0
+            .query_row(
+                &format!("SELECT {MESSAGE_COLUMNS} FROM message WHERE id = ?1 AND from_me = 1"),
+                [id],
+                message_row,
+            )
+            .optional()
+    }
+
+    /// What this client sent since `since` (Unix seconds) that the server has
+    /// not taken yet, oldest first.
+    pub fn pending(&self, since: i64) -> rusqlite::Result<Vec<MessageRow>> {
+        let mut statement = self.0.prepare(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM message \
+             WHERE from_me = 1 AND receipt = ?1 AND ts >= ?2 ORDER BY ts, id"
+        ))?;
+        let rows = statement.query_map(params![Receipt::Pending.code(), since], message_row)?;
+        rows.collect()
+    }
+
+    /// The body a message went out with (the send adds to what it was given).
+    pub fn set_body(&self, chat: &str, id: &str, body: &[u8]) -> rusqlite::Result<()> {
+        self.0.execute(
+            "UPDATE message SET body = ?3 WHERE chat = ?1 AND id = ?2",
+            params![chat, id, body],
+        )?;
+        Ok(())
+    }
+
+    /// Takes away a message that never went out.
+    pub fn remove_message(&self, chat: &str, id: &str) -> rusqlite::Result<()> {
+        self.0.execute(
+            "DELETE FROM message WHERE chat = ?1 AND id = ?2",
+            params![chat, id],
+        )?;
+        Ok(())
+    }
+
     // --- Reactions ---
 
     /// One person's reaction on a message; "" takes it back. A reaction
@@ -824,6 +872,34 @@ mod tests {
                 assert_eq!(db.raise_receipt("c", &ids, Receipt::Read)?, ids);
                 assert!(db.raise_receipt("c", &ids, Receipt::Delivered)?.is_empty());
                 assert_eq!(db.message("c", "x")?.unwrap().receipt, Receipt::Read);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn a_pending_message_is_sent_once_acked() {
+        let store = Store::memory();
+        store
+            .write(|db| {
+                for (id, ts) in [("old", 1), ("p", 100), ("q", 200)] {
+                    let mut mine = message("c", id, ts);
+                    mine.from_me = true;
+                    mine.receipt = Receipt::Pending;
+                    db.insert_message(&mine)?;
+                }
+                let pending = |db: &Db<'_>| -> rusqlite::Result<Vec<String>> {
+                    Ok(db.pending(50)?.into_iter().map(|row| row.id).collect())
+                };
+                assert_eq!(pending(db)?, ["p", "q"]);
+                // A delivery receipt before the ack also ends the wait.
+                db.raise_receipt("c", &["q".to_owned()], Receipt::Delivered)?;
+                assert_eq!(db.acked("p")?.unwrap().receipt, Receipt::Sent);
+                assert!(db.acked("p")?.is_none(), "acked once");
+                assert!(db.acked("q")?.is_none(), "already further");
+                assert!(pending(db)?.is_empty());
+                db.remove_message("c", "old")?;
+                assert!(db.message("c", "old")?.is_none());
                 Ok(())
             })
             .unwrap();

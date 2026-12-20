@@ -143,7 +143,7 @@ fn media_kind(kind: MediaKind) -> core::MediaKind {
 /// WhatsApp's ticks as the page draws them: a played voice message is read.
 fn receipt(receipt: model::Receipt) -> core::Receipt {
     match receipt {
-        model::Receipt::None => core::Receipt::None,
+        model::Receipt::Pending | model::Receipt::None => core::Receipt::None,
         model::Receipt::Sent => core::Receipt::Sent,
         model::Receipt::Delivered => core::Receipt::Delivered,
         model::Receipt::Read | model::Receipt::Played => core::Receipt::Read,
@@ -297,6 +297,7 @@ impl Live {
             edited: message.edited,
             reactions: reactions(&message.reactions),
             deleted: message.deleted,
+            sending: (message.receipt == model::Receipt::Pending).then_some(core::Sending::Pending),
             ..core::Message::default()
         })
     }

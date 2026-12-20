@@ -295,8 +295,75 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
             }
             Ok(())
         }
+        Event::ServerAck(ack) => on_ack(inner, ack),
         _ => Ok(()),
     }
+}
+
+/// How long a message this client sent stays worth sending again: older
+/// ones stay pending.
+const RESEND_WITHIN: i64 = 24 * 60 * 60;
+
+/// The server has a message this client sent: it is sent, not pending.
+fn on_ack(
+    inner: &Arc<Inner>,
+    ack: &whatsapp_rust::wacore::types::events::ServerAck,
+) -> Result<(), Error> {
+    if ack.class.as_deref().is_some_and(|class| class != "message") {
+        return Ok(());
+    }
+    if let Some(error) = &ack.error {
+        log::warn!("whatsapp: the server refused message {}: {error}", ack.id);
+        return Ok(());
+    }
+    let sent = inner
+        .store
+        .write(|db| {
+            let Some(row) = db.acked(&ack.id)? else {
+                return Ok(None);
+            };
+            let Some(chat) = db.chat(&row.chat)? else {
+                return Ok(None);
+            };
+            Ok(Some((
+                view::message(db, &row, chat.kind)?,
+                view::chat(db, &chat)?,
+            )))
+        })
+        .map_err(store_error)?;
+    if let Some((message, chat)) = sent {
+        inner.emit(Update::Sent {
+            message: Box::new(message),
+        });
+        inner.emit(Update::Chat { chat });
+    }
+    Ok(())
+}
+
+/// Sends again, under their own ids, the messages this client sent that the
+/// server never acked (the connection dropped as they went out). The other
+/// side keeps one of each.
+pub async fn resend_pending(inner: &Arc<Inner>, client: &Arc<Client>) -> Result<(), Error> {
+    let now = view::now();
+    let pending = inner
+        .store
+        .read(|db| db.pending(now - RESEND_WITHIN))
+        .map_err(store_error)?;
+    for row in pending {
+        let (Some(jid), Ok(message), Ok(id)) = (
+            ids::parse(&row.chat),
+            codec::message_decode(&row.body),
+            whatsapp_rust::MessageId::new(&row.id),
+        ) else {
+            continue;
+        };
+        let request = whatsapp_rust::SendRequest::new(&jid, message)
+            .with_options(whatsapp_rust::SendOptions::default().with_message_id(id));
+        if let Err(error) = client.send(request).await {
+            log::warn!("whatsapp: sending {} again: {error}", row.id);
+        }
+    }
+    Ok(())
 }
 
 /// A mute's end as WhatsApp's app state gives it (milliseconds, -1 for

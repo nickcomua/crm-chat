@@ -814,36 +814,56 @@ impl WhatsApp {
         Ok(Some(build_quote_context(reply_to, &author, &quoted)))
     }
 
-    /// Sends a message and keeps it as sent.
+    /// Sends a message. It is kept as pending until the server acks it
+    /// ([`Update::Sent`] then), and sent again under the same id when the
+    /// connection drops first: writing it to the socket is no proof it got
+    /// out.
     async fn send(&self, chat_id: &str, message: wa::Message) -> Result<Message, Error> {
         let client = self.ready_client().await?;
         let jid = parse_chat(chat_id)?;
         let own = self.inner.own();
         let kind =
             ids::chat_kind(&jid, &own.jids()).ok_or_else(|| Error::NoChat(chat_id.to_owned()))?;
-        // A first message to a person makes the dialog.
-        self.inner
-            .store
-            .write(|db| db.ensure_chat(chat_id, kind))
-            .map_err(store_error)?;
-        let sent = client.send_message(jid, message).await.map_err(wa_error)?;
+        let id = client.generate_message_id();
         let row = MessageRow {
             chat: chat_id.to_owned(),
-            id: sent.message_id.as_str().to_owned(),
+            id: id.as_str().to_owned(),
             sender: String::new(),
             from_me: true,
             ts: view::now(),
-            receipt: Receipt::Sent,
+            receipt: Receipt::Pending,
             edited_text: None,
             deleted: false,
             server_id: None,
-            body: codec::message_to_vec(&sent.message),
+            body: codec::message_to_vec(&message),
+        };
+        // Kept before it goes out: the ack can come before the send returns.
+        // A first message to a person makes the dialog.
+        self.inner
+            .store
+            .write(|db| {
+                db.ensure_chat(chat_id, kind)?;
+                db.insert_message(&row)
+            })
+            .map_err(store_error)?;
+        let request = whatsapp_rust::SendRequest::new(&jid, message)
+            .with_options(whatsapp_rust::SendOptions::default().with_message_id(id));
+        let sent = match client.send(request).await {
+            Ok(sent) => sent,
+            Err(error) => {
+                let _ = self
+                    .inner
+                    .store
+                    .write(|db| db.remove_message(chat_id, &row.id));
+                return Err(wa_error(error));
+            }
         };
         let (message, chat) = self
             .inner
             .store
             .write(|db| {
-                db.insert_message(&row)?;
+                db.set_body(chat_id, &row.id, &codec::message_to_vec(&sent.message))?;
+                let row = db.message(chat_id, &row.id)?.unwrap_or(row.clone());
                 if let Some(mut chat) = db.chat(chat_id)? {
                     chat.unread = 0;
                     chat.marked_unread = false;
@@ -857,9 +877,7 @@ impl WhatsApp {
                 Ok((view::message(db, &row, kind)?, chat))
             })
             .map_err(store_error)?;
-        self.inner.emit(Update::Sent {
-            message: Box::new(message.clone()),
-        });
+        // Update::Sent comes with the server's ack (live::on_ack).
         if let Some(chat) = chat {
             self.inner.emit(Update::Chat { chat });
         }
