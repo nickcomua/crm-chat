@@ -176,7 +176,17 @@ fn consumer_content(bytes: &[u8]) -> Result<Content, Error> {
             })?
         }
         Some(C::VideoMessage(m)) => {
-            media_content(MediaKind::Video, m.video, text(m.caption), None, |b| {
+            // A GIF is a video played as one (`gifPlayback`).
+            let gif = m
+                .video
+                .as_ref()
+                .and_then(|s| s.payload.as_deref())
+                .and_then(|b| decode::<mt::VideoTransport>(b, "VideoTransport").ok())
+                .and_then(|t| t.ancillary)
+                .and_then(|a| a.gif_playback)
+                .unwrap_or(false);
+            let kind = if gif { MediaKind::Animation } else { MediaKind::Video };
+            media_content(kind, m.video, text(m.caption), None, |b| {
                 let t: mt::VideoTransport = decode(b, "VideoTransport")?;
                 let ancillary = t.ancillary.unwrap_or_default();
                 Ok((
@@ -401,6 +411,7 @@ pub fn consumer_bytes(outgoing: &Outgoing<'_>) -> Vec<u8> {
                                 integral: Some(mt::VideoTransportIntegral { transport }),
                                 ancillary: Some(mt::VideoTransportAncillary {
                                     seconds: Some(media.seconds),
+                                    gif_playback: Some(media.kind == MediaKind::Animation),
                                     height: Some(media.height),
                                     width: Some(media.width),
                                     ..Default::default()
@@ -552,6 +563,37 @@ mod tests {
             tag.to_vec(),
             hex("b83248d4effff869119bceddf5da5ec58c3f3c197d786ff15140543a81114144")
         );
+    }
+
+    #[test]
+    fn a_gif_and_a_caption_round_trip() {
+        let media = UploadedMedia {
+            kind: MediaKind::Animation,
+            encrypted: crate::e2ee::media::EncryptedMedia {
+                direct_path: "/v/x".into(),
+                media_key: vec![1; 32],
+                file_sha256: vec![2; 32],
+                file_enc_sha256: vec![3; 32],
+                media_type: MediaType::Video,
+                object_id: None,
+            },
+            direct_path: "/v/x".into(),
+            object_id: None,
+            size: 10,
+            mime: "video/mp4".into(),
+            name: "gif.mp4".into(),
+            width: 2,
+            height: 2,
+            seconds: 1,
+            key_timestamp: 0,
+            caption: "a caption".into(),
+        };
+        let (application, _) = application_bytes(consumer_bytes(&Outgoing::Media(&media)), None);
+        let app = parse_application(&application).unwrap();
+        let Content::Media { media, caption } = app.content else {
+            panic!("not media: {:?}", app.content);
+        };
+        assert_eq!((media.kind, caption.as_str()), (MediaKind::Animation, "a caption"));
     }
 
     #[test]
