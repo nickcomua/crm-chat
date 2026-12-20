@@ -32,18 +32,64 @@ pub async fn has_chat_with_b(w: &mut World, _: Args) -> Result<()> {
         w.come_online(false).await?;
     }
     let id = w.a_chat(&ChatRef::Direct).await?;
-    eventually!(w.run.connect, {
-        let rows = w.previews().await?;
-        ensure!(
-            rows.iter().any(|row| row.id == id),
-            "A's chat list has no chat {id} with B"
-        );
-        Ok(())
+    let row = eventually!(w.run.connect, {
+        w.previews()
+            .await?
+            .into_iter()
+            .find(|row| row.id == id)
+            .ok_or_else(|| anyhow!("A's chat list has no chat {id} with B"))
     })?;
+    fresh(w, &row).await?;
     use crm_chat_network::peer::Peer;
     w.b.view(&crm_chat_network::peer::Conversation::Direct)
         .await
         .context("B's chat with A")?;
+    Ok(())
+}
+
+/// A real chat keeps what earlier scenarios left in it: each starts read,
+/// unmuted, not marked unread and with nothing pinned, as a fresh chat
+/// would be.
+async fn fresh(w: &World, row: &crm_chat_core::ChatPreview) -> Result<()> {
+    let id = &row.id;
+    let pins = w.a.message_pins().is_some();
+    if !(row.marked_unread || row.unread > 0 || row.muted || pins) {
+        return Ok(());
+    }
+    // The list may be what the client kept from before: telling the network
+    // waits until it is connected.
+    let _ = eventually!(w.run.connect, {
+        let state = w.connection().await?;
+        ensure!(
+            state == crm_chat_core::Connection::Ready,
+            "A's connection is {state:?}"
+        );
+        Ok(())
+    });
+    // The mark first, as `A reads` does.
+    if row.marked_unread {
+        if let Some(marks) = w.a.mark_unread() {
+            marks.set_chat_read(&w.aid, id, true).await?;
+        }
+    }
+    if row.unread > 0 {
+        let history = w.history(id).await?;
+        w.a.mark_read(&w.aid, id, &incoming(&history)).await?;
+    }
+    if row.muted {
+        if let Some(mute) = w.a.mute() {
+            mute.set_muted(&w.aid, id, false).await?;
+        }
+    }
+    if let Some(pins) = w.a.message_pins() {
+        for _ in 0..5 {
+            let Some(pinned) = pins.pinned_message(&w.aid, id).await? else {
+                break;
+            };
+            pins.set_message_pinned(&w.aid, id, &pinned.id, false)
+                .await?;
+        }
+    }
     Ok(())
 }
 
@@ -74,6 +120,7 @@ pub async fn in_group(w: &mut World, a: Args, forum: bool) -> Result<()> {
             .ok_or_else(|| anyhow!("A is not in a group titled {title:?}"))
     })?;
     ensure!(!forum || row.forum, "{title:?} is not a forum");
+    fresh(w, &row).await?;
     let chat = ChatRef::Group(a.text(0).to_owned());
     w.b_chat(&chat).await.context("B is not in it")?;
     Ok(())
@@ -234,6 +281,24 @@ pub async fn reads(w: &mut World, a: Args) -> Result<()> {
             Ok(())
         });
     }
+    // A chat marked unread by hand: reading it clears the mark, as the
+    // shells do on opening it (not in ghost mode, where nothing is told).
+    // Looked at first: the client may clear its own mark on reading, but
+    // not the network's.
+    let marks = w.a.mark_unread().filter(|_| !w.ghost);
+    let marked = match marks {
+        Some(_) => w
+            .previews()
+            .await?
+            .iter()
+            .any(|row| row.id == chat && row.marked_unread),
+        None => false,
+    };
+    // The mark goes first: a client may take reading as clearing its own
+    // mark, and then not tell the network.
+    if let (Some(marks), true) = (marks, marked) {
+        marks.set_chat_read(&w.aid, &chat, true).await?;
+    }
     let history = w.history(&chat).await?;
     w.a.mark_read(&w.aid, &chat, &incoming(&history)).await?;
     Ok(())
@@ -277,6 +342,16 @@ pub async fn sends(w: &mut World, a: Args, how: Send) -> Result<()> {
         }
     };
     send_text(w, &chat_ref, &text, None, &options).await?;
+    if matches!(how, Send::Plain) && w.online {
+        // What comes next is ordered after it: wait until the network has
+        // it (a real network numbers messages as they reach it).
+        let _ = w
+            .find_arrived(&MsgRef {
+                what: Named::Text(text.clone()),
+                chat: Some(chat_ref.clone()),
+            })
+            .await;
+    }
     Ok(())
 }
 
@@ -457,7 +532,7 @@ pub async fn edits(w: &mut World, a: Args) -> Result<()> {
         w.a.edits()
             .ok_or_else(|| anyhow!("the network has no edit"))?;
     let message = a.msg(0)?;
-    let (chat, found) = w.find(&message).await?;
+    let (chat, found) = w.find_arrived(&message).await?;
     let text = a.text(1).to_owned();
     edits
         .edit_message(&w.aid, &chat, &found.id, &w.tag(&text))
@@ -475,7 +550,7 @@ pub async fn deletes(w: &mut World, a: Args) -> Result<()> {
     let deletes =
         w.a.deletes()
             .ok_or_else(|| anyhow!("the network has no delete"))?;
-    let (chat, found) = w.find(&a.msg(0)?).await?;
+    let (chat, found) = w.find_arrived(&a.msg(0)?).await?;
     deletes
         .delete_messages(&w.aid, &chat, &[found.id], true)
         .await?;
@@ -513,7 +588,7 @@ pub async fn pins_message(w: &mut World, a: Args, pinned: bool) -> Result<()> {
     let pins =
         w.a.message_pins()
             .ok_or_else(|| anyhow!("the network has no pinMessages"))?;
-    let (chat, found) = w.find(&a.msg(0)?).await?;
+    let (chat, found) = w.find_arrived(&a.msg(0)?).await?;
     pins.set_message_pinned(&w.aid, &chat, &found.id, pinned)
         .await?;
     Ok(())
@@ -577,7 +652,7 @@ pub async fn typing(w: &mut World, a: Args, activity: Activity) -> Result<()> {
 }
 
 pub async fn plays(w: &mut World, a: Args) -> Result<()> {
-    let (chat, found) = w.find(&a.msg(0)?).await?;
+    let (chat, found) = w.find_arrived(&a.msg(0)?).await?;
     let media = found
         .media
         .clone()
@@ -596,7 +671,7 @@ pub async fn opens(w: &mut World, a: Args) -> Result<()> {
     let secret =
         w.a.secret_media()
             .ok_or_else(|| anyhow!("the network has no secretMedia"))?;
-    let (chat, found) = w.find(&a.msg(0)?).await?;
+    let (chat, found) = w.find_arrived(&a.msg(0)?).await?;
     let opened = secret.open_secret(&w.aid, &chat, &found.id).await?;
     if let Some(media) = opened.media.or(found.media) {
         w.a.file_path(&w.aid, media.file_id).await?;
@@ -608,7 +683,7 @@ pub async fn translates(w: &mut World, a: Args) -> Result<()> {
     let translate =
         w.a.translation()
             .ok_or_else(|| anyhow!("the network has no translate"))?;
-    let (chat, found) = w.find(&a.msg(0)?).await?;
+    let (chat, found) = w.find_arrived(&a.msg(0)?).await?;
     let translation = translate.translate(&w.aid, &chat, &found.id, "en").await?;
     w.translation = Some(translation.text);
     Ok(())
@@ -619,23 +694,73 @@ fn search(w: &World) -> Result<&dyn crm_chat_network::Search> {
         .ok_or_else(|| anyhow!("the network has no search"))
 }
 
+/// The texts this scenario sent that a search for `query` should find
+/// (`from_b`: only B's).
+fn searched_for(w: &World, query: &str, from_b: bool) -> Vec<String> {
+    w.sent_in
+        .keys()
+        .filter(|text| text.contains(query) && (!from_b || w.b_sent_in.contains_key(*text)))
+        .cloned()
+        .collect()
+}
+
+/// A real network's search finds a message a few seconds after it was
+/// sent: searches again until it finds all of `texts`, then takes what it
+/// finds.
+async fn search_settled<F, Fut>(
+    w: &World,
+    texts: &[String],
+    search: F,
+) -> Result<Vec<(String, crm_chat_core::Message)>>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<(String, crm_chat_core::Message)>>>,
+{
+    let settled = eventually!(crate::world::ARRIVAL, {
+        let found = search().await?;
+        let missing = texts
+            .iter()
+            .filter(|text| !found.iter().any(|(_, m)| w.is(&m.text, text)))
+            .count();
+        ensure!(missing == 0, "{missing} not found yet");
+        Ok(found)
+    });
+    match settled {
+        Ok(found) => Ok(found),
+        Err(_) => search().await,
+    }
+}
+
 pub async fn searches_chat(w: &mut World, a: Args, _: bool) -> Result<()> {
     let chat = w.a_chat(&a.chat(0)?).await?;
-    let found = search(w)?
-        .search_chat_messages(&w.aid, &chat, a.text(1))
-        .await?;
-    w.found = Some(found.into_iter().map(|m| (chat.clone(), m)).collect());
+    let texts = searched_for(w, a.text(1), false);
+    let search = search(w)?;
+    let found = search_settled(w, &texts, || async {
+        Ok(search
+            .search_chat_messages(&w.aid, &chat, a.text(1))
+            .await?
+            .into_iter()
+            .map(|m| (chat.clone(), m))
+            .collect())
+    })
+    .await?;
+    w.found = Some(found);
     Ok(())
 }
 
 pub async fn searches_all(w: &mut World, a: Args) -> Result<()> {
-    let found = search(w)?.search_messages(&w.aid, a.text(0)).await?;
-    w.found = Some(
-        found
+    let texts = searched_for(w, a.text(0), false);
+    let search = search(w)?;
+    let found = search_settled(w, &texts, || async {
+        Ok(search
+            .search_messages(&w.aid, a.text(0))
+            .await?
             .into_iter()
             .map(|found| (found.chat_id, found.message))
-            .collect(),
-    );
+            .collect())
+    })
+    .await?;
+    w.found = Some(found);
     Ok(())
 }
 
@@ -650,10 +775,17 @@ pub async fn searches_from_b(w: &mut World, a: Args, with_text: bool) -> Result<
         .or(members.first())
         .ok_or_else(|| anyhow!("the member search finds no {name:?}"))?;
     let query = if with_text { a.text(1) } else { "" };
-    let found = search
-        .search_chat_from(&w.aid, &chat, query, Some(&b.id))
-        .await?;
-    w.found = Some(found.into_iter().map(|m| (chat.clone(), m)).collect());
+    let texts = searched_for(w, query, true);
+    let found = search_settled(w, &texts, || async {
+        Ok(search
+            .search_chat_from(&w.aid, &chat, query, Some(&b.id))
+            .await?
+            .into_iter()
+            .map(|m| (chat.clone(), m))
+            .collect())
+    })
+    .await?;
+    w.found = Some(found);
     Ok(())
 }
 
@@ -805,7 +937,21 @@ pub enum Scheduled {
 }
 
 pub async fn scheduled(w: &mut World, a: Args, what: Scheduled) -> Result<()> {
-    let (chat, message) = find_scheduled(w, a.text(0)).await?;
+    // Just scheduled, it may still be on its way to the network, under an
+    // id the network replaces (Telegram's): wait, then take it as it is.
+    let waited = eventually!(crate::world::ARRIVAL, {
+        let (chat, message) = find_scheduled(w, a.text(0)).await?;
+        ensure!(
+            message.sending != Some(Sending::Pending),
+            "{:?} is still being scheduled",
+            message.text
+        );
+        Ok((chat, message))
+    });
+    let (chat, message) = match waited {
+        Ok(found) => found,
+        Err(_) => find_scheduled(w, a.text(0)).await?,
+    };
     let scheduling =
         w.a.scheduling()
             .ok_or_else(|| anyhow!("the network has no scheduling"))?;
@@ -859,6 +1005,23 @@ pub async fn sticker_pack(w: &mut World, a: Args, install: bool) -> Result<()> {
 pub async fn ghost(w: &mut World, _: Args, on: bool) -> Result<()> {
     w.a.set_ghost(&w.aid, on).await?;
     w.ghost = on;
+    if on && w.a.online_status().is_some() {
+        // A was online a moment ago (`A is online`): a real network tells B
+        // A went offline a second or two later. The checks after start once
+        // it has, or after this long.
+        use crm_chat_network::peer::Peer;
+        let _ = eventually!(Duration::from_secs(30), {
+            let view = w
+                .b
+                .view(&crm_chat_network::peer::Conversation::Direct)
+                .await?;
+            ensure!(
+                view.presence != Some(crm_chat_core::Presence::Online),
+                "B still sees A online"
+            );
+            Ok(())
+        });
+    }
     Ok(())
 }
 
@@ -938,7 +1101,7 @@ pub async fn comments(w: &mut World, a: Args) -> Result<()> {
         w.a.comments()
             .ok_or_else(|| anyhow!("the network has no comments"))?;
     let message = a.msg(1)?;
-    let (chat, post) = w.find(&message).await?;
+    let (chat, post) = w.find_arrived(&message).await?;
     let thread = comments.comment_thread(&w.aid, &chat, &post.id).await?;
     w.a.send_message(
         &w.aid,

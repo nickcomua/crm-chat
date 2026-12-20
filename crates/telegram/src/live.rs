@@ -40,8 +40,24 @@ pub(crate) fn folder_of(info: &tdlib_rs::types::ChatFolderInfo) -> Folder {
     }
 }
 
+/// A user's presence now. TDLib sends no update when an online status
+/// runs out (`expires`, as when the user's app closed without going
+/// offline): past it, the user shows offline since then, as Telegram's
+/// apps show it.
 pub fn presence(status: &enums::UserStatus) -> Presence {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i32);
+    presence_at(status, now)
+}
+
+fn presence_at(status: &enums::UserStatus, now: i32) -> Presence {
     match status {
+        enums::UserStatus::Online(online) if online.expires > 0 && online.expires <= now => {
+            Presence::Offline {
+                was_online: online.expires,
+            }
+        }
         enums::UserStatus::Online(_) => Presence::Online,
         enums::UserStatus::Offline(offline) => Presence::Offline {
             was_online: offline.was_online,
@@ -687,6 +703,20 @@ fn is_scheduled_id(id: i64) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_online_status_runs_out() {
+        use tdlib_rs::{enums, types};
+        let online = enums::UserStatus::Online(types::UserStatusOnline { expires: 100 });
+        assert_eq!(
+            super::presence_at(&online, 99),
+            crm_chat_core::Presence::Online
+        );
+        assert_eq!(
+            super::presence_at(&online, 100),
+            crm_chat_core::Presence::Offline { was_online: 100 }
+        );
+    }
 
     #[test]
     fn scheduled_ids_are_told_apart() {

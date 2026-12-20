@@ -51,6 +51,21 @@ pub fn registry() -> Vec<Entry> {
             self_test: false,
         },
         Entry {
+            // `a/`, `b/`: one account each, as `crates/messenger/examples/cli.rs`
+            // saves them (`session.json` in the directory).
+            name: "messenger",
+            open: |dir| {
+                Box::pin(async move {
+                    let root = accounts_root("messenger", &dir, "session.json")?;
+                    Ok(Arc::new(crm_chat_messenger::page::Accounts::new(
+                        root,
+                        crm_chat_messenger::ReceiptPolicy::All,
+                    )) as Arc<dyn Network>)
+                })
+            },
+            self_test: false,
+        },
+        Entry {
             // A test account's directory is one linked device (`session.db`
             // in it, as `crates/whatsapp/examples/cli.rs` links them).
             name: "whatsapp",
@@ -79,7 +94,81 @@ pub fn registry() -> Vec<Entry> {
             open: |dir| Box::pin(async move { Ok(discord(&dir)) }),
             self_test: false,
         },
+        Entry {
+            // `a/`, `b/`, …: one TDLib database each (`td.binlog` in it).
+            // Needs TG_ID and TG_HASH.
+            name: "telegram",
+            open: |dir| Box::pin(async move { telegram(&dir) }),
+            self_test: false,
+        },
     ]
+}
+
+/// The one TDLib client of the process (TDLib's receiver is one per
+/// process), on a private temporary root, with the application's
+/// credentials from `TG_ID` and `TG_HASH`. It keeps notifications, for the
+/// push scenarios.
+fn telegram_client() -> Result<(Arc<crm_chat_telegram::Client>, i32, String)> {
+    static CLIENT: std::sync::OnceLock<Arc<crm_chat_telegram::Client>> = std::sync::OnceLock::new();
+    let api_id = std::env::var("TG_ID")
+        .map_err(|_| anyhow::anyhow!("TG_ID is unset (run under secretspec)"))?
+        .trim()
+        .parse::<i32>()
+        .map_err(|_| anyhow::anyhow!("TG_ID is not a Telegram application id"))?;
+    let api_hash = std::env::var("TG_HASH")
+        .map_err(|_| anyhow::anyhow!("TG_HASH is unset (run under secretspec)"))?
+        .trim()
+        .to_owned();
+    if let Some(client) = CLIENT.get() {
+        return Ok((client.clone(), api_id, api_hash));
+    }
+    let root = std::env::temp_dir().join(format!(
+        "crm-chat-network-half-telegram-{}",
+        std::process::id()
+    ));
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&root)?;
+    let client = Arc::new(crm_chat_telegram::Client::open(root).map_err(anyhow::Error::msg)?);
+    client.enable_push();
+    Ok((CLIENT.get_or_init(|| client).clone(), api_id, api_hash))
+}
+
+/// Telegram on a test account's directory: the account (its TDLib database
+/// linked into the client's root under the directory's name, which is the
+/// account id), or, for any other directory (`login/`), the accounts it
+/// logs in, made in the client's root. Each is a network of its own on the
+/// one client, so closing one leaves the others open.
+fn telegram(dir: &Path) -> Result<Arc<dyn Network>> {
+    use crm_chat_telegram::Telegram;
+    let (client, api_id, api_hash) = telegram_client()?;
+    if !dir.join("td.binlog").is_file() {
+        return Ok(Arc::new(Telegram::accounts(client, api_id, api_hash, [])));
+    }
+    let dir = dir.canonicalize()?;
+    let name = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| anyhow::anyhow!("{} names no account", dir.display()))?
+        .to_owned();
+    let link = client.root().join(&name);
+    if !link.exists() {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&dir, &link)?;
+        #[cfg(not(unix))]
+        anyhow::bail!("linking an account directory needs a Unix system");
+    }
+    Ok(Arc::new(Telegram::accounts(
+        client,
+        api_id,
+        api_hash,
+        [name],
+    )))
 }
 
 /// The directory a network's `Accounts` is built on for `dir`. A saved

@@ -37,6 +37,7 @@ mod link_preview;
 pub mod linked;
 mod live;
 mod media;
+pub mod network;
 mod origin;
 mod outbox;
 mod parts;
@@ -59,6 +60,7 @@ pub use media::UPLOADS;
 pub use media::{
     decode_waveform, encode_waveform, Destruct, Media, MediaKind, Upload, UploadThumbnail,
 };
+pub use network::Telegram;
 pub use origin::{ForwardOrigin, ForwardTarget};
 pub use polls::{NewPoll, Poll, PollOption};
 pub use crm_chat_core::{Notice, NoticeGroup, PushAddress};
@@ -171,6 +173,10 @@ struct Shared {
     /// Notification groups per TDLib client (`push.rs`), kept only with
     /// `push`.
     notifications: Mutex<push::Notifications>,
+    /// The push address Telegram last took for each account in this
+    /// process: it keeps a session's address, so the same one is not sent
+    /// again (Telegram limits `registerDevice`).
+    registered: Mutex<std::collections::HashMap<String, PushAddress>>,
     /// The app shows notifications: TDLib keeps them (`Client::enable_push`).
     push: AtomicBool,
 }
@@ -191,6 +197,7 @@ impl Shared {
             live: Mutex::new(std::collections::HashMap::new()),
             live_tick: watch::Sender::new(0),
             notifications: Mutex::new(std::collections::HashMap::new()),
+            registered: Mutex::new(std::collections::HashMap::new()),
             push: AtomicBool::new(false),
         }
     }
@@ -369,6 +376,10 @@ fn valid_account_id(id: &str) -> Result<(), String> {
 /// Keeps Telegram's upper-case error codes. Free-text messages can echo
 /// request contents, so they become `REQUEST_FAILED`.
 fn public_error(error: types::Error) -> String {
+    // A flood wait names itself, so a caller can tell it from a refusal.
+    if let Some(wait) = backfill::retry_after(&error) {
+        return format!("FLOOD_WAIT_{}", wait.as_secs());
+    }
     let message = error.message;
     if !message.is_empty()
         && message.chars().all(|character| {
@@ -1266,6 +1277,39 @@ impl Client {
         self.ids().clear();
     }
 
+    /// Closes one account's TDLib client, as `close` does every one's.
+    pub async fn close_account(&self, id: &str) {
+        let Some(client_id) = self.ids().get(id).copied() else {
+            return;
+        };
+        let _ = functions::close(client_id).await;
+        let _ = self
+            .wait_until(client_id, OPEN_TIMEOUT, |_, phase| {
+                matches!(phase, Phase::Closed | Phase::Failed(_))
+            })
+            .await;
+        self.ids().remove(id);
+    }
+
+    /// How the account's connection stands now: TDLib's connection state
+    /// once logged in, `LoggedOut` once Telegram asks for a phone number
+    /// again.
+    pub fn connection(&self, id: &str) -> Result<Connection, String> {
+        let client_id = self.client_id(id)?;
+        Ok(match self.phase(client_id) {
+            Phase::Ready => self
+                .shared
+                .connection
+                .lock()
+                .expect("connection")
+                .get(&client_id)
+                .copied()
+                .unwrap_or(Connection::Connecting),
+            Phase::WaitPhone | Phase::Closed => Connection::LoggedOut,
+            _ => Connection::Connecting,
+        })
+    }
+
     fn ready_client(&self, id: &str) -> Result<i32, String> {
         let client_id = self.client_id(id)?;
         if !matches!(self.phase(client_id), Phase::Ready) {
@@ -1338,6 +1382,12 @@ impl Client {
             return Ok(());
         };
         backfill::stop_client(&self.shared, client_id);
+        // A new session registers its push address again.
+        self.shared
+            .registered
+            .lock()
+            .expect("registered")
+            .remove(id);
         if let Err(error) = functions::log_out(client_id).await {
             let error = public_error(error);
             if error != "REQUEST_FAILED" {
@@ -1396,11 +1446,23 @@ impl Client {
         .await
         .map_err(|_| "could not read the TDLib directory".to_owned())?;
         ids.sort();
+        self.restore_accounts(&ids, api_id, api_hash).await
+    }
+
+    /// Opens these accounts of the root alone (`restore` opens every one),
+    /// and lists those that are logged in.
+    pub async fn restore_accounts(
+        &self,
+        ids: &[String],
+        api_id: i32,
+        api_hash: &str,
+    ) -> Result<Vec<Account>, String> {
         let mut accounts = Vec::new();
         for id in ids {
+            let id = id.as_str();
             // Files a closed or reloaded page was still streaming.
-            parts::clear(&self.root.join(&id)).await;
-            let client_id = self.ensure(&id, api_id, api_hash).await?;
+            parts::clear(&self.root.join(id)).await;
+            let client_id = self.ensure(id, api_id, api_hash).await?;
             let phase = self
                 .wait_until(client_id, OPEN_TIMEOUT, |_, phase| {
                     matches!(phase, Phase::Ready | Phase::WaitPhone | Phase::Failed(_))
@@ -1410,9 +1472,9 @@ impl Client {
             if matches!(phase, Phase::Ready) {
                 // Uploads interrupted by the restart (a page reload) start
                 // over cleanly rather than through TDLib's own resume.
-                outbox::recover(&self.root.join(&id), client_id).await;
-                self.push_ready(&id, client_id).await;
-                accounts.push(self.read_account(&id, client_id).await?);
+                outbox::recover(&self.root.join(id), client_id).await;
+                self.push_ready(id, client_id).await;
+                accounts.push(self.read_account(id, client_id).await?);
             }
         }
         Ok(accounts)

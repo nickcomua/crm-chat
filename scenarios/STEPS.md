@@ -111,8 +111,8 @@ Given, where it waits for that state.
 
 | Step | Network half | UI half |
 |---|---|---|
-| `A has a chat with B` | `chat_previews(A)` has the private chat with B (test configuration names it); Peer has the chat with A | the mock's chat list has the chat with B |
-| `A and B are in the group {text}` | both accounts are members of the aliased group (made by the run when not configured) | the mock has the group with A and B in it |
+| `A has a chat with B` | `chat_previews(A)` has the private chat with B (test configuration names it); Peer has the chat with A. Leftovers of earlier scenarios are cleared: unread is marked read (`mark_read`), "marked unread", mute and a pinned message are turned off where the network has them | the mock's chat list has the chat with B |
+| `A and B are in the group {text}` | both accounts are members of the aliased group (made by the run when not configured); it starts as `A has a chat with B` starts the chat with B (read, unmuted, not marked unread, nothing pinned) | the mock has the group with A and B in it |
 | `A and B are in the forum {text}` | as for a group, a forum with the aliased topic | the mock has the forum |
 | `B is a stranger to A` | B is played by the test configuration's third account, which has never written to A (`@needs:thirdAccount`) | the mock has no chat between A and B |
 | `A is not in the channel {text}` | A leaves the channel first if it is in it | the mock has A outside the channel |
@@ -128,7 +128,7 @@ Given, where it waits for that state.
 | `A's network changes` | the testing hook drops A's connections, then `network_changed(A)` at once | the shell's online/offline events, then the mock answers again |
 | `{n} seconds pass` | wait | wait |
 | `A has {chat} open` | the harness follows A's `updates` and, for each incoming message in {chat}, calls `mark_read(A, chat, ids)` with the ids the page would send (as `markOpenRead`) | open {chat}; it stays open |
-| `A reads {chat}` | `messages(A, chat, None)` (the newest page), then `mark_read(A, chat, ids)` with every incoming id of it | open {chat} (scrolled to the newest message), then go back to the list |
+| `A reads {chat}` | `messages(A, chat, None)` (the newest page), then `mark_read(A, chat, ids)` with every incoming id of it; a chat marked unread by hand is first marked read (`set_chat_read`), as opening it does, unless in ghost mode | open {chat} (scrolled to the newest message), then go back to the list |
 | `A reads {chat} before its history loads` | `mark_read(A, chat, ids)` with the ids of the messages the client kept from before the restart, before any `messages` call | open {chat} at once after the restart, before the mock answers its history |
 | `A sends {text} to {chat}` | `send_message(A, chat, text)` | type in the message field and send |
 | `A sends {n} numbered messages {text} to {chat}` | `send_message` per message, in order | the same, typed |
@@ -156,10 +156,10 @@ Given, where it waits for that state.
 | `A plays {msg}` | `Listened::open_content(A, chat, msg)` (what playing reports; nothing in ghost mode), then the file is downloaded | play it in the thread |
 | `A opens {msg}` | as `A plays`, for a view-once photo: `SecretMedia` | open it (its Open pill) |
 | `A translates {msg} into English` | `Translate` (to English) | the message's Translate |
-| `A searches {chat} for {text}` | `Search` in the chat | the chat's Search, type {text} |
-| `A searches all chats for {text}` | `Search` across chats | the chat list's search, messages section |
-| `A searches {chat} for messages from B` | `Search` in the chat, from B (its member search finds B) | a B message's "Messages from" |
-| `A searches {chat} for {text} from B` | `Search` in the chat, text and from B | "Messages from", then type {text} |
+| `A searches {chat} for {text}` | `Search` in the chat; again for a few seconds until it finds what the scenario sent that matches (a real network indexes a message a moment after it came) | the chat's Search, type {text} |
+| `A searches all chats for {text}` | `Search` across chats (again until it finds what the scenario sent, as above) | the chat list's search, messages section |
+| `A searches {chat} for messages from B` | `Search` in the chat, from B (its member search finds B; again until it finds what the scenario sent, as above) | a B message's "Messages from" |
+| `A searches {chat} for {text} from B` | `Search` in the chat, text and from B (again until it finds what the scenario sent, as above) | "Messages from", then type {text} |
 | `A searches the chat list for B's name` | `Search` for chats by name | type B's name in the chat list's search |
 | `A pages {chat} back {n} pages` | `messages(A, chat, before)` {n} times, each before the oldest so far | scroll up until {n} older pages loaded |
 | `A pages {chat} back to its first message` | `Backfill` (the first message) | the chat menu's Go to first message |
@@ -173,7 +173,7 @@ Given, where it waits for that state.
 | `A sends the scheduled {text} now` | `Scheduling` send now | Scheduled messages, Send now |
 | `A deletes the scheduled {text}` | `Scheduling` delete | Scheduled messages, Delete |
 | `A adds the sticker pack {text}` / `A removes the sticker pack {text}` | `Stickers` add / remove | open the pack from a sticker, Add / Remove |
-| `A turns ghost mode on` / `off` | `set_ghost(A, true / false)` | Settings, Ghost mode |
+| `A turns ghost mode on` / `off` | `set_ghost(A, true / false)`; on, up to 30 s until B no longer sees A online (A was online a moment before) | Settings, Ghost mode |
 | `A turns the background download on` / `off` | `Backfill` for every chat, on / off | Settings, "Download all chats in the background" |
 | `A sets auto-delete in {chat} to 1 day` / `A turns auto-delete off in {chat}` | `AutoDelete` 86400 / 0 | the chat menu's Auto-delete, 1 day / Off |
 | `A opens the link to the channel {text}` / `... to the newest post of the channel {text}` / `A opens the invite link to the channel {text}` / `A opens a broken invite link` | `Joining` resolve | open the link from a message |
@@ -337,7 +337,7 @@ and A's typing and online status.
 | `B receives {text}` [`in {chat}`] | `Peer::received` has it, incoming | the mock got A's send |
 | `B has {text} exactly once` | exactly one such message at B | one send reached the mock |
 | `B has no more than one document from A` | at most one document from this run | at most one upload reached the mock |
-| `B does not have {text}` | none at B for the quiet period | the mock got none |
+| `B does not have {text}` | none at B for the quiet period; while B is offline and its side cannot be read, nothing reaches it (checked when it comes back) | the mock got none |
 | `B receives {text} as a reply to {text}` / `as a comment on {text}` | its reply target / comment thread | the mock's record of the send |
 | `B receives {text} marked forwarded` / `sent without sound` | the forward origin / the silent flag | the same |
 | `B receives a {kind}` (`of {n} seconds`, `from the pack {text}`) / `with the bytes A sent` | the kind (length, pack) / the hash | the mock's upload |
@@ -368,7 +368,7 @@ and A's typing and online status.
 
 | Step | Network half | UI half |
 |---|---|---|
-| `A's push address is registered` | the harness's own Web Push receiver makes an address; `set_push_address(A, address)`; wait until the client says it registered it | the mock's push service gives the shell an address (Android: the distributor) |
+| `A's push address is registered` | the harness's own Web Push receiver makes an address (the run's first one, again in each later scenario: Telegram limits `registerDevice`); `set_push_address(A, address)`; wait until the client says it registered it | the mock's push service gives the shell an address (Android: the distributor) |
 | `A is given a new push address` | `set_push_address` with a second address while A's client is not connected | the shell is given a new address while closed |
 | `A gets a push within {s} seconds` | the receiver gets a push for A's address in time and decrypts it (`aesgcm` or `aes128gcm`) | the mock's push reaches the shell |
 | `A gets a push at the new address within {s} seconds` | as above, at the second address; none at the first | the same |
@@ -376,7 +376,7 @@ and A's typing and online status.
 | `the push alone shows a notification for {chat}` | `pushed(A, payload)` without connecting returns a group for {chat} | the notification is up before the mock answers A's connection |
 | `A has a notification for {chat}` / `A has no notification for {chat}` | after the push: `pushed(A, payload)` merged with `notices(A)`; otherwise `notices(A)`; a group with that `chat_id` / none | the notifier has one for that account and chat / none (Android: a notification tagged with them) |
 | `A has {n} notification(s)` / `A has no notifications` | the number of groups in `notices(A)` | the notifier's count (Android: the posted notifications) |
-| `the notification for {chat} is titled {text}` | the group's `title` | the notification's conversation title |
+| `the notification for {chat} is titled {text}` | the group's `title` ("B": B's name as A's account shows it, `names.b`) | the notification's conversation title |
 | `the notification for {chat} shows {n} messages` | `notices.len()` | the number of lines |
 | `the notification for {chat} shows, oldest first:` (table `from`, `text`) | exactly those `Notice`s in order, sender and text | exactly those lines, each with its sender |
 | `A replies {text} from the notification for {chat}` | `reply_from_notice(A, chat, text)` (the shell's Reply calls it) | the notification's Reply, type, send |

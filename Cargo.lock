@@ -943,7 +943,9 @@ dependencies = [
  "crm-chat-core",
  "crm-chat-discord",
  "crm-chat-instagram",
+ "crm-chat-messenger",
  "crm-chat-network",
+ "crm-chat-telegram",
  "crm-chat-tiktok",
  "crm-chat-webpush",
  "crm-chat-whatsapp",
@@ -1048,6 +1050,7 @@ name = "crm-chat-telegram"
 version = "0.1.0"
 dependencies = [
  "crm-chat-core",
+ "crm-chat-network",
  "js-sys",
  "log",
  "serde",

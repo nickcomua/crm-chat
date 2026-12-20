@@ -269,6 +269,7 @@ pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
             connect: crate::world::CONNECT,
             scenarios: AtomicUsize::new(0),
             groups: groups.clone(),
+            push: std::sync::Mutex::new(None),
             config: config.clone(),
         }));
     }
@@ -332,6 +333,7 @@ async fn self_test(entry: &Entry, root: &Path, nonce: String) -> Result<Vec<Arc<
                 nonce: nonce.clone(),
                 scenarios: AtomicUsize::new(0),
                 groups: Arc::default(),
+                push: std::sync::Mutex::new(None),
             })
         })
         .collect())

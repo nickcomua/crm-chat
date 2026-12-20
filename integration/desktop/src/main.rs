@@ -351,15 +351,37 @@ async fn approve() -> Result<(), String> {
     Ok(())
 }
 
-async fn login(slot: &str) -> Result<(), String> {
-    if slot != "1" && slot != "2" {
-        return Err("usage: login <1|2>".into());
+/// An account id the client takes: letters, digits, `-` and `_`.
+fn account_id(id: &str) -> Result<&str, String> {
+    let ok = !id.is_empty()
+        && id.len() <= 80
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if ok {
+        Ok(id)
+    } else {
+        Err("usage: login <account id> | elsewhere <from> <account id>".into())
     }
+}
+
+/// Logs account `slot` in with a phone number and the code Telegram sends,
+/// in the TDLib root (`CRM_CHAT_TDLIB_DIR` or the desktop shell's). The
+/// desktop tests use `1` and `2`; the network half `a`, `b`, `c`.
+async fn login(slot: &str) -> Result<(), String> {
+    let slot = account_id(slot)?;
     let (api_id, api_hash) = credentials_from_env()?;
     let root = database_root();
     let client = Client::open(root)?;
     let phone = prompt("Phone number with country code:", false)?;
-    let mut step = client.begin_phone(slot, api_id, &api_hash, &phone).await?;
+    let step = client.begin_phone(slot, api_id, &api_hash, &phone).await?;
+    let outcome = finish_login(&client, slot, step).await;
+    client.close().await;
+    outcome
+}
+
+/// Answers the code and password Telegram asks for until the account is in.
+async fn finish_login(client: &Client, slot: &str, mut step: AuthStep) -> Result<(), String> {
     loop {
         match step {
             AuthStep::Code { .. } => {
@@ -378,6 +400,41 @@ async fn login(slot: &str) -> Result<(), String> {
             }
         }
     }
+}
+
+/// A second session of a logged-in account (the network half's "A
+/// elsewhere"): a QR login of account `id`, approved from account `from`
+/// in the same TDLib root. No code; the two-step password if the account
+/// has one.
+async fn elsewhere(from: &str, id: &str) -> Result<(), String> {
+    let (from, id) = (account_id(from)?, account_id(id)?);
+    let (api_id, api_hash) = credentials_from_env()?;
+    let client = Client::open(database_root())?;
+    let outcome = async {
+        let restored = client
+            .restore_accounts(&[from.to_owned()], api_id, &api_hash)
+            .await?;
+        if restored.is_empty() {
+            return Err(format!("account {from} is not logged in"));
+        }
+        let link = match client.begin_qr(id, api_id, &api_hash).await? {
+            AuthStep::Qr { link, .. } => link,
+            step => return finish_login(&client, id, step).await,
+        };
+        client.confirm_qr(from, &link).await?;
+        for _ in 0..60 {
+            match client.poll(id).await? {
+                AuthStep::Qr { .. } => {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                }
+                step => return finish_login(&client, id, step).await,
+            }
+        }
+        Err(format!("account {id} was not let in within a minute"))
+    }
+    .await;
+    client.close().await;
+    outcome
 }
 
 /// Pages through whole chat histories with the shared client, newest to
@@ -1451,6 +1508,10 @@ async fn main() {
         "account" => accounts().await,
         "approve" => approve().await,
         "login" => login(&args.next().unwrap_or_default()).await,
+        "elsewhere" => {
+            let from = args.next().unwrap_or_default();
+            elsewhere(&from, &args.next().unwrap_or_default()).await
+        }
         "history" => history(&args.next().unwrap_or_default()).await,
         "peer" => peer().await,
         "peer-send" => {
@@ -1476,7 +1537,7 @@ async fn main() {
             peer_do(&action, &first, &args.next().unwrap_or_default()).await
         }
         _ => Err(
-            "usage: shape | credentials | account | approve | login <1|2> | history [title]".into(),
+            "usage: shape | credentials | account | approve | login <id> | elsewhere <from> <id> | history [title]".into(),
         ),
     };
     if let Err(error) = result {

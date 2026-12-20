@@ -205,7 +205,7 @@ impl Client {
         }
         let directory = self.root.join(id);
         if let Some(address) = rt::blocking(move || saved_address(&directory)).await {
-            if let Err(error) = register(client_id, &address).await {
+            if let Err(error) = self.register_once(id, client_id, address).await {
                 crate::diag!("push: registering the address failed ({error})");
             }
         }
@@ -248,7 +248,32 @@ impl Client {
             p256dh: String::new(),
             auth: String::new(),
         });
-        register(client_id, &address).await
+        self.register_once(id, client_id, address).await
+    }
+
+    /// Tells Telegram where the account's pushes go, unless it already took
+    /// that address in this process: the session keeps it across restarts
+    /// of the client, and Telegram limits `registerDevice` (a flood wait of
+    /// many minutes after a handful in a row).
+    async fn register_once(
+        &self,
+        id: &str,
+        client_id: i32,
+        address: PushAddress,
+    ) -> Result<(), String> {
+        let registered = |shared: &Shared| {
+            shared.registered.lock().expect("registered").get(id) == Some(&address)
+        };
+        if registered(&self.shared) {
+            return Ok(());
+        }
+        register(client_id, &address).await?;
+        self.shared
+            .registered
+            .lock()
+            .expect("registered")
+            .insert(id.to_owned(), address);
+        Ok(())
     }
 
     /// Opens an account for a push that came while the app was closed: the

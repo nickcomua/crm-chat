@@ -588,6 +588,8 @@
             src = srcWith "telegram-web" [
               ./crates/core
               ./crates/telegram
+              # crates/telegram implements the network contract.
+              ./crates/network
               ./crates/telegram-web
               ./third_party/tdlib-rs
             ] [];
@@ -625,6 +627,7 @@
                 ./crates/whatsapp
                 ./crates/tiktok
                 ./crates/discord
+                ./crates/messenger
               ] [
                 ./web/src/generated/core.ts
                 # crm-chat-network's vocabulary test reads the page's list.

@@ -69,6 +69,18 @@
 //!   of that title either, is made by the run with A and B where the
 //!   network has `groupAdmin`, and taken down when the network's runs end
 //!   (`crate::groups`).
+//! - Messenger: `a/`, `b/`, `a2/` are single accounts as
+//!   `crates/messenger/examples/cli.rs` saves them (`session.json`); the
+//!   `direct` chats are `a:e:<B's user id>` (encrypted) or `a:m:<…>`
+//!   (plain), as its `chats` command lists them.
+//! - Telegram: `a/`, `b/`, `a2/`, `c/` are TDLib databases (`td.binlog` in
+//!   each), the account ids their names. Make them with
+//!   `CRM_CHAT_TDLIB_DIR=<this directory> nix run .#login-test-account --
+//!   a` (a phone number and Telegram's code) and, for "A elsewhere",
+//!   `… -- elsewhere a a2` (approved from A: no code). The run needs
+//!   `TG_ID` and `TG_HASH` (secretspec). The `direct` chats are
+//!   `a:<B's user id>` and `b:<A's user id>` (a private chat's id is the
+//!   user's).
 //! - `allow_logout`: the login scenarios log A out ("A logs out") and end
 //!   sessions; only set it for a session that may be lost.
 //! - `login.password_phone`: the number of an account with a two-step

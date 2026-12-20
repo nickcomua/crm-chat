@@ -127,6 +127,18 @@ pub struct Run {
     /// The groups the run made for aliases no configuration names
     /// ([`crate::groups`]); shared by the network's runs.
     pub groups: Arc<crate::groups::Groups>,
+    /// A's first push address of the run, given again in each scenario:
+    /// a network may limit how often an address is registered (Telegram's
+    /// `registerDevice`), and one the session has needs no registering.
+    pub push: std::sync::Mutex<Option<RunPush>>,
+}
+
+/// The run's push receiver and A's first address on it.
+#[derive(Clone)]
+pub struct RunPush {
+    pub receiver: Arc<crm_chat_webpush::autopush::Receiver>,
+    pub channel: crm_chat_webpush::autopush::Channel,
+    pub keys: crm_chat_webpush::Keys,
 }
 
 /// A login in progress (the login scenarios).
@@ -187,8 +199,16 @@ pub struct World {
     pub b_log: Log,
     b_pump: Option<JoinHandle<()>>,
     pub stranger: bool,
+    /// Chats other than the chat with B that had a notification when A
+    /// first came online in the scenario: the test account's own unread
+    /// chats (strangers, spam), which the scenario does not touch. Counting
+    /// A's notifications leaves them out.
+    pub background: Option<HashSet<String>>,
     pub elsewhere: Option<Arc<AccountPeer>>,
     pub ghost: bool,
+    /// B went offline (`B goes offline`): its session is closed, so what
+    /// it has cannot be read, and nothing reaches it.
+    pub b_offline: bool,
     /// Where each named text was sent in this scenario.
     pub sent_in: HashMap<String, ChatRef>,
     /// Where B sent each named text, as B names the chat.
@@ -310,6 +330,17 @@ impl World {
         let _ = b_other.network.restore().await;
         ready(b_other.network.as_ref(), &b_other.id, run.connect).await;
         let b = Arc::new(peer("B", &b_other, &run.config.mention));
+        // A's second session is opened as B is: its network is one of its
+        // own, which nothing else restores.
+        if let Some(other) = &run.elsewhere {
+            let _ = other.network.restore().await;
+            ready(other.network.as_ref(), &other.id, run.connect).await;
+            // A device in the background: it does not keep A online, which
+            // the presence and ghost scenarios check.
+            if let Some(status) = other.network.online_status() {
+                let _ = status.set_online(&other.id, false).await;
+            }
+        }
         let elsewhere = run
             .elsewhere
             .as_ref()
@@ -327,8 +358,10 @@ impl World {
             b_log: Log::default(),
             b_pump: None,
             stranger: false,
+            background: None,
             elsewhere,
             ghost: false,
+            b_offline: false,
             sent_in: HashMap::new(),
             b_sent_in: HashMap::new(),
             ids: Mutex::default(),
@@ -554,9 +587,27 @@ impl World {
     }
 
     /// [`find`](Self::find) for A acting on a message: B's message may still
-    /// be on its way to A (a real network delivers in a second or two).
+    /// be on its way to A (a real network delivers in a second or two), and
+    /// A's own still being sent, under an id the network replaces once it is
+    /// (Telegram's): it is waited for, and taken as it is if it stays so.
     pub async fn find_arrived(&self, message: &MsgRef) -> Result<(String, Message)> {
-        crate::eventually!(ARRIVAL, { self.find(message).await })
+        if !self.online {
+            // Offline, what is being sent stays so: nothing to wait for.
+            return self.find(message).await;
+        }
+        let sent = crate::eventually!(ARRIVAL, {
+            let (chat, found) = self.find(message).await?;
+            anyhow::ensure!(
+                found.sending != Some(crm_chat_core::Sending::Pending),
+                "{:?} is still being sent",
+                found.text
+            );
+            Ok((chat, found))
+        });
+        match sent {
+            Ok(found) => Ok(found),
+            Err(_) => self.find(message).await,
+        }
     }
 
     /// Picks `message` out of a history page of `chat_id`.
@@ -669,7 +720,19 @@ impl World {
     /// The message at B.
     pub async fn b_find(&self, message: &MsgRef) -> Result<Message> {
         let chat = self.chat_of(message);
-        let messages = self.b_messages(&chat).await?;
+        // What B sent where A has no chat (B's own notes) is looked for there.
+        let notes = match &message.what {
+            Named::Text(text) if message.chat.is_none() => {
+                matches!(self.b_sent_in.get(text), Some(Conversation::Notes))
+            }
+            _ => false,
+        };
+        let messages = if notes {
+            use crm_chat_network::peer::Peer;
+            self.b.received(&Conversation::Notes).await?
+        } else {
+            self.b_messages(&chat).await?
+        };
         match &message.what {
             Named::Text(text) => messages
                 .iter()
@@ -708,6 +771,9 @@ impl World {
         self.online_at = Instant::now();
         self.note_connection().await;
         self.start_a_pump();
+        if self.background.is_none() {
+            self.background = Some(self.background_unread().await);
+        }
         if wait {
             eventually!(self.run.connect, {
                 let state = self.connection().await?;
@@ -716,6 +782,17 @@ impl World {
             })?;
         }
         Ok(())
+    }
+
+    /// The chats with a notification now (unread, not muted), but the
+    /// chat with B: see [`World::background`].
+    async fn background_unread(&self) -> HashSet<String> {
+        let previews = self.a.chat_previews(&self.aid).await.unwrap_or_default();
+        crm_chat_network::notices::unread(&previews)
+            .into_iter()
+            .map(|chat| chat.id.clone())
+            .filter(|id| *id != self.run.a_direct)
+            .collect()
     }
 
     pub async fn go_offline(&mut self) {

@@ -132,6 +132,11 @@ pub async fn b_one_document(w: &mut World, a: Args) -> Result<()> {
 pub async fn b_has_not(w: &mut World, a: Args) -> Result<()> {
     let text = a.text(0).to_owned();
     let chat = w.chat_of(&named(&text, None));
+    if w.b_offline && w.b_messages(&chat).await.is_err() {
+        // A real network's B, offline, has its session closed: nothing
+        // reaches it, and what it has shows once it comes back.
+        return Ok(());
+    }
     holds!(a.bound(), {
         let messages = w.b_messages(&chat).await?;
         ensure!(

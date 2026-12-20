@@ -37,8 +37,16 @@ async fn peer_text(w: &World, message: &MsgRef) -> Result<String> {
 /// on its way to B (a real network delivers in a second or two).
 async fn b_text(w: &World, message: &MsgRef) -> Result<String> {
     if let Named::Text(_) = &message.what {
+        // B's own message may still be being sent, under an id the network
+        // replaces once it is (Telegram's), which B cannot act on.
         crate::eventually!(crate::world::ARRIVAL, {
-            w.b_find(message).await.map(|_| ())
+            let found = w.b_find(message).await?;
+            anyhow::ensure!(
+                found.sending != Some(crm_chat_core::Sending::Pending),
+                "B's {:?} is still being sent",
+                found.text
+            );
+            Ok(())
         })?;
     }
     peer_text(w, message).await
@@ -58,7 +66,26 @@ fn conversation_of(w: &World, message: &MsgRef) -> Result<Conversation> {
 
 pub async fn elsewhere_reads(w: &mut World, a: Args) -> Result<()> {
     let peer = elsewhere(w)?;
-    peer.read(&elsewhere_conversation(w, &a.chat(0)?)?).await?;
+    let chat = a.chat(0)?;
+    let conversation = elsewhere_conversation(w, &chat)?;
+    // What B just sent there may still be on its way to the second session:
+    // give it that long, then read what came.
+    let sent: Vec<String> = w
+        .sent_in
+        .iter()
+        .filter(|(text, to)| **to == chat && w.b_sent_in.contains_key(*text))
+        .map(|(text, _)| text.clone())
+        .collect();
+    let _ = crate::eventually!(crate::world::ARRIVAL, {
+        let messages = peer.received(&conversation).await?;
+        let missing = sent
+            .iter()
+            .filter(|text| !messages.iter().any(|m| !m.outgoing && w.is(&m.text, text)))
+            .count();
+        anyhow::ensure!(missing == 0, "{missing} of B's messages have not come yet");
+        Ok(())
+    });
+    peer.read(&conversation).await?;
     Ok(())
 }
 
@@ -76,7 +103,11 @@ pub async fn elsewhere_edits(w: &mut World, a: Args) -> Result<()> {
     let message = a.msg(0)?;
     let conversation = elsewhere_conversation(w, &w.chat_of(&message))?;
     let text = peer_text(w, &message).await?;
-    peer.edit(&conversation, &text, &w.tag(a.text(1))).await?;
+    // A's message may still be on its way to the second session.
+    let new_text = w.tag(a.text(1));
+    crate::eventually!(crate::world::ARRIVAL, {
+        Ok(peer.edit(&conversation, &text, &new_text).await?)
+    })?;
     w.sent_in.insert(a.text(1).to_owned(), w.chat_of(&message));
     Ok(())
 }
@@ -86,7 +117,9 @@ pub async fn elsewhere_deletes(w: &mut World, a: Args) -> Result<()> {
     let message = a.msg(0)?;
     let conversation = elsewhere_conversation(w, &w.chat_of(&message))?;
     let text = peer_text(w, &message).await?;
-    peer.delete(&conversation, &text, true).await?;
+    crate::eventually!(crate::world::ARRIVAL, {
+        Ok(peer.delete(&conversation, &text, true).await?)
+    })?;
     Ok(())
 }
 
@@ -95,7 +128,9 @@ pub async fn elsewhere_reacts(w: &mut World, a: Args) -> Result<()> {
     let message = a.msg(1)?;
     let conversation = elsewhere_conversation(w, &w.chat_of(&message))?;
     let text = peer_text(w, &message).await?;
-    peer.react(&conversation, &text, a.text(0), true).await?;
+    crate::eventually!(crate::world::ARRIVAL, {
+        Ok(peer.react(&conversation, &text, a.text(0), true).await?)
+    })?;
     Ok(())
 }
 
@@ -203,6 +238,23 @@ async fn send(w: &mut World, chat: &ChatRef, text: &str) -> Result<()> {
     }
     w.sent_in.insert(plain(text), chat.clone());
     w.sent_in.insert(text.to_owned(), chat.clone());
+    // `Peer::send` answers once B's network took it: a real network may
+    // still be sending it, and what comes next is ordered after it.
+    if !w.b_offline && !matches!(chat, ChatRef::Topic { .. }) {
+        let message = MsgRef {
+            what: Named::Text(plain(text)),
+            chat: Some(chat.clone()),
+        };
+        let _ = crate::eventually!(crate::world::ARRIVAL, {
+            let found = w.b_find(&message).await?;
+            anyhow::ensure!(
+                found.sending != Some(crm_chat_core::Sending::Pending),
+                "B's {:?} is still being sent",
+                found.text
+            );
+            Ok(())
+        });
+    }
     Ok(())
 }
 
@@ -459,6 +511,7 @@ pub async fn presence(w: &mut World, _: Args, online: bool) -> Result<()> {
     } else {
         w.b.go_offline().await?;
     }
+    w.b_offline = !online;
     Ok(())
 }
 
