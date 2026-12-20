@@ -1533,10 +1533,12 @@ const peerReact = async (w, msgText, emoji, add) => {
 
 const hasReactionFrom = (mark, user) => JSON.stringify(mark.reactions ?? {}).includes(`"${user}"`)
 
-const votedBy = (mark, user, option) => {
-  const votes = mark.votes ?? {}
-  const mine = votes[user]
-  return Array.isArray(mine) ? mine.some(v => String(v) === option || v === option) : false
+/** Whether `user` voted `option` (its text): the mock records votes as option indexes. */
+const votedBy = (mark, user, option, poll) => {
+  const mine = (mark.votes ?? {})[user]
+  if (!Array.isArray(mine)) return false
+  const index = (poll?.options ?? []).findIndex(o => (o?.text ?? o) === option)
+  return mine.some(v => v === option || String(v) === option || (index >= 0 && Number(v) === index))
 }
 
 const sendKind = async (w, kind, chat, megabytes) => {
