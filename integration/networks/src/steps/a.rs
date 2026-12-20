@@ -39,36 +39,42 @@ pub async fn has_chat_with_b(w: &mut World, _: Args) -> Result<()> {
             .find(|row| row.id == id)
             .ok_or_else(|| anyhow!("A's chat list has no chat {id} with B"))
     })?;
-    // A real chat keeps what earlier scenarios left in it: start each one
-    // read, unmuted and not marked unread, as a fresh chat would be.
-    if row.unread > 0 {
-        let history = w.history(&id).await?;
-        w.a.mark_read(&w.aid, &id, &incoming(&history)).await?;
-    }
-    if row.marked_unread {
-        if let Some(marks) = w.a.mark_unread() {
-            marks.set_chat_read(&w.aid, &id, true).await?;
-        }
-    }
-    if row.muted {
-        if let Some(mute) = w.a.mute() {
-            mute.set_muted(&w.aid, &id, false).await?;
-        }
-    }
-    // A message pinned before (`B pins a message` leaves it so).
-    if let Some(pins) = w.a.message_pins() {
-        for _ in 0..5 {
-            let Some(pinned) = pins.pinned_message(&w.aid, &id).await? else {
-                break;
-            };
-            pins.set_message_pinned(&w.aid, &id, &pinned.id, false)
-                .await?;
-        }
-    }
+    fresh(w, &row).await?;
     use crm_chat_network::peer::Peer;
     w.b.view(&crm_chat_network::peer::Conversation::Direct)
         .await
         .context("B's chat with A")?;
+    Ok(())
+}
+
+/// A real chat keeps what earlier scenarios left in it: each starts read,
+/// unmuted, not marked unread and with nothing pinned, as a fresh chat
+/// would be.
+async fn fresh(w: &World, row: &crm_chat_core::ChatPreview) -> Result<()> {
+    let id = &row.id;
+    if row.unread > 0 {
+        let history = w.history(id).await?;
+        w.a.mark_read(&w.aid, id, &incoming(&history)).await?;
+    }
+    if row.marked_unread {
+        if let Some(marks) = w.a.mark_unread() {
+            marks.set_chat_read(&w.aid, id, true).await?;
+        }
+    }
+    if row.muted {
+        if let Some(mute) = w.a.mute() {
+            mute.set_muted(&w.aid, id, false).await?;
+        }
+    }
+    if let Some(pins) = w.a.message_pins() {
+        for _ in 0..5 {
+            let Some(pinned) = pins.pinned_message(&w.aid, id).await? else {
+                break;
+            };
+            pins.set_message_pinned(&w.aid, id, &pinned.id, false)
+                .await?;
+        }
+    }
     Ok(())
 }
 
@@ -85,6 +91,7 @@ pub async fn in_group(w: &mut World, a: Args, forum: bool) -> Result<()> {
             .ok_or_else(|| anyhow!("A is not in a group titled {title:?}"))
     })?;
     ensure!(!forum || row.forum, "{title:?} is not a forum");
+    fresh(w, &row).await?;
     let chat = ChatRef::Group(a.text(0).to_owned());
     w.b_chat(&chat).await.context("B is not in it")?;
     Ok(())

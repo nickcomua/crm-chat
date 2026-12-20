@@ -376,7 +376,11 @@ async fn shown_for(w: &mut World, a: &Args) -> Result<NoticeGroup> {
 
 pub async fn titled(w: &mut World, a: Args) -> Result<()> {
     let bound = notice_bound(w, &a);
-    let title = w.alias(a.text(1));
+    // "B" is B's name as A's account shows it (the mock's B is "B").
+    let title = match a.text(1) {
+        "B" if !w.b_name().is_empty() => w.b_name().to_owned(),
+        text => w.alias(text),
+    };
     eventually!(bound, {
         let group = shown_for(w, &a).await?;
         ensure!(group.title == title, "it is titled {:?}", group.title);

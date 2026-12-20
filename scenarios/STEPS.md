@@ -109,7 +109,7 @@ Given, where it waits for that state.
 | Step | Network half | UI half |
 |---|---|---|
 | `A has a chat with B` | `chat_previews(A)` has the private chat with B (test configuration names it); Peer has the chat with A. Leftovers of earlier scenarios are cleared: unread is marked read (`mark_read`), "marked unread", mute and a pinned message are turned off where the network has them | the mock's chat list has the chat with B |
-| `A and B are in the group {text}` | both accounts are members of the aliased group | the mock has the group with A and B in it |
+| `A and B are in the group {text}` | both accounts are members of the aliased group; it starts as `A has a chat with B` starts the chat with B (read, unmuted, not marked unread, nothing pinned) | the mock has the group with A and B in it |
 | `A and B are in the forum {text}` | as for a group, a forum with the aliased topic | the mock has the forum |
 | `B is a stranger to A` | B is played by the test configuration's third account, which has never written to A (`@needs:thirdAccount`) | the mock has no chat between A and B |
 | `A is not in the channel {text}` | A leaves the channel first if it is in it | the mock has A outside the channel |
@@ -373,7 +373,7 @@ and A's typing and online status.
 | `the push alone shows a notification for {chat}` | `pushed(A, payload)` without connecting returns a group for {chat} | the notification is up before the mock answers A's connection |
 | `A has a notification for {chat}` / `A has no notification for {chat}` | after the push: `pushed(A, payload)` merged with `notices(A)`; otherwise `notices(A)`; a group with that `chat_id` / none | the notifier has one for that account and chat / none (Android: a notification tagged with them) |
 | `A has {n} notification(s)` / `A has no notifications` | the number of groups in `notices(A)` | the notifier's count (Android: the posted notifications) |
-| `the notification for {chat} is titled {text}` | the group's `title` | the notification's conversation title |
+| `the notification for {chat} is titled {text}` | the group's `title` ("B": B's name as A's account shows it, `names.b`) | the notification's conversation title |
 | `the notification for {chat} shows {n} messages` | `notices.len()` | the number of lines |
 | `the notification for {chat} shows, oldest first:` (table `from`, `text`) | exactly those `Notice`s in order, sender and text | exactly those lines, each with its sender |
 | `A replies {text} from the notification for {chat}` | `reply_from_notice(A, chat, text)` (the shell's Reply calls it) | the notification's Reply, type, send |
