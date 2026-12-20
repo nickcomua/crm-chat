@@ -1586,9 +1586,6 @@ const markOpenRead = (
     return $
   }
   const skipped = readSkipped(model, chatId, lines, ids)
-  if (skipped !== undefined && skipped !== '' && isGhost(model, chatId)) {
-    return ghostRead($, chatId)
-  }
   if (skipped === undefined) {
     // A newer read replaces one waiting for a retry.
     const fresh = $.model.unsentReads.some(read => read.chatId === chatId)
@@ -1604,12 +1601,15 @@ const markOpenRead = (
       }),
     )
   }
+  // Read here in ghost mode: the row shows it read.
+  const read =
+    skipped !== '' && isGhost(model, chatId) ? ghostRead($, chatId) : $
   // Telegram's own unread count shows a skip; the other networks' rows
   // stay unread with nothing in the log but this.
   const network = accountOfChat(model.accounts, chatId)?.network
   return network === undefined || network === 'telegram' || skipped === ''
-    ? $
-    : $.run(NoteReadSkipped.make({ network, reason: skipped }))
+    ? read
+    : read.run(NoteReadSkipped.make({ network, reason: skipped }))
 }
 
 /**
