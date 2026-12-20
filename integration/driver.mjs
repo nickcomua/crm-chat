@@ -1213,8 +1213,12 @@ class DesktopShell extends Driver {
     // (CRM_CHAT_DESKTOP_LOAD_S, default 30 s: longer on a loaded machine).
     const deadline = Date.now() + Number(process.env.CRM_CHAT_DESKTOP_LOAD_S ?? 30) * 1000
     for (;;) {
-      const ready = await this.raw('return document.readyState !== "loading" && document.body !== null').catch(() => false)
-      if (ready) break
+      const ready = await this.raw('return document.readyState !== "loading" && document.body !== null').catch(error => error)
+      if (ready === true) break
+      // Now and then (more often in the build sandbox) the app closes
+      // WebKit's automation connection as it starts: the app runs on, but
+      // the session is gone, and no wait brings the page back.
+      if (ready?.code === 'invalid session id') throw new Error('the desktop page did not load: the app closed its automation session')
       if (Date.now() >= deadline) throw new Error('the desktop page did not load')
       await delay(100)
     }
@@ -1552,9 +1556,53 @@ class DesktopShell extends Driver {
    * it again (the UI half's "A goes offline" and "A comes online").
    */
   async quit() {
-    await this.drain()
-    await this.call('DELETE', `/session/${this.session}`)
+    await this.drain().catch(() => undefined)
+    const session = this.session
     this.session = undefined
+    // The app must be gone before it starts again: a lingering one keeps
+    // the mock's port and world. Closed, it exits by itself; a session
+    // lost as the app started leaves it running.
+    try {
+      await this.call('DELETE', `/session/${session}`)
+    } catch (error) {
+      await this.endApp(0)
+      throw error
+    }
+    await this.endApp(10_000)
+  }
+
+  /** The app processes WebKitWebDriver started (its children). */
+  async appPids() {
+    const pids = []
+    for (const entry of await readdir('/proc').catch(() => [])) {
+      if (!/^\d+$/.test(entry)) continue
+      const status = await readFile(`/proc/${entry}/stat`, 'utf8').catch(() => '')
+      // pid (comm) state ppid …: comm may hold spaces, so read after it.
+      const [state, ppid] = status.slice(status.lastIndexOf(')') + 2).split(' ')
+      if (state !== 'Z' && Number(ppid) === this.webdriver?.pid) pids.push(Number(entry))
+    }
+    return pids
+  }
+
+  /** Waits for the app to exit, up to `grace` ms, then kills it. */
+  async endApp(grace) {
+    const by = Date.now() + grace
+    let pids = await this.appPids()
+    while (pids.length > 0 && Date.now() < by) {
+      await delay(100)
+      pids = await this.appPids()
+    }
+    for (const pid of pids) {
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {
+        // Gone already.
+      }
+    }
+    while (pids.length > 0 && Date.now() < by + 5_000) {
+      await delay(100)
+      pids = await this.appPids()
+    }
   }
 
   /** Runs `action`, which starts a download; resolves to its size in bytes. */
@@ -1617,6 +1665,7 @@ class DesktopShell extends Driver {
     if (this.session !== undefined) {
       await this.call('DELETE', `/session/${this.session}`).catch(() => undefined)
     }
+    await this.endApp(2_000)
     this.webdriver?.kill('SIGTERM')
     this.xvfb?.kill('SIGTERM')
     this.pulse?.kill('SIGTERM')
