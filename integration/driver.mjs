@@ -1514,25 +1514,40 @@ class DesktopShell extends Driver {
     }
   }
 
-  /** A double click at (x, y): two presses in one WebDriver action. */
+  /**
+   * A double click at (x, y): two presses in one WebDriver action. WebKit's
+   * automation counts the second press as a double click only when it
+   * comes within GTK's double-click time (400 ms) of the first, as its UI
+   * process handles them; on a loaded machine (the build sandbox) the
+   * first press's handling can take longer, and the page gets two single
+   * clicks. So the page is watched for its `dblclick`, and the double
+   * click is made again, twice at most, when none came.
+   */
   async dblclickAt(x, y) {
-    await this.call('POST', '/actions', {
-      actions: [
-        {
-          type: 'pointer',
-          id: 'mouse',
-          parameters: { pointerType: 'mouse' },
-          actions: [
-            { type: 'pointerMove', x: Math.round(x), y: Math.round(y), origin: 'viewport', duration: 0 },
-            { type: 'pointerDown', button: 0 },
-            { type: 'pointerUp', button: 0 },
-            { type: 'pointerDown', button: 0 },
-            { type: 'pointerUp', button: 0 },
-          ],
-        },
-      ],
-    })
-    await this.call('DELETE', '/actions').catch(() => undefined)
+    for (let attempt = 1; ; attempt += 1) {
+      await this.raw(`globalThis.__crmDoubleClicks ??= (addEventListener('dblclick', () => { globalThis.__crmDoubleClicks += 1 }, true), 0)
+        globalThis.__crmDoubleClicks = 0`)
+      await this.call('POST', '/actions', {
+        actions: [
+          {
+            type: 'pointer',
+            id: 'mouse',
+            parameters: { pointerType: 'mouse' },
+            actions: [
+              { type: 'pointerMove', x: Math.round(x), y: Math.round(y), origin: 'viewport', duration: 0 },
+              { type: 'pointerDown', button: 0 },
+              { type: 'pointerUp', button: 0 },
+              { type: 'pointerDown', button: 0 },
+              { type: 'pointerUp', button: 0 },
+            ],
+          },
+        ],
+      })
+      await this.call('DELETE', '/actions').catch(() => undefined)
+      const doubled = await this.raw('return globalThis.__crmDoubleClicks > 0').catch(() => true)
+      if (doubled || attempt >= 3) return
+      await delay(300)
+    }
   }
 
   async screenshot(path) {
