@@ -974,6 +974,23 @@ pub async fn sticker_pack(w: &mut World, a: Args, install: bool) -> Result<()> {
 pub async fn ghost(w: &mut World, _: Args, on: bool) -> Result<()> {
     w.a.set_ghost(&w.aid, on).await?;
     w.ghost = on;
+    if on && w.a.online_status().is_some() {
+        // A was online a moment ago (`A is online`): a real network tells B
+        // A went offline a second or two later. The checks after start once
+        // it has, or after this long.
+        use crm_chat_network::peer::Peer;
+        let _ = eventually!(Duration::from_secs(10), {
+            let view = w
+                .b
+                .view(&crm_chat_network::peer::Conversation::Direct)
+                .await?;
+            ensure!(
+                view.presence != Some(crm_chat_core::Presence::Online),
+                "B still sees A online"
+            );
+            Ok(())
+        });
+    }
     Ok(())
 }
 

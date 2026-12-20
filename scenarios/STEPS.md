@@ -170,7 +170,7 @@ Given, where it waits for that state.
 | `A sends the scheduled {text} now` | `Scheduling` send now | Scheduled messages, Send now |
 | `A deletes the scheduled {text}` | `Scheduling` delete | Scheduled messages, Delete |
 | `A adds the sticker pack {text}` / `A removes the sticker pack {text}` | `Stickers` add / remove | open the pack from a sticker, Add / Remove |
-| `A turns ghost mode on` / `off` | `set_ghost(A, true / false)` | Settings, Ghost mode |
+| `A turns ghost mode on` / `off` | `set_ghost(A, true / false)`; on, up to 10 s until B no longer sees A online (A was online a moment before) | Settings, Ghost mode |
 | `A turns the background download on` / `off` | `Backfill` for every chat, on / off | Settings, "Download all chats in the background" |
 | `A sets auto-delete in {chat} to 1 day` / `A turns auto-delete off in {chat}` | `AutoDelete` 86400 / 0 | the chat menu's Auto-delete, 1 day / Off |
 | `A opens the link to the channel {text}` / `... to the newest post of the channel {text}` / `A opens the invite link to the channel {text}` / `A opens a broken invite link` | `Joining` resolve | open the link from a message |
