@@ -15,7 +15,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { holdAndLock } from '../../driver.mjs'
 import { parseKind, parseMsg, showMsg } from '../sentence.mjs'
 import { DEFAULT, Skip, eventually, stays } from '../world.mjs'
-import { bubbleOf, sendKind } from './shared.mjs'
+import { bubbleOf, chatLayout, sendKind } from './shared.mjs'
 
 /** A binding not written yet: fails when it runs. */
 export const pending = reason => {
@@ -71,6 +71,23 @@ const playingAt = w =>
     const duration = Number(slider?.getAttribute('aria-valuemax') ?? 0)
     return { playing: el.dataset.playing === 'true', time, ring, fraction: duration > 0 ? time / duration : ring }
   })
+
+/** The media viewer's video: paused, ended, its time and where it is (0 to 1); null when the viewer shows none. */
+const viewerAt = w =>
+  w.page.evaluate(() => {
+    const video = document.querySelector('[role=dialog][aria-label="Media viewer"] video')
+    if (video === null) return null
+    const duration = Number.isFinite(video.duration) ? video.duration : 0
+    return {
+      paused: video.paused,
+      ended: video.ended,
+      time: video.currentTime,
+      fraction: duration > 0 ? video.currentTime / duration : 0,
+    }
+  })
+
+/** The viewer's own video controls. */
+const viewerControls = w => w.page.getByRole('dialog', { name: 'Media viewer' }).getByRole('group', { name: 'Video controls' })
 
 const bubbleWith = (w, text) => bubbleWhere(w, m => m.text === text || m.all.includes(text))
 
@@ -609,11 +626,43 @@ export const uiOnly = [
   [/^the photo is zoomed more than 1\.2x$/u, async w => eventually(DEFAULT, async () => (await photoScale(w)) > 1.2, 'the photo is zoomed')],
   [/^the photo is not zoomed$/u, async w => eventually(DEFAULT, async () => Math.abs((await photoScale(w)) - 1) < 0.05, 'the photo is not zoomed')],
   [/^the page is not zoomed$/u, async w => { const scale = await w.page.evaluate(() => globalThis.visualViewport?.scale ?? 1); if (scale !== 1) throw new Error(`the page is zoomed ${scale}x`) }],
-  [/^the chat has the same width and the composer is in place$/u, pending('the chat layout before and after the viewer')],
-  [/^the viewer video (plays, with Play or Pause and a Seek bar|is paused|plays on from where it paused)$/u, pending("the viewer's video player")],
+  [/^the chat has the same width and the composer is in place$/u, async w => {
+    const before = w.notes.layout
+    if (before?.chat == null || before.field == null) throw new Error('no layout noted before the viewer opened')
+    await eventually(DEFAULT, async () => {
+      const now = await chatLayout(w)
+      const same = (x, y) => x !== null && y !== null && ['left', 'top', 'width', 'height'].every(k => Math.abs(x[k] - y[k]) <= 1)
+      return same(now.chat, before.chat) && same(now.field, before.field) ? true : { seen: { before, now } }
+    }, 'the chat and its field are where they were')
+  }],
+  [/^the viewer video plays, with Play or Pause and a Seek bar$/u, async w => {
+    await eventually(DEFAULT, async () => {
+      const at = await viewerAt(w)
+      return at !== null && !at.paused && at.time > 0 ? true : { seen: at }
+    }, 'the viewer video plays')
+    const controls = viewerControls(w)
+    if ((await controls.getByRole('button', { name: /^(Play|Pause)$/ }).count()) === 0) throw new Error('no Play or Pause')
+    if ((await controls.getByRole('slider', { name: 'Seek' }).count()) === 0) throw new Error('no Seek bar')
+  }],
+  [/^the viewer video is paused$/u, async w => {
+    const at = await eventually(DEFAULT, async () => {
+      const now = await viewerAt(w)
+      return now?.paused === true ? { ok: true, now } : { seen: now }
+    }, 'the viewer video is paused')
+    w.notes.pausedAt = at.now.time
+    // Paused, it stays where it is.
+    await delay(500)
+    const later = await viewerAt(w)
+    if (later?.time !== at.now.time) throw new Error(`it moved on from ${at.now.time} to ${later?.time}`)
+  }],
+  [/^the viewer video plays on from where it paused$/u, async w => eventually(DEFAULT, async () => {
+    const at = await viewerAt(w)
+    const from = w.notes.pausedAt ?? 0
+    // On from there, not from the start (a short video may reach its end).
+    return at !== null && at.time > from && (!at.paused || at.ended) ? true : { seen: { at, from } }
+  }, 'the viewer video plays on from where it paused')],
   [/^A drags the (bar's|viewer's) Seek to the middle and holds it$/u, async (w, a) => {
-    if (a.text(0) === "viewer's") throw new Error("not bound in the UI half yet: the viewer's video player")
-    const seek = w.page.getByRole('region', { name: 'Player' }).getByRole('slider', { name: 'Seek' })
+    const seek = a.text(0) === "viewer's" ? viewerControls(w).getByRole('slider', { name: 'Seek' }) : w.page.getByRole('region', { name: 'Player' }).getByRole('slider', { name: 'Seek' })
     const box = await seek.boundingBox()
     const y = box.y + box.height / 2
     w.held = await w.page.pointer('mouse')
@@ -621,7 +670,7 @@ export const uiOnly = [
     await w.held.move(box.x + box.width / 2, y, 5)
   }],
   [/^the (playing position|video's position) follows the handle while it is held$/u, async w => eventually(DEFAULT, async () => {
-    const at = await playingAt(w)
+    const at = (await viewerAt(w)) ?? (await playingAt(w))
     return at != null && at.fraction >= 0.4 && at.fraction <= 0.75 ? true : { seen: at }
   }, 'the position follows the handle')],
   [/^A lets go$/u, async w => {
@@ -678,7 +727,12 @@ export const uiOnly = [
   }],
   [/^the player bar shows the (voice|round video) message$/u, async w => w.page.getByRole('region', { name: 'Player' }).waitFor({ timeout: DEFAULT })],
   [/^the player bar has no next track$/u, async w => eventually(DEFAULT, async () => (await w.page.getByRole('region', { name: 'Player' }).getByRole('button', { name: 'Next track', exact: true }).evaluateAll(els => els.length === 1 && els[0].disabled)), 'Next track is off')],
-  [/^A taps (Next|Previous|Pause|Play)$/u, async (w, a) => w.page.getByRole('region', { name: 'Player' }).getByRole('button', { name: new RegExp(`^${q(a.text(0))}`) }).first().click()],
+  [/^A taps (Next|Previous|Pause|Play)$/u, async (w, a) => {
+    // The viewer's video has its own controls; else the player bar's.
+    const viewer = (await viewerAt(w)) !== null && (a.text(0) === 'Pause' || a.text(0) === 'Play')
+    const within = viewer ? viewerControls(w) : w.page.getByRole('region', { name: 'Player' })
+    await within.getByRole('button', { name: new RegExp(`^${q(a.text(0))}`) }).first().click()
+  }],
   [/^A taps the bar's speed$/u, async w => w.page.getByRole('button', { name: /^Playback speed/ }).first().click()],
   [/^it plays faster than 1x$/u, async w => eventually(DEFAULT, async () => {
     const label = (await w.page.getByRole('region', { name: 'Player' }).getByRole('button', { name: /^Playback speed/ }).getAttribute('aria-label')) ?? ''
@@ -692,6 +746,11 @@ export const uiOnly = [
     return (await bar.getByRole('button', { name: 'Play', exact: true }).count()) === 1 && at?.playing !== true ? true : { seen: at }
   }, 'it is paused')],
   [/^it plays on from there$/u, async w => eventually(DEFAULT, async () => {
+    const viewer = await viewerAt(w)
+    if (viewer !== null) {
+      // A short video may reach its end meanwhile: that is playing on too.
+      return viewer.fraction >= 0.4 && (!viewer.paused || viewer.ended) ? true : { seen: viewer }
+    }
     const at = await playingAt(w)
     return at != null && at.playing && at.fraction >= 0.4 ? true : { seen: at }
   }, 'it plays on from there')],

@@ -27,8 +27,6 @@
     "ui-only/recording.feature: Recording a round video message in a circle": "not bound yet: recording a round video message",
     "ui-only/recording.feature: With no camera, holding the button says so": "not bound yet: recording a round video message",
     "ui-only/viewer.feature: A big video shows its download progress over the preview, then plays": "not bound yet: the download ring over a full-size preview",
-    "ui-only/viewer.feature: A round video message full screen goes on from where its circle was": "not bound yet: a round video message full screen",
-    "ui-only/viewer.feature: A video plays in the viewer, pauses, plays on and seeks while held": "not bound yet: the viewer's video player",
-    "ui-only/viewer.feature: The chat keeps its layout once the viewer closes": "not bound yet: the chat layout before and after the viewer"
+    "ui-only/viewer.feature: A round video message full screen goes on from where its circle was": "not bound yet: a round video message full screen"
   }
 }

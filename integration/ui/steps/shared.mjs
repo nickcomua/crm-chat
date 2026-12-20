@@ -105,6 +105,20 @@ const bubbleNow = async (w, msg, fallbackChat = undefined) => {
   return byId
 }
 
+/** Where the open chat and its message field are on the page. */
+export const chatLayout = w =>
+  w.page.evaluate(() => {
+    const box = el => {
+      const rect = el?.getBoundingClientRect()
+      return rect === undefined ? null : { left: Math.round(rect.left), top: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) }
+    }
+    return {
+      chat: box(document.querySelector('section[aria-label="Open chat"]')),
+      field: box(document.querySelector('[role=textbox][aria-label=Message]')),
+      window: { width: innerWidth, height: innerHeight },
+    }
+  })
+
 /** The bubble of a message, once it shows (within the default bound). */
 export const bubbleOf = async (w, msg, fallbackChat = undefined) =>
   (await eventually(DEFAULT, async () => ({ ok: true, bubble: await bubbleNow(w, msg, fallbackChat) }), `${showMsg(msg)} shows`)).bubble
@@ -576,8 +590,14 @@ export const shared = [
     async (w, a) => {
       const bubble = await bubbleOf(w, parseMsg(a.text(0)))
       const at = w.bubbleLocator(bubble.id)
+      // The chat as it was, to compare once the viewer closes.
+      w.notes.layout = await chatLayout(w)
+      // View-once media opens by its "🔥 Open · …" button (opening it
+      // tells Telegram); the photo itself only shows it here.
+      const secret = at.getByRole('button', { name: /^🔥 Open/u })
       const open = at.getByRole('button', { name: /^Open/ })
-      if ((await open.count()) > 0) await open.first().click()
+      if ((await secret.count()) > 0) await secret.first().click()
+      else if ((await open.count()) > 0) await open.first().click()
       else await at.locator('[aria-label="Open photo"], [aria-label="Play video"], img.tg-media-fill').first().click()
     },
   ],
