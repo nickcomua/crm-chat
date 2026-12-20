@@ -19,18 +19,21 @@
 //!   trait's default, from the chat list) once the woken account caught
 //!   up. WhatsApp says `Ready` on connecting and hands over what came while
 //!   away after it, hence the longer [`catch_up_grace`](Network::catch_up_grace).
-//! - Capabilities: Saved Messages ("Message yourself"), making, leaving
-//!   and (by emptying and leaving) deleting groups. Voice messages are
+//! - Capabilities: editing and deleting messages (what others delete is
+//!   kept, marked deleted), Saved Messages ("Message yourself"), muting,
+//!   pinning, archiving and marking chats unread, making, leaving and (by
+//!   emptying and leaving) deleting groups. Voice messages are
 //!   sendable; a video or GIF that is not MP4 goes as a document.
 
 use std::time::Duration;
 
 use crm_chat_core::{
-    Account, AuthStep, Chat, ChatPreview, Connection, LiveEvent, MediaKind, Message, NoticeGroup,
-    PushAddress, SendOptions, Upload,
+    Account, Activity, AuthStep, Chat, ChatPreview, Connection, LiveEvent, MediaKind, Message,
+    NoticeGroup, Presence, PushAddress, SendOptions, Upload,
 };
 use crm_chat_network::{
-    Error, GroupAdmin, LoginInput, LoginKind, LoginMethod, Network, Result, SavedMessages,
+    Archive, DeletedMessages, Deletes, Edits, Error, GroupAdmin, LoginInput, LoginKind,
+    LoginMethod, MarkUnread, Mute, Network, OnlineStatus, PinChats, Result, SavedMessages, Typing,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -213,18 +216,14 @@ impl Network for Accounts {
         Some(MAX_UPLOAD_BYTES)
     }
 
-    /// Drops the account's socket without a word to the page; whatsapp-rust
-    /// connects again by itself, as after any other drop. whatsapp-rust has
-    /// no way to kill the socket from outside, so this is its own teardown
-    /// with an immediate redial: its `reconnect()` would add a back-off
-    /// penalty that grows with every drop (5 s, 8 s, 13 s, …) and outlasts
-    /// the scenario. An account already disconnected is left as it is.
+    /// Loses the account's network for a few seconds
+    /// ([`Accounts::lose_network`]): whatsapp-rust has no way to kill the
+    /// socket from outside, so the client pauses (its `reconnect()` would
+    /// add a back-off penalty that grows with every drop: 5 s, 8 s, 13 s,
+    /// …) and resumes by itself.
     #[cfg(feature = "testing")]
     async fn drop_connections(&self, id: &str) -> Result<()> {
-        if let Some(client) = self.connected_client(id).await {
-            client.reconnect_immediately().await;
-        }
-        Ok(())
+        Ok(self.lose_network(id).await?)
     }
 
     fn group_admin(&self) -> Option<&dyn GroupAdmin> {
@@ -234,6 +233,91 @@ impl Network for Accounts {
     fn saved(&self) -> Option<&dyn SavedMessages> {
         Some(self)
     }
+
+    fn edits(&self) -> Option<&dyn Edits> {
+        Some(self)
+    }
+
+    fn deletes(&self) -> Option<&dyn Deletes> {
+        Some(self)
+    }
+
+    fn kept_deletes(&self) -> Option<&dyn DeletedMessages> {
+        Some(self)
+    }
+
+    fn mute(&self) -> Option<&dyn Mute> {
+        Some(self)
+    }
+
+    fn typing(&self) -> Option<&dyn Typing> {
+        Some(self)
+    }
+
+    fn recording_status(&self) -> bool {
+        true
+    }
+
+    fn online_status(&self) -> Option<&dyn OnlineStatus> {
+        Some(self)
+    }
+
+    fn pin_chats(&self) -> Option<&dyn PinChats> {
+        Some(self)
+    }
+
+    fn archive(&self) -> Option<&dyn Archive> {
+        Some(self)
+    }
+
+    fn mark_unread(&self) -> Option<&dyn MarkUnread> {
+        Some(self)
+    }
+}
+
+/// Edits go to this account's text messages, for 15 minutes after the
+/// send (WhatsApp's limit); the earlier text stays here.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Edits for Accounts {
+    async fn edit_message(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        text: &str,
+    ) -> Result<Message> {
+        Ok(Accounts::edit_message(self, id, chat_id, message, text).await?)
+    }
+}
+
+/// For everyone: one's own messages, or anyone's in a group one runs.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Deletes for Accounts {
+    async fn delete_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+        revoke: bool,
+    ) -> Result<()> {
+        Ok(Accounts::delete_messages(self, id, chat_id, message_ids, revoke).await?)
+    }
+}
+
+/// What others deleted for everyone stays here, marked deleted, until it
+/// is forgotten.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl DeletedMessages for Accounts {
+    async fn deleted_messages(&self, id: &str, chat_id: &str) -> Result<Vec<Message>> {
+        Ok(Accounts::deleted_messages(self, id, chat_id).await?)
+    }
+
+    async fn clear_deleted(&self, id: &str, chat_id: &str) -> Result<usize> {
+        Ok(Accounts::clear_deleted(self, id, chat_id).await?)
+    }
 }
 
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
@@ -241,6 +325,71 @@ impl Network for Accounts {
 impl SavedMessages for Accounts {
     async fn saved_messages(&self, id: &str) -> Result<Chat> {
         Ok(Accounts::saved_messages(self, id).await?)
+    }
+}
+
+/// Muting is for ever or not at all, as the page offers it; it reaches the
+/// account's other devices through WhatsApp's app state.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Mute for Accounts {
+    async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<()> {
+        Ok(Accounts::set_muted(self, id, chat_id, muted).await?)
+    }
+}
+
+/// Online and last seen, as each person shares it; this account shows
+/// online while the page says it is in the foreground.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl OnlineStatus for Accounts {
+    async fn presence(&self, id: &str, chat_id: &str) -> Result<Presence> {
+        Ok(Accounts::presence(self, id, chat_id).await?)
+    }
+
+    async fn set_online(&self, id: &str, online: bool) -> Result<()> {
+        Ok(Accounts::set_online(self, id, online).await?)
+    }
+}
+
+/// WhatsApp's chat states: typing, recording (voice and round video
+/// messages alike), and stopped.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Typing for Accounts {
+    async fn chat_action(&self, id: &str, chat_id: &str, action: Activity) -> Result<()> {
+        Ok(Accounts::chat_action(self, id, chat_id, action).await?)
+    }
+}
+
+/// WhatsApp pins in the main list only: a pin in the Archive pins there.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl PinChats for Accounts {
+    async fn set_pinned(
+        &self,
+        id: &str,
+        chat_id: &str,
+        pinned: bool,
+        _archived: bool,
+    ) -> Result<()> {
+        Ok(Accounts::set_pinned(self, id, chat_id, pinned).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Archive for Accounts {
+    async fn set_archived(&self, id: &str, chat_id: &str, archived: bool) -> Result<()> {
+        Ok(Accounts::set_archived(self, id, chat_id, archived).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl MarkUnread for Accounts {
+    async fn set_chat_read(&self, id: &str, chat_id: &str, read: bool) -> Result<()> {
+        Ok(Accounts::set_chat_read(self, id, chat_id, read).await?)
     }
 }
 
@@ -290,7 +439,17 @@ mod tests {
         assert_eq!(network.catch_up_grace(), Duration::from_millis(2_500));
         let capabilities = network.capabilities();
         // The page's row for WhatsApp (`web/src/networks.ts`).
-        assert_eq!(capabilities.page_features(), ["savedMessages", "voice"]);
+        assert_eq!(
+            capabilities.page_features(),
+            [
+                "archive",
+                "pinChats",
+                "mute",
+                "markUnread",
+                "savedMessages",
+                "voice"
+            ]
+        );
         for name in [
             "loginQr",
             "push",
@@ -298,19 +457,16 @@ mod tests {
             "deliveryReceipts",
             "groups",
             "largeFiles",
+            "edit",
+            "delete",
+            "kept",
+            "typing",
+            "recordingStatus",
+            "presence",
         ] {
             assert!(capabilities.has(name), "{name}");
         }
-        for name in [
-            "pushContent",
-            "loginCode",
-            "edit",
-            "delete",
-            "ghost",
-            "silent",
-            "draftSync",
-            "typing",
-        ] {
+        for name in ["pushContent", "loginCode", "ghost", "silent", "draftSync"] {
             assert!(!capabilities.has(name), "{name}");
         }
     }

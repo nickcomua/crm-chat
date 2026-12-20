@@ -375,8 +375,20 @@ pub async fn same_pages(w: &mut World, a: Args) -> Result<()> {
     let b_id = w.b_chat(&chat).await?;
     let b_pages = pages_of(w.b_other.network.as_ref(), &w.b_other.id, &b_id, n + 1).await?;
     // Ids differ between accounts on some networks: compare dates and texts.
-    let mut mine: Vec<(i32, String)> = a_pages.iter().flatten().map(|m| key(w, m)).collect();
-    let mut theirs: Vec<(i32, String)> = b_pages.iter().flatten().map(|m| key(w, m)).collect();
+    // A message deleted for everyone stays, marked deleted, only with the
+    // side that did not delete it (`kept`): it is not history both share.
+    let mut mine: Vec<(i32, String)> = a_pages
+        .iter()
+        .flatten()
+        .filter(|m| !m.deleted)
+        .map(|m| key(w, m))
+        .collect();
+    let mut theirs: Vec<(i32, String)> = b_pages
+        .iter()
+        .flatten()
+        .filter(|m| !m.deleted)
+        .map(|m| key(w, m))
+        .collect();
     mine.sort();
     theirs.sort();
     let oldest = mine

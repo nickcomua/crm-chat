@@ -100,11 +100,18 @@ export type ReportedFeatures = typeof ReportedFeatures.Type
 const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // Telegram has no message requests.
   telegram: every.filter(feature => feature !== 'requests'),
-  // WhatsApp: voice messages (Opus in Ogg, as the page records them) and
-  // "Message yourself" as Saved Messages. Next: polls, stickers, archive,
-  // pinChats, mute, markUnread, autoDelete (disappearing messages), ghost
-  // (read receipts).
-  whatsapp: ['voice', 'savedMessages'],
+  // WhatsApp: voice messages (Opus in Ogg, as the page records them),
+  // "Message yourself" as Saved Messages, muting, pinning, archiving and
+  // marking chats unread. Next: polls, stickers, autoDelete (disappearing
+  // messages), ghost (read receipts).
+  whatsapp: [
+    'voice',
+    'savedMessages',
+    'mute',
+    'archive',
+    'pinChats',
+    'markUnread',
+  ],
   // Instagram: voice messages. Next: mute, markUnread, stickers, ghost.
   instagram: ['voice'],
   // Messenger: voice messages. Next: mute, markUnread, archive, polls,

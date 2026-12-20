@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use whatsapp_rust::prelude::{Client, Event, InboundMessage, Jid};
-use whatsapp_rust::types::presence::ReceiptType;
+use whatsapp_rust::types::presence::{ChatActivity, PresenceStatus, ReceiptType};
 use whatsapp_rust::wacore::stanza::groups::GroupNotificationAction;
 use whatsapp_rust::waproto::codec;
 use whatsapp_rust::waproto::whatsapp as wa;
@@ -13,7 +13,7 @@ use whatsapp_rust::GroupHierarchy;
 
 use crate::content::{self, Content};
 use crate::ids;
-use crate::model::{ChatKind, Receipt, Update};
+use crate::model::{Activity, ChatKind, Receipt, Update};
 use crate::session::{store_error, Inner};
 use crate::store::{ChatRow, Db, MessageRow};
 use crate::view::{self, ME};
@@ -38,8 +38,11 @@ pub enum Effect {
     Reacted(String),
     /// The message with this id got this text.
     Edited(String, String),
-    /// These messages were deleted for everyone.
+    /// Someone else deleted these messages for everyone: kept, marked
+    /// deleted.
     Deleted(Vec<String>),
+    /// This account deleted its own messages (on another device): gone.
+    Removed(Vec<String>),
     Nothing,
 }
 
@@ -101,11 +104,14 @@ pub fn apply_content(
             let Some(target) = key.id.as_deref() else {
                 return Ok(Effect::Nothing);
             };
-            let found = db.mark_deleted(chat_id, &[target.to_owned()])?;
-            if found.is_empty() {
-                Effect::Nothing
+            let Some(row) = db.message(chat_id, target)? else {
+                return Ok(Effect::Nothing);
+            };
+            if row.from_me {
+                // As when it is deleted here.
+                Effect::Removed(db.remove_messages(chat_id, &[row.id])?)
             } else {
-                Effect::Deleted(found)
+                Effect::Deleted(db.mark_deleted(chat_id, &[row.id])?)
             }
         }
         Content::Nothing => Effect::Nothing,
@@ -159,6 +165,18 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
                 ReceiptType::Read => Receipt::Read,
                 ReceiptType::Played => Receipt::Played,
                 ReceiptType::ReadSelf => {
+                    // Messages this read covers may still be on their way:
+                    // the offline queue can hand the receipt over first.
+                    let chat_id = inner
+                        .store
+                        .read(|db| view::chat_key(db, &receipt.source.chat))
+                        .map_err(store_error)?;
+                    let ids: Vec<String> = receipt
+                        .message_ids
+                        .iter()
+                        .map(|id| id.as_str().to_owned())
+                        .collect();
+                    inner.read_elsewhere(&chat_id, &ids, receipt.timestamp.as_secs());
                     return change_chat(inner, &receipt.source.chat, |chat| {
                         chat.unread = 0;
                         chat.marked_unread = false;
@@ -248,6 +266,8 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
             }
             Ok(())
         }
+        Event::ChatPresence(update) => on_activity(inner, update),
+        Event::Presence(update) => on_presence(inner, update),
         Event::PinUpdate(pin) => {
             let at = pin.timestamp.as_secs().max(1);
             let pinned = pin.action.pinned.unwrap_or(false);
@@ -330,6 +350,75 @@ fn change_chat(inner: &Inner, jid: &Jid, change: impl FnOnce(&mut ChatRow)) -> R
     Ok(())
 }
 
+/// A subscribed person came online or went offline.
+fn on_presence(
+    inner: &Arc<Inner>,
+    update: &whatsapp_rust::wacore::types::events::PresenceUpdate,
+) -> Result<(), Error> {
+    let jid = ids::bare(&update.from);
+    if ids::chat_kind(&jid, &inner.own().jids()) != Some(ChatKind::Dialog) {
+        return Ok(());
+    }
+    let chat_id = inner
+        .store
+        .read(|db| view::chat_key(db, &jid))
+        .map_err(store_error)?;
+    let online = update.status == PresenceStatus::Available;
+    let last_seen = update.last_seen.map(|at| at.as_secs());
+    inner.saw_presence(&chat_id, online, last_seen);
+    inner.emit(Update::Presence {
+        chat_id,
+        online,
+        last_seen,
+    });
+    Ok(())
+}
+
+/// Someone typing, recording or stopping in a chat. This account's own
+/// (from its other devices) is not shown.
+fn on_activity(
+    inner: &Arc<Inner>,
+    update: &whatsapp_rust::wacore::types::events::ChatPresenceUpdate,
+) -> Result<(), Error> {
+    let source = &update.source;
+    if source.is_from_me {
+        return Ok(());
+    }
+    let activity = match update.state {
+        ChatActivity::Typing => Activity::Typing,
+        ChatActivity::RecordingAudio => Activity::Recording,
+        _ => Activity::Idle,
+    };
+    let own = inner.own();
+    let chat_jid = ids::bare(&source.chat);
+    let Some(kind) = ids::chat_kind(&chat_jid, &own.jids()) else {
+        return Ok(());
+    };
+    let sender = ids::bare(&source.sender).to_string();
+    let update = inner
+        .store
+        .read(|db| {
+            let chat_id = view::chat_key(db, &chat_jid)?;
+            let (sender, name) = if kind == ChatKind::Group {
+                (
+                    view::person_key(db, &sender)?,
+                    view::person_name(db, &sender)?,
+                )
+            } else {
+                (chat_id.clone(), String::new())
+            };
+            Ok(Update::Activity {
+                chat_id,
+                sender,
+                name,
+                activity,
+            })
+        })
+        .map_err(store_error)?;
+    inner.emit(update);
+    Ok(())
+}
+
 fn on_message(
     inner: &Arc<Inner>,
     client: &Arc<Client>,
@@ -399,16 +488,34 @@ fn on_message(
                 if from_me {
                     chat.unread = 0;
                     chat.marked_unread = false;
-                } else {
+                } else if !inner.was_read_elsewhere(&chat_id, &id, ts) {
                     chat.unread += 1;
                 }
                 chat.last_ts = chat.last_ts.max(ts);
                 db.put_chat(&chat)?;
             }
+            let mut changed = false;
             match effect {
-                Effect::Inserted(row) => updates.push(Update::Message {
-                    message: Box::new(view::message(db, &row, kind)?),
-                }),
+                Effect::Inserted(row) => {
+                    updates.push(Update::Message {
+                        message: Box::new(view::message(db, &row, kind)?),
+                    });
+                    // A message ends its sender's typing: WhatsApp sends no
+                    // "paused" when the message goes.
+                    if !from_me {
+                        let sender = if kind == ChatKind::Group {
+                            view::person_key(db, &sender)?
+                        } else {
+                            chat_id.clone()
+                        };
+                        updates.push(Update::Activity {
+                            chat_id: chat_id.clone(),
+                            sender,
+                            name: String::new(),
+                            activity: Activity::Idle,
+                        });
+                    }
+                }
                 Effect::Reacted(message_id) => updates.push(Update::Reactions {
                     reactions: view::reactions(db, &chat_id, &message_id)?,
                     chat_id: chat_id.clone(),
@@ -419,13 +526,34 @@ fn on_message(
                     message_id,
                     text,
                 }),
-                Effect::Deleted(message_ids) => updates.push(Update::Deleted {
-                    chat_id: chat_id.clone(),
-                    message_ids,
-                }),
+                Effect::Deleted(message_ids) => {
+                    // An unread message deleted is not counted any more.
+                    let unread = db.newest_incoming(&chat_id, i64::from(chat.unread))?;
+                    let counted = message_ids.iter().filter(|id| unread.contains(id)).count();
+                    if counted > 0 {
+                        chat.unread = chat
+                            .unread
+                            .saturating_sub(u32::try_from(counted).unwrap_or(u32::MAX));
+                        db.put_chat(&chat)?;
+                    }
+                    updates.push(Update::Deleted {
+                        chat_id: chat_id.clone(),
+                        message_ids,
+                        kept: true,
+                    });
+                    changed = true;
+                }
+                Effect::Removed(message_ids) => {
+                    updates.push(Update::Deleted {
+                        chat_id: chat_id.clone(),
+                        message_ids,
+                        kept: false,
+                    });
+                    changed = true;
+                }
                 Effect::Nothing => {}
             }
-            if inserted || new {
+            if inserted || new || changed {
                 updates.extend(chat_update(db, &chat_id)?);
             }
             Ok((updates, kind == ChatKind::Group && chat.title.is_empty()))
@@ -608,6 +736,24 @@ mod tests {
                 let row = db.message(chat, "A1")?.unwrap();
                 assert!(row.deleted);
                 assert_eq!(row.edited_text.as_deref(), Some("hi!"));
+
+                // This account's own, deleted on another device, goes.
+                assert!(matches!(
+                    apply_content(db, chat, ChatKind::Dialog, &incoming("M1", "", true, 14), &wa::Message::text("mine"))?,
+                    Effect::Inserted(_)
+                ));
+                let mut mine = wa::Message::default();
+                mine.protocol_message = MessageField::some({
+                    let mut p = wa::message::ProtocolMessage::default();
+                    p.key = key("M1");
+                    p.r#type = Some(wa::message::protocol_message::Type::REVOKE);
+                    p
+                });
+                assert!(matches!(
+                    apply_content(db, chat, ChatKind::Dialog, &incoming("D2", "", true, 15), &mine)?,
+                    Effect::Removed(ids) if ids == ["M1"]
+                ));
+                assert!(db.message(chat, "M1")?.is_none());
                 Ok(())
             })
             .unwrap();

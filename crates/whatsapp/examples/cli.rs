@@ -341,7 +341,12 @@ fn print_update(update: &Update) {
         Update::Deleted {
             chat_id,
             message_ids,
-        } => println!("[{chat_id}] deleted: {}", message_ids.join(", ")),
+            kept,
+        } => println!(
+            "[{chat_id}] deleted{}: {}",
+            if *kept { " (kept)" } else { "" },
+            message_ids.join(", ")
+        ),
         Update::Reactions {
             chat_id,
             message_id,
@@ -380,6 +385,26 @@ fn print_update(update: &Update) {
             Some(progress) => println!("history: {chats} chats, {messages} messages ({progress}%)"),
             None => println!("history: {chats} chats, {messages} messages"),
         },
+        Update::Progress {
+            file_id,
+            done,
+            total,
+            upload,
+        } => {
+            let way = if *upload { "up" } else { "down" };
+            println!("file {file_id}: {done} of {total} bytes {way}");
+        }
+        Update::Activity {
+            chat_id,
+            sender,
+            activity,
+            ..
+        } => println!("[{chat_id}] {sender}: {activity:?}"),
+        Update::Presence {
+            chat_id,
+            online,
+            last_seen,
+        } => println!("[{chat_id}] online: {online}, last seen {last_seen:?}"),
     }
 }
 

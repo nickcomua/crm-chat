@@ -493,6 +493,7 @@ Also in the vocabulary, for behaviour and for the test environment:
 | `draftSync` | keep a chat's draft with the network, so A's other devices have it |
 | `largeFiles` | files of 70 MB both ways |
 | `thirdAccount` | the test environment has a third account that has never written to A, to play B as a stranger (message requests) |
+| `peerOffline` | B going offline takes all of B offline: no other device of B's (a WhatsApp account's phone) stays online to receive for it, so nothing is delivered meanwhile |
 
 The UI-only suite also uses `@shell:web`, `@shell:desktop` and
 `@shell:android`: the scenario runs only on those shells.

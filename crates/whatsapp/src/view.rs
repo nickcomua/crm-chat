@@ -188,6 +188,11 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         reactions: reactions(db, &row.chat, &row.id)?,
         album: content::album(&body),
         edited: row.edited_text.is_some(),
+        earlier: if row.edited_text.is_some() {
+            vec![content::text_of(&body)]
+        } else {
+            Vec::new()
+        },
         deleted: row.deleted,
         forwarded: content::forwarded(&body),
         receipt: row.receipt,

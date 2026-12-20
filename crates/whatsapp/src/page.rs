@@ -45,6 +45,9 @@ const MAX_PIECE_BYTES: usize = 8 * 1024 * 1024;
 /// page streams before sending them.
 const FILES: &str = "files";
 const PARTS: &str = "crm-chat-parts";
+/// How long a lost network stays lost before it comes back (a test hook).
+#[cfg(feature = "testing")]
+const LOST_NETWORK: Duration = Duration::from_secs(5);
 
 /// Every WhatsApp account this device keeps.
 pub struct Accounts {
@@ -140,10 +143,22 @@ fn media_kind(kind: MediaKind) -> core::MediaKind {
     }
 }
 
+/// A person's presence as the page shows it: one who hides their last
+/// seen was seen recently.
+fn presence(online: bool, last_seen: Option<i64>) -> core::Presence {
+    match (online, last_seen) {
+        (true, _) => core::Presence::Online,
+        (false, Some(at)) => core::Presence::Offline {
+            was_online: clamp(at),
+        },
+        (false, None) => core::Presence::Recently,
+    }
+}
+
 /// WhatsApp's ticks as the page draws them: a played voice message is read.
 fn receipt(receipt: model::Receipt) -> core::Receipt {
     match receipt {
-        model::Receipt::None => core::Receipt::None,
+        model::Receipt::Pending | model::Receipt::None => core::Receipt::None,
         model::Receipt::Sent => core::Receipt::Sent,
         model::Receipt::Delivered => core::Receipt::Delivered,
         model::Receipt::Read | model::Receipt::Played => core::Receipt::Read,
@@ -295,8 +310,10 @@ impl Live {
             }),
             album: message.album.clone(),
             edited: message.edited,
+            earlier: message.earlier.clone(),
             reactions: reactions(&message.reactions),
             deleted: message.deleted,
+            sending: (message.receipt == model::Receipt::Pending).then_some(core::Sending::Pending),
             ..core::Message::default()
         })
     }
@@ -381,12 +398,40 @@ impl Live {
             Update::Deleted {
                 chat_id,
                 message_ids,
+                kept,
             } => vec![core::LiveEvent::Deleted {
                 chat_id: namespaced(id, &chat_id),
-                // This client keeps what it received, marked deleted.
-                kept: message_ids.clone(),
+                // What others deleted this client keeps, marked deleted.
+                kept: if kept {
+                    message_ids.clone()
+                } else {
+                    Vec::new()
+                },
                 message_ids,
             }],
+            Update::Presence {
+                chat_id,
+                online,
+                last_seen,
+            } => vec![core::LiveEvent::Status {
+                chat_id: namespaced(id, &chat_id),
+                status: presence(online, last_seen),
+            }],
+            Update::Activity {
+                chat_id,
+                sender,
+                name,
+                activity,
+            } => vec![core::LiveEvent::Activity(core::ChatActivity {
+                chat_id: namespaced(id, &chat_id),
+                sender_id: sender,
+                name,
+                action: match activity {
+                    model::Activity::Typing => core::Activity::Typing,
+                    model::Activity::Recording => core::Activity::RecordingVoice,
+                    model::Activity::Idle => core::Activity::Cancel,
+                },
+            })],
             Update::Reactions {
                 chat_id,
                 message_id,
@@ -410,6 +455,21 @@ impl Live {
             }
             Update::ChatRemoved { .. } => Vec::new(),
             // A history chunk may touch any chat: every row again.
+            Update::Progress {
+                file_id,
+                done,
+                total,
+                upload,
+            } => match i32::try_from(file_id) {
+                Ok(file_id) => vec![core::LiveEvent::Progress {
+                    file_id,
+                    done: i64::try_from(done).unwrap_or(i64::MAX),
+                    total: i64::try_from(total).unwrap_or(i64::MAX),
+                    upload,
+                    complete: total > 0 && done >= total,
+                }],
+                Err(_) => Vec::new(),
+            },
             Update::History { .. } => self
                 .whatsapp
                 .chats()
@@ -801,8 +861,34 @@ impl Accounts {
     pub async fn network_changed(&self, id: &str) -> Result<(), String> {
         let live = self.live(id).await?;
         if let Ok(client) = live.whatsapp.inner.client() {
+            // A paused client (a lost network, below) may dial again.
+            client.resume();
             client.reconnect_immediately().await;
         }
+        Ok(())
+    }
+
+    /// Loses the account's network for a while ([`LOST_NETWORK`]), as a
+    /// phone's does: the connection goes, the page hears that it waits
+    /// for the network, and the client comes back by itself. whatsapp-rust
+    /// can neither cut its socket from outside nor report a drop it made
+    /// itself (a pause or a reconnect is expected, so no
+    /// `Event::Disconnected`): the page is told what a real drop tells it.
+    /// An account not connected is left as it is.
+    #[cfg(feature = "testing")]
+    pub(crate) async fn lose_network(&self, id: &str) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let Some(client) = self.connected_client(id).await else {
+            return Ok(());
+        };
+        client.pause().await;
+        live.whatsapp
+            .inner
+            .emit(Update::Connection(Connection::Reconnecting));
+        tokio::spawn(async move {
+            tokio::time::sleep(LOST_NETWORK).await;
+            client.resume();
+        });
         Ok(())
     }
 
@@ -864,6 +950,155 @@ impl Accounts {
             .map_err(|error| error.to_string())
     }
 
+    /// Mutes a chat (for ever, as the page offers it) or unmutes it, on
+    /// every device of the account.
+    pub async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.whatsapp
+            .set_muted(chat, muted)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Whether the person of a dialog is online; `Hidden` for a group, or
+    /// before they said.
+    pub async fn presence(&self, id: &str, chat_id: &str) -> Result<core::Presence, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        Ok(match live.whatsapp.presence(chat) {
+            Some((online, last_seen)) => presence(online, last_seen),
+            None => core::Presence::Hidden,
+        })
+    }
+
+    /// Shows this account online to its contacts, or not.
+    pub async fn set_online(&self, id: &str, online: bool) -> Result<(), String> {
+        let live = self.live(id).await?;
+        live.whatsapp
+            .set_online(online)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Tells a chat what this account is doing: typing, recording a voice
+    /// or round video message (WhatsApp has one recording state), or
+    /// stopped. Anything else is said as stopped.
+    pub async fn chat_action(
+        &self,
+        id: &str,
+        chat_id: &str,
+        action: core::Activity,
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        let activity = match action {
+            core::Activity::Typing => model::Activity::Typing,
+            core::Activity::RecordingVoice | core::Activity::RecordingVideoNote => {
+                model::Activity::Recording
+            }
+            _ => model::Activity::Idle,
+        };
+        live.whatsapp
+            .set_activity(chat, activity)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Pins a chat to the top of the list, or unpins it.
+    pub async fn set_pinned(&self, id: &str, chat_id: &str, pinned: bool) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.whatsapp
+            .set_pinned(chat, pinned)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Moves a chat to the Archive, or back.
+    pub async fn set_archived(
+        &self,
+        id: &str,
+        chat_id: &str,
+        archived: bool,
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.whatsapp
+            .set_archived(chat, archived)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Marks a whole chat read, or unread.
+    pub async fn set_chat_read(&self, id: &str, chat_id: &str, read: bool) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.whatsapp
+            .set_chat_read(chat, read)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Replaces the text of one of this account's messages.
+    pub async fn edit_message(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+        text: &str,
+    ) -> Result<core::Message, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        let edited = live
+            .whatsapp
+            .edit_text(chat, message_id, text)
+            .await
+            .map_err(|error| error.to_string())?;
+        live.message(&edited)
+    }
+
+    /// Deletes messages, for everyone with `revoke`.
+    pub async fn delete_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+        revoke: bool,
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.whatsapp
+            .delete_messages(chat, message_ids, revoke)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// The messages of a chat kept after others deleted them, newest first.
+    pub async fn deleted_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+    ) -> Result<Vec<core::Message>, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.whatsapp
+            .deleted_messages(chat)
+            .map_err(|error| error.to_string())?
+            .iter()
+            .map(|message| live.message(message))
+            .collect()
+    }
+
+    /// Forgets the kept deleted messages of a chat; answers how many went.
+    pub async fn clear_deleted(&self, id: &str, chat_id: &str) -> Result<usize, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.whatsapp
+            .forget_deleted(chat)
+            .map_err(|error| error.to_string())
+    }
+
     /// Puts (`add`) or takes back this account's reaction on a message. A
     /// WhatsApp account has one reaction per message: a new one replaces
     /// the old.
@@ -893,9 +1128,20 @@ impl Accounts {
             .read(|db| db.file(i64::from(file_id)))
             .map_err(|error| error.to_string())?
             .ok_or("FILE_NOT_FOUND")?;
+        // The page shows how far it is, under the file's id.
+        let reporting = live.clone();
+        let progress = move |done: u64, total: u64| {
+            reporting.push([core::LiveEvent::Progress {
+                file_id,
+                done: i64::try_from(done).unwrap_or(i64::MAX),
+                total: i64::try_from(total).unwrap_or(i64::MAX),
+                upload: false,
+                complete: total > 0 && done >= total,
+            }]);
+        };
         let path = live
             .whatsapp
-            .download(&chat, &message, &self.dir(id).join(FILES))
+            .download_reporting(&chat, &message, &self.dir(id).join(FILES), progress)
             .await
             .map_err(|error| error.to_string())?;
         Ok(path.to_string_lossy().into_owned())

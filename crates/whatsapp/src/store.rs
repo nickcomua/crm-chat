@@ -270,9 +270,13 @@ impl Db<'_> {
     }
 
     /// Every chat, pinned first (latest pin first), then by last activity.
+    /// WhatsApp dates to the second: of chats last active in the same one,
+    /// the one whose newest message came here last is first.
     pub fn chats(&self) -> rusqlite::Result<Vec<ChatRow>> {
         let mut statement = self.0.prepare(&format!(
-            "SELECT {CHAT_COLUMNS} FROM chat ORDER BY pinned DESC, last_ts DESC, id"
+            "SELECT {CHAT_COLUMNS} FROM chat ORDER BY pinned DESC, last_ts DESC, \
+             (SELECT m.rowid FROM message m WHERE m.chat = chat.id \
+              ORDER BY m.ts DESC, m.rowid DESC LIMIT 1) DESC, id"
         ))?;
         let rows = statement.query_map([], chat_row)?;
         rows.collect()
@@ -524,6 +528,74 @@ impl Db<'_> {
         Ok(changed)
     }
 
+    /// Drops messages and their reactions. Returns the ids
+    /// that were here.
+    pub fn remove_messages(&self, chat: &str, ids: &[String]) -> rusqlite::Result<Vec<String>> {
+        let mut found = Vec::new();
+        for id in ids {
+            self.0.execute(
+                "DELETE FROM reaction WHERE chat = ?1 AND message = ?2",
+                params![chat, id],
+            )?;
+            if self.0.execute(
+                "DELETE FROM message WHERE chat = ?1 AND id = ?2",
+                params![chat, id],
+            )? > 0
+            {
+                found.push(id.clone());
+            }
+        }
+        Ok(found)
+    }
+
+    /// The messages of a chat kept after someone deleted them, newest first.
+    pub fn deleted_messages(&self, chat: &str) -> rusqlite::Result<Vec<MessageRow>> {
+        let mut statement = self.0.prepare(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM message \
+             WHERE chat = ?1 AND deleted = 1 ORDER BY ts DESC, rowid DESC"
+        ))?;
+        let rows = statement.query_map([chat], message_row)?;
+        rows.collect()
+    }
+
+    /// The ids of a chat's newest `limit` messages from others, newest
+    /// first.
+    pub fn newest_incoming(&self, chat: &str, limit: i64) -> rusqlite::Result<Vec<String>> {
+        let mut statement = self.0.prepare(
+            "SELECT id FROM message WHERE chat = ?1 AND from_me = 0 \
+             ORDER BY ts DESC, rowid DESC LIMIT ?2",
+        )?;
+        let ids = statement.query_map(params![chat, limit], |row| row.get(0))?;
+        ids.collect()
+    }
+
+    /// This account's messages waiting to go out
+    /// ([`Receipt::Pending`]), oldest first.
+    pub fn pending(&self) -> rusqlite::Result<Vec<MessageRow>> {
+        let mut statement = self.0.prepare(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM message \
+             WHERE from_me = 1 AND receipt = ?1 ORDER BY ts, rowid"
+        ))?;
+        let rows = statement.query_map([Receipt::Pending.code()], message_row)?;
+        rows.collect()
+    }
+
+    /// A waiting message went out (`receipt`), dated `ts`: the time the
+    /// server took it. False when it was not waiting.
+    pub fn went_out(
+        &self,
+        chat: &str,
+        id: &str,
+        receipt: Receipt,
+        ts: i64,
+    ) -> rusqlite::Result<bool> {
+        Ok(self.0.execute(
+            "UPDATE message SET receipt = ?3, ts = ?4 \
+             WHERE chat = ?1 AND id = ?2 AND from_me = 1 AND receipt = ?5",
+            params![chat, id, receipt.code(), ts, Receipt::Pending.code()],
+        )? > 0)
+    }
+
     // --- Reactions ---
 
     /// One person's reaction on a message; "" takes it back. A reaction
@@ -754,6 +826,31 @@ mod tests {
     }
 
     #[test]
+    fn of_chats_active_in_one_second_the_latest_is_first() {
+        let store = Store::memory();
+        store
+            .write(|db| {
+                for (chat, kind) in [
+                    ("120363@g.us", ChatKind::Group),
+                    ("316@s.whatsapp.net", ChatKind::Dialog),
+                ] {
+                    let (mut row, _) = db.ensure_chat(chat, kind)?;
+                    row.last_ts = 100;
+                    db.put_chat(&row)?;
+                }
+                db.insert_message(&message("120363@g.us", "g", 100))?;
+                db.insert_message(&message("316@s.whatsapp.net", "d", 100))?;
+                let order: Vec<String> = db.chats()?.into_iter().map(|chat| chat.id).collect();
+                assert_eq!(order, ["316@s.whatsapp.net", "120363@g.us"]);
+                db.insert_message(&message("120363@g.us", "g2", 100))?;
+                let order: Vec<String> = db.chats()?.into_iter().map(|chat| chat.id).collect();
+                assert_eq!(order, ["120363@g.us", "316@s.whatsapp.net"]);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
     fn pages_newest_first() {
         let store = Store::memory();
         store
@@ -824,6 +921,39 @@ mod tests {
                 assert_eq!(db.raise_receipt("c", &ids, Receipt::Read)?, ids);
                 assert!(db.raise_receipt("c", &ids, Receipt::Delivered)?.is_empty());
                 assert_eq!(db.message("c", "x")?.unwrap().receipt, Receipt::Read);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn waiting_messages_go_out_oldest_first_and_once() {
+        let store = Store::memory();
+        store
+            .write(|db| {
+                for (id, ts, receipt) in [
+                    ("later", 20, Receipt::Pending),
+                    ("sent", 5, Receipt::Sent),
+                    ("first", 10, Receipt::Pending),
+                ] {
+                    let mut mine = message("c", id, ts);
+                    mine.from_me = true;
+                    mine.receipt = receipt;
+                    db.insert_message(&mine)?;
+                }
+                let waiting: Vec<String> = db.pending()?.into_iter().map(|row| row.id).collect();
+                assert_eq!(waiting, ["first", "later"]);
+                assert!(db.went_out("c", "first", Receipt::Sent, 30)?);
+                assert!(!db.went_out("c", "first", Receipt::Sent, 40)?, "once");
+                assert!(!db.went_out("c", "sent", Receipt::Sent, 40)?);
+                let first = db.message("c", "first")?.unwrap();
+                assert_eq!((first.receipt, first.ts), (Receipt::Sent, 30));
+                let waiting: Vec<String> = db.pending()?.into_iter().map(|row| row.id).collect();
+                assert_eq!(waiting, ["later"]);
+                // A receipt that comes first still says it went out.
+                let ids = vec!["later".to_owned()];
+                assert_eq!(db.raise_receipt("c", &ids, Receipt::Delivered)?, ids);
+                assert!(db.pending()?.is_empty());
                 Ok(())
             })
             .unwrap();

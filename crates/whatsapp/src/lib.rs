@@ -13,6 +13,10 @@
 //! `messages.db` (this crate's chats and messages) and, while linking,
 //! `qr.png`. Both databases are SQLite, compiled in.
 
+// whatsapp-rust's app-state futures (muting) nest deeper than the default
+// limit lets the compiler prove them `Send`.
+#![recursion_limit = "256"]
+
 mod content;
 mod history;
 mod ids;
@@ -20,7 +24,9 @@ mod live;
 pub mod model;
 pub mod network;
 mod ogg;
+mod outbox;
 pub mod page;
+mod progress;
 mod push;
 pub mod qr;
 mod session;
@@ -42,6 +48,7 @@ use whatsapp_rust::{GroupCreateOptions, GroupParticipantOptions};
 
 pub use model::*;
 
+use progress::Counting;
 use session::{store_error, Inner};
 use store::MessageRow;
 
@@ -101,7 +108,11 @@ pub struct WhatsApp {
 pub const OLDER_PAGE: u32 = 50;
 
 /// How long a request waits for a session still connecting.
-const SESSION_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+pub(crate) const SESSION_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+/// How long a send waits for the server to take the message (its ack),
+/// which is what its single tick means. Past it the message is kept as
+/// sent: whatsapp-rust has handed it to the socket.
+pub(crate) const ACK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl WhatsApp {
     /// Opens the account in `dir` and connects. A linked session connects
@@ -318,6 +329,9 @@ impl WhatsApp {
         before: Option<&str>,
         limit: usize,
     ) -> Result<Vec<Message>, Error> {
+        if before.is_none() {
+            self.watch_presence(chat_id);
+        }
         self.inner
             .store
             .read(|db| {
@@ -478,17 +492,13 @@ impl WhatsApp {
         if let Some(context) = self.quote(chat_id, reply_to)? {
             options = options.with_context_info(Box::new(context));
         }
-        let client = self.ready_client().await?;
-        let upload = client
-            .upload(data, MediaType::Image, Default::default())
-            .await
-            .map_err(wa_error)?;
+        let (id, upload) = self.upload(chat_id, data, MediaType::Image).await?;
         let mut message = media::image_message(upload, options);
         if let Some(image) = message.image_message.as_option_mut() {
             image.width = u32::try_from(size.width).ok();
             image.height = u32::try_from(size.height).ok();
         }
-        self.send(chat_id, message).await
+        self.send_as(chat_id, message, Some(id)).await
     }
 
     /// Sends any file as a document, under its own file name.
@@ -516,12 +526,8 @@ impl WhatsApp {
         if let Some(context) = self.quote(chat_id, reply_to)? {
             options = options.with_context_info(Box::new(context));
         }
-        let client = self.ready_client().await?;
-        let upload = client
-            .upload(data, MediaType::Document, Default::default())
-            .await
-            .map_err(wa_error)?;
-        self.send(chat_id, media::document_message(upload, options))
+        let (id, upload) = self.upload(chat_id, data, MediaType::Document).await?;
+        self.send_as(chat_id, media::document_message(upload, options), Some(id))
             .await
     }
 
@@ -545,12 +551,8 @@ impl WhatsApp {
         if let Some(context) = self.quote(chat_id, reply_to)? {
             options = options.with_context_info(Box::new(context));
         }
-        let client = self.ready_client().await?;
-        let upload = client
-            .upload(data, MediaType::Audio, Default::default())
-            .await
-            .map_err(wa_error)?;
-        self.send(chat_id, media::audio_message(upload, options))
+        let (id, upload) = self.upload(chat_id, data, MediaType::Audio).await?;
+        self.send_as(chat_id, media::audio_message(upload, options), Some(id))
             .await
     }
 
@@ -582,12 +584,8 @@ impl WhatsApp {
         if let Some(context) = self.quote(chat_id, reply_to)? {
             options = options.with_context_info(Box::new(context));
         }
-        let client = self.ready_client().await?;
-        let upload = client
-            .upload(data, MediaType::Video, Default::default())
-            .await
-            .map_err(wa_error)?;
-        self.send(chat_id, media::video_message(upload, options))
+        let (id, upload) = self.upload(chat_id, data, MediaType::Video).await?;
+        self.send_as(chat_id, media::video_message(upload, options), Some(id))
             .await
     }
 
@@ -618,12 +616,8 @@ impl WhatsApp {
         if let Some(context) = self.quote(chat_id, reply_to)? {
             options = options.with_context_info(Box::new(context));
         }
-        let client = self.ready_client().await?;
-        let upload = client
-            .upload(data, MediaType::Audio, Default::default())
-            .await
-            .map_err(wa_error)?;
-        self.send(chat_id, media::audio_message(upload, options))
+        let (id, upload) = self.upload(chat_id, data, MediaType::Audio).await?;
+        self.send_as(chat_id, media::audio_message(upload, options), Some(id))
             .await
     }
 
@@ -663,6 +657,161 @@ impl WhatsApp {
             reactions,
         });
         Ok(())
+    }
+
+    /// Replaces the text of one of this account's text messages (WhatsApp
+    /// takes edits for 15 minutes after the send). The earlier text stays
+    /// here ([`Message::earlier`]).
+    pub async fn edit_text(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+        text: &str,
+    ) -> Result<Message, Error> {
+        let client = self.ready_client().await?;
+        let row = self.message_row(chat_id, message_id)?;
+        if !row.from_me {
+            return Err(Error::Unsupported(
+                "WhatsApp edits only this account's messages".into(),
+            ));
+        }
+        let body = codec::message_decode(&row.body).map_err(wa_error)?;
+        if content::media_of(&body).is_some() {
+            return Err(Error::Unsupported(
+                "this client edits only text messages on WhatsApp".into(),
+            ));
+        }
+        let chat = parse_chat(chat_id)?;
+        let kind = ids::chat_kind(&chat, &self.inner.own().jids())
+            .ok_or_else(|| Error::NoChat(chat_id.to_owned()))?;
+        let reference = MessageRef::new(
+            &chat,
+            MessageId::new(message_id).map_err(wa_error)?,
+            None,
+            true,
+        )
+        .map_err(wa_error)?;
+        client
+            .edit_message(whatsapp_rust::EditRequest::new(
+                reference,
+                wa::Message::text(text),
+            ))
+            .await
+            .map_err(wa_error)?;
+        let message = self
+            .inner
+            .store
+            .write(|db| {
+                db.edit_message(chat_id, message_id, text)?;
+                let row = db
+                    .message(chat_id, message_id)?
+                    .unwrap_or_else(|| row.clone());
+                view::message(db, &row, kind)
+            })
+            .map_err(store_error)?;
+        self.inner.emit(Update::Edited {
+            chat_id: chat_id.to_owned(),
+            message_id: message_id.to_owned(),
+            text: text.to_owned(),
+        });
+        Ok(message)
+    }
+
+    /// Deletes messages: for everyone with `revoke` (one's own, or anyone's
+    /// in a group one runs), else only here. Either way they go from here.
+    pub async fn delete_messages(
+        &self,
+        chat_id: &str,
+        message_ids: &[String],
+        revoke: bool,
+    ) -> Result<(), Error> {
+        if revoke {
+            let client = self.ready_client().await?;
+            let chat = parse_chat(chat_id)?;
+            for message_id in message_ids {
+                let row = self.message_row(chat_id, message_id)?;
+                let sender = match row.sender.as_str() {
+                    "" => None,
+                    sender => Some(
+                        ids::parse(sender)
+                            .ok_or_else(|| Error::NoMessage(message_id.to_owned()))?,
+                    ),
+                };
+                let reference = MessageRef::new(
+                    &chat,
+                    MessageId::new(message_id.as_str()).map_err(wa_error)?,
+                    sender.as_ref(),
+                    row.from_me,
+                )
+                .map_err(wa_error)?;
+                client.revoke_message(&reference).await.map_err(wa_error)?;
+            }
+        }
+        let (removed, chat) = self
+            .inner
+            .store
+            .write(|db| {
+                let removed = db.remove_messages(chat_id, message_ids)?;
+                let chat = db
+                    .chat(chat_id)?
+                    .map(|chat| view::chat(db, &chat))
+                    .transpose()?;
+                Ok((removed, chat))
+            })
+            .map_err(store_error)?;
+        if !removed.is_empty() {
+            self.inner.emit(Update::Deleted {
+                chat_id: chat_id.to_owned(),
+                message_ids: removed,
+                kept: false,
+            });
+        }
+        if let Some(chat) = chat {
+            self.inner.emit(Update::Chat { chat });
+        }
+        Ok(())
+    }
+
+    /// The messages of a chat this client kept after others deleted them,
+    /// newest first.
+    pub fn deleted_messages(&self, chat_id: &str) -> Result<Vec<Message>, Error> {
+        let jid = parse_chat(chat_id)?;
+        let kind = ids::chat_kind(&jid, &self.inner.own().jids())
+            .ok_or_else(|| Error::NoChat(chat_id.to_owned()))?;
+        self.inner
+            .store
+            .read(|db| {
+                db.deleted_messages(chat_id)?
+                    .iter()
+                    .map(|row| view::message(db, row, kind))
+                    .collect()
+            })
+            .map_err(store_error)
+    }
+
+    /// Forgets the kept deleted messages of a chat; answers how many went.
+    pub fn forget_deleted(&self, chat_id: &str) -> Result<usize, Error> {
+        let ids: Vec<String> = self
+            .inner
+            .store
+            .read(|db| db.deleted_messages(chat_id))
+            .map_err(store_error)?
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        let removed = self
+            .inner
+            .store
+            .write(|db| db.remove_messages(chat_id, &ids))
+            .map_err(store_error)?;
+        if !removed.is_empty() {
+            self.inner.emit(Update::Deleted {
+                chat_id: chat_id.to_owned(),
+                message_ids: removed.clone(),
+                kept: false,
+            });
+        }
+        Ok(removed.len())
     }
 
     /// Marks a chat read: its unread count goes to 0 here, and the senders
@@ -735,6 +884,201 @@ impl WhatsApp {
         Ok(())
     }
 
+    /// Mutes a chat for ever, or unmutes it, as WhatsApp Web does: an app
+    /// state mutation, which the account's other devices take too. WhatsApp
+    /// does not send one's own mutation back, so the chat is changed here.
+    pub async fn set_muted(&self, chat_id: &str, muted: bool) -> Result<(), Error> {
+        let client = self.ready_client().await?;
+        let jid = self.app_state_jid(&client, chat_id).await?;
+        let actions = client.chat_actions();
+        let sent = if muted {
+            actions.mute_chat(&jid).await
+        } else {
+            actions.unmute_chat(&jid).await
+        };
+        sent.map_err(wa_error)?;
+        self.change_chat(chat_id, |row| row.muted_until = if muted { -1 } else { 0 })
+    }
+
+    /// Pins a chat to the top of the list, or unpins it, on every device of
+    /// the account (an app state mutation, as [`set_muted`](Self::set_muted)).
+    pub async fn set_pinned(&self, chat_id: &str, pinned: bool) -> Result<(), Error> {
+        let client = self.ready_client().await?;
+        let jid = self.app_state_jid(&client, chat_id).await?;
+        let actions = client.chat_actions();
+        let sent = if pinned {
+            actions.pin_chat(&jid).await
+        } else {
+            actions.unpin_chat(&jid).await
+        };
+        sent.map_err(wa_error)?;
+        let at = view::now().max(1);
+        self.change_chat(chat_id, |row| row.pinned = if pinned { at } else { 0 })
+    }
+
+    /// Moves a chat to the Archive, or back, on every device of the account.
+    /// An archived chat is not pinned, as on the phone.
+    pub async fn set_archived(&self, chat_id: &str, archived: bool) -> Result<(), Error> {
+        let client = self.ready_client().await?;
+        let jid = self.app_state_jid(&client, chat_id).await?;
+        let actions = client.chat_actions();
+        let sent = if archived {
+            actions.archive_chat(&jid, None).await
+        } else {
+            actions.unarchive_chat(&jid, None).await
+        };
+        sent.map_err(wa_error)?;
+        self.change_chat(chat_id, |row| {
+            row.archived = archived;
+            if archived {
+                row.pinned = 0;
+            }
+        })
+    }
+
+    /// Marks a whole chat read, or unread as the phone's "Mark as unread"
+    /// does, on every device of the account.
+    pub async fn set_chat_read(&self, chat_id: &str, read: bool) -> Result<(), Error> {
+        let client = self.ready_client().await?;
+        let jid = self.app_state_jid(&client, chat_id).await?;
+        client
+            .chat_actions()
+            .mark_chat_as_read(&jid, read, None)
+            .await
+            .map_err(wa_error)?;
+        self.change_chat(chat_id, |row| {
+            if read {
+                row.unread = 0;
+            }
+            row.marked_unread = !read;
+        })
+    }
+
+    /// Subscribes to a person's presence, as WhatsApp Web does when their
+    /// chat opens: only a subscribed device hears that they are typing or
+    /// recording. Once per chat (whatsapp-rust renews it on every
+    /// reconnect); one that could not be sent is tried at the next opening.
+    fn watch_presence(&self, chat_id: &str) {
+        let Ok(jid) = parse_chat(chat_id) else {
+            return;
+        };
+        if ids::chat_kind(&jid, &self.inner.own().jids()) != Some(ChatKind::Dialog) {
+            return;
+        }
+        let (Ok(client), Ok(runtime)) =
+            (self.inner.client(), tokio::runtime::Handle::try_current())
+        else {
+            return;
+        };
+        if !self.inner.watch(chat_id) {
+            return;
+        }
+        let account = self.clone();
+        let chat_id = chat_id.to_owned();
+        runtime.spawn(async move {
+            // The person as WhatsApp Web addresses them: by LID once the
+            // account has moved to LIDs.
+            let subscribed = match account.app_state_jid(&client, &chat_id).await {
+                Ok(jid) => client.presence().subscribe(jid).await.map_err(wa_error),
+                Err(error) => Err(error),
+            };
+            if let Err(error) = subscribed {
+                log::warn!("whatsapp: presence subscription: {error}");
+                account.inner.unwatch(&chat_id);
+            }
+        });
+    }
+
+    /// Whether the person of a dialog is online, and when they were last
+    /// seen (Unix seconds) when they share it; `None` until they said. Asks
+    /// for it (a presence subscription) the first time.
+    pub fn presence(&self, chat_id: &str) -> Option<(bool, Option<i64>)> {
+        self.watch_presence(chat_id);
+        self.inner.presence_of(chat_id)
+    }
+
+    /// Shows this account online to its contacts (as an app in the
+    /// foreground does), or not.
+    pub async fn set_online(&self, online: bool) -> Result<(), Error> {
+        let client = self.ready_client().await?;
+        let presence = client.presence();
+        let sent = if online {
+            presence.set_available().await
+        } else {
+            presence.set_unavailable().await
+        };
+        sent.map_err(wa_error)
+    }
+
+    /// Tells a chat this account is typing, recording a voice message, or
+    /// stopped (WhatsApp's chat state).
+    pub async fn set_activity(&self, chat_id: &str, activity: Activity) -> Result<(), Error> {
+        let client = self.ready_client().await?;
+        let jid = self.app_state_jid(&client, chat_id).await?;
+        let state = match activity {
+            Activity::Typing => whatsapp_rust::types::presence::ChatActivity::Typing,
+            Activity::Recording => whatsapp_rust::types::presence::ChatActivity::RecordingAudio,
+            Activity::Idle => whatsapp_rust::types::presence::ChatActivity::Idle,
+        };
+        client.chatstate().send(&jid, state).await.map_err(wa_error)
+    }
+
+    /// Changes a chat's row here after one of this account's app state
+    /// mutations: WhatsApp does not send one's own back.
+    fn change_chat(
+        &self,
+        chat_id: &str,
+        change: impl FnOnce(&mut store::ChatRow),
+    ) -> Result<(), Error> {
+        let chat = self
+            .inner
+            .store
+            .write(|db| {
+                let Some(mut row) = db.chat(chat_id)? else {
+                    return Ok(None);
+                };
+                change(&mut row);
+                db.put_chat(&row)?;
+                view::chat(db, &row).map(Some)
+            })
+            .map_err(store_error)?;
+        if let Some(chat) = chat {
+            self.inner.emit(Update::Chat { chat });
+        }
+        Ok(())
+    }
+
+    /// The JID a chat's app state is kept under, and a person's presence and
+    /// chat states go to: a dialog by the person's LID once the account has
+    /// moved to LIDs, as WhatsApp Web addresses them.
+    async fn app_state_jid(
+        &self,
+        client: &whatsapp_rust::prelude::Client,
+        chat_id: &str,
+    ) -> Result<Jid, Error> {
+        let chat = self
+            .inner
+            .store
+            .read(|db| db.chat(chat_id))
+            .map_err(store_error)?
+            .ok_or_else(|| Error::NoChat(chat_id.to_owned()))?;
+        let jid = parse_chat(chat_id)?;
+        if chat.kind == ChatKind::Dialog
+            && jid.server.is_pn_family()
+            && client.is_lid_migrated().await
+        {
+            let lid = self
+                .inner
+                .store
+                .read(|db| db.lid_for_pn(&jid.user))
+                .map_err(store_error)?;
+            if let Some(lid) = lid {
+                return Ok(Jid::lid(lid));
+            }
+        }
+        Ok(jid)
+    }
+
     /// Downloads and decrypts a message's photo, video, voice message,
     /// sticker or file into `dir`, and returns the file's path. A file
     /// already downloaded there is not fetched again.
@@ -743,6 +1087,20 @@ impl WhatsApp {
         chat_id: &str,
         message_id: &str,
         dir: &Path,
+    ) -> Result<PathBuf, Error> {
+        self.download_reporting(chat_id, message_id, dir, |_, _| {})
+            .await
+    }
+
+    /// [`download`](Self::download), telling `progress` how many bytes of
+    /// how many (0 when WhatsApp does not say) have come, as they come. A
+    /// file already downloaded reports nothing.
+    pub async fn download_reporting(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+        dir: &Path,
+        progress: impl Fn(u64, u64) + Send + 'static,
     ) -> Result<PathBuf, Error> {
         let client = self.ready_client().await?;
         let row = self.message_row(chat_id, message_id)?;
@@ -765,6 +1123,9 @@ impl WhatsApp {
             return Err(Error::NoMedia);
         };
         let path = dir.join(file_name(message_id, &media));
+        // One download per file: another one of it may be writing it now.
+        let lock = self.inner.download_lock(&path);
+        let _writing = lock.lock().await;
         if let Ok(existing) = std::fs::metadata(&path) {
             if media.size == 0 || existing.len() == media.size {
                 return Ok(path);
@@ -773,9 +1134,15 @@ impl WhatsApp {
         std::fs::create_dir_all(dir).map_err(|error| io_error(dir, error))?;
         let partial = path.with_extension("part");
         let file = std::fs::File::create(&partial).map_err(|error| io_error(&partial, error))?;
-        let result = client
-            .download_to_writer(downloadable, file, DownloadLimits::default())
-            .await;
+        // Boxed: proving the download Send is deep, and callers need not
+        // repeat it.
+        let downloading: std::pin::Pin<Box<dyn std::future::Future<Output = _> + Send + '_>> =
+            Box::pin(client.download_to_writer(
+                downloadable,
+                Counting::new(file, media.size, progress),
+                DownloadLimits::default(),
+            ));
+        let result = downloading.await;
         if let Err(error) = result {
             let _ = std::fs::remove_file(&partial);
             return Err(wa_error(error));
@@ -814,9 +1181,66 @@ impl WhatsApp {
         Ok(Some(build_quote_context(reply_to, &author, &quoted)))
     }
 
+    /// Encrypts and uploads media for a message to `chat_id`, reporting how
+    /// far it is ([`Update::Progress`]) under the file number the message's
+    /// media will have: the message's id is chosen here, before it exists.
+    async fn upload(
+        &self,
+        chat_id: &str,
+        data: Vec<u8>,
+        media_type: MediaType,
+    ) -> Result<(MessageId, whatsapp_rust::upload::UploadResponse), Error> {
+        let client = self.ready_client().await?;
+        let id = client.generate_message_id();
+        let file_id = self
+            .inner
+            .store
+            .write(|db| db.file_id(chat_id, id.as_str()))
+            .map_err(store_error)?;
+        let (ciphertext, info) = tokio::task::spawn_blocking(move || {
+            let mut ciphertext = Vec::with_capacity(data.len() + 64);
+            whatsapp_rust::wacore::upload::encrypt_media_streaming(
+                data.as_slice(),
+                &mut ciphertext,
+                media_type,
+            )
+            .map(|info| (ciphertext, info))
+        })
+        .await
+        .map_err(wa_error)?
+        .map_err(wa_error)?;
+        let inner = Arc::downgrade(&self.inner);
+        let report = move |done: u64, total: u64| {
+            if let Some(inner) = inner.upgrade() {
+                inner.emit(Update::Progress {
+                    file_id,
+                    done,
+                    total,
+                    upload: true,
+                });
+            }
+        };
+        let source = progress::Sending::new(ciphertext, Arc::new(report));
+        let uploaded = client
+            .upload_stream(source, info, media_type)
+            .await
+            .map_err(wa_error)?;
+        Ok((id, uploaded))
+    }
+
     /// Sends a message and keeps it as sent.
     async fn send(&self, chat_id: &str, message: wa::Message) -> Result<Message, Error> {
-        let client = self.ready_client().await?;
+        self.send_as(chat_id, message, None).await
+    }
+
+    /// [`send`](Self::send) under the message id `id` when it is chosen.
+    async fn send_as(
+        &self,
+        chat_id: &str,
+        message: wa::Message,
+        id: Option<MessageId>,
+    ) -> Result<Message, Error> {
+        let client = self.inner.client()?;
         let jid = parse_chat(chat_id)?;
         let own = self.inner.own();
         let kind =
@@ -826,19 +1250,87 @@ impl WhatsApp {
             .store
             .write(|db| db.ensure_chat(chat_id, kind))
             .map_err(store_error)?;
-        let sent = client.send_message(jid, message).await.map_err(wa_error)?;
-        let row = MessageRow {
-            chat: chat_id.to_owned(),
-            id: sent.message_id.as_str().to_owned(),
-            sender: String::new(),
-            from_me: true,
-            ts: view::now(),
-            receipt: Receipt::Sent,
-            edited_text: None,
-            deleted: false,
-            server_id: None,
-            body: codec::message_to_vec(&sent.message),
+        let id = id.unwrap_or_else(|| client.generate_message_id());
+        if !client.is_logged_in() {
+            // Not connected: kept, and sent once the session is back.
+            return self.keep_for_later(chat_id, kind, &message, &id);
+        }
+        let options = whatsapp_rust::SendOptions::default().with_message_id(id.clone());
+        let sent = match client
+            .send(whatsapp_rust::SendRequest::new(&jid, message.clone()).with_options(options))
+            .await
+        {
+            Ok(sent) => sent,
+            // The connection went while it was being sent.
+            Err(_) if !client.is_logged_in() => {
+                return self.keep_for_later(chat_id, kind, &message, &id);
+            }
+            Err(error) => return Err(wa_error(error)),
         };
+        // Written to the socket is not taken by the server: an account closed
+        // at once could lose it.
+        let ack = self
+            .inner
+            .acks
+            .wait(sent.message_id.as_str(), ACK_WAIT)
+            .await;
+        if let Some(code) = ack.as_ref().and_then(|ack| ack.refused.as_ref()) {
+            return Err(Error::WhatsApp(format!(
+                "WhatsApp refused the message (error {code})"
+            )));
+        }
+        self.keep(
+            chat_id,
+            kind,
+            MessageRow {
+                chat: chat_id.to_owned(),
+                id: sent.message_id.as_str().to_owned(),
+                sender: String::new(),
+                from_me: true,
+                // The server's time, which the other side sees too.
+                ts: ack.and_then(|ack| ack.at).unwrap_or_else(view::now),
+                receipt: Receipt::Sent,
+                edited_text: None,
+                deleted: false,
+                server_id: None,
+                body: codec::message_to_vec(&sent.message),
+            },
+        )
+    }
+
+    /// Keeps a message the client cannot send now (it is not connected):
+    /// it is drawn as sending and goes out once the session is back
+    /// (`outbox`).
+    fn keep_for_later(
+        &self,
+        chat_id: &str,
+        kind: ChatKind,
+        message: &wa::Message,
+        id: &MessageId,
+    ) -> Result<Message, Error> {
+        let kept = self.keep(
+            chat_id,
+            kind,
+            MessageRow {
+                chat: chat_id.to_owned(),
+                id: id.as_str().to_owned(),
+                sender: String::new(),
+                from_me: true,
+                ts: view::now(),
+                receipt: Receipt::Pending,
+                edited_text: None,
+                deleted: false,
+                server_id: None,
+                body: codec::message_to_vec(message),
+            },
+        )?;
+        // The session may have come back in the meantime.
+        outbox::flush_later(&self.inner);
+        Ok(kept)
+    }
+
+    /// Stores a message this account wrote and tells the page.
+    fn keep(&self, chat_id: &str, kind: ChatKind, row: MessageRow) -> Result<Message, Error> {
         let (message, chat) = self
             .inner
             .store

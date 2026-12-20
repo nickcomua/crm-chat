@@ -13,7 +13,7 @@ use crm_chat_network::Network;
 use super::{gap, Args};
 use crate::eventually;
 use crate::sentence::{ChatRef, Kind, MsgRef, Named, Side};
-use crate::world::{generated, peer, World, DEFAULT};
+use crate::world::{generated_media, peer, World, DEFAULT};
 
 /// Above this many bytes, a file goes up in parts.
 const INLINE: usize = 4 * 1024 * 1024;
@@ -121,6 +121,11 @@ pub async fn in_group(w: &mut World, a: Args, forum: bool) -> Result<()> {
     })?;
     ensure!(!forum || row.forum, "{title:?} is not a forum");
     fresh(w, &row).await?;
+    // The scenario uses this group: it is no background chat, even if an
+    // earlier scenario left it unread when A came online.
+    if let Some(background) = w.background.as_mut() {
+        background.remove(&row.id);
+    }
     let chat = ChatRef::Group(a.text(0).to_owned());
     w.b_chat(&chat).await.context("B is not in it")?;
     Ok(())
@@ -211,18 +216,21 @@ pub async fn restarts_while_uploading(w: &mut World, a: Args) -> Result<()> {
 
 pub async fn loses_network(w: &mut World, _: Args) -> Result<()> {
     w.a.drop_connections(&w.aid).await?;
+    w.network_lost = true;
     Ok(())
 }
 
-pub async fn network_back(_: &mut World, _: Args) -> Result<()> {
+pub async fn network_back(w: &mut World, _: Args) -> Result<()> {
     // `drop_connections` cuts once and keeps nothing from connecting again,
     // so there is nothing to let go of: the client reconnects by itself.
+    w.network_lost = false;
     Ok(())
 }
 
 pub async fn network_changes(w: &mut World, _: Args) -> Result<()> {
     w.a.drop_connections(&w.aid).await?;
     w.a.network_changed(&w.aid).await?;
+    w.network_lost = false;
     Ok(())
 }
 
@@ -457,7 +465,7 @@ pub async fn sends_media(w: &mut World, a: Args, size: Size) -> Result<()> {
     let (name, bytes) = match megabytes {
         Some(mb) => (
             kind.sample().to_owned(),
-            generated(mb * 1000 * 1000, kind as u8),
+            generated_media(kind, mb * 1000 * 1000),
         ),
         None => w.sample(kind, seconds),
     };

@@ -2,7 +2,7 @@
 //! events applied to this client's store in arrival order and passed on as
 //! [`Update`]s.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
@@ -83,8 +83,116 @@ pub struct Inner {
     logged_out: AtomicBool,
     /// Groups whose subject was asked for in this session.
     asked: Mutex<HashSet<String>>,
+    /// Per chat, the time up to which another device of the account read it
+    /// (its `read-self` receipt), for messages that arrive after the receipt
+    /// that covers them: the offline queue can hand over the receipt first.
+    read_elsewhere: Mutex<HashMap<String, ReadElsewhere>>,
+    /// What the server acknowledged of what this account sent.
+    pub(crate) acks: Arc<Acks>,
+    /// Per file, the download writing it now: a second ask for the same
+    /// file waits for it, then finds the file whole.
+    downloads: Mutex<HashMap<PathBuf, Weak<tokio::sync::Mutex<()>>>>,
+    /// Held while the messages written offline go out (`outbox`).
+    pub(crate) outbox: tokio::sync::Mutex<()>,
+    /// The people whose presence this client subscribed to.
+    watched: Mutex<HashSet<String>>,
+    /// The last presence each subscribed person sent: online, and when
+    /// last seen (Unix seconds) when they share it.
+    presence: Mutex<HashMap<String, (bool, Option<i64>)>>,
     /// Group subjects and channel names were fetched since the last start.
     titles_fetched: AtomicBool,
+}
+
+/// How far another device of the account read a chat: the messages its
+/// `read-self` receipts named, and the latest such receipt's time.
+#[derive(Debug, Default)]
+pub(crate) struct ReadElsewhere {
+    ids: HashSet<String>,
+    at: i64,
+}
+
+impl ReadElsewhere {
+    fn read(&mut self, ids: &[String], ts: i64) {
+        self.ids.extend(ids.iter().cloned());
+        self.at = self.at.max(ts);
+    }
+
+    /// Named by a receipt, or sent before one (strictly: a message of the
+    /// receipt's own second may have come after the read).
+    fn covers(&self, id: &str, ts: i64) -> bool {
+        self.ids.contains(id) || ts < self.at
+    }
+}
+
+/// The server's answer to a sent message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ack {
+    /// The nack code when the server refused the message.
+    pub refused: Option<String>,
+    /// When the server took it (Unix seconds): the time the other side sees.
+    pub at: Option<i64>,
+}
+
+/// How many acknowledged message ids are kept for a send to find.
+const ACKS_KEPT: usize = 256;
+
+/// The server's acknowledgements of the messages this account sent, newest
+/// last, kept for a while: a send waits for its own, which may come before
+/// it starts waiting.
+#[derive(Default)]
+pub(crate) struct Acks {
+    /// By message id.
+    seen: Mutex<std::collections::VecDeque<(String, Ack)>>,
+    came: tokio::sync::Notify,
+}
+
+impl Acks {
+    fn take(&self, ack: &whatsapp_rust::wacore::types::events::ServerAck) {
+        if ack.class.as_deref() != Some("message") {
+            return;
+        }
+        let mut seen = self
+            .seen
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if seen.len() >= ACKS_KEPT {
+            seen.pop_front();
+        }
+        seen.push_back((
+            ack.id.clone(),
+            Ack {
+                refused: ack.error.clone(),
+                at: ack.timestamp.map(|at| at.as_secs()),
+            },
+        ));
+        drop(seen);
+        self.came.notify_waiters();
+    }
+
+    fn find(&self, id: &str) -> Option<Ack> {
+        self.seen
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .iter()
+            .rev()
+            .find(|(seen, _)| seen == id)
+            .map(|(_, ack)| ack.clone())
+    }
+
+    /// Waits up to `limit` for the server's answer to message `id`; `None`
+    /// when none came.
+    pub(crate) async fn wait(&self, id: &str, limit: Duration) -> Option<Ack> {
+        let deadline = tokio::time::Instant::now() + limit;
+        loop {
+            let came = self.came.notified();
+            if let Some(answer) = self.find(id) {
+                return Some(answer);
+            }
+            if tokio::time::timeout_at(deadline, came).await.is_err() {
+                return self.find(id);
+            }
+        }
+    }
 }
 
 pub fn store_error(error: rusqlite::Error) -> Error {
@@ -118,7 +226,83 @@ impl Inner {
             logged_out: AtomicBool::new(logged_out),
             asked: Mutex::new(HashSet::new()),
             titles_fetched: AtomicBool::new(false),
+            read_elsewhere: Mutex::new(HashMap::new()),
+            acks: Arc::new(Acks::default()),
+            downloads: Mutex::new(HashMap::new()),
+            outbox: tokio::sync::Mutex::new(()),
+            watched: Mutex::new(HashSet::new()),
+            presence: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// Another device read chat `chat_id`: the messages `ids`, at `ts`
+    /// (Unix seconds).
+    pub(crate) fn read_elsewhere(&self, chat_id: &str, ids: &[String], ts: i64) {
+        self.read_elsewhere
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .entry(chat_id.to_owned())
+            .or_default()
+            .read(ids, ts);
+    }
+
+    /// Whether incoming message `id` of `ts` in chat `chat_id` was already
+    /// read on another device.
+    pub(crate) fn was_read_elsewhere(&self, chat_id: &str, id: &str, ts: i64) -> bool {
+        self.read_elsewhere
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(chat_id)
+            .is_some_and(|read| read.covers(id, ts))
+    }
+
+    /// Notes a chat whose person's presence is subscribed to; false when it
+    /// already was.
+    pub(crate) fn watch(&self, chat_id: &str) -> bool {
+        self.watched
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(chat_id.to_owned())
+    }
+
+    /// Keeps the presence a person (their chat) sent.
+    pub(crate) fn saw_presence(&self, chat_id: &str, online: bool, last_seen: Option<i64>) {
+        self.presence
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(chat_id.to_owned(), (online, last_seen));
+    }
+
+    /// The last presence a person (their chat) sent.
+    pub(crate) fn presence_of(&self, chat_id: &str) -> Option<(bool, Option<i64>)> {
+        self.presence
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(chat_id)
+            .copied()
+    }
+
+    /// Forgets a subscription that did not go through.
+    pub(crate) fn unwatch(&self, chat_id: &str) {
+        self.watched
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(chat_id);
+    }
+
+    /// The lock a download of the file at `path` holds while it writes it.
+    pub(crate) fn download_lock(&self, path: &std::path::Path) -> Arc<tokio::sync::Mutex<()>> {
+        let mut downloads = self
+            .downloads
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        downloads.retain(|_, lock| lock.strong_count() > 0);
+        if let Some(lock) = downloads.get(path).and_then(Weak::upgrade) {
+            return lock;
+        }
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        downloads.insert(path.to_owned(), Arc::downgrade(&lock));
+        lock
     }
 
     pub fn emit(&self, update: Update) {
@@ -183,7 +367,7 @@ impl Inner {
         let mut builder = Bot::builder()
             .with_backend(backend)
             .with_device_props(device_props())
-            .with_event_handler(Forward(events));
+            .with_event_handler(Forward(events, self.acks.clone()));
         let linked = self
             .store
             .read(|db| db.meta("linked"))
@@ -494,6 +678,7 @@ impl Inner {
         self.set_own(own);
         self.emit(Update::Connection(Connection::Ready));
         crate::push::on_connected(self, client);
+        crate::outbox::flush_later(self);
         if self.titles_fetched.swap(true, Ordering::Relaxed) {
             return Ok(());
         }
@@ -541,10 +726,15 @@ impl Inner {
 
 /// Passes whatsapp-rust's events to [`pump`], in the order they come. It
 /// runs on whatsapp-rust's dispatch path, so it only queues.
-struct Forward(mpsc::UnboundedSender<Arc<Event>>);
+struct Forward(mpsc::UnboundedSender<Arc<Event>>, Arc<Acks>);
 
 impl EventHandler for Forward {
     fn handle_event(&self, event: Arc<Event>) {
+        // At once, not through the pump: a send waits for it.
+        if let Event::ServerAck(ack) = &*event {
+            self.1.take(ack);
+            return;
+        }
         let _ = self.0.send(event);
     }
 
@@ -575,6 +765,9 @@ impl EventHandler for Forward {
             EventKind::HistorySync,
             EventKind::StreamReplaced,
             EventKind::TemporaryBan,
+            EventKind::ServerAck,
+            EventKind::ChatPresence,
+            EventKind::Presence,
         ])
     }
 }
@@ -589,5 +782,70 @@ async fn pump(
             break;
         };
         inner.on_event(&client, event).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use whatsapp_rust::wacore::types::events::ServerAck;
+
+    use super::{Ack, Acks, ReadElsewhere};
+    use whatsapp_rust::wacore::time::Timestamp;
+
+    #[test]
+    fn a_read_elsewhere_covers_what_it_named_and_what_came_before_it() {
+        let mut read = ReadElsewhere::default();
+        assert!(!read.covers("a", 0), "nothing read yet");
+        read.read(&["named".to_owned()], 100);
+        assert!(read.covers("named", 100));
+        assert!(read.covers("older", 99));
+        assert!(!read.covers("same second", 100), "may have come after");
+        assert!(!read.covers("newer", 101));
+        read.read(&[], 50);
+        assert!(
+            read.covers("older", 99),
+            "an earlier receipt moves nothing back"
+        );
+    }
+
+    fn ack(id: &str, class: &str, error: Option<&str>) -> ServerAck {
+        ServerAck::builder()
+            .id(id.to_owned())
+            .class(class.to_owned())
+            .maybe_error(error.map(str::to_owned))
+            .maybe_timestamp(Timestamp::from_secs(1_700_000_000))
+            .build()
+    }
+
+    fn answer(refused: Option<&str>) -> Option<Ack> {
+        Some(Ack {
+            refused: refused.map(str::to_owned),
+            at: Some(1_700_000_000),
+        })
+    }
+
+    #[tokio::test]
+    async fn a_send_finds_its_ack_whenever_it_came() {
+        let acks = Acks::default();
+        acks.take(&ack("early", "message", None));
+        acks.take(&ack("refused", "message", Some("479")));
+        acks.take(&ack("receipt", "receipt", None));
+        let wait = Duration::from_millis(50);
+        assert_eq!(acks.wait("early", wait).await, answer(None));
+        assert_eq!(acks.wait("refused", wait).await, answer(Some("479")));
+        assert_eq!(acks.wait("receipt", wait).await, None, "not a message's");
+        assert_eq!(acks.wait("never", wait).await, None);
+        let acks = std::sync::Arc::new(acks);
+        let later = acks.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            later.take(&ack("late", "message", None));
+        });
+        assert_eq!(
+            acks.wait("late", Duration::from_secs(5)).await,
+            answer(None)
+        );
     }
 }

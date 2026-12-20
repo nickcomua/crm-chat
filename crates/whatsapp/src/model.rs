@@ -123,6 +123,9 @@ pub struct Reaction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Receipt {
+    /// Not sent yet: this client was not connected when it was written, and
+    /// sends it once it is.
+    Pending,
     /// Incoming, or not known.
     None,
     /// The server has it (one tick).
@@ -138,6 +141,7 @@ pub enum Receipt {
 impl Receipt {
     pub(crate) fn code(self) -> i64 {
         match self {
+            Receipt::Pending => -1,
             Receipt::None => 0,
             Receipt::Sent => 1,
             Receipt::Delivered => 2,
@@ -148,6 +152,7 @@ impl Receipt {
 
     pub(crate) fn from_code(code: i64) -> Receipt {
         match code {
+            -1 => Receipt::Pending,
             1 => Receipt::Sent,
             2 => Receipt::Delivered,
             3 => Receipt::Read,
@@ -224,6 +229,10 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub album: Option<String>,
     pub edited: bool,
+    /// The text before it was edited (its first), as this client received
+    /// it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<String>,
     /// Deleted for everyone; this client kept what it had received.
     pub deleted: bool,
     pub forwarded: bool,
@@ -308,11 +317,29 @@ pub enum Update {
         message_id: String,
         text: String,
     },
-    /// Messages were deleted for everyone (or for this account on another
-    /// device). This client keeps them, marked deleted.
+    /// Messages were deleted. Someone else's deleted for everyone are
+    /// `kept` here, marked deleted; this account's own (here or on another
+    /// device) are gone.
     Deleted {
         chat_id: String,
         message_ids: Vec<String>,
+        kept: bool,
+    },
+    /// A person (their dialog) came online or went offline; `last_seen`
+    /// (Unix seconds) when they share it.
+    Presence {
+        chat_id: String,
+        online: bool,
+        last_seen: Option<i64>,
+    },
+    /// Someone is typing or recording in a chat, or stopped.
+    Activity {
+        chat_id: String,
+        /// Who: their person key, as a message's sender is named.
+        sender: String,
+        /// Their name in a group; empty in a dialog.
+        name: String,
+        activity: Activity,
     },
     /// A message's reactions changed.
     Reactions {
@@ -335,6 +362,15 @@ pub enum Update {
     ChatRemoved {
         chat_id: String,
     },
+    /// How far a message's media has gone up: `done` of `total` bytes, under
+    /// the file number its message's media has (`upload`; downloads are
+    /// reported by the page, which starts them).
+    Progress {
+        file_id: i64,
+        done: u64,
+        total: u64,
+        upload: bool,
+    },
     /// History arrived from the phone: after linking, or for
     /// [`crate::WhatsApp::load_older`]. `progress` is the phone's percentage
     /// when it says one.
@@ -344,4 +380,15 @@ pub enum Update {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         progress: Option<u32>,
     },
+}
+
+/// What someone is doing in a chat (WhatsApp's chat states).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Activity {
+    Typing,
+    /// Recording a voice message.
+    Recording,
+    /// Stopped.
+    Idle,
 }

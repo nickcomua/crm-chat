@@ -20,7 +20,7 @@ Feature: Delivery and read marks on A's messages
     Then "tick 2" is marked read within 15 seconds
     And the preview of the chat with B is marked read
 
-  @needs:deliveryReceipts @needs:readReceipts
+  @needs:deliveryReceipts @needs:readReceipts @needs:peerOffline
   Scenario: Sent, then delivered, then read
     Given B goes offline
     When A sends "tick 3" to the chat with B
