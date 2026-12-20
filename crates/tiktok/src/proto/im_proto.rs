@@ -120,6 +120,11 @@ pub struct BizConvCorePersistentExt {
     pub fields: ::prost::alloc::vec::Vec<ExtField>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
+pub struct BizConvCoreTransientExt {
+    #[prost(message, repeated, tag = "1")]
+    pub fields: ::prost::alloc::vec::Vec<ExtField>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct BizConvSettingPersistentExt {
     #[prost(message, repeated, tag = "1")]
     pub fields: ::prost::alloc::vec::Vec<SettingExtField>,
@@ -286,6 +291,15 @@ pub struct ConversationInfoV2 {
     #[prost(bytes = "vec", optional, tag = "100")]
     pub biz_ext: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
 }
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ConversationLeaveRequestBody {
+    #[prost(string, optional, tag = "1")]
+    pub conversation_id: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(int64, optional, tag = "2")]
+    pub conversation_short_id: ::core::option::Option<i64>,
+    #[prost(int32, optional, tag = "3")]
+    pub conversation_type: ::core::option::Option<i32>,
+}
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ConversationSettingInfo {
     #[prost(string, optional, tag = "1")]
@@ -330,6 +344,58 @@ pub struct ConversationSettingInfo {
         BizConvSettingPersistentExt,
     >,
 }
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct CreateConversationV2RequestBody {
+    #[prost(int32, optional, tag = "1")]
+    pub conversation_type: ::core::option::Option<i32>,
+    #[prost(int64, repeated, packed = "false", tag = "2")]
+    pub participants: ::prost::alloc::vec::Vec<i64>,
+    #[prost(bool, optional, tag = "3")]
+    pub persistent: ::core::option::Option<bool>,
+    #[prost(string, optional, tag = "4")]
+    pub idempotent_id: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag = "6")]
+    pub name: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag = "7")]
+    pub avatar_url: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag = "8")]
+    pub description: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(btree_map = "string, string", tag = "11")]
+    pub biz_ext: ::prost::alloc::collections::BTreeMap<
+        ::prost::alloc::string::String,
+        ::prost::alloc::string::String,
+    >,
+    #[prost(string, optional, tag = "12")]
+    pub biz: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag = "13")]
+    pub channel: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(btree_map = "string, string", tag = "14")]
+    pub ext: ::prost::alloc::collections::BTreeMap<
+        ::prost::alloc::string::String,
+        ::prost::alloc::string::String,
+    >,
+    #[prost(string, optional, tag = "15")]
+    pub con_model_scene: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(int64, optional, tag = "16")]
+    pub conversation_short_id: ::core::option::Option<i64>,
+    #[prost(message, optional, tag = "17")]
+    pub biz_core_persistent_extra: ::core::option::Option<BizConvCorePersistentExt>,
+    #[prost(message, optional, tag = "18")]
+    pub biz_core_transient_extra: ::core::option::Option<BizConvCoreTransientExt>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct CreateConversationV2ResponseBody {
+    #[prost(message, optional, tag = "1")]
+    pub conversation: ::core::option::Option<ConversationInfoV2>,
+    #[prost(int64, optional, tag = "2")]
+    pub check_code: ::core::option::Option<i64>,
+    #[prost(string, optional, tag = "3")]
+    pub check_message: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag = "4")]
+    pub extra_info: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(int32, optional, tag = "5")]
+    pub status: ::core::option::Option<i32>,
+}
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DeleteMessageRequestBody {
     #[prost(string, optional, tag = "1")]
@@ -340,6 +406,15 @@ pub struct DeleteMessageRequestBody {
     pub conversation_type: ::core::option::Option<i32>,
     #[prost(int64, optional, tag = "4")]
     pub message_id: ::core::option::Option<i64>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DissolveConversationRequestBody {
+    #[prost(string, optional, tag = "1")]
+    pub conversation_id: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(int64, optional, tag = "2")]
+    pub conversation_short_id: ::core::option::Option<i64>,
+    #[prost(int32, optional, tag = "3")]
+    pub conversation_type: ::core::option::Option<i32>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct DynamicCard {
@@ -1299,10 +1374,20 @@ pub struct RequestBody {
     pub mark_conversation_read_body: ::core::option::Option<
         MarkConversationReadRequestBody,
     >,
+    #[prost(message, optional, tag = "609")]
+    pub create_conversation_v2_body: ::core::option::Option<
+        CreateConversationV2RequestBody,
+    >,
     #[prost(message, optional, tag = "610")]
     pub get_conversation_info_list_v2_body: ::core::option::Option<
         GetConversationInfoListV2RequestBody,
     >,
+    #[prost(message, optional, tag = "614")]
+    pub dissolve_conversation_body: ::core::option::Option<
+        DissolveConversationRequestBody,
+    >,
+    #[prost(message, optional, tag = "652")]
+    pub leave_conversation_body: ::core::option::Option<ConversationLeaveRequestBody>,
     #[prost(message, optional, tag = "701")]
     pub delete_message_body: ::core::option::Option<DeleteMessageRequestBody>,
     #[prost(message, optional, tag = "702")]
@@ -1391,6 +1476,10 @@ pub struct ResponseBody {
     >,
     #[prost(message, optional, tag = "510")]
     pub input_status_notify: ::core::option::Option<InputStatusNotify>,
+    #[prost(message, optional, tag = "609")]
+    pub create_conversation_v2_body: ::core::option::Option<
+        CreateConversationV2ResponseBody,
+    >,
     #[prost(message, optional, tag = "610")]
     pub get_conversation_info_list_v2_body: ::core::option::Option<
         GetConversationInfoListV2ResponseBody,

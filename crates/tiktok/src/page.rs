@@ -271,6 +271,37 @@ impl Accounts {
         live.queue(local(id, chat_id)?, text, reply_to)
     }
 
+    /// The account's TikTok user id, as another account names it among a
+    /// group's members.
+    pub async fn own_user_id(&self, id: &str) -> Result<String, String> {
+        let live = self.live(id).await?;
+        Ok(live.me().to_string())
+    }
+
+    /// Makes a group of the account and `members` (user ids), named
+    /// `title`.
+    pub async fn create_group(&self, id: &str, title: &str, members: &[String]) -> Result<core::Chat, String> {
+        let live = self.live(id).await?;
+        let members = members
+            .iter()
+            .map(|member| member.parse::<i64>().map_err(|_| format!("{member:?} is not a TikTok user id")))
+            .collect::<Result<Vec<_>, _>>()?;
+        let chat = live.create_group(title, &members).await?;
+        Ok(core::Chat { id: format!("{id}:{chat}"), title: title.to_owned(), kind: core::ChatKind::Group })
+    }
+
+    /// Leaves a group.
+    pub async fn leave_group(&self, id: &str, chat_id: &str) -> Result<(), String> {
+        let live = self.live(id).await?;
+        live.leave_group(local(id, chat_id)?, false).await
+    }
+
+    /// Dissolves a group the account owns: it ends for everyone.
+    pub async fn delete_group(&self, id: &str, chat_id: &str) -> Result<(), String> {
+        let live = self.live(id).await?;
+        live.leave_group(local(id, chat_id)?, true).await
+    }
+
     /// Sends failed messages again, when the person asks.
     pub async fn resend(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<(), String> {
         let live = self.live(id).await?;

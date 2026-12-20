@@ -23,7 +23,10 @@
       "get_media_urls_body",
       "get_ticket_body",
       "media_upload_config_request_body",
-      "get_messages_body"
+      "get_messages_body",
+      "create_conversation_v2_body",
+      "leave_conversation_body",
+      "dissolve_conversation_body"
     ],
     "im_proto.ResponseBody": [
       "send_message_body",
@@ -39,7 +42,8 @@
       "get_media_urls_body",
       "get_ticket_body",
       "media_upload_config_response_body",
-      "get_messages_body"
+      "get_messages_body",
+      "create_conversation_v2_body"
     ]
   },
   "enums": [

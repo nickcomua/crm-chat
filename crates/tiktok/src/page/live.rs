@@ -241,6 +241,11 @@ impl Live {
         self.im.read().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
+    /// This account's TikTok user id.
+    pub fn me(&self) -> i64 {
+        self.im().my_id()
+    }
+
     pub fn state(&self) -> core::Connection {
         *lock(&self.connection)
     }
@@ -822,6 +827,36 @@ impl Live {
     }
 
     /// Deletes messages from this account's side of a chat.
+    /// Makes a group of this account and `members`; kept with the chats.
+    /// Answers its conversation id. The list shows it once it has a
+    /// message.
+    pub async fn create_group(&self, name: &str, members: &[i64]) -> Answer<String> {
+        let im = self.client()?;
+        let made = im.create_group(name, members).await.map_err(|e| plain(&e))?;
+        let id = made.id.clone();
+        self.with(|state, _| state.take_chats(vec![made]));
+        self.save();
+        Ok(id)
+    }
+
+    /// Leaves a group (`dissolve`: ends it for everyone, its owner only);
+    /// it goes from the chats.
+    pub async fn leave_group(&self, chat: &str, dissolve: bool) -> Answer<()> {
+        let im = self.client()?;
+        let conversation = self.conversation(chat)?;
+        if conversation.kind != crate::im::CONVERSATION_GROUP {
+            return Err("This chat is not a group".into());
+        }
+        if dissolve {
+            im.dissolve(&conversation).await.map_err(|e| plain(&e))?;
+        } else {
+            im.leave(&conversation).await.map_err(|e| plain(&e))?;
+        }
+        self.with(|state, _| state.chats.remove(chat));
+        self.save();
+        Ok(())
+    }
+
     pub async fn delete(&self, chat: &str, messages: &[i64]) -> Answer<()> {
         if messages.is_empty() {
             return Ok(());

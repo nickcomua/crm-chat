@@ -82,6 +82,10 @@ message BizConvCorePersistentExt {
   repeated .im_proto.ExtField fields = 1;
 }
 
+message BizConvCoreTransientExt {
+  repeated .im_proto.ExtField fields = 1;
+}
+
 message BizConvSettingPersistentExt {
   repeated .im_proto.SettingExtField fields = 1;
 }
@@ -161,6 +165,12 @@ message ConversationInfoV2 {
   optional bytes biz_ext = 100;
 }
 
+message ConversationLeaveRequestBody {
+  optional string conversation_id = 1;
+  optional int64 conversation_short_id = 2;
+  optional int32 conversation_type = 3;
+}
+
 message ConversationSettingInfo {
   optional string conversation_id = 1;
   optional int64 conversation_short_id = 2;
@@ -189,11 +199,43 @@ enum ConversationType {
   ConversationType_BROADCAST_CHAT = 4;
 }
 
+message CreateConversationV2RequestBody {
+  optional int32 conversation_type = 1;
+  repeated int64 participants = 2;
+  optional bool persistent = 3;
+  optional string idempotent_id = 4;
+  optional string name = 6;
+  optional string avatar_url = 7;
+  optional string description = 8;
+  map<string, string> biz_ext = 11;
+  optional string biz = 12;
+  optional string channel = 13;
+  map<string, string> ext = 14;
+  optional string con_model_scene = 15;
+  optional int64 conversation_short_id = 16;
+  optional .im_proto.BizConvCorePersistentExt biz_core_persistent_extra = 17;
+  optional .im_proto.BizConvCoreTransientExt biz_core_transient_extra = 18;
+}
+
+message CreateConversationV2ResponseBody {
+  optional .im_proto.ConversationInfoV2 conversation = 1;
+  optional int64 check_code = 2;
+  optional string check_message = 3;
+  optional string extra_info = 4;
+  optional int32 status = 5;
+}
+
 message DeleteMessageRequestBody {
   optional string conversation_id = 1;
   optional int64 conversation_short_id = 2;
   optional int32 conversation_type = 3;
   optional int64 message_id = 4;
+}
+
+message DissolveConversationRequestBody {
+  optional string conversation_id = 1;
+  optional int64 conversation_short_id = 2;
+  optional int32 conversation_type = 3;
 }
 
 message DynamicCard {
@@ -1033,7 +1075,10 @@ message RequestBody {
   optional .im_proto.MessagesInConversationRequestBody messages_in_conversation_body = 301;
   optional .im_proto.SendInputStatusRequestBody send_input_status_body = 411;
   optional .im_proto.MarkConversationReadRequestBody mark_conversation_read_body = 604;
+  optional .im_proto.CreateConversationV2RequestBody create_conversation_v2_body = 609;
   optional .im_proto.GetConversationInfoListV2RequestBody get_conversation_info_list_v2_body = 610;
+  optional .im_proto.DissolveConversationRequestBody dissolve_conversation_body = 614;
+  optional .im_proto.ConversationLeaveRequestBody leave_conversation_body = 652;
   optional .im_proto.DeleteMessageRequestBody delete_message_body = 701;
   optional .im_proto.RecallMessageRequestBody recall_message_body = 702;
   optional .im_proto.ModifyMessagePropertyRequestBody modify_message_property_body = 705;
@@ -1074,6 +1119,7 @@ message ResponseBody {
   optional .im_proto.NewMessageNotify has_new_message_notify = 500;
   optional .im_proto.MarkConversationReadNotify mark_conversation_read_notify = 501;
   optional .im_proto.InputStatusNotify input_status_notify = 510;
+  optional .im_proto.CreateConversationV2ResponseBody create_conversation_v2_body = 609;
   optional .im_proto.GetConversationInfoListV2ResponseBody get_conversation_info_list_v2_body = 610;
   optional .im_proto.ModifyMessagePropertyResponseBody modify_message_property_body = 705;
   optional .im_proto.GetConversationParticipantsReadIndexV3ResponseBody participants_read_index_body = 2000;
