@@ -2514,6 +2514,8 @@ impl Details for MockNetwork {
         self.read(|state| {
             let chat = state.chat(&key)?;
             let m = chat.msg(message).ok_or_else(|| bad("No such message"))?;
+            let linkable = !chat.username.is_empty()
+                && matches!(chat.kind, ChatKind::Group | ChatKind::Channel);
             let peer = |user: &str| DetailsPeer {
                 id: format!("user:{user}"),
                 number: String::new(),
@@ -2547,12 +2549,15 @@ impl Details for MockNetwork {
                     duration: media.duration,
                     downloaded: true,
                 }),
-                link: if chat.username.is_empty() {
-                    String::new()
-                } else {
+                // Telegram links only to messages of groups and channels
+                // (getMessageLink): a dialog's other member's username
+                // gives none.
+                link: if linkable {
                     format!("https://t.me/{}/{}", chat.username, m.id)
+                } else {
+                    String::new()
                 },
-                link_public: !chat.username.is_empty(),
+                link_public: linkable,
             })
         })
     }
