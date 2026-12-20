@@ -1842,22 +1842,53 @@ impl Accounts {
             }
             QrPollState::Authorized(session) => {
                 self.logins.write().await.remove(id);
-                let dir = self.root.join(id);
-                SessionStore::new(&dir)
-                    .save(&session)
-                    .await
-                    .map_err(|err| err.to_string())?;
-                // A login anew takes an earlier refusal back.
-                let _ = tokio::fs::remove_file(dir.join(LOGGED_OUT_FILE)).await;
-                let rt = AccountRuntime::open(id.to_owned(), dir).await?;
-                if !rt.try_connect(&self.connect).await {
-                    rt.keep_connecting(Arc::clone(&self.connect), self.first_wait);
-                }
-                let account = rt.build_account().await?;
-                self.accounts.write().await.insert(id.to_owned(), rt);
-                Ok(AuthStep::Authorized { account })
+                self.adopt(id, *session).await
             }
         }
+    }
+
+    /// Saves a logged-in session as account `id` and connects it.
+    async fn adopt(&self, id: &str, session: crate::Session) -> Result<AuthStep, String> {
+        let dir = self.root.join(id);
+        SessionStore::new(&dir)
+            .save(&session)
+            .await
+            .map_err(|err| err.to_string())?;
+        // A login anew takes an earlier refusal back.
+        let _ = tokio::fs::remove_file(dir.join(LOGGED_OUT_FILE)).await;
+        let rt = AccountRuntime::open(id.to_owned(), dir).await?;
+        if !rt.try_connect(&self.connect).await {
+            rt.keep_connecting(Arc::clone(&self.connect), self.first_wait);
+        }
+        let account = rt.build_account().await?;
+        self.accounts.write().await.insert(id.to_owned(), rt);
+        Ok(AuthStep::Authorized { account })
+    }
+
+    /// A login on Discord's own page (`window_login.rs`): `None` while the
+    /// window holds no token yet; then the account, saved and connected,
+    /// as the browser that logged in.
+    pub async fn finish_window(
+        &self,
+        id: &str,
+        login: crm_chat_network::WindowLogin,
+    ) -> Result<Option<AuthStep>, String> {
+        valid_account_id(id)?;
+        let known = { self.accounts.read().await.get(id).cloned() };
+        if let Some(rt) = known.filter(|rt| !rt.logged_out.load(Ordering::Relaxed)) {
+            let account = rt.build_account().await?;
+            return Ok(Some(AuthStep::Authorized { account }));
+        }
+        let Some(provisional) = crate::window_login::session_from_window(
+            &login,
+            crate::properties::FALLBACK_CLIENT_BUILD_NUMBER,
+        ) else {
+            return Ok(None);
+        };
+        let session = crate::client::session_with_user(provisional)
+            .await
+            .map_err(|err| err.to_string())?;
+        self.adopt(id, session).await.map(Some)
     }
 
     /// Forgets the account here: its connection, its login under way, its

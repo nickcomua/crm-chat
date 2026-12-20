@@ -29,6 +29,7 @@ pub mod session;
 pub mod snowflake;
 pub mod tls;
 pub mod voice;
+pub mod window_login;
 
 pub use client::{probe_unauthenticated, Client, ProbeReport};
 pub use error::{CaptchaChallenge, Error, Result};

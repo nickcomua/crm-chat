@@ -587,3 +587,23 @@ pub async fn probe_unauthenticated() -> Result<ProbeReport> {
         remote_auth_qr_url,
     })
 }
+
+/// Completes a session that has a token but no account yet: refreshes the
+/// build number as its browser would see it, then asks Discord who the
+/// token belongs to (`/users/@me`).
+pub(crate) async fn session_with_user(session: crate::Session) -> Result<crate::Session> {
+    let rest = RestClient::with_session(session)?;
+    let _ = rest.refresh_client_build_number().await;
+    let wire_user = rest.current_user().await?;
+    let account = account_from_wire(&wire_user);
+    let mut session = rest
+        .session_snapshot()
+        .await
+        .ok_or_else(|| Error::Protocol("missing session after user fetch".into()))?;
+    session.user_id = account.id.clone();
+    session.username = account.username.clone();
+    session.display_name = Some(account.display_name.clone());
+    session.avatar_hash = wire_user.avatar.map(|h| h.to_string());
+    session.build_number_fetched_at = crate::session::now_unix_secs();
+    Ok(session)
+}
