@@ -173,12 +173,17 @@ export const AcceptRequest = Command.make(
  * The selected account's message requests begin to be asked for, where
  * its network has them; once per account.
  */
+/** Whether the account is one of the signed-in accounts. */
+const signedIn = (model: Step['model'], accountId: string) =>
+  model.accounts.some(account => account.id === accountId)
+
 export const startRequests = (step: Step): Step => {
   const { model } = step
   const accountId = model.selectedAccountId
   return model.fixturePreview ||
     accountId === '' ||
     model.requests.accountId === accountId ||
+    !signedIn(model, accountId) ||
     !canHere(model, 'requests')
     ? step
     : step
@@ -292,7 +297,12 @@ export const joinHandlers = (steps: JoinSteps) => ({
     if (accountId !== $.model.requests.accountId) {
       return $
     }
-    if (accountId !== $.model.selectedAccountId) {
+    // Switched away, or logged out: asking ends (a login under way is
+    // left alone).
+    if (
+      accountId !== $.model.selectedAccountId ||
+      !signedIn($.model, accountId)
+    ) {
       return $.evolve({ requests: () => noRequests })
     }
     const known =
