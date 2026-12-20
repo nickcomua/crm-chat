@@ -52,8 +52,11 @@ pub struct ChatPreview {
     /// Marked unread by hand ("Mark as unread"), whatever its count.
     #[serde(rename = "markedUnread")]
     pub marked_unread: bool,
-    /// The newest of this account's messages the other side has read
-    /// (TDLib's `last_read_outbox_message_id`): the thread's double checks.
+    /// How far the other side has read this account's messages: the
+    /// thread's double checks. Written and read by [`ReadMark`]: the newest
+    /// read message's id where the network's ids are numbers in sending
+    /// order (TDLib's `last_read_outbox_message_id`), else `@` and the time
+    /// in Unix seconds up to which they have read. "" when unknown.
     #[serde(rename = "readOutbox")]
     pub read_outbox: String,
     /// Seconds after which new messages are deleted (TDLib's
@@ -73,4 +76,101 @@ pub struct ChatPreview {
     /// The chat has scheduled messages (TDLib's `has_scheduled_messages`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub scheduled: bool,
+}
+
+/// What a chat's `readOutbox` says, as the page reads it (`isRead` in
+/// `web/src/threadView.ts`).
+///
+/// A message id only says how far the other side has read where ids are
+/// numbers given in sending order (Telegram, the mock). Elsewhere ids carry
+/// no order (WhatsApp's `3EB0…`; Messenger's end-to-end ids are random
+/// 64-bit numbers) and the network gives the time instead, written
+/// `@<seconds>` so that it is never taken for an id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadMark {
+    /// Nothing known read.
+    Unknown,
+    /// Every message up to this id (ids in sending order).
+    UpToId(i64),
+    /// Every message sent at or before this Unix time, in seconds.
+    Until(i64),
+}
+
+impl ReadMark {
+    /// The mark as `readOutbox` carries it.
+    #[must_use]
+    pub fn write(self) -> String {
+        match self {
+            Self::Unknown => String::new(),
+            Self::UpToId(id) => id.to_string(),
+            Self::Until(seconds) if seconds > 0 => format!("@{seconds}"),
+            Self::Until(_) => String::new(),
+        }
+    }
+
+    /// A time mark, or "" when no time is known (0 or less).
+    #[must_use]
+    pub fn until(seconds: i64) -> String {
+        Self::Until(seconds).write()
+    }
+
+    #[must_use]
+    pub fn parse(mark: &str) -> Self {
+        if let Some(seconds) = mark.strip_prefix('@') {
+            return seconds.parse().map_or(Self::Unknown, Self::Until);
+        }
+        mark.parse().map_or(Self::Unknown, Self::UpToId)
+    }
+
+    /// Whether the message with this id, sent at `date` (Unix seconds, 0
+    /// when not known), is read. A bare number against an id that is no
+    /// number is taken as a time, as such marks were written before `@`.
+    #[must_use]
+    pub fn covers(self, id: &str, date: i64) -> bool {
+        match self {
+            Self::Unknown => false,
+            Self::Until(seconds) => date > 0 && date <= seconds,
+            Self::UpToId(mark) => match id.parse::<i64>() {
+                Ok(id) => id <= mark,
+                Err(_) => date > 0 && date <= mark,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ReadMark;
+
+    #[test]
+    fn ids_in_order_compare_as_ids() {
+        let mark = ReadMark::parse("1048576");
+        assert_eq!(mark, ReadMark::UpToId(1_048_576));
+        assert!(mark.covers("1048576", 0));
+        assert!(!mark.covers("2097152", 1_700_000_000));
+    }
+
+    #[test]
+    fn a_time_never_compares_with_an_id() {
+        // Messenger: random 64-bit ids, read up to a time.
+        let mark = ReadMark::parse(&ReadMark::until(1_700_000_000));
+        assert_eq!(mark, ReadMark::Until(1_700_000_000));
+        assert!(mark.covers("7311986400125235112", 1_699_999_999));
+        assert!(mark.covers("12", 1_700_000_000));
+        assert!(!mark.covers("12", 1_700_000_001));
+        assert!(!mark.covers("12", 0));
+    }
+
+    #[test]
+    fn nothing_read_is_empty() {
+        assert_eq!(ReadMark::until(0), "");
+        assert_eq!(ReadMark::parse(""), ReadMark::Unknown);
+        assert_eq!(ReadMark::parse("@x"), ReadMark::Unknown);
+        assert!(!ReadMark::Unknown.covers("1", 1));
+    }
+
+    #[test]
+    fn a_bare_number_against_a_word_id_is_a_time() {
+        assert!(ReadMark::parse("1700000000").covers("3EB0AB", 1_700_000_000));
+    }
 }

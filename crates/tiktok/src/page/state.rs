@@ -324,7 +324,7 @@ impl State {
             muted: chat.info.muted,
             folders: Vec::new(),
             marked_unread: false,
-            read_outbox: read.to_string(),
+            read_outbox: core::ReadMark::until(read.into()),
             auto_delete: 0,
             can_delete_for_all: false,
             forum: false,

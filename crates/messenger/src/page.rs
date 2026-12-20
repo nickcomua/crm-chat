@@ -304,7 +304,7 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
         muted: chat.muted,
         folders: Vec::new(),
         marked_unread: false,
-        read_outbox: read_outbox.to_string(),
+        read_outbox: core::ReadMark::until(read_outbox),
         auto_delete: 0,
         can_delete_for_all: false,
         forum: false,

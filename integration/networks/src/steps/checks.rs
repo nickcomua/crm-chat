@@ -828,17 +828,9 @@ pub enum Mark {
 }
 
 /// Whether a chat's `read_outbox` mark covers `message`, as the page reads
-/// it (`isRead` in `web/src/threadView.ts`): the newest read message's id
-/// where ids are numbers (Telegram), else the time in Unix seconds up to
-/// which the other side has read (WhatsApp, Instagram). A mark that is no
-/// number names the one message.
+/// it (`isRead` in `web/src/threadView.ts`; `ReadMark` in `crm_chat_core`).
 pub(crate) fn read_up_to(message: &crm_chat_core::Message, mark: &str) -> bool {
-    match (message.id.parse::<i64>(), mark.parse::<i64>()) {
-        (Ok(id), Ok(mark)) => id <= mark,
-        // A message with no date is read by no time.
-        (Err(_), Ok(mark)) => message.date > 0 && i64::from(message.date) <= mark,
-        _ => message.id == mark,
-    }
+    crm_chat_core::ReadMark::parse(mark).covers(&message.id, i64::from(message.date))
 }
 
 pub async fn mark(w: &mut World, a: Args, mark: Mark, positive: bool) -> Result<()> {

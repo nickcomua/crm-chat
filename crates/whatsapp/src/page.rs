@@ -172,7 +172,7 @@ fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         muted: chat.muted,
         folders: Vec::new(),
         marked_unread: chat.marked_unread,
-        read_outbox: chat.read_outbox.to_string(),
+        read_outbox: core::ReadMark::until(chat.read_outbox),
         auto_delete: 0,
         can_delete_for_all: false,
         forum: false,
@@ -1127,7 +1127,7 @@ mod tests {
         assert_eq!(row.receipt, core::Receipt::Delivered);
         assert_eq!(row.id, "acc:15552223333@s.whatsapp.net");
         assert_eq!((row.unread, row.date), (2, 1_700_000_000));
-        assert_eq!(row.read_outbox, "1699999000");
+        assert_eq!(row.read_outbox, "@1699999000");
         assert_eq!(row.draft, "soon");
         assert_eq!(row.order, "1700000000");
         assert_eq!(row.kind, core::ChatKind::Dialog);
