@@ -790,7 +790,9 @@ impl Network for MockNetwork {
                 .is_some_and(|media| matches!(media.kind, MediaKind::Sticker));
             let reader = chat.kind == ChatKind::Channel && chat.owner != A;
             Ok(MessageActions {
-                can_edit: mine && !sticker && m.poll.is_none(),
+                // TDLib's `can_be_edited`: also an own poll, which is
+                // what stopPoll asks for.
+                can_edit: mine && !sticker,
                 can_delete_for_all: mine || chat.kind == ChatKind::Dialog || chat.owner == A,
                 can_delete_for_self: true,
                 can_forward: true,
@@ -1593,15 +1595,30 @@ impl Polls for MockNetwork {
 
 /// A new poll's message content.
 pub(crate) fn poll_content(poll: &NewPoll, options: &SendOptions) -> Content {
+    // As Telegram's client sends it: options trimmed, the empty ones (the
+    // dialog's next, unfilled field) left out, a quiz's right option counted
+    // among those left.
+    let kept: Vec<String> = poll
+        .options
+        .iter()
+        .map(|option| option.trim().to_owned())
+        .filter(|option| !option.is_empty())
+        .collect();
+    let correct = poll
+        .correct
+        .and_then(|place| usize::try_from(place).ok())
+        .and_then(|place| poll.options.get(place))
+        .and_then(|chosen| kept.iter().position(|option| option == chosen.trim()))
+        .and_then(|place| i32::try_from(place).ok());
     Content {
         text: String::new(),
         poll: Some(PollData {
-            question: poll.question.clone(),
-            options: poll.options.clone(),
+            question: poll.question.trim().to_owned(),
+            options: kept,
             anonymous: poll.anonymous,
             multiple: poll.multiple && !poll.quiz,
             quiz: poll.quiz,
-            correct: poll.correct,
+            correct,
             explanation: poll.explanation.clone(),
             closed: false,
             votes: Default::default(),

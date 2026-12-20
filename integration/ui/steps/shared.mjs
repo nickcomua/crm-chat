@@ -612,6 +612,8 @@ export const shared = [
     'A creates a multiple-answer poll {text} with the options {text} in {chat}',
     async (w, a) => {
       await chatMenuAction(w, a.chat(2), 'Create poll')
+      // B's side reads the poll in the chat A made it in.
+      w.pollChats = { ...w.pollChats, [a.text(0)]: a.chat(2) }
       const dialog = w.page.getByRole('dialog', { name: /poll/i })
       await dialog.getByRole('textbox', { name: 'Question' }).fill(a.text(0))
       const options = a.text(1).split(',').map(o => o.trim())
@@ -1361,7 +1363,7 @@ export const shared = [
       await eventually(
         a.bound(),
         async () => {
-          const { messages } = await w.view({ kind: 'direct' }, 'b')
+          const { messages } = await w.view(w.pollChats?.[a.text(0)] ?? { kind: 'direct' }, 'b')
           const poll = messages.find(m => m.poll?.question === a.text(0))
           const options = poll?.poll.options.map(o => o.text) ?? []
           return options.join(', ') === list(a.text(1)).join(', ') ? true : { seen: options }
@@ -1709,7 +1711,7 @@ const pollAtB = async (w, question, bound, test, what) => {
   await eventually(
     bound,
     async () => {
-      const { marks, messages } = await w.view({ kind: 'direct' }, 'b')
+      const { marks, messages } = await w.view(w.pollChats?.[question] ?? { kind: 'direct' }, 'b')
       const message = messages.find(m => m.poll?.question === question)
       const mark = marks.find(m => m.id === message?.id)
       return mark !== undefined && test(message.poll, mark) ? true : { seen: mark }
