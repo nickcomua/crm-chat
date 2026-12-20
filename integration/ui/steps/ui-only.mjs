@@ -51,6 +51,24 @@ const emojiPanel = async w => {
   await w.page.getByRole('tab', { name: 'Emoji', exact: true }).first().click()
 }
 
+/**
+ * What plays (or played last) in the open chat: a voice message's or a
+ * round video message's state, as its element says it (`data-playing`,
+ * `data-time`), with how far along it is.
+ */
+const playingAt = w =>
+  w.page.evaluate(() => {
+    const all = [...document.querySelectorAll('.tg-open-chat .tg-listen-voice, .tg-open-chat .tg-media-round')]
+    const el = all.find(e => e.dataset.playing === 'true') ?? all.filter(e => Number(e.dataset.time) > 0).pop()
+    if (el === undefined) return null
+    const time = Number(el.dataset.time)
+    const ringEl = el.querySelector('.tg-round-ring-fill')
+    const ring = ringEl === null ? 0 : 1 - Number(ringEl.getAttribute('stroke-dashoffset')) / Number(ringEl.getAttribute('stroke-dasharray'))
+    const slider = el.querySelector('[role=slider]')
+    const duration = Number(slider?.getAttribute('aria-valuemax') ?? 0)
+    return { playing: el.dataset.playing === 'true', time, ring, fraction: duration > 0 ? time / duration : ring }
+  })
+
 const bubbleWith = (w, text) => bubbleWhere(w, m => m.text === text || m.all.includes(text))
 
 const rowOfB = async w => {
@@ -521,42 +539,93 @@ export const uiOnly = [
   [/^the page is not zoomed$/u, async w => { const scale = await w.page.evaluate(() => globalThis.visualViewport?.scale ?? 1); if (scale !== 1) throw new Error(`the page is zoomed ${scale}x`) }],
   [/^the chat has the same width and the composer is in place$/u, pending('the chat layout before and after the viewer')],
   [/^the viewer video (plays, with Play or Pause and a Seek bar|is paused|plays on from where it paused)$/u, pending("the viewer's video player")],
-  [/^A drags the (bar's|viewer's) Seek to the middle and holds it$/u, pending('dragging a Seek slider')],
-  [/^the (playing position|video's position) follows the handle while it is held$/u, pending('a Seek drag')],
-  [/^A lets go$/u, pending('letting go of a held control')],
+  [/^A drags the (bar's|viewer's) Seek to the middle and holds it$/u, async (w, a) => {
+    if (a.text(0) === "viewer's") throw new Error("not bound in the UI half yet: the viewer's video player")
+    const seek = w.page.getByRole('region', { name: 'Player' }).getByRole('slider', { name: 'Seek' })
+    const box = await seek.boundingBox()
+    const y = box.y + box.height / 2
+    w.held = await w.page.pointer('mouse')
+    await w.held.down(box.x + box.width * 0.2, y)
+    await w.held.move(box.x + box.width / 2, y, 5)
+  }],
+  [/^the (playing position|video's position) follows the handle while it is held$/u, async w => eventually(DEFAULT, async () => {
+    const at = await playingAt(w)
+    return at != null && at.fraction >= 0.4 && at.fraction <= 0.75 ? true : { seen: at }
+  }, 'the position follows the handle')],
+  [/^A lets go$/u, async w => {
+    await w.held?.up()
+    await w.held?.close()
+    w.held = undefined
+  }],
   [/^A opens the round video message full screen$/u, pending('a round video message full screen')],
   [/^its controls show under the circle, outside its clip$/u, pending("the round viewer's controls")],
   [/^A taps the controls' Pause$/u, pending("the round viewer's controls")],
   [/^it plays on from at least 2 seconds, not from the start$/u, pending('the round video position')],
   [/^the circle in the chat shows a still, so one copy plays$/u, pending('one copy of a round video playing')],
   [/^A plays the round video message( for 2 seconds)?$/u, async w => (await w.page.locator('.tg-open-chat .tg-media-round').last().click(), delay(2000))],
-  [/^the round video message (plays|is paused)$/u, pending('a round video playing or paused')],
+  [/^the round video message (plays|is paused)$/u, async (w, a) => {
+    const round = w.page.locator('.tg-open-chat .tg-media-round').last()
+    const want = a.text(0) === 'plays' ? 'true' : 'false'
+    await eventually(DEFAULT, async () => (await round.getAttribute('data-playing')) === want, `the round video message ${a.text(0)}`)
+  }],
   [/^A taps the circle$/u, async w => w.page.locator('.tg-open-chat .tg-media-round').last().click()],
-  [/^A taps a quarter of the way round the ring$/u, pending('seeking a round video on its ring')],
-  [/^its progress ring fills$/u, pending("a round video's ring")],
-  [/^it plays from about (a quarter of the way|half way)$/u, pending('a playing position')],
+  [/^A taps a quarter of the way round the ring$/u, async w => {
+    // The ring is the circle's outer part; clockwise from twelve o'clock,
+    // a quarter of the way is three o'clock.
+    const box = await w.page.locator('.tg-open-chat .tg-media-round').last().boundingBox()
+    await w.page.clickAt(box.x + box.width / 2 + (box.width / 2) * 0.86, box.y + box.height / 2)
+  }],
+  [/^its progress ring fills$/u, async w => eventually(DEFAULT, async () => ((await playingAt(w))?.ring ?? 0) > 0, 'the ring fills')],
+  [/^it plays from about (a quarter of the way|half way)$/u, async (w, a) => {
+    const target = a.text(0) === 'half way' ? 0.5 : 0.25
+    await eventually(a.bound(), async () => {
+      const at = await playingAt(w)
+      return at != null && at.playing && at.fraction >= target - 0.1 && at.fraction <= target + 0.4 ? true : { seen: at }
+    }, `it plays from about ${a.text(0)}`)
+  }],
   [/^no pixel at the circle's edge differs by more than 60 from the video's colour$/u, pending("a round video's edge pixels")],
   [/^A's last round video message plays in its circle$/u, pending('a sent round video playing')],
   [/^A's last voice message plays$/u, pending('a sent voice message playing')],
   [/^the voice message shows its waveform$/u, async w => w.page.locator('.tg-open-chat .tg-wave-bar').first().waitFor({ timeout: DEFAULT })],
   [/^A plays the (first|second) voice message( to its end)?$/u, async (w, a) => voiceButton(w, a.text(0)).click()],
-  [/^the (first|second) voice message (plays|is paused)$/u, pending('a voice message playing or paused')],
+  [/^the (first|second) voice message (plays|is paused)$/u, async (w, a) => {
+    const voice = w.page.locator('.tg-open-chat .tg-listen-voice').nth(a.text(0) === 'first' ? 0 : 1)
+    const want = a.text(1) === 'plays' ? 'true' : 'false'
+    await eventually(DEFAULT, async () => (await voice.getAttribute('data-playing')) === want, `the ${a.text(0)} voice message ${a.text(1)}`)
+  }],
   [/^the first voice message (shows|no longer shows) it has not been played$/u, async (w, a) => {
     // The first voice message's own dot: the second keeps its own.
     const first = w.page.locator('.tg-open-chat .tg-message:has(button[aria-label$="voice message"])').first()
     await eventually(DEFAULT, async () => ((await first.getByRole('img', { name: 'Not played yet' }).count()) > 0) === (a.text(0) === 'shows'), 'the not-played dot')
   }],
   [/^the player bar shows the (voice|round video) message$/u, async w => w.page.getByRole('region', { name: 'Player' }).waitFor({ timeout: DEFAULT })],
-  [/^the player bar has no next track$/u, pending("the player bar's Next")],
+  [/^the player bar has no next track$/u, async w => eventually(DEFAULT, async () => (await w.page.getByRole('region', { name: 'Player' }).getByRole('button', { name: 'Next track', exact: true }).evaluateAll(els => els.length === 1 && els[0].disabled)), 'Next track is off')],
   [/^A taps (Next|Previous|Pause|Play)$/u, async (w, a) => w.page.getByRole('region', { name: 'Player' }).getByRole('button', { name: new RegExp(`^${q(a.text(0))}`) }).first().click()],
   [/^A taps the bar's speed$/u, async w => w.page.getByRole('button', { name: /^Playback speed/ }).first().click()],
-  [/^it plays faster than 1x$/u, pending('the playback rate')],
-  [/^it is paused$/u, pending('the player paused')],
-  [/^it plays on from there$/u, pending('the player position')],
-  [/^nothing plays$/u, pending('no media playing')],
+  [/^it plays faster than 1x$/u, async w => eventually(DEFAULT, async () => {
+    const label = (await w.page.getByRole('region', { name: 'Player' }).getByRole('button', { name: /^Playback speed/ }).getAttribute('aria-label')) ?? ''
+    const rate = Number(/([\d.]+)×/u.exec(label)?.[1] ?? 1)
+    return rate > 1 && (await playingAt(w))?.playing === true ? true : { seen: label }
+  }, 'it plays faster than 1x')],
+  [/^it is paused$/u, async w => eventually(DEFAULT, async () => {
+    // The player bar's toggle offers Play, and nothing in the chat plays.
+    const bar = w.page.getByRole('region', { name: 'Player' })
+    const at = await playingAt(w)
+    return (await bar.getByRole('button', { name: 'Play', exact: true }).count()) === 1 && at?.playing !== true ? true : { seen: at }
+  }, 'it is paused')],
+  [/^it plays on from there$/u, async w => eventually(DEFAULT, async () => {
+    const at = await playingAt(w)
+    return at != null && at.playing && at.fraction >= 0.4 ? true : { seen: at }
+  }, 'it plays on from there')],
+  [/^nothing plays$/u, async w => eventually(DEFAULT, async () =>
+    (await w.page.getByRole('region', { name: 'Player' }).count()) === 0 &&
+    (await w.page.locator('.tg-open-chat [data-playing="true"]').count()) === 0, 'nothing plays')],
   [/^A closes the player bar$/u, async w => w.page.getByRole('button', { name: 'Close player' }).click()],
-  [/^A taps the middle of the waveform$/u, pending('seeking on the waveform')],
-  [/^the waveform fills as it plays$/u, pending('the waveform filling')],
+  [/^A taps the middle of the waveform$/u, async w => {
+    const bars = w.page.locator('.tg-open-chat .tg-listen-voice').first().getByRole('slider', { name: 'Voice message position' }).locator('span')
+    await bars.nth(Math.floor((await bars.count()) / 2)).click()
+  }],
+  [/^the waveform fills as it plays$/u, async w => eventually(DEFAULT, async () => (await w.page.locator('.tg-open-chat .tg-listen-voice').first().locator('.tg-wave-played').count()) > 0, 'the waveform fills')],
   [/^A clicks the record button$/u, async w => w.page.getByRole('button', { name: 'Record voice message' }).click()],
   [/^A holds the record button( and locks it| and drags it far to the left)?$/u, async (w, a) => {
     if (a.text(0) === ' and locks it') await holdAndLock(w.page, w.page.getByRole('button', { name: 'Record voice message' }))
