@@ -92,6 +92,8 @@ pub struct Inner {
     /// Per file, the download writing it now: a second ask for the same
     /// file waits for it, then finds the file whole.
     downloads: Mutex<HashMap<PathBuf, Weak<tokio::sync::Mutex<()>>>>,
+    /// Held while the messages written offline go out (`outbox`).
+    pub(crate) outbox: tokio::sync::Mutex<()>,
     /// Group subjects and channel names were fetched since the last start.
     titles_fetched: AtomicBool,
 }
@@ -222,6 +224,7 @@ impl Inner {
             read_elsewhere: Mutex::new(HashMap::new()),
             acks: Arc::new(Acks::default()),
             downloads: Mutex::new(HashMap::new()),
+            outbox: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -634,6 +637,7 @@ impl Inner {
         self.set_own(own);
         self.emit(Update::Connection(Connection::Ready));
         crate::push::on_connected(self, client);
+        crate::outbox::flush_later(self);
         if self.titles_fetched.swap(true, Ordering::Relaxed) {
             return Ok(());
         }

@@ -213,18 +213,14 @@ impl Network for Accounts {
         Some(MAX_UPLOAD_BYTES)
     }
 
-    /// Drops the account's socket without a word to the page; whatsapp-rust
-    /// connects again by itself, as after any other drop. whatsapp-rust has
-    /// no way to kill the socket from outside, so this is its own teardown
-    /// with an immediate redial: its `reconnect()` would add a back-off
-    /// penalty that grows with every drop (5 s, 8 s, 13 s, …) and outlasts
-    /// the scenario. An account already disconnected is left as it is.
+    /// Loses the account's network for a few seconds
+    /// ([`Accounts::lose_network`]): whatsapp-rust has no way to kill the
+    /// socket from outside, so the client pauses (its `reconnect()` would
+    /// add a back-off penalty that grows with every drop: 5 s, 8 s, 13 s,
+    /// …) and resumes by itself.
     #[cfg(feature = "testing")]
     async fn drop_connections(&self, id: &str) -> Result<()> {
-        if let Some(client) = self.connected_client(id).await {
-            client.reconnect_immediately().await;
-        }
-        Ok(())
+        Ok(self.lose_network(id).await?)
     }
 
     fn group_admin(&self) -> Option<&dyn GroupAdmin> {

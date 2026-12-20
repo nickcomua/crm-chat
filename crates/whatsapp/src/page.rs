@@ -45,6 +45,9 @@ const MAX_PIECE_BYTES: usize = 8 * 1024 * 1024;
 /// page streams before sending them.
 const FILES: &str = "files";
 const PARTS: &str = "crm-chat-parts";
+/// How long a lost network stays lost before it comes back (a test hook).
+#[cfg(feature = "testing")]
+const LOST_NETWORK: Duration = Duration::from_secs(5);
 
 /// Every WhatsApp account this device keeps.
 pub struct Accounts {
@@ -143,7 +146,7 @@ fn media_kind(kind: MediaKind) -> core::MediaKind {
 /// WhatsApp's ticks as the page draws them: a played voice message is read.
 fn receipt(receipt: model::Receipt) -> core::Receipt {
     match receipt {
-        model::Receipt::None => core::Receipt::None,
+        model::Receipt::Pending | model::Receipt::None => core::Receipt::None,
         model::Receipt::Sent => core::Receipt::Sent,
         model::Receipt::Delivered => core::Receipt::Delivered,
         model::Receipt::Read | model::Receipt::Played => core::Receipt::Read,
@@ -297,6 +300,7 @@ impl Live {
             edited: message.edited,
             reactions: reactions(&message.reactions),
             deleted: message.deleted,
+            sending: (message.receipt == model::Receipt::Pending).then_some(core::Sending::Pending),
             ..core::Message::default()
         })
     }
@@ -816,8 +820,34 @@ impl Accounts {
     pub async fn network_changed(&self, id: &str) -> Result<(), String> {
         let live = self.live(id).await?;
         if let Ok(client) = live.whatsapp.inner.client() {
+            // A paused client (a lost network, below) may dial again.
+            client.resume();
             client.reconnect_immediately().await;
         }
+        Ok(())
+    }
+
+    /// Loses the account's network for a while ([`LOST_NETWORK`]), as a
+    /// phone's does: the connection goes, the page hears that it waits
+    /// for the network, and the client comes back by itself. whatsapp-rust
+    /// can neither cut its socket from outside nor report a drop it made
+    /// itself (a pause or a reconnect is expected, so no
+    /// `Event::Disconnected`): the page is told what a real drop tells it.
+    /// An account not connected is left as it is.
+    #[cfg(feature = "testing")]
+    pub(crate) async fn lose_network(&self, id: &str) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let Some(client) = self.connected_client(id).await else {
+            return Ok(());
+        };
+        client.pause().await;
+        live.whatsapp
+            .inner
+            .emit(Update::Connection(Connection::Reconnecting));
+        tokio::spawn(async move {
+            tokio::time::sleep(LOST_NETWORK).await;
+            client.resume();
+        });
         Ok(())
     }
 

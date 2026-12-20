@@ -24,6 +24,7 @@ mod live;
 pub mod model;
 pub mod network;
 mod ogg;
+mod outbox;
 pub mod page;
 mod progress;
 mod push;
@@ -107,11 +108,11 @@ pub struct WhatsApp {
 pub const OLDER_PAGE: u32 = 50;
 
 /// How long a request waits for a session still connecting.
-const SESSION_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+pub(crate) const SESSION_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 /// How long a send waits for the server to take the message (its ack),
 /// which is what its single tick means. Past it the message is kept as
 /// sent: whatsapp-rust has handed it to the socket.
-const ACK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+pub(crate) const ACK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl WhatsApp {
     /// Opens the account in `dir` and connects. A linked session connects
@@ -947,7 +948,7 @@ impl WhatsApp {
         message: wa::Message,
         id: Option<MessageId>,
     ) -> Result<Message, Error> {
-        let client = self.ready_client().await?;
+        let client = self.inner.client()?;
         let jid = parse_chat(chat_id)?;
         let own = self.inner.own();
         let kind =
@@ -957,14 +958,23 @@ impl WhatsApp {
             .store
             .write(|db| db.ensure_chat(chat_id, kind))
             .map_err(store_error)?;
-        let mut options = whatsapp_rust::SendOptions::default();
-        if let Some(id) = id {
-            options = options.with_message_id(id);
+        let id = id.unwrap_or_else(|| client.generate_message_id());
+        if !client.is_logged_in() {
+            // Not connected: kept, and sent once the session is back.
+            return self.keep_for_later(chat_id, kind, &message, &id);
         }
-        let sent = client
-            .send(whatsapp_rust::SendRequest::new(&jid, message).with_options(options))
+        let options = whatsapp_rust::SendOptions::default().with_message_id(id.clone());
+        let sent = match client
+            .send(whatsapp_rust::SendRequest::new(&jid, message.clone()).with_options(options))
             .await
-            .map_err(wa_error)?;
+        {
+            Ok(sent) => sent,
+            // The connection went while it was being sent.
+            Err(_) if !client.is_logged_in() => {
+                return self.keep_for_later(chat_id, kind, &message, &id);
+            }
+            Err(error) => return Err(wa_error(error)),
+        };
         // Written to the socket is not taken by the server: an account closed
         // at once could lose it.
         let ack = self
@@ -977,19 +987,58 @@ impl WhatsApp {
                 "WhatsApp refused the message (error {code})"
             )));
         }
-        let row = MessageRow {
-            chat: chat_id.to_owned(),
-            id: sent.message_id.as_str().to_owned(),
-            sender: String::new(),
-            from_me: true,
-            // The server's time, which the other side sees too.
-            ts: ack.and_then(|ack| ack.at).unwrap_or_else(view::now),
-            receipt: Receipt::Sent,
-            edited_text: None,
-            deleted: false,
-            server_id: None,
-            body: codec::message_to_vec(&sent.message),
-        };
+        self.keep(
+            chat_id,
+            kind,
+            MessageRow {
+                chat: chat_id.to_owned(),
+                id: sent.message_id.as_str().to_owned(),
+                sender: String::new(),
+                from_me: true,
+                // The server's time, which the other side sees too.
+                ts: ack.and_then(|ack| ack.at).unwrap_or_else(view::now),
+                receipt: Receipt::Sent,
+                edited_text: None,
+                deleted: false,
+                server_id: None,
+                body: codec::message_to_vec(&sent.message),
+            },
+        )
+    }
+
+    /// Keeps a message the client cannot send now (it is not connected):
+    /// it is drawn as sending and goes out once the session is back
+    /// (`outbox`).
+    fn keep_for_later(
+        &self,
+        chat_id: &str,
+        kind: ChatKind,
+        message: &wa::Message,
+        id: &MessageId,
+    ) -> Result<Message, Error> {
+        let kept = self.keep(
+            chat_id,
+            kind,
+            MessageRow {
+                chat: chat_id.to_owned(),
+                id: id.as_str().to_owned(),
+                sender: String::new(),
+                from_me: true,
+                ts: view::now(),
+                receipt: Receipt::Pending,
+                edited_text: None,
+                deleted: false,
+                server_id: None,
+                body: codec::message_to_vec(message),
+            },
+        )?;
+        // The session may have come back in the meantime.
+        outbox::flush_later(&self.inner);
+        Ok(kept)
+    }
+
+    /// Stores a message this account wrote and tells the page.
+    fn keep(&self, chat_id: &str, kind: ChatKind, row: MessageRow) -> Result<Message, Error> {
         let (message, chat) = self
             .inner
             .store

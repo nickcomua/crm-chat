@@ -123,6 +123,9 @@ pub struct Reaction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Receipt {
+    /// Not sent yet: this client was not connected when it was written, and
+    /// sends it once it is.
+    Pending,
     /// Incoming, or not known.
     None,
     /// The server has it (one tick).
@@ -138,6 +141,7 @@ pub enum Receipt {
 impl Receipt {
     pub(crate) fn code(self) -> i64 {
         match self {
+            Receipt::Pending => -1,
             Receipt::None => 0,
             Receipt::Sent => 1,
             Receipt::Delivered => 2,
@@ -148,6 +152,7 @@ impl Receipt {
 
     pub(crate) fn from_code(code: i64) -> Receipt {
         match code {
+            -1 => Receipt::Pending,
             1 => Receipt::Sent,
             2 => Receipt::Delivered,
             3 => Receipt::Read,

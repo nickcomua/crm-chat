@@ -524,6 +524,33 @@ impl Db<'_> {
         Ok(changed)
     }
 
+    /// This account's messages waiting to go out
+    /// ([`Receipt::Pending`]), oldest first.
+    pub fn pending(&self) -> rusqlite::Result<Vec<MessageRow>> {
+        let mut statement = self.0.prepare(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM message \
+             WHERE from_me = 1 AND receipt = ?1 ORDER BY ts, rowid"
+        ))?;
+        let rows = statement.query_map([Receipt::Pending.code()], message_row)?;
+        rows.collect()
+    }
+
+    /// A waiting message went out (`receipt`), dated `ts`: the time the
+    /// server took it. False when it was not waiting.
+    pub fn went_out(
+        &self,
+        chat: &str,
+        id: &str,
+        receipt: Receipt,
+        ts: i64,
+    ) -> rusqlite::Result<bool> {
+        Ok(self.0.execute(
+            "UPDATE message SET receipt = ?3, ts = ?4 \
+             WHERE chat = ?1 AND id = ?2 AND from_me = 1 AND receipt = ?5",
+            params![chat, id, receipt.code(), ts, Receipt::Pending.code()],
+        )? > 0)
+    }
+
     // --- Reactions ---
 
     /// One person's reaction on a message; "" takes it back. A reaction
@@ -824,6 +851,39 @@ mod tests {
                 assert_eq!(db.raise_receipt("c", &ids, Receipt::Read)?, ids);
                 assert!(db.raise_receipt("c", &ids, Receipt::Delivered)?.is_empty());
                 assert_eq!(db.message("c", "x")?.unwrap().receipt, Receipt::Read);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn waiting_messages_go_out_oldest_first_and_once() {
+        let store = Store::memory();
+        store
+            .write(|db| {
+                for (id, ts, receipt) in [
+                    ("later", 20, Receipt::Pending),
+                    ("sent", 5, Receipt::Sent),
+                    ("first", 10, Receipt::Pending),
+                ] {
+                    let mut mine = message("c", id, ts);
+                    mine.from_me = true;
+                    mine.receipt = receipt;
+                    db.insert_message(&mine)?;
+                }
+                let waiting: Vec<String> = db.pending()?.into_iter().map(|row| row.id).collect();
+                assert_eq!(waiting, ["first", "later"]);
+                assert!(db.went_out("c", "first", Receipt::Sent, 30)?);
+                assert!(!db.went_out("c", "first", Receipt::Sent, 40)?, "once");
+                assert!(!db.went_out("c", "sent", Receipt::Sent, 40)?);
+                let first = db.message("c", "first")?.unwrap();
+                assert_eq!((first.receipt, first.ts), (Receipt::Sent, 30));
+                let waiting: Vec<String> = db.pending()?.into_iter().map(|row| row.id).collect();
+                assert_eq!(waiting, ["later"]);
+                // A receipt that comes first still says it went out.
+                let ids = vec!["later".to_owned()];
+                assert_eq!(db.raise_receipt("c", &ids, Receipt::Delivered)?, ids);
+                assert!(db.pending()?.is_empty());
                 Ok(())
             })
             .unwrap();
