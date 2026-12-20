@@ -477,10 +477,14 @@
             # process pushing video frames (CoordinatedPlatformLayerBufferVideo)
             # once a chat had many videos and GIFs; without it, video is
             # painted the plain way. A default the user can override.
+            # WebKit types a picked file (File.type) by its name through
+            # shared-mime-info's database on XDG_DATA_DIRS; without one (a
+            # bare system, the build sandbox) every file is untyped and the
+            # page sends a photo, a video or a GIF as a plain file.
             makeWrapper $out/bin/.crm-chat-desktop-unwrapped $out/bin/crm-chat-desktop \
               --set-default WEBKIT_DISABLE_COMPOSITING_MODE 1 \
               --set CRM_CHAT_BUILD ${pkgs.lib.escapeShellArg buildStamp} \
-              --prefix XDG_DATA_DIRS : "${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}" \
+              --prefix XDG_DATA_DIRS : "${pkgs.shared-mime-info}/share:${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}" \
               --prefix GIO_EXTRA_MODULES : "${pkgs.glib-networking}/lib/gio/modules" \
               --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${
               pkgs.lib.makeSearchPathOutput "lib" "lib/gstreamer-1.0" (with pkgs.gst_all_1; [
