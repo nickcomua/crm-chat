@@ -2067,3 +2067,24 @@ export const pollQr = pollAccount
 export const removeConnection = async (id: string): Promise<void> => {
   await accountCall(id, 'logout')
 }
+
+/** Where an account's pushes go: a browser's Web Push subscription. */
+export type PushAddress = {
+  readonly endpoint: string
+  /** P-256 public key, base64url without padding. */
+  readonly p256dh: string
+  /** Authentication secret, base64url without padding. */
+  readonly auth: string
+}
+
+/**
+ * Gives the account's network the address its pushes go to, as its website
+ * registers a browser's subscription, or forgets it (`null`). Telegram:
+ * TDLib's `registerDevice` (docs/plans/web-push.md).
+ */
+export const setPushAddress = async (
+  id: string,
+  address: PushAddress | null,
+): Promise<void> => {
+  await accountCall(id, 'set_push_address', { address })
+}

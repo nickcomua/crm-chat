@@ -31,6 +31,12 @@ by them:
   the distributor app holds the connection, and a push makes the app
   connect the account as opening it would (`docs/plans/android.md`,
   "Notifications").
+- **Push notifications** (the website, only once "Notifications" is
+  turned on in Settings). The browser subscribes to its own push service
+  (Mozilla's in Firefox, Google's in Chrome) and holds that connection;
+  the page only hands Telegram the subscription (`registerDevice`, once
+  per account and address). The service worker that shows a push contacts
+  no one (`docs/plans/web-push.md`).
 
 ## What each shell contacts
 

@@ -12,6 +12,15 @@ import { Command } from 'effect/ui'
 import { ForwardInfo, MediaKind, Reaction, SharedTab } from './chatFace'
 import { Message } from './message'
 import {
+  PushUnavailable,
+  closeChatNotifications,
+  disablePush,
+  enablePush,
+  forgetPush,
+  registerPush,
+  takeNotifiedChat,
+} from './push'
+import {
   ForwardTarget,
   StickerItem,
   cancelFirstMessage,
@@ -489,7 +498,11 @@ export const LogOut = Command.make(
   'LogOut',
   { args: { accountId: Schema.String } },
   ({ accountId }) =>
-    Effect.tryPromise(() => removeConnection(accountId)).pipe(
+    Effect.tryPromise(async () => {
+      // Its pushes stop first: the logout ends the session they go to.
+      await forgetPush(accountId).catch(() => undefined)
+      await removeConnection(accountId)
+    }).pipe(
       Effect.match({
         onSuccess: () => Message.LoggedOut({ accountId }),
         onFailure: error =>
@@ -873,7 +886,11 @@ export const TakeNotifiedChat = Command.make('TakeNotifiedChat', {}, () =>
   Effect.sync(() => {
     const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
     if (typeof bridge !== 'object' || bridge === null) {
-      return Message.CompletedQuietly()
+      // The browser: a clicked Web Push notification (push.ts).
+      const id = takeNotifiedChat()
+      return id === undefined
+        ? Message.CompletedQuietly()
+        : Message.ClickedChat({ id })
     }
     const take: unknown = Reflect.get(bridge, 'takeChat')
     const id: unknown =
@@ -882,6 +899,62 @@ export const TakeNotifiedChat = Command.make('TakeNotifiedChat', {}, () =>
       ? Message.ClickedChat({ id })
       : Message.CompletedQuietly()
   }),
+)
+
+/**
+ * Turns the browser's notifications on: asks for permission (the switch's
+ * click is the gesture), then subscribes every account
+ * (docs/plans/web-push.md).
+ */
+export const EnablePush = Command.make(
+  'EnablePush',
+  { args: { accountIds: Schema.Array(Schema.String) } },
+  ({ accountIds }) =>
+    Effect.tryPromise(() => enablePush(accountIds)).pipe(
+      Effect.match({
+        onSuccess: () => Message.EnabledNotifications(),
+        onFailure: error =>
+          Message.FailedNotifications({
+            error:
+              error.cause instanceof PushUnavailable
+                ? error.cause.message
+                : `Could not turn notifications on: ${desktopFailure(error.cause)}`,
+          }),
+      }),
+    ),
+)
+
+/**
+ * Subscribes accounts without asking, while notifications are on: at start
+ * and after a login. A network that refuses is tried again next start.
+ */
+export const RegisterPush = Command.make(
+  'RegisterPush',
+  { args: { accountIds: Schema.Array(Schema.String) } },
+  ({ accountIds }) =>
+    Effect.tryPromise(() => registerPush(accountIds)).pipe(
+      Effect.match(quietly),
+    ),
+)
+
+/** Turns the browser's notifications off for every account. */
+export const DisablePush = Command.make(
+  'DisablePush',
+  { args: { accountIds: Schema.Array(Schema.String) } },
+  ({ accountIds }) =>
+    Effect.tryPromise(() => disablePush(accountIds)).pipe(
+      Effect.match(quietly),
+    ),
+)
+
+/** A chat opened in the page: its notification comes down. */
+export const CloseChatNotifications = Command.make(
+  'CloseChatNotifications',
+  { args: { accountId: Schema.String, chatId: Schema.String } },
+  ({ accountId, chatId }) =>
+    Effect.tryPromise(() => closeChatNotifications(accountId, chatId)).pipe(
+      Effect.match(quietly),
+    ),
 )
 
 /** Keeps the per-device settings in localStorage. */

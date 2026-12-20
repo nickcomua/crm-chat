@@ -464,6 +464,10 @@ export const Message = UiSchema.TaggedEnum({
   ToggledGhostChat: { chatId: Schema.String },
   ToggledStreamer: {},
   ToggledBackgroundDownload: {},
+  // Notifications in the browser (Web Push, docs/plans/web-push.md).
+  ToggledNotifications: {},
+  EnabledNotifications: {},
+  FailedNotifications: { error: Schema.String },
   // The page became visible or hidden, `at` ms since the epoch: online
   // status follows, and coming back after a while reopens Telegram's
   // connections.

@@ -17,6 +17,9 @@
     />
     <link href="/src/styles.css" rel="stylesheet" />
     <link rel="icon" href="/favicon.ico" />
+    <!-- gcm_sender_id: Chrome subscribes to Web Push without a server key
+         with it, as Telegram signs no key of ours (docs/plans/web-push.md). -->
+    <link rel="manifest" href="/manifest.webmanifest" />
     <title></title>
   </head>
   <body>
