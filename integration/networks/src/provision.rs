@@ -253,6 +253,16 @@ async fn forum(a: &Account<'_>, b: &Account<'_>) -> Result<(String, String)> {
     };
     let mut fresh = false;
     let topic = loop {
+        // A forum an earlier try made may have its topic already.
+        if let Ok(page) = forums.forum_topics(a.id, &chat, None).await {
+            if let Some(found) = page
+                .topics
+                .into_iter()
+                .find(|t| t.info.name == "crm-chat test topic")
+            {
+                break found.info;
+            }
+        }
         // Telegram may make a new supergroup without topics.
         if let Err(error) = forums.make_forum(a.id, &chat).await {
             println!("  turning topics on: {error} (on already?)");
@@ -273,14 +283,24 @@ async fn forum(a: &Account<'_>, b: &Account<'_>) -> Result<(String, String)> {
             Err(error) => return Err(anyhow!(error).context("its topic")),
         }
     };
-    let invite = a_join
-        .invite_link(a.id, &chat)
-        .await
-        .context("its invite link")?;
-    b_join
-        .join_by_invite(b.id, &invite)
-        .await
-        .context("B joining it")?;
+    // A group just made may answer a link it has already replaced ("This
+    // invite link has expired"): asked again, a moment later.
+    let mut tries = 0;
+    loop {
+        let invite = a_join
+            .invite_link(a.id, &chat)
+            .await
+            .context("its invite link")?;
+        match b_join.join_by_invite(b.id, &invite).await {
+            Ok(_) => break,
+            Err(error) if tries < 3 => {
+                println!("  B joining it: {error}; again in 5 s");
+                tries += 1;
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            }
+            Err(error) => return Err(anyhow!(error).context("B joining it")),
+        }
+    }
     Ok((title, topic.name))
 }
 
