@@ -637,10 +637,16 @@ impl E2ee {
             .get(first)
             .cloned()
             .unwrap_or_else(|| Jid::device(peer, 0));
+        // When it was read, as Messenger's own clients say it: the other
+        // side reads up to then.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
         let mut receipt = Stanza::new("receipt")
             .attr("id", first.as_str())
             .attr("to", to)
-            .attr("type", "read");
+            .attr("type", "read")
+            .attr("t", now.to_string());
         if !rest.is_empty() {
             receipt = receipt.children([Stanza::new("list").children(
                 rest.iter()
@@ -943,12 +949,27 @@ impl E2ee {
             return;
         }
         if attr(node, "type").as_deref() == Some("read") {
+            let chat_id = ChatId::encrypted_dialog(&from.user);
+            let stamped = attr(node, "t")
+                .and_then(|t| t.parse::<i64>().ok())
+                .map_or(0, |t| t * 1000);
+            // A receipt without its time: read up to the newest message it
+            // names.
+            let up_to_ms = if stamped > 0 {
+                stamped
+            } else {
+                let history = self.inner.history.lock().expect("history lock");
+                receipt_ids(node)
+                    .iter()
+                    .filter_map(|id| history.get(&chat_id, id))
+                    .map(|message| message.timestamp_ms)
+                    .max()
+                    .unwrap_or(0)
+            };
             self.emit(Event::Read {
-                chat_id: ChatId::encrypted_dialog(&from.user),
+                chat_id,
                 reader_id: from.user,
-                up_to_ms: attr(node, "t")
-                    .and_then(|t| t.parse::<i64>().ok())
-                    .map_or(0, |t| t * 1000),
+                up_to_ms,
             });
         }
     }
@@ -975,13 +996,7 @@ fn read_elsewhere(node: &Node) -> Option<ReadElsewhere> {
     if kind != "read-self" && kind != "read" {
         return None;
     }
-    let listed = child(node, "list")
-        .map(children)
-        .unwrap_or_default()
-        .iter()
-        .filter(|item| item.tag == "item")
-        .filter_map(|item| attr(item, "id"));
-    let ids: Vec<String> = attr(node, "id").into_iter().chain(listed).collect();
+    let ids = receipt_ids(node);
     if ids.is_empty() {
         return None;
     }
@@ -995,6 +1010,18 @@ fn read_elsewhere(node: &Node) -> Option<ReadElsewhere> {
             .and_then(|t| t.parse::<i64>().ok())
             .map_or(0, |t| t * 1000),
     })
+}
+
+/// The messages a receipt names: `id`, then each `item` of its `list`.
+fn receipt_ids(node: &Node) -> Vec<String> {
+    let listed = child(node, "list")
+        .map(children)
+        .unwrap_or_default()
+        .iter()
+        .filter(|item| item.tag == "item")
+        .filter_map(|item| attr(item, "id"))
+        .collect::<Vec<_>>();
+    attr(node, "id").into_iter().chain(listed).collect()
 }
 
 /// A seeded RNG that may live across an await (the thread RNG may not).
