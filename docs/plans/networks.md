@@ -24,8 +24,9 @@ next to Telegram ones. Research reports with sources were collected on
 - **Login.** A QR code where the network has one (WhatsApp, Discord,
   TikTok), scanned with the network's phone app. Otherwise the network's own
   login page in an in-app window, keeping the cookies it sets (Instagram,
-  Messenger). The page never shows its own password form for another
-  network.
+  Messenger). Discord offers its own login page in a window too, next to
+  its QR code (approved by the owner on 2026-12-20, `client-identity.md`).
+  The page never shows its own password form for another network.
 - **One page model, routed by network.** Each network is its own Rust crate
   (`crates/whatsapp`, `crates/discord`, `crates/instagram`,
   `crates/messenger`, `crates/tiktok`). It turns its chats, messages and
@@ -63,6 +64,8 @@ next to Telegram ones. Research reports with sources were collected on
 Reports: kept outside the repository (agent scratchpad), one per network.
 
 TikTok's DM protocol and what it lacks: [tiktok-dm.md](tiktok-dm.md).
+
+How each network's own client presents itself (headers, identity, token rotation, push), how ours compares, and the gaps left: [client-identity.md](client-identity.md).
 
 ## Link media
 
