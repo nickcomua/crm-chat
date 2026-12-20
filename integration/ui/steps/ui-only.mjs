@@ -407,7 +407,20 @@ export const uiOnly = [
   [/^the (Files|Voice) tab lists B's last (document|voice message)$/u, async (w, a) => {
     const profile = w.page.getByRole('complementary', { name: 'Profile' })
     await profile.getByRole('tab', { name: a.text(0), exact: true }).click()
-    await eventually(DEFAULT, async () => (await profile.getByRole('tabpanel').locator('li, .tg-shared-cell, button').count()) > 0, `the ${a.text(0)} tab lists it`)
+    const panel = profile.getByRole('tabpanel')
+    await eventually(
+      DEFAULT,
+      async () =>
+        (await panel.locator('li, .tg-shared-cell, button').count()) > 0 || {
+          // What the profile shows instead: which tab is open, and its text
+          // (Loading…, Could not load these, or the empty tab's line).
+          seen: await profile.evaluate(el => ({
+            selected: [...el.querySelectorAll('[role=tab][aria-selected=true]')].map(tab => tab.textContent),
+            panel: el.querySelector('[role=tabpanel]')?.textContent?.slice(0, 120),
+          })),
+        },
+      `the ${a.text(0)} tab lists it`,
+    )
   }],
   [/^A opens B's last photo from the Media tab$/u, async w => {
     const profile = w.page.getByRole('complementary', { name: 'Profile' })
