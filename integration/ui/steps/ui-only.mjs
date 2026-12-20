@@ -534,7 +534,10 @@ export const uiOnly = [
   [/^the recording says "Release to cancel"$/u, pending('the recording while dragged left')],
   [/^the bar counts the time, with Cancel$/u, async w => w.page.getByRole('status', { name: 'Recording voice message' }).waitFor({ timeout: DEFAULT })],
   [/^A records for (\d+) seconds and taps Send$/u, async (w, a) => {
-    await holdAndLock(w.page, w.page.getByRole('button', { name: 'Record voice message' }))
+    // A recording held and locked by the step before goes on; else one starts.
+    if ((await w.page.getByRole('button', { name: 'Send voice message' }).count()) === 0) {
+      await holdAndLock(w.page, w.page.getByRole('button', { name: 'Record voice message' }))
+    }
     await delay(a.n(0) * 1000)
     await w.page.getByRole('button', { name: 'Send voice message' }).click()
   }],

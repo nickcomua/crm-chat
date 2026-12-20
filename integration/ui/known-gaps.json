@@ -46,7 +46,7 @@
     "ui-only/recording.feature: A click switches to a round video message, or says the shell cannot record one": "not bound yet: recording a round video message",
     "ui-only/recording.feature: Dragging far to the left cancels a recording": "not bound yet: recording a round video message",
     "ui-only/recording.feature: Recording a round video message in a circle": "not bound yet: recording a round video message",
-    "ui-only/recording.feature: Recording and sending a 10 second voice message": "fails at \"A records for 10 seconds and taps Send\": timed out after 30000ms: no element matches role:\"button\"",
+    "ui-only/recording.feature: Recording and sending a 10 second voice message": "not bound yet: a sent voice message playing",
     "ui-only/recording.feature: With no camera, holding the button says so": "not bound yet: recording a round video message",
     "ui-only/saving.feature: A big document shows its progress ring and saves whole": "not bound yet: checking the shell's Downloads",
     "ui-only/saving.feature: A document saves whole to Downloads": "not bound yet: checking the shell's Downloads",
