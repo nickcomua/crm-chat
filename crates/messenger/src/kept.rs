@@ -128,6 +128,7 @@ pub(crate) fn chat_list(
     {
         if let Some(chat) = chats.iter_mut().find(|chat| chat.id == chat_id) {
             chat.last_activity_ms = chat.last_activity_ms.max(last.timestamp_ms);
+            chat.last_outgoing = last.outgoing;
             chat.snippet = last.text;
             // Counted here: the server does not know what was read.
             chat.unread = unread;
@@ -144,6 +145,7 @@ pub(crate) fn chat_list(
             unread,
             muted: false,
             peer_id: Some(peer),
+            last_outgoing: last.outgoing,
         });
     }
     chats.sort_by_key(|c| std::cmp::Reverse(c.last_activity_ms));

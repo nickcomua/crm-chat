@@ -91,6 +91,10 @@ pub struct Chat {
     pub muted: bool,
     /// The other person of a dialog.
     pub peer_id: Option<String>,
+    /// The last message is this account's own (its tick shows in the
+    /// row).
+    #[serde(default)]
+    pub last_outgoing: bool,
 }
 
 /// What a message's file is.

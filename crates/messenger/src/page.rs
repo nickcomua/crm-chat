@@ -288,6 +288,18 @@ fn reactions(me: &str, list: &[crate::Reaction]) -> Vec<core::Reaction> {
     rows
 }
 
+/// The row's tick: on this account's own last message, read once the other
+/// side read up to its time (`read_outbox`, Unix seconds).
+fn receipt(chat: &Chat, read_outbox: i64) -> core::Receipt {
+    if !chat.last_outgoing {
+        core::Receipt::None
+    } else if read_outbox > 0 && read_outbox >= i64::from(seconds(chat.last_activity_ms)) {
+        core::Receipt::Read
+    } else {
+        core::Receipt::Sent
+    }
+}
+
 /// A chat-list row.
 fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
     core::ChatPreview {
@@ -295,7 +307,7 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
         text: chat.snippet.clone(),
         date: seconds(chat.last_activity_ms),
         unread: i32::try_from(chat.unread.max(0)).unwrap_or(i32::MAX),
-        receipt: core::Receipt::None,
+        receipt: receipt(chat, read_outbox),
         draft: String::new(),
         photo: None,
         mini: None,
@@ -1409,6 +1421,26 @@ mod tests {
     }
 
     #[test]
+    fn the_row_ticks_only_the_accounts_own_last_message() {
+        let chat = |last_outgoing| Chat {
+            id: ChatId::encrypted_dialog("7"),
+            kind: ChatKind::Dialog,
+            title: "Bob".into(),
+            picture_url: None,
+            last_activity_ms: 5_500,
+            snippet: "hi".into(),
+            unread: 0,
+            muted: false,
+            peer_id: Some("7".into()),
+            last_outgoing,
+        };
+        assert_eq!(receipt(&chat(false), 9), core::Receipt::None);
+        assert_eq!(receipt(&chat(true), 0), core::Receipt::Sent);
+        assert_eq!(receipt(&chat(true), 4), core::Receipt::Sent);
+        assert_eq!(receipt(&chat(true), 5), core::Receipt::Read);
+    }
+
+    #[test]
     fn a_downloaded_file_is_named_by_its_message() {
         let name = file_name("mid.1#0");
         assert_eq!(name, file_name("mid.1#0"));
@@ -1545,6 +1577,7 @@ mod tests {
                     unread: 0,
                     muted: false,
                     peer_id: None,
+                    last_outgoing: false,
                 })
                 .collect(),
             names: HashMap::from([("7".to_owned(), "Bob".to_owned())]),
