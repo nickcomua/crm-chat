@@ -365,7 +365,7 @@ and A's typing and online status.
 
 | Step | Network half | UI half |
 |---|---|---|
-| `A's push address is registered` | the harness's own Web Push receiver makes an address; `set_push_address(A, address)`; wait until the client says it registered it | the mock's push service gives the shell an address (Android: the distributor) |
+| `A's push address is registered` | the harness's own Web Push receiver makes an address (the run's first one, again in each later scenario: Telegram limits `registerDevice`); `set_push_address(A, address)`; wait until the client says it registered it | the mock's push service gives the shell an address (Android: the distributor) |
 | `A is given a new push address` | `set_push_address` with a second address while A's client is not connected | the shell is given a new address while closed |
 | `A gets a push within {s} seconds` | the receiver gets a push for A's address in time and decrypts it (`aesgcm` or `aes128gcm`) | the mock's push reaches the shell |
 | `A gets a push at the new address within {s} seconds` | as above, at the second address; none at the first | the same |

@@ -17,7 +17,7 @@ use super::Args;
 use crate::eventually;
 use crate::sentence::ChatRef;
 use crate::text::plain;
-use crate::world::{Push, Received, World, DEFAULT};
+use crate::world::{Push, Received, RunPush, World, DEFAULT};
 
 /// A notification check after a push on a `pushContent` network.
 const AFTER_PUSH_CONTENT: Duration = Duration::from_secs(2);
@@ -30,11 +30,19 @@ async fn receiver(w: &mut World) -> Result<Arc<Receiver>> {
     if let Some(push) = &w.push {
         return Ok(push.receiver.clone());
     }
-    let receiver = Arc::new(
-        Receiver::connect()
-            .await
-            .map_err(|e| anyhow!("connecting to the push service: {}", e.text()))?,
-    );
+    let kept = w.run.push.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let receiver = match kept {
+        Some(kept) => {
+            // What came for an earlier scenario is not this one's.
+            kept.receiver.drain().await;
+            kept.receiver
+        }
+        None => Arc::new(
+            Receiver::connect()
+                .await
+                .map_err(|e| anyhow!("connecting to the push service: {}", e.text()))?,
+        ),
+    };
     w.push = Some(Push {
         receiver: receiver.clone(),
         addresses: Vec::new(),
@@ -44,21 +52,41 @@ async fn receiver(w: &mut World) -> Result<Arc<Receiver>> {
     Ok(receiver)
 }
 
-/// Makes an address on the receiver and gives it to A.
+/// Gives A an address on the receiver: the run's first one again for a
+/// scenario's first, else a new one.
 async fn give_address(w: &mut World) -> Result<()> {
     ensure!(w.a.pushes(), "the network does not push");
     let receiver = receiver(w).await?;
-    let channel = receiver
-        .register()
-        .await
-        .map_err(|e| anyhow!("registering a push address: {}", e.text()))?;
-    let keys = Keys::generate().map_err(|e| anyhow!("making push keys: {}", e.text()))?;
+    let first = w.push.as_ref().is_none_or(|push| push.addresses.is_empty());
+    let kept = w.run.push.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let (channel, keys) = match kept {
+        Some(kept) if first => (kept.channel, kept.keys),
+        _ => {
+            let channel = receiver
+                .register()
+                .await
+                .map_err(|e| anyhow!("registering a push address: {}", e.text()))?;
+            let keys =
+                Keys::generate().map_err(|e| anyhow!("making push keys: {}", e.text()))?;
+            (channel, keys)
+        }
+    };
     let address = PushAddress {
         endpoint: channel.endpoint.clone(),
         p256dh: keys.p256dh(),
         auth: keys.auth(),
     };
     w.a.set_push_address(&w.aid, Some(address)).await?;
+    {
+        let mut run_push = w.run.push.lock().unwrap_or_else(|e| e.into_inner());
+        if run_push.is_none() {
+            *run_push = Some(RunPush {
+                receiver: receiver.clone(),
+                channel: channel.clone(),
+                keys: keys.clone(),
+            });
+        }
+    }
     if let Some(push) = w.push.as_mut() {
         push.addresses.push((channel, keys, Instant::now()));
     }

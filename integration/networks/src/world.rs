@@ -124,6 +124,18 @@ pub struct Run {
     pub connect: Duration,
     pub nonce: String,
     pub scenarios: AtomicUsize,
+    /// A's first push address of the run, given again in each scenario:
+    /// a network may limit how often an address is registered (Telegram's
+    /// `registerDevice`), and one the session has needs no registering.
+    pub push: std::sync::Mutex<Option<RunPush>>,
+}
+
+/// The run's push receiver and A's first address on it.
+#[derive(Clone)]
+pub struct RunPush {
+    pub receiver: Arc<crm_chat_webpush::autopush::Receiver>,
+    pub channel: crm_chat_webpush::autopush::Channel,
+    pub keys: crm_chat_webpush::Keys,
 }
 
 /// A login in progress (the login scenarios).
