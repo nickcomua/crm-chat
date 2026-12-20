@@ -313,6 +313,10 @@ pub struct SessionData {
     pub cleared: BTreeSet<String>,
     /// The session was ended on the network (logged out elsewhere).
     pub logged_out: bool,
+    /// Chats (and threads) whose whole history this device fetched: Go to
+    /// first message finds it there at once, as TDLib's database does.
+    #[serde(default)]
+    pub fetched: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

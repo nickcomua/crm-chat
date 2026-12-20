@@ -81,6 +81,9 @@ const DIALOGS: &[DialogKind] = &[DialogKind::Plain, DialogKind::Encrypted];
 const PROGRESS_FROM: i64 = 1024 * 1024;
 const TRANSFER_STEP: i64 = 4 * 1024 * 1024;
 const TRANSFER_TICK: Duration = Duration::from_millis(250);
+/// How long a page of history takes when `first_message` goes back
+/// through a chat, so the page's progress popup can be seen.
+const HISTORY_TICK: Duration = Duration::from_millis(400);
 
 fn bad(text: impl Into<String>) -> Error {
     Error::new(text)
@@ -2445,22 +2448,55 @@ impl Backup for MockNetwork {
 
 #[async_trait]
 impl Backfill for MockNetwork {
+    /// As TDLib's apps find it: a page of history at a time, back to the
+    /// first, with a `HistoryProgress` after each page.
     async fn first_message(&self, id: &str, chat_id: &str) -> Result<Option<String>> {
         let (key, thread) = self.chat(id, chat_id)?;
-        self.write(|state| {
+        let fetched = format!("{key}/{}", thread.as_deref().unwrap_or(""));
+        let (first, total, page, chat_id, known) = self.read(|state| -> Result<_> {
             let all = state.visible_messages(&key, thread.as_deref(), Who::device(id))?;
-            let total = all.len() as u64;
-            let chat_id = State::chat_id(Who::device(id), &key, thread.as_deref());
-            if let Some(rt) = state.rt.sessions.get_mut(id) {
-                rt.queue.push_back(LiveEvent::HistoryProgress {
-                    chat_id,
-                    loaded: total,
-                    total,
-                    wait: 0,
-                });
+            Ok((
+                all.first().map(|m| m.id.clone()),
+                all.len() as u64,
+                state.world.settings.page.max(1) as u64,
+                State::chat_id(Who::device(id), &key, thread.as_deref()),
+                state
+                    .world
+                    .sessions
+                    .get(id)
+                    .is_some_and(|s| s.fetched.contains(&fetched)),
+            ))
+        })?;
+        // Fetched before: on this device already, no pages to wait for.
+        if known {
+            return Ok(first);
+        }
+        let mut loaded = 0;
+        loop {
+            loaded = (loaded + page).min(total);
+            self.write(|state| {
+                if let Some(rt) = state.rt.sessions.get_mut(id) {
+                    rt.queue.push_back(LiveEvent::HistoryProgress {
+                        chat_id: chat_id.clone(),
+                        loaded,
+                        total,
+                        wait: 0,
+                    });
+                }
+                Ok(())
+            })?;
+            if loaded >= total {
+                break;
             }
-            Ok(all.first().map(|m| m.id.clone()))
-        })
+            tokio::time::sleep(HISTORY_TICK).await;
+        }
+        self.write(|state| {
+            if let Some(session) = state.world.sessions.get_mut(id) {
+                session.fetched.insert(fetched);
+            }
+            Ok(())
+        })?;
+        Ok(first)
     }
 
     async fn cancel_first_message(&self, _id: &str, _chat_id: &str) -> Result<()> {

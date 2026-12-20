@@ -69,7 +69,8 @@ Feature: Moving around
 
   @needs:firstMessage
   Scenario: Go to first message shows its progress, then the first message
-    Given A has the chat with B open
+    Given the chat with B has at least 3 pages of history
+    And A has the chat with B open
     When A chooses Go to first message
     Then a popup counts the messages loaded, with a progress bar and Cancel
     And the chat's first message shows highlighted, in view

@@ -192,7 +192,19 @@ export const uiOnly = [
     },
   ],
   [/^the chat's first message shows highlighted, in view$/u, async w => highlighted(w, () => true)],
-  [/^the thread pages forward from the first message$/u, pending('paging forward from the first message (scroll down, newer pages load)')],
+  [/^the thread pages forward from the first message$/u, async w => {
+    // Newer messages than any shown load below as A goes on down.
+    const newest = async () => Math.max(0, ...(await w.thread()).messages.map(m => Number(m.id)).filter(Number.isFinite))
+    const before = await newest()
+    await eventually(DEFAULT, async () => {
+      await w.page.evaluate(() => {
+        const scroller = document.querySelector('.tg-open-chat .tg-scroll')
+        if (scroller) scroller.scrollTop = scroller.scrollHeight
+      })
+      const now = await newest()
+      return now > before ? true : { seen: { before, now } }
+    }, 'newer messages load below')
+  }],
   [/^the first message shows at once, without a popup$/u, async w => (await stays(2000, async () => (await w.page.getByRole('progressbar').count()) === 0, 'no popup'), highlighted(w, () => true))],
 
   // Selection.
