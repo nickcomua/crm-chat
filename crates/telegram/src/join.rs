@@ -319,6 +319,18 @@ impl Client {
                                 {
                                     invite.members = found.member_count.max(0);
                                 }
+                                // 0 there is "not known": the full info asks.
+                                if invite.members == 0 {
+                                    if let Ok(enums::SupergroupFullInfo::SupergroupFullInfo(full)) =
+                                        functions::get_supergroup_full_info(
+                                            supergroup.supergroup_id,
+                                            client_id,
+                                        )
+                                        .await
+                                    {
+                                        invite.members = full.member_count.max(0);
+                                    }
+                                }
                             }
                         }
                         LinkTarget::Invite {
