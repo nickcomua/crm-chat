@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use flate2::{Decompress, FlushDecompress, Status};
 use futures_util::{SinkExt, StreamExt};
-use http::header::{ORIGIN, USER_AGENT};
+use http::header::{HeaderName, HeaderValue};
 use rand::Rng;
 use tokio::sync::{broadcast, mpsc, oneshot, RwLock};
 use tokio::time::Instant;
@@ -20,15 +20,17 @@ use crate::error::{Error, Result};
 use crate::model::{
     emoji_parts, media_from_wire, message_from_wire, ClientStateCache, ConnectionState, LiveEvent,
 };
-use crate::properties::{ClientProperties, WEB_USER_AGENT};
+use crate::properties::{accept_language, WebIdentity};
 use crate::proto::gateway::{
-    capabilities, opcode, ClientState, GuildSubscription, GuildSubscriptionsBulkPayload,
-    HelloPayload, IdentifyPayload, IdentifyPresence, IncomingGatewayFrame, MessageAckEvent,
+    capabilities, opcode, AuthSessionChangeEvent, ClientState, GuildSubscription,
+    GuildSubscriptionsBulkPayload, HelloPayload, IdentifyPayload, IdentifyPresence,
+    IdentifyProperties, IncomingGatewayFrame, MessageAckEvent, Qos, QosHeartbeatPayload,
     MessageDeleteBulkEvent, MessageDeleteEvent, MessageUpdateEvent, OutgoingGatewayFrame,
     ReactionUpdateEvent, ReadyPayload, ResumePayload, TypingStartEvent, WireGuildChannel,
     WirePrivateChannel,
 };
-use crate::session::{Session, SessionStore};
+use crate::rest::RestClient;
+use crate::session::SessionStore;
 use crate::tls;
 
 pub const DEFAULT_GATEWAY_URL: &str = "wss://gateway.discord.gg";
@@ -137,7 +139,7 @@ impl ZlibStreamDecoder {
 /// Spawns the Gateway v9 background task and resolves once the initial `READY`
 /// payload has hydrated `state` (or returns an error if initial connect/auth fails).
 pub async fn spawn_gateway(
-    session: Session,
+    rest: RestClient,
     store: SessionStore,
     state: Arc<RwLock<ClientStateCache>>,
     ready_timeout: Duration,
@@ -148,7 +150,7 @@ pub async fn spawn_gateway(
 
     let task_events = event_tx.clone();
     let task = tokio::spawn(async move {
-        run_gateway_loop(session, store, state, cmd_rx, task_events, Some(ready_tx)).await;
+        run_gateway_loop(rest, store, state, cmd_rx, task_events, Some(ready_tx)).await;
     });
 
     let handle = GatewayHandle {
@@ -170,7 +172,7 @@ pub async fn spawn_gateway(
 }
 
 async fn run_gateway_loop(
-    mut session: Session,
+    rest: RestClient,
     store: SessionStore,
     state: Arc<RwLock<ClientStateCache>>,
     mut cmd_rx: mpsc::UnboundedReceiver<GatewayCommand>,
@@ -197,7 +199,13 @@ async fn run_gateway_loop(
             .trim_end_matches('/');
         let full_url = format!("{base_url}/{GATEWAY_QUERY}");
 
-        let ws = match connect_gateway_ws(&full_url).await {
+        let identity = rest.identity().await;
+        let locale = rest
+            .session_snapshot()
+            .await
+            .map(|s| s.locale)
+            .unwrap_or_else(|| "en-US".to_owned());
+        let ws = match connect_gateway_ws(&full_url, &identity, &locale).await {
             Ok(ws) => {
                 backoff_secs = 1;
                 ws
@@ -218,7 +226,7 @@ async fn run_gateway_loop(
 
         let outcome = run_single_connection(
             ws,
-            &mut session,
+            &rest,
             &store,
             &state,
             &mut cmd_rx,
@@ -273,7 +281,7 @@ async fn run_single_connection(
     mut ws: tokio_tungstenite::WebSocketStream<
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
     >,
-    session: &mut Session,
+    rest: &RestClient,
     store: &SessionStore,
     state: &Arc<RwLock<ClientStateCache>>,
     cmd_rx: &mut mpsc::UnboundedReceiver<GatewayCommand>,
@@ -303,11 +311,7 @@ async fn run_single_connection(
                     let _ = ws.close(None).await;
                     return ConnectionOutcome::Reconnect { can_resume: true };
                 }
-                let hb = OutgoingGatewayFrame {
-                    op: opcode::HEARTBEAT,
-                    d: *seq,
-                };
-                if send_ws_json(&mut ws, &hb).await.is_err() {
+                if send_ws_json(&mut ws, &qos_heartbeat(*seq)).await.is_err() {
                     return ConnectionOutcome::Reconnect { can_resume: true };
                 }
                 waiting_ack = true;
@@ -434,31 +438,33 @@ async fn run_single_connection(
                         let auth_result = if let (Some(sid), Some(last_seq)) =
                             (session_id.as_ref(), *seq)
                         {
+                            let token = rest
+                                .session_snapshot()
+                                .await
+                                .map(|s| s.token)
+                                .unwrap_or_default();
                             let resume = OutgoingGatewayFrame {
                                 op: opcode::RESUME,
                                 d: ResumePayload {
-                                    token: session.token.clone(),
+                                    token,
                                     session_id: sid.clone(),
                                     seq: last_seq,
                                 },
                             };
                             send_ws_json(&mut ws, &resume).await
                         } else {
-                            let identify = OutgoingGatewayFrame {
-                                op: opcode::IDENTIFY,
-                                d: IdentifyPayload {
-                                    token: session.token.clone(),
-                                    capabilities: capabilities::DEFAULT_USER_CAPABILITIES,
-                                    properties: ClientProperties::web(
-                                        session.client_build_number,
-                                        &session.locale,
-                                    ),
-                                    presence: IdentifyPresence::default(),
-                                    compress: false,
-                                    client_state: ClientState::default(),
-                                },
-                            };
-                            send_ws_json(&mut ws, &identify).await
+                            match identify_payload(rest).await {
+                                Some(d) => {
+                                    let identify = OutgoingGatewayFrame {
+                                        op: opcode::IDENTIFY,
+                                        d,
+                                    };
+                                    send_ws_json(&mut ws, &identify).await
+                                }
+                                None => Err(Error::Unauthorized(
+                                    "no session token loaded".to_owned(),
+                                )),
+                            }
                         };
                         if let Err(err) = auth_result {
                             if initial_ready.is_some() {
@@ -468,11 +474,7 @@ async fn run_single_connection(
                         }
                     }
                     opcode::HEARTBEAT => {
-                        let hb = OutgoingGatewayFrame {
-                            op: opcode::HEARTBEAT,
-                            d: *seq,
-                        };
-                        let _ = send_ws_json(&mut ws, &hb).await;
+                        let _ = send_ws_json(&mut ws, &qos_heartbeat(*seq)).await;
                     }
                     opcode::HEARTBEAT_ACK => {
                         waiting_ack = false;
@@ -498,7 +500,7 @@ async fn run_single_connection(
                         handle_dispatch(
                             event_name,
                             data,
-                            session,
+                            rest,
                             store,
                             state,
                             event_tx,
@@ -519,7 +521,7 @@ async fn run_single_connection(
 async fn handle_dispatch(
     event_name: &str,
     data: serde_json::Value,
-    session: &mut Session,
+    rest: &RestClient,
     store: &SessionStore,
     state: &Arc<RwLock<ClientStateCache>>,
     event_tx: &broadcast::Sender<LiveEvent>,
@@ -532,18 +534,15 @@ async fn handle_dispatch(
             Ok(ready) => {
                 *session_id = Some(ready.session_id.clone());
                 if let Some(url) = ready.resume_gateway_url.clone() {
-                    *resume_url = Some(url.clone());
-                    session.resume_gateway_url = Some(url);
+                    *resume_url = Some(url);
                 }
-                session.gateway_session_id = Some(ready.session_id.clone());
-                if let Some(new_token) = ready.auth_token.clone() {
-                    session.token = new_token;
+                // The token READY hands over (AUTH_TOKEN_REFRESH) replaces the
+                // old one at once, for REST too, and is saved before anything
+                // else can use the old one: the web client does the same
+                // (`UPDATE_TOKEN`).
+                if let Some(updated) = rest.update_session(|session| apply_ready(session, &ready)).await {
+                    let _ = store.save(&updated).await;
                 }
-                session.user_id = ready.user.id.get().to_string();
-                session.username = ready.user.name.clone();
-                session.display_name = ready.user.global_name.clone();
-                session.avatar_hash = ready.user.avatar.map(|h| h.to_string());
-                let _ = store.save(session).await;
 
                 {
                     let mut cache = state.write().await;
@@ -565,6 +564,20 @@ async fn handle_dispatch(
                 }
             }
         },
+        "AUTH_SESSION_CHANGE" => {
+            if let Ok(change) = serde_json::from_value::<AuthSessionChangeEvent>(data) {
+                let updated = rest
+                    .update_session(|session| {
+                        if change.auth_session_id_hash.is_some() {
+                            session.auth_session_id_hash = change.auth_session_id_hash.clone();
+                        }
+                    })
+                    .await;
+                if let Some(updated) = updated {
+                    let _ = store.save(&updated).await;
+                }
+            }
+        }
         "RESUMED" => {
             let _ = event_tx.send(LiveEvent::Connection {
                 state: ConnectionState::Ready,
@@ -577,7 +590,7 @@ async fn handle_dispatch(
                     .account
                     .as_ref()
                     .map(|a| a.id.clone())
-                    .unwrap_or_else(|| session.user_id.clone());
+                    .unwrap_or_default();
                 let raw_channel = wire.channel_id.get().to_string();
                 let forum_override = cache.topic_to_forum.get(&raw_channel).cloned();
                 let msg = message_from_wire(&wire, &self_id, forum_override.as_deref());
@@ -729,20 +742,94 @@ async fn handle_dispatch(
     }
 }
 
+/// What READY changes in the saved session: the rotated token, the auth
+/// session it belongs to, where to resume, and who the account is now.
+pub(crate) fn apply_ready(session: &mut crate::Session, ready: &ReadyPayload) {
+    if let Some(url) = ready.resume_gateway_url.clone() {
+        session.resume_gateway_url = Some(url);
+    }
+    session.gateway_session_id = Some(ready.session_id.clone());
+    if let Some(new_token) = ready.auth_token.clone().filter(|t| !t.is_empty()) {
+        session.token = new_token;
+    }
+    if ready.auth_session_id_hash.is_some() {
+        session.auth_session_id_hash = ready.auth_session_id_hash.clone();
+    }
+    session.user_id = ready.user.id.get().to_string();
+    session.username = ready.user.name.clone();
+    session.display_name = ready.user.global_name.clone();
+    session.avatar_hash = ready.user.avatar.map(|h| h.to_string());
+}
+
+/// IDENTIFY as the web client sends it without a cache: its properties
+/// with `is_fast_connect` and the installation id, the presence it starts
+/// with, `compress: false`, and `client_state: {"guild_versions":{}}`.
+async fn identify_payload(rest: &RestClient) -> Option<IdentifyPayload> {
+    rest.update_session(|_| ()).await?;
+    let client = rest.client_properties().await;
+    let session = rest.session_snapshot().await?;
+    Some(IdentifyPayload {
+        token: session.token,
+        capabilities: capabilities::DEFAULT_USER_CAPABILITIES,
+        properties: IdentifyProperties {
+            client,
+            is_fast_connect: false,
+            installation_id: session.installation_id,
+        },
+        presence: IdentifyPresence::default(),
+        compress: false,
+        client_state: ClientState::default(),
+    })
+}
+
+/// The heartbeat the web client sends (`op: 40`, its QoS state with it).
+fn qos_heartbeat(seq: Option<u64>) -> OutgoingGatewayFrame<QosHeartbeatPayload> {
+    OutgoingGatewayFrame {
+        op: opcode::QOS_HEARTBEAT,
+        d: QosHeartbeatPayload {
+            seq,
+            qos: Qos::background(),
+        },
+    }
+}
+
+/// The WebSocket upgrade as the browser on discord.com sends it.
+pub(crate) fn gateway_request(
+    url: &str,
+    identity: &WebIdentity,
+    locale: &str,
+) -> Result<tokio_tungstenite::tungstenite::handshake::client::Request> {
+    let mut req = url
+        .into_client_request()
+        .map_err(|err| Error::Gateway(format!("build gateway WS request: {err}")))?;
+    let headers = req.headers_mut();
+    for (name, value) in [
+        ("origin", "https://discord.com"),
+        ("user-agent", identity.user_agent.as_str()),
+        ("accept-language", &accept_language(locale)),
+        ("cache-control", "no-cache"),
+        ("pragma", "no-cache"),
+    ] {
+        if let (Ok(name), Ok(value)) = (
+            HeaderName::from_bytes(name.as_bytes()),
+            HeaderValue::from_str(value),
+        ) {
+            headers.insert(name, value);
+        }
+    }
+    Ok(req)
+}
+
 async fn connect_gateway_ws(
     url: &str,
+    identity: &WebIdentity,
+    locale: &str,
 ) -> Result<
     tokio_tungstenite::WebSocketStream<
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
     >,
 > {
-    let mut req = url
-        .into_client_request()
-        .map_err(|err| Error::Gateway(format!("build gateway WS request: {err}")))?;
-    let headers = req.headers_mut();
-    headers.insert(ORIGIN, "https://discord.com".parse().expect("origin"));
-    headers.insert(USER_AGENT, WEB_USER_AGENT.parse().expect("ua"));
-
+    let req = gateway_request(url, identity, locale)?;
     let (ws, _resp) =
         tokio_tungstenite::connect_async_tls_with_config(req, None, false, Some(tls::ws_connector()))
             .await
@@ -817,5 +904,96 @@ mod tests {
                 .expect("completed frame");
             assert_eq!(inflated, msg);
         }
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+    use crate::Session;
+
+    fn session(token: &str) -> Session {
+        Session::new(token.into(), "1".into(), "me".into(), None, None, 698_700)
+    }
+
+    fn ready(token: Option<&str>) -> ReadyPayload {
+        let mut raw = serde_json::json!({
+            "v": 9,
+            "session_id": "s1",
+            "resume_gateway_url": "wss://gateway-us-east1-b.discord.gg",
+            "auth_session_id_hash": "hash-1",
+            "user": {"id": "1", "username": "me", "discriminator": "0", "global_name": null, "avatar": null},
+        });
+        if let Some(token) = token {
+            raw["auth_token"] = token.into();
+        }
+        serde_json::from_value(raw).expect("ready")
+    }
+
+    #[tokio::test]
+    async fn identify_is_the_web_clients() {
+        let rest = RestClient::with_session(session("t")).expect("rest");
+        let identify = identify_payload(&rest).await.expect("identify");
+        let json = serde_json::to_value(&identify).expect("json");
+        assert_eq!(json["client_state"], serde_json::json!({"guild_versions": {}}));
+        assert_eq!(json["compress"], false);
+        assert_eq!(json["properties"]["is_fast_connect"], false);
+        assert_eq!(json["properties"]["browser"], "Chrome");
+        assert_eq!(json["properties"]["client_app_state"], "unfocused");
+        assert_eq!(
+            json["properties"]["client_launch_id"],
+            crate::properties::client_launch_id()
+        );
+        assert!(json["properties"]["client_heartbeat_session_id"].is_string());
+        assert!(json["properties"].get("installation_id").is_none());
+        // The heartbeat session it named is the one REST names next.
+        let saved = rest.session_snapshot().await.expect("session");
+        assert_eq!(
+            json["properties"]["client_heartbeat_session_id"],
+            saved.heartbeat_session.expect("kept").uuid
+        );
+    }
+
+    #[test]
+    fn the_heartbeat_carries_qos() {
+        let json = serde_json::to_value(qos_heartbeat(Some(7))).expect("json");
+        assert_eq!(
+            json,
+            serde_json::json!({"op": 40, "d": {"seq": 7, "qos": {"active": false, "ver": 32, "reasons": []}}})
+        );
+    }
+
+    #[tokio::test]
+    async fn a_token_ready_rotates_is_what_rest_sends_next() {
+        let rest = RestClient::with_session(session("old")).expect("rest");
+        let updated = rest
+            .update_session(|s| apply_ready(s, &ready(Some("new"))))
+            .await
+            .expect("session");
+        assert_eq!(updated.token, "new");
+        assert_eq!(updated.auth_session_id_hash.as_deref(), Some("hash-1"));
+        assert_eq!(rest.session_snapshot().await.expect("session").token, "new");
+        // Without one, the token stays.
+        let kept = rest
+            .update_session(|s| apply_ready(s, &ready(None)))
+            .await
+            .expect("session");
+        assert_eq!(kept.token, "new");
+    }
+
+    #[test]
+    fn the_socket_opens_as_the_browser_would() {
+        let identity = WebIdentity::default();
+        let request = gateway_request(
+            "wss://gateway.discord.gg/?v=9&encoding=json&compress=zlib-stream",
+            &identity,
+            "en-US",
+        )
+        .expect("request");
+        let headers = request.headers();
+        assert_eq!(headers["origin"], "https://discord.com");
+        assert_eq!(headers["user-agent"], identity.user_agent.as_str());
+        assert_eq!(headers["accept-language"], "en-US,en;q=0.9");
+        assert_eq!(headers["cache-control"], "no-cache");
     }
 }

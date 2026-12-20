@@ -11,17 +11,14 @@ use std::time::Duration;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
-use http::header::{ORIGIN, USER_AGENT};
 use rsa::pkcs8::EncodePublicKey;
 use rsa::{Oaep, RsaPrivateKey, RsaPublicKey};
 use sha2::{Digest, Sha256};
 use tokio::time::Instant;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 use crate::error::{Error, Result};
 use crate::model::{account_from_wire, QrLoginEvent};
-use crate::properties::WEB_USER_AGENT;
 use crate::proto::remote_auth::{RemoteAuthClientMessage, RemoteAuthServerMessage, ScannedUser};
 use crate::rest::RestClient;
 use crate::session::Session;
@@ -88,12 +85,12 @@ async fn connect_remote_auth() -> Result<
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
     >,
 > {
-    let mut req = REMOTE_AUTH_GATEWAY_URL
-        .into_client_request()
-        .map_err(|err| Error::RemoteAuth(format!("build WS request: {err}")))?;
-    let headers = req.headers_mut();
-    headers.insert(ORIGIN, "https://discord.com".parse().expect("origin"));
-    headers.insert(USER_AGENT, WEB_USER_AGENT.parse().expect("ua"));
+    let req = crate::gateway::gateway_request(
+        REMOTE_AUTH_GATEWAY_URL,
+        &crate::properties::WebIdentity::default(),
+        "en-US",
+    )
+    .map_err(|err| Error::RemoteAuth(format!("build WS request: {err}")))?;
 
     let (ws, _resp) =
         tokio_tungstenite::connect_async_tls_with_config(req, None, false, Some(tls::ws_connector()))

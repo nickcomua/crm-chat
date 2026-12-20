@@ -149,6 +149,9 @@ pub struct RemoteAuthLoginResponse {
 pub struct ExperimentsResponse {
     #[serde(default)]
     pub fingerprint: Option<String>,
+    /// The installation id the web client then sends as `X-Installation-ID`.
+    #[serde(default)]
+    pub installation: Option<String>,
 }
 
 /// Structured Discord REST error payload (including rate limit and captcha fields).

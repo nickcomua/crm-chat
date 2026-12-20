@@ -89,28 +89,18 @@ impl Client {
             ))
         })?;
 
-        let rest = RestClient::with_session(session.clone())?;
-        if session.needs_build_number_refresh() {
-            if let Ok(build) = rest.refresh_client_build_number().await {
-                session.client_build_number = build;
-                session.build_number_fetched_at = crate::session::now_unix_secs();
-                let _ = store.save(&session).await;
-            }
-        }
+        let rest = Self::rest_for(&store, &mut session).await?;
 
+        // The Gateway and REST share one session: a token READY rotates is
+        // the one the next request sends.
         let state = Arc::new(RwLock::new(ClientStateCache::default()));
         let gateway = gateway::spawn_gateway(
-            session.clone(),
+            rest.clone(),
             store.clone(),
             Arc::clone(&state),
             DEFAULT_READY_TIMEOUT,
         )
         .await?;
-
-        // Sync any rotated token or refreshed metadata saved by READY back into RestClient.
-        if let Ok(Some(updated)) = store.load().await {
-            rest.set_session(updated).await;
-        }
 
         Ok(Self {
             store,
@@ -135,14 +125,7 @@ impl Client {
             ))
         })?;
 
-        let rest = RestClient::with_session(session.clone())?;
-        if session.needs_build_number_refresh() {
-            if let Ok(build) = rest.refresh_client_build_number().await {
-                session.client_build_number = build;
-                session.build_number_fetched_at = crate::session::now_unix_secs();
-                let _ = store.save(&session).await;
-            }
-        }
+        let rest = Self::rest_for(&store, &mut session).await?;
 
         let wire_user = rest.current_user().await?;
         let account = account_from_wire(&wire_user);
@@ -165,6 +148,22 @@ impl Client {
             state,
             gateway: None,
         })
+    }
+
+    /// The REST client of a saved session, its build number refreshed once a
+    /// day and its identity saved as it will be presented.
+    async fn rest_for(store: &SessionStore, session: &mut crate::Session) -> Result<RestClient> {
+        let rest = RestClient::with_session(session.clone())?.with_store(store.clone());
+        if session.needs_build_number_refresh() {
+            if let Ok(build) = rest.refresh_client_build_number().await {
+                session.client_build_number = build;
+                session.build_number_fetched_at = crate::session::now_unix_secs();
+            }
+        }
+        if let Some(current) = rest.session_snapshot().await {
+            let _ = store.save(&current).await;
+        }
+        Ok(rest)
     }
 
     /// Returns the logged-in account profile.

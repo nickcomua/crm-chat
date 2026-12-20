@@ -26,6 +26,8 @@ pub mod opcode {
     pub const HEARTBEAT_ACK: u8 = 11;
     pub const GUILD_SUBSCRIPTION_LEGACY: u8 = 14;
     pub const GUILD_SUBSCRIPTIONS_BULK: u8 = 37;
+    /// The heartbeat the web client sends, with its QoS state.
+    pub const QOS_HEARTBEAT: u8 = 40;
 }
 
 /// Gateway `capabilities` bitflags sent in user-account `IDENTIFY`.
@@ -86,10 +88,57 @@ pub struct HelloPayload {
 pub struct IdentifyPayload {
     pub token: String,
     pub capabilities: u64,
-    pub properties: ClientProperties,
+    pub properties: IdentifyProperties,
     pub presence: IdentifyPresence,
     pub compress: bool,
     pub client_state: ClientState,
+}
+
+/// IDENTIFY's `properties`: the client's properties and what the web
+/// client adds for the Gateway alone (`handleIdentify` in its `web` chunk).
+#[derive(Debug, Clone, Serialize)]
+pub struct IdentifyProperties {
+    #[serde(flatten)]
+    pub client: ClientProperties,
+    pub is_fast_connect: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installation_id: Option<String>,
+}
+
+/// `op: 40` (`QOS_HEARTBEAT`): the heartbeat of the web client, which says
+/// whether the app is in use.
+#[derive(Debug, Clone, Serialize)]
+pub struct QosHeartbeatPayload {
+    pub seq: Option<u64>,
+    pub qos: Qos,
+}
+
+/// The QoS state the web client reports (`ver: 32`; `reasons` empty while
+/// the window is not in the foreground and no call is on).
+#[derive(Debug, Clone, Serialize)]
+pub struct Qos {
+    pub active: bool,
+    pub ver: u32,
+    pub reasons: Vec<String>,
+}
+
+impl Qos {
+    /// An app in the background, as ours is unless the person looks.
+    pub fn background() -> Self {
+        Self {
+            active: false,
+            ver: 32,
+            reasons: Vec::new(),
+        }
+    }
+}
+
+/// `AUTH_SESSION_CHANGE`: the token now belongs to another of the
+/// account's logins.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AuthSessionChangeEvent {
+    #[serde(default)]
+    pub auth_session_id_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -111,30 +160,12 @@ impl Default for IdentifyPresence {
     }
 }
 
-/// Client caching state sent with `CLIENT_STATE_V2`.
-#[derive(Debug, Clone, Serialize)]
+/// Client caching state sent with `CLIENT_STATE_V2`. The client keeps no
+/// cache between connections, and the web client without one sends just
+/// this: `{"guild_versions":{}}`.
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct ClientState {
     pub guild_versions: BTreeMap<String, u64>,
-    pub highest_last_message_id: String,
-    pub read_state_version: i64,
-    pub user_guild_settings_version: i64,
-    pub user_settings_version: i64,
-    pub private_channels_version: String,
-    pub api_code_version: u32,
-}
-
-impl Default for ClientState {
-    fn default() -> Self {
-        Self {
-            guild_versions: BTreeMap::new(),
-            highest_last_message_id: "0".to_owned(),
-            read_state_version: 0,
-            user_guild_settings_version: -1,
-            user_settings_version: -1,
-            private_channels_version: "0".to_owned(),
-            api_code_version: 0,
-        }
-    }
 }
 
 /// `op: 6` (`RESUME`) payload.
@@ -189,6 +220,9 @@ pub struct ReadyPayload {
     /// Present when `AUTH_TOKEN_REFRESH` rotates the account token.
     #[serde(default)]
     pub auth_token: Option<String>,
+    /// Which of the account's logins the token belongs to.
+    #[serde(default)]
+    pub auth_session_id_hash: Option<String>,
     /// Deduplicated user objects when `DEDUPE_USER_OBJECTS` is enabled.
     #[serde(default)]
     pub users: Vec<User>,
