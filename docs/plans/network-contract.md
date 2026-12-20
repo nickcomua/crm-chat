@@ -768,8 +768,9 @@ Fixed while wiring it (they failed at first):
   `message_actions` (edit only one's own, Telegram's reactions), links as
   `Url` entities, a camera-sized sample photo.
 
-What fails, by cause, after the scenario fixes (`integration/ui/known-gaps.json`
-has each of the 20, with the step and the error; 14 of them `flaky:`). The
+What fails, by cause, after the scenario and sandbox fixes
+(`integration/ui/known-gaps.json` has each of the 10, with the step and the
+error; 4 of them `flaky:`). The
 rest of the first run's 83 were fixed in the app, the mock or the steps
 (message requests, the hidden forward, big-file progress, Go to first
 message, ghost mode's read, the player, the viewer's video controls, the
@@ -791,16 +792,41 @@ round video's edge and full screen, and others), or the steps were bound.
   freezing the web process: the player's Previous and Next, One thing
   plays, and now and then Sending a video. A sent video's still, made from
   the picked file, is missing when WebKit never decodes its `blob:` URL.
-- **The build sandbox (`flaky:`):** links in messages, sending media, the
-  connection status on coming online, Show in chat from the Files tab, and
-  a message deleted after a restart pass locally and failed in a sandbox
-  run.
+The build sandbox (`nix flake check`) differs from a local run, and the
+check makes up for each difference rather than listing what it breaks:
 
-The build sandbox (`nix flake check`) differs a little from a local run:
-it has no network, so `GIO_USE_NETWORK_MONITOR=base` keeps WebKit's
-`navigator.onLine` true; and now and then an app's page never loads there
-(about one start in fifteen), so the runner waits 60 s
-(`CRM_CHAT_DESKTOP_LOAD_S`) and starts the app again, twice at most.
-Scenarios whose outcome differs between the two (links in messages,
-sending media) are listed as `flaky:` until made steady.
+- **No network:** `GIO_USE_NETWORK_MONITOR=base` keeps WebKit's
+  `navigator.onLine` true.
+- **No `/etc/fonts`:** fontconfig knew no generic families (sans-serif,
+  serif, monospace), so WebKit took an empty last-resort face for the
+  page's font list, of ascent and descent 0: text drew (each character
+  falling back to DejaVu) but inline text was 0 px high, and a link in a
+  message could not be clicked. The check sets `FONTCONFIG_FILE` to a
+  fonts.conf with fontconfig's `conf.d` and DejaVu.
+- **No MIME database:** WebKit types a picked file (`File.type`) by its
+  name through shared-mime-info on `XDG_DATA_DIRS`; without one every file
+  was untyped and the page sent a photo, video, GIF or music file as a
+  plain file. The app's wrapper (`wrapDesktop` in `flake.nix`) now puts
+  shared-mime-info on `XDG_DATA_DIRS`, for any system without one.
+- **A loaded machine:** the page moves between a click's checks and the
+  click (a message arriving, a chat going to the top, tabs closing up once
+  counted), so the desktop driver stops a press that lands on another
+  element and clicks again, as Playwright's hit target check does; rows
+  are clicked by their title; a double click that WebKit's automation
+  delivered as two clicks (its 400 ms double-click time, counted in its UI
+  process) is made again; a voice message is recorded until the page's
+  timer reads its length; and coming online, the mock says Connecting for
+  4 s rather than 300 ms, so the page is seen saying it. Beginning a QR
+  login clicks its button for 3 s at most and looks again, since the page
+  may start the login itself and the button go. In the app, the viewer's
+  buttons are keyed: Save, shown once the full photo loads, comes in before
+  Show in chat and took its node, so a click on Show in chat saved instead.
+- **A lost automation session:** about one start in ten, the app closes
+  WebKit's automation connection as it starts and runs on (the cause is in
+  WebKit's or wry's automation start, not found). The driver sees
+  'invalid session id' at once, ends the app, and the runner starts it
+  again, four times at most; a page that never loads waits 60 s
+  (`CRM_CHAT_DESKTOP_LOAD_S`), twice at most. Before, the app left running
+  kept the mock's control port and world, and B's messages and A
+  elsewhere's QR approval went to it.
 
