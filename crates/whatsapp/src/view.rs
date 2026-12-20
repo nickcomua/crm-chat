@@ -41,14 +41,16 @@ pub fn person_key(db: &Db<'_>, id: &str) -> rusqlite::Result<String> {
 }
 
 /// A person's name as this account knows it: the address-book name, else
-/// their WhatsApp name (under either of their JIDs), else their number.
+/// their WhatsApp name, else their number. Either of their JIDs (phone
+/// number and LID) may carry the address-book name: a group's messages
+/// come from the LID, which may know only the WhatsApp name.
 pub fn person_name(db: &Db<'_>, id: &str) -> rusqlite::Result<String> {
-    let name = db.name(id)?;
-    if !name.is_empty() {
-        return Ok(name);
+    let (contact, push) = db.names(id)?;
+    if !contact.is_empty() {
+        return Ok(contact);
     }
     let Some(jid) = ids::parse(id) else {
-        return Ok(id.to_owned());
+        return Ok(if push.is_empty() { id.to_owned() } else { push });
     };
     let other = if jid.server.is_lid_family() {
         db.pn_for_lid(&jid.user)?
@@ -56,15 +58,22 @@ pub fn person_name(db: &Db<'_>, id: &str) -> rusqlite::Result<String> {
     } else {
         db.lid_for_pn(&jid.user)?.map(|lid| format!("{lid}@lid"))
     };
-    if let Some(other) = other {
-        let name = db.name(&other)?;
-        if !name.is_empty() {
-            return Ok(name);
-        }
-        if let Some(other) = ids::parse(&other) {
-            if other.server.is_pn_family() {
-                return Ok(ids::phone(&other));
-            }
+    let Some(other) = other else {
+        return Ok(if push.is_empty() { ids::phone(&jid) } else { push });
+    };
+    let (other_contact, other_push) = db.names(&other)?;
+    if !other_contact.is_empty() {
+        return Ok(other_contact);
+    }
+    if !push.is_empty() {
+        return Ok(push);
+    }
+    if !other_push.is_empty() {
+        return Ok(other_push);
+    }
+    if let Some(other) = ids::parse(&other) {
+        if other.server.is_pn_family() {
+            return Ok(ids::phone(&other));
         }
     }
     Ok(ids::phone(&jid))
@@ -266,6 +275,24 @@ mod tests {
                 let lid_only = "4242@lid";
                 db.ensure_chat(lid_only, ChatKind::Dialog)?;
                 assert_eq!(chat(db, &db.chat(lid_only)?.unwrap())?.title, "4242");
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn a_sender_by_lid_has_the_address_book_name_of_their_number() {
+        let store = Store::memory();
+        store
+            .write(|db| {
+                let lid = "99887766@lid";
+                let pn = "15550009999@s.whatsapp.net";
+                db.set_push_name(lid, "Pat")?;
+                assert_eq!(super::person_name(db, lid)?, "Pat");
+                db.set_alias("99887766", "15550009999")?;
+                db.set_contact_name(pn, "Patricia Smith")?;
+                assert_eq!(super::person_name(db, lid)?, "Patricia Smith");
+                assert_eq!(super::person_name(db, pn)?, "Patricia Smith");
                 Ok(())
             })
             .unwrap();
