@@ -1089,6 +1089,36 @@ export const LoadSavedMessages = Command.make(
       }),
     ),
 )
+/**
+ * Saved Messages for the forward picker, which offers it first as
+ * Telegram's does, even before anything was saved there.
+ */
+export const ListSavedMessages = Command.make(
+  'ListSavedMessages',
+  { args: { accountId: Schema.String } },
+  ({ accountId }) =>
+    Effect.tryPromise(() => savedMessages(accountId)).pipe(
+      Effect.match({
+        onSuccess: chat => Message.ListedSavedMessages({ accountId, chat }),
+        onFailure: () => Message.CompletedQuietly(),
+      }),
+    ),
+)
+/** Saved Messages joins the account's chat list (at the top) if missing. */
+const listSaved = (
+  $: Component.Step<Model, Message, never>,
+  accountId: string,
+  chat: Model['accounts'][number]['chats'][number],
+): Component.Step<Model, Message, never> =>
+  $.evolve({
+    accounts: accounts =>
+      accounts.map(account =>
+        account.id !== accountId ||
+        account.chats.some(known => known.id === chat.id)
+          ? account
+          : { ...account, chats: [chat, ...account.chats] },
+      ),
+  })
 export const LoadPresence = Command.make(
   'LoadPresence',
   { args: { accountId: Schema.String, chatId: Schema.String } },
@@ -3071,17 +3101,12 @@ export const update = AppDef.update({
       return $
     }
     // Not in the chat list until something is saved: add it at the top.
-    const listed = $.evolve({
-      accounts: accounts =>
-        accounts.map(account =>
-          account.id !== accountId ||
-          account.chats.some(known => known.id === chat.id)
-            ? account
-            : { ...account, chats: [chat, ...account.chats] },
-        ),
-    })
-    return openChatStep(listed, chat.id)
+    return openChatStep(listSaved($, accountId, chat), chat.id)
   },
+  ListedSavedMessages: ($, { accountId, chat }) =>
+    accountId === $.model.selectedAccountId
+      ? listSaved($, accountId, chat)
+      : $,
   // From a topic to its forum's topics, from comments to their post.
   ClickedBack: $ => Topics.back($, threadSteps),
   ClickedMenu: $ =>
@@ -4656,15 +4681,29 @@ export const update = AppDef.update({
         }),
     }),
   ClickedCancelSelection: $ => $.evolve({ selection: Option.none() }),
-  ClickedForward: ($, { chatId, messageIds }) =>
-    $.evolve({
+  ClickedForward: ($, { chatId, messageIds }) => {
+    const { model } = $
+    const next = $.evolve({
       messageMenu: Option.none(),
       forward: Option.some({
         fromChatId: chatId,
         messageIds: messageIds.filter(isServerId),
         query: '',
       }),
-    }),
+    })
+    // The picker offers Saved Messages, which the list lacks until
+    // something is saved there: ask for it.
+    const listed =
+      model.accounts
+        .find(account => account.id === model.selectedAccountId)
+        ?.chats.some(chat => chat.kind === 'Saved') === true
+    return listed ||
+      model.fixturePreview ||
+      model.selectedAccountId === '' ||
+      !canHere(model, 'savedMessages')
+      ? next
+      : next.run(ListSavedMessages.make({ accountId: model.selectedAccountId }))
+  },
   UpdatedForwardQuery: ($, { value }) =>
     $.evolve({
       forward: forward =>

@@ -535,6 +535,8 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
         (needle === '' || chat.title.toLowerCase().includes(needle)),
     )
     .sort(byOrder(model))
+    // Saved Messages first, as in Telegram's picker.
+    .sort((a, b) => Number(b.kind === 'Saved') - Number(a.kind === 'Saved'))
   return h.div.class(dialogBackdrop).children(
     h.div
       .class(`${dialogClass} flex max-h-[min(36rem,85dvh)] flex-col p-0`)
