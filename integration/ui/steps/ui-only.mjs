@@ -508,7 +508,11 @@ export const uiOnly = [
   [/^the voice message shows its waveform$/u, async w => w.page.locator('.tg-open-chat .tg-wave-bar').first().waitFor({ timeout: DEFAULT })],
   [/^A plays the (first|second) voice message( to its end)?$/u, async (w, a) => voiceButton(w, a.text(0)).click()],
   [/^the (first|second) voice message (plays|is paused)$/u, pending('a voice message playing or paused')],
-  [/^the first voice message (shows|no longer shows) it has not been played$/u, async (w, a) => eventually(DEFAULT, async () => ((await w.page.locator('.tg-open-chat').getByRole('img', { name: 'Not played yet' }).count()) > 0) === (a.text(0) === 'shows'), 'the not-played dot')],
+  [/^the first voice message (shows|no longer shows) it has not been played$/u, async (w, a) => {
+    // The first voice message's own dot: the second keeps its own.
+    const first = w.page.locator('.tg-open-chat .tg-message:has(button[aria-label$="voice message"])').first()
+    await eventually(DEFAULT, async () => ((await first.getByRole('img', { name: 'Not played yet' }).count()) > 0) === (a.text(0) === 'shows'), 'the not-played dot')
+  }],
   [/^the player bar shows the (voice|round video) message$/u, async w => w.page.getByRole('region', { name: 'Player' }).waitFor({ timeout: DEFAULT })],
   [/^the player bar has no next track$/u, pending("the player bar's Next")],
   [/^A taps (Next|Previous|Pause|Play)$/u, async (w, a) => w.page.getByRole('region', { name: 'Player' }).getByRole('button', { name: new RegExp(`^${q(a.text(0))}`) }).first().click()],
