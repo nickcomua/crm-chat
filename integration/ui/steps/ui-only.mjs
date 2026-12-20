@@ -12,6 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { holdAndLock } from '../../driver.mjs'
 import { parseMsg, showMsg } from '../sentence.mjs'
 import { DEFAULT, Skip, eventually, stays } from '../world.mjs'
+import { bubbleOf } from './shared.mjs'
 
 /** A binding not written yet: fails when it runs. */
 export const pending = reason => {
@@ -543,8 +544,9 @@ export const uiOnly = [
   [/^the camera and microphone are off$/u, pending('the camera and microphone')],
   [/^A is told there is no camera$/u, pending('no camera')],
   [/^A saves B's last document$/u, async w => {
-    const thread = await w.thread()
-    const doc = [...thread.messages].reverse().find(m => !m.mine && m.media.length === 0 && m.all !== '')
+    // The document B sent, by its id in the mock's record, once it shows
+    // (the chat's older text messages from B are no documents).
+    const doc = await bubbleOf(w, parseMsg("B's last document"))
     await w.messageMenu(doc.id)
     await w.choose('Save to device')
   }],

@@ -792,7 +792,8 @@ impl Network for MockNetwork {
                 can_delete_for_self: true,
                 can_forward: true,
                 can_reply: !reader,
-                can_save: m.media.as_ref().is_some_and(|media| media.secret),
+                // TDLib's `can_be_saved`: all but secret (view-once) media.
+                can_save: !m.media.as_ref().is_some_and(|media| media.secret),
                 can_translate: !mine && !m.text.is_empty(),
                 can_pin: !reader,
                 reactions: ["👍", "❤", "🔥", "🥰", "👏", "😁", "🤔", "😢"]

@@ -106,7 +106,7 @@ const bubbleNow = async (w, msg, fallbackChat = undefined) => {
 }
 
 /** The bubble of a message, once it shows (within the default bound). */
-const bubbleOf = async (w, msg, fallbackChat = undefined) =>
+export const bubbleOf = async (w, msg, fallbackChat = undefined) =>
   (await eventually(DEFAULT, async () => ({ ok: true, bubble: await bubbleNow(w, msg, fallbackChat) }), `${showMsg(msg)} shows`)).bubble
 
 const withBubble = (w, msg, bound, test, what, fallbackChat) =>
