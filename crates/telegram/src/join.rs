@@ -306,8 +306,23 @@ impl Client {
                             Some(chat) => membership_of(chat, client_id).await.member,
                             None => false,
                         };
+                        let mut invite = invite_info(link, info, member);
+                        // A chat A can see already (a public one) may come
+                        // without its count: the supergroup has it.
+                        if invite.members == 0 {
+                            if let Some(enums::ChatType::Supergroup(supergroup)) =
+                                chat.as_ref().map(|chat| &chat.r#type)
+                            {
+                                if let Ok(enums::Supergroup::Supergroup(found)) =
+                                    functions::get_supergroup(supergroup.supergroup_id, client_id)
+                                        .await
+                                {
+                                    invite.members = found.member_count.max(0);
+                                }
+                            }
+                        }
                         LinkTarget::Invite {
-                            invite: invite_info(link, info, member),
+                            invite,
                             chat: chat.map(|chat| chat_row(id, chat, me)),
                         }
                     }
