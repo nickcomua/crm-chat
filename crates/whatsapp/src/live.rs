@@ -496,9 +496,26 @@ fn on_message(
             }
             let mut changed = false;
             match effect {
-                Effect::Inserted(row) => updates.push(Update::Message {
-                    message: Box::new(view::message(db, &row, kind)?),
-                }),
+                Effect::Inserted(row) => {
+                    updates.push(Update::Message {
+                        message: Box::new(view::message(db, &row, kind)?),
+                    });
+                    // A message ends its sender's typing: WhatsApp sends no
+                    // "paused" when the message goes.
+                    if !from_me {
+                        let sender = if kind == ChatKind::Group {
+                            view::person_key(db, &sender)?
+                        } else {
+                            chat_id.clone()
+                        };
+                        updates.push(Update::Activity {
+                            chat_id: chat_id.clone(),
+                            sender,
+                            name: String::new(),
+                            activity: Activity::Idle,
+                        });
+                    }
+                }
                 Effect::Reacted(message_id) => updates.push(Update::Reactions {
                     reactions: view::reactions(db, &chat_id, &message_id)?,
                     chat_id: chat_id.clone(),
