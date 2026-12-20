@@ -26,6 +26,17 @@ const AFTER_WAKE: Duration = Duration::from_secs(12);
 /// How long a woken account may take to catch up (`caught_up`).
 const CATCH_UP: Duration = Duration::from_secs(8);
 
+/// The longest rate-limit wait a step waits out.
+const MAX_FLOOD_WAIT: Duration = Duration::from_secs(15 * 60);
+
+/// The wait a network's `FLOOD_WAIT_N` error names, wherever it is in the
+/// error's text.
+fn flood_wait(error: &str) -> Option<Duration> {
+    let (_, rest) = error.split_once("FLOOD_WAIT_")?;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse::<u64>().ok().map(Duration::from_secs)
+}
+
 async fn receiver(w: &mut World) -> Result<Arc<Receiver>> {
     if let Some(push) = &w.push {
         return Ok(push.receiver.clone());
@@ -75,7 +86,27 @@ async fn give_address(w: &mut World) -> Result<()> {
         p256dh: keys.p256dh(),
         auth: keys.auth(),
     };
-    w.a.set_push_address(&w.aid, Some(address)).await?;
+    // A rate limit is no failure: its named wait is waited out (the client
+    // tries the address again once it is over), then the address is given
+    // again.
+    let mut tries = 0;
+    loop {
+        let error = match w.a.set_push_address(&w.aid, Some(address.clone())).await {
+            Ok(()) => break,
+            Err(error) => anyhow::Error::from(error),
+        };
+        let wait = flood_wait(&error.to_string()).filter(|wait| *wait <= MAX_FLOOD_WAIT);
+        match wait {
+            Some(wait) if tries < 2 => {
+                tries += 1;
+                println!(
+                    "      registering the push address: waiting out a flood wait of {wait:?}"
+                );
+                tokio::time::sleep(wait + Duration::from_secs(3)).await;
+            }
+            _ => return Err(error),
+        }
+    }
     {
         let mut run_push = w.run.push.lock().unwrap_or_else(|e| e.into_inner());
         if run_push.is_none() {
@@ -458,4 +489,22 @@ pub async fn marks_read(w: &mut World, a: Args) -> Result<()> {
         .context("read_from_notice")?;
     w.shown.dismiss(&w.aid, &chat);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_flood_wait_is_read_from_the_error() {
+        assert_eq!(
+            flood_wait("setting the push address: FLOOD_WAIT_576"),
+            Some(Duration::from_secs(576))
+        );
+        assert_eq!(
+            flood_wait("FLOOD_WAIT_7 (registerDevice)"),
+            Some(Duration::from_secs(7))
+        );
+        assert_eq!(flood_wait("PHONE_NUMBER_INVALID"), None);
+    }
 }
