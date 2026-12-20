@@ -1,4 +1,3 @@
-| in `chat_previews(A)` read the moment `restore()` returns, when the connection read then was not yet Ready || `customEmojiText` | the test configuration gives `:test-custom-emoji:`, a text with a custom emoji B can send (on Telegram B needs Premium, or the server strips the emoji) |
 # Scenario steps
 
 The shared scenarios (`scenarios/*.feature`) run in both halves
@@ -269,7 +268,7 @@ and A's typing and online status.
 | `{chat} is first in the chat list` | no chat of the main list in `chat_previews(A)` above it (pinned first, then by date; chats written within the same second tie, as times are seconds) | the first row |
 | `{chat} is in the chat list` / `is not in the chat list` | present / absent in `chat_previews(A)` (main list) | the row shows / does not |
 | `A's chat list lists {chat}` | present in `chat_previews(A)` | the row shows |
-| `A's chat list lists {chat} before A is connected` | after `restore()`, present in `chat_previews(A)` while the connection is not yet Ready | the row shows while the Connection status still shows |
+| `A's chat list lists {chat} before A is connected` | in `chat_previews(A)` read the moment `restore()` returns, when the connection read then was not yet Ready | the row shows while the Connection status still shows |
 | `the preview of {chat} reads {text}` | the row's `text` | the row's last-message line |
 | `the preview of {chat} is its newest message` | the row's text equals the newest message of `messages(A, chat)` | the row's line equals the newest bubble once opened |
 | `the preview of {chat} is marked read` | the row's `receipt == Read` | the row's double check |
@@ -496,6 +495,7 @@ Also in the vocabulary, for behaviour and for the test environment:
 | `largeFiles` | files of 70 MB both ways |
 | `thirdAccount` | the test environment has a third account that has never written to A, to play B as a stranger (message requests) |
 | `peerOffline` | B going offline takes all of B offline: no other device of B's (a WhatsApp account's phone) stays online to receive for it, so nothing is delivered meanwhile |
+| `customEmojiText` | the test configuration gives `:test-custom-emoji:`, a text with a custom emoji B can send (on Telegram B needs Premium, or the server strips the emoji) |
 
 The UI-only suite also uses `@shell:web`, `@shell:desktop` and
 `@shell:android`: the scenario runs only on those shells.
