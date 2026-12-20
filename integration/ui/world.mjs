@@ -146,7 +146,8 @@ const readThread = () => {
       quote: m.querySelector('.tg-reply-quote') === null ? undefined : textOf(m.querySelector('.tg-reply-quote')).trim(),
       forwarded: m.querySelector('.tg-forwarded') === null ? undefined : textOf(m.querySelector('.tg-forwarded')).trim(),
       edited: m.querySelector('.tg-edited-mark') !== null,
-      deleted: m.classList.contains('tg-deleted') || m.querySelector('.tg-deleted-mark') !== null,
+      // Deleted, or view-once media Telegram destroyed, kept here.
+      deleted: m.classList.contains('tg-deleted') || m.querySelector('.tg-deleted-mark, .tg-destroyed') !== null,
       delivery: m.querySelector('.tg-delivery')?.getAttribute('aria-label') ?? undefined,
       failed: m.querySelector('.tg-failed') !== null,
       reactions: [...m.querySelectorAll('.tg-reaction')].map(r => ({

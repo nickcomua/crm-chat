@@ -33,8 +33,14 @@ const markOf = async (w, msg, who = 'elsewhere', fallbackChat = undefined) => {
     msg.text !== undefined
       ? marks.find(m => m.text === msg.text || m.text.replace(/\*\*|\|\||__|~~/g, '') === msg.text)
       : marks.find(m => m.from === (msg.last === 'A' ? 'a' : w.b) && m.kind === msg.kind.media)
-  if (mark === undefined) throw new Error(`no ${showMsg(msg)} in the mock's record of ${showChat(chat)}`)
-  return { mark, chat, view }
+  // A message the network has since destroyed (a view-once photo) is gone
+  // from its record: the mark it had when last seen stands for it.
+  const key = `${showMsg(msg)} ${showChat(chat)}`
+  w.seenMarks ??= {}
+  if (mark !== undefined) w.seenMarks[key] = mark
+  const known = mark ?? w.seenMarks[key]
+  if (known === undefined) throw new Error(`no ${showMsg(msg)} in the mock's record of ${showChat(chat)}`)
+  return { mark: known, chat, view }
 }
 
 /**

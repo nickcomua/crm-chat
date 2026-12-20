@@ -273,7 +273,7 @@ const secretPill = (
   const messageId = line.id
   if (media.destroyed === true) {
     return h.span
-      .class(`${SECRET} bg-[rgba(0,0,0,0.55)] text-white`)
+      .class(`tg-destroyed ${SECRET} bg-[rgba(0,0,0,0.55)] text-white`)
       .children('🔥 Deleted in Telegram · kept here')
   }
   const left = secondsLeft(model, chatId, messageId)
