@@ -49,6 +49,23 @@ pub const DELTAS: Operation = Operation {
     doc_id: "40989118524019642",
 };
 
+/// Makes a group of the account and others, by their messaging ids
+/// (`doc_id` as mautrix-meta's `instameow` has it, 2026-12).
+pub const CREATE_GROUP: Operation = Operation {
+    name: "useCreateOpenGroupThreadOffMsysMutation",
+    doc_id: "27529949946640544",
+};
+/// Names a group.
+pub const RENAME_THREAD: Operation = Operation {
+    name: "IGDEditThreadNameDialogOffMsysMutation",
+    doc_id: "26508340268868683",
+};
+/// Leaves a group.
+pub const LEAVE_THREAD: Operation = Operation {
+    name: "useIGDLeaveChatMutation",
+    doc_id: "27243106098639056",
+};
+
 /// Where the requests come from, as the page's router names it.
 pub const CRN: &str = "comet.igweb.PolarisDirectInboxRoute";
 /// A constant of the web client's bundle, sent with every API call.
@@ -57,6 +74,35 @@ pub const ASBD_ID: &str = "359341";
 pub const UPLOAD_HOST: &str = "rupload.instagram.com";
 
 // ---- Variables ----
+
+#[derive(Serialize)]
+pub struct CreateGroupVariables<'a> {
+    pub recipient_eimu_fbids: &'a [String],
+    pub offline_threading_id: &'a str,
+    pub entry_point: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+pub struct RenameThreadVariables<'a> {
+    pub thread_fbid: &'a str,
+    pub new_title: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct LeaveThreadVariables<'a> {
+    pub thread_fbid: &'a str,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateGroupData {
+    pub xig_ig_direct_create_thread: CreatedThread,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreatedThread {
+    /// The new thread's `thread_fbid`.
+    pub id: String,
+}
 
 #[derive(Serialize)]
 pub struct InboxVariables<'a> {

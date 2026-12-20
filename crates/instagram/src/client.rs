@@ -520,6 +520,61 @@ impl Client {
         Ok(HistoryPage { messages, cursor })
     }
 
+    /// The id Direct's messaging knows this account by (its interop
+    /// messaging id), as others name it among a group's members.
+    pub async fn messaging_id(&self) -> Result<String, Error> {
+        let me = self.people()?.me;
+        if !me.is_empty() {
+            return Ok(me);
+        }
+        self.chats(None, 1).await?;
+        let me = self.people()?.me;
+        if me.is_empty() {
+            return Err(Error::Protocol("Instagram did not say who this is".into()));
+        }
+        Ok(me)
+    }
+
+    /// Makes a group of this account and `members` (messaging ids) and
+    /// names it `title`; answers its thread id.
+    pub async fn create_group(&self, title: &str, members: &[String]) -> Result<String, Error> {
+        let otid = offline_threading_id();
+        let data: api::CreateGroupData = self
+            .graphql(
+                api::CREATE_GROUP,
+                &api::CreateGroupVariables {
+                    recipient_eimu_fbids: members,
+                    offline_threading_id: &otid,
+                    entry_point: None,
+                },
+            )
+            .await?;
+        let thread = data.xig_ig_direct_create_thread.id;
+        let _: serde_json::Value = self
+            .graphql(
+                api::RENAME_THREAD,
+                &api::RenameThreadVariables {
+                    thread_fbid: &thread,
+                    new_title: title,
+                },
+            )
+            .await?;
+        Ok(thread)
+    }
+
+    /// Leaves a group.
+    pub async fn leave_group(&self, thread: &str) -> Result<(), Error> {
+        let _: serde_json::Value = self
+            .graphql(
+                api::LEAVE_THREAD,
+                &api::LeaveThreadVariables {
+                    thread_fbid: thread,
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
     /// Sends `text` to `chat_id`, as a reply to `reply_to` (a message id)
     /// when given. Returns the new message's id.
     pub async fn send_text(

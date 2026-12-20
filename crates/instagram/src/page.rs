@@ -1892,6 +1892,71 @@ impl Accounts {
         Ok(live.sent(&message_id, text, reply_to))
     }
 
+    /// The id Direct's messaging knows the account by, as another account
+    /// names it among a group's members.
+    pub async fn own_user_id(&self, id: &str) -> Result<String, String> {
+        let live = self.live(id).await?;
+        live.client()?.messaging_id().await.map_err(shown)
+    }
+
+    /// Makes a group of the account and `members` (messaging ids), named
+    /// `title`, and lists it.
+    pub async fn create_group(
+        &self,
+        id: &str,
+        title: &str,
+        members: &[String],
+    ) -> Result<core::Chat, String> {
+        let live = self.live(id).await?;
+        let client = live.client()?;
+        let thread = client
+            .create_group(title, members)
+            .await
+            .map_err(shown)?;
+        // Instagram tells no one of an empty new thread: the list is read
+        // again, the group on it.
+        let page = client.chats(None, CHAT_PAGE).await.map_err(shown)?;
+        let title = {
+            let mut overview = lock(&live.overview);
+            overview.merge_chats(page.chats);
+            overview
+                .chats
+                .iter()
+                .find(|chat| chat.id == thread)
+                .map_or_else(|| title.to_owned(), |chat| chat.title.clone())
+        };
+        live.save(false);
+        if let Some(event) = live.preview_of(&thread) {
+            live.push([event]);
+        }
+        Ok(core::Chat {
+            id: namespaced(id, &thread),
+            title,
+            kind: core::ChatKind::Group,
+        })
+    }
+
+    /// Leaves a group; it goes from the list.
+    pub async fn leave_group(&self, id: &str, chat_id: &str) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let thread = local(id, chat_id)?;
+        let is_group = lock(&live.overview)
+            .chats
+            .iter()
+            .any(|chat| chat.id == thread && chat.kind == ChatKind::Group);
+        if !is_group {
+            return Err(format!("{chat_id} is not a group"));
+        }
+        live.client()?.leave_group(thread).await.map_err(shown)?;
+        {
+            let mut overview = lock(&live.overview);
+            overview.chats.retain(|chat| chat.id != thread);
+            overview.unread.remove(thread);
+        }
+        live.save(true);
+        Ok(())
+    }
+
     /// Marks a chat read up to the newest of `message_ids`.
     pub async fn mark_read(
         &self,
