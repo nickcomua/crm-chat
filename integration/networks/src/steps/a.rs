@@ -1079,7 +1079,9 @@ pub async fn opens_link(w: &mut World, a: Args, which: Link) -> Result<()> {
     let links = w.run.config.channel_links(a.text(0));
     let url = match which {
         Link::Public => links.public,
-        Link::Post => links.post,
+        // The newest post's link now: a configured one names the newest
+        // only until something else is posted.
+        Link::Post => newest_post_link(w, a.text(0)).await.or(links.post),
         Link::Invite => links.invite,
         Link::Broken => Some(w.run.config.broken_invite()),
     }
@@ -1091,6 +1093,27 @@ pub async fn opens_link(w: &mut World, a: Args, which: Link) -> Result<()> {
             .map_err(|error| error.to_string()),
     );
     Ok(())
+}
+
+/// The link to the newest post of B's channel `alias`, as B's network
+/// gives it (`Details`); none where it gives none.
+async fn newest_post_link(w: &World, alias: &str) -> Option<String> {
+    let details = w.b_other.network.details()?;
+    let channel = w.b_chat(&ChatRef::Channel(alias.to_owned())).await.ok()?;
+    let newest = w
+        .b_other
+        .network
+        .messages(&w.b_other.id, &channel, None)
+        .await
+        .ok()?
+        .into_iter()
+        .rev()
+        .find(|m| !m.deleted && m.sending.is_none())?;
+    let found = details
+        .message_details(&w.b_other.id, &channel, &newest.id)
+        .await
+        .ok()?;
+    (!found.link.is_empty()).then_some(found.link)
 }
 
 /// The channel's chat id: from the link opened, else A's list.
