@@ -96,7 +96,10 @@ impl Groups {
             .context("B's user id")?;
         let title = title_for(alias, &run.nonce);
         println!("  making the group {title:?} for {alias:?}");
-        let chat = match a_admin.create_group(&run.a_id, &title, &[b_user.clone()]).await {
+        let chat = match a_admin
+            .create_group(&run.a_id, &title, std::slice::from_ref(&b_user))
+            .await
+        {
             Ok(chat) => chat,
             // Some networks (Instagram) make a group of three people or
             // more only: the stranger joins it, where there is one.
