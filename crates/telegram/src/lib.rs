@@ -92,6 +92,8 @@ pub use rt::blocking;
 #[cfg(target_os = "emscripten")]
 pub use rt::socket_activity;
 
+/// What a reply quotes when the message it answers was deleted for everyone.
+pub(crate) const DELETED_REPLY: &str = "Deleted message";
 const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 const STEP_TIMEOUT: Duration = Duration::from_secs(60);
 const HISTORY_LIMIT: usize = 40;
@@ -758,7 +760,7 @@ impl Client {
             &account_dir,
             client_id,
             td_chat_id,
-            &page,
+            &mut page,
         )
         .await;
         let mut page = history::merge(&account_dir, td_chat_id, page, newest).await;
@@ -2049,7 +2051,7 @@ fn message_from_td(message: types::Message) -> Message {
                 message_id: String::new(),
                 chat_id: String::new(),
                 sender: String::new(),
-                text: "Deleted message".to_owned(),
+                text: DELETED_REPLY.to_owned(),
             })
         }
         _ => None,

@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tdlib_rs::{enums, functions, types};
 
-use super::{chat_tdlib_id, enrich, valid_account_id, Client, Message};
+use super::{chat_tdlib_id, enrich, valid_account_id, Client, Message, Reply, DELETED_REPLY};
 use crate::kept::{kept_file_id, kept_path};
 use crate::media::MediaKind;
 use crate::rt::blocking;
@@ -181,6 +181,18 @@ impl Seen {
     }
 
     /// Remembers an incoming message as shown.
+    /// The reply a remembered message had and `message`, the same one as
+    /// TDLib has it now, lost: quoting a message since deleted.
+    fn lost_reply(&mut self, client_id: i32, chat_id: i64, message: &Message) -> Option<Reply> {
+        let id = message.id.parse::<i64>().ok()?;
+        let old = self.buffer(client_id).messages.get(&(chat_id, id))?;
+        let reply = old.reply.as_ref()?;
+        Some(Reply {
+            text: DELETED_REPLY.to_owned(),
+            ..reply.clone()
+        })
+    }
+
     pub fn remember(&mut self, client_id: i32, chat_id: i64, message: &Message) {
         if !keepable(chat_id, message) {
             return;
@@ -440,18 +452,24 @@ pub async fn open(seen: &Mutex<Seen>, account_dir: &Path, client_id: i32) {
 /// A page of history was shown: its incoming messages are remembered. One
 /// remembered with another text was edited while this client was closed
 /// (TDLib told nothing of it): its earlier text is kept, as a live edit's.
+/// One remembered as a reply that comes without it now replied to a message
+/// deleted for everyone (TDLib then drops the reply): it keeps quoting it,
+/// as deleted, as Telegram's apps do.
 pub async fn remember_page(
     seen: &Mutex<Seen>,
     account_dir: &Path,
     client_id: i32,
     chat_id: i64,
-    page: &[Message],
+    page: &mut [Message],
 ) {
     open(seen, account_dir, client_id).await;
     let changes = {
         let mut seen = seen.lock().expect("history");
         let mut changes = Vec::new();
-        for message in page {
+        for message in page.iter_mut() {
+            if message.reply.is_none() {
+                message.reply = seen.lost_reply(client_id, chat_id, message);
+            }
             if message.edited {
                 if let Ok(id) = message.id.parse::<i64>() {
                     let shown = message
@@ -977,7 +995,7 @@ mod tests {
         let dir = account_dir("closed-edit");
         block_on(async {
             let seen = Mutex::new(Seen::default());
-            remember_page(&seen, &dir, 1, 7, &[message("10", "before", false)]).await;
+            remember_page(&seen, &dir, 1, 7, &mut [message("10", "before", false)]).await;
             save_now(&seen, &dir, 1, Vec::new()).await;
 
             // Reopened: TDLib's page has the new text, and no update came.
@@ -986,9 +1004,44 @@ mod tests {
                 edited: true,
                 ..message("10", "after", false)
             };
-            remember_page(&after, &dir, 2, 7, std::slice::from_ref(&edited)).await;
+            remember_page(
+                &after,
+                &dir,
+                2,
+                7,
+                std::slice::from_mut(&mut edited.clone()),
+            )
+            .await;
             let page = merge(&dir, 7, vec![edited], true).await;
             assert_eq!(page[0].earlier, ["before"]);
+        });
+    }
+
+    #[test]
+    fn a_reply_whose_message_was_deleted_keeps_quoting_it() {
+        let dir = account_dir("lost-reply");
+        block_on(async {
+            let seen = Mutex::new(Seen::default());
+            let reply = Message {
+                reply: Some(Reply {
+                    message_id: "9".into(),
+                    text: "the question".into(),
+                    chat_id: String::new(),
+                    sender: "Ann".into(),
+                }),
+                ..message("10", "the answer", false)
+            };
+            remember_page(&seen, &dir, 1, 7, &mut [reply]).await;
+            // The question deleted for everyone: TDLib drops the reply.
+            let mut page = [message("10", "the answer", false)];
+            remember_page(&seen, &dir, 1, 7, &mut page).await;
+            let kept = page[0].reply.as_ref().expect("still a reply");
+            assert_eq!(kept.message_id, "9");
+            assert_eq!(kept.text, DELETED_REPLY);
+            // And it stays so the next time.
+            let mut again = [message("10", "the answer", false)];
+            remember_page(&seen, &dir, 1, 7, &mut again).await;
+            assert!(again[0].reply.is_some());
         });
     }
 
@@ -1003,7 +1056,7 @@ mod tests {
                 &dir,
                 1,
                 -100,
-                &[
+                &mut [
                     message("1048576", "kept", false),
                     message("2097152", "mine", true),
                 ],
@@ -1052,7 +1105,7 @@ mod tests {
         std::fs::write(&tdlib_file, b"jpeg").expect("photo");
         block_on(async {
             let seen = Mutex::new(Seen::default());
-            remember_page(&seen, &dir, 1, 7, &[photo("1048576", 31, Some(30))]).await;
+            remember_page(&seen, &dir, 1, 7, &mut [photo("1048576", 31, Some(30))]).await;
             // TDLib reports the photo downloaded; its preview never was.
             let reported = types::File {
                 id: 31,

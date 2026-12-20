@@ -156,7 +156,7 @@ async fn enrich_one(
         }
         Err(_) => {
             if reply.text.is_empty() {
-                reply.text = "Deleted message".to_owned();
+                reply.text = crate::DELETED_REPLY.to_owned();
             }
         }
     }
