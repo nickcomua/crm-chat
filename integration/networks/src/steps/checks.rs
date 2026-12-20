@@ -40,7 +40,12 @@ async fn unread_of(w: &World, chat: &ChatRef) -> Result<i32> {
                     format!("{:?} {} unread, last {last:?}", t.info.name, t.unread)
                 })
                 .collect();
-            println!("      the forum's topics: {all:?}");
+            let row = w.row(&ChatRef::Group(forum.clone())).await.ok();
+            println!(
+                "      the forum's topics: {all:?}; its row: {:?} unread, {:?} muted",
+                row.as_ref().map(|r| r.unread),
+                row.as_ref().map(|r| r.muted)
+            );
         }
         return Ok(unread);
     }
