@@ -5,9 +5,11 @@
 //!   compression crate is needed).
 //! - Video, round video and GIF are short H.264 MP4s, voice an Opus OGG and
 //!   music an MP3, made once with ffmpeg and kept in `samples/` (a few KB
-//!   each). Their durations are 2 s (video, round video), 1 s (GIF) and
-//!   3 s (voice, music). A voice message "of N seconds" carries N as its
-//!   duration but the 3 s clip's bytes.
+//!   each). Their durations are 2 s (video), 6 s (round video, long enough
+//!   to be watched part way), 1 s (GIF) and 3 s (voice, music). A voice
+//!   message "of N seconds" carries N as its duration but the 3 s clip's
+//!   bytes. The round video is one colour, [`ROUND_COLOUR`], so a check
+//!   can tell the circle's edge from the video.
 //! - A document is a short text file.
 //! - A file of a given size is a deterministic byte pattern (xorshift from a
 //!   seed), written to disk in 1 MiB chunks, never held whole in memory.
@@ -32,6 +34,9 @@ pub struct Sample {
 
 const VIDEO: &[u8] = include_bytes!("../samples/video.mp4");
 const ROUND: &[u8] = include_bytes!("../samples/round.mp4");
+
+/// The round video sample's one colour (RGB), and its still's.
+pub const ROUND_COLOUR: [u8; 3] = [60, 130, 200];
 const ANIMATION: &[u8] = include_bytes!("../samples/animation.mp4");
 const VOICE: &[u8] = include_bytes!("../samples/voice.ogg");
 const MUSIC: &[u8] = include_bytes!("../samples/music.mp3");
@@ -51,7 +56,7 @@ pub fn sample(kind: MediaKind) -> Sample {
         MediaKind::Photo => make("photo.png", "image/png", png(800, 600, 0), 800, 600, 0),
         MediaKind::Sticker => make("sticker.png", "image/png", png(128, 128, 1), 128, 128, 0),
         MediaKind::Video => make("video.mp4", "video/mp4", VIDEO.to_vec(), 96, 64, 2),
-        MediaKind::VideoNote => make("round.mp4", "video/mp4", ROUND.to_vec(), 96, 96, 2),
+        MediaKind::VideoNote => make("round.mp4", "video/mp4", ROUND.to_vec(), 96, 96, 6),
         MediaKind::Animation => make("animation.mp4", "video/mp4", ANIMATION.to_vec(), 64, 64, 1),
         MediaKind::Voice => make("voice.ogg", "audio/ogg", VOICE.to_vec(), 0, 0, 3),
         MediaKind::Audio => make(
@@ -116,6 +121,26 @@ pub fn png(width: u32, height: u32, seed: u8) -> Vec<u8> {
                 .wrapping_mul(97)
                 .wrapping_add(((x ^ y) & 0x1f) as u8 * 4);
             raw.extend_from_slice(&[r, g, b]);
+        }
+    }
+    let mut out = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    let mut header = Vec::new();
+    header.extend_from_slice(&width.to_be_bytes());
+    header.extend_from_slice(&height.to_be_bytes());
+    header.extend_from_slice(&[8, 2, 0, 0, 0]); // 8-bit, RGB, deflate, no filter, no interlace
+    chunk(&mut out, b"IHDR", &header);
+    chunk(&mut out, b"IDAT", &zlib_stored(&raw));
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+/// A PNG of one colour.
+pub fn solid_png(width: u32, height: u32, rgb: [u8; 3]) -> Vec<u8> {
+    let mut raw = Vec::with_capacity(((width * 3 + 1) * height) as usize);
+    for _ in 0..height {
+        raw.push(0); // filter: none
+        for _ in 0..width {
+            raw.extend_from_slice(&rgb);
         }
     }
     let mut out = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];

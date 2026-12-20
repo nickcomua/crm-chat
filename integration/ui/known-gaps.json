@@ -13,12 +13,10 @@
     "media.feature: Sending a round video message (round video messages)": "fails at \"A sends a round video message to the chat with B\": the desktop app does not record round videos (videoRecorder.ts: WebKitGTK's MediaRecorder took the web process down); the page says 'Video messages cannot be recorded here'",
     "media.feature: Sending a video": "flaky: passes locally, fails in the build sandbox at \"A's last video is marked sent within 60 seconds\": one check (or later): not within 60 s; last saw no bubble for A's last video in the chat with B; the thread shows [\"\"]",
     "reconnect.feature: Coming online reports the connection until it is ready": "flaky: fails at \"A's connection reports connecting within 5 seconds\": the Connection status says connecting: not within 5 s; last saw All Personal Groups Channels T Test channel 20:15 Welcome to the test channel B B personal chat  (passed in a sandbox run)",
-    "ui-only/media-display.feature: A round video message has a clean round edge": "not bound yet: a round video's edge pixels",
     "ui-only/navigation.feature: Show in chat from the Files tab closes it and jumps to the message": "flaky: passes locally, fails in the build sandbox at \"A chooses Show in chat on a document in the Files tab\": timed out after 30000ms: no element matches role:\"complementary\" > role:\"tabpanel\" > css:\".tg-shared-cell, .tg-shared-row, li\" > nth:0",
     "ui-only/recording.feature: Dragging far to the left cancels a recording": "the desktop app does not record round videos (videoRecorder.ts: WebKitGTK's MediaRecorder took the web process down), so the record button stays on voice and says 'Video messages cannot be recorded here'",
     "ui-only/recording.feature: Recording a round video message in a circle": "the desktop app does not record round videos (videoRecorder.ts: WebKitGTK's MediaRecorder took the web process down), so the record button stays on voice and says 'Video messages cannot be recorded here'",
     "ui-only/recording.feature: With no camera, holding the button says so": "the desktop app does not record round videos (videoRecorder.ts: WebKitGTK's MediaRecorder took the web process down), so the record button stays on voice and says 'Video messages cannot be recorded here'",
-    "ui-only/viewer.feature: A big video shows its download progress over the preview, then plays": "not bound yet: the download ring over a full-size preview",
-    "ui-only/viewer.feature: A round video message full screen goes on from where its circle was": "not bound yet: a round video message full screen"
+    "ui-only/viewer.feature: A big video shows its download progress over the preview, then plays": "not bound yet: the download ring over a full-size preview"
   }
 }

@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto'
 import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { inflateSync } from 'node:zlib'
 
 import { holdAndLock } from '../../driver.mjs'
 import { parseKind, parseMsg, showMsg } from '../sentence.mjs'
@@ -88,6 +89,45 @@ const viewerAt = w =>
 
 /** The viewer's own video controls. */
 const viewerControls = w => w.page.getByRole('dialog', { name: 'Media viewer' }).getByRole('group', { name: 'Video controls' })
+
+/** An 8-bit RGB or RGBA PNG's pixels: `at(x, y)` answers [r, g, b]. */
+const decodePng = bytes => {
+  let at = 8
+  let width = 0
+  let height = 0
+  let type = 0
+  const data = []
+  while (at < bytes.length) {
+    const length = bytes.readUInt32BE(at)
+    const name = bytes.toString('latin1', at + 4, at + 8)
+    const body = bytes.subarray(at + 8, at + 8 + length)
+    if (name === 'IHDR') {
+      width = body.readUInt32BE(0)
+      height = body.readUInt32BE(4)
+      if (body[8] !== 8 || (body[9] !== 2 && body[9] !== 6) || body[12] !== 0) throw new Error('not an 8-bit RGB(A) PNG without interlace')
+      type = body[9]
+    } else if (name === 'IDAT') data.push(body)
+    at += 12 + length
+  }
+  const raw = inflateSync(Buffer.concat(data))
+  const bpp = type === 6 ? 4 : 3
+  const stride = width * bpp
+  const out = Buffer.alloc(stride * height)
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)]
+    for (let i = 0; i < stride; i++) {
+      const x = raw[y * (stride + 1) + 1 + i]
+      const a = i >= bpp ? out[y * stride + i - bpp] : 0
+      const b = y > 0 ? out[(y - 1) * stride + i] : 0
+      const c = i >= bpp && y > 0 ? out[(y - 1) * stride + i - bpp] : 0
+      const p = a + b - c
+      const paeth = Math.abs(p - a) <= Math.abs(p - b) && Math.abs(p - a) <= Math.abs(p - c) ? a : Math.abs(p - b) <= Math.abs(p - c) ? b : c
+      const predicted = [0, a, b, (a + b) >> 1, paeth][filter]
+      out[y * stride + i] = (x + predicted) & 0xff
+    }
+  }
+  return { width, height, at: (px, py) => [...out.subarray(py * stride + px * bpp, py * stride + px * bpp + 3)] }
+}
 
 /** The record button, as voice or video. */
 const recordButton = w => w.page.getByRole('button', { name: /^Record (voice|video) message$/ })
@@ -698,12 +738,38 @@ export const uiOnly = [
     await w.held?.close()
     w.held = undefined
   }],
-  [/^A opens the round video message full screen$/u, pending('a round video message full screen')],
-  [/^its controls show under the circle, outside its clip$/u, pending("the round viewer's controls")],
-  [/^A taps the controls' Pause$/u, pending("the round viewer's controls")],
-  [/^it plays on from at least 2 seconds, not from the start$/u, pending('the round video position')],
-  [/^the circle in the chat shows a still, so one copy plays$/u, pending('one copy of a round video playing')],
-  [/^A plays the round video message( for 2 seconds)?$/u, async w => (await w.page.locator('.tg-open-chat .tg-media-round').last().click(), delay(2000))],
+  [/^A opens the round video message full screen$/u, async w => {
+    // Its menu's Open full screen.
+    const id = await w.page.locator('.tg-open-chat .tg-message:has(.tg-media-round)').last().getAttribute('data-message-id')
+    await w.messageMenu(id)
+    await w.choose('Open full screen')
+  }],
+  [/^its controls show under the circle, outside its clip$/u, async w => eventually(DEFAULT, async () => {
+    const viewer = w.page.getByRole('dialog', { name: 'Media viewer' })
+    const circle = await viewer.locator('.tg-viewer-round').boundingBox()
+    const controls = await viewer.getByRole('group', { name: 'Video message controls' }).boundingBox()
+    return circle !== null && controls !== null && controls.y >= circle.y + circle.height - 1 && controls.height > 0 ? true : { seen: { circle, controls } }
+  }, 'the controls under the circle')],
+  [/^A taps the controls' Pause$/u, async w => w.page.getByRole('dialog', { name: 'Media viewer' }).getByRole('group', { name: 'Video message controls' }).getByRole('button', { name: 'Pause', exact: true }).click()],
+  [/^it plays on from at least 2 seconds, not from the start$/u, async w => {
+    const circle = w.page.getByRole('dialog', { name: 'Media viewer' }).locator('.tg-viewer-round')
+    await eventually(DEFAULT, async () => {
+      const playing = await circle.getAttribute('data-playing')
+      const time = Number(await circle.getAttribute('data-time'))
+      return playing === 'true' && time >= 2 ? true : { seen: { playing, time } }
+    }, 'the full-screen circle plays on from 2 s')
+  }],
+  [/^the circle in the chat shows a still, so one copy plays$/u, async w => eventually(DEFAULT, async () => {
+    const videos = await w.page.locator('.tg-open-chat .tg-media-round').last().locator('video').count()
+    return videos === 0 ? true : { seen: `${videos} video in the chat's circle` }
+  }, "the chat's circle shows a still")],
+  [/^A plays the round video message( for 2 seconds)?$/u, async (w, a) => {
+    const round = w.page.locator('.tg-open-chat .tg-media-round').last()
+    await round.click()
+    // For 2 seconds of the video, however long it takes to come.
+    if (a.text(0) !== undefined && a.text(0) !== '') await eventually(30_000, async () => Number(await round.getAttribute('data-time')) >= 2, 'it played for 2 seconds')
+    else await delay(2000)
+  }],
   [/^the round video message (plays|is paused)$/u, async (w, a) => {
     const round = w.page.locator('.tg-open-chat .tg-media-round').last()
     const want = a.text(0) === 'plays' ? 'true' : 'false'
@@ -724,7 +790,63 @@ export const uiOnly = [
       return at != null && at.playing && at.fraction >= target - 0.1 && at.fraction <= target + 0.4 ? true : { seen: at }
     }, `it plays from about ${a.text(0)}`)
   }],
-  [/^no pixel at the circle's edge differs by more than 60 from the video's colour$/u, pending("a round video's edge pixels")],
+  [/^no pixel at the circle's edge differs by more than 60 from the video's colour$/u, async w => {
+    // B's round video is one colour (the mock's sample, and its still).
+    // A picture of the circle: just inside its edge, all the way round,
+    // no pixel strays from the video's colour (a dark rim, a sliver of
+    // square corner or a border would). Where something else lies over
+    // the edge (the time beside the circle), the circle does not show.
+    const round = w.page.locator('.tg-open-chat .tg-media-round').last()
+    await round.waitFor({ timeout: DEFAULT })
+    await eventually(DEFAULT, async () => (await round.locator('img').count()) > 0 || (await round.locator('video').count()) > 0, 'the circle shows the video')
+    const inset = 2.5
+    const shown = await w.page.evaluate(inset => {
+      const circle = [...document.querySelectorAll('.tg-open-chat .tg-media-round')].at(-1)
+      const rect = circle.getBoundingClientRect()
+      const r = Math.min(rect.width, rect.height) / 2
+      const cx = rect.left + rect.width / 2
+      const cy = rect.top + rect.height / 2
+      // What else of its message is drawn there (the time beside it),
+      // even what takes no clicks.
+      const message = circle.closest('.tg-message') ?? circle.parentElement
+      const others = [...message.querySelectorAll('*')]
+        .filter(el => !circle.contains(el) && !el.contains(circle))
+        .map(el => el.getBoundingClientRect())
+        .filter(box => box.width > 0 && box.height > 0)
+      const own = (x, y) => {
+        const el = document.elementFromPoint(x, y)
+        return el !== null && circle.contains(el) && !others.some(box => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom)
+      }
+      return {
+        width: rect.width,
+        angles: Array.from({ length: 360 }, (_, step) => step).filter(step => {
+          const angle = (step * Math.PI) / 180
+          return own(cx + Math.cos(angle) * (r - inset), cy + Math.sin(angle) * (r - inset))
+        }),
+      }
+    }, inset)
+    if (shown.angles.length < 270) throw new Error(`the circle's edge shows at only ${shown.angles.length} of 360 degrees`)
+    const path = join(w.shell.dirs.cache, 'round-edge.png')
+    await round.screenshot({ path })
+    const png = decodePng(await readFile(path))
+    const scale = png.width / shown.width
+    const cx = (png.width - 1) / 2
+    const cy = (png.height - 1) / 2
+    const radius = Math.min(png.width, png.height) / 2
+    // The video's colour: well inside, above the middle's play button.
+    const colour = png.at(Math.round(cx), Math.round(cy - radius * 0.6))
+    const worst = { diff: 0, angle: 0, pixel: colour }
+    for (const step of shown.angles) {
+      const angle = (step * Math.PI) / 180
+      // Inset: the edge's own pixel is blended with the page.
+      const x = Math.round(cx + Math.cos(angle) * (radius - inset * scale))
+      const y = Math.round(cy + Math.sin(angle) * (radius - inset * scale))
+      const pixel = png.at(x, y)
+      const diff = Math.max(...pixel.map((v, i) => Math.abs(v - colour[i])))
+      if (diff > worst.diff) Object.assign(worst, { diff, angle: step, pixel })
+    }
+    if (worst.diff > 60) throw new Error(`at ${worst.angle}° the edge is ${worst.pixel} against the video's ${colour} (${worst.diff} off)`)
+  }],
   [/^A's last round video message plays in its circle$/u, pending('a sent round video playing')],
   [/^A's last voice message plays$/u, async w => {
     // Played from its bubble, it plays.

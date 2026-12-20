@@ -403,6 +403,20 @@ fn media_content(state: &mut State, kind: MediaKind, spec: &MediaSpec) -> Result
     let mut media = state.media_for(kind, file_id);
     media.width = sample.width;
     media.height = sample.height;
+    // Telegram keeps the still the sender's client made with a video.
+    if matches!(
+        kind,
+        MediaKind::Video | MediaKind::VideoNote | MediaKind::Animation
+    ) {
+        let (width, height) = (sample.width.max(1) as u32, sample.height.max(1) as u32);
+        // A round video's still is its one colour, as its first frame.
+        let still = if kind == MediaKind::VideoNote {
+            samples::solid_png(width, height, samples::ROUND_COLOUR)
+        } else {
+            samples::png(width, height, 2)
+        };
+        media.thumb_file_id = Some(state.store_bytes("thumb.png", "image/png", &still));
+    }
     media.duration = if spec.duration > 0 {
         spec.duration
     } else {
