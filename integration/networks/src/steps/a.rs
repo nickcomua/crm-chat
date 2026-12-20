@@ -52,6 +52,20 @@ pub async fn has_chat_with_b(w: &mut World, _: Args) -> Result<()> {
 /// would be.
 async fn fresh(w: &World, row: &crm_chat_core::ChatPreview) -> Result<()> {
     let id = &row.id;
+    let pins = w.a.message_pins().is_some();
+    if !(row.marked_unread || row.unread > 0 || row.muted || pins) {
+        return Ok(());
+    }
+    // The list may be what the client kept from before: telling the network
+    // waits until it is connected.
+    let _ = eventually!(w.run.connect, {
+        let state = w.connection().await?;
+        ensure!(
+            state == crm_chat_core::Connection::Ready,
+            "A's connection is {state:?}"
+        );
+        Ok(())
+    });
     // The mark first, as `A reads` does.
     if row.marked_unread {
         if let Some(marks) = w.a.mark_unread() {
