@@ -1733,10 +1733,12 @@ impl Accounts {
         };
         let mut ids = Vec::new();
         while let Ok(Some(entry)) = entries.next_entry().await {
-            let Ok(ft) = entry.file_type().await else {
+            // A link to an account's directory is one too (the network
+            // half links saved accounts into a root of their own).
+            let Ok(meta) = tokio::fs::metadata(entry.path()).await else {
                 continue;
             };
-            if !ft.is_dir() {
+            if !meta.is_dir() {
                 continue;
             }
             let Ok(name) = entry.file_name().into_string() else {
