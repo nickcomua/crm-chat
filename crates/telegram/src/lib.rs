@@ -601,6 +601,31 @@ impl Client {
         Ok(())
     }
 
+    /// This session's id among the account's active sessions.
+    pub async fn this_session(&self, id: &str) -> Result<String, String> {
+        let client_id = self.ready_client(id)?;
+        let enums::Sessions::Sessions(sessions) = functions::get_active_sessions(client_id)
+            .await
+            .map_err(public_error)?;
+        sessions
+            .sessions
+            .iter()
+            .find(|session| session.is_current)
+            .map(|session| session.id.to_string())
+            .ok_or_else(|| "Telegram lists no current session".to_owned())
+    }
+
+    /// Ends another of the account's sessions (`terminateSession`).
+    pub async fn end_session(&self, id: &str, session: &str) -> Result<(), String> {
+        let client_id = self.ready_client(id)?;
+        let session = session
+            .parse::<i64>()
+            .map_err(|_| "not a Telegram session id".to_owned())?;
+        functions::terminate_session(session, client_id)
+            .await
+            .map_err(public_error)
+    }
+
     pub async fn poll(&self, id: &str) -> Result<AuthStep, String> {
         let client_id = self.client_id(id)?;
         let _ = rt::timeout(Duration::from_secs(2), self.refresh_phase(client_id)).await;

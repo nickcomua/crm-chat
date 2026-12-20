@@ -574,6 +574,20 @@ pub trait Listened: MaybeSendSync {
 #[cfg_attr(target_os = "emscripten", async_trait(?Send))]
 pub trait ApproveLogin: MaybeSendSync {
     async fn confirm_qr(&self, id: &str, link: &str) -> Result<()>;
+
+    /// This session of the account, as the account's other sessions name
+    /// it in [`end_session`](Self::end_session). By default unsupported.
+    async fn this_session(&self, id: &str) -> Result<String> {
+        let _ = id;
+        Err(Error::unsupported("thisSession"))
+    }
+
+    /// Ends another session of the account (Telegram's Active sessions,
+    /// Terminate): that client is logged out. By default unsupported.
+    async fn end_session(&self, id: &str, session: &str) -> Result<()> {
+        let _ = (id, session);
+        Err(Error::unsupported("endSession"))
+    }
 }
 
 /// Message requests: a stranger's first messages kept apart from the chat

@@ -761,6 +761,8 @@ capability!(DeletedMessages {
 
 capability!(ApproveLogin {
     fn confirm_qr(&self, id: &str, link: &str) -> ();
+    fn this_session(&self, id: &str) -> String;
+    fn end_session(&self, id: &str, session: &str) -> ();
 });
 // In ghost mode Telegram is not told of typing, playing or opening, and the
 // account stays offline (`Ghost`).

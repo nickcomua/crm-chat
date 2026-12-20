@@ -1133,11 +1133,8 @@ pub async fn accepts_request(_: &mut World, _: Args) -> Result<()> {
 }
 
 pub async fn logs_out(w: &mut World, _: Args) -> Result<()> {
-    ensure!(
-        w.run.config.allow_logout || w.login.is_some(),
-        "refusing to log the test account out: set allow_logout in network-half.json for a \
-         session that may be lost"
-    );
+    // Not the run's own session, unless `allow_logout` says it may go.
+    super::login::disposable(w).await?;
     w.stop_a_pump();
     w.a.logout(&w.aid).await?;
     w.online = false;
