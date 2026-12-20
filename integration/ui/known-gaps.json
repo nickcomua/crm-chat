@@ -21,7 +21,6 @@
     "requests.feature: A stranger's message waits as a request": "fails at \"the chat with B is among A's message requests within 30 seconds\": the chat with B is among the requests: not within 30 s; last saw All Personal Groups Channels T Test channel 20:15 Welcome to the test channel B B personal chat",
     "requests.feature: Accepting a request moves the chat to the list": "fails at \"the chat with B is among A's message requests\": the chat with B is among the requests: not within 15 s; last saw All Personal Groups Channels T Test channel 20:15 Welcome to the test channel B B personal chat",
     "ui-only/dialogs.feature: A forward from an account hidden in forwards says so": "not bound yet: a forward from a hidden account: the mock has no such sender yet",
-    "ui-only/login-page.feature: A 2FA account with no stored password says so": "fails at \"the page asks for the 2FA password\": the password field: not within 15 s; last saw false",
     "ui-only/media-display.feature: A photo bubble has no frame": "not bound yet: a photo bubble's padding",
     "ui-only/media-display.feature: A round video message has a clean round edge": "not bound yet: a round video's edge pixels",
     "ui-only/media-display.feature: A sent GIF shows": "not bound yet: sending through the paper clip and watching the bubble while it uploads",

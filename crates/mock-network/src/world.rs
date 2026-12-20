@@ -2314,7 +2314,13 @@ impl State {
             .values_mut()
             .find(|l| l.step == "qr" && link.is_none_or(|link| l.link == link))
             .ok_or_else(|| bad("No QR login shows that code"))?;
-        login.approved = true;
+        // An account with a password asks for it next, as Telegram does
+        // (authorizationStateWaitPassword after the code is accepted).
+        if self.world.settings.password.is_some() {
+            login.step = "password".into();
+        } else {
+            login.approved = true;
+        }
         Ok(())
     }
 
