@@ -917,7 +917,12 @@ pub async fn receives(w: &mut World, a: Args, what: Received) -> Result<()> {
         let history = w.history(&id).await?;
         let fresh: Vec<&Message> = history
             .iter()
-            .filter(|m| !m.outgoing && m.date >= since && is_kind(m, kind))
+            .filter(|m| {
+                !m.outgoing
+                    && m.date >= since
+                    && !w.before_media.contains(&m.id)
+                    && is_kind(m, kind)
+            })
             .collect();
         match what {
             Received::Kind => ensure!(!fresh.is_empty(), "no {kind:?} from B in {chat}"),

@@ -295,6 +295,11 @@ pub async fn sends_media(w: &mut World, a: Args, how: Media) -> Result<()> {
         ),
         None => w.sample(kind, seconds),
     };
+    if let Ok(chat) = w.a_chat(&ChatRef::Direct).await {
+        if let Ok(history) = w.history(&chat).await {
+            w.before_media = history.into_iter().map(|m| m.id).collect();
+        }
+    }
     let caption_text = caption.as_deref().map(|c| w.tag(c)).unwrap_or_default();
     if kind == Kind::ViewOnce {
         // `PeerMedia` has no self-destruct: B's network sends it.

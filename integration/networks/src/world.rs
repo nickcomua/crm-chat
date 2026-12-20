@@ -230,6 +230,10 @@ pub struct World {
     /// When the scenario began (Unix seconds), to tell its messages from
     /// older ones.
     pub started: i32,
+    /// A's messages in the chat with B before B last sent a file: what
+    /// A receives is none of them, though it may be dated as close as one
+    /// sent before the scenario began.
+    pub before_media: HashSet<String>,
     pub found: Option<Vec<(String, Message)>>,
     pub found_chats: Option<Vec<FoundChat>>,
     pub translation: Option<String>,
@@ -372,6 +376,7 @@ impl World {
             action_done: Instant::now(),
             woken: false,
             started: unix_now() - 5,
+            before_media: HashSet::new(),
             found: None,
             found_chats: None,
             translation: None,
