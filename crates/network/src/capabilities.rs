@@ -24,7 +24,7 @@ use crm_chat_core::{
     TopicInfo, TopicPage, Translation, Upload,
 };
 
-use crate::{MaybeSendSync, Result};
+use crate::{Error, MaybeSendSync, Result};
 
 /// Editing a sent message's text (`edit`).
 #[cfg_attr(not(target_os = "emscripten"), async_trait)]
@@ -341,6 +341,14 @@ pub trait Joining: MaybeSendSync {
 
     /// Adds a user (the network's user id as a string) to a group.
     async fn add_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()>;
+
+    /// Makes a channel or group the account owns public under `name`, so
+    /// anyone may open it by its link; answers the link. The network half
+    /// makes its test channel public with it. By default unsupported.
+    async fn set_public_name(&self, id: &str, chat_id: &str, name: &str) -> Result<String> {
+        let _ = (id, chat_id, name);
+        Err(Error::unsupported("setPublicName"))
+    }
 }
 
 /// Making a group with chosen members, leaving it and taking it down
@@ -401,6 +409,15 @@ pub trait Profiles: MaybeSendSync {
         chat_id: &str,
         topic: Option<&str>,
     ) -> Result<Vec<SharedCount>>;
+
+    /// Gives the account the public name others mention it by; answers the
+    /// mention as written in a message (Telegram: `@name`). The network
+    /// half gives a test account one for "B mentions A". By default
+    /// unsupported.
+    async fn set_username(&self, id: &str, name: &str) -> Result<String> {
+        let _ = (id, name);
+        Err(Error::unsupported("setUsername"))
+    }
 }
 
 /// The chat with oneself (`savedMessages`): Telegram's Saved Messages,

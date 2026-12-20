@@ -693,7 +693,7 @@
           export PKG_CONFIG_PATH=${tdlib}/lib/pkgconfig:${pkgs.openssl.dev}/lib/pkgconfig:${pkgs.zlib.dev}/lib/pkgconfig
           export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.openssl pkgs.zlib]}
           cache=''${XDG_CACHE_HOME:-$HOME/.cache}/crm-chat
-          export CRM_CHAT_SCENARIOS="$PWD/scenarios"
+          export CRM_CHAT_SCENARIOS="''${CRM_CHAT_SCENARIOS:-$PWD/scenarios}"
           exec cargo run --release --locked --manifest-path "$PWD/Cargo.toml" \
             -p crm-chat-integration-networks --target-dir "$cache/integration-target" -- "$@"
         '';

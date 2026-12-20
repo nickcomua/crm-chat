@@ -5,6 +5,9 @@
 //! `$CRM_CHAT_TEST_ACCOUNTS` (default `~/.local/share/crm-chat-dev`).
 //! `CRM_CHAT_SCENARIOS` overrides the scenario directory and
 //! `CRM_CHAT_SCENARIO` (a substring) narrows the scenarios by name.
+//! `CRM_CHAT_PROVISION=1` makes, once, what a network's `network-half.json`
+//! lacks and the scenarios need (the public test channel, the test forum,
+//! A's mention) and writes it in (`provision`).
 
 use std::process::ExitCode;
 

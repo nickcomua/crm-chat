@@ -47,6 +47,16 @@ fn topic_of(topic: Option<&str>) -> Result<Option<enums::MessageTopic>, String> 
 }
 
 impl Client {
+    /// Gives the account the public username others mention it by
+    /// (`setUsername`); answers the mention, `@name`.
+    pub async fn set_username(&self, id: &str, name: &str) -> Result<String, String> {
+        let client_id = self.ready_client(id)?;
+        functions::set_username(name.to_owned(), client_id)
+            .await
+            .map_err(public_error)?;
+        Ok(format!("@{name}"))
+    }
+
     /// A page of one tab of a chat's shared media, newest first; `from` is
     /// the `next` of the page before; `topic` filters Saved Messages. The
     /// Media and Music tabs also list messages whose link's media this

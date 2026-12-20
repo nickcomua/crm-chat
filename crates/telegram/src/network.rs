@@ -708,12 +708,17 @@ impl Joining for Telegram {
             .map_err(|_| Error::new("user id is not a Telegram id"))?;
         Ok(self.client.add_member(id, chat_id, user_id).await?)
     }
+
+    async fn set_public_name(&self, id: &str, chat_id: &str, name: &str) -> Result<String> {
+        Ok(self.client.set_public_name(id, chat_id, name).await?)
+    }
 }
 
 capability!(Profiles {
     fn chat_profile(&self, id: &str, chat_id: &str) -> ChatProfile;
     fn shared_media(&self, id: &str, chat_id: &str, kind: SharedKind, from: Option<&str>, topic: Option<&str>) -> SharedPage;
     fn shared_counts(&self, id: &str, chat_id: &str, topic: Option<&str>) -> Vec<SharedCount>;
+    fn set_username(&self, id: &str, name: &str) -> String;
 });
 
 capability!(SavedMessages {

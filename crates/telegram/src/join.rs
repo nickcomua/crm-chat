@@ -440,6 +440,28 @@ impl Client {
         Ok(link.invite_link)
     }
 
+    /// Makes a channel or supergroup the account owns public under `name`
+    /// (`setSupergroupUsername`); answers its link.
+    pub async fn set_public_name(
+        &self,
+        id: &str,
+        chat_id: &str,
+        name: &str,
+    ) -> Result<String, String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let enums::Chat::Chat(chat) = functions::get_chat(td_chat_id, client_id)
+            .await
+            .map_err(public_error)?;
+        let ChatType::Supergroup(supergroup) = &chat.r#type else {
+            return Err("only a channel or a supergroup can be public".to_owned());
+        };
+        functions::set_supergroup_username(supergroup.supergroup_id, name.to_owned(), client_id)
+            .await
+            .map_err(public_error)?;
+        Ok(format!("https://t.me/{name}"))
+    }
+
     /// Creates a private channel (or supergroup) owned by the account.
     pub async fn create_chat(
         &self,
