@@ -634,6 +634,176 @@ describe('Add account', () => {
         .toExist()
     }).pipe(Effect.scoped, Effect.runSync)
   })
+
+  // The app's shell has Discord's client, with its QR code and its window.
+  const withDiscord = UiStruct.evolve(adding(true), {
+    networks: () => ['telegram', 'discord'] as const,
+  })
+  const discordQr = Login.Network({
+    network: 'discord',
+    id: 'dc-qr',
+    image: 'data:image/png;base64,AA==',
+  })
+  const begun = (s: {
+    readonly pending: ReadonlyArray<{
+      readonly command: { readonly name: string; readonly args: unknown }
+    }>
+  }) => s.pending.map(({ command }) => [command.name, command.args])
+
+  test('Discord’s view offers its QR code and its login window', () => {
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(UiStruct.evolve(withDiscord, { login: () => discordQr }))
+        .expect(HtmlLocator.role('img', { name: 'Discord login QR code' }))
+        .toExist()
+        .expect(
+          HtmlLocator.role('button', {
+            name: 'Log in with email or phone instead',
+          }),
+        )
+        .toExist()
+        .click(
+          HtmlLocator.role('button', {
+            name: 'Log in with email or phone instead',
+          }),
+        )
+        .resolve(Disconnect, Message.CompletedDisconnect())
+        .resolve(
+          BeginNetworkLogin,
+          Message.SucceededAuthenticate({
+            result: { _tag: 'Window', id: 'dc-window' },
+            sourceId: '',
+          }),
+        )
+        .expect(HtmlLocator.role('status'))
+        .toHaveText('Log in to Discord in the window that opened.')
+        .expect(HtmlLocator.role('region', { name: 'Discord login' }))
+        .toHaveText(/a captcha, appear in that window/)
+        .expect(HtmlLocator.role('img', { name: 'Discord login QR code' }))
+        .toBeAbsent()
+        .expect(HtmlLocator.role('button', { name: 'Use a QR code instead' }))
+        .toExist()
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('Discord’s window replaces its QR login, and the QR code comes back', () => {
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(UiStruct.evolve(withDiscord, { login: () => discordQr })).send(
+        Message.ClickedNetwork({ network: 'discord', method: 'Window' }),
+      )
+      // The QR login under way goes; the window's begins.
+      expect(begun(s)).toEqual(
+        expect.arrayContaining([
+          ['BeginNetworkLogin', { network: 'discord', method: 'Window' }],
+          ['Disconnect', { id: 'dc-qr' }],
+        ]),
+      )
+      s.resolve(Disconnect, Message.CompletedDisconnect()).resolve(
+        BeginNetworkLogin,
+        Message.SucceededAuthenticate({
+          result: { _tag: 'Window', id: 'dc-window' },
+          sourceId: '',
+        }),
+      )
+      const inWindow = Login.Network({
+        network: 'discord',
+        method: 'Window',
+        id: 'dc-window',
+      })
+      expect(s.model.login).toEqual(inWindow)
+      expect(s.model.status).toBe('Ready')
+      // Polling answers the window's step while it is open.
+      s.send(
+        Message.SucceededAuthenticate({
+          result: { _tag: 'Window', id: 'dc-window' },
+          sourceId: 'dc-window',
+        }),
+      )
+      expect(s.model.login).toEqual(inWindow)
+      // Closed: Try again opens the window again.
+      s.send(
+        Message.FailedAuthenticate({
+          error: 'The Discord login window was closed.',
+          sourceId: 'dc-window',
+        }),
+      ).send(Message.ClickedNetwork({ network: 'discord', method: 'Window' }))
+      expect(begun(s)).toEqual(
+        expect.arrayContaining([
+          ['BeginNetworkLogin', { network: 'discord', method: 'Window' }],
+          ['Disconnect', { id: 'dc-window' }],
+        ]),
+      )
+      s.resolve(Disconnect, Message.CompletedDisconnect()).resolve(
+        BeginNetworkLogin,
+        Message.SucceededAuthenticate({
+          result: { _tag: 'Window', id: 'dc-window-2' },
+          sourceId: '',
+        }),
+      )
+      // Back to the QR code: a QR login begins in place of the window's.
+      s.send(Message.ClickedNetwork({ network: 'discord', method: 'Qr' }))
+      expect(begun(s)).toEqual(
+        expect.arrayContaining([
+          ['BeginNetworkLogin', { network: 'discord', method: 'Qr' }],
+          ['Disconnect', { id: 'dc-window-2' }],
+        ]),
+      )
+      s.resolve(Disconnect, Message.CompletedDisconnect()).resolve(
+        BeginNetworkLogin,
+        Message.SucceededAuthenticate({
+          result: {
+            _tag: 'Qr',
+            id: 'dc-qr-2',
+            image: 'data:image/png;base64,BB==',
+          },
+          sourceId: '',
+        }),
+      )
+      expect(s.model.login).toEqual(
+        Login.Network({
+          network: 'discord',
+          method: 'Qr',
+          id: 'dc-qr-2',
+          image: 'data:image/png;base64,BB==',
+        }),
+      )
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('Try again on Discord begins the way the person chose', () => {
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(
+        UiStruct.evolve(withDiscord, {
+          login: () =>
+            Login.Network({
+              network: 'discord',
+              method: 'Window',
+              id: 'dc-window',
+            }),
+          error: () => 'The Discord login window was closed.',
+        }),
+      )
+        .click(HtmlLocator.role('button', { name: 'Try again' }))
+        .check(current =>
+          expect(begun(current)).toContainEqual([
+            'BeginNetworkLogin',
+            { network: 'discord', method: 'Window' },
+          ]),
+        )
+        .resolve(Disconnect, Message.CompletedDisconnect())
+        .resolve(
+          BeginNetworkLogin,
+          Message.SucceededAuthenticate({
+            result: { _tag: 'Window', id: 'dc-window-2' },
+            sourceId: '',
+          }),
+        )
+        .expect(HtmlLocator.role('status'))
+        .toHaveText('Log in to Discord in the window that opened.')
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
 })
 
 describe('message ids that are not numbers', () => {

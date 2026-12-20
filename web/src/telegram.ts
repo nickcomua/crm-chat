@@ -33,6 +33,7 @@ import {
 import { diag, since } from './diag'
 import type { Chat } from './generated/core'
 import { type LinkAnswer, LinkSite } from './linkMedia'
+import type { LoginMethod } from './login'
 import { MessageDetails } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
 import { Poll } from './poll'
@@ -2041,13 +2042,24 @@ export const pollAccount = async (id: string): Promise<AuthResult> =>
  * (`<network>_begin_login`). From here on the id's commands go to that
  * network, `pollAccount` and `removeConnection` included. For a network's
  * login view (networkLogin.ts).
+ *
+ * `method` picks the way in where the network has more than one (Discord's
+ * QR code or its login window); without it the shell begins the network's
+ * first.
  */
 export const beginNetworkLogin = async (
   network: Exclude<Network, 'telegram'>,
   id: string,
+  method?: LoginMethod,
 ): Promise<AuthResult> => {
   accountNetworks.set(id, network)
-  return decodeAuth(await accountCall(id, 'begin_login'))
+  return decodeAuth(
+    await accountCall(
+      id,
+      'begin_login',
+      method === undefined ? {} : { method: { _tag: method } },
+    ),
+  )
 }
 
 export const pollQr = pollAccount
