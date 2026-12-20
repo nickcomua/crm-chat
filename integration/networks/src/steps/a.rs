@@ -121,6 +121,11 @@ pub async fn in_group(w: &mut World, a: Args, forum: bool) -> Result<()> {
     })?;
     ensure!(!forum || row.forum, "{title:?} is not a forum");
     fresh(w, &row).await?;
+    // The scenario uses this group: it is no background chat, even if an
+    // earlier scenario left it unread when A came online.
+    if let Some(background) = w.background.as_mut() {
+        background.remove(&row.id);
+    }
     let chat = ChatRef::Group(a.text(0).to_owned());
     w.b_chat(&chat).await.context("B is not in it")?;
     Ok(())
