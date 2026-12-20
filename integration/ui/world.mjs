@@ -349,7 +349,9 @@ export class World {
     if ((await this.openTitle()) !== undefined) await this.back()
     if (chat.kind === 'topic') {
       await this.open({ kind: 'group', name: chat.forum })
-      await this.page.getByText(chat.name, { exact: true }).first().click()
+      // The topic's row in the forum's topic list (the chat list's row
+      // names the newest message's topic too).
+      await this.page.getByRole('button', { name: `Topic ${chat.name}`, exact: true }).first().click()
     } else if (chat.kind === 'notes' && (await this.row(chat)) === undefined) {
       // Unused notes have no row; the menu's Saved messages opens them.
       await this.page.getByRole('button', { name: 'Menu', exact: true }).click()

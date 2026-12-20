@@ -1,7 +1,6 @@
 {
   "desktop": {
     "channels.feature: A broken invite link says so": "flaky: passes locally, fails in the build sandbox at \"A opens a broken invite link\": timed out after 15000ms: element is not visible and enabled: css:\".tg-open-chat a[href=\\\"https://t.me/+mock-broken-link\\\"]\" > nth:-1",
-    "channels.feature: A forum's topics are their own threads": "fails at \"A sends \"A in the topic\" to the topic \"Test topic\" of the forum \"Test forum\"\": Test topic opens: not within 15 s; last saw false",
     "channels.feature: A link to a post opens the channel at that post": "flaky: passes locally, fails in the build sandbox at \"A opens the link to the newest post of the channel \"Test channel\"\": timed out after 15000ms: element is not visible and enabled: css:\".tg-open-chat a[href=\\\"https://t.me/test_channel/1048576\\\"]\" > nth:-1",
     "channels.feature: An invite link says what it leads to": "flaky: passes locally, fails in the build sandbox at \"A opens the invite link to the channel \"Test channel\"\": timed out after 15000ms: element is not visible and enabled: css:\".tg-open-chat a[href=\\\"https://t.me/+mock-ch\\\"]\" > nth:-1",
     "channels.feature: Joining a public channel by its link, and leaving it": "fails at \"A sees the channel \"Test channel\" with its posts, not joined\": the channel Test channel opens with Join channel: not within 15 s; last saw false",
