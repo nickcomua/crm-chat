@@ -45,6 +45,12 @@ fn plain(text: &str) -> types::FormattedText {
     }
 }
 
+/// A reaction as Telegram spells it: its reactions carry no emoji
+/// presentation selector (U+FE0F), so "❤️" is "❤".
+fn reaction_emoji(emoji: &str) -> String {
+    emoji.chars().filter(|c| *c != '\u{fe0f}').collect()
+}
+
 /// The emoji of available reactions, without paid and custom ones.
 fn emoji_of(reactions: &[types::AvailableReaction]) -> impl Iterator<Item = String> + '_ {
     reactions
@@ -172,7 +178,7 @@ impl Client {
         let td_chat_id = chat_tdlib_id(id, chat_id)?;
         let td_message_id = message_id(message)?;
         let reaction = enums::ReactionType::Emoji(types::ReactionTypeEmoji {
-            emoji: emoji.to_owned(),
+            emoji: reaction_emoji(emoji),
         });
         let result = if add {
             functions::add_message_reaction(
@@ -443,8 +449,14 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
-    use super::{emoji_of, MessageActions};
+    use super::{emoji_of, reaction_emoji, MessageActions};
     use tdlib_rs::{enums, types};
+
+    #[test]
+    fn reactions_drop_the_presentation_selector() {
+        assert_eq!(reaction_emoji("\u{2764}\u{fe0f}"), "\u{2764}");
+        assert_eq!(reaction_emoji("👍"), "👍");
+    }
 
     #[test]
     fn offered_reactions_are_free_emoji() {
