@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import {
+  PushUnavailable,
+  closeChatNotifications,
+  enablePush,
+  forgetPush,
+  listenForNotifiedChats,
+  registerPush,
+  takeNotifiedChat,
+} from './push'
+
 // push.ts against a fake browser: a service worker container whose
 // registrations each hold one subscription, the Notification permission,
 // and the network's `set_push_address` (docs/plans/web-push.md).
@@ -130,7 +140,6 @@ const site = `${location.origin}/`
 
 describe('turning notifications on', () => {
   test('asks, then registers one worker per account and gives each its own address', async () => {
-    const { enablePush } = await import('./push')
     await enablePush(['ann', 'bea'])
     expect([...registrations.keys()]).toEqual([
       `${site}push/ann/`,
@@ -150,7 +159,6 @@ describe('turning notifications on', () => {
 
   test('refused: nothing is registered, and the page is told why', async () => {
     answer = 'denied'
-    const { PushUnavailable, enablePush } = await import('./push')
     await expect(enablePush(['ann'])).rejects.toBeInstanceOf(PushUnavailable)
     expect(registrations.size).toBe(0)
     expect(setPushAddress).not.toHaveBeenCalled()
@@ -159,7 +167,6 @@ describe('turning notifications on', () => {
 
 describe('at start', () => {
   test('an address the network has is not given again (Telegram limits it)', async () => {
-    const { enablePush, registerPush } = await import('./push')
     await enablePush(['ann'])
     await registerPush(['ann'])
     await registerPush(['ann'])
@@ -167,7 +174,6 @@ describe('at start', () => {
   })
 
   test('a failed registration is tried again next time', async () => {
-    const { enablePush, registerPush } = await import('./push')
     setPushAddress.mockRejectedValueOnce('FLOOD_WAIT_60')
     await expect(enablePush(['ann'])).rejects.toBe('FLOOD_WAIT_60')
     await registerPush(['ann'])
@@ -175,7 +181,6 @@ describe('at start', () => {
   })
 
   test('without permission, nothing is asked or registered', async () => {
-    const { registerPush } = await import('./push')
     await registerPush(['ann'])
     expect(permission).toBe('default')
     expect(registrations.size).toBe(0)
@@ -184,7 +189,6 @@ describe('at start', () => {
 
 describe('turning off or logging out', () => {
   test('the network forgets the address, then the subscription and worker go', async () => {
-    const { enablePush, forgetPush } = await import('./push')
     await enablePush(['ann'])
     shown.push('ann:7')
     await forgetPush('ann')
@@ -196,14 +200,12 @@ describe('turning off or logging out', () => {
   })
 
   test('an account that never subscribed asks the network nothing', async () => {
-    const { forgetPush } = await import('./push')
     await forgetPush('ann')
     expect(setPushAddress).not.toHaveBeenCalled()
   })
 })
 
 test("opening a chat closes that chat's notification only", async () => {
-  const { closeChatNotifications, enablePush } = await import('./push')
   await enablePush(['ann'])
   shown.push('ann:7', 'ann:8')
   await closeChatNotifications('ann', 'ann:7')
@@ -212,7 +214,6 @@ test("opening a chat closes that chat's notification only", async () => {
 
 test('the site opened by a notification takes its chat from the address, once', async () => {
   history.replaceState(null, '', '/?chat=ann%3A7')
-  const { listenForNotifiedChats, takeNotifiedChat } = await import('./push')
   listenForNotifiedChats('crm:notified-chat')
   expect(location.search).toBe('')
   expect(takeNotifiedChat()).toBe('ann:7')
