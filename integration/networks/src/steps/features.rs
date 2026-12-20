@@ -62,7 +62,20 @@ pub async fn b_receives(w: &mut World, a: Args, how: BGot) -> Result<()> {
                 );
             }
             BGot::Forwarded => ensure!(found.forward.is_some(), "it is not marked forwarded"),
-            BGot::Silent => ensure!(found.silent, "it came with sound"),
+            BGot::Silent if !found.silent => {
+                // A muted chat makes no notification, so no silence to read
+                // on Telegram: say which it is.
+                let id = w.b_chat(&chat).await?;
+                let muted = w
+                    .b_other
+                    .network
+                    .chat_previews(&w.b_other.id)
+                    .await?
+                    .into_iter()
+                    .find(|row| row.id == id)
+                    .map(|row| row.muted);
+                bail!("it came with sound (B's chat muted: {muted:?})");
+            }
             _ => {}
         }
         Ok(())

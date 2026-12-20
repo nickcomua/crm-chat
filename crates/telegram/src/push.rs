@@ -75,7 +75,10 @@ pub(crate) fn record(shared: &Shared, client_id: i32, update: Update) -> Option<
             }
         }
         Update::NotificationGroup(update) => {
-            note_silent(all.entry(client_id).or_default(), &update.added_notifications);
+            note_silent(
+                all.entry(client_id).or_default(),
+                &update.added_notifications,
+            );
         }
         Update::Notification(update) => {
             note_silent(

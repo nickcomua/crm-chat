@@ -340,7 +340,7 @@ and A's typing and online status.
 | `B has no more than one document from A` | at most one document from this run | at most one upload reached the mock |
 | `B does not have {text}` | none at B for the quiet period; while B is offline and its side cannot be read, nothing reaches it (checked when it comes back) | the mock got none |
 | `B receives {text} as a reply to {text}` / `as a comment on {text}` | its reply target / comment thread | the mock's record of the send |
-| `B receives {text} marked forwarded` / `sent without sound` | the forward origin / the silent flag | the same |
+| `B receives {text} marked forwarded` / `sent without sound` | the forward origin / `Message::silent` (Telegram: from the notification, waited for up to 45 s) | the same |
 | `B receives a {kind}` (`of {n} seconds`, `from the pack {text}`) / `with the bytes A sent` | the kind (length, pack) / the hash (a re-encoded photo: its size, as above) | the mock's upload |
 | `B receives the poll {text} with the options {text}` | the poll's question and options | the same |
 | `B sees {msg} edited to {text}` / `B no longer has {msg}` | `Peer::received` | the mock's record |
