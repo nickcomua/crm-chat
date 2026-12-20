@@ -20,6 +20,7 @@ mod notifier;
 mod push;
 mod tiktok;
 mod tiktok_login;
+mod trait_login;
 mod whatsapp;
 
 /// A command's work as a heap future.
@@ -1133,7 +1134,10 @@ pub fn run() {
                         &messenger_login::LOGIN,
                         &instagram_login::LOGIN,
                         &tiktok_login::LOGIN,
-                    ] {
+                    ]
+                    .into_iter()
+                    .chain(trait_login::PAGES)
+                    {
                         if login.owns(webview.label()) {
                             return login.allows(url);
                         }
