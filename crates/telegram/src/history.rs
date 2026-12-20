@@ -437,7 +437,9 @@ pub async fn open(seen: &Mutex<Seen>, account_dir: &Path, client_id: i32) {
     }
 }
 
-/// A page of history was shown: its incoming messages are remembered.
+/// A page of history was shown: its incoming messages are remembered. One
+/// remembered with another text was edited while this client was closed
+/// (TDLib told nothing of it): its earlier text is kept, as a live edit's.
 pub async fn remember_page(
     seen: &Mutex<Seen>,
     account_dir: &Path,
@@ -446,9 +448,25 @@ pub async fn remember_page(
     page: &[Message],
 ) {
     open(seen, account_dir, client_id).await;
-    let mut seen = seen.lock().expect("history");
-    for message in page {
-        seen.remember(client_id, chat_id, message);
+    let changes = {
+        let mut seen = seen.lock().expect("history");
+        let mut changes = Vec::new();
+        for message in page {
+            if message.edited {
+                if let Ok(id) = message.id.parse::<i64>() {
+                    let shown = message
+                        .media
+                        .as_ref()
+                        .map_or(message.text.as_str(), |media| media.caption.as_str());
+                    changes.extend(seen.edited(client_id, chat_id, id, shown));
+                }
+            }
+            seen.remember(client_id, chat_id, message);
+        }
+        changes
+    };
+    if !changes.is_empty() {
+        persist(account_dir, client_id, changes).await;
     }
 }
 
@@ -952,6 +970,26 @@ mod tests {
         assert_eq!(seen.deleted(2, 7, &[0]).len(), 1);
         let buffer = seen.buffers.get(&1).expect("buffer");
         assert_eq!(buffer.forgotten, [(7, 0)]);
+    }
+
+    #[test]
+    fn an_edit_made_while_closed_keeps_its_earlier_text() {
+        let dir = account_dir("closed-edit");
+        block_on(async {
+            let seen = Mutex::new(Seen::default());
+            remember_page(&seen, &dir, 1, 7, &[message("10", "before", false)]).await;
+            save_now(&seen, &dir, 1, Vec::new()).await;
+
+            // Reopened: TDLib's page has the new text, and no update came.
+            let after = Mutex::new(Seen::default());
+            let edited = Message {
+                edited: true,
+                ..message("10", "after", false)
+            };
+            remember_page(&after, &dir, 2, 7, std::slice::from_ref(&edited)).await;
+            let page = merge(&dir, 7, vec![edited], true).await;
+            assert_eq!(page[0].earlier, ["before"]);
+        });
     }
 
     #[test]
