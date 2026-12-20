@@ -2,7 +2,7 @@
 //! events applied to this client's store in arrival order and passed on as
 //! [`Update`]s.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
@@ -83,8 +83,33 @@ pub struct Inner {
     logged_out: AtomicBool,
     /// Groups whose subject was asked for in this session.
     asked: Mutex<HashSet<String>>,
+    /// Per chat, the time up to which another device of the account read it
+    /// (its `read-self` receipt), for messages that arrive after the receipt
+    /// that covers them: the offline queue can hand over the receipt first.
+    read_elsewhere: Mutex<HashMap<String, ReadElsewhere>>,
     /// Group subjects and channel names were fetched since the last start.
     titles_fetched: AtomicBool,
+}
+
+/// How far another device of the account read a chat: the messages its
+/// `read-self` receipts named, and the latest such receipt's time.
+#[derive(Debug, Default)]
+pub(crate) struct ReadElsewhere {
+    ids: HashSet<String>,
+    at: i64,
+}
+
+impl ReadElsewhere {
+    fn read(&mut self, ids: &[String], ts: i64) {
+        self.ids.extend(ids.iter().cloned());
+        self.at = self.at.max(ts);
+    }
+
+    /// Named by a receipt, or sent before one (strictly: a message of the
+    /// receipt's own second may have come after the read).
+    fn covers(&self, id: &str, ts: i64) -> bool {
+        self.ids.contains(id) || ts < self.at
+    }
 }
 
 pub fn store_error(error: rusqlite::Error) -> Error {
@@ -118,7 +143,29 @@ impl Inner {
             logged_out: AtomicBool::new(logged_out),
             asked: Mutex::new(HashSet::new()),
             titles_fetched: AtomicBool::new(false),
+            read_elsewhere: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// Another device read chat `chat_id`: the messages `ids`, at `ts`
+    /// (Unix seconds).
+    pub(crate) fn read_elsewhere(&self, chat_id: &str, ids: &[String], ts: i64) {
+        self.read_elsewhere
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .entry(chat_id.to_owned())
+            .or_default()
+            .read(ids, ts);
+    }
+
+    /// Whether incoming message `id` of `ts` in chat `chat_id` was already
+    /// read on another device.
+    pub(crate) fn was_read_elsewhere(&self, chat_id: &str, id: &str, ts: i64) -> bool {
+        self.read_elsewhere
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(chat_id)
+            .is_some_and(|read| read.covers(id, ts))
     }
 
     pub fn emit(&self, update: Update) {
@@ -589,5 +636,23 @@ async fn pump(
             break;
         };
         inner.on_event(&client, event).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ReadElsewhere;
+
+    #[test]
+    fn a_read_elsewhere_covers_what_it_named_and_what_came_before_it() {
+        let mut read = ReadElsewhere::default();
+        assert!(!read.covers("a", 0), "nothing read yet");
+        read.read(&["named".to_owned()], 100);
+        assert!(read.covers("named", 100));
+        assert!(read.covers("older", 99));
+        assert!(!read.covers("same second", 100), "may have come after");
+        assert!(!read.covers("newer", 101));
+        read.read(&[], 50);
+        assert!(read.covers("older", 99), "an earlier receipt moves nothing back");
     }
 }

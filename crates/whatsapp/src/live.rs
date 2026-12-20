@@ -159,6 +159,18 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
                 ReceiptType::Read => Receipt::Read,
                 ReceiptType::Played => Receipt::Played,
                 ReceiptType::ReadSelf => {
+                    // Messages this read covers may still be on their way:
+                    // the offline queue can hand the receipt over first.
+                    let chat_id = inner
+                        .store
+                        .read(|db| view::chat_key(db, &receipt.source.chat))
+                        .map_err(store_error)?;
+                    let ids: Vec<String> = receipt
+                        .message_ids
+                        .iter()
+                        .map(|id| id.as_str().to_owned())
+                        .collect();
+                    inner.read_elsewhere(&chat_id, &ids, receipt.timestamp.as_secs());
                     return change_chat(inner, &receipt.source.chat, |chat| {
                         chat.unread = 0;
                         chat.marked_unread = false;
@@ -399,7 +411,7 @@ fn on_message(
                 if from_me {
                     chat.unread = 0;
                     chat.marked_unread = false;
-                } else {
+                } else if !inner.was_read_elsewhere(&chat_id, &id, ts) {
                     chat.unread += 1;
                 }
                 chat.last_ts = chat.last_ts.max(ts);
