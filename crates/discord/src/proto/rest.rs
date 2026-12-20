@@ -4,6 +4,19 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::error::CaptchaChallenge;
 
+/// `POST /api/v9/users/@me/channels` request body: a DM (one recipient) or
+/// a group DM (none, or several).
+#[derive(Debug, Clone, Serialize)]
+pub struct CreatePrivateChannelRequest {
+    pub recipients: Vec<String>,
+}
+
+/// `PATCH /api/v9/channels/{id}` request body naming a group DM.
+#[derive(Debug, Clone, Serialize)]
+pub struct RenameChannelRequest {
+    pub name: String,
+}
+
 /// `POST /api/v9/channels/{id}/messages` request body.
 #[derive(Debug, Clone, Serialize)]
 pub struct CreateMessageRequest {

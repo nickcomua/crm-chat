@@ -696,6 +696,18 @@ async fn handle_dispatch(
                 });
             }
         }
+        // Left, removed from, or ended: the DM or group DM goes.
+        "CHANNEL_DELETE" => {
+            if let Ok(ch) = serde_json::from_value::<WirePrivateChannel>(data) {
+                if matches!(
+                    ch.kind,
+                    twilight_model::channel::ChannelType::Private
+                        | twilight_model::channel::ChannelType::Group
+                ) {
+                    state.write().await.dialogs_and_groups.remove(&ch.id);
+                }
+            }
+        }
         "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => {
             if let Ok(ch) = serde_json::from_value::<WirePrivateChannel>(data.clone()) {
                 if matches!(

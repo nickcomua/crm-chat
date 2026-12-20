@@ -287,6 +287,60 @@ impl Client {
         Ok(message_from_wire(&wire, &self_id, forum_id.as_deref()))
     }
 
+    /// Makes a group DM named `name` of the account and `members` (user
+    /// ids, the account's friends): made empty, then each added, then
+    /// named. Answers its row, kept in the chat list at once.
+    pub async fn create_group(&self, name: &str, members: &[String]) -> Result<ChatPreview> {
+        let made = self.rest.create_group_dm(&[]).await?;
+        for member in members {
+            if let Err(err) = self.rest.add_recipient(&made.id, member).await {
+                // Not left behind half made.
+                let _ = self.rest.leave_group_dm(&made.id).await;
+                return Err(err);
+            }
+        }
+        let named = self.rest.rename_group_dm(&made.id, name).await?;
+        let mut state = self.state.write().await;
+        state.merge_private_channels(&[named]);
+        state
+            .dialogs_and_groups
+            .get(&made.id)
+            .cloned()
+            .ok_or_else(|| Error::Protocol(format!("the new group {} is not a group", made.id)))
+    }
+
+    /// Leaves a group DM; it goes from the chat list.
+    pub async fn leave_group(&self, channel_id: &str) -> Result<()> {
+        self.rest.leave_group_dm(channel_id).await?;
+        self.state
+            .write()
+            .await
+            .dialogs_and_groups
+            .remove(channel_id);
+        Ok(())
+    }
+
+    /// Takes a group DM the account owns down: Discord has no deleting
+    /// one, but it ends with its last member, so every other member is
+    /// removed and then the account leaves.
+    pub async fn delete_group(&self, channel_id: &str) -> Result<()> {
+        let self_id = self.self_user_id().await;
+        let channel = self.rest.private_channel(channel_id).await?;
+        let members: Vec<String> = if channel.recipient_ids.is_empty() {
+            channel
+                .recipients
+                .iter()
+                .map(|u| u.id.get().to_string())
+                .collect()
+        } else {
+            channel.recipient_ids.clone()
+        };
+        for member in members.iter().filter(|m| **m != self_id) {
+            self.rest.remove_recipient(channel_id, member).await?;
+        }
+        self.leave_group(channel_id).await
+    }
+
     /// Deletes a message.
     pub async fn delete_message(&self, target_id: &str, message_id: &str) -> Result<()> {
         self.rest.delete_message(target_id, message_id).await

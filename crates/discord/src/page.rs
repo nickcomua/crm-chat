@@ -2129,6 +2129,80 @@ impl Accounts {
         Ok(convert_message(&edited, target.thread_tag, &mut inner))
     }
 
+    /// The account's own user id (its snowflake), as another account names
+    /// it among a group DM's members.
+    pub async fn own_user_id(&self, id: &str) -> Result<String, String> {
+        let rt = self.active(id).await?;
+        let user = rt.client()?.current_user_id().await;
+        if user.is_empty() {
+            return Err("Discord has not said who this account is yet.".into());
+        }
+        Ok(user)
+    }
+
+    /// Makes a group DM of the account and `members` (user ids, its
+    /// friends), named `title`.
+    pub async fn create_group(
+        &self,
+        id: &str,
+        title: &str,
+        members: &[String],
+    ) -> Result<Chat, String> {
+        let rt = self.active(id).await?;
+        let made = rt
+            .client()?
+            .create_group(title, members)
+            .await
+            .map_err(|err| err.to_string())?;
+        Ok(Chat {
+            id: format!("{id}:{}", made.id),
+            title: made.title,
+            kind: ChatKind::Group,
+        })
+    }
+
+    /// Leaves a group DM.
+    pub async fn leave_group(&self, id: &str, chat_id: &str) -> Result<(), String> {
+        let rt = self.active(id).await?;
+        let channel = self.group_channel(&rt, id, chat_id).await?;
+        rt.client()?
+            .leave_group(&channel)
+            .await
+            .map_err(|err| err.to_string())
+    }
+
+    /// Ends a group DM the account owns: every other member removed, then
+    /// the account leaves (Discord has no deleting one).
+    pub async fn delete_group(&self, id: &str, chat_id: &str) -> Result<(), String> {
+        let rt = self.active(id).await?;
+        let channel = self.group_channel(&rt, id, chat_id).await?;
+        rt.client()?
+            .delete_group(&channel)
+            .await
+            .map_err(|err| err.to_string())
+    }
+
+    /// The channel of a group DM of the account's.
+    async fn group_channel(
+        &self,
+        rt: &Arc<AccountRuntime>,
+        id: &str,
+        chat_id: &str,
+    ) -> Result<String, String> {
+        let channel = strip_account_prefix(id, chat_id)?.to_owned();
+        let is_group = rt
+            .client()?
+            .chats()
+            .await
+            .map_err(|err| err.to_string())?
+            .iter()
+            .any(|chat| chat.id == channel && chat.kind == dmodel::ChatKind::Group);
+        if !is_group {
+            return Err(format!("{chat_id} is not a group DM"));
+        }
+        Ok(channel)
+    }
+
     /// Deletes messages, for everyone: Discord has no deleting for oneself.
     pub async fn delete_messages(
         &self,

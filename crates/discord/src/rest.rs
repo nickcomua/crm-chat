@@ -22,7 +22,8 @@ use crate::properties::{self, web_headers, ClientProperties, WEB_USER_AGENT};
 use crate::proto::gateway::WirePrivateChannel;
 use crate::proto::rest::{
     AckRequest, AckResponse, AllowedMentionsRequest, AttachmentUploadSlot,
-    CreateAttachmentsRequest, CreateAttachmentsResponse, CreateMessageRequest, DiscordErrorBody,
+    CreateAttachmentsRequest, CreateAttachmentsResponse, CreateMessageRequest,
+    CreatePrivateChannelRequest, DiscordErrorBody, RenameChannelRequest,
     EditMessageRequest, ExperimentsResponse, MessageAttachmentRequest, MessageReferenceRequest,
     RefreshUrlsRequest, RefreshUrlsResponse, RemoteAuthLoginRequest, RemoteAuthLoginResponse,
 };
@@ -186,6 +187,100 @@ impl RestClient {
             Method::GET,
             "GET /users/@me/channels",
             "/users/@me/channels",
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Fetches a DM or group DM as it is now (`GET /api/v9/channels/{id}`).
+    pub async fn private_channel(&self, channel_id: &str) -> Result<WirePrivateChannel> {
+        let channel = snowflake::parse_id(channel_id)?;
+        self.request_json(
+            Method::GET,
+            &format!("GET /channels/{channel}"),
+            &format!("/channels/{channel}"),
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Makes a group DM (`POST /api/v9/users/@me/channels`). With no
+    /// recipients it is a group of the account alone; with one it would be
+    /// a DM, so recipients are added afterwards ([`add_recipient`](Self::add_recipient)).
+    pub async fn create_group_dm(&self, recipients: &[String]) -> Result<WirePrivateChannel> {
+        self.request_json(
+            Method::POST,
+            "POST /users/@me/channels",
+            "/users/@me/channels",
+            Some(&CreatePrivateChannelRequest {
+                recipients: recipients.to_vec(),
+            }),
+            true,
+        )
+        .await
+    }
+
+    /// Adds a user to a group DM (`PUT /api/v9/channels/{id}/recipients/{uid}`):
+    /// the account's friends only.
+    pub async fn add_recipient(&self, channel_id: &str, user_id: &str) -> Result<()> {
+        let channel = snowflake::parse_id(channel_id)?;
+        let user = snowflake::parse_id(user_id)?;
+        self.request_empty(
+            Method::PUT,
+            &format!("PUT /channels/{channel}/recipients/:id"),
+            &format!("/channels/{channel}/recipients/{user}"),
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Removes a user from a group DM the account owns
+    /// (`DELETE /api/v9/channels/{id}/recipients/{uid}`).
+    pub async fn remove_recipient(&self, channel_id: &str, user_id: &str) -> Result<()> {
+        let channel = snowflake::parse_id(channel_id)?;
+        let user = snowflake::parse_id(user_id)?;
+        self.request_empty(
+            Method::DELETE,
+            &format!("DELETE /channels/{channel}/recipients/:id"),
+            &format!("/channels/{channel}/recipients/{user}"),
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Names a group DM (`PATCH /api/v9/channels/{id}`); answers it as it
+    /// is now.
+    pub async fn rename_group_dm(
+        &self,
+        channel_id: &str,
+        name: &str,
+    ) -> Result<WirePrivateChannel> {
+        let channel = snowflake::parse_id(channel_id)?;
+        self.request_json(
+            Method::PATCH,
+            &format!("PATCH /channels/{channel}"),
+            &format!("/channels/{channel}"),
+            Some(&RenameChannelRequest {
+                name: name.to_owned(),
+            }),
+            true,
+        )
+        .await
+    }
+
+    /// Leaves a group DM (`DELETE /api/v9/channels/{id}`); its owner
+    /// leaving hands it to another member, and the last one leaving ends
+    /// it.
+    pub async fn leave_group_dm(&self, channel_id: &str) -> Result<()> {
+        let channel = snowflake::parse_id(channel_id)?;
+        self.request_empty(
+            Method::DELETE,
+            &format!("DELETE /channels/{channel}"),
+            &format!("/channels/{channel}?silent=false"),
             Option::<&()>::None,
             true,
         )
