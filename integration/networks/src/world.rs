@@ -227,6 +227,9 @@ pub struct World {
     pub action_done: Instant,
     /// A was connected to catch up after a push (the shell wakes it).
     pub woken: bool,
+    /// A lost its network ("A loses its network") and it has not come
+    /// back: what A sends stays pending.
+    pub network_lost: bool,
     /// When the scenario began (Unix seconds), to tell its messages from
     /// older ones.
     pub started: i32,
@@ -375,6 +378,7 @@ impl World {
             action_at: Instant::now(),
             action_done: Instant::now(),
             woken: false,
+            network_lost: false,
             started: unix_now() - 5,
             before_media: HashSet::new(),
             found: None,
@@ -596,7 +600,7 @@ impl World {
     /// A's own still being sent, under an id the network replaces once it is
     /// (Telegram's): it is waited for, and taken as it is if it stays so.
     pub async fn find_arrived(&self, message: &MsgRef) -> Result<(String, Message)> {
-        if !self.online {
+        if !self.online || self.network_lost {
             // Offline, what is being sent stays so: nothing to wait for.
             return self.find(message).await;
         }
