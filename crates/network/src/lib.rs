@@ -61,6 +61,7 @@ use crm_chat_core::{
     NoticeGroup, PushAddress, SendOptions, Upload,
 };
 
+pub mod browser;
 pub mod capabilities;
 pub mod error;
 pub mod login;
