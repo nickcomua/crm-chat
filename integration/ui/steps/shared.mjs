@@ -730,7 +730,14 @@ export const shared = [
       await join.click()
     },
   ],
-  ['A leaves the channel {text}', async (w, a) => chatMenuAction(w, { kind: 'channel', name: a.text(0) }, 'Leave channel')],
+  [
+    'A leaves the channel {text}',
+    async (w, a) => {
+      await chatMenuAction(w, { kind: 'channel', name: a.text(0) }, 'Leave channel')
+      // The page asks first, as Telegram does.
+      await w.page.getByRole('dialog', { name: 'Leave channel' }).getByRole('button', { name: 'Leave channel', exact: true }).click()
+    },
+  ],
   [
     'A comments {text} on {msg}',
     async (w, a) => {
