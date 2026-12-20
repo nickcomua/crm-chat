@@ -293,6 +293,9 @@ decrypts both `aesgcm` so framed and `aes128gcm` (RFC 8291):
   page).
 - The app asks for Android 13's notification permission at start.
 
+The website does the same with the browser's own push service in the
+distributor's place: `web-push.md`.
+
 The log has a line per push (`adb logcat -s CrmChatPush`): how long it took,
 or why it was not shown. Never contents.
 

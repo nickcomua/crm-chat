@@ -1110,6 +1110,17 @@ export const settingsDialog = (model: Model, h: Html.H<Message>) =>
                   h,
                 )
               : null,
+            // The apps show notifications of their own (Android).
+            model.inApp
+              ? null
+              : switchRow(
+                  bellIcon(h),
+                  'Notifications',
+                  'Shows new messages while this site is closed. The browser asks for permission first.',
+                  model.settings.notify === true,
+                  Message.ToggledNotifications(),
+                  h,
+                ),
             switchRow(
               downloadIcon(h),
               'Download all chats in the background',

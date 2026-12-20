@@ -149,6 +149,9 @@ export const Settings = Schema.Struct({
   // Android notifications through Google's FCM where a network sends
   // them, instead of a UnifiedPush distributor (Sunup).
   nativePush: Schema.optional(Schema.Boolean),
+  // The browser shows new messages as notifications while the site is
+  // closed (Web Push, docs/plans/web-push.md). Not in the apps.
+  notify: Schema.optional(Schema.Boolean),
 })
 export type Settings = typeof Settings.Type
 
@@ -473,6 +476,42 @@ export const Model = Schema.Struct({
 })
 export type Model = typeof Model.Type
 
+/** The browser shows notifications (Web Push), so the page manages them. */
+const notifying = (model: Model): boolean =>
+  !model.inApp && !model.fixturePreview && model.settings.notify === true
+
+/** The accounts whose pushes the browser takes: Telegram's, there. */
+const pushAccounts = (
+  accounts: ReadonlyArray<Account>,
+): ReadonlyArray<string> =>
+  accounts
+    .filter(account => account.network === 'telegram')
+    .map(account => account.id)
+
+/**
+ * While notifications are on, accounts the page has (again) get their
+ * subscription: at start and after a login.
+ */
+const registerPush = (
+  $: Component.Step<Model, Message, never>,
+  accounts: ReadonlyArray<Account>,
+): Component.Step<Model, Message, never> => {
+  const accountIds = pushAccounts(accounts)
+  return notifying($.model) && accountIds.length > 0
+    ? $.run(Commands.RegisterPush.make({ accountIds }))
+    : $
+}
+
+/** A chat opened here: its notification comes down. */
+const closeNotifications = (
+  $: Component.Step<Model, Message, never>,
+  accountId: string,
+  chatId: string,
+): Component.Step<Model, Message, never> =>
+  notifying($.model)
+    ? $.run(Commands.CloseChatNotifications.make({ accountId, chatId }))
+    : $
+
 /**
  * Opens a chat: its history (loaded if new), presence for a person. With
  * `load` false the caller loads the history itself (around a message).
@@ -512,9 +551,11 @@ const openChatStep = (
   const dialog = model.accounts.some(account =>
     account.chats.some(chat => chat.id === id && chat.kind === 'Dialog'),
   )
-  const presence = dialog
-    ? opened.run(LoadPresence.make({ accountId, chatId: id }))
-    : opened
+  const presence = closeNotifications(
+    dialog ? opened.run(LoadPresence.make({ accountId, chatId: id })) : opened,
+    accountId,
+    id,
+  )
   // Opening a chat marked unread by hand clears the mark, as in Telegram.
   const next =
     face?.markedUnread === true && !isGhost(model, id)
@@ -4101,6 +4142,7 @@ export const update = AppDef.update({
           )
           // A notification that started the app opens its chat.
           .run(Commands.TakeNotifiedChat.make())
+          .pipe(step => registerPush(step, accounts))
           // A restored account's message requests are asked for too.
           .pipe(Join.startRequests)
       )
@@ -4142,7 +4184,9 @@ export const update = AppDef.update({
         draft: '',
         maybeOpenChatId: Option.none(),
         ...closedMenus,
-      }).run(Refresh.make({ id: result.account.id }))
+      })
+        .run(Refresh.make({ id: result.account.id }))
+        .pipe(step => registerPush(step, [result.account]))
     }
     if (result._tag === 'Window') {
       // Only a network's login view has a window; given up meanwhile, the
@@ -5328,6 +5372,25 @@ export const update = AppDef.update({
       Commands.SetSecure.make({ secure: streamer }),
     )
   },
+  // On, the browser asks for permission first (the click is the gesture it
+  // needs) and the setting is kept once it is given; off, every account's
+  // subscription goes.
+  ToggledNotifications: $ => {
+    const { model } = $
+    const accountIds = pushAccounts(model.accounts)
+    if (model.settings.notify === true) {
+      const off = storeSettings($, { ...model.settings, notify: false })
+      return model.fixturePreview
+        ? off
+        : off.run(Commands.DisablePush.make({ accountIds }))
+    }
+    return model.fixturePreview
+      ? storeSettings($, { ...model.settings, notify: true })
+      : $.run(Commands.EnablePush.make({ accountIds }))
+  },
+  EnabledNotifications: $ =>
+    storeSettings($, { ...$.model.settings, notify: true }),
+  FailedNotifications: ($, { error }) => $.evolve({ notice: error }),
   // On, each account's download runs while its subscription does
   // (`backgroundDownloads`); off, it stops and its progress goes.
   ToggledNativePush: $ => {

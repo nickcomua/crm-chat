@@ -47,6 +47,21 @@ const devTdlibPlugin = (): Plugin => ({
   },
 })
 
+// The dev server serves the push service worker (src/pushWorker.ts) from
+// /src/, where its scopes (/push/<account>/) would lie outside it; a build
+// writes it to the root (push-sw.js, see `worker` below).
+const devPushWorkerPlugin = (): Plugin => ({
+  name: 'dev-push-worker',
+  configureServer(server) {
+    server.middlewares.use((request, response, next) => {
+      if (request.url?.includes('/src/pushWorker.ts') === true) {
+        response.setHeader('Service-Worker-Allowed', '/')
+      }
+      next()
+    })
+  },
+})
+
 // Emoji are drawn as Apple's images, as Telegram's apps draw them (its web
 // app copies the same set from emoji-data-ios). The images come from the
 // emoji-datasource-apple package; Apple's artwork is not licensed for this,
@@ -170,7 +185,12 @@ export default defineConfig({
   define: {
     __CRM_CHAT_BUILD__: JSON.stringify(process.env.CRM_CHAT_BUILD ?? 'dev'),
   },
-  plugins: [devTdlibPlugin(), appleEmoji(), tailwindcss()],
+  plugins: [
+    devTdlibPlugin(),
+    devPushWorkerPlugin(),
+    appleEmoji(),
+    tailwindcss(),
+  ],
   optimizeDeps: {
     entries: ['src/entry.ts'],
   },
@@ -183,5 +203,16 @@ export default defineConfig({
   // imports the wasm client's ES module at run time.
   worker: {
     format: 'es',
+    rolldownOptions: {
+      output: {
+        // The push service worker (src/pushWorker.ts) keeps one address at
+        // the site's root: its registrations' scopes, push/<account>/, must
+        // lie under it, and a new build updates the same registrations.
+        entryFileNames: chunk =>
+          chunk.name === 'pushWorker'
+            ? 'push-sw.js'
+            : 'assets/[name]-[hash].js',
+      },
+    },
   },
 })

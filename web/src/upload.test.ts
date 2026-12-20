@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
+// Imported once, here: a cold import inside a test could take longer than
+// the test's 5 s when every file loads at once (the Nix check).
+import { sendAlbum } from './telegram'
 import { PIECE_BYTES, streamFile } from './upload'
 
 const { wasmInvoke } = vi.hoisted(() => ({ wasmInvoke: vi.fn() }))
@@ -130,7 +133,6 @@ describe('sending streamed files', () => {
         atob(String(call.args['data'])) === 'broken',
     )
     wasmInvoke.mockImplementation(client.invoke)
-    const { sendAlbum } = await import('./telegram')
     const files = [
       new File(['fine'], 'one.txt', { type: 'text/plain' }),
       new File(['broken'], 'two.txt', { type: 'text/plain' }),
@@ -151,7 +153,6 @@ describe('sending streamed files', () => {
   test('an album names each file by its part', async () => {
     const client = fakeClient()
     wasmInvoke.mockImplementation(client.invoke)
-    const { sendAlbum } = await import('./telegram')
     const files = [
       new File(['one'], 'one.txt', { type: 'text/plain' }),
       new File(['two'], 'two.txt', { type: 'text/plain' }),

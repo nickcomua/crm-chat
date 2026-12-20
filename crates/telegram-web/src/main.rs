@@ -666,6 +666,16 @@ mod web {
             }
             "telegram_chat_previews" => json(client.chat_previews(&text(args, "id")?).await?),
             "telegram_logout" => json(client.logout(&text(args, "id")?).await?),
+            // The browser's Web Push subscription for the account, or none to
+            // forget it (docs/plans/web-push.md).
+            "telegram_set_push_address" => json(
+                client
+                    .set_push_address(
+                        &text(args, "id")?,
+                        decoded::<Option<crm_chat_telegram::PushAddress>>(args, "address")?,
+                    )
+                    .await?,
+            ),
             "telegram_restore" => json(
                 client
                     .restore(api_id(args)?, &text(args, "apiHash")?)

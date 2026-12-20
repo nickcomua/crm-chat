@@ -46,6 +46,8 @@ TDLib for the browser carries one patch, `nix/tdlib-wasm-opfs-mtime.patch`: it s
 
 Reloading the page during an upload: TDLib keeps the pending message and resumes the upload from the staged file (`crates/telegram/src/outbox.rs`; each upload is staged under the account's `crm-chat-uploads/` with an `outbox.json` naming its message). Should TDLib fail it instead, the client sends the staged file again in a new message and deletes the failed one, without showing the failure; a failure TDLib reports while starting, before the account takes live updates, is found by its file. Once Telegram has the message its staged directory is removed. `CRM_CHAT_ONLY=reload` runs just this scenario of the live test, with a 96 MB file.
 
+Notifications while the tab is closed: Web Push, `web-push.md`.
+
 ## Shared integration scenarios
 
 `integration/qr-login.mjs`, `integration/media.mjs` and `integration/features.mjs` (replies, edits, deletes, reactions, forwarding, albums, search, the chat list, stickers, ghost mode, swipes; `docs/plans/messaging-features.md`) run unchanged in every shell. `CRM_CHAT_SHELL` picks one (`web`, `desktop` or `android`). The flake apps run the web and desktop shells, or only those `CRM_CHAT_SHELLS` names (`CRM_CHAT_SHELLS=desktop nix run .#integration-test-media`); `android` needs a device or Waydroid on adb, so it runs only when named. A failure in one shell does not stop the others; the app fails if any shell failed.
