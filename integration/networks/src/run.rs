@@ -60,13 +60,19 @@ pub async fn main() -> Result<bool> {
         .canonicalize()
         .context("the scenarios directory")?;
     let mut outcomes = Vec::new();
+    let mut left_up = Vec::new();
     for entry in pick(&wanted, &root)? {
         let runs = prepare(&entry, &root).await?;
         for run in &runs {
             outcomes.push(run_one(run.clone(), &dir, only.as_deref()).await);
         }
-        // The accounts are left closed, their sessions written out.
         if let Some(run) = runs.first() {
+            // The groups the runs made go, whatever the scenarios did.
+            for (title, error) in run.groups.take_down(run).await {
+                println!("  the made group {title:?} was not taken down: {error}");
+                left_up.push(format!("{}: {title:?}", entry.name));
+            }
+            // The accounts are left closed, their sessions written out.
             close(run).await;
         }
     }
@@ -90,6 +96,10 @@ pub async fn main() -> Result<bool> {
         }
         ok &= outcome.failed == 0 && outcome.errors == 0;
     }
+    for group in &left_up {
+        println!("  left up, take it down by hand: {group}");
+    }
+    ok &= left_up.is_empty();
     Ok(ok)
 }
 
@@ -206,6 +216,7 @@ pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
         Some(n) => Some(account_id(n.as_ref(), &config, "third").await?),
         None => None,
     };
+    let groups: Arc<crate::groups::Groups> = Arc::default();
     let mut runs = Vec::new();
     for kind in config.kinds(a.dialog_kinds())? {
         let direct = config.direct(kind).cloned().expect("checked by kinds");
@@ -248,6 +259,7 @@ pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
             nonce: nonce.clone(),
             connect: crate::world::CONNECT,
             scenarios: AtomicUsize::new(0),
+            groups: groups.clone(),
             config: config.clone(),
         }));
     }
@@ -310,6 +322,7 @@ async fn self_test(entry: &Entry, root: &Path, nonce: String) -> Result<Vec<Arc<
                 connect: std::time::Duration::from_secs(2),
                 nonce: nonce.clone(),
                 scenarios: AtomicUsize::new(0),
+                groups: Arc::default(),
             })
         })
         .collect())

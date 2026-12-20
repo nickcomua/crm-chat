@@ -1,0 +1,231 @@
+//! Groups the run makes for itself: a scenario that needs "Test group"
+//! (`A and B are in the group "Test group"`) on a network whose
+//! `network-half.json` has no alias for it, and where A has no group of
+//! that title, gets one made through `GroupAdmin`, of A and B, the first
+//! time a scenario asks. It is the alias's group for the rest of the
+//! network's runs, and is taken down when they end (B leaves, A deletes
+//! it, or leaves it where the network cannot delete a group).
+//!
+//! A made group is titled `<alias> (crm-chat <run nonce>)`. A run that
+//! ended before taking its groups down (killed, crashed) leaves them
+//! behind; the next run that makes a group takes down every group of A's
+//! titled so first.
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use anyhow::{anyhow, Context as _, Result};
+use crm_chat_core::ChatKind;
+use crm_chat_network::Network;
+
+use crate::eventually;
+use crate::world::{Other, Run};
+
+/// The marker in a made group's title.
+const MARK: &str = " (crm-chat ";
+
+/// How long a made group may take to reach both chat lists.
+const LISTED: Duration = Duration::from_secs(60);
+
+/// A group the run made.
+#[derive(Debug, Clone)]
+pub struct Made {
+    pub title: String,
+    /// A's id of it.
+    pub a_chat: String,
+}
+
+/// The groups a network's runs made, by alias; shared by its runs (one per
+/// dialog kind).
+#[derive(Debug, Default)]
+pub struct Groups {
+    made: Mutex<BTreeMap<String, Made>>,
+    /// Leftovers of earlier runs were looked for.
+    swept: Mutex<bool>,
+}
+
+/// Whether a title is one a run gave a group it made.
+pub fn is_made_title(title: &str) -> bool {
+    title
+        .find(MARK)
+        .is_some_and(|at| at > 0 && title.ends_with(')'))
+}
+
+/// The title a run gives the group it makes for `alias`.
+pub fn title_for(alias: &str, nonce: &str) -> String {
+    format!("{alias}{MARK}{nonce})")
+}
+
+impl Groups {
+    /// The title of the group made for `alias`, if one was.
+    pub fn title(&self, alias: &str) -> Option<String> {
+        self.lock().get(alias).map(|made| made.title.clone())
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Made>> {
+        self.made.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Makes the group for `alias` (A and B in it) unless made already;
+    /// waits until both list it.
+    pub async fn ensure(&self, run: &Run, alias: &str) -> Result<Made> {
+        if let Some(made) = self.lock().get(alias).cloned() {
+            return Ok(made);
+        }
+        let a_admin = run
+            .a
+            .group_admin()
+            .ok_or_else(|| anyhow!("no group {alias:?} is configured and the network cannot make one (no groupAdmin)"))?;
+        let b_admin = run
+            .b
+            .network
+            .group_admin()
+            .ok_or_else(|| anyhow!("the network has no groupAdmin"))?;
+        let sweep = {
+            let mut swept = self.swept.lock().unwrap_or_else(|e| e.into_inner());
+            !std::mem::replace(&mut *swept, true)
+        };
+        if sweep {
+            sweep_leftovers(run).await;
+        }
+        let b_user = b_admin
+            .own_user_id(&run.b.id)
+            .await
+            .context("B's user id")?;
+        let title = title_for(alias, &run.nonce);
+        println!("  making the group {title:?} for {alias:?}");
+        let chat = a_admin
+            .create_group(&run.a_id, &title, &[b_user])
+            .await
+            .with_context(|| format!("making the group {title:?}"))?;
+        let made = Made {
+            title: title.clone(),
+            a_chat: chat.id.clone(),
+        };
+        // Noted at once, so it is taken down even if it never lists.
+        self.lock().insert(alias.to_owned(), made.clone());
+        eventually!(LISTED, {
+            listed(run.a.as_ref(), &run.a_id, &title).await?;
+            listed(run.b.network.as_ref(), &run.b.id, &title).await
+        })
+        .with_context(|| format!("the made group {title:?} is not listed by both"))?;
+        Ok(made)
+    }
+
+    /// Takes down every group the runs made: B leaves, then A deletes it
+    /// (or leaves, where the network cannot delete one). Answers what
+    /// failed, by title.
+    pub async fn take_down(&self, run: &Run) -> Vec<(String, String)> {
+        let made: Vec<Made> = std::mem::take(&mut *self.lock()).into_values().collect();
+        let mut failed = Vec::new();
+        if made.is_empty() {
+            return failed;
+        }
+        // The last scenario may have left A or B offline.
+        for (network, id) in [(&run.a, &run.a_id), (&run.b.network, &run.b.id)] {
+            let _ = network.restore().await;
+            crate::world::ready(network.as_ref(), id, run.connect).await;
+        }
+        for group in made {
+            println!("  taking down the made group {:?}", group.title);
+            if let Err(error) = take_down(run, &group.title, Some(&group.a_chat)).await {
+                failed.push((group.title, format!("{error:#}")));
+            }
+        }
+        failed
+    }
+}
+
+async fn listed(network: &dyn Network, id: &str, title: &str) -> Result<String> {
+    network
+        .chat_previews(id)
+        .await?
+        .into_iter()
+        .find(|row| row.title == title && row.kind == ChatKind::Group)
+        .map(|row| row.id)
+        .ok_or_else(|| anyhow!("{id} does not list {title:?}"))
+}
+
+/// B leaves the group titled `title` (if B lists it), then A deletes it
+/// (`a_chat`, or found by title).
+async fn take_down(run: &Run, title: &str, a_chat: Option<&str>) -> Result<()> {
+    let a_admin = run
+        .a
+        .group_admin()
+        .ok_or_else(|| anyhow!("the network has no groupAdmin"))?;
+    let mut problems = Vec::new();
+    if let Err(error) = leave(&run.b, title).await {
+        problems.push(format!("B did not leave: {error:#}"));
+    }
+    let a_chat = match a_chat {
+        Some(chat) => chat.to_owned(),
+        None => listed(run.a.as_ref(), &run.a_id, title).await?,
+    };
+    let deleted = if a_admin.deletes_groups() {
+        a_admin.delete_group(&run.a_id, &a_chat).await
+    } else {
+        Err(crm_chat_network::Error::unsupported("deleteGroup"))
+    };
+    if let Err(error) = deleted {
+        if a_admin.deletes_groups() {
+            problems.push(format!("A did not delete it: {error}"));
+        }
+        if let Err(error) = a_admin.leave_group(&run.a_id, &a_chat).await {
+            problems.push(format!("A did not leave: {error}"));
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(anyhow!(problems.join("; ")))
+    }
+}
+
+/// Another account leaves the group titled `title`, if it lists it.
+async fn leave(other: &Other, title: &str) -> Result<()> {
+    let admin = other
+        .network
+        .group_admin()
+        .ok_or_else(|| anyhow!("the network has no groupAdmin"))?;
+    let Ok(chat) = listed(other.network.as_ref(), &other.id, title).await else {
+        return Ok(());
+    };
+    admin.leave_group(&other.id, &chat).await?;
+    Ok(())
+}
+
+/// Takes down the groups earlier runs made and left behind.
+async fn sweep_leftovers(run: &Run) {
+    let rows = match run.a.chat_previews(&run.a_id).await {
+        Ok(rows) => rows,
+        Err(error) => {
+            println!("  could not look for groups earlier runs left: {error}");
+            return;
+        }
+    };
+    for row in rows {
+        if row.kind != ChatKind::Group || !is_made_title(&row.title) {
+            continue;
+        }
+        println!("  taking down {:?}, left by an earlier run", row.title);
+        if let Err(error) = take_down(run, &row.title, Some(&row.id)).await {
+            println!("    it stays: {error:#}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_made_title, title_for};
+
+    #[test]
+    fn made_titles_are_known_again() {
+        let title = title_for("Test group", "ab3cd");
+        assert_eq!(title, "Test group (crm-chat ab3cd)");
+        assert!(is_made_title(&title));
+        assert!(!is_made_title("Test group"));
+        assert!(!is_made_title("Family (crm-chat fans"));
+        assert!(!is_made_title(" (crm-chat x)"));
+    }
+}

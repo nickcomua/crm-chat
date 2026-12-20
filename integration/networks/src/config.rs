@@ -65,6 +65,10 @@
 //!   it as account `a` (`b`) of a root of its own (`registry.rs`). The
 //!   `direct` chats are `a:<B's number>@s.whatsapp.net` and
 //!   `b:<A's number>@s.whatsapp.net`.
+//! - `aliases`: a group alias left out ("Test group"), when A has no group
+//!   of that title either, is made by the run with A and B where the
+//!   network has `groupAdmin`, and taken down when the network's runs end
+//!   (`crate::groups`).
 //! - `allow_logout`: the login scenarios log A out ("A logs out") and end
 //!   sessions; only set it for a session that may be lost.
 //! - `login.password_phone`: the number of an account with a two-step
