@@ -1119,6 +1119,22 @@
             # offline, and the page "Waiting for network…" throughout; its
             # base monitor takes the network as there.
             export GIO_USE_NETWORK_MONITOR=base
+            # Nor has it /etc/fonts, whose conf.d gives fontconfig the
+            # generic families (sans-serif, serif, monospace). Without them
+            # WebKit finds no font for the page's font-family list and takes
+            # an empty last-resort face, of ascent and descent 0: text still
+            # draws (each character falls back to DejaVu), but inline text,
+            # such as a link in a message, is 0 px high and cannot be
+            # clicked. This is a system's configuration.
+            export FONTCONFIG_FILE=${pkgs.writeText "crm-chat-ui-fonts.conf" ''
+              <?xml version="1.0"?>
+              <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+              <fontconfig>
+                <include>${pkgs.fontconfig.out}/etc/fonts/conf.d</include>
+                <dir>${pkgs.dejavu_fonts}/share/fonts</dir>
+                <cachedir prefix="xdg">fontconfig</cachedir>
+              </fontconfig>
+            ''}
             export CRM_CHAT_SHELL=desktop
             export CRM_CHAT_UI_WORK=$TMPDIR/ui
             mkdir -p "$CRM_CHAT_UI_WORK"
