@@ -138,13 +138,9 @@ pub fn png(width: u32, height: u32, seed: u8) -> Vec<u8> {
 
 /// A PNG of one colour.
 pub fn solid_png(width: u32, height: u32, rgb: [u8; 3]) -> Vec<u8> {
-    let mut raw = Vec::with_capacity(((width * 3 + 1) * height) as usize);
-    for _ in 0..height {
-        raw.push(0); // filter: none
-        for _ in 0..width {
-            raw.extend_from_slice(&rgb);
-        }
-    }
+    // Each row: filter byte 0 (none), then the colour `width` times.
+    let row: Vec<u8> = std::iter::once(0).chain(rgb.repeat(width as usize)).collect();
+    let raw = row.repeat(height as usize);
     let mut out = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
     let mut header = Vec::new();
     header.extend_from_slice(&width.to_be_bytes());
