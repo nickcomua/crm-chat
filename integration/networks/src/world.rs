@@ -709,7 +709,19 @@ impl World {
     /// The message at B.
     pub async fn b_find(&self, message: &MsgRef) -> Result<Message> {
         let chat = self.chat_of(message);
-        let messages = self.b_messages(&chat).await?;
+        // What B sent where A has no chat (B's own notes) is looked for there.
+        let notes = match &message.what {
+            Named::Text(text) if message.chat.is_none() => {
+                matches!(self.b_sent_in.get(text), Some(Conversation::Notes))
+            }
+            _ => false,
+        };
+        let messages = if notes {
+            use crm_chat_network::peer::Peer;
+            self.b.received(&Conversation::Notes).await?
+        } else {
+            self.b_messages(&chat).await?
+        };
         match &message.what {
             Named::Text(text) => messages
                 .iter()
