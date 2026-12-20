@@ -106,6 +106,10 @@ pub const OLDER_PAGE: u32 = 50;
 
 /// How long a request waits for a session still connecting.
 const SESSION_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+/// How long a send waits for the server to take the message (its ack),
+/// which is what its single tick means. Past it the message is kept as
+/// sent: whatsapp-rust has handed it to the socket.
+const ACK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl WhatsApp {
     /// Opens the account in `dir` and connects. A linked session connects
@@ -892,6 +896,18 @@ impl WhatsApp {
             .write(|db| db.ensure_chat(chat_id, kind))
             .map_err(store_error)?;
         let sent = client.send_message(jid, message).await.map_err(wa_error)?;
+        // Written to the socket is not taken by the server: an account closed
+        // at once could lose it.
+        if let Some(Some(code)) = self
+            .inner
+            .acks
+            .wait(sent.message_id.as_str(), ACK_WAIT)
+            .await
+        {
+            return Err(Error::WhatsApp(format!(
+                "WhatsApp refused the message (error {code})"
+            )));
+        }
         let row = MessageRow {
             chat: chat_id.to_owned(),
             id: sent.message_id.as_str().to_owned(),

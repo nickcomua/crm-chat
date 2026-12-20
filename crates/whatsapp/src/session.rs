@@ -87,6 +87,8 @@ pub struct Inner {
     /// (its `read-self` receipt), for messages that arrive after the receipt
     /// that covers them: the offline queue can hand over the receipt first.
     read_elsewhere: Mutex<HashMap<String, ReadElsewhere>>,
+    /// What the server acknowledged of what this account sent.
+    pub(crate) acks: Arc<Acks>,
     /// Group subjects and channel names were fetched since the last start.
     titles_fetched: AtomicBool,
 }
@@ -109,6 +111,59 @@ impl ReadElsewhere {
     /// receipt's own second may have come after the read).
     fn covers(&self, id: &str, ts: i64) -> bool {
         self.ids.contains(id) || ts < self.at
+    }
+}
+
+/// How many acknowledged message ids are kept for a send to find.
+const ACKS_KEPT: usize = 256;
+
+/// The server's acknowledgements of the messages this account sent, newest
+/// last, kept for a while: a send waits for its own, which may come before
+/// it starts waiting.
+#[derive(Default)]
+pub(crate) struct Acks {
+    /// Message id, and the nack code when the server refused it.
+    seen: Mutex<std::collections::VecDeque<(String, Option<String>)>>,
+    came: tokio::sync::Notify,
+}
+
+impl Acks {
+    fn take(&self, ack: &whatsapp_rust::wacore::types::events::ServerAck) {
+        if ack.class.as_deref() != Some("message") {
+            return;
+        }
+        let mut seen = self.seen.lock().unwrap_or_else(|poison| poison.into_inner());
+        if seen.len() >= ACKS_KEPT {
+            seen.pop_front();
+        }
+        seen.push_back((ack.id.clone(), ack.error.clone()));
+        drop(seen);
+        self.came.notify_waiters();
+    }
+
+    fn find(&self, id: &str) -> Option<Option<String>> {
+        self.seen
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .iter()
+            .rev()
+            .find(|(seen, _)| seen == id)
+            .map(|(_, error)| error.clone())
+    }
+
+    /// Waits up to `limit` for the server to take message `id`: `Some(None)`
+    /// taken, `Some(Some(code))` refused, `None` no answer yet.
+    pub(crate) async fn wait(&self, id: &str, limit: Duration) -> Option<Option<String>> {
+        let deadline = tokio::time::Instant::now() + limit;
+        loop {
+            let came = self.came.notified();
+            if let Some(answer) = self.find(id) {
+                return Some(answer);
+            }
+            if tokio::time::timeout_at(deadline, came).await.is_err() {
+                return self.find(id);
+            }
+        }
     }
 }
 
@@ -144,6 +199,7 @@ impl Inner {
             asked: Mutex::new(HashSet::new()),
             titles_fetched: AtomicBool::new(false),
             read_elsewhere: Mutex::new(HashMap::new()),
+            acks: Arc::new(Acks::default()),
         })
     }
 
@@ -230,7 +286,7 @@ impl Inner {
         let mut builder = Bot::builder()
             .with_backend(backend)
             .with_device_props(device_props())
-            .with_event_handler(Forward(events));
+            .with_event_handler(Forward(events, self.acks.clone()));
         let linked = self
             .store
             .read(|db| db.meta("linked"))
@@ -588,10 +644,15 @@ impl Inner {
 
 /// Passes whatsapp-rust's events to [`pump`], in the order they come. It
 /// runs on whatsapp-rust's dispatch path, so it only queues.
-struct Forward(mpsc::UnboundedSender<Arc<Event>>);
+struct Forward(mpsc::UnboundedSender<Arc<Event>>, Arc<Acks>);
 
 impl EventHandler for Forward {
     fn handle_event(&self, event: Arc<Event>) {
+        // At once, not through the pump: a send waits for it.
+        if let Event::ServerAck(ack) = &*event {
+            self.1.take(ack);
+            return;
+        }
         let _ = self.0.send(event);
     }
 
@@ -622,6 +683,7 @@ impl EventHandler for Forward {
             EventKind::HistorySync,
             EventKind::StreamReplaced,
             EventKind::TemporaryBan,
+            EventKind::ServerAck,
         ])
     }
 }
@@ -641,7 +703,11 @@ async fn pump(
 
 #[cfg(test)]
 mod tests {
-    use super::ReadElsewhere;
+    use std::time::Duration;
+
+    use whatsapp_rust::wacore::types::events::ServerAck;
+
+    use super::{Acks, ReadElsewhere};
 
     #[test]
     fn a_read_elsewhere_covers_what_it_named_and_what_came_before_it() {
@@ -654,5 +720,33 @@ mod tests {
         assert!(!read.covers("newer", 101));
         read.read(&[], 50);
         assert!(read.covers("older", 99), "an earlier receipt moves nothing back");
+    }
+
+    fn ack(id: &str, class: &str, error: Option<&str>) -> ServerAck {
+        ServerAck::builder()
+            .id(id.to_owned())
+            .class(class.to_owned())
+            .maybe_error(error.map(str::to_owned))
+            .build()
+    }
+
+    #[tokio::test]
+    async fn a_send_finds_its_ack_whenever_it_came() {
+        let acks = Acks::default();
+        acks.take(&ack("early", "message", None));
+        acks.take(&ack("refused", "message", Some("479")));
+        acks.take(&ack("receipt", "receipt", None));
+        let wait = Duration::from_millis(50);
+        assert_eq!(acks.wait("early", wait).await, Some(None));
+        assert_eq!(acks.wait("refused", wait).await, Some(Some("479".into())));
+        assert_eq!(acks.wait("receipt", wait).await, None, "not a message's");
+        assert_eq!(acks.wait("never", wait).await, None);
+        let acks = std::sync::Arc::new(acks);
+        let later = acks.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            later.take(&ack("late", "message", None));
+        });
+        assert_eq!(acks.wait("late", Duration::from_secs(5)).await, Some(None));
     }
 }
