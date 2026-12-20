@@ -37,14 +37,33 @@ const markOf = async (w, msg, who = 'elsewhere', fallbackChat = undefined) => {
   return { mark, chat, view }
 }
 
+/**
+ * A message keeps the name a scenario first gave it after an edit ("bold
+ * first" edited to "bold second" is still "bold first"), as the network half
+ * names it: the texts it went by since, newest last.
+ */
+const namesOf = (w, text) => {
+  const names = [text]
+  for (let next = w.renamed?.[text]; next !== undefined && !names.includes(next); next = w.renamed?.[next]) names.push(next)
+  return names
+}
+
+/** Notes an edit of the message named `text` to `newText` (its markdown taken off, as the network shows it). */
+const rename = (w, text, newText) => {
+  w.renamed = { ...w.renamed, [text]: newText.replace(/\*\*|\|\||__|~~|`/g, '') }
+}
+
 /** The bubble of a message in the open chat (opening its chat first), now. */
 const bubbleNow = async (w, msg, fallbackChat = undefined) => {
   const chat = msg.chat ?? fallbackChat ?? w.openChat ?? w.lastChat ?? { kind: 'direct' }
   await w.open(chat)
   const thread = await w.thread()
   if (msg.text !== undefined) {
-    const found = [...thread.messages].reverse().find(m => m.text === msg.text)
-    if (found !== undefined) return found
+    const names = namesOf(w, msg.text).reverse()
+    for (const name of names) {
+      const found = [...thread.messages].reverse().find(m => m.text === name)
+      if (found !== undefined) return found
+    }
   }
   const { mark } = await markOf(w, msg, 'elsewhere', chat).catch(() => ({}))
   const byId = mark === undefined ? undefined : thread.messages.find(m => m.id === mark.id)
@@ -371,8 +390,10 @@ export const shared = [
   [
     'A edits {msg} to {text}',
     async (w, a) => {
-      await messageAction(w, parseMsg(a.text(0)), 'Edit')
+      const msg = parseMsg(a.text(0))
+      await messageAction(w, msg, 'Edit')
       await w.send(a.text(1))
+      if (msg.text !== undefined) rename(w, msg.text, a.text(1))
     },
   ],
   [
@@ -706,7 +727,8 @@ export const shared = [
     'A elsewhere edits {msg} to {text}',
     async (w, a) => {
       const msg = parseMsg(a.text(0))
-      await w.peer('elsewhere', 'edit', { chat: mockChat(msg.chat ?? { kind: 'direct' }), text: msg.text, newText: a.text(1) })
+      await w.peer('elsewhere', 'edit', { chat: mockChat(msg.chat ?? { kind: 'direct' }), text: namesOf(w, msg.text).at(-1), newText: a.text(1) })
+      rename(w, msg.text, a.text(1))
     },
   ],
   [
@@ -790,7 +812,8 @@ export const shared = [
     'B edits {msg} to {text}',
     async (w, a) => {
       const msg = parseMsg(a.text(0))
-      await w.peer('b', 'edit', { chat: mockChat(msg.chat ?? { kind: 'direct' }), text: msg.text, newText: a.text(1) })
+      await w.peer('b', 'edit', { chat: mockChat(msg.chat ?? { kind: 'direct' }), text: namesOf(w, msg.text).at(-1), newText: a.text(1) })
+      rename(w, msg.text, a.text(1))
     },
   ],
   [
