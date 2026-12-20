@@ -4,7 +4,8 @@
 //! one with test accounts), with the test accounts under
 //! `$CRM_CHAT_TEST_ACCOUNTS` (default `~/.local/share/crm-chat-dev`).
 //! `CRM_CHAT_SCENARIOS` overrides the scenario directory and
-//! `CRM_CHAT_SCENARIO` (a substring) narrows the scenarios by name.
+//! `CRM_CHAT_SCENARIO` (a substring, or several as `a|b`) narrows the
+//! scenarios by name.
 
 use std::process::ExitCode;
 
