@@ -270,9 +270,13 @@ impl Db<'_> {
     }
 
     /// Every chat, pinned first (latest pin first), then by last activity.
+    /// WhatsApp dates to the second: of chats last active in the same one,
+    /// the one whose newest message came here last is first.
     pub fn chats(&self) -> rusqlite::Result<Vec<ChatRow>> {
         let mut statement = self.0.prepare(&format!(
-            "SELECT {CHAT_COLUMNS} FROM chat ORDER BY pinned DESC, last_ts DESC, id"
+            "SELECT {CHAT_COLUMNS} FROM chat ORDER BY pinned DESC, last_ts DESC, \
+             (SELECT m.rowid FROM message m WHERE m.chat = chat.id \
+              ORDER BY m.ts DESC, m.rowid DESC LIMIT 1) DESC, id"
         ))?;
         let rows = statement.query_map([], chat_row)?;
         rows.collect()
@@ -778,6 +782,31 @@ mod tests {
             server_id: None,
             body: vec![1, 2, 3],
         }
+    }
+
+    #[test]
+    fn of_chats_active_in_one_second_the_latest_is_first() {
+        let store = Store::memory();
+        store
+            .write(|db| {
+                for (chat, kind) in [
+                    ("120363@g.us", ChatKind::Group),
+                    ("316@s.whatsapp.net", ChatKind::Dialog),
+                ] {
+                    let (mut row, _) = db.ensure_chat(chat, kind)?;
+                    row.last_ts = 100;
+                    db.put_chat(&row)?;
+                }
+                db.insert_message(&message("120363@g.us", "g", 100))?;
+                db.insert_message(&message("316@s.whatsapp.net", "d", 100))?;
+                let order: Vec<String> = db.chats()?.into_iter().map(|chat| chat.id).collect();
+                assert_eq!(order, ["316@s.whatsapp.net", "120363@g.us"]);
+                db.insert_message(&message("120363@g.us", "g2", 100))?;
+                let order: Vec<String> = db.chats()?.into_iter().map(|chat| chat.id).collect();
+                assert_eq!(order, ["120363@g.us", "316@s.whatsapp.net"]);
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]
