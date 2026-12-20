@@ -22,11 +22,13 @@
 //!   answers the account's notification groups it changed. The client keeps
 //!   them only after [`Client::enable_push`]. [`notices`](Network::notices)
 //!   is the trait's default, from the chat list.
-//! - Ghost mode is the page's: Telegram reads, plays and types only when
-//!   asked. [`set_ghost`](Network::set_ghost) also takes the account
-//!   offline.
+//! - Ghost mode ([`set_ghost`](Network::set_ghost)): Telegram is told of no
+//!   read, play, typing or view-once opening, and the account stays
+//!   offline. Telegram has no read that stays on the device, so a chat read
+//!   in ghost mode shows read here (the chat list hides what was unread)
+//!   until more comes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use crm_chat_core::{
@@ -69,6 +71,20 @@ pub struct Telegram {
     api_hash: String,
     /// `Some`: only these accounts of the root (see [`Telegram::accounts`]).
     only: Option<Mutex<BTreeSet<String>>>,
+    /// The accounts in ghost mode, and what they read in it.
+    ghost: Mutex<Ghost>,
+}
+
+/// Ghost mode as the trait has it: the network sends no read receipts,
+/// played marks, typing or online status of its own accord. Telegram tells
+/// the other side whenever a chat is read, so a read in ghost mode stays
+/// here instead: the chat list shows the chat read until more comes.
+#[derive(Default)]
+struct Ghost {
+    accounts: BTreeSet<String>,
+    /// Unread messages read in ghost mode, by chat id (which names its
+    /// account).
+    read: HashMap<String, i32>,
 }
 
 impl Telegram {
@@ -79,6 +95,7 @@ impl Telegram {
             api_id,
             api_hash: api_hash.into(),
             only: None,
+            ghost: Mutex::default(),
         }
     }
 
@@ -106,6 +123,10 @@ impl Telegram {
         if let Some(only) = &self.only {
             only.lock().expect("accounts").insert(id.to_owned());
         }
+    }
+
+    fn ghost_on(&self, id: &str) -> bool {
+        self.ghost.lock().expect("ghost").accounts.contains(id)
     }
 
     fn owned(&self) -> Option<Vec<String>> {
@@ -199,7 +220,19 @@ impl Network for Telegram {
     }
 
     async fn chat_previews(&self, id: &str) -> Result<Vec<ChatPreview>> {
-        Ok(self.client.chat_previews(id).await?)
+        let mut previews = self.client.chat_previews(id).await?;
+        // What was read here in ghost mode shows read until more comes.
+        let mut ghost = self.ghost.lock().expect("ghost");
+        if !ghost.read.is_empty() {
+            for preview in &mut previews {
+                if let Some(read) = ghost.read.get_mut(&preview.id) {
+                    // Read on another device meanwhile: less to hide.
+                    *read = (*read).min(preview.unread);
+                    preview.unread -= *read;
+                }
+            }
+        }
+        Ok(previews)
     }
 
     async fn messages(
@@ -230,6 +263,21 @@ impl Network for Telegram {
     }
 
     async fn mark_read(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<()> {
+        if self.ghost_on(id) {
+            let unread = self
+                .client
+                .chat_previews(id)
+                .await?
+                .into_iter()
+                .find(|preview| preview.id == chat_id)
+                .map_or(0, |preview| preview.unread);
+            self.ghost
+                .lock()
+                .expect("ghost")
+                .read
+                .insert(chat_id.to_owned(), unread);
+            return Ok(());
+        }
         Ok(self.client.mark_read(id, chat_id, message_ids).await?)
     }
 
@@ -330,6 +378,16 @@ impl Network for Telegram {
     }
 
     async fn set_ghost(&self, id: &str, on: bool) -> Result<()> {
+        {
+            let mut ghost = self.ghost.lock().expect("ghost");
+            if on {
+                ghost.accounts.insert(id.to_owned());
+            } else {
+                ghost.accounts.remove(id);
+                let prefix = format!("{id}:");
+                ghost.read.retain(|chat, _| !chat.starts_with(&prefix));
+            }
+        }
         if on {
             self.client.set_online(id, false).await?;
         }
@@ -506,15 +564,6 @@ capability!(Albums {
     fn send_album(&self, id: &str, chat_id: &str, uploads: Vec<Upload>) -> Vec<Message>;
 });
 
-capability!(Typing {
-    fn chat_action(&self, id: &str, chat_id: &str, action: Activity) -> ();
-});
-
-capability!(OnlineStatus {
-    fn presence(&self, id: &str, chat_id: &str) -> Presence;
-    fn set_online(&self, id: &str, online: bool) -> ();
-});
-
 capability!(MessagePins {
     fn pinned_message(&self, id: &str, chat_id: &str) -> Option<Message>;
     fn set_message_pinned(&self, id: &str, chat_id: &str, message: &str, pinned: bool) -> ();
@@ -689,15 +738,60 @@ capability!(DeletedMessages {
     fn clear_deleted(&self, id: &str, chat_id: &str) -> usize;
 });
 
-capability!(SecretMedia {
-    fn open_secret(&self, id: &str, chat_id: &str, message_id: &str) -> Message;
-    fn keep(&self, id: &str, chat_id: &str, message_id: &str) -> Message;
-});
-
-capability!(Listened {
-    fn open_content(&self, id: &str, chat_id: &str, message_id: &str) -> ();
-});
-
 capability!(ApproveLogin {
     fn confirm_qr(&self, id: &str, link: &str) -> ();
 });
+// In ghost mode Telegram is not told of typing, playing or opening, and the
+// account stays offline (`Ghost`).
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Typing for Telegram {
+    async fn chat_action(&self, id: &str, chat_id: &str, action: Activity) -> Result<()> {
+        if self.ghost_on(id) {
+            return Ok(());
+        }
+        Ok(self.client.chat_action(id, chat_id, action).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl OnlineStatus for Telegram {
+    async fn presence(&self, id: &str, chat_id: &str) -> Result<Presence> {
+        Ok(self.client.presence(id, chat_id).await?)
+    }
+
+    async fn set_online(&self, id: &str, online: bool) -> Result<()> {
+        let online = online && !self.ghost_on(id);
+        Ok(self.client.set_online(id, online).await?)
+    }
+}
+
+/// In ghost mode secret media is kept without opening it: Telegram's timer
+/// does not start and the sender does not see it opened.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl SecretMedia for Telegram {
+    async fn open_secret(&self, id: &str, chat_id: &str, message_id: &str) -> Result<Message> {
+        if self.ghost_on(id) {
+            return Ok(self.client.keep(id, chat_id, message_id).await?);
+        }
+        Ok(self.client.open_secret(id, chat_id, message_id).await?)
+    }
+
+    async fn keep(&self, id: &str, chat_id: &str, message_id: &str) -> Result<Message> {
+        Ok(self.client.keep(id, chat_id, message_id).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Listened for Telegram {
+    async fn open_content(&self, id: &str, chat_id: &str, message_id: &str) -> Result<()> {
+        if self.ghost_on(id) {
+            return Ok(());
+        }
+        Ok(self.client.open_content(id, chat_id, message_id).await?)
+    }
+}
