@@ -123,6 +123,9 @@
           ./integration/networks/src
           ./integration/networks/tests
           ./third_party/tdlib-rs/tdlib-rs/tl
+          # Non-Rust files the crates compile in (include_str!/include_bytes!).
+          ./crates/webpush/tests/vectors.json
+          ./crates/mock-network/samples
         ];
         src = pkgs.lib.fileset.toSource {
           root = ./.;
