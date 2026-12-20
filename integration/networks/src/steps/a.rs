@@ -850,17 +850,19 @@ pub async fn pages_to_first(w: &mut World, a: Args) -> Result<()> {
 }
 
 /// The poll asking `question` in A's chats where it was sent (else the chat
-/// with B): its chat and message.
+/// with B): its chat and message. B's poll may still be on its way.
 pub async fn find_poll(w: &World, question: &str) -> Result<(String, crm_chat_core::Message)> {
     let chat_ref = w.sent_in.get(question).cloned().unwrap_or(ChatRef::Direct);
     let chat = w.a_chat(&chat_ref).await?;
-    let history = w.history(&chat).await?;
-    history
-        .into_iter()
-        .rev()
-        .find(|m| m.poll.as_ref().is_some_and(|p| w.is(&p.question, question)))
-        .map(|m| (chat.clone(), m))
-        .ok_or_else(|| anyhow!("no poll {question:?} in {chat}"))
+    crate::eventually!(crate::world::ARRIVAL, {
+        let history = w.history(&chat).await?;
+        history
+            .into_iter()
+            .rev()
+            .find(|m| m.poll.as_ref().is_some_and(|p| w.is(&p.question, question)))
+            .map(|m| (chat.clone(), m))
+            .ok_or_else(|| anyhow!("no poll {question:?} in {chat}"))
+    })
 }
 
 pub async fn votes(w: &mut World, a: Args, count: usize) -> Result<()> {
