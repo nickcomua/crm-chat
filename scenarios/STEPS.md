@@ -324,7 +324,7 @@ and A's typing and online status.
 | `A receives a {kind} from B in {chat}` | an incoming message whose `media.kind` is that kind | the bubble shows that kind (img, Play video, the waveform, the circle, the file name) |
 | `A receives a voice message of {n} seconds from B in {chat}` | that kind, `duration` within ±1 s | the length by the waveform |
 | `A receives an album of {n} photos from B in {chat}` | {n} messages sharing one `album` id | one grouped bubble with {n} photos |
-| `{msg} downloads whole, with the bytes B sent` | `file(A, file_id)` gives a file whose hash equals the sample's | the page's file loads; the saved copy's hash matches |
+| `{msg} downloads whole, with the bytes B sent` | `file(A, file_id)` gives a file whose hash equals the sample's (a photo on a network that re-encodes photos, `keeps_photo_bytes` false: a picture of the same size) | the page's file loads; the saved copy's hash matches |
 | `{msg} has the caption {text}` | the message's `text` | the text under the media |
 | `{msg} belongs to the pack {text}` | the sticker's set | the pack it opens |
 | `A sees download progress for {msg}` / `A sees upload progress for {msg}` | `Progress` events between 0 and 100% | the ring or bar on the bubble |
@@ -340,7 +340,7 @@ and A's typing and online status.
 | `B does not have {text}` | none at B for the quiet period; while B is offline and its side cannot be read, nothing reaches it (checked when it comes back) | the mock got none |
 | `B receives {text} as a reply to {text}` / `as a comment on {text}` | its reply target / comment thread | the mock's record of the send |
 | `B receives {text} marked forwarded` / `sent without sound` | the forward origin / the silent flag | the same |
-| `B receives a {kind}` (`of {n} seconds`, `from the pack {text}`) / `with the bytes A sent` | the kind (length, pack) / the hash | the mock's upload |
+| `B receives a {kind}` (`of {n} seconds`, `from the pack {text}`) / `with the bytes A sent` | the kind (length, pack) / the hash (a re-encoded photo: its size, as above) | the mock's upload |
 | `B receives the poll {text} with the options {text}` | the poll's question and options | the same |
 | `B sees {msg} edited to {text}` / `B no longer has {msg}` | `Peer::received` | the mock's record |
 | `B sees {text} as bold in {msg}` | the entity at B | the mock's record of the entities sent |

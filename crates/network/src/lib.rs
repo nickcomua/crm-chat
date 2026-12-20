@@ -367,6 +367,14 @@ pub trait Network: MaybeSendSync {
         false
     }
 
+    /// A photo arrives with the bytes sent. A network that re-encodes
+    /// photos (Telegram makes every one a JPEG of its own) answers false:
+    /// the photo arrives as the same picture, of the same size, not the
+    /// same file. Other files keep their bytes everywhere.
+    fn keeps_photo_bytes(&self) -> bool {
+        true
+    }
+
     /// `SendOptions::silent` is honoured: the other side gets no sound
     /// (`silent`).
     fn sends_silently(&self) -> bool {
