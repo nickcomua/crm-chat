@@ -410,6 +410,21 @@ impl Live {
             }
             Update::ChatRemoved { .. } => Vec::new(),
             // A history chunk may touch any chat: every row again.
+            Update::Progress {
+                file_id,
+                done,
+                total,
+                upload,
+            } => match i32::try_from(file_id) {
+                Ok(file_id) => vec![core::LiveEvent::Progress {
+                    file_id,
+                    done: i64::try_from(done).unwrap_or(i64::MAX),
+                    total: i64::try_from(total).unwrap_or(i64::MAX),
+                    upload,
+                    complete: total > 0 && done >= total,
+                }],
+                Err(_) => Vec::new(),
+            },
             Update::History { .. } => self
                 .whatsapp
                 .chats()
@@ -904,9 +919,20 @@ impl Accounts {
             .read(|db| db.file(i64::from(file_id)))
             .map_err(|error| error.to_string())?
             .ok_or("FILE_NOT_FOUND")?;
+        // The page shows how far it is, under the file's id.
+        let reporting = live.clone();
+        let progress = move |done: u64, total: u64| {
+            reporting.push([core::LiveEvent::Progress {
+                file_id,
+                done: i64::try_from(done).unwrap_or(i64::MAX),
+                total: i64::try_from(total).unwrap_or(i64::MAX),
+                upload: false,
+                complete: total > 0 && done >= total,
+            }]);
+        };
         let path = live
             .whatsapp
-            .download(&chat, &message, &self.dir(id).join(FILES))
+            .download_reporting(&chat, &message, &self.dir(id).join(FILES), progress)
             .await
             .map_err(|error| error.to_string())?;
         Ok(path.to_string_lossy().into_owned())

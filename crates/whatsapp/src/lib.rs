@@ -25,6 +25,7 @@ pub mod model;
 pub mod network;
 mod ogg;
 pub mod page;
+mod progress;
 mod push;
 pub mod qr;
 mod session;
@@ -46,6 +47,7 @@ use whatsapp_rust::{GroupCreateOptions, GroupParticipantOptions};
 
 pub use model::*;
 
+use progress::Counting;
 use session::{store_error, Inner};
 use store::MessageRow;
 
@@ -486,17 +488,13 @@ impl WhatsApp {
         if let Some(context) = self.quote(chat_id, reply_to)? {
             options = options.with_context_info(Box::new(context));
         }
-        let client = self.ready_client().await?;
-        let upload = client
-            .upload(data, MediaType::Image, Default::default())
-            .await
-            .map_err(wa_error)?;
+        let (id, upload) = self.upload(chat_id, data, MediaType::Image).await?;
         let mut message = media::image_message(upload, options);
         if let Some(image) = message.image_message.as_option_mut() {
             image.width = u32::try_from(size.width).ok();
             image.height = u32::try_from(size.height).ok();
         }
-        self.send(chat_id, message).await
+        self.send_as(chat_id, message, Some(id)).await
     }
 
     /// Sends any file as a document, under its own file name.
@@ -524,12 +522,8 @@ impl WhatsApp {
         if let Some(context) = self.quote(chat_id, reply_to)? {
             options = options.with_context_info(Box::new(context));
         }
-        let client = self.ready_client().await?;
-        let upload = client
-            .upload(data, MediaType::Document, Default::default())
-            .await
-            .map_err(wa_error)?;
-        self.send(chat_id, media::document_message(upload, options))
+        let (id, upload) = self.upload(chat_id, data, MediaType::Document).await?;
+        self.send_as(chat_id, media::document_message(upload, options), Some(id))
             .await
     }
 
@@ -553,12 +547,8 @@ impl WhatsApp {
         if let Some(context) = self.quote(chat_id, reply_to)? {
             options = options.with_context_info(Box::new(context));
         }
-        let client = self.ready_client().await?;
-        let upload = client
-            .upload(data, MediaType::Audio, Default::default())
-            .await
-            .map_err(wa_error)?;
-        self.send(chat_id, media::audio_message(upload, options))
+        let (id, upload) = self.upload(chat_id, data, MediaType::Audio).await?;
+        self.send_as(chat_id, media::audio_message(upload, options), Some(id))
             .await
     }
 
@@ -590,12 +580,8 @@ impl WhatsApp {
         if let Some(context) = self.quote(chat_id, reply_to)? {
             options = options.with_context_info(Box::new(context));
         }
-        let client = self.ready_client().await?;
-        let upload = client
-            .upload(data, MediaType::Video, Default::default())
-            .await
-            .map_err(wa_error)?;
-        self.send(chat_id, media::video_message(upload, options))
+        let (id, upload) = self.upload(chat_id, data, MediaType::Video).await?;
+        self.send_as(chat_id, media::video_message(upload, options), Some(id))
             .await
     }
 
@@ -626,12 +612,8 @@ impl WhatsApp {
         if let Some(context) = self.quote(chat_id, reply_to)? {
             options = options.with_context_info(Box::new(context));
         }
-        let client = self.ready_client().await?;
-        let upload = client
-            .upload(data, MediaType::Audio, Default::default())
-            .await
-            .map_err(wa_error)?;
-        self.send(chat_id, media::audio_message(upload, options))
+        let (id, upload) = self.upload(chat_id, data, MediaType::Audio).await?;
+        self.send_as(chat_id, media::audio_message(upload, options), Some(id))
             .await
     }
 
@@ -813,6 +795,20 @@ impl WhatsApp {
         message_id: &str,
         dir: &Path,
     ) -> Result<PathBuf, Error> {
+        self.download_reporting(chat_id, message_id, dir, |_, _| {})
+            .await
+    }
+
+    /// [`download`](Self::download), telling `progress` how many bytes of
+    /// how many (0 when WhatsApp does not say) have come, as they come. A
+    /// file already downloaded reports nothing.
+    pub async fn download_reporting(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+        dir: &Path,
+        progress: impl Fn(u64, u64) + Send + 'static,
+    ) -> Result<PathBuf, Error> {
         let client = self.ready_client().await?;
         let row = self.message_row(chat_id, message_id)?;
         let message = codec::message_decode(&row.body).map_err(wa_error)?;
@@ -834,6 +830,9 @@ impl WhatsApp {
             return Err(Error::NoMedia);
         };
         let path = dir.join(file_name(message_id, &media));
+        // One download per file: another one of it may be writing it now.
+        let lock = self.inner.download_lock(&path);
+        let _writing = lock.lock().await;
         if let Ok(existing) = std::fs::metadata(&path) {
             if media.size == 0 || existing.len() == media.size {
                 return Ok(path);
@@ -842,9 +841,15 @@ impl WhatsApp {
         std::fs::create_dir_all(dir).map_err(|error| io_error(dir, error))?;
         let partial = path.with_extension("part");
         let file = std::fs::File::create(&partial).map_err(|error| io_error(&partial, error))?;
-        let result = client
-            .download_to_writer(downloadable, file, DownloadLimits::default())
-            .await;
+        // Boxed: proving the download Send is deep, and callers need not
+        // repeat it.
+        let downloading: std::pin::Pin<Box<dyn std::future::Future<Output = _> + Send + '_>> =
+            Box::pin(client.download_to_writer(
+                downloadable,
+                Counting::new(file, media.size, progress),
+                DownloadLimits::default(),
+            ));
+        let result = downloading.await;
         if let Err(error) = result {
             let _ = std::fs::remove_file(&partial);
             return Err(wa_error(error));
@@ -883,8 +888,65 @@ impl WhatsApp {
         Ok(Some(build_quote_context(reply_to, &author, &quoted)))
     }
 
+    /// Encrypts and uploads media for a message to `chat_id`, reporting how
+    /// far it is ([`Update::Progress`]) under the file number the message's
+    /// media will have: the message's id is chosen here, before it exists.
+    async fn upload(
+        &self,
+        chat_id: &str,
+        data: Vec<u8>,
+        media_type: MediaType,
+    ) -> Result<(MessageId, whatsapp_rust::upload::UploadResponse), Error> {
+        let client = self.ready_client().await?;
+        let id = client.generate_message_id();
+        let file_id = self
+            .inner
+            .store
+            .write(|db| db.file_id(chat_id, id.as_str()))
+            .map_err(store_error)?;
+        let (ciphertext, info) = tokio::task::spawn_blocking(move || {
+            let mut ciphertext = Vec::with_capacity(data.len() + 64);
+            whatsapp_rust::wacore::upload::encrypt_media_streaming(
+                data.as_slice(),
+                &mut ciphertext,
+                media_type,
+            )
+            .map(|info| (ciphertext, info))
+        })
+        .await
+        .map_err(wa_error)?
+        .map_err(wa_error)?;
+        let inner = Arc::downgrade(&self.inner);
+        let report = move |done: u64, total: u64| {
+            if let Some(inner) = inner.upgrade() {
+                inner.emit(Update::Progress {
+                    file_id,
+                    done,
+                    total,
+                    upload: true,
+                });
+            }
+        };
+        let source = progress::Sending::new(ciphertext, Arc::new(report));
+        let uploaded = client
+            .upload_stream(source, info, media_type)
+            .await
+            .map_err(wa_error)?;
+        Ok((id, uploaded))
+    }
+
     /// Sends a message and keeps it as sent.
     async fn send(&self, chat_id: &str, message: wa::Message) -> Result<Message, Error> {
+        self.send_as(chat_id, message, None).await
+    }
+
+    /// [`send`](Self::send) under the message id `id` when it is chosen.
+    async fn send_as(
+        &self,
+        chat_id: &str,
+        message: wa::Message,
+        id: Option<MessageId>,
+    ) -> Result<Message, Error> {
         let client = self.ready_client().await?;
         let jid = parse_chat(chat_id)?;
         let own = self.inner.own();
@@ -895,7 +957,14 @@ impl WhatsApp {
             .store
             .write(|db| db.ensure_chat(chat_id, kind))
             .map_err(store_error)?;
-        let sent = client.send_message(jid, message).await.map_err(wa_error)?;
+        let mut options = whatsapp_rust::SendOptions::default();
+        if let Some(id) = id {
+            options = options.with_message_id(id);
+        }
+        let sent = client
+            .send(whatsapp_rust::SendRequest::new(&jid, message).with_options(options))
+            .await
+            .map_err(wa_error)?;
         // Written to the socket is not taken by the server: an account closed
         // at once could lose it.
         if let Some(Some(code)) = self

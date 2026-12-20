@@ -89,6 +89,9 @@ pub struct Inner {
     read_elsewhere: Mutex<HashMap<String, ReadElsewhere>>,
     /// What the server acknowledged of what this account sent.
     pub(crate) acks: Arc<Acks>,
+    /// Per file, the download writing it now: a second ask for the same
+    /// file waits for it, then finds the file whole.
+    downloads: Mutex<HashMap<PathBuf, Weak<tokio::sync::Mutex<()>>>>,
     /// Group subjects and channel names were fetched since the last start.
     titles_fetched: AtomicBool,
 }
@@ -132,7 +135,10 @@ impl Acks {
         if ack.class.as_deref() != Some("message") {
             return;
         }
-        let mut seen = self.seen.lock().unwrap_or_else(|poison| poison.into_inner());
+        let mut seen = self
+            .seen
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         if seen.len() >= ACKS_KEPT {
             seen.pop_front();
         }
@@ -200,6 +206,7 @@ impl Inner {
             titles_fetched: AtomicBool::new(false),
             read_elsewhere: Mutex::new(HashMap::new()),
             acks: Arc::new(Acks::default()),
+            downloads: Mutex::new(HashMap::new()),
         })
     }
 
@@ -222,6 +229,21 @@ impl Inner {
             .unwrap_or_else(|poison| poison.into_inner())
             .get(chat_id)
             .is_some_and(|read| read.covers(id, ts))
+    }
+
+    /// The lock a download of the file at `path` holds while it writes it.
+    pub(crate) fn download_lock(&self, path: &std::path::Path) -> Arc<tokio::sync::Mutex<()>> {
+        let mut downloads = self
+            .downloads
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        downloads.retain(|_, lock| lock.strong_count() > 0);
+        if let Some(lock) = downloads.get(path).and_then(Weak::upgrade) {
+            return lock;
+        }
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        downloads.insert(path.to_owned(), Arc::downgrade(&lock));
+        lock
     }
 
     pub fn emit(&self, update: Update) {
@@ -719,7 +741,10 @@ mod tests {
         assert!(!read.covers("same second", 100), "may have come after");
         assert!(!read.covers("newer", 101));
         read.read(&[], 50);
-        assert!(read.covers("older", 99), "an earlier receipt moves nothing back");
+        assert!(
+            read.covers("older", 99),
+            "an earlier receipt moves nothing back"
+        );
     }
 
     fn ack(id: &str, class: &str, error: Option<&str>) -> ServerAck {

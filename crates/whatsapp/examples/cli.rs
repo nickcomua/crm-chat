@@ -380,6 +380,15 @@ fn print_update(update: &Update) {
             Some(progress) => println!("history: {chats} chats, {messages} messages ({progress}%)"),
             None => println!("history: {chats} chats, {messages} messages"),
         },
+        Update::Progress {
+            file_id,
+            done,
+            total,
+            upload,
+        } => {
+            let way = if *upload { "up" } else { "down" };
+            println!("file {file_id}: {done} of {total} bytes {way}");
+        }
     }
 }
 

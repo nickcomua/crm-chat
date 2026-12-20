@@ -335,6 +335,15 @@ pub enum Update {
     ChatRemoved {
         chat_id: String,
     },
+    /// How far a message's media has gone up: `done` of `total` bytes, under
+    /// the file number its message's media has (`upload`; downloads are
+    /// reported by the page, which starts them).
+    Progress {
+        file_id: i64,
+        done: u64,
+        total: u64,
+        upload: bool,
+    },
     /// History arrived from the phone: after linking, or for
     /// [`crate::WhatsApp::load_older`]. `progress` is the phone's percentage
     /// when it says one.

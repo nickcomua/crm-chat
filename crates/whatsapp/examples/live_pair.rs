@@ -50,7 +50,10 @@ fn chat_of(update: &Update) -> Option<&str> {
         | Update::Receipt { chat_id, .. }
         | Update::ChatRemoved { chat_id } => Some(chat_id),
         Update::Chat { chat } => Some(&chat.id),
-        Update::Login(_) | Update::Connection(_) | Update::History { .. } => None,
+        Update::Login(_)
+        | Update::Connection(_)
+        | Update::History { .. }
+        | Update::Progress { .. } => None,
     }
 }
 
@@ -148,6 +151,12 @@ fn describe(update: &Update) -> String {
         } => {
             format!("history chunk: {chats} chats, {messages} messages, progress {progress:?}")
         }
+        Update::Progress {
+            file_id,
+            done,
+            total,
+            upload,
+        } => format!("file {file_id}: {done} of {total} bytes (upload: {upload})"),
         Update::Connection(connection) => format!("connection {connection:?}"),
         Update::Login(step) => format!("login {step:?}"),
     }
