@@ -230,8 +230,12 @@ export class World {
     // (desktop/src/mock.rs); the driver hands the app its own environment.
     process.env.CRM_CHAT_MOCK_PORT = String(this.options.port)
     process.env.CRM_CHAT_MOCK_ROOT = this.mockRoot
-    // Now and then (more often in the build sandbox) the app's page never
-    // loads; the app is started again, twice at most.
+    // Now and then (about one start in ten in the build sandbox) the app
+    // closes WebKit's automation connection as it starts, which the driver
+    // sees at once; more rarely its page never loads. The app is started
+    // again: four times at most for a lost session, which costs seconds,
+    // twice for a page that never loaded, which costs a minute each.
+    let slow = 0
     for (let attempt = 1; ; attempt += 1) {
       try {
         if (this.shell === undefined) {
@@ -241,7 +245,10 @@ export class World {
         }
         break
       } catch (error) {
-        if (attempt >= 3 || !/did not load/.test(String(error?.message))) throw error
+        const message = String(error?.message)
+        if (!/did not load/.test(message)) throw error
+        if (!/automation session/.test(message)) slow += 1
+        if (attempt >= 5 || slow >= 3) throw error
         console.error(`integration-test-ui: the app's page did not load; starting it again (${attempt})`)
         if (this.shell !== undefined) await this.shell.quit().catch(() => undefined)
       }
