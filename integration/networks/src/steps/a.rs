@@ -252,21 +252,23 @@ pub async fn reads(w: &mut World, a: Args) -> Result<()> {
             Ok(())
         });
     }
+    // A chat marked unread by hand: reading it clears the mark, as the
+    // shells do on opening it (not in ghost mode, where nothing is told).
+    // Looked at first: the client may clear its own mark on reading, but
+    // not the network's.
+    let marks = w.a.mark_unread().filter(|_| !w.ghost);
+    let marked = match marks {
+        Some(_) => w
+            .previews()
+            .await?
+            .iter()
+            .any(|row| row.id == chat && row.marked_unread),
+        None => false,
+    };
     let history = w.history(&chat).await?;
     w.a.mark_read(&w.aid, &chat, &incoming(&history)).await?;
-    // Reading a chat marked unread by hand clears the mark, as the shells
-    // do on opening it (not in ghost mode, where nothing is told).
-    if !w.ghost {
-        if let Some(marks) = w.a.mark_unread() {
-            let marked = w
-                .previews()
-                .await?
-                .iter()
-                .any(|row| row.id == chat && row.marked_unread);
-            if marked {
-                marks.set_chat_read(&w.aid, &chat, true).await?;
-            }
-        }
+    if let (Some(marks), true) = (marks, marked) {
+        marks.set_chat_read(&w.aid, &chat, true).await?;
     }
     Ok(())
 }
