@@ -460,6 +460,40 @@ test('a failed send puts the text back in the composer', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test("a sent message shows in an empty chat when Telegram's Sent comes before the send's reply", () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(signedIn)
+      .send(Message.ClickedChat({ id: 'first:1' }))
+      .resolve(LoadPresence, quiet)
+      .resolve(LoadHistory, Message.LoadedHistory({ id: 'first:1', lines: [] }))
+      .send(Message.UpdatedDraft({ value: 'first words' }))
+      .send(Message.ClickedSend())
+      .keepPending(SendMessage)
+      .send(
+        Message.ReceivedLive({
+          accountId: 'first',
+          events: [
+            LiveEvent.Sent({
+              chatId: 'first:1',
+              oldId: '901',
+              line: { id: '1048576', text: 'first words', mine: true, time: '12:01' },
+            }),
+          ],
+        }),
+      )
+      .resolve(
+        SendMessage,
+        Message.SentMessage({
+          id: 'first:1',
+          line: { id: '901', text: 'first words', mine: true, time: '12:01', sending: true },
+        }),
+      )
+    const face = s.model.faces.find(item => item.id === 'first:1')
+    expect(face?.lines.map(item => [item.id, item.text])).toEqual([['1048576', 'first words']])
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('a chat keeps its draft across chat switches and saves it to Telegram', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
