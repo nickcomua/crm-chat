@@ -233,6 +233,12 @@ impl Client {
     /// them: the account notices, and connects again by itself.
     #[cfg(feature = "testing")]
     pub(crate) fn drop_connections(&self) {
+        self.close_sockets();
+    }
+
+    /// Closes both sockets: the device's network changed, and they may
+    /// lead nowhere now. The account connects again.
+    pub(crate) fn close_sockets(&self) {
         self.mailbox.close();
         self.e2ee.close();
     }

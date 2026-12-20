@@ -160,6 +160,9 @@ struct Live {
     work: tokio::sync::RwLock<()>,
     /// The account is being removed: that work stops.
     ended: watch::Sender<bool>,
+    /// Told when the device's network changed: a connection waiting to
+    /// be tried again is tried now.
+    retry_now: Arc<Notify>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -361,6 +364,7 @@ impl Live {
             times: Mutex::new(HashMap::new()),
             work: tokio::sync::RwLock::new(()),
             ended: watch::Sender::new(false),
+            retry_now: Arc::new(Notify::new()),
         }
     }
 
@@ -720,9 +724,9 @@ async fn keep_open(
                         );
                         live.trouble(format!("{} The app keeps trying.", error.for_person()));
                         live.connection(core::Connection::WaitingForNetwork);
+                        let retry_now = live.retry_now.clone();
                         drop(live);
-                        tokio::time::sleep(wait).await;
-                        wait = (wait * 2).min(RETRY_LAST);
+                        wait = pause(&retry_now, wait).await;
                         continue;
                     }
                 }
@@ -757,8 +761,20 @@ async fn keep_open(
         if opened.elapsed() > STABLE {
             wait = RETRY_FIRST;
         }
-        tokio::time::sleep(wait).await;
-        wait = (wait * 2).min(RETRY_LAST);
+        let Some(retry_now) = live.upgrade().map(|live| live.retry_now.clone()) else {
+            return;
+        };
+        wait = pause(&retry_now, wait).await;
+    }
+}
+
+/// Waits `wait` before the next try, or less when the network changed
+/// (`retry_now`); the next wait, doubled, or the first again after a
+/// change.
+async fn pause(retry_now: &Notify, wait: Duration) -> Duration {
+    tokio::select! {
+        () = tokio::time::sleep(wait) => (wait * 2).min(RETRY_LAST),
+        () = retry_now.notified() => RETRY_FIRST,
     }
 }
 
@@ -820,6 +836,17 @@ impl Accounts {
 
     pub(crate) fn dir(&self, id: &str) -> PathBuf {
         self.root.join(id)
+    }
+
+    /// The device's network changed: a standing connection is opened again
+    /// on the new one, and one waiting to be tried again is tried now.
+    pub async fn network_changed(&self, id: &str) -> Result<(), String> {
+        let live = self.live(id).await?;
+        if let Ok(client) = live.client() {
+            client.close_sockets();
+        }
+        live.retry_now.notify_one();
+        Ok(())
     }
 
     /// Account `id`'s client, while it is connected.
@@ -1774,6 +1801,23 @@ mod tests {
         until(&accounts, core::Connection::WaitingForNetwork).await;
         until(&accounts, core::Connection::Ready).await;
         assert_eq!(messenger.asked(), 4);
+        accounts.close().await;
+        std::fs::remove_dir_all(root).expect("cleans up");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_changed_network_is_tried_at_once() {
+        let root = saved_account("a");
+        let messenger = Messenger::new(&[offline()]);
+        let accounts = messenger.accounts(&root);
+        accounts.restore().await.expect("restores");
+        until(&accounts, core::Connection::WaitingForNetwork).await;
+        // A few failures in: the next try is a while off.
+        tokio::time::sleep(Duration::from_secs(100)).await;
+        let before = messenger.asked();
+        accounts.network_changed("a").await.expect("told");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(messenger.asked(), before + 1);
         accounts.close().await;
         std::fs::remove_dir_all(root).expect("cleans up");
     }
