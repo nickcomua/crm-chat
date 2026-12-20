@@ -73,8 +73,22 @@ async fn fresh(w: &World, row: &crm_chat_core::ChatPreview) -> Result<()> {
         }
     }
     if row.unread > 0 {
-        let history = w.history(id).await?;
-        w.a.mark_read(&w.aid, id, &incoming(&history)).await?;
+        // Until the row says 0: the network may count the read only once
+        // its server has it, and a message from the scenario before may come
+        // in after the history was read. A count left over would be added
+        // to what the next checks count.
+        for _ in 0..3 {
+            let history = w.history(id).await?;
+            w.a.mark_read(&w.aid, id, &incoming(&history)).await?;
+            let read = eventually!(Duration::from_secs(10), {
+                let now = w.row_of(id).await?;
+                ensure!(now.unread == 0, "{} still shows {} unread", now.title, now.unread);
+                Ok(())
+            });
+            if read.is_ok() {
+                break;
+            }
+        }
     }
     if row.muted {
         if let Some(mute) = w.a.mute() {

@@ -76,22 +76,33 @@ fn describe(row: &ChatPreview) -> String {
     )
 }
 
+/// Where a row sits in the main list, higher first: pinned, then the
+/// newest, then the network's own order. Times are in seconds and most
+/// networks' order is that time too (WhatsApp, Discord, Instagram), so two
+/// chats written to within the same second tie: neither is above the other.
+fn rank(row: &ChatPreview) -> (bool, i32, u128) {
+    (row.pinned, row.date, row.order.parse().unwrap_or(0))
+}
+
 pub async fn is_first(w: &mut World, a: Args) -> Result<()> {
     let chat = a.chat(0)?;
     eventually!(a.bound(), {
         let id = w.a_chat(&chat).await?;
-        let mut rows: Vec<ChatPreview> = w
+        let rows: Vec<ChatPreview> = w
             .previews()
             .await?
             .into_iter()
             .filter(|r| !r.archived)
             .collect();
-        // Pinned first, then the newest.
-        rows.sort_by(|x, y| y.pinned.cmp(&x.pinned).then(y.date.cmp(&x.date)));
-        let first = rows
-            .first()
-            .ok_or_else(|| anyhow!("the main list is empty"))?;
-        ensure!(first.id == id, "{:?} is first, not {chat}", first.title);
+        let ours = rows
+            .iter()
+            .find(|r| r.id == id)
+            .ok_or_else(|| anyhow!("{chat} is not in the main list"))?;
+        // First: no chat above it (a tie, within the same second, is not
+        // above: the network cannot tell them apart).
+        if let Some(above) = rows.iter().find(|r| rank(r) > rank(ours)) {
+            bail!("{:?} is above {chat}", above.title);
+        }
         Ok(())
     })
 }

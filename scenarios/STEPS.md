@@ -264,7 +264,7 @@ and A's typing and online status.
 | `{chat} shows {n} unread` | `chat_previews(A)` row `unread == n` | the row's badge reads n; no badge at 0 |
 | `{chat} is {state}` | the row's `pinned`, `archived`, `marked_unread`, `muted`; `read` is `unread == 0 && !marked_unread` | the row's mark, its list (main or Archive), its badge |
 | `A elsewhere sees {chat} {state}` | the same on the second session's `chat_previews` | the mock's record of the network's state for A |
-| `{chat} is first in the chat list` | first of the main list in `chat_previews(A)` order (pinned first, then by date) | the first row |
+| `{chat} is first in the chat list` | no chat of the main list in `chat_previews(A)` above it (pinned first, then by date, then `order`; chats written within the same second tie, as most networks give seconds) | the first row |
 | `{chat} is in the chat list` / `is not in the chat list` | present / absent in `chat_previews(A)` (main list) | the row shows / does not |
 | `A's chat list lists {chat}` | present in `chat_previews(A)` | the row shows |
 | `A's chat list lists {chat} before A is connected` | after `restore()`, present in `chat_previews(A)` while the connection is not yet Ready | the row shows while the Connection status still shows |
