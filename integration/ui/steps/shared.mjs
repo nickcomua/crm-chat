@@ -1707,7 +1707,7 @@ const votedBy = (mark, user, option, poll) => {
 
 export const sendKind = async (w, kind, chat, megabytes) => {
   if (kind.media === 'voice' && megabytes === undefined) return recordVoice(w, chat, 3)
-  if (kind.media === 'videoNote') throw new Error('not bound in the UI half yet: recording a round video message')
+  if (kind.media === 'videoNote') return recordRound(w, chat, 3)
   if (kind.media === 'sticker') throw new Error('a sticker is sent from the Stickers tab, not as a file')
   await w.open(chat)
   const file = await sampleFile(w, kind, megabytes)
@@ -1717,6 +1717,25 @@ export const sendKind = async (w, kind, chat, megabytes) => {
   const send = w.page.getByRole('dialog').getByRole('button', { name: /^Send/ })
   await delay(500)
   if ((await send.count()) > 0) await send.first().click()
+  w.actionDone = Date.now()
+}
+
+/** Records a round video message: a click turns the record button to video, held and locked it records. */
+const recordRound = async (w, chat, seconds) => {
+  await w.open(chat)
+  const video = w.page.getByRole('button', { name: 'Record video message', exact: true })
+  if ((await video.count()) === 0) await w.page.getByRole('button', { name: 'Record voice message', exact: true }).click()
+  // The shell says so when it cannot record one (a notice that goes).
+  let told = false
+  await eventually(DEFAULT, async () => {
+    if ((await video.count()) > 0) return true
+    told ||= (await w.pageText()).includes('Video messages cannot be recorded here')
+    return { seen: told ? 'the page said: Video messages cannot be recorded here' : 'the record button stays on voice' }
+  }, 'the record button records a round video message')
+  await holdAndLock(w.page, video)
+  await delay(seconds * 1000)
+  await w.page.getByRole('button', { name: 'Send video message' }).click()
+  w.notes.sent = undefined
   w.actionDone = Date.now()
 }
 
