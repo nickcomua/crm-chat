@@ -275,7 +275,12 @@ export const uiOnly = [
   [
     /^A chooses (Edit|Reply) on "([^"]*)"$/u,
     async (w, a) => {
-      const bubble = await bubbleWith(w, a.text(1).replace(/\*\*/g, ''))
+      const text = a.text(1).replace(/\*\*/g, '')
+      const bubble = await bubbleWith(w, text)
+      if (bubble === undefined) {
+        const seen = (await w.thread()).messages.slice(-4).map(m => ({ text: m.text, all: m.all, delivery: m.delivery }))
+        throw new Error(`no bubble with "${text}" in the open chat; its newest show ${JSON.stringify(seen)}`)
+      }
       await w.messageMenu(bubble.id)
       await w.choose(a.text(0))
     },
