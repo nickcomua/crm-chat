@@ -485,7 +485,8 @@ async fn every_login_kind_walks_its_steps() {
     });
     fast(&network);
     assert!(network.restore().await.expect("restored").is_empty());
-    // QR: a fresh code when nobody scans, then approved elsewhere.
+    // QR: a fresh code when nobody scans, then approved elsewhere, then
+    // the account's password, as Telegram asks for it.
     network
         .write(|state| {
             state.world.settings.qr_seconds = 0;
@@ -508,8 +509,18 @@ async fn every_login_kind_walks_its_steps() {
         .expect("approved");
     assert!(matches!(
         network.poll("q").await.expect("poll"),
-        AuthStep::Authorized { .. }
+        AuthStep::Password { .. }
     ));
+    let step = network
+        .submit(
+            "q",
+            LoginInput::Password {
+                password: "hunter2".into(),
+            },
+        )
+        .await
+        .expect("password");
+    assert!(matches!(step, AuthStep::Authorized { .. }));
     // Phone: a wrong code, the code, a wrong password, the password.
     let step = network
         .begin_login(
