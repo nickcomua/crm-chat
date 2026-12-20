@@ -185,7 +185,11 @@ fn consumer_content(bytes: &[u8]) -> Result<Content, Error> {
                 .and_then(|t| t.ancillary)
                 .and_then(|a| a.gif_playback)
                 .unwrap_or(false);
-            let kind = if gif { MediaKind::Animation } else { MediaKind::Video };
+            let kind = if gif {
+                MediaKind::Animation
+            } else {
+                MediaKind::Video
+            };
             media_content(kind, m.video, text(m.caption), None, |b| {
                 let t: mt::VideoTransport = decode(b, "VideoTransport")?;
                 let ancillary = t.ancillary.unwrap_or_default();
@@ -421,9 +425,9 @@ pub fn consumer_bytes(outgoing: &Outgoing<'_>) -> Vec<u8> {
                             1,
                         )),
                         caption: Some(MessageText {
-                        text: Some(media.caption.clone()).filter(|c| !c.is_empty()),
-                        ..Default::default()
-                    }),
+                            text: Some(media.caption.clone()).filter(|c| !c.is_empty()),
+                            ..Default::default()
+                        }),
                     })
                 }
                 MediaKind::Voice | MediaKind::Audio => {
@@ -593,7 +597,10 @@ mod tests {
         let Content::Media { media, caption } = app.content else {
             panic!("not media: {:?}", app.content);
         };
-        assert_eq!((media.kind, caption.as_str()), (MediaKind::Animation, "a caption"));
+        assert_eq!(
+            (media.kind, caption.as_str()),
+            (MediaKind::Animation, "a caption")
+        );
     }
 
     #[test]

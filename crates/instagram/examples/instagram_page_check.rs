@@ -353,11 +353,9 @@ async fn run(root: &Path, list: bool, voice: Option<Vec<u8>>) -> Checked<()> {
         .mark_read("a", &at_a, std::slice::from_ref(&last.id))
         .await?;
     let read = wait(&accounts, "b", &at_b, |event| match event {
-        LiveEvent::Preview { preview } => {
-            crm_chat_core::ReadMark::parse(&preview.read_outbox)
-                .covers(&last.id, i64::from(last.date))
-                .then_some(())
-        }
+        LiveEvent::Preview { preview } => crm_chat_core::ReadMark::parse(&preview.read_outbox)
+            .covers(&last.id, i64::from(last.date))
+            .then_some(()),
         _ => None,
     })
     .await;

@@ -213,8 +213,14 @@ pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
         && crate::provision::provision(
             &dir,
             &config,
-            crate::provision::Account { network: a.as_ref(), id: &a_id },
-            crate::provision::Account { network: b.as_ref(), id: &b_id },
+            crate::provision::Account {
+                network: a.as_ref(),
+                id: &a_id,
+            },
+            crate::provision::Account {
+                network: b.as_ref(),
+                id: &b_id,
+            },
         )
         .await?
     {

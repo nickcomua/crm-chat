@@ -391,12 +391,11 @@ pub async fn ends_session(w: &mut World, _: Args) -> Result<()> {
         .elsewhere
         .clone()
         .ok_or_else(|| anyhow!("the run has no second session of A"))?;
-    let here = w
-        .a
-        .approve_login()
-        .ok_or_else(|| anyhow!("the network has no approveLogin"))?
-        .this_session(&w.aid)
-        .await?;
+    let here =
+        w.a.approve_login()
+            .ok_or_else(|| anyhow!("the network has no approveLogin"))?
+            .this_session(&w.aid)
+            .await?;
     other
         .network
         .approve_login()

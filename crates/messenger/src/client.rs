@@ -80,7 +80,10 @@ pub struct Upload<'a> {
 /// Whether Messenger sends a caption with a file of this kind: with a photo
 /// or a video. Other files go without, and a caption as a message of its own.
 pub fn takes_caption(kind: MediaKind) -> bool {
-    matches!(kind, MediaKind::Photo | MediaKind::Video | MediaKind::Animation)
+    matches!(
+        kind,
+        MediaKind::Photo | MediaKind::Video | MediaKind::Animation
+    )
 }
 
 /// A logged-in Messenger account.

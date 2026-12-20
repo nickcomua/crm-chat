@@ -82,7 +82,12 @@ async fn fresh(w: &World, row: &crm_chat_core::ChatPreview) -> Result<()> {
             w.a.mark_read(&w.aid, id, &incoming(&history)).await?;
             let read = eventually!(Duration::from_secs(10), {
                 let now = w.row_of(id).await?;
-                ensure!(now.unread == 0, "{} still shows {} unread", now.title, now.unread);
+                ensure!(
+                    now.unread == 0,
+                    "{} still shows {} unread",
+                    now.title,
+                    now.unread
+                );
                 Ok(())
             });
             if read.is_ok() {
@@ -1025,10 +1030,9 @@ pub async fn ghost(w: &mut World, _: Args, on: bool) -> Result<()> {
         // it has, or after this long.
         use crm_chat_network::peer::Peer;
         let _ = eventually!(Duration::from_secs(30), {
-            let view = w
-                .b
-                .view(&crm_chat_network::peer::Conversation::Direct)
-                .await?;
+            let view =
+                w.b.view(&crm_chat_network::peer::Conversation::Direct)
+                    .await?;
             ensure!(
                 view.presence != Some(crm_chat_core::Presence::Online),
                 "B still sees A online"

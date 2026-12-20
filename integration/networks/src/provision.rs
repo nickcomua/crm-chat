@@ -47,7 +47,12 @@ pub struct Account<'a> {
 /// Makes what `config` lacks and writes it into `dir`'s `network-half.json`;
 /// answers whether anything was written. What cannot be made is said, not
 /// failed: its scenarios fail as they did.
-pub async fn provision(dir: &Path, config: &Config, a: Account<'_>, b: Account<'_>) -> Result<bool> {
+pub async fn provision(
+    dir: &Path,
+    config: &Config,
+    a: Account<'_>,
+    b: Account<'_>,
+) -> Result<bool> {
     let wants_channel =
         config.channel_links("Test channel").public.is_none() && b.network.joining().is_some();
     let wants_forum = !config.aliases.contains_key("Test forum") && a.network.forums().is_some();
@@ -158,7 +163,13 @@ async fn channel(title: &str, b: &Account<'_>) -> Result<Value> {
         Some(post) => post,
         None => {
             b.network
-                .send_message(b.id, &channel, "crm-chat test post", None, &SendOptions::default())
+                .send_message(
+                    b.id,
+                    &channel,
+                    "crm-chat test post",
+                    None,
+                    &SendOptions::default(),
+                )
                 .await?
         }
     };
@@ -235,7 +246,10 @@ async fn forum(a: &Account<'_>, b: &Account<'_>) -> Result<(String, String)> {
         .create_topic(a.id, &chat, "crm-chat test topic")
         .await
         .context("its topic")?;
-    let invite = a_join.invite_link(a.id, &chat).await.context("its invite link")?;
+    let invite = a_join
+        .invite_link(a.id, &chat)
+        .await
+        .context("its invite link")?;
     b_join
         .join_by_invite(b.id, &invite)
         .await

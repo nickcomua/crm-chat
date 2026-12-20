@@ -401,7 +401,9 @@ pub async fn same_pages(w: &mut World, a: Args) -> Result<()> {
                 .iter()
                 .filter(|k| !those.contains(k))
                 .take(8)
-                .map(|(date, text)| format!("{date} {:?}", text.chars().take(30).collect::<String>()))
+                .map(|(date, text)| {
+                    format!("{date} {:?}", text.chars().take(30).collect::<String>())
+                })
                 .collect()
         };
         bail!(
@@ -1203,7 +1205,9 @@ pub(crate) fn same_file(
 /// A PNG's or a JPEG's width and height, from its header.
 pub(crate) fn picture_size(bytes: &[u8]) -> Option<(u32, u32)> {
     let be16 = |at: usize| -> Option<u32> {
-        Some(u32::from(u16::from_be_bytes(bytes.get(at..at + 2)?.try_into().ok()?)))
+        Some(u32::from(u16::from_be_bytes(
+            bytes.get(at..at + 2)?.try_into().ok()?,
+        )))
     };
     let be32 = |at: usize| -> Option<u32> {
         Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
