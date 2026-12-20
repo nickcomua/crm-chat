@@ -374,6 +374,60 @@ fn key(w: &World, m: &Message) -> (i32, String) {
     (m.date, w.nonce.shown(&m.text).to_owned())
 }
 
+/// A message as both sides can tell it: its date, its text, whether it has
+/// a file.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Seen {
+    date: i32,
+    text: String,
+    media: bool,
+}
+
+/// The messages of `pages` both sides show: a client's kept copy of a
+/// deleted message is its own.
+fn seen(w: &World, pages: &[Vec<Message>]) -> Vec<Seen> {
+    let mut all: Vec<Seen> = pages
+        .iter()
+        .flatten()
+        .filter(|m| !m.deleted)
+        .map(|m| Seen {
+            date: m.date,
+            text: w.nonce.shown(&m.text).to_owned(),
+            media: m.media.is_some(),
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+/// Whether two sides' messages are one: dates a second or two apart (the
+/// sides may be told a time rounded differently), and the same text, or a
+/// file on either (whose text each side makes up).
+fn same_message(a: &Seen, b: &Seen) -> bool {
+    (a.date - b.date).abs() <= 2 && (a.text == b.text || a.media || b.media)
+}
+
+/// What only one side has, the other matched one to one.
+fn unmatched(mine: &[Seen], theirs: &[Seen]) -> (Vec<Seen>, Vec<Seen>) {
+    let mut left: Vec<Option<&Seen>> = theirs.iter().map(Some).collect();
+    let mut only_mine = Vec::new();
+    for m in mine {
+        // The same text first, then any file at about that time.
+        let at = left
+            .iter()
+            .position(|t| t.is_some_and(|t| same_message(m, t) && t.text == m.text))
+            .or_else(|| {
+                left.iter()
+                    .position(|t| t.is_some_and(|t| same_message(m, t)))
+            });
+        match at {
+            Some(at) => left[at] = None,
+            None => only_mine.push(m.clone()),
+        }
+    }
+    (only_mine, left.into_iter().flatten().cloned().collect())
+}
+
 pub async fn same_pages(w: &mut World, a: Args) -> Result<()> {
     let n = a.n(0)? as usize;
     let chat = a.chat(1)?;
@@ -386,23 +440,32 @@ pub async fn same_pages(w: &mut World, a: Args) -> Result<()> {
     let b_id = w.b_chat(&chat).await?;
     let b_pages = pages_of(w.b_other.network.as_ref(), &w.b_other.id, &b_id, n + 1).await?;
     // Ids differ between accounts on some networks: compare dates and texts.
-    let mut mine: Vec<(i32, String)> = a_pages.iter().flatten().map(|m| key(w, m)).collect();
-    let mut theirs: Vec<(i32, String)> = b_pages.iter().flatten().map(|m| key(w, m)).collect();
-    mine.sort();
-    theirs.sort();
-    let oldest = mine
-        .first()
-        .cloned()
-        .ok_or_else(|| anyhow!("A has no pages"))?;
-    theirs.retain(|k| *k >= oldest);
-    if mine != theirs {
-        let only = |these: &[(i32, String)], those: &[(i32, String)]| -> Vec<String> {
+    let mine = seen(w, &a_pages);
+    let (oldest, newest) = match (mine.first(), mine.last()) {
+        (Some(first), Some(last)) => (first.date, last.date),
+        _ => bail!("A has no pages"),
+    };
+    // Over the same time (B's pages were read later, and reach further).
+    let theirs: Vec<Seen> = seen(w, &b_pages)
+        .into_iter()
+        .filter(|s| s.date >= oldest - 2 && s.date <= newest + 2)
+        .collect();
+    let (only_mine, only_theirs) = unmatched(&mine, &theirs);
+    // At the edges the other side's neighbour may fall just outside.
+    let inside = |s: &Seen| s.date > oldest + 2 && s.date < newest - 2;
+    let only_mine: Vec<Seen> = only_mine.into_iter().filter(inside).collect();
+    let only_theirs: Vec<Seen> = only_theirs.into_iter().filter(inside).collect();
+    if !only_mine.is_empty() || !only_theirs.is_empty() {
+        let show = |these: &[Seen]| -> Vec<String> {
             these
                 .iter()
-                .filter(|k| !those.contains(k))
                 .take(8)
-                .map(|(date, text)| {
-                    format!("{date} {:?}", text.chars().take(30).collect::<String>())
+                .map(|s| {
+                    format!(
+                        "{} {:?}",
+                        s.date,
+                        s.text.chars().take(30).collect::<String>()
+                    )
                 })
                 .collect()
         };
@@ -410,8 +473,8 @@ pub async fn same_pages(w: &mut World, a: Args) -> Result<()> {
             "A's last {n} pages have {} messages, B's {} over the same time; only A's: {:?}; only B's: {:?}",
             mine.len(),
             theirs.len(),
-            only(&mine, &theirs),
-            only(&theirs, &mine)
+            show(&only_mine),
+            show(&only_theirs)
         );
     }
     Ok(())
@@ -1247,7 +1310,33 @@ pub(crate) fn picture_size(bytes: &[u8]) -> Option<(u32, u32)> {
 
 #[cfg(test)]
 mod picture_tests {
-    use super::picture_size;
+    use super::{picture_size, unmatched, Seen};
+
+    fn seen(date: i32, text: &str, media: bool) -> Seen {
+        Seen {
+            date,
+            text: text.into(),
+            media,
+        }
+    }
+
+    #[test]
+    fn pages_match_a_second_apart_and_files_by_time() {
+        let mine = [
+            seen(10, "a", false),
+            seen(20, "Mock tune", true),
+            seen(31, "b", false),
+        ];
+        let theirs = [
+            seen(10, "a", false),
+            seen(20, "", true),
+            seen(30, "b", false),
+            seen(40, "c", false),
+        ];
+        let (only_mine, only_theirs) = unmatched(&mine, &theirs);
+        assert!(only_mine.is_empty());
+        assert_eq!(only_theirs, [seen(40, "c", false)]);
+    }
 
     #[test]
     fn a_png_and_a_jpeg_say_their_size() {
