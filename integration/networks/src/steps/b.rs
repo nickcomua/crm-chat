@@ -66,7 +66,26 @@ fn conversation_of(w: &World, message: &MsgRef) -> Result<Conversation> {
 
 pub async fn elsewhere_reads(w: &mut World, a: Args) -> Result<()> {
     let peer = elsewhere(w)?;
-    peer.read(&elsewhere_conversation(w, &a.chat(0)?)?).await?;
+    let chat = a.chat(0)?;
+    let conversation = elsewhere_conversation(w, &chat)?;
+    // What B just sent there may still be on its way to the second session:
+    // give it that long, then read what came.
+    let sent: Vec<String> = w
+        .sent_in
+        .iter()
+        .filter(|(text, to)| **to == chat && w.b_sent_in.contains_key(*text))
+        .map(|(text, _)| text.clone())
+        .collect();
+    let _ = crate::eventually!(crate::world::ARRIVAL, {
+        let messages = peer.received(&conversation).await?;
+        let missing = sent
+            .iter()
+            .filter(|text| !messages.iter().any(|m| !m.outgoing && w.is(&m.text, text)))
+            .count();
+        anyhow::ensure!(missing == 0, "{missing} of B's messages have not come yet");
+        Ok(())
+    });
+    peer.read(&conversation).await?;
     Ok(())
 }
 
