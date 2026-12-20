@@ -7,6 +7,9 @@
 // `pending(reason)`: the step fails when it runs, saying so, and
 // coverage.mjs counts and lists those bindings, so "bound" never means
 // "passes without a check".
+import { createHash } from 'node:crypto'
+import { readFile, readdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { holdAndLock } from '../../driver.mjs'
@@ -730,7 +733,23 @@ export const uiOnly = [
     await w.choose('Save to device')
   }],
   [/^a notice says where it was saved$/u, async w => w.page.locator('button[role=status]').filter({ hasText: 'Saved to' }).first().waitFor({ timeout: DEFAULT })],
-  [/^Downloads has the (document|photo), whole(, within \d+ seconds)?$/u, pending("checking the shell's Downloads")],
+  [/^Downloads has the (document|photo), whole(, within \d+ seconds)?$/u, async (w, a) => {
+    // The bytes B sent, by the mock's record, in a file the shell put in
+    // its Downloads folder (the driver's XDG_DOWNLOAD_DIR).
+    const { marks } = await w.view({ kind: 'direct' }, 'b')
+    const sent = [...marks].reverse().find(m => m.from === w.b && m.kind === a.text(0))
+    if (sent?.sha256 === undefined) throw new Error(`no ${a.text(0)} from B in the mock's record`)
+    const seconds = Number(/\d+/.exec(a.text(1) ?? '')?.[0] ?? 0)
+    const folder = w.shell.dirs.downloads
+    await eventually(seconds > 0 ? seconds * 1000 : DEFAULT, async () => {
+      const names = (await readdir(folder)).filter(name => !name.endsWith('.part'))
+      for (const name of names) {
+        const sha = createHash('sha256').update(await readFile(join(folder, name))).digest('hex')
+        if (sha === sent.sha256) return true
+      }
+      return { seen: names }
+    }, `Downloads has the ${a.text(0)} B sent, whole`)
+  }],
   [/^the browser downloads the document, whole$/u, skipOn(['desktop', 'android'], "the browser's download")],
 ]
 
