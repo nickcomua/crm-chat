@@ -316,10 +316,26 @@ export const uiOnly = [
   }],
   [/^the composer shows it is replying to B$/u, async w => eventually(DEFAULT, async () => /Reply to B|Replying to B|\bB\b/.test(await w.page.locator('.tg-open-chat').textContent()), 'the reply bar')],
   [/^nothing is sent$/u, async w => stays(DEFAULT, async () => (await w.thread()).messages.every(m => !m.mine), 'nothing is sent')],
-  [/^A taps the paper clip$/u, async w => w.page.getByLabel('Attach').click()],
+  [/^A taps the paper clip$/u, async w => {
+    // The paper clip is a label around a hidden file input: a tap clicks
+    // the input, which opens the shell's file picker. The test notes that
+    // click and stops the native picker there (a modal no step could close).
+    await w.page.evaluate(() => {
+      globalThis.__picker = undefined
+      for (const input of document.querySelectorAll('.tg-attach input[type=file]')) {
+        input.addEventListener('click', event => {
+          globalThis.__picker = { multiple: input.multiple }
+          event.preventDefault()
+        }, { once: true })
+      }
+    })
+    await w.page.locator('.tg-attach').click()
+  }],
   [/^the file picker opens, allowing several files$/u, async w => {
-    const multiple = await w.page.locator('input[type=file]').evaluateAll(els => els.some(el => el.multiple))
-    if (!multiple) throw new Error('no file input takes several files')
+    await eventually(DEFAULT, async () => {
+      const picker = await w.page.evaluate(() => globalThis.__picker ?? null)
+      return picker?.multiple === true ? true : { seen: picker }
+    }, 'the file picker opens, taking several files')
   }],
   [/^A sends a (photo|video|GIF) through the paper clip$/u, pending('sending through the paper clip and watching the bubble while it uploads')],
   [/^A's last (photo|video) shows at once while uploading$/u, pending('the sent bubble while uploading')],
