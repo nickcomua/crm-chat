@@ -66,8 +66,7 @@ async fn give_address(w: &mut World) -> Result<()> {
                 .register()
                 .await
                 .map_err(|e| anyhow!("registering a push address: {}", e.text()))?;
-            let keys =
-                Keys::generate().map_err(|e| anyhow!("making push keys: {}", e.text()))?;
+            let keys = Keys::generate().map_err(|e| anyhow!("making push keys: {}", e.text()))?;
             (channel, keys)
         }
     };

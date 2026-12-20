@@ -55,6 +55,16 @@ pub async fn has_chat_with_b(w: &mut World, _: Args) -> Result<()> {
             mute.set_muted(&w.aid, &id, false).await?;
         }
     }
+    // A message pinned before (`B pins a message` leaves it so).
+    if let Some(pins) = w.a.message_pins() {
+        for _ in 0..5 {
+            let Some(pinned) = pins.pinned_message(&w.aid, &id).await? else {
+                break;
+            };
+            pins.set_message_pinned(&w.aid, &id, &pinned.id, false)
+                .await?;
+        }
+    }
     use crm_chat_network::peer::Peer;
     w.b.view(&crm_chat_network::peer::Conversation::Direct)
         .await
@@ -634,23 +644,73 @@ fn search(w: &World) -> Result<&dyn crm_chat_network::Search> {
         .ok_or_else(|| anyhow!("the network has no search"))
 }
 
+/// The texts this scenario sent that a search for `query` should find
+/// (`from_b`: only B's).
+fn searched_for(w: &World, query: &str, from_b: bool) -> Vec<String> {
+    w.sent_in
+        .keys()
+        .filter(|text| text.contains(query) && (!from_b || w.b_sent_in.contains_key(*text)))
+        .cloned()
+        .collect()
+}
+
+/// A real network's search finds a message a few seconds after it was
+/// sent: searches again until it finds all of `texts`, then takes what it
+/// finds.
+async fn search_settled<F, Fut>(
+    w: &World,
+    texts: &[String],
+    search: F,
+) -> Result<Vec<(String, crm_chat_core::Message)>>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<(String, crm_chat_core::Message)>>>,
+{
+    let settled = eventually!(crate::world::ARRIVAL, {
+        let found = search().await?;
+        let missing = texts
+            .iter()
+            .filter(|text| !found.iter().any(|(_, m)| w.is(&m.text, text)))
+            .count();
+        ensure!(missing == 0, "{missing} not found yet");
+        Ok(found)
+    });
+    match settled {
+        Ok(found) => Ok(found),
+        Err(_) => search().await,
+    }
+}
+
 pub async fn searches_chat(w: &mut World, a: Args, _: bool) -> Result<()> {
     let chat = w.a_chat(&a.chat(0)?).await?;
-    let found = search(w)?
-        .search_chat_messages(&w.aid, &chat, a.text(1))
-        .await?;
-    w.found = Some(found.into_iter().map(|m| (chat.clone(), m)).collect());
+    let texts = searched_for(w, a.text(1), false);
+    let search = search(w)?;
+    let found = search_settled(w, &texts, || async {
+        Ok(search
+            .search_chat_messages(&w.aid, &chat, a.text(1))
+            .await?
+            .into_iter()
+            .map(|m| (chat.clone(), m))
+            .collect())
+    })
+    .await?;
+    w.found = Some(found);
     Ok(())
 }
 
 pub async fn searches_all(w: &mut World, a: Args) -> Result<()> {
-    let found = search(w)?.search_messages(&w.aid, a.text(0)).await?;
-    w.found = Some(
-        found
+    let texts = searched_for(w, a.text(0), false);
+    let search = search(w)?;
+    let found = search_settled(w, &texts, || async {
+        Ok(search
+            .search_messages(&w.aid, a.text(0))
+            .await?
             .into_iter()
             .map(|found| (found.chat_id, found.message))
-            .collect(),
-    );
+            .collect())
+    })
+    .await?;
+    w.found = Some(found);
     Ok(())
 }
 
@@ -665,10 +725,17 @@ pub async fn searches_from_b(w: &mut World, a: Args, with_text: bool) -> Result<
         .or(members.first())
         .ok_or_else(|| anyhow!("the member search finds no {name:?}"))?;
     let query = if with_text { a.text(1) } else { "" };
-    let found = search
-        .search_chat_from(&w.aid, &chat, query, Some(&b.id))
-        .await?;
-    w.found = Some(found.into_iter().map(|m| (chat.clone(), m)).collect());
+    let texts = searched_for(w, query, true);
+    let found = search_settled(w, &texts, || async {
+        Ok(search
+            .search_chat_from(&w.aid, &chat, query, Some(&b.id))
+            .await?
+            .into_iter()
+            .map(|m| (chat.clone(), m))
+            .collect())
+    })
+    .await?;
+    w.found = Some(found);
     Ok(())
 }
 

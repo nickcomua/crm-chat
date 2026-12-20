@@ -108,7 +108,7 @@ Given, where it waits for that state.
 
 | Step | Network half | UI half |
 |---|---|---|
-| `A has a chat with B` | `chat_previews(A)` has the private chat with B (test configuration names it); Peer has the chat with A. Leftovers of earlier scenarios are cleared: unread is marked read (`mark_read`), "marked unread" and mute are turned off where the network has them | the mock's chat list has the chat with B |
+| `A has a chat with B` | `chat_previews(A)` has the private chat with B (test configuration names it); Peer has the chat with A. Leftovers of earlier scenarios are cleared: unread is marked read (`mark_read`), "marked unread", mute and a pinned message are turned off where the network has them | the mock's chat list has the chat with B |
 | `A and B are in the group {text}` | both accounts are members of the aliased group | the mock has the group with A and B in it |
 | `A and B are in the forum {text}` | as for a group, a forum with the aliased topic | the mock has the forum |
 | `B is a stranger to A` | B is played by the test configuration's third account, which has never written to A (`@needs:thirdAccount`) | the mock has no chat between A and B |
@@ -153,10 +153,10 @@ Given, where it waits for that state.
 | `A plays {msg}` | `Listened::open_content(A, chat, msg)` (what playing reports; nothing in ghost mode), then the file is downloaded | play it in the thread |
 | `A opens {msg}` | as `A plays`, for a view-once photo: `SecretMedia` | open it (its Open pill) |
 | `A translates {msg} into English` | `Translate` (to English) | the message's Translate |
-| `A searches {chat} for {text}` | `Search` in the chat | the chat's Search, type {text} |
-| `A searches all chats for {text}` | `Search` across chats | the chat list's search, messages section |
-| `A searches {chat} for messages from B` | `Search` in the chat, from B (its member search finds B) | a B message's "Messages from" |
-| `A searches {chat} for {text} from B` | `Search` in the chat, text and from B | "Messages from", then type {text} |
+| `A searches {chat} for {text}` | `Search` in the chat; again for a few seconds until it finds what the scenario sent that matches (a real network indexes a message a moment after it came) | the chat's Search, type {text} |
+| `A searches all chats for {text}` | `Search` across chats (again until it finds what the scenario sent, as above) | the chat list's search, messages section |
+| `A searches {chat} for messages from B` | `Search` in the chat, from B (its member search finds B; again until it finds what the scenario sent, as above) | a B message's "Messages from" |
+| `A searches {chat} for {text} from B` | `Search` in the chat, text and from B (again until it finds what the scenario sent, as above) | "Messages from", then type {text} |
 | `A searches the chat list for B's name` | `Search` for chats by name | type B's name in the chat list's search |
 | `A pages {chat} back {n} pages` | `messages(A, chat, before)` {n} times, each before the oldest so far | scroll up until {n} older pages loaded |
 | `A pages {chat} back to its first message` | `Backfill` (the first message) | the chat menu's Go to first message |
