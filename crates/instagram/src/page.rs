@@ -49,6 +49,14 @@ const OLDER_PAGE: u32 = 60;
 /// At most this many unread chats have their messages counted at a
 /// connect (`Live::count_unread`); the others show one.
 const COUNTED: usize = 20;
+/// The pause before each further page of the chat list at a connect
+/// ([`paced`]): Instagram's inbox loads its next page when the person
+/// scrolls, never all of them in one burst.
+const PAGE_SPACING: Duration = Duration::from_millis(1_200);
+/// The pause before each chat read at a connect to count its unread
+/// messages or to catch it up ([`paced`]), as a person opening a few
+/// chats would.
+const READ_SPACING: Duration = Duration::from_millis(700);
 /// How often a changed chat list is written while the account runs.
 const SAVE_EVERY: Duration = Duration::from_secs(30);
 const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
@@ -305,6 +313,15 @@ struct Live {
     /// network half's `drop_connections`): it ends as dropped, and the
     /// account connects again after the usual wait.
     cut: Arc<Notify>,
+}
+
+/// `base`, give or take: the pause between requests the person did not
+/// ask for one by one, never the same twice, so they do not come at a
+/// machine's even beat. Between 0.8 and 1.6 times `base`, as Discord's
+/// `paced`.
+fn paced(base: Duration) -> Duration {
+    let random = getrandom::u32().expect("the system random source failed");
+    base.mul_f64(0.8 + 0.8 * f64::from(random) / f64::from(u32::MAX))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -770,6 +787,9 @@ impl Live {
         let mut chats = Vec::new();
         let mut cursor: Option<String> = None;
         for _ in 0..CHAT_PAGES {
+            if cursor.is_some() {
+                tokio::time::sleep(paced(PAGE_SPACING)).await;
+            }
             let page = client.chats(cursor.as_deref(), CHAT_PAGE).await?;
             chats.extend(page.chats);
             cursor = page.cursor;
@@ -835,6 +855,7 @@ impl Live {
             .map(|chat| (chat.id.clone(), chat.read_at_ms))
             .collect();
         for (chat_id, read_at) in due {
+            tokio::time::sleep(paced(READ_SPACING)).await;
             let page = match client.history(&chat_id, None, HISTORY_LIMIT).await {
                 Ok(page) => page,
                 Err(error) => {
@@ -875,6 +896,7 @@ impl Live {
         let moved = self.moved(before);
         let mut caught = 0;
         for chat_id in &moved {
+            tokio::time::sleep(paced(READ_SPACING)).await;
             match client.history(chat_id, None, HISTORY_LIMIT).await {
                 Ok(page) => {
                     let events = self.missed(&page.messages);
@@ -2436,6 +2458,21 @@ mod tests {
         assert_eq!(unread_after(&page, 1_000_050_000), 0);
         assert_eq!(unread_after(&page, 0), 4);
         assert_eq!(unread_after(&[], 0), 0);
+    }
+
+    #[test]
+    fn requests_nobody_asked_for_come_at_an_uneven_beat() {
+        let pauses: Vec<_> = (0..64).map(|_| paced(READ_SPACING)).collect();
+        for pause in &pauses {
+            assert!(
+                *pause >= READ_SPACING.mul_f64(0.8) && *pause <= READ_SPACING.mul_f64(1.6),
+                "{pause:?}"
+            );
+        }
+        assert!(
+            pauses.iter().any(|pause| *pause != pauses[0]),
+            "the same pause every time"
+        );
     }
 
     #[test]

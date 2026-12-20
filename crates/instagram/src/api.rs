@@ -70,6 +70,10 @@ pub const LEAVE_THREAD: Operation = Operation {
 pub const CRN: &str = "comet.igweb.PolarisDirectInboxRoute";
 /// A constant of the web client's bundle, sent with every API call.
 pub const ASBD_ID: &str = "359341";
+/// `X-IG-Max-Touch-Points`: `navigator.maxTouchPoints` of a desktop
+/// browser without a touch screen, which both the page's Relay environment
+/// and `PolarisInstajax` send.
+pub const MAX_TOUCH_POINTS: &str = "0";
 /// Where Direct's composer uploads files (`rupload` on the page's domain).
 pub const UPLOAD_HOST: &str = "rupload.instagram.com";
 

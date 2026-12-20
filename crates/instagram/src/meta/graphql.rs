@@ -87,6 +87,12 @@ impl PageRequests {
         &self.page
     }
 
+    /// The page load's web session (`__s`, `WebSession.getId()`): what
+    /// Instagram's `PolarisInstajax` also sends as `X-Web-Session-ID`.
+    pub fn session(&self) -> &str {
+        &self.session
+    }
+
     /// The parameters a request from the page carries: the form of a
     /// GraphQL call, the query string of an upload.
     pub fn params(&self) -> Vec<(String, String)> {

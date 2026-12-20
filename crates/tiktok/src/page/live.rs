@@ -35,6 +35,15 @@ type Later<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 type Greet = dyn Fn(Arc<Im>) -> Later<Result<(Me, Domains)>> + Send + Sync;
 type Listen = dyn Fn(Arc<Im>) -> Later<Result<mpsc::UnboundedReceiver<Event>>> + Send + Sync;
 
+/// `base`, give or take: the pause before a look at TikTok nobody asked for
+/// one by one, never the same twice, so the looks do not come at a
+/// machine's even beat. Between 0.8 and 1.6 times `base`, as Discord's
+/// `paced`.
+pub(crate) fn paced(base: Duration) -> Duration {
+    let random = getrandom::u32().expect("the system random source failed");
+    base.mul_f64(0.8 + 0.8 * f64::from(random) / f64::from(u32::MAX))
+}
+
 /// How often TikTok is asked.
 #[derive(Debug, Clone)]
 pub struct Pace {
@@ -379,11 +388,7 @@ async fn keep_up(live: Weak<Live>) {
                             }
                         }
                     }
-                    if delivers {
-                        pace.pushed
-                    } else {
-                        pace.refresh
-                    }
+                    paced(if delivers { pace.pushed } else { pace.refresh })
                 }
                 Err(Error::LoggedOut) => {
                     // Later starts do not try this login again either.
@@ -484,7 +489,7 @@ impl Live {
             if !more {
                 break;
             }
-            tokio::time::sleep(self.site.pace.between_pages).await;
+            tokio::time::sleep(paced(self.site.pace.between_pages)).await;
         }
         *greeted = true;
         // Not every account has groups on the web: that is no failure. They
@@ -706,7 +711,7 @@ impl Live {
             if found || !more {
                 break;
             }
-            tokio::time::sleep(self.site.pace.between_pages).await;
+            tokio::time::sleep(paced(self.site.pace.between_pages)).await;
         }
         Ok(oldest)
     }

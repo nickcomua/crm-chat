@@ -53,8 +53,9 @@
 //! getNumericValue`, "2" and the sum of its characters). The headers are
 //! `PolarisInstajaxRequestHeader`'s: `X-CSRFToken` (the `csrftoken`
 //! cookie), `X-Instagram-AJAX` (`InstagramWebPushInfo.rollout_hash`, the
-//! same number as `SiteData.server_revision`), `X-IG-App-ID`, `X-ASBD-ID`
-//! and `X-IG-WWW-Claim` (`0` until Instagram sets one).
+//! same number as `SiteData.server_revision`), `X-IG-App-ID`, `X-ASBD-ID`,
+//! `X-IG-WWW-Claim` (`0` until Instagram sets one), `X-Web-Session-ID`
+//! (`WebSession.getId()`, the form's `__s`) and `X-IG-Max-Touch-Points`.
 //!
 //! The page subscribes with Instagram's VAPID key (`BrowserPushPubKey.
 //! appServerKey`, [`VAPID_KEY`]); Sunup's address is made without one,
@@ -208,21 +209,34 @@ fn register_form(
     form
 }
 
-/// The headers `PolarisInstajax` adds to a POST.
-fn register_headers(csrf: Option<String>, page: &PageConfig) -> Vec<(&'static str, String)> {
+/// The headers `PolarisInstajax` adds to a POST, in its order: the CSRF
+/// token, the build, the app, ASBD, the claim, the web session (`session`,
+/// the page load's `__s`) and `navigator.maxTouchPoints`.
+fn register_headers(
+    csrf: Option<String>,
+    page: &PageConfig,
+    session: &str,
+) -> Vec<(&'static str, String)> {
+    let app_id = page
+        .relay_headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("x-ig-app-id"))
+        .map(|(_, value)| value.clone())
+        .unwrap_or_default();
     let mut headers = vec![
         ("x-csrftoken", csrf.unwrap_or_default()),
         ("x-instagram-ajax", page.server_revision.to_string()),
+        ("x-ig-app-id", app_id),
         ("x-asbd-id", crate::api::ASBD_ID.to_owned()),
         ("x-ig-www-claim", "0".to_owned()),
+        ("x-web-session-id", session.to_owned()),
+        (
+            "x-ig-max-touch-points",
+            crate::api::MAX_TOUCH_POINTS.to_owned(),
+        ),
         ("x-requested-with", "XMLHttpRequest".to_owned()),
         ("referer", format!("{ORIGIN}/direct/inbox/")),
     ];
-    for (name, value) in &page.relay_headers {
-        if name.eq_ignore_ascii_case("x-ig-app-id") {
-            headers.push(("x-ig-app-id", value.clone()));
-        }
-    }
     headers.retain(|(_, value)| !value.is_empty());
     headers
 }
@@ -266,7 +280,7 @@ async fn register(client: &Client, address: &PushAddress) -> Result<(), Error> {
     let page = client.page_config()?;
     let http = client.http();
     let form = register_form(address, http.cookie("mid").as_deref(), &page);
-    let headers = register_headers(http.cookie("csrftoken"), &page);
+    let headers = register_headers(http.cookie("csrftoken"), &page, &client.web_session_id()?);
     let url = Url::parse(ORIGIN)
         .and_then(|origin| origin.join(REGISTER_PATH))
         .expect("the register URL");
@@ -569,7 +583,7 @@ mod tests {
 
     #[test]
     fn the_headers_are_the_web_pages() {
-        let headers = register_headers(Some("tok".into()), &page());
+        let headers = register_headers(Some("tok".into()), &page(), "a1b2c3:d4e5f6:g7h8i9");
         let get = |name: &str| {
             headers
                 .iter()
@@ -580,6 +594,20 @@ mod tests {
         assert_eq!(get("x-instagram-ajax"), Some("1059922460"));
         assert_eq!(get("x-ig-app-id"), Some("936619743392459"));
         assert_eq!(get("x-ig-www-claim"), Some("0"));
+        assert_eq!(get("x-web-session-id"), Some("a1b2c3:d4e5f6:g7h8i9"));
+        assert_eq!(get("x-ig-max-touch-points"), Some("0"));
+        let names: Vec<_> = headers.iter().map(|(name, _)| *name).collect();
+        assert_eq!(
+            names[..6],
+            [
+                "x-csrftoken",
+                "x-instagram-ajax",
+                "x-ig-app-id",
+                "x-asbd-id",
+                "x-ig-www-claim",
+                "x-web-session-id"
+            ]
+        );
         assert_eq!(
             get("referer"),
             Some("https://www.instagram.com/direct/inbox/")

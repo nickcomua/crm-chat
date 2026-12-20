@@ -627,3 +627,13 @@ fn every_refusal_has_plain_words() {
     check(refused(4242, "secret"), "code 4242", false);
     check(Error::Protocol("HTTP 500".into()), "may have arrived", true);
 }
+
+#[test]
+fn looks_at_tiktok_at_an_uneven_beat() {
+    let base = std::time::Duration::from_secs(60);
+    let pauses: Vec<_> = (0..64).map(|_| super::live::paced(base)).collect();
+    for pause in &pauses {
+        assert!(*pause >= base.mul_f64(0.8) && *pause <= base.mul_f64(1.6), "{pause:?}");
+    }
+    assert!(pauses.iter().any(|pause| *pause != pauses[0]), "the same pause every time");
+}

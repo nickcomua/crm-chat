@@ -299,6 +299,12 @@ impl Client {
             .ok_or_else(|| Error::Session("not connected: call connect first".into()))
     }
 
+    /// The page load's web session, `X-Web-Session-ID` of `PolarisInstajax`
+    /// (the same as the GraphQL form's `__s`), once `connect` loaded the page.
+    pub(crate) fn web_session_id(&self) -> Result<String, Error> {
+        Ok(self.requests()?.session().to_owned())
+    }
+
     fn requests(&self) -> Result<std::sync::Arc<PageRequests>, Error> {
         self.requests
             .lock()
@@ -329,6 +335,12 @@ impl Client {
                 _ => {}
             }
         }
+        // The page's Relay environment adds `navigator.maxTouchPoints`, 0
+        // on a desktop without a touch screen (`PolarisRelayEnvironment`).
+        headers.push((
+            "x-ig-max-touch-points",
+            crate::api::MAX_TOUCH_POINTS.to_owned(),
+        ));
         let _ = operation;
         headers
     }

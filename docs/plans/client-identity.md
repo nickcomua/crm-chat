@@ -1,6 +1,6 @@
 # Client identity: how each network's own client presents itself, and how ours does
 
-Status: research and changes of 2026-12-20, branch `t3/network-client-identity`.
+Status: research and changes of 2026-12-20, branches `t3/network-client-identity` (Discord, Messenger, Instagram client hints) and `t3/client-identity-research` (Telegram, WhatsApp, Instagram headers and pacing, TikTok, test-run hygiene).
 
 ## Why
 
@@ -30,7 +30,10 @@ Downloads and outputs are kept under `/var/cache/cargo/re/`. They are not in the
   - `accept-ch: viewport-width,dpr,Sec-CH-Prefers-Color-Scheme,Sec-CH-UA-Full-Version-List,Sec-CH-UA-Platform-Version,Sec-CH-UA-Model`
   - `accept-ch-lifetime: 4838400`
 - **Messenger push.** Facebook's push registration is in the logged-in page's bundles, which the anonymous login page does not load (`/sw?s=push` answers 400). So the request is taken from mautrix-meta, read only as a reference and never copied (AGPL): `meta/pkg/messagix/facebook.go` `RegisterPushNotifications`, `httpclient/http.go` `NewHTTPQuery` and `BuildHeaders`, `connector/push.go`, and its PR #351. They are under `mautrix-meta/`. whatsmeow's `push.go` was read for the WhatsApp IQ.
-- **TikTok.** No TikTok traffic: the accounts are blocked. Only our own code was read.
+- **TikTok.** No TikTok traffic: the accounts are blocked. Our own code, and public write-ups and open-source clients (cited where used).
+- **WhatsApp Web,** build 2.3000.1060085773, fetched anonymously from `https://web.whatsapp.com/` (`whatsapp-web/index.html` and the nine scripts it loads, `whatsapp-web/js/`). The protocol library we use, whatsapp-rust 0.8.0 and wacore 0.8.0, was read from the cargo registry. The whatsmeow and Baileys issue trackers and WhatsApp's help pages are cited by URL.
+- **instagram.com,** an anonymous `GET https://www.instagram.com/` and the nine scripts it loads (`instagram-web/`), at a few seconds apart. The Relay environment, `getAsyncHeaders`, `PolarisInstajax` and `WebSession` are in `js/5.js`.
+- **Telegram.** No traffic. The API terms and method pages on core.telegram.org, TDLib's source, and the TDLib, Telethon and Telegram Desktop issue trackers, cited by URL.
 
 ## Discord
 
@@ -187,15 +190,223 @@ Before anyone spends more on Messenger pushes, there is a choice to make:
 - Messenger's Android login and FCM, as mautrix-meta did; or
 - a periodic background connect on Android in place of pushes for Messenger.
 
+## Instagram: request headers and pacing
+
+Client hints are under "Messenger and Instagram" above. This section covers the rest of the request headers, and how often we ask.
+
+### What instagram.com sends
+
+From today's bundle (`instagram-web/js/5.js`):
+
+- **GraphQL (`/graphql/query`)** goes through the page's Relay environment (`PolarisRelayEnvironment`, `RelayFBNetwork`).
+  - From Relay: `X-FB-Friendly-Name`, and `X-Root-Field-Name` only when the query's metadata names one.
+  - From `RelayAPIConfigDefaults.customHeaders`: `X-IG-App-ID: 936619743392459` and `X-IG-D: www`.
+  - From the environment: `X-CSRFToken` (the `csrftoken` cookie), `X-IG-App-ID`, and `X-IG-Max-Touch-Points: String(navigator.maxTouchPoints)`. That is `"0"` on a desktop without a touch screen.
+  - From `getAsyncHeaders`: `X-FB-LSD`, and `X-ASBD-ID` (`BDHeaderConfig.ASBD_ID`, `"359341"`). Two more come only behind switches: `X-FB-Entry-Nonce` (justknob 7189) and `x-suz` (9203).
+- **REST (`PolarisInstajax`,** used for push registration and the `/api/v1/` calls), in this order:
+  - `X-Mid`, only while cookies are not yet confirmed.
+  - `X-CSRFToken`.
+  - `X-Instagram-AJAX`: `InstagramWebPushInfo.rollout_hash`, the same number as `client_revision`. On POSTs only.
+  - `X-IG-App-ID`, then `X-ASBD-ID`.
+  - `X-BLOKS-VERSION-ID`, only when the caller asks and justknob 1126 is on.
+  - `X-IG-WWW-Claim`: the claim Instagram last set (response header `x-ig-set-www-claim`), else `"0"`.
+  - `X-Web-Device-Id`, only if `sendDeviceIdHeader()`.
+  - `X-Web-Session-ID`: `WebSession.getId()`, `<session>:<tab>:<page>`, three 6-character base-36 words. The GraphQL form's `__s` is the same value (`getAsyncParams`, `js/9.js`: `__s=o("WebSession").getId()`).
+  - `X-IG-Max-Touch-Points`, then `X-Requested-With: XMLHttpRequest`.
+- **Realtime.** Messages arrive over the gateway socket (`gateway.instagram.com/ws/lightspeed`, pinged every 10 s). Encrypted chats use `web-chat-e2ee.instagram.com`.
+  - No polling of the inbox was found in the scripts read. The inbox loads its next page of chats as the person scrolls.
+
+### What we sent
+
+- **GraphQL:** everything above except `X-IG-Max-Touch-Points`.
+- **Push registration (Instajax):** no `X-Web-Session-ID` and no `X-IG-Max-Touch-Points`, and the headers in a different order.
+- **At each connect:** up to 10 chat-list pages (500 chats), back to back. Then up to 20 chat histories to count unread messages and catch up the chats the page had open, also back to back.
+  - Discord's catch-up was the same burst before its pacing commit.
+
+### Changes made
+
+- **`X-IG-Max-Touch-Points: 0`** on every GraphQL call (`client.rs` `api_headers`) and on push registration (`api::MAX_TOUCH_POINTS`).
+- **Push registration** sends `X-Web-Session-ID`, which is the page load's `__s` (`PageRequests::session`). Its headers are now in `PolarisInstajax`'s order (test `the_headers_are_the_web_pages`).
+- **The connect is spread out** (`page.rs` `paced`):
+  - each further chat-list page waits about 1.2 s;
+  - each chat read for unread counts or catch-up waits about 0.7 s;
+  - every pause is 0.8 to 1.6 times its base, never the same twice (test `requests_nobody_asked_for_come_at_an_uneven_beat`).
+
+### Gaps left, by detection impact
+
+1. **TLS and HTTP/2 fingerprint.** Another branch is moving this to BoringSSL with Chrome's fingerprint.
+2. **The www-claim is always `"0"`.** We never store `x-ig-set-www-claim`. Only push registration uses Instajax, once per address, so this is minor. A new tab also starts at `"0"`.
+3. **Up to 500 chats at a connect** is more than a person scrolls. Lowering `CHAT_PAGES` would lose older chats from the list, so that is the owner's call.
+4. **Checkpoints** (`checkpoint_required`, `challenge_required`) and **action blocks** (`feedback_required`, "Please wait a few minutes") are what Instagram answers when it scores an account.
+   - instagrapi's advice is "Avoid repeated fresh password logins. Save settings and reuse the same device/session identity", with one IP per account and volume raised "over days, not minutes" ([best practices](https://subzeroid.github.io/instagrapi/latest/usage-guide/best-practices/)).
+   - instaloader warns that "restarting or reinstantiating Instaloader often within short time is prone to cause a 429" ([troubleshooting](https://instaloader.github.io/troubleshooting.html)).
+   - Our login window shows Instagram's own checkpoint page. A test run must never log in again to get past one.
+
 ## TikTok
 
-No traffic: the accounts are blocked. From our code only:
+No traffic: the accounts are blocked. The sources are our code, and public write-ups and open-source clients. Where those sources disagree with each other, it is said.
 
-1. **The signer's environment is a captured Chrome 158 on Linux** (`sign/vectors.rs`), while a session from the login window is WebKitGTK. The window's user agent and hints are kept (`tiktok_login.rs`), but `X-Bogus`, `X-Gnarly` and `X-Dynosaur` describe the Chrome profile.
-2. **The query hard-codes the browser's surroundings:** `screen_width=1920`, `screen_height=1080`, `browser_platform=Linux x86_64`, `browser_language=en-US`, `os=linux` (`web.rs` `common_query`, `login.rs` `passport_query`). These match the signer's profile but may not match the window the person logged in with.
-   - This is left as it is: changing only the query would make it disagree with the signed environment, and it cannot be checked without live traffic.
-3. **The default `sec-ch-ua` for Chrome 158 is right** (`"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"`, as Chromium makes it).
-4. **The block followed test runs** that logged in and out and sent many messages in a short time. TikTok's risk control scores the account's activity more than any one header. Test runs on TikTok should be few and slow.
+### What tiktok.com's web IM client does
+
+- **HTTP:** protobuf POSTs to `im-api(-<region>).tiktok.com`:
+  - `/v2/message/get_by_user_init` (cmd 203, the inbox);
+  - `/v1/message/get_by_conversation` (cmd 301);
+  - sends.
+  - The envelope carries `aid 1988`, `device_id`, an ordered header map with `Web-Sdk-Ms-Token`, and a rising `sequence_id`. Source: catbus, a port of cv-cat's client ([im.ts](https://github.com/cv-cat/catbus/blob/HEAD/src/platforms/tiktok/web/im.ts)).
+- **WebSocket:** `wss://im-ws(-<region>).tiktok.com/ws/v2`, with `aid=1459`, `fpid=9`, and `access_key` = md5(`fpid` + app key + device id + salt).
+- **Signing:** the web SDK wraps `fetch` and appends `X-Dynosaur`, `msToken`, `X-Bogus=1` and `X-Gnarly` (Evil0ctal's [tiktok_sign.py](https://github.com/Evil0ctal/Douyin_TikTok_Download_API/blob/main/src/dtk/signing/native/tiktok_sign.py), from webmssdk 2.0.0.561). Older write-ups compute a real `X-Bogus` per request; the newer SDK puts one only on the socket handshake (`frontierSign`).
+- **Tokens:**
+  - `msToken` is minted by the SDK's report endpoint and rotated through the `x-ms-token` response header, every few requests.
+  - `ttwid` comes as a cookie with the first page, or from `ttwid/check`.
+  - `verifyFp` and `s_v_web_id` are `verify_…` strings the page makes.
+  - The web `device_id` is a random 19-digit number that starts with 7. TikTok-Api uses a random one too; no source shows a registration call for it.
+
+### What we do
+
+The client already follows all of the above:
+
+- `aid` 1988 over HTTP and 1459 on the socket;
+- the same `access_key`;
+- `X-Bogus=1` with `X-Gnarly` and `X-Dynosaur`;
+- `msToken` taken from `x-ms-token` (`web.rs`);
+- the ticket guard on sends (`guard.rs`).
+
+The open points from the first pass still stand: the signer's environment is a Chrome profile while the session may come from WebKitGTK, and the query fixes the screen and platform.
+
+**Pacing before this change:** a look at the inbox every 60 s (every 300 s once the socket has delivered a message), and exactly 1 s between pages. That is a machine's even beat.
+
+### How TikTok scores activity
+
+TikTok publishes no numbers for personal accounts.
+
+- **Message limits.** Rule violations lead to "a restriction on sending direct messages". Strikes "expire from an account's record after 90 days" ([enforcement](https://newsroom.tiktok.com/account-enforcement-system?lang=en-GB)).
+  - A message request cannot be sent if you are banned from messaging, blocked, or the person does not take requests.
+  - Business integrations get "up to 10 messages" per 48 h until the person replies ([Chatfuel](https://chatfuel.com/docs/tiktok/messaging-rules-for-tiktok)). That is business only, but it shows the shape of the limits.
+- **"Maximum number of attempts reached"** limits logins, codes and resets, per device, number, e-mail or IP. It lasts from under an hour to 24 h, and retrying extends it (secondary sources only).
+- **"You're visiting too frequently"** and the slider captcha follow rapid repeated logins, new devices or browsers, and emulators (secondary sources only).
+- **Our block** followed test runs that logged in and out and sent many messages in a short time. All of the above points at that pattern, not at a header.
+
+### Changes made
+
+The inbox look and the pause between pages are now uneven (`page/live.rs` `paced`, 0.8 to 1.6 times their base; test `looks_at_tiktok_at_an_uneven_beat`).
+
+### Recommended pacing once the block lifts
+
+1. **Open the saved session.** Never log in again in a test run, and never log out.
+2. **At most one short run a day.**
+   - Send at most a handful of messages, to the other test account only. That account already follows and has written back, so no message request is involved.
+   - Leave at least 20–60 s between sends, and vary the gap.
+3. **No new-device logins in a row.** If a login is needed, do it once, in the login window, by hand, and wait a day before automated sends.
+
+## WhatsApp
+
+The owner's belief is that WhatsApp has no bot detection. The evidence says otherwise. Nothing shows a ban only for being a library rather than a browser. But WhatsApp checks the client's identity when it connects, scores behaviour, and warns or bans accounts for "unauthorized tools".
+
+### Evidence
+
+- **WhatsApp's own pages:**
+  - "WhatsApp uses both machine learning technology and reports from users to detect and ban accounts that send unwanted automated messages" ([faq 5957850900902049](https://faq.whatsapp.com/5957850900902049)).
+  - "Your account may be temporarily or permanently banned if you link to an unofficial WhatsApp app or website" ([faq 1217634902127718](https://faq.whatsapp.com/1217634902127718)).
+  - A restricted account cannot start chats with new contacts "or use linked devices", and "may also be logged out of some companion devices" ([faq 717472490411581](https://faq.whatsapp.com/717472490411581)).
+  - These were read through search excerpts; the help pages do not render for a fetch.
+- **The 2019 white paper** ("Stopping Abuse"): bans "at registration, during messaging, and in response to user reports", with over 75% "without a recent user report". Its examples include a new account messaging "dozens of recipients who do not have the sender's account in their contacts", and "100 messages in 15 seconds".
+- **whatsmeow and Baileys trackers:**
+  - **"Your account may be at risk … using unauthorized tools",** including accounts that were only replying or idle: [whatsmeow #807](https://github.com/tulir/whatsmeow/issues/807), [#810](https://github.com/tulir/whatsmeow/issues/810) (May 2025), and [Baileys #2658](https://github.com/WhiskeySockets/Baileys/issues/2658) (June 2026, 2 alerts in 700 instances). A Baileys maintainer calls it "mostly a behavioral issue".
+  - **"You have been logged out for using an unofficial app"** (`stream:error 503`): [whatsmeow #561](https://github.com/tulir/whatsmeow/issues/561).
+  - **Bans after bulk sends,** and "blocked again after just 9 messages": [Baileys #2850](https://github.com/WhiskeySockets/Baileys/issues/2850). Also a ban after 5 messages to strangers: [whatsmeow #465](https://github.com/tulir/whatsmeow/issues/465).
+  - **Error 463, a "reach-out timelock" on messages to new contacts,** which counts messages without privacy tokens (`tctoken`) as reaching out: [Baileys #2441](https://github.com/WhiskeySockets/Baileys/issues/2441), [whatsmeow #1197](https://github.com/tulir/whatsmeow/issues/1197).
+  - **Identity checks at connect:**
+    - an old version gets 405 `client_too_old` (whatsmeow #415 … #1164);
+    - Baileys' stale built-in version locked every user out on 30 Nov 2026 ([#2943](https://github.com/WhiskeySockets/Baileys/issues/2943));
+    - `webSubPlatform` `WIN32` or `DARWIN` from a library gets 428 before the QR ([#2677](https://github.com/WhiskeySockets/Baileys/issues/2677)).
+
+### What WhatsApp Web sends, and what we send
+
+From `whatsapp-web/js/3.js`. The device's `UserAgent` comes from `getDeviceInfo` in the web worker, a bundle the page did not load; its values below are whatsmeow's and Baileys', which are taken from the web client.
+
+| Field | WhatsApp Web, Chrome on Linux | Ours (whatsapp-rust 0.8, `session.rs`) |
+|---|---|---|
+| `UserAgent.platform` | `WEB` | `WEB` |
+| `UserAgent.appVersion` | `2.3000.<client_revision>`, now 1060085773 | Fetched from `sw.js` at most once a day; if the fetch fails, the connect fails rather than send an old version. The built-in fallback is 1054751086. |
+| `releaseChannel` | from `getReleaseChannel()` | `RELEASE` |
+| `mcc`/`mnc` | `000`/`000` | `000`/`000` |
+| `osVersion`, `osBuildNumber` | `0.1` (whatsmeow, Baileys) | `0.1.0` |
+| `device` | `Desktop` | `Desktop` |
+| `phoneId` | not set | not set |
+| locale | the browser's | `en`/`US` |
+| `WebInfo.webSubPlatform` | `WEB_BROWSER` | `WEB_BROWSER` |
+| `DeviceProps.os` | `WAWebBrowserInfo().os`: UAParser's OS name, `Linux` | `Linux` |
+| `DeviceProps.version` | the OS version if it is all digits and dots. Linux's is `x86_64`, so none is sent | `0.1.0` (whatsapp-rust's default; the override cannot clear it) |
+| `DeviceProps.platformType` | `CHROME` | `CHROME` |
+| `historySyncConfig` | about a dozen `support*` flags, some behind switches, and `storageQuotaMb` | whatsapp-rust's `default_history_sync_config`, the static flags without the storage quota |
+| WAM telemetry (`w:stats`) | sent | not sent |
+
+### Gaps, by detection impact
+
+1. **Behaviour.** This is what the evidence ties to bans: bulk or quick sends, messages to people who do not have the number, groups made or filled, and blocks or reports from recipients.
+   - Our test runs message only between the owner's own accounts, which know each other, so this risk is low if runs stay small.
+   - whatsapp-rust sends `tctoken` privacy tokens (`features/tctoken.rs`), which keeps messages to known contacts out of the 463 timelock.
+2. **No WAM telemetry.** The web client reports usage statistics and we send none. whatsmeow contributors suspected this behind the "unofficial app" logouts. That is not proven. Sending WAM would mean making up usage data, which this project does not do.
+3. **`DeviceProps.version` `0.1.0`** where WhatsApp Web on Linux sends none. It is sent only when linking and shows nowhere visible. Removing it needs a change to whatsapp-rust: `DevicePropsOverride` can set fields, not clear them.
+4. **`osVersion` `0.1.0`** where whatsmeow and Baileys send `0.1`. Today's worker bundle was not read, so this is not confirmed. Overriding it means replacing whatsapp-rust's `ClientProfile`; that is left until the worker's `getDeviceInfo` is read.
+5. **Locale fixed at `en`/`US`.** WhatsApp Web sends the browser's.
+
+### Changes made
+
+None. The version is not stale: it is read from `sw.js` daily and is fatal if missing. The other mismatches need a change in whatsapp-rust or are unconfirmed. So there was no WhatsApp code change and no live run.
+
+## Telegram
+
+Short, as the owner asked. These are facts with sources, not a reason to throttle tests.
+
+- **Our identity.** Our own api_id (705358, `web/src/telegramApp.ts`) with `device_model` "CRM Chat", `application_version` "0.1.0", `system_language_code` "en", and an empty `system_version`.
+  - TDLib fills an empty `system_version` from the OS ([setTdlibParameters](https://core.telegram.org/tdlib/docs/classtd_1_1td__api_1_1set_tdlib_parameters.html)).
+- **Third-party api_id rules** ([API terms](https://core.telegram.org/api/terms)):
+  - each app must use its own api_id (§2.1);
+  - the title must not contain "Telegram" unless "Unofficial" comes first (§2.3);
+  - no official logo (§2.4);
+  - the app must say it uses the Telegram API (§2.2);
+  - a client that shows channels must show their sponsored messages (§3.3).
+  - The sanction is losing API access after 10 days' notice to the developer (§4).
+  - "All accounts that sign up or log in using unofficial Telegram API clients are automatically put under observation" ([obtaining_api_id](https://core.telegram.org/api/obtaining_api_id)).
+  - A TDLib maintainer calls a ban just for using a third-party app "a false claim" ([td #2940](https://github.com/tdlib/td/issues/2940)).
+- **Logins.** About 5 login attempts per number a day, then a FLOOD error until the next day ([api/auth](https://core.telegram.org/api/auth)).
+  - A new session cannot end other sessions for 24 h (`FRESH_RESET_AUTHORISATION_FORBIDDEN`, [auth.resetAuthorizations](https://core.telegram.org/method/auth.resetAuthorizations)).
+  - A new session can start out "unconfirmed".
+  - TDLib keeps the auth key in its database, so keeping the database is what avoids all of this.
+- **`FLOOD_WAIT_X`** means wait X seconds ([errors](https://core.telegram.org/api/errors)). Telethon: "Nobody knows the exact limits".
+  - For bots, Telegram's limits are one message per second per chat and 20 a minute per group ([bots FAQ](https://core.telegram.org/bots/faq)).
+- **`registerDevice` flood.** The method page lists no limit.
+  - TDLib does not call the server when the token is the same as last time (`DeviceTokenManager.cpp`).
+  - So each call that reached Telegram carried a new address, and the scenario runner does make one: a new push receiver per run, and a new address for each "new address" step (`integration/networks/src/steps/push.rs`).
+  - Keeping the run's push address across runs would avoid it.
+- **Spam limits and freezes.**
+  - Reports from people who got unwanted messages limit an account to messaging its contacts, for days, or for good on repeat ([faq_spam](https://telegram.org/faq_spam)). Check and appeal with @SpamBot.
+  - Since 2025 an account can be **frozen**: read-only, with `FROZEN_METHOD_INVALID` and an appeal link in the app config ([api/auth](https://core.telegram.org/api/auth)).
+- **April 2026:** Telegram started marking some users of unofficial clients to the people they talk to ([Meduza](https://meduza.io/en/news/2026/04/06/telegram-now-flags-accounts-using-unofficial-versions-of-the-app)). It is unclear whether every third-party api_id is marked.
+
+## Test-run hygiene, all networks
+
+What every network above rewards, and what got Discord, Messenger and TikTok accounts logged out or blocked:
+
+1. **Reuse sessions. Never log in again in a run, and never log out a saved session.**
+   - A login is the most watched event on every network: Telegram's daily login limit and 24 h rule, TikTok's "Maximum number of attempts", Instagram's checkpoints, WhatsApp's checks at linking.
+   - Log in by hand, once, in the network's own window, and keep the session.
+2. **One process per session folder.** Two processes on one session diverge (Discord's rotated token).
+3. **Keep each identity stable:** the same browser, user agent, hints, device id and push address as the session was made with.
+   - A new push address per run is what flooded Telegram's `registerDevice`.
+4. **Human timing.**
+   - Pauses that vary (`paced`, 0.8–1.6 times a base), never an even beat.
+   - Seconds between sends, not milliseconds.
+   - Catch-up and history reads spread out as a person opening chats.
+5. **Small runs.**
+   - A handful of messages, between the owner's own accounts that already know each other, with no new contacts, groups or message requests.
+   - At most one live run a day on TikTok, Instagram and Messenger. Discord, a few a day.
+   - Telegram and WhatsApp as their limits allow.
+6. **Quiet hours.** Run when the account's person would be awake in its time zone, not at 4 a.m. for days in a row. An account that never sleeps does not look like a person.
+7. **Stop at the first warning.**
+   - A captcha, a checkpoint, FLOOD_WAIT over a minute, "account at risk", a 401 or a 405.
+   - Stop the run, show the network's own page, and wait a day. Never retry in a loop.
 
 ## What needs the owner
 
@@ -205,3 +416,8 @@ No traffic: the accounts are blocked. From our code only:
 - **Messenger pushes for encrypted chats:** these need the Messenger Android login and FCM, as mautrix-meta found. Deciding on that is the owner's call.
 - **TikTok:** wait out the block, then test with a few slow, human-paced runs only.
 - **Messenger plain-chat pushes:** to check this path, someone must send A a message in a chat that is not encrypted while A is offline. A's `push.json` still names the probe's address from the live check. Nobody listens on it any more, and the next address the app gives replaces it.
+- **WhatsApp has detection.** WhatsApp's own pages and the library trackers show bans and "unauthorized tools" warnings, mostly after bulk sends or messages to strangers, sometimes on idle accounts. Keep WhatsApp runs small and between the owner's own accounts.
+- **WhatsApp identity details** (`DeviceProps.version`, `osVersion`): these need a change in whatsapp-rust (upstream or a fork). Decide whether they are worth that.
+- **Instagram's chat list at a connect:** up to 500 chats, now spread over about 12 s. Decide whether to read fewer, as the web inbox does until the person scrolls.
+- **Telegram test pushes:** keep the scenario runner's push address across runs, so `registerDevice` is not called with a new token each run.
+- **Quiet hours** for live runs (the hygiene list above): decide the hours per account.
