@@ -1264,36 +1264,76 @@ class DesktopShell extends Driver {
    * then gets a real mouse click there. WebDriver's own element click checks
    * the hit before scrolling the element to the bottom edge, so a list that
    * moves in between sends the click to whatever is there instead.
+   *
+   * The page can still move between that check and the click (a message
+   * arriving pushes the thread up, a chat moves to the top of the list,
+   * tabs close up once counted), more often on a loaded machine. So, as
+   * Playwright's hit target check does, the click is guarded: a press that
+   * lands on another element is stopped before the page sees it, and the
+   * click is tried again.
    */
   async click(chain, timeout, button = 0) {
-    const result = await until(timeout, () =>
-      this.run(
-        `(async () => { ${ENGINE};
-          const q = globalThis.__crmq
-          const found = q.single(${json(chain)}, 'enabled')
-          if (found.el === undefined) return found
-          const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()))
-          const box = () => {
+    const deadline = Date.now() + timeout
+    for (;;) {
+      const result = await until(Math.max(0, deadline - Date.now()), () =>
+        this.run(
+          `(async () => { ${ENGINE};
+            const q = globalThis.__crmq
+            const found = q.single(${json(chain)}, 'enabled')
+            if (found.el === undefined) return found
+            const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()))
+            const box = () => {
+              const r = found.el.getBoundingClientRect()
+              return [r.x, r.y, r.width, r.height].map(Math.round).join(',')
+            }
+            await frame()
+            const before = box()
+            await frame()
+            await frame()
+            if (box() !== before) return { wait: 'the element is still moving' }
             const r = found.el.getBoundingClientRect()
-            return [r.x, r.y, r.width, r.height].map(Math.round).join(',')
-          }
-          await frame()
-          const before = box()
-          await frame()
-          await frame()
-          if (box() !== before) return { wait: 'the element is still moving' }
-          const r = found.el.getBoundingClientRect()
-          const x = Math.round(r.x + r.width / 2)
-          const y = Math.round(r.y + r.height / 2)
-          const hit = document.elementFromPoint(x, y)
-          if (hit === null || !(hit === found.el || found.el.contains(hit))) {
-            return { wait: 'another element would receive the click: ' + (hit?.outerHTML ?? 'nothing').slice(0, 120) }
-          }
-          return { x, y }
-        })()`,
-      ),
-    )
-    await this.clickAt(result.x, result.y, button)
+            const x = Math.round(r.x + r.width / 2)
+            const y = Math.round(r.y + r.height / 2)
+            const hit = document.elementFromPoint(x, y)
+            if (hit === null || !(hit === found.el || found.el.contains(hit))) {
+              return { wait: 'another element would receive the click: ' + (hit?.outerHTML ?? 'nothing').slice(0, 120) }
+            }
+            if (globalThis.__crmGuard === undefined) {
+              // One press (down to its click) is checked: the first event
+              // decides, and a miss stops every event of that press.
+              const guard = event => {
+                const target = globalThis.__crmTarget
+                if (target === undefined) return
+                if (target.hit === undefined) target.hit = event.composedPath().includes(target.el)
+                if (!target.hit) {
+                  event.preventDefault()
+                  event.stopImmediatePropagation()
+                }
+              }
+              for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'contextmenu']) {
+                window.addEventListener(type, guard, true)
+              }
+              globalThis.__crmGuard = guard
+            }
+            globalThis.__crmTarget = { el: found.el, hit: undefined }
+            return { x, y }
+          })()`,
+        ),
+      )
+      try {
+        await this.clickAt(result.x, result.y, button)
+      } finally {
+        // Missed: the press landed elsewhere and was stopped.
+        result.missed = await this.raw(
+          'const t = globalThis.__crmTarget; globalThis.__crmTarget = undefined; return t?.hit === false',
+        ).catch(() => false)
+      }
+      if (!result.missed) return
+      if (Date.now() >= deadline) {
+        throw new Error(`timed out after ${timeout}ms: the element moved away as it was clicked: ${JSON.stringify(chain).slice(0, 200)}`)
+      }
+      await delay(100)
+    }
   }
 
   async act(chain, action, value, timeout) {
