@@ -3139,9 +3139,7 @@ export const update = AppDef.update({
     return openChatStep(listSaved($, accountId, chat), chat.id)
   },
   ListedSavedMessages: ($, { accountId, chat }) =>
-    accountId === $.model.selectedAccountId
-      ? listSaved($, accountId, chat)
-      : $,
+    accountId === $.model.selectedAccountId ? listSaved($, accountId, chat) : $,
   // From a topic to its forum's topics, from comments to their post.
   ClickedBack: $ => Topics.back($, threadSteps),
   ClickedMenu: $ =>
