@@ -77,11 +77,11 @@ fn describe(row: &ChatPreview) -> String {
 }
 
 /// Where a row sits in the main list, higher first: pinned, then the
-/// newest, then the network's own order. Times are in seconds and most
-/// networks' order is that time too (WhatsApp, Discord, Instagram), so two
-/// chats written to within the same second tie: neither is above the other.
-fn rank(row: &ChatPreview) -> (bool, i32, u128) {
-    (row.pinned, row.date, row.order.parse().unwrap_or(0))
+/// newest. Times are in seconds, so two chats written to within the same
+/// second tie and neither is above the other: WhatsApp's and Discord's
+/// order is that time, and Telegram's own order may put either first.
+fn rank(row: &ChatPreview) -> (bool, i32) {
+    (row.pinned, row.date)
 }
 
 pub async fn is_first(w: &mut World, a: Args) -> Result<()> {
