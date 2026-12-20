@@ -7,6 +7,7 @@ Feature: Logging in and out
   @needs:loginQr @needs:approveLogin @needs:secondSession
   Scenario: Logging in by a QR code approved on another device
     Given A is logged out
+    And B sends "while A was logged out"
     When A begins logging in by QR code
     Then A is shown a QR code within 60 seconds
     When A elsewhere approves the QR code
