@@ -1027,6 +1027,9 @@ impl Network for MockNetwork {
     fn comments(&self) -> Option<&dyn Comments> {
         Some(self)
     }
+    fn group_admin(&self) -> Option<&dyn GroupAdmin> {
+        Some(self)
+    }
     fn joining(&self) -> Option<&dyn Joining> {
         Some(self)
     }
@@ -2090,6 +2093,83 @@ impl Joining for MockNetwork {
                 chat.members.push(user.clone());
                 chat.users.entry(user).or_default();
             }
+            Ok(())
+        })
+    }
+}
+
+/// A user id as `GroupAdmin` and `Joining::add_member` take it: `b` or
+/// `user:b`.
+fn user_of(user_id: &str) -> &str {
+    user_id.strip_prefix("user:").unwrap_or(user_id)
+}
+
+#[async_trait]
+impl GroupAdmin for MockNetwork {
+    async fn own_user_id(&self, id: &str) -> Result<String> {
+        self.read(|state| Self::signed_in(state, id))?;
+        Ok(format!("user:{A}"))
+    }
+
+    async fn create_group(&self, id: &str, title: &str, members: &[String]) -> Result<Chat> {
+        self.write(|state| {
+            Self::signed_in(state, id)?;
+            for member in members {
+                let user = user_of(member);
+                if ![B, crate::world::C].contains(&user) {
+                    return Err(bad(format!("No user {member}")));
+                }
+            }
+            let key = Self::new_chat_key(state, "group");
+            let mut chat = new_chat(&key, ChatKind::Group, title, A);
+            for member in members {
+                let user = user_of(member).to_owned();
+                if !chat.members.contains(&user) {
+                    chat.members.push(user.clone());
+                    chat.users.entry(user).or_default();
+                }
+            }
+            state.world.seq += 1;
+            chat.last_seq = state.world.seq;
+            state.world.chats.insert(key.clone(), chat);
+            state.refresh(&key);
+            Ok(Chat {
+                id: State::chat_id(Who::device(id), &key, None),
+                title: title.to_owned(),
+                kind: ChatKind::Group,
+            })
+        })
+    }
+
+    async fn leave_group(&self, id: &str, chat_id: &str) -> Result<()> {
+        let (key, _) = self.chat(id, chat_id)?;
+        self.write(|state| {
+            let chat = state.chat(&key)?;
+            if chat.kind != ChatKind::Group {
+                return Err(bad(format!("{chat_id} is not a group")));
+            }
+            if !chat.members.iter().any(|m| m == A) {
+                return Err(bad("A is not in this group"));
+            }
+            state.chat_mut(&key)?.members.retain(|m| m != A);
+            drop_member_event(state, id, &key);
+            Ok(())
+        })
+    }
+
+    async fn delete_group(&self, id: &str, chat_id: &str) -> Result<()> {
+        let (key, _) = self.chat(id, chat_id)?;
+        self.write(|state| {
+            let chat = state.chat(&key)?;
+            if chat.kind != ChatKind::Group {
+                return Err(bad(format!("{chat_id} is not a group")));
+            }
+            if chat.owner != A {
+                return Err(bad("Only the group's owner can delete it"));
+            }
+            // Gone for everyone: A's row goes, then the chat itself.
+            drop_member_event(state, id, &key);
+            state.world.chats.remove(&key);
             Ok(())
         })
     }

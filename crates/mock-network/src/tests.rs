@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crm_chat_core::{
-    AuthStep, ChatPreview, Connection, LiveEvent, MediaKind, PushAddress, Receipt, SendOptions,
+    AuthStep, ChatKind, ChatPreview, Connection, LiveEvent, MediaKind, PushAddress, Receipt,
+    SendOptions,
 };
 use crm_chat_network::peer::{Conversation, Peer};
 use crm_chat_network::{
@@ -741,4 +742,62 @@ async fn the_control_port_drives_the_other_side() {
         .expect("names")
         .iter()
         .any(|n| n == "readPush"));
+}
+
+#[tokio::test]
+async fn a_group_is_made_left_and_deleted() {
+    let network = online("group-admin").await;
+    let admin = network.group_admin().expect("groupAdmin");
+    assert_eq!(admin.own_user_id(A).await.expect("own id"), "user:a");
+    assert!(admin
+        .create_group(A, "Bad", &["user:nobody".into()])
+        .await
+        .is_err());
+
+    // Made with B: both list it, and B's message reaches A.
+    let made = admin
+        .create_group(A, "Made group", &["user:b".into()])
+        .await
+        .expect("made");
+    assert_eq!(made.title, "Made group");
+    assert_eq!(made.kind, ChatKind::Group);
+    assert_eq!(row(&network, &made.id).await.title, "Made group");
+    let b = network.peer_b();
+    let group = Conversation::Group("Made group".into());
+    b.send(&group, "in the made group").await.expect("sent");
+    let history = network.messages(A, &made.id, None).await.expect("history");
+    assert!(history.iter().any(|m| m.text == "in the made group"));
+
+    // A leaves: gone from A's list, still B's.
+    admin.leave_group(A, &made.id).await.expect("left");
+    assert!(!listed(&network, &made.id).await);
+    b.send(&group, "after A left").await.expect("B still in it");
+    assert!(admin.leave_group(A, &made.id).await.is_err(), "left already");
+
+    // Deleted by its owner: gone for B too.
+    let other = admin
+        .create_group(A, "Doomed group", &["b".into()])
+        .await
+        .expect("made");
+    assert!(admin.deletes_groups());
+    admin.delete_group(A, &other.id).await.expect("deleted");
+    assert!(!listed(&network, &other.id).await);
+    assert!(b
+        .send(&Conversation::Group("Doomed group".into()), "x")
+        .await
+        .is_err());
+
+    // Only a group is left or deleted, and only its owner deletes it.
+    assert!(admin.leave_group(A, DIRECT).await.is_err());
+    assert!(admin.delete_group(A, DIRECT).await.is_err());
+    assert!(admin.delete_group(A, GROUP).await.is_err(), "B owns it");
+}
+
+async fn listed(network: &MockNetwork, chat_id: &str) -> bool {
+    network
+        .chat_previews(A)
+        .await
+        .expect("list")
+        .iter()
+        .any(|p| p.id == chat_id)
 }
