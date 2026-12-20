@@ -159,6 +159,9 @@ impl Network for Telegram {
             None => self.client.close().await,
             Some(ids) => {
                 for id in ids {
+                    // Going away shows at once, not when Telegram's online
+                    // status runs out minutes later.
+                    let _ = self.client.set_online(&id, false).await;
                     self.client.close_account(&id).await;
                 }
             }
