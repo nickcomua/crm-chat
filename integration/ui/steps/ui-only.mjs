@@ -10,9 +10,9 @@
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { holdAndLock } from '../../driver.mjs'
-import { parseMsg, showMsg } from '../sentence.mjs'
+import { parseKind, parseMsg, showMsg } from '../sentence.mjs'
 import { DEFAULT, Skip, eventually, stays } from '../world.mjs'
-import { bubbleOf } from './shared.mjs'
+import { bubbleOf, sendKind } from './shared.mjs'
 
 /** A binding not written yet: fails when it runs. */
 export const pending = reason => {
@@ -107,6 +107,29 @@ const highlighted = async (w, test) => {
 }
 
 /** `[regex, handler(world, args)]` */
+/**
+ * A's newest bubble in the open chat: whether it is still sending, its
+ * Uploading ring's percent, and whether its media shows a loaded picture.
+ */
+const lastSent = w =>
+  w.page.evaluate(() => {
+    const bubbles = [...document.querySelectorAll('.tg-open-chat .tg-message.justify-end')]
+    const bubble = bubbles.at(-1)
+    if (bubble === undefined) return undefined
+    const ring = bubble.querySelector('[role=progressbar][aria-label=Uploading]')
+    const img = bubble.querySelector('img.tg-media-fill')
+    const video = bubble.querySelector('video')
+    const imgShows = img !== null && img.complete && img.naturalWidth > 0
+    const videoShows = video !== null && video.readyState >= 2 && video.videoWidth > 0
+    return {
+      sending: bubble.querySelector('[role=status][aria-label=Sending]') !== null,
+      uploading: ring === null ? undefined : Number(ring.getAttribute('aria-valuenow')),
+      shows: imgShows || videoShows,
+      still: imgShows && !img.classList.contains('tg-blur'),
+      text: bubble.innerText.slice(0, 80),
+    }
+  })
+
 export const uiOnly = [
   // Highlights and the thread.
   [/^"([^"]*)" shows highlighted$/u, async (w, a) => highlighted(w, m => m.text === a.text(0))],
@@ -398,11 +421,29 @@ export const uiOnly = [
       return picker?.multiple === true ? true : { seen: picker }
     }, 'the file picker opens, taking several files')
   }],
-  [/^A sends a (photo|video|GIF) through the paper clip$/u, pending('sending through the paper clip and watching the bubble while it uploads')],
-  [/^A's last (photo|video) shows at once while uploading$/u, pending('the sent bubble while uploading')],
-  [/^A's last (photo|video) shows upload progress$/u, pending('upload progress on a sent bubble')],
-  [/^A's last (photo|video) shows a still once sent$/u, pending('the still of a sent photo or video')],
-  [/^A's last GIF shows$/u, pending('the sent GIF')],
+  [/^A sends a GIF through the paper clip$/u, async w => sendKind(w, parseKind('GIF'), { kind: 'direct' })],
+  // Big enough that the mock's upload takes a few seconds to watch.
+  [/^A sends a (photo|video) through the paper clip$/u, async (w, a) => sendKind(w, parseKind(a.text(0)), { kind: 'direct' }, 48)],
+  [/^A's last (photo|video) shows at once while uploading$/u, async w =>
+    eventually(DEFAULT, async () => {
+      const last = await lastSent(w)
+      return last?.sending && last.shows ? true : { seen: last }
+    }, 'the bubble shows the file while it uploads')],
+  [/^A's last (photo|video) shows upload progress$/u, async w =>
+    eventually(DEFAULT, async () => {
+      const last = await lastSent(w)
+      return last?.uploading !== undefined && last.uploading < 100 ? true : { seen: last }
+    }, 'an Uploading ring on the bubble')],
+  [/^A's last (photo|video) shows a still once sent$/u, async w =>
+    eventually(60_000, async () => {
+      const last = await lastSent(w)
+      return last !== undefined && !last.sending && last.still ? true : { seen: last }
+    }, 'a still once sent')],
+  [/^A's last GIF shows$/u, async w =>
+    eventually(60_000, async () => {
+      const last = await lastSent(w)
+      return last?.shows ? true : { seen: last }
+    }, 'the GIF shows')],
   [/^A taps Send$/u, async w => w.page.getByRole('button', { name: /^Send/ }).first().click()],
 
   // Emoji.
@@ -519,10 +560,38 @@ export const uiOnly = [
     await w.peer('b', 'send_media', { chat: 'direct', kind: 'voice' })
   }],
   [/^B's last photo has loaded$/u, async w => eventually(30_000, async () => w.page.locator('.tg-open-chat img.tg-media-fill').last().evaluate(img => img.complete && img.naturalWidth > 0), 'the photo has loaded')],
-  [/^its bubble has no padding$/u, pending("a photo bubble's padding")],
-  [/^B's last view-once photo shows unblurred, with an Open button$/u, pending('the view-once photo before it is opened')],
-  [/^A taps Open$/u, async w => w.page.getByRole('button', { name: /^Open/ }).last().click()],
-  [/^a countdown shows$/u, pending("the view-once photo's countdown")],
+  [/^its bubble has no padding$/u, async w =>
+    eventually(DEFAULT, async () => {
+      // The photo's edges are the bubble's edges.
+      const gaps = await w.page.evaluate(() => {
+        const img = [...document.querySelectorAll('.tg-open-chat .tg-message:not(.justify-end) img.tg-media-fill')].at(-1)
+        const bubble = img?.closest('.tg-bubble, .tg-bare')
+        if (bubble == null) return undefined
+        const a = img.closest('.tg-media-clickable').getBoundingClientRect()
+        const b = bubble.getBoundingClientRect()
+        return [a.left - b.left, a.top - b.top, b.right - a.right, b.bottom - a.bottom].map(n => Math.round(n))
+      })
+      return gaps?.every(gap => Math.abs(gap) <= 1) ? true : { seen: gaps }
+    }, 'the photo reaches the edges of its bubble')],
+  [/^B's last view-once photo shows unblurred, with an Open button$/u, async w =>
+    eventually(30_000, async () => {
+      const seen = await w.page.evaluate(() => {
+        const bubble = [...document.querySelectorAll('.tg-open-chat .tg-message:not(.justify-end)')].at(-1)
+        const img = bubble?.querySelector('img.tg-media-fill')
+        return {
+          loaded: img != null && img.complete && img.naturalWidth > 0,
+          blurred: img?.classList.contains('tg-blur') ?? true,
+          open: [...(bubble?.querySelectorAll('button') ?? [])].some(b => b.textContent.startsWith('🔥 Open')),
+        }
+      })
+      return seen.loaded && !seen.blurred && seen.open ? true : { seen }
+    }, 'the view-once photo shows unblurred, with Open')],
+  [/^A taps Open$/u, async w => w.page.getByRole('button', { name: /^🔥 Open/u }).last().click()],
+  [/^a countdown shows$/u, async w =>
+    eventually(DEFAULT, async () => {
+      const timer = w.page.getByRole('timer').last()
+      return (await timer.count()) > 0 && /^🔥 \d+s$/u.test((await timer.textContent()).trim()) ? true : { seen: await w.pageText() }
+    }, 'a countdown')],
   [/^B's last document shows a Downloading ring$/u, async w => w.page.getByRole('progressbar', { name: 'Downloading' }).last().waitFor({ timeout: DEFAULT })],
   [/^the download progress is centred over a full-size preview$/u, pending('the download ring over a full-size preview')],
   [/^the video plays once downloaded$/u, pending('a downloaded video playing')],

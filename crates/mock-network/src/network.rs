@@ -314,6 +314,17 @@ impl MockNetwork {
         media.width = upload.width;
         media.height = upload.height;
         media.duration = upload.duration;
+        // The still a client sends with a video, kept as Telegram keeps it.
+        if let Some(thumb) = &upload.thumbnail {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(&thumb.data)
+                .map_err(|e| bad(format!("The thumbnail is not base64: {e}")))?;
+            media.thumb_file_id = Some(state.store_bytes("thumb.jpg", "image/jpeg", &bytes));
+            if media.width == 0 || media.height == 0 {
+                media.width = thumb.width;
+                media.height = thumb.height;
+            }
+        }
         media.secret = upload.self_destruct.is_some();
         media.destruct = upload
             .self_destruct
@@ -822,7 +833,10 @@ impl Network for MockNetwork {
         let (path, big) = self.write(|state| {
             Self::signed_in(state, id)?;
             let path = state.file_path(file_id)?;
-            Ok((path.to_string_lossy().into_owned(), Self::big(state, file_id)))
+            Ok((
+                path.to_string_lossy().into_owned(),
+                Self::big(state, file_id),
+            ))
         })?;
         if let Some(total) = big {
             self.transfer(id, file_id, total, false).await;

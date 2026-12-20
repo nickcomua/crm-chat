@@ -160,9 +160,52 @@ const topicRowOf = async (w, topic) => {
   return { title: topic, line: lines.slice(1).join(' '), badge, marks: [], meta: '' }
 }
 
-/** The sample of a kind, from the mock, as a file in the profile. */
+/** A small animated GIF: `frames` frames of one colour each, 32 × 32. */
+const animatedGif = (side = 32, frames = 2) => {
+  const bytes = []
+  const u16 = n => bytes.push(n & 0xff, n >> 8)
+  bytes.push(...Buffer.from('GIF89a'))
+  u16(side); u16(side)
+  bytes.push(0xf1, 0, 0) // a global table of 4 colours
+  bytes.push(230, 60, 60, 60, 160, 90, 60, 110, 230, 255, 255, 255)
+  bytes.push(0x21, 0xff, 11, ...Buffer.from('NETSCAPE2.0'), 3, 1, 0, 0, 0) // loops
+  for (let frame = 0; frame < frames; frame += 1) {
+    bytes.push(0x21, 0xf9, 4, 0, 50, 0, 0, 0) // half a second each
+    bytes.push(0x2c); u16(0); u16(0); u16(side); u16(side); bytes.push(0)
+    // LZW kept at 3-bit codes: a clear code before every two pixels.
+    const codes = []
+    for (let pixel = 0; pixel < side * side; pixel += 1) {
+      if (pixel % 2 === 0) codes.push(4)
+      codes.push(frame % 4)
+    }
+    codes.push(5)
+    const data = []
+    let acc = 0
+    let bits = 0
+    for (const code of codes) {
+      acc |= code << bits
+      bits += 3
+      while (bits >= 8) { data.push(acc & 0xff); acc >>= 8; bits -= 8 }
+    }
+    if (bits > 0) data.push(acc & 0xff)
+    bytes.push(2)
+    for (let at = 0; at < data.length; at += 255) {
+      const block = data.slice(at, at + 255)
+      bytes.push(block.length, ...block)
+    }
+    bytes.push(0)
+  }
+  bytes.push(0x3b)
+  return Buffer.from(bytes)
+}
+
+/**
+ * A file to send of `kind`: the mock's sample, padded to `megabytes`. A GIF
+ * is a GIF file, as a user picks one: the mock's GIF sample is Telegram's
+ * MP4 copy, which the page rightly sends as a video.
+ */
 const sampleFile = async (w, kind, megabytes) => {
-  const sample = await w.world('sample', { kind: kind.media })
+  const sample = kind.media === 'animation' ? { name: 'animation.gif', data: animatedGif().toString('base64') } : await w.world('sample', { kind: kind.media })
   let bytes = Buffer.from(sample.data, 'base64')
   if (megabytes !== undefined) {
     const padded = Buffer.alloc(megabytes * 1024 * 1024)
@@ -1629,7 +1672,7 @@ const votedBy = (mark, user, option, poll) => {
   return mine.some(v => v === option || String(v) === option || (index >= 0 && Number(v) === index))
 }
 
-const sendKind = async (w, kind, chat, megabytes) => {
+export const sendKind = async (w, kind, chat, megabytes) => {
   if (kind.media === 'voice' && megabytes === undefined) return recordVoice(w, chat, 3)
   if (kind.media === 'videoNote') throw new Error('not bound in the UI half yet: recording a round video message')
   if (kind.media === 'sticker') throw new Error('a sticker is sent from the Stickers tab, not as a file')
