@@ -222,6 +222,7 @@ pub async fn elsewhere_draft(w: &mut World, a: Args) -> Result<()> {
 /// B sends a text in a chat: through `Peer`, or B's network for a topic.
 async fn send(w: &mut World, chat: &ChatRef, text: &str) -> Result<()> {
     let tagged = w.expand(&w.tag(text));
+    w.touches(chat).await;
     match chat {
         ChatRef::Topic { .. } => {
             let id = w.b_chat(chat).await?;

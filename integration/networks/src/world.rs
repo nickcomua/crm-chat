@@ -800,6 +800,19 @@ impl World {
             .collect()
     }
 
+    /// The scenario writes in `chat`: its notifications count, however
+    /// unread it was when A came online ([`World::background`]).
+    pub async fn touches(&mut self, chat: &ChatRef) {
+        if self.background.as_ref().is_none_or(HashSet::is_empty) {
+            return;
+        }
+        if let Ok(id) = self.a_chat(chat).await {
+            if let Some(background) = self.background.as_mut() {
+                background.remove(&id);
+            }
+        }
+    }
+
     pub async fn go_offline(&mut self) {
         self.stop_a_pump();
         self.a.close().await;
