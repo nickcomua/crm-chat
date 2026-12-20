@@ -164,7 +164,14 @@ export const uiOnly = [
     async (w, a) => {
       const profile = w.page.getByRole('complementary', { name: 'Profile' })
       await profile.getByRole('tab', { name: a.text(1), exact: true }).click()
-      const cell = profile.getByRole('tabpanel').locator('.tg-shared-cell, .tg-shared-row, li').first()
+      const panel = profile.getByRole('tabpanel')
+      // A Links tab row is a link, with Show in chat beside it.
+      if (a.text(1) === 'Links') {
+        const row = panel.locator('div:has(> .tg-shared-link)').filter({ hasText: a.text(0) }).first()
+        await row.getByRole('button', { name: 'Show in chat' }).click()
+        return
+      }
+      const cell = panel.locator('.tg-shared-cell, .tg-shared-row, li').first()
       await cell.rightClick()
       await w.page.getByRole('button', { name: 'Show in chat' }).or(w.entry('Show in chat')).first().click()
     },
