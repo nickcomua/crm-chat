@@ -1,0 +1,703 @@
+//! Telegram behind the network contract (`crm-chat-network`,
+//! `docs/plans/network-contract.md`): [`Telegram`], a [`Client`] with the
+//! application's API id and hash, as a [`crm_chat_network::Network`]. Each
+//! method is the client's own of the same name, which the desktop shell's
+//! `telegram_*` commands still call until its dispatcher goes through the
+//! trait.
+//!
+//! - Telegram is the reference network: the scenarios were written from its
+//!   behaviour, so it has nearly every capability. Not here: message
+//!   requests, the encrypted backup, link downloads (the shell's), and
+//!   secret chats as a dialog kind.
+//! - Login: QR, phone code and two-step password. The API id and hash are
+//!   given when the network is built, so every login call has the trait's
+//!   shape.
+//! - One TDLib per process: [`Client::open`] may be called once. A
+//!   [`Telegram`] covers every account in the client's root, or, built with
+//!   [`Telegram::accounts`], only the ones named (and those it logs in):
+//!   the network half opens each test account as a network of its own on
+//!   one client, and closing one of them must not close the others.
+//! - Push: the address is registered with Telegram (`registerDevice`,
+//!   `push.rs`); [`pushed`](Network::pushed) hands the push to TDLib and
+//!   answers the account's notification groups it changed. The client keeps
+//!   them only after [`Client::enable_push`]. [`notices`](Network::notices)
+//!   is the trait's default, from the chat list.
+//! - Ghost mode is the page's: Telegram reads, plays and types only when
+//!   asked. [`set_ghost`](Network::set_ghost) also takes the account
+//!   offline.
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
+
+use crm_chat_core::{
+    Account, Activity, AuthStep, Chat, ChatPreview, ChatProfile, CommentThread, Connection,
+    CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, Joined, LinkTarget,
+    LiveEvent, MediaKind, Membership, Message, MessageActions, MessageDetails, NewPoll,
+    NoticeGroup, Presence, PushAddress, SavedTopic, Schedule, SendOptions, Sender, SharedCount,
+    SharedKind, SharedPage, StickerItem, StickerPack, TopicInfo, TopicPage, Translation, Upload,
+};
+use crm_chat_network::{
+    Albums, ApproveLogin, Archive, AutoDelete, Backfill, Comments, CustomEmojis, DeleteChats,
+    DeletedMessages, Deletes, Details, Edits, Error, Forums, Forwards, Joining, Jump, Listened,
+    LoginInput, LoginKind, LoginMethod, MarkUnread, MessagePins, Mute, Network, OnlineStatus,
+    PinChats, Polls, Profiles, Resend, Result, SavedMessages, SavedTopics, Scheduling, Search,
+    SecretMedia, Stickers, Translate, Typing,
+};
+
+use crate::Client;
+
+/// The largest file Telegram takes from an account without Premium:
+/// 2000 MiB.
+pub const UPLOAD_LIMIT: u64 = 2000 * 1024 * 1024;
+
+/// What Telegram sends with `send_media`: every kind but stickers, which go
+/// through [`Stickers::send_sticker`].
+const SENDABLE: &[MediaKind] = &[
+    MediaKind::Photo,
+    MediaKind::Video,
+    MediaKind::Animation,
+    MediaKind::Voice,
+    MediaKind::VideoNote,
+    MediaKind::Audio,
+    MediaKind::Document,
+];
+
+/// Telegram as a network: the client and the application's credentials.
+pub struct Telegram {
+    client: Arc<Client>,
+    api_id: i32,
+    api_hash: String,
+    /// `Some`: only these accounts of the root (see [`Telegram::accounts`]).
+    only: Option<Mutex<BTreeSet<String>>>,
+}
+
+impl Telegram {
+    /// Every account in the client's root.
+    pub fn new(client: Arc<Client>, api_id: i32, api_hash: impl Into<String>) -> Self {
+        Self {
+            client,
+            api_id,
+            api_hash: api_hash.into(),
+            only: None,
+        }
+    }
+
+    /// Only the accounts `ids` of the client's root, and those this network
+    /// logs in: `restore` opens and lists them alone, `close` closes them
+    /// alone. For several networks on one client (TDLib is one per
+    /// process).
+    pub fn accounts(
+        client: Arc<Client>,
+        api_id: i32,
+        api_hash: impl Into<String>,
+        ids: impl IntoIterator<Item = String>,
+    ) -> Self {
+        Self {
+            only: Some(Mutex::new(ids.into_iter().collect())),
+            ..Self::new(client, api_id, api_hash)
+        }
+    }
+
+    pub fn client(&self) -> &Arc<Client> {
+        &self.client
+    }
+
+    fn own(&self, id: &str) {
+        if let Some(only) = &self.only {
+            only.lock().expect("accounts").insert(id.to_owned());
+        }
+    }
+
+    fn owned(&self) -> Option<Vec<String>> {
+        self.only
+            .as_ref()
+            .map(|only| only.lock().expect("accounts").iter().cloned().collect())
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Network for Telegram {
+    fn network(&self) -> crm_chat_core::Network {
+        crm_chat_core::Network::Telegram
+    }
+
+    async fn restore(&self) -> Result<Vec<Account>> {
+        Ok(match self.owned() {
+            None => self.client.restore(self.api_id, &self.api_hash).await?,
+            Some(ids) => {
+                self.client
+                    .restore_accounts(&ids, self.api_id, &self.api_hash)
+                    .await?
+            }
+        })
+    }
+
+    async fn close(&self) {
+        match self.owned() {
+            None => self.client.close().await,
+            Some(ids) => {
+                for id in ids {
+                    self.client.close_account(&id).await;
+                }
+            }
+        }
+    }
+
+    async fn logout(&self, id: &str) -> Result<()> {
+        self.client.logout(id).await?;
+        if let Some(only) = &self.only {
+            only.lock().expect("accounts").remove(id);
+        }
+        Ok(())
+    }
+
+    async fn load_account(&self, id: &str) -> Result<Account> {
+        Ok(self.client.load_account(id).await?)
+    }
+
+    fn login_kinds(&self) -> &'static [LoginKind] {
+        &[LoginKind::Qr, LoginKind::Code, LoginKind::Password]
+    }
+
+    async fn begin_login(&self, id: &str, method: LoginMethod) -> Result<AuthStep> {
+        self.own(id);
+        Ok(match method {
+            LoginMethod::Qr => {
+                self.client
+                    .begin_qr(id, self.api_id, &self.api_hash)
+                    .await?
+            }
+            LoginMethod::Phone { phone } => {
+                self.client
+                    .begin_phone(id, self.api_id, &self.api_hash, &phone)
+                    .await?
+            }
+            LoginMethod::Window => {
+                return Err(Error::new("Telegram has no login window"));
+            }
+        })
+    }
+
+    async fn submit(&self, id: &str, input: LoginInput) -> Result<AuthStep> {
+        Ok(match input {
+            LoginInput::Code { code } => self.client.submit_code(id, &code).await?,
+            LoginInput::Password { password } => self.client.submit_password(id, &password).await?,
+        })
+    }
+
+    async fn poll(&self, id: &str) -> Result<AuthStep> {
+        Ok(self.client.poll(id).await?)
+    }
+
+    async fn connection(&self, id: &str) -> Result<Connection> {
+        Ok(self.client.connection(id)?)
+    }
+
+    async fn network_changed(&self, id: &str) -> Result<()> {
+        Ok(self.client.network_changed(id).await?)
+    }
+
+    async fn chat_previews(&self, id: &str) -> Result<Vec<ChatPreview>> {
+        Ok(self.client.chat_previews(id).await?)
+    }
+
+    async fn messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        before: Option<&str>,
+    ) -> Result<Vec<Message>> {
+        Ok(self.client.messages(id, chat_id, before).await?)
+    }
+
+    async fn updates(&self, id: &str, first: bool) -> Result<Vec<LiveEvent>> {
+        Ok(self.client.updates(id, first).await?)
+    }
+
+    async fn send_message(
+        &self,
+        id: &str,
+        chat_id: &str,
+        text: &str,
+        reply_to: Option<&str>,
+        options: &SendOptions,
+    ) -> Result<Message> {
+        Ok(self
+            .client
+            .send_message_with(id, chat_id, text, reply_to, options)
+            .await?)
+    }
+
+    async fn mark_read(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<()> {
+        Ok(self.client.mark_read(id, chat_id, message_ids).await?)
+    }
+
+    async fn react(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+        emoji: &str,
+        add: bool,
+    ) -> Result<()> {
+        Ok(self
+            .client
+            .react(id, chat_id, message_id, emoji, add)
+            .await?)
+    }
+
+    async fn set_draft(&self, id: &str, chat_id: &str, text: &str) -> Result<()> {
+        Ok(self.client.set_draft(id, chat_id, text).await?)
+    }
+
+    async fn message_actions(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<MessageActions> {
+        Ok(self.client.message_actions(id, chat_id, message_id).await?)
+    }
+
+    async fn file(&self, id: &str, file_id: i32) -> Result<String> {
+        Ok(self.client.file(id, file_id).await?)
+    }
+
+    async fn file_path(&self, id: &str, file_id: i32) -> Result<String> {
+        Ok(self.client.file_path(id, file_id).await?)
+    }
+
+    async fn upload_part(
+        &self,
+        id: &str,
+        part: Option<&str>,
+        offset: u64,
+        data: &str,
+    ) -> Result<String> {
+        Ok(self.client.upload_part(id, part, offset, data).await?)
+    }
+
+    async fn upload_abort(&self, id: &str, part: &str) -> Result<()> {
+        Ok(self.client.upload_abort(id, part).await?)
+    }
+
+    async fn send_media(&self, id: &str, chat_id: &str, upload: Upload) -> Result<Message> {
+        Ok(self.client.send_media(id, chat_id, upload).await?)
+    }
+
+    fn sendable(&self) -> &'static [MediaKind] {
+        SENDABLE
+    }
+
+    async fn set_push_address(&self, id: &str, address: Option<PushAddress>) -> Result<()> {
+        Ok(self.client.set_push_address(id, address).await?)
+    }
+
+    /// TDLib reads the push (`processPushNotification`) and makes its
+    /// notifications; the account's groups it changed, keyed as the trait
+    /// keys them.
+    async fn pushed(&self, id: &str, payload: &str) -> Result<Vec<NoticeGroup>> {
+        let groups = self.client.process_push(id, payload).await?;
+        Ok(groups
+            .into_iter()
+            .filter(|group| group.account == id)
+            .map(|group| NoticeGroup {
+                group: crm_chat_network::notices::group_of(&group.chat_id),
+                ..group
+            })
+            .collect())
+    }
+
+    fn pushes(&self) -> bool {
+        true
+    }
+
+    fn push_content(&self) -> bool {
+        true
+    }
+
+    fn read_push(&self) -> bool {
+        true
+    }
+
+    fn sends_silently(&self) -> bool {
+        true
+    }
+
+    fn ghost(&self) -> bool {
+        true
+    }
+
+    async fn set_ghost(&self, id: &str, on: bool) -> Result<()> {
+        if on {
+            self.client.set_online(id, false).await?;
+        }
+        Ok(())
+    }
+
+    fn read_receipts(&self) -> bool {
+        true
+    }
+
+    fn recording_status(&self) -> bool {
+        true
+    }
+
+    fn groups(&self) -> bool {
+        true
+    }
+
+    fn mentions(&self) -> bool {
+        true
+    }
+
+    fn formatting(&self) -> bool {
+        true
+    }
+
+    fn draft_sync(&self) -> bool {
+        true
+    }
+
+    fn upload_limit(&self) -> Option<u64> {
+        Some(UPLOAD_LIMIT)
+    }
+
+    fn edits(&self) -> Option<&dyn Edits> {
+        Some(self)
+    }
+    fn deletes(&self) -> Option<&dyn Deletes> {
+        Some(self)
+    }
+    fn delete_chats(&self) -> Option<&dyn DeleteChats> {
+        Some(self)
+    }
+    fn forwards(&self) -> Option<&dyn Forwards> {
+        Some(self)
+    }
+    fn resending(&self) -> Option<&dyn Resend> {
+        Some(self)
+    }
+    fn albums(&self) -> Option<&dyn Albums> {
+        Some(self)
+    }
+    fn typing(&self) -> Option<&dyn Typing> {
+        Some(self)
+    }
+    fn online_status(&self) -> Option<&dyn OnlineStatus> {
+        Some(self)
+    }
+    fn message_pins(&self) -> Option<&dyn MessagePins> {
+        Some(self)
+    }
+    fn pin_chats(&self) -> Option<&dyn PinChats> {
+        Some(self)
+    }
+    fn archive(&self) -> Option<&dyn Archive> {
+        Some(self)
+    }
+    fn mute(&self) -> Option<&dyn Mute> {
+        Some(self)
+    }
+    fn mark_unread(&self) -> Option<&dyn MarkUnread> {
+        Some(self)
+    }
+    fn auto_delete(&self) -> Option<&dyn AutoDelete> {
+        Some(self)
+    }
+    fn search(&self) -> Option<&dyn Search> {
+        Some(self)
+    }
+    fn jump(&self) -> Option<&dyn Jump> {
+        Some(self)
+    }
+    fn polls(&self) -> Option<&dyn Polls> {
+        Some(self)
+    }
+    fn scheduling(&self) -> Option<&dyn Scheduling> {
+        Some(self)
+    }
+    fn stickers(&self) -> Option<&dyn Stickers> {
+        Some(self)
+    }
+    fn custom_emojis(&self) -> Option<&dyn CustomEmojis> {
+        Some(self)
+    }
+    fn forums(&self) -> Option<&dyn Forums> {
+        Some(self)
+    }
+    fn comments(&self) -> Option<&dyn Comments> {
+        Some(self)
+    }
+    fn joining(&self) -> Option<&dyn Joining> {
+        Some(self)
+    }
+    fn profiles(&self) -> Option<&dyn Profiles> {
+        Some(self)
+    }
+    fn saved(&self) -> Option<&dyn SavedMessages> {
+        Some(self)
+    }
+    fn saved_topic_list(&self) -> Option<&dyn SavedTopics> {
+        Some(self)
+    }
+    fn backfill(&self) -> Option<&dyn Backfill> {
+        Some(self)
+    }
+    fn translation(&self) -> Option<&dyn Translate> {
+        Some(self)
+    }
+    fn details(&self) -> Option<&dyn Details> {
+        Some(self)
+    }
+    fn kept_deletes(&self) -> Option<&dyn DeletedMessages> {
+        Some(self)
+    }
+    fn secret_media(&self) -> Option<&dyn SecretMedia> {
+        Some(self)
+    }
+    fn listened(&self) -> Option<&dyn Listened> {
+        Some(self)
+    }
+    fn approve_login(&self) -> Option<&dyn ApproveLogin> {
+        Some(self)
+    }
+}
+
+/// One capability trait for [`Telegram`]: each method calls the client's
+/// method of the same name with the same arguments.
+macro_rules! capability {
+    ($trait:ident { $(fn $name:ident(&self $(, $arg:ident: $ty:ty)*) -> $out:ty;)* }) => {
+        #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+        #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+        impl $trait for Telegram {
+            $(
+                async fn $name(&self $(, $arg: $ty)*) -> Result<$out> {
+                    Ok(self.client.$name($($arg),*).await?)
+                }
+            )*
+        }
+    };
+}
+
+capability!(Edits {
+    fn edit_message(&self, id: &str, chat_id: &str, message: &str, text: &str) -> Message;
+});
+
+capability!(Deletes {
+    fn delete_messages(&self, id: &str, chat_id: &str, message_ids: &[String], revoke: bool) -> ();
+});
+
+capability!(DeleteChats {
+    fn delete_chat(&self, id: &str, chat_id: &str, revoke: bool) -> ();
+});
+
+capability!(Forwards {
+    fn forward_messages(&self, id: &str, from_chat_id: &str, message_ids: &[String], to_chat_id: &str) -> Vec<Message>;
+    fn forward_target(&self, id: &str, forward: &Forward) -> ForwardTarget;
+});
+
+capability!(Resend {
+    fn resend(&self, id: &str, chat_id: &str, message_ids: &[String]) -> ();
+});
+
+capability!(Albums {
+    fn send_album(&self, id: &str, chat_id: &str, uploads: Vec<Upload>) -> Vec<Message>;
+});
+
+capability!(Typing {
+    fn chat_action(&self, id: &str, chat_id: &str, action: Activity) -> ();
+});
+
+capability!(OnlineStatus {
+    fn presence(&self, id: &str, chat_id: &str) -> Presence;
+    fn set_online(&self, id: &str, online: bool) -> ();
+});
+
+capability!(MessagePins {
+    fn pinned_message(&self, id: &str, chat_id: &str) -> Option<Message>;
+    fn set_message_pinned(&self, id: &str, chat_id: &str, message: &str, pinned: bool) -> ();
+});
+
+capability!(PinChats {
+    fn set_pinned(&self, id: &str, chat_id: &str, pinned: bool, archived: bool) -> ();
+});
+
+capability!(Archive {
+    fn set_archived(&self, id: &str, chat_id: &str, archived: bool) -> ();
+});
+
+capability!(Mute {
+    fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> ();
+});
+
+capability!(MarkUnread {
+    fn set_chat_read(&self, id: &str, chat_id: &str, read: bool) -> ();
+});
+
+capability!(AutoDelete {
+    fn set_auto_delete(&self, id: &str, chat_id: &str, seconds: i32) -> ();
+});
+
+capability!(Search {
+    fn search_chats(&self, id: &str, query: &str) -> Vec<FoundChat>;
+    fn search_messages(&self, id: &str, query: &str) -> Vec<FoundMessage>;
+    fn search_chat_messages(&self, id: &str, chat_id: &str, query: &str) -> Vec<Message>;
+    fn search_chat_from(&self, id: &str, chat_id: &str, query: &str, sender: Option<&str>) -> Vec<Message>;
+    fn chat_members(&self, id: &str, chat_id: &str, query: &str) -> Vec<Sender>;
+});
+
+capability!(Jump {
+    fn messages_around(&self, id: &str, chat_id: &str, message: &str) -> Vec<Message>;
+    fn messages_after(&self, id: &str, chat_id: &str, after: &str) -> Vec<Message>;
+});
+
+capability!(Polls {
+    fn send_poll(&self, id: &str, chat_id: &str, poll: &NewPoll, options: &SendOptions) -> Message;
+    fn vote(&self, id: &str, chat_id: &str, message: &str, option_ids: &[i32]) -> ();
+    fn poll_voters(&self, id: &str, chat_id: &str, message: &str, option_id: i32) -> Vec<String>;
+    fn stop_poll(&self, id: &str, chat_id: &str, message: &str) -> ();
+});
+
+capability!(Scheduling {
+    fn scheduled_messages(&self, id: &str, chat_id: &str) -> Vec<Message>;
+    fn reschedule(&self, id: &str, chat_id: &str, message: &str, schedule: Option<Schedule>) -> ();
+});
+
+capability!(Stickers {
+    fn sticker_packs(&self, id: &str) -> Vec<StickerPack>;
+    fn sticker_pack(&self, id: &str, set: &str) -> StickerPack;
+    fn sticker_pack_named(&self, id: &str, name: &str) -> StickerPack;
+    fn recent_stickers(&self, id: &str) -> Vec<StickerItem>;
+    fn set_sticker_pack_installed(&self, id: &str, set: &str, installed: bool) -> ();
+    fn send_sticker(&self, id: &str, chat_id: &str, sticker: StickerItem, reply_to: Option<&str>) -> Message;
+});
+
+capability!(CustomEmojis {
+    fn custom_emoji(&self, id: &str, ids: &[String]) -> Vec<CustomEmoji>;
+});
+
+capability!(Forums {
+    fn forum_topics(&self, id: &str, chat_id: &str, next: Option<&str>) -> TopicPage;
+    fn forum_topic(&self, id: &str, chat_id: &str, topic_id: i32) -> ForumTopic;
+    fn create_forum(&self, id: &str, title: &str) -> String;
+    fn make_forum(&self, id: &str, chat_id: &str) -> ();
+    fn create_topic(&self, id: &str, chat_id: &str, name: &str) -> TopicInfo;
+});
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Comments for Telegram {
+    async fn comment_thread(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+    ) -> Result<CommentThread> {
+        Ok(self.client.comment_thread(id, chat_id, message).await?)
+    }
+
+    async fn discussion_group(&self, id: &str, chat_id: &str) -> Result<Option<String>> {
+        Ok(self.client.discussion_group(id, chat_id).await?)
+    }
+
+    async fn set_discussion_group(&self, id: &str, channel_id: &str, group_id: &str) -> Result<()> {
+        Ok(self
+            .client
+            .set_discussion_group(id, channel_id, group_id)
+            .await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Joining for Telegram {
+    async fn membership(&self, id: &str, chat_id: &str) -> Result<Membership> {
+        Ok(self.client.membership(id, chat_id).await?)
+    }
+
+    async fn open_link(&self, id: &str, url: &str) -> Result<LinkTarget> {
+        Ok(self.client.open_link(id, url).await?)
+    }
+
+    async fn join_chat(&self, id: &str, chat_id: &str) -> Result<Joined> {
+        Ok(self.client.join_chat(id, chat_id).await?)
+    }
+
+    async fn join_by_invite(&self, id: &str, link: &str) -> Result<Joined> {
+        Ok(self.client.join_by_invite(id, link).await?)
+    }
+
+    async fn invite_link(&self, id: &str, chat_id: &str) -> Result<String> {
+        Ok(self.client.invite_link(id, chat_id).await?)
+    }
+
+    async fn create_chat(
+        &self,
+        id: &str,
+        title: &str,
+        description: &str,
+        channel: bool,
+    ) -> Result<ChatPreview> {
+        Ok(self
+            .client
+            .create_chat(id, title, description, channel)
+            .await?)
+    }
+
+    /// Telegram's user ids are numbers.
+    async fn add_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()> {
+        let user_id = user_id
+            .parse::<i64>()
+            .map_err(|_| Error::new("user id is not a Telegram id"))?;
+        Ok(self.client.add_member(id, chat_id, user_id).await?)
+    }
+}
+
+capability!(Profiles {
+    fn chat_profile(&self, id: &str, chat_id: &str) -> ChatProfile;
+    fn shared_media(&self, id: &str, chat_id: &str, kind: SharedKind, from: Option<&str>, topic: Option<&str>) -> SharedPage;
+    fn shared_counts(&self, id: &str, chat_id: &str, topic: Option<&str>) -> Vec<SharedCount>;
+});
+
+capability!(SavedMessages {
+    fn saved_messages(&self, id: &str) -> Chat;
+});
+
+capability!(SavedTopics {
+    fn saved_topics(&self, id: &str) -> Vec<SavedTopic>;
+    fn saved_topic_messages(&self, id: &str, topic: &str, from: Option<&str>) -> SharedPage;
+});
+
+capability!(Backfill {
+    fn first_message(&self, id: &str, chat_id: &str) -> Option<String>;
+    fn cancel_first_message(&self, id: &str, chat_id: &str) -> ();
+    fn set_background_download(&self, id: &str, on: bool) -> ();
+});
+
+capability!(Translate {
+    fn translate(&self, id: &str, chat_id: &str, message: &str, language: &str) -> Translation;
+});
+
+capability!(Details {
+    fn message_details(&self, id: &str, chat_id: &str, message_id: &str) -> MessageDetails;
+});
+
+capability!(DeletedMessages {
+    fn deleted_messages(&self, id: &str, chat_id: &str) -> Vec<Message>;
+    fn clear_deleted(&self, id: &str, chat_id: &str) -> usize;
+});
+
+capability!(SecretMedia {
+    fn open_secret(&self, id: &str, chat_id: &str, message_id: &str) -> Message;
+    fn keep(&self, id: &str, chat_id: &str, message_id: &str) -> Message;
+});
+
+capability!(Listened {
+    fn open_content(&self, id: &str, chat_id: &str, message_id: &str) -> ();
+});
+
+capability!(ApproveLogin {
+    fn confirm_qr(&self, id: &str, link: &str) -> ();
+});

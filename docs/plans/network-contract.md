@@ -177,11 +177,14 @@ network, shell or page uses it yet; the migration (decision 11) is next.
   listed. The test accounts' layout and `network-half.json` are documented
   in `src/config.rs`; `src/registry.rs` lists the networks (`self-test`,
   `Everything`, and the network crates on the trait: `instagram`,
-  `whatsapp`, `tiktok`, `discord`, `messenger`). A saved account directory
-  (`a/`, `b/`) holds one account, so the registry builds a network crate
-  whose `Accounts` keep one account per subdirectory on a private temporary
-  root linking to it (`accounts_root`). Run it with
-  `nix run .#integration-test-networks`.
+  `whatsapp`, `tiktok`, `discord`, `messenger`, `telegram`). A saved
+  account directory (`a/`, `b/`) holds one account, so the registry builds
+  a network crate whose `Accounts` keep one account per subdirectory on a
+  private temporary root linking to it (`accounts_root`). Telegram is
+  different: TDLib's receiver is one per process, so all its test accounts
+  share one `Client` on such a root, each a `crm_chat_telegram::Telegram`
+  built with `Telegram::accounts` that restores and closes its own account
+  alone. Run it with `nix run .#integration-test-networks`.
 - `crates/webpush` (`crm-chat-webpush`): Web Push keys, `aesgcm` and
   `aes128gcm` decryption (and encryption, for tests), and, with feature
   `receiver`, a client of Mozilla's autopush that registers addresses and

@@ -588,6 +588,8 @@
             src = srcWith "telegram-web" [
               ./crates/core
               ./crates/telegram
+              # crates/telegram implements the network contract.
+              ./crates/network
               ./crates/telegram-web
               ./third_party/tdlib-rs
             ] [];
