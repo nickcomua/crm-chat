@@ -239,8 +239,8 @@ and A's typing and online status.
 | `B sends a document with the caption {text}` | `Peer::send_media(document, caption)` | the same |
 | `B sends an album of {n} photos` | `Peer::send_album` | the same |
 | `B sends a sticker from the pack {text}` | `Peer::send_sticker` | the same |
-| `B sends a poll {text} with the options {text}` | `Peer::send_poll` (public, single answer) | the same |
-| `B sends a quiz {text} with the options {text}, the right one {text}, explained {text}` | `Peer::send_quiz` | the same |
+| `B sends a poll {text} with the options {text} in {chat}` | `Peer::send_poll` (public, single answer) | the same |
+| `B sends a quiz {text} with the options {text}, the right one {text}, explained {text}, in {chat}` | `Peer::send_quiz` | the same |
 | `B posts {text} in the channel {text}` | `Peer::send` in the channel B owns (`Conversation::Channel`) | the same |
 | `B has {text} in its own notes` | `Peer::send` to B's own notes (`Conversation::Notes`) | the mock has it |
 | `B forwards {msg} to the chat with A` | `Peer::forward` | the same |

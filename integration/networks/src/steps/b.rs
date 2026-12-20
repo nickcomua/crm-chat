@@ -380,8 +380,9 @@ pub async fn sends_poll(w: &mut World, a: Args, quiz: bool) -> Result<()> {
             String::new()
         },
     };
-    w.b.send_poll(&Conversation::Direct, &poll).await?;
-    w.sent_in.insert(a.text(0).to_owned(), ChatRef::Direct);
+    let chat = a.chat(if quiz { 4 } else { 2 })?;
+    w.b.send_poll(&w.b_conversation(&chat)?, &poll).await?;
+    w.sent_in.insert(a.text(0).to_owned(), chat);
     Ok(())
 }
 
@@ -450,7 +451,9 @@ pub async fn pins(w: &mut World, a: Args) -> Result<()> {
 }
 
 pub async fn votes(w: &mut World, a: Args) -> Result<()> {
-    w.b.vote(&Conversation::Direct, &w.tag(a.text(1)), a.text(0))
+    // In the chat the poll was sent in.
+    let chat = w.sent_in.get(a.text(1)).cloned().unwrap_or(ChatRef::Direct);
+    w.b.vote(&w.b_conversation(&chat)?, &w.tag(a.text(1)), a.text(0))
         .await?;
     Ok(())
 }

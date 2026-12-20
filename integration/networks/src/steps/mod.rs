@@ -519,12 +519,12 @@ fn table() -> Vec<Binding> {
         bind!("B sends an album of {n} photos", b::sends_album),
         bind!("B sends a sticker from the pack {text}", b::sends_sticker),
         bind!(
-            "B sends a poll {text} with the options {text}",
+            "B sends a poll {text} with the options {text} in {chat}",
             b::sends_poll,
             false
         ),
         bind!(
-            "B sends a quiz {text} with the options {text}, the right one {text}, explained {text}",
+            "B sends a quiz {text} with the options {text}, the right one {text}, explained {text}, in {chat}",
             b::sends_poll,
             true
         ),
