@@ -51,6 +51,21 @@ pub fn registry() -> Vec<Entry> {
             self_test: false,
         },
         Entry {
+            // `a/`, `b/`: one account each, as `crates/messenger/examples/cli.rs`
+            // saves them (`session.json` in the directory).
+            name: "messenger",
+            open: |dir| {
+                Box::pin(async move {
+                    let root = accounts_root("messenger", &dir, "session.json")?;
+                    Ok(Arc::new(crm_chat_messenger::page::Accounts::new(
+                        root,
+                        crm_chat_messenger::ReceiptPolicy::All,
+                    )) as Arc<dyn Network>)
+                })
+            },
+            self_test: false,
+        },
+        Entry {
             // A test account's directory is one linked device (`session.db`
             // in it, as `crates/whatsapp/examples/cli.rs` links them).
             name: "whatsapp",

@@ -625,6 +625,7 @@
                 ./crates/whatsapp
                 ./crates/tiktok
                 ./crates/discord
+                ./crates/messenger
               ] [
                 ./web/src/generated/core.ts
                 # crm-chat-network's vocabulary test reads the page's list.

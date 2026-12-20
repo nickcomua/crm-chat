@@ -65,6 +65,10 @@
 //!   it as account `a` (`b`) of a root of its own (`registry.rs`). The
 //!   `direct` chats are `a:<B's number>@s.whatsapp.net` and
 //!   `b:<A's number>@s.whatsapp.net`.
+//! - Messenger: `a/`, `b/`, `a2/` are single accounts as
+//!   `crates/messenger/examples/cli.rs` saves them (`session.json`); the
+//!   `direct` chats are `a:e:<B's user id>` (encrypted) or `a:m:<…>`
+//!   (plain), as its `chats` command lists them.
 //! - `allow_logout`: the login scenarios log A out ("A logs out") and end
 //!   sessions; only set it for a session that may be lost.
 //! - `login.password_phone`: the number of an account with a two-step

@@ -943,6 +943,7 @@ dependencies = [
  "crm-chat-core",
  "crm-chat-discord",
  "crm-chat-instagram",
+ "crm-chat-messenger",
  "crm-chat-network",
  "crm-chat-tiktok",
  "crm-chat-webpush",
