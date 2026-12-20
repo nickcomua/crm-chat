@@ -395,12 +395,23 @@ pub async fn same_pages(w: &mut World, a: Args) -> Result<()> {
         .cloned()
         .ok_or_else(|| anyhow!("A has no pages"))?;
     theirs.retain(|k| *k >= oldest);
-    ensure!(
-        mine == theirs,
-        "A's last {n} pages have {} messages, B's {} over the same time",
-        mine.len(),
-        theirs.len()
-    );
+    if mine != theirs {
+        let only = |these: &[(i32, String)], those: &[(i32, String)]| -> Vec<String> {
+            these
+                .iter()
+                .filter(|k| !those.contains(k))
+                .take(8)
+                .map(|(date, text)| format!("{date} {:?}", text.chars().take(30).collect::<String>()))
+                .collect()
+        };
+        bail!(
+            "A's last {n} pages have {} messages, B's {} over the same time; only A's: {:?}; only B's: {:?}",
+            mine.len(),
+            theirs.len(),
+            only(&mine, &theirs),
+            only(&theirs, &mine)
+        );
+    }
     Ok(())
 }
 
