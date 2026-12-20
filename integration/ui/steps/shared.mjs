@@ -59,35 +59,73 @@ const rename = (w, text, newText) => {
   w.renamed = { ...w.renamed, [text]: newText.replace(/\*\*|\|\||__|~~|`/g, '') }
 }
 
-/** Scrolls the open thread to its top; the id of the message drawn there. */
-const topOfThread = w =>
+/**
+ * How many rows the open thread holds, without scrolling it: the size of
+ * the set every drawn row of its list gives (aria-setsize); undefined while
+ * none has drawn.
+ */
+const threadRows = w =>
+  w.page.evaluate(() => {
+    const row = document.querySelector('.tg-open-chat [data-virtual-list-item][aria-setsize]')
+    return row === null ? undefined : Number(row.getAttribute('aria-setsize'))
+  })
+
+/** Scrolls the open thread to its top. */
+const scrollThreadTop = w =>
   w.page.evaluate(() => {
     const scroll = document.querySelector('.tg-open-chat .tg-scroll')
     if (scroll !== null) scroll.scrollTop = 0
-    return document.querySelector('.tg-open-chat .tg-message[data-message-id]')?.getAttribute('data-message-id') ?? undefined
   })
 
 /**
- * Every message id the open thread holds, and whether a screen of it drew
- * one message twice. The thread draws only the rows near the screen, so it
- * is read a screen at a time from the top down, then left at its newest.
+ * Every message id the open thread holds, oldest first, and whether it
+ * holds one message twice. The thread draws only the rows near the screen,
+ * so it is read a screen at a time from the top down, then left at its
+ * newest. The list draws the rows for a scroll on a later frame, later
+ * still on a loaded machine: what a screen shows is taken by each row's own
+ * place in the list (data-index), not by where the scroll is, and the
+ * thread read again until every place has been seen. A page that lands
+ * meanwhile moves every place, and the read starts over.
  */
 const threadIds = async w => {
-  const ids = []
-  let repeated = false
-  for (let at = 0; ; ) {
-    const { seen, next, end } = await w.page.evaluate(top => {
-      const scroll = document.querySelector('.tg-open-chat .tg-scroll')
-      if (scroll === null) return { seen: [], next: 0, end: true }
-      scroll.scrollTop = top
-      const seen = [...document.querySelectorAll('.tg-open-chat .tg-message[data-message-id]')].map(m => m.getAttribute('data-message-id'))
-      return { seen, next: scroll.scrollTop + scroll.clientHeight / 2, end: scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 2 }
-    }, at)
-    if (new Set(seen).size !== seen.length) repeated = true
-    for (const id of seen) if (!ids.includes(id)) ids.push(id)
-    if (end) return { ids, repeated }
-    at = next
-    await delay(150)
+  for (let attempt = 0; ; attempt += 1) {
+    const rows = new Map()
+    let size
+    let repeated = false
+    let moved = false
+    for (let walk = 0; walk < 5 && !moved; walk += 1) {
+      for (let at = 0; ; ) {
+        const { seen, next, end } = await w.page.evaluate(async top => {
+          const scroll = document.querySelector('.tg-open-chat .tg-scroll')
+          if (scroll === null) return { seen: [], next: 0, end: true }
+          scroll.scrollTop = top
+          for (let frame = 0; frame < 2; frame += 1) await new Promise(done => requestAnimationFrame(() => done()))
+          const seen = [...document.querySelectorAll('.tg-open-chat [data-virtual-list-item][data-index]')].map(row => ({
+            index: Number(row.getAttribute('data-index')),
+            size: Number(row.getAttribute('aria-setsize')),
+            ids: [...row.querySelectorAll('.tg-message[data-message-id]')].map(m => m.getAttribute('data-message-id')),
+          }))
+          return { seen, next: scroll.scrollTop + scroll.clientHeight / 2, end: scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 2 }
+        }, at)
+        for (const row of seen) {
+          size ??= row.size
+          if (row.size !== size) moved = true
+          if (new Set(row.ids).size !== row.ids.length) repeated = true
+          rows.set(row.index, row.ids)
+        }
+        if (end || moved) break
+        at = next
+      }
+      if (size !== undefined && rows.size === size) break
+    }
+    if (moved && attempt < 5) continue
+    if (size === undefined) return { ids: [], repeated }
+    const missing = [...Array(size).keys()].filter(index => !rows.has(index))
+    if (moved || missing.length > 0) {
+      throw new Error(`the thread's rows did not all draw: ${moved ? 'its pages kept landing' : `rows ${short(missing)} of ${size} never showed`}`)
+    }
+    const ids = [...rows.keys()].sort((x, y) => x - y).flatMap(index => rows.get(index))
+    return { ids: [...new Set(ids)], repeated: repeated || new Set(ids).size !== ids.length }
   }
 }
 
@@ -660,32 +698,25 @@ export const shared = [
     'A pages {chat} back {n} pages',
     async (w, a) => {
       await w.open(a.chat(0))
-      // The newest page first, its top the same twice: read before it had
-      // drawn, its own arrival counted as an older page, one short.
-      let last
-      await eventually(
-        DEFAULT,
-        async () => {
-          const top = await topOfThread(w)
-          const settled = top !== undefined && top === last
-          last = top
-          if (!settled) await delay(300)
-          return settled || { seen: top }
-        },
-        'the newest page shows',
-      )
+      // The newest page first, looked for without scrolling: before it
+      // draws, its own arrival would count as an older page, and a scroll
+      // to the top once it has asks for one.
+      await eventually(DEFAULT, async () => (await threadRows(w)) > 0 || { seen: 'no rows' }, 'the newest page shows')
       for (let i = 0; i < a.n(1); i += 1) {
-        // The thread draws only the rows near what is on screen, so a page
-        // has come when the top of the thread is an older message than
-        // before. Scrolled to the top until it is, as a person keeps
-        // scrolling: the thread keeps its place as a page lands, which can
-        // take back a scroll made just before.
-        const before = await topOfThread(w)
+        // A page has come when the thread holds more rows than before (the
+        // drawn rows, near the screen, are not all it holds). Scrolled to
+        // the top until it has, as a person keeps scrolling: the thread
+        // keeps its place as a page lands, which can take back a scroll
+        // made just before. Not scrolled once it has, which would ask for
+        // the page after.
+        const before = await threadRows(w)
         await eventually(
           DEFAULT,
           async () => {
-            const top = await topOfThread(w)
-            return top !== before && top !== undefined ? true : { seen: top }
+            const rows = await threadRows(w)
+            if (rows > before) return true
+            await scrollThreadTop(w)
+            return { seen: `${rows} rows` }
           },
           `page ${i + 1} of older messages loads`,
         )
