@@ -409,7 +409,9 @@ export const shared = [
       await w.open(a.chat(1))
       await w.page.getByRole('button', { name: 'Emoji', exact: true }).click()
       await w.page.getByRole('tab', { name: 'Stickers', exact: true }).first().click()
-      await w.page.getByRole('group', { name: a.text(0) }).locator('.tg-sticker-choice, button').first().click()
+      // The panel's pack bar: a tab per pack, its stickers below.
+      await w.page.getByRole('tablist', { name: 'Sticker packs' }).getByRole('tab', { name: a.text(0), exact: true }).click()
+      await w.page.locator('[role=tablist][aria-label="Sticker packs"] + div button[aria-label^="Sticker "]').first().click()
     },
   ],
   [
@@ -1777,7 +1779,8 @@ const stickerPacks = async (w, bound, test) => {
       const emoji = w.page.getByRole('button', { name: 'Emoji', exact: true })
       if ((await w.page.getByRole('tab', { name: 'Stickers' }).count()) === 0) await emoji.click()
       await w.page.getByRole('tab', { name: 'Stickers', exact: true }).first().click()
-      const packs = await w.page.locator('[role=group][aria-label]').evaluateAll(els => els.map(el => el.getAttribute('aria-label')))
+      // A tab per installed pack in the panel's pack bar.
+      const packs = await w.page.locator('[role=tablist][aria-label="Sticker packs"] [role=tab]').evaluateAll(els => els.map(el => el.getAttribute('aria-label')))
       return test(packs) ? true : { seen: packs }
     },
     'the Stickers tab',
