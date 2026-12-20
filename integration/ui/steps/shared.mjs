@@ -377,6 +377,11 @@ export const shared = [
   [
     'A comes online',
     async (w, a) => {
+      // The mock says Connecting for 300 ms after the app opens its
+      // session: on a loaded machine (the build sandbox) that is over
+      // before the page shows the chat list, so the page is never seen
+      // saying it. Coming online, it says so long enough to be seen.
+      await w.world('settings', { connectMs: 4000 })
       await w.ensureShell()
       await w.chatList(a.bound(30_000))
     },
