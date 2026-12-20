@@ -52,10 +52,11 @@ Feature: Photos, videos, voice messages and files
       | kind                |
       | round video message |
 
+  # A photo: Messenger takes a caption with a photo or a video only.
   Scenario: A caption comes with its file
-    When B sends a document with the caption "the notes"
-    Then A receives a document from B in the chat with B
-    And B's last document has the caption "the notes"
+    When B sends a photo with the caption "the notes"
+    Then A receives a photo from B in the chat with B
+    And B's last photo has the caption "the notes"
     And the preview of the chat with B reads "the notes"
 
   @needs:voice
@@ -69,11 +70,13 @@ Feature: Photos, videos, voice messages and files
     When B sends a voice message of 10 seconds
     Then A receives a voice message of 10 seconds from B in the chat with B
 
+  # Each photo of an album is a message of its own, and Telegram (as WhatsApp)
+  # counts each unread.
   @needs:albums
   Scenario: An album arrives as one group
     When B sends an album of 3 photos
     Then A receives an album of 3 photos from B in the chat with B
-    And the chat with B shows 1 unread
+    And the chat with B shows 3 unread
 
   @needs:largeFiles
   Scenario: A big file downloads whole, with progress on the way

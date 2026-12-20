@@ -161,24 +161,32 @@ const messageTail = (mine: boolean, h: Html.H<Message>) =>
  */
 /**
  * Whether the other side has read one of this account's messages.
- * Telegram's `readOutbox` is the newest read message's id. A network whose
- * message ids are not numbers (WhatsApp's `3EB0…`) gives the time instead,
- * in Unix seconds, up to which the other side has read.
+ * `readOutbox` is written by `ReadMark` (`crates/core/src/preview.rs`):
+ * Telegram's is the newest read message's id, as its ids are numbers in
+ * sending order. A network whose ids carry no order (WhatsApp's `3EB0…`,
+ * Messenger's random 64-bit numbers) gives `@` and the time, in Unix
+ * seconds, up to which the other side has read. A bare number against an
+ * id that is no number is a time too, as such marks were once written.
  */
 export const isRead = (
   readOutbox: string | undefined,
   line: ChatLine,
 ): boolean => {
-  if (
-    readOutbox === undefined ||
-    !/^\d+$/.test(readOutbox) ||
-    line.id === undefined
-  ) {
+  if (readOutbox === undefined || line.id === undefined) {
+    return false
+  }
+  const byTime = (until: string) =>
+    line.date !== undefined && line.date > 0 && line.date <= Number(until)
+  const time = /^@(\d+)$/.exec(readOutbox)
+  if (time !== null) {
+    return byTime(time[1] ?? '0')
+  }
+  if (!/^\d+$/.test(readOutbox)) {
     return false
   }
   return /^\d+$/.test(line.id)
     ? BigInt(line.id) <= BigInt(readOutbox)
-    : line.date !== undefined && line.date <= Number(readOutbox)
+    : byTime(readOutbox)
 }
 
 const deliveryMark = (

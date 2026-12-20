@@ -17,8 +17,8 @@
 //!   the notice's id, so the catch-up after the wake replaces it rather than
 //!   adding a second.
 //! - Read receipts both ways: `mark_read` tells Instagram the chat is seen,
-//!   and the other side's seen mark comes as the chat's `read_outbox` (Unix
-//!   seconds: Instagram's message ids are not numbers).
+//!   and the other side's seen mark comes as the chat's `read_outbox` (`@`
+//!   and Unix seconds: Instagram's message ids are not numbers).
 //! - Group chats, made and left ([`GroupAdmin`]; Instagram deletes none);
 //!   voice messages are sendable; a message's link can be
 //!   downloaded ([`LinkDownloads`]). No edits, deletes, typing, drafts or

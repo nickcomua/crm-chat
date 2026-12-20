@@ -288,9 +288,9 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `custom_emojis` | `CustomEmojis` | `customEmoji` |
 | `forums` | `Forums` | `forums` |
 | `comments` | `Comments` | `comments` |
-| `joining` | `Joining` | `join` |
+| `joining` | `Joining` (`set_public_name` too: a public name, unsupported by default) | `join` |
 | `group_admin` | `GroupAdmin` (`own_user_id`, `create_group`, `leave_group`, `delete_group`, `deletes_groups`) | `groupAdmin` |
-| `profiles` | `Profiles` | `profile` |
+| `profiles` | `Profiles` (`set_username` too, unsupported by default) | `profile` |
 | `saved` | `SavedMessages` | **`savedMessages`** |
 | `saved_topic_list` | `SavedTopics` | `savedTopics` |
 | `link_downloads` | `LinkDownloads` (answers a `Box<dyn LinkSlot>`) | `linkMedia` |
@@ -301,7 +301,7 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `kept_deletes` | `DeletedMessages` | `kept` |
 | `secret_media` | `SecretMedia` (`open_secret`, `keep`) | `secretMedia` |
 | `listened` | `Listened` (`open_content`) | `listened` |
-| `approve_login` | `ApproveLogin` (`confirm_qr`) | `approveLogin` |
+| `approve_login` | `ApproveLogin` (`confirm_qr`; `this_session` and `end_session`, unsupported by default) | `approveLogin` |
 
 Some names come from behaviours rather than traits:
 
@@ -406,6 +406,20 @@ messages are found by their text, as the scenarios write them.
     written to; an encrypted group needs WhatsApp's group protocol over
     Messenger's. It is not in the network half's registry either.
   - Telegram: not on the trait yet.
+- What the configuration lacks and a run can make for itself, with
+  `CRM_CHAT_PROVISION=1` (`integration/networks/src/provision.rs`): a
+  public channel's links (`Joining::set_public_name` on B's channel, else
+  a public channel of B's own) with a post and a discussion group, a forum
+  with a topic that B joins (`Forums`), and a username for A's mentions
+  (`Profiles::set_username`). What it made is written to the local
+  `network-half.json`, after a backup next to it, and is kept for later
+  runs.
+- "A logs out" and "A elsewhere ends A's session here" lose a session:
+  where `allow_logout` is not set, the run logs in a disposable one by a
+  QR code that A's second session approves (`ApproveLogin`), and loses
+  that. `this_session`/`end_session` name a session as the account's
+  other sessions see it (Telegram: its login date and device, since a
+  session's own id there is 0).
 - `LinkDownloads` puts Telegram's `linked::Target` and Instagram's
   `LinkTarget` behind one `LinkSlot` trait. `kept(url)` answers the message.
 - Left out of the trait, because they are shell-side or test-only:

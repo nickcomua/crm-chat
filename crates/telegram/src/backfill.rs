@@ -589,7 +589,10 @@ fn background_status(shared: &Shared, client_id: i32, event: LiveEvent) {
 }
 
 #[cfg(not(target_os = "emscripten"))]
-fn spawn(client: &Client, task: impl Future<Output = ()> + Send + 'static) -> Result<(), String> {
+pub(crate) fn spawn(
+    client: &Client,
+    task: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), String> {
     client
         ._runtime
         .as_ref()
@@ -599,7 +602,10 @@ fn spawn(client: &Client, task: impl Future<Output = ()> + Send + 'static) -> Re
 }
 
 #[cfg(target_os = "emscripten")]
-fn spawn(_client: &Client, task: impl Future<Output = ()> + 'static) -> Result<(), String> {
+pub(crate) fn spawn(
+    _client: &Client,
+    task: impl Future<Output = ()> + 'static,
+) -> Result<(), String> {
     rt::spawn_local(task);
     Ok(())
 }

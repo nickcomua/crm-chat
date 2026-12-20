@@ -145,7 +145,7 @@ pub async fn run_one(run: Arc<Run>, dir: &Path, only: Option<&str>) -> Outcome {
                     return false;
                 }
                 if let Some(only) = &only {
-                    if !scenario.name.contains(only.as_str()) {
+                    if !only.split('|').any(|part| scenario.name.contains(part)) {
                         return false;
                     }
                 }
@@ -208,6 +208,26 @@ pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
     };
     let a_id = account_id(a.as_ref(), &config, "a").await?;
     let b_id = account_id(b.as_ref(), &config, "b").await?;
+    // What the configuration lacks, made once (`CRM_CHAT_PROVISION=1`).
+    let config = if crate::provision::wanted()
+        && crate::provision::provision(
+            &dir,
+            &config,
+            crate::provision::Account {
+                network: a.as_ref(),
+                id: &a_id,
+            },
+            crate::provision::Account {
+                network: b.as_ref(),
+                id: &b_id,
+            },
+        )
+        .await?
+    {
+        Config::load(&dir)?
+    } else {
+        config
+    };
     let elsewhere_id = match &elsewhere {
         Some(n) => Some(account_id(n.as_ref(), &config, "elsewhere").await?),
         None => None,

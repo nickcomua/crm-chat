@@ -341,6 +341,13 @@ export const shared = [
     },
   ],
   [
+    'A is in the channel {text}',
+    async (w, a) => {
+      // The mock has A in it unless a scenario said otherwise.
+      if (w.started) await w.world('membership', { chat: { channel: a.text(0) }, member: true })
+    },
+  ],
+  [
     'A is not in the channel {text}',
     async (w, a) => {
       if (w.started) await w.world('membership', { chat: { channel: a.text(0) }, member: false })
@@ -887,19 +894,24 @@ export const shared = [
   ],
   ['B sends a {kind} of {n} MB', async (w, a) => w.peer('b', 'send_media', { chat: 'direct', kind: parseKind(a.text(0)).media, size: a.n(1) * 1024 * 1024 })],
   ['B sends a voice message of {n} seconds', async (w, a) => w.peer('b', 'send_media', { chat: 'direct', kind: 'voice', duration: a.n(0) })],
-  ['B sends a document with the caption {text}', async (w, a) => w.peer('b', 'send_media', { chat: 'direct', kind: 'document', caption: a.text(0) })],
+  ['B sends a {kind} with the caption {text}', async (w, a) => w.peer('b', 'send_media', { chat: 'direct', kind: parseKind(a.text(0)).media, caption: a.text(1) })],
   ['B sends an album of {n} photos', async (w, a) => w.peer('b', 'send_album', { chat: 'direct', count: a.n(0) })],
   ['B sends a sticker from the pack {text}', async (w, a) => w.peer('b', 'send_sticker', { chat: 'direct', pack: a.text(0) })],
   [
-    'B sends a poll {text} with the options {text}',
-    async (w, a) => w.peer('b', 'send_poll', { chat: 'direct', poll: { question: a.text(0), options: list(a.text(1)) } }),
+    'B sends a poll {text} with the options {text} in {chat}',
+    async (w, a) => {
+      // B's side votes and reads the poll in the chat B sent it in.
+      w.pollChats = { ...w.pollChats, [a.text(0)]: a.chat(2) }
+      await w.peer('b', 'send_poll', { chat: mockChat(a.chat(2)), poll: { question: a.text(0), options: list(a.text(1)) } })
+    },
   ],
   [
-    'B sends a quiz {text} with the options {text}, the right one {text}, explained {text}',
+    'B sends a quiz {text} with the options {text}, the right one {text}, explained {text}, in {chat}',
     async (w, a) => {
       const options = list(a.text(1))
+      w.pollChats = { ...w.pollChats, [a.text(0)]: a.chat(4) }
       await w.peer('b', 'send_poll', {
-        chat: 'direct',
+        chat: mockChat(a.chat(4)),
         poll: { question: a.text(0), options, quiz: true, correct: options.indexOf(a.text(2)), explanation: a.text(3) },
       })
     },
@@ -952,7 +964,10 @@ export const shared = [
       await w.peer('b', 'pin', { chat: mockChat(msg.chat ?? { kind: 'direct' }), text: msg.text, pinned: true })
     },
   ],
-  ['B votes {text} in the poll {text}', async (w, a) => w.peer('b', 'vote', { chat: 'direct', question: a.text(1), option: a.text(0) })],
+  [
+    'B votes {text} in the poll {text}',
+    async (w, a) => w.peer('b', 'vote', { chat: mockChat(w.pollChats?.[a.text(1)] ?? { kind: 'direct' }), question: a.text(1), option: a.text(0) }),
+  ],
   ['B reads the chat with A', async w => w.peer('b', 'read', { chat: 'direct' })],
   [
     'B plays {msg}',

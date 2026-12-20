@@ -833,6 +833,16 @@ describe('message ids that are not numbers', () => {
     expect(isRead(undefined, line('3EB0DD', 1))).toBe(false)
   })
 
+  test('a time mark never compares with an id', () => {
+    // Messenger: end-to-end ids are random 64-bit numbers.
+    expect(
+      isRead('@1700000100', line('7311986400125235112', 1_700_000_000)),
+    ).toBe(true)
+    expect(isRead('@1700000100', line('12', 1_700_000_200))).toBe(false)
+    expect(isRead('@1700000100', line('3EB0AA', 1_700_000_100))).toBe(true)
+    expect(isRead('@x', line('12', 1))).toBe(false)
+  })
+
   test('order in a thread is by time', () => {
     expect(comesAfter(line('3EB0BB', 20), line('3EB0AA', 10))).toBe(true)
     expect(comesAfter(line('3EB0AA', 10), line('3EB0BB', 20))).toBe(false)

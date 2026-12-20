@@ -402,6 +402,7 @@ impl Inner {
             unread,
             muted: thread.mute_expire_ms != 0,
             peer_id: (kind == ChatKind::Dialog).then(|| peer.to_string()),
+            last_outgoing: thread.snippet_sender == Some(self.me),
         })
     }
 

@@ -92,6 +92,8 @@ pub use rt::blocking;
 #[cfg(target_os = "emscripten")]
 pub use rt::socket_activity;
 
+/// What a reply quotes when the message it answers was deleted for everyone.
+pub(crate) const DELETED_REPLY: &str = "Deleted message";
 const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 const STEP_TIMEOUT: Duration = Duration::from_secs(60);
 const HISTORY_LIMIT: usize = 40;
@@ -373,6 +375,11 @@ fn valid_account_id(id: &str) -> Result<(), String> {
     }
 }
 
+/// A session as all the account's sessions name it.
+fn session_name(session: &types::Session) -> String {
+    format!("{}:{}", session.log_in_date, session.device_model)
+}
+
 /// Keeps Telegram's upper-case error codes. Free-text messages can echo
 /// request contents, so they become `REQUEST_FAILED`.
 fn public_error(error: types::Error) -> String {
@@ -601,6 +608,41 @@ impl Client {
         Ok(())
     }
 
+    /// This session, as the account's other sessions see it. Telegram
+    /// gives a session its own id as 0 (the id is the authorization's
+    /// hash, which only the others are told), so it is named by what every
+    /// session sees alike: when it logged in and on which device,
+    /// `<log_in_date>:<device_model>`.
+    pub async fn this_session(&self, id: &str) -> Result<String, String> {
+        let client_id = self.ready_client(id)?;
+        let enums::Sessions::Sessions(sessions) = functions::get_active_sessions(client_id)
+            .await
+            .map_err(public_error)?;
+        sessions
+            .sessions
+            .iter()
+            .find(|session| session.is_current)
+            .map(session_name)
+            .ok_or_else(|| "Telegram lists no current session".to_owned())
+    }
+
+    /// Ends another of the account's sessions (`terminateSession`), named
+    /// as [`this_session`](Self::this_session) names it there.
+    pub async fn end_session(&self, id: &str, session: &str) -> Result<(), String> {
+        let client_id = self.ready_client(id)?;
+        let enums::Sessions::Sessions(sessions) = functions::get_active_sessions(client_id)
+            .await
+            .map_err(public_error)?;
+        let found = sessions
+            .sessions
+            .iter()
+            .find(|other| !other.is_current && session_name(other) == session)
+            .ok_or_else(|| format!("no other session of the account is {session}"))?;
+        functions::terminate_session(found.id, client_id)
+            .await
+            .map_err(public_error)
+    }
+
     pub async fn poll(&self, id: &str) -> Result<AuthStep, String> {
         let client_id = self.client_id(id)?;
         let _ = rt::timeout(Duration::from_secs(2), self.refresh_phase(client_id)).await;
@@ -718,7 +760,7 @@ impl Client {
             &account_dir,
             client_id,
             td_chat_id,
-            &page,
+            &mut page,
         )
         .await;
         let mut page = history::merge(&account_dir, td_chat_id, page, newest).await;
@@ -1265,8 +1307,13 @@ impl Client {
     /// Closes every open TDLib client and waits until each has closed, so
     /// its database directory can be removed safely. Sessions stay valid.
     pub async fn close(&self) {
-        let clients = self.ids().values().copied().collect::<Vec<_>>();
-        for client_id in clients {
+        let clients = self
+            .ids()
+            .iter()
+            .map(|(id, client_id)| (id.clone(), *client_id))
+            .collect::<Vec<_>>();
+        for (id, client_id) in clients {
+            self.save_history(&id, client_id).await;
             let _ = functions::close(client_id).await;
             let _ = self
                 .wait_until(client_id, OPEN_TIMEOUT, |_, phase| {
@@ -1277,11 +1324,31 @@ impl Client {
         self.ids().clear();
     }
 
+    /// Writes the account's remembered messages and its pending edits and
+    /// deletes (`history.rs`) before its client closes: they are otherwise
+    /// written at most every few seconds, and what was shown just before a
+    /// close would be forgotten.
+    async fn save_history(&self, id: &str, client_id: i32) {
+        if valid_account_id(id).is_err() {
+            return;
+        }
+        let kept = self
+            .shared
+            .live
+            .lock()
+            .expect("live")
+            .get_mut(&client_id)
+            .map(live::Queue::take_kept)
+            .unwrap_or_default();
+        history::save_now(&self.shared.history, &self.root.join(id), client_id, kept).await;
+    }
+
     /// Closes one account's TDLib client, as `close` does every one's.
     pub async fn close_account(&self, id: &str) {
         let Some(client_id) = self.ids().get(id).copied() else {
             return;
         };
+        self.save_history(id, client_id).await;
         let _ = functions::close(client_id).await;
         let _ = self
             .wait_until(client_id, OPEN_TIMEOUT, |_, phase| {
@@ -1973,6 +2040,20 @@ fn message_from_td(message: types::Message) -> Message {
                 .or_else(|| reply.content.clone().map(rich::preview_text))
                 .unwrap_or_default(),
         }),
+        // The message replied to is gone (deleted for everyone): TDLib keeps
+        // the reply but no id. Telegram's apps still quote it, as deleted.
+        Some(enums::MessageReplyTo::Message(reply))
+            if reply.origin.is_none()
+                && reply.content.is_none()
+                && (reply.chat_id == 0 || reply.chat_id == message.chat_id) =>
+        {
+            Some(Reply {
+                message_id: String::new(),
+                chat_id: String::new(),
+                sender: String::new(),
+                text: DELETED_REPLY.to_owned(),
+            })
+        }
         _ => None,
     };
     let forward = message.forward_info.as_ref().map(origin::forward_of);

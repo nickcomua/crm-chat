@@ -4,7 +4,6 @@
 use anyhow::{anyhow, bail, ensure, Result};
 use crm_chat_core::{Activity, LinkTarget, LiveEvent, Message, Presence, Receipt, Schedule};
 use crm_chat_network::peer::{Conversation, Peer};
-use sha2::{Digest, Sha256};
 
 use super::checks::{has_entity, Style};
 use super::Args;
@@ -220,12 +219,8 @@ pub async fn b_receives_media(w: &mut World, a: Args, how: BMedia) -> Result<()>
         })
         .await?;
         let bytes = tokio::fs::read(&path).await?;
-        ensure!(
-            Sha256::digest(&bytes) == Sha256::digest(sent),
-            "B got {} bytes, not the {} A sent",
-            bytes.len(),
-            sent.len()
-        );
+        super::checks::same_file(w.b_other.network.as_ref(), media.kind, &bytes, sent)
+            .map_err(|error| anyhow!("B's download: {error}"))?;
     }
     Ok(())
 }

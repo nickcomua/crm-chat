@@ -7,8 +7,12 @@ Feature: Polls and quizzes
     Given A has a chat with B
     And A is online
 
+  # Telegram takes polls in groups, channels and Saved Messages, not in a
+  # private chat with a person, so B sends its polls in a group with A.
+  @needs:groups
   Scenario: Voting in B's poll, seeing B's vote, and taking the vote back
-    Given B sends a poll "Colour?" with the options "Red, Green, Blue"
+    Given A and B are in the group "Test group"
+    And B sends a poll "Colour?" with the options "Red, Green, Blue" in the group "Test group"
     Then the poll "Colour?" shows 0 votes
     When A votes "Green" in the poll "Colour?"
     Then the poll "Colour?" shows 1 vote
@@ -22,16 +26,15 @@ Feature: Polls and quizzes
     Then the poll "Colour?" shows 1 vote
     And the poll "Colour?" has no vote from A
 
-  @needs:polls
+  @needs:groups
   Scenario: Answering a quiz wrongly
-    Given B sends a quiz "Sky?" with the options "Red, Blue", the right one "Blue", explained "Rayleigh scattering"
+    Given A and B are in the group "Test group"
+    And B sends a quiz "Sky?" with the options "Red, Blue", the right one "Blue", explained "Rayleigh scattering", in the group "Test group"
     When A votes "Red" in the poll "Sky?"
     Then the quiz "Sky?" marks "Red" wrong and "Blue" right
     And the quiz "Sky?" shows the explanation "Rayleigh scattering"
     And A cannot take back its vote in the poll "Sky?"
 
-  # Telegram takes polls in groups, channels and Saved Messages, not in a
-  # private chat with a person, so A makes this one in a group with B.
   @needs:groups
   Scenario: Making a multiple-answer poll, voting twice and closing it
     Given A and B are in the group "Test group"

@@ -70,6 +70,8 @@ async fn send(inner: &Arc<Inner>, client: &Arc<Client>, row: MessageRow) -> Resu
             (Receipt::None, row.ts)
         }
         Some(Ack { at, .. }) => (Receipt::Sent, at.unwrap_or_else(view::now)),
+        // The connection dropped first: it still waits, for the next one.
+        None if !client.is_logged_in() => return Ok(()),
         None => (Receipt::Sent, view::now()),
     };
     let updates = inner

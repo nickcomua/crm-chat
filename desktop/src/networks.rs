@@ -19,11 +19,12 @@
 //! Telegram's are, so chats of every account share the one chat list. An
 //! error is a string, which the page shows.
 //!
-//! Message ids are the network's own strings. Telegram's are numbers; where
-//! a network's are not (WhatsApp's `3EB0…`), the page orders and pages a
-//! thread by the messages' times, and a chat's `readOutbox` is the time, in
-//! Unix seconds, up to which the other side has read this account's
-//! messages (`isRead` in `web/src/threadView.ts`). A message sent from here
+//! Message ids are the network's own strings. Telegram's are numbers in
+//! sending order; where a network's are not (WhatsApp's `3EB0…`,
+//! Messenger's random numbers), the page orders and pages a thread by the
+//! messages' times, and a chat's `readOutbox` is `@` and the time, in Unix
+//! seconds, up to which the other side has read this account's messages
+//! (`ReadMark`; `isRead` in `web/src/threadView.ts`). A message sent from here
 //! is answered by the send command and then reported as `LiveEvent::Sent`
 //! (its `old_id` its own id when it keeps it), which clears the page's
 //! "sending" mark.

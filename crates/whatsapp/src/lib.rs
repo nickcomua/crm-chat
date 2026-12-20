@@ -1279,6 +1279,12 @@ impl WhatsApp {
                 "WhatsApp refused the message (error {code})"
             )));
         }
+        if ack.is_none() && !client.is_logged_in() {
+            // The connection dropped before the server said it has it: it
+            // may never have got out. Kept as pending and sent again under
+            // its id once the session is back; the other side keeps one.
+            return self.keep_for_later(chat_id, kind, &sent.message, &id);
+        }
         self.keep(
             chat_id,
             kind,

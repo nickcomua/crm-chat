@@ -19,6 +19,9 @@ use crm_chat_core as core;
 use tokio::sync::{mpsc, watch, Notify};
 use tokio::time::Instant;
 
+/// How long a read made before the connection stands waits for it.
+const READ_WAITS: Duration = Duration::from_secs(60);
+
 use crate::backup::{self, Backup, Secret, Standing};
 use crate::diag::diag;
 use crate::kept::Kept;
@@ -157,6 +160,12 @@ struct Live {
     work: tokio::sync::RwLock<()>,
     /// The account is being removed: that work stops.
     ended: watch::Sender<bool>,
+    /// Texts sent while the connection was down, waiting for it: per
+    /// chat (Messenger's id), shown at the end of its newest page.
+    outbox: Mutex<Vec<(ChatId, core::Message)>>,
+    /// Told when the device's network changed: a connection waiting to
+    /// be tried again is tried now.
+    retry_now: Arc<Notify>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -285,6 +294,88 @@ fn reactions(me: &str, list: &[crate::Reaction]) -> Vec<core::Reaction> {
     rows
 }
 
+/// How long a text sent while the connection was down waits for it.
+const OUTBOX_WAITS: Duration = Duration::from_secs(600);
+
+/// Holds a text sent while the connection is down: it shows as sending at
+/// the end of its chat's newest page, goes once the connection stands
+/// again, and is then replaced by what was sent (`Sent`), or marked failed.
+fn queue(live: Arc<Live>, chat: ChatId, text: &str, reply_to: Option<&str>) -> core::Message {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let old_id = format!(
+        "outbox-{}",
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
+    let date = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |now| i32::try_from(now.as_secs()).unwrap_or(i32::MAX));
+    let waiting = core::Message {
+        id: old_id.clone(),
+        text: text.to_owned(),
+        outgoing: true,
+        date,
+        sending: Some(core::Sending::Pending),
+        ..core::Message::default()
+    };
+    lock(&live.outbox).push((chat.clone(), waiting.clone()));
+    let (text, reply_to) = (text.to_owned(), reply_to.map(str::to_owned));
+    tokio::spawn(async move {
+        let chat_id = namespaced(&live.id, &chat);
+        let started = tokio::time::Instant::now();
+        let outcome = loop {
+            if *live.ended.borrow() {
+                return;
+            }
+            let ready = *lock(&live.connection) == core::Connection::Ready;
+            if let (true, Ok(client)) = (ready, live.client()) {
+                match client.send_text(&chat, &text, reply_to.as_deref()).await {
+                    Ok(sent) => break live.message(&sent),
+                    Err(Error::Http(_)) if *lock(&live.connection) != core::Connection::Ready => {}
+                    Err(error) => break Err(error.to_string()),
+                }
+            }
+            if started.elapsed() >= OUTBOX_WAITS {
+                break Err("the connection did not come back".to_owned());
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        };
+        let waiting = {
+            let mut outbox = lock(&live.outbox);
+            let at = outbox.iter().position(|(_, message)| message.id == old_id);
+            at.map(|at| outbox.remove(at).1)
+        };
+        let event = match outcome {
+            Ok(message) => core::LiveEvent::Sent {
+                chat_id,
+                old_id,
+                message,
+            },
+            Err(error) => core::LiveEvent::SendFailed {
+                chat_id,
+                old_id,
+                message: core::Message {
+                    sending: Some(core::Sending::Failed { error, retry: true }),
+                    ..waiting.unwrap_or_default()
+                },
+            },
+        };
+        live.push([event]);
+    });
+    waiting
+}
+
+/// The row's tick: on this account's own last message, read once the other
+/// side read up to its time (`read_outbox`, Unix seconds).
+fn receipt(chat: &Chat, read_outbox: i64) -> core::Receipt {
+    if !chat.last_outgoing {
+        core::Receipt::None
+    } else if read_outbox > 0 && read_outbox >= i64::from(seconds(chat.last_activity_ms)) {
+        core::Receipt::Read
+    } else {
+        core::Receipt::Sent
+    }
+}
+
 /// A chat-list row.
 fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
     core::ChatPreview {
@@ -292,7 +383,7 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
         text: chat.snippet.clone(),
         date: seconds(chat.last_activity_ms),
         unread: i32::try_from(chat.unread.max(0)).unwrap_or(i32::MAX),
-        receipt: core::Receipt::None,
+        receipt: receipt(chat, read_outbox),
         draft: String::new(),
         photo: None,
         mini: None,
@@ -304,7 +395,7 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
         muted: chat.muted,
         folders: Vec::new(),
         marked_unread: false,
-        read_outbox: read_outbox.to_string(),
+        read_outbox: core::ReadMark::until(read_outbox),
         auto_delete: 0,
         can_delete_for_all: false,
         forum: false,
@@ -346,6 +437,8 @@ impl Live {
             times: Mutex::new(HashMap::new()),
             work: tokio::sync::RwLock::new(()),
             ended: watch::Sender::new(false),
+            outbox: Mutex::new(Vec::new()),
+            retry_now: Arc::new(Notify::new()),
         }
     }
 
@@ -705,9 +798,9 @@ async fn keep_open(
                         );
                         live.trouble(format!("{} The app keeps trying.", error.for_person()));
                         live.connection(core::Connection::WaitingForNetwork);
+                        let retry_now = live.retry_now.clone();
                         drop(live);
-                        tokio::time::sleep(wait).await;
-                        wait = (wait * 2).min(RETRY_LAST);
+                        wait = pause(&retry_now, wait).await;
                         continue;
                     }
                 }
@@ -742,8 +835,20 @@ async fn keep_open(
         if opened.elapsed() > STABLE {
             wait = RETRY_FIRST;
         }
-        tokio::time::sleep(wait).await;
-        wait = (wait * 2).min(RETRY_LAST);
+        let Some(retry_now) = live.upgrade().map(|live| live.retry_now.clone()) else {
+            return;
+        };
+        wait = pause(&retry_now, wait).await;
+    }
+}
+
+/// Waits `wait` before the next try, or less when the network changed
+/// (`retry_now`); the next wait, doubled, or the first again after a
+/// change.
+async fn pause(retry_now: &Notify, wait: Duration) -> Duration {
+    tokio::select! {
+        () = tokio::time::sleep(wait) => (wait * 2).min(RETRY_LAST),
+        () = retry_now.notified() => RETRY_FIRST,
     }
 }
 
@@ -805,6 +910,17 @@ impl Accounts {
 
     pub(crate) fn dir(&self, id: &str) -> PathBuf {
         self.root.join(id)
+    }
+
+    /// The device's network changed: a standing connection is opened again
+    /// on the new one, and one waiting to be tried again is tried now.
+    pub async fn network_changed(&self, id: &str) -> Result<(), String> {
+        let live = self.live(id).await?;
+        if let Ok(client) = live.client() {
+            client.close_sockets();
+        }
+        live.retry_now.notify_one();
+        Ok(())
     }
 
     /// Account `id`'s client, while it is connected.
@@ -1042,7 +1158,19 @@ impl Accounts {
             .await?
             .messages;
         page.reverse();
-        page.iter().map(|message| live.message(message)).collect()
+        let mut page = page
+            .iter()
+            .map(|message| live.message(message))
+            .collect::<Result<Vec<_>, _>>()?;
+        if before.is_none() {
+            page.extend(
+                lock(&live.outbox)
+                    .iter()
+                    .filter(|(waiting, _)| *waiting == chat)
+                    .map(|(_, message)| message.clone()),
+            );
+        }
+        Ok(page)
     }
 
     /// Whether this chat's earlier messages can come from the account's
@@ -1145,12 +1273,25 @@ impl Accounts {
     ) -> Result<core::Message, String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
-        let sent = live
-            .client()?
-            .send_text(&chat, text, reply_to)
-            .await
-            .map_err(|error| error.to_string())?;
-        live.message(&sent)
+        // A connection that stood and dropped is coming back: a text waits
+        // for it. Before the first one, or once logged out, it fails.
+        let dropped = || {
+            matches!(&*live.source(), Source::Client(_))
+                && matches!(
+                    *lock(&live.connection),
+                    core::Connection::WaitingForNetwork | core::Connection::Connecting
+                )
+        };
+        if dropped() {
+            return Ok(queue(live, chat, text, reply_to));
+        }
+        match live.client()?.send_text(&chat, text, reply_to).await {
+            Ok(sent) => live.message(&sent),
+            // The connection went while sending (the first request only
+            // asks for the devices to encrypt to): it waits.
+            Err(Error::Http(_)) if dropped() => Ok(queue(live, chat, text, reply_to)),
+            Err(error) => Err(error.to_string()),
+        }
     }
 
     /// Read receipts, in encrypted dialogs (the mailbox's are not sent),
@@ -1166,7 +1307,24 @@ impl Accounts {
         if chat.encrypted_user().is_none() {
             return Ok(());
         }
-        live.client()?
+        // Read straight after a start, before the connection stands: the
+        // read waits for it rather than being lost.
+        let mut waited = Duration::ZERO;
+        let client = loop {
+            match live.client() {
+                Ok(client) => break client,
+                Err(error)
+                    if waited >= READ_WAITS || !matches!(&*live.source(), Source::Kept(_)) =>
+                {
+                    return Err(error)
+                }
+                Err(_) => {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    waited += Duration::from_millis(250);
+                }
+            }
+        };
+        client
             .mark_read(&chat, message_ids)
             .map_err(|error| error.to_string())?;
         live.push(live.preview_of(&chat));
@@ -1306,8 +1464,9 @@ impl Accounts {
         }
     }
 
-    /// Sends a photo, video, voice message, audio or file, then its caption
-    /// as a message of its own (Messenger has no captions).
+    /// Sends a photo, video, voice message, audio or file. A photo or a
+    /// video takes its caption; another file's caption follows as a
+    /// message of its own (Messenger's other files have none).
     pub async fn send_media(
         &self,
         id: &str,
@@ -1346,13 +1505,14 @@ impl Accounts {
                     width: dimension(upload.width),
                     height: dimension(upload.height),
                     seconds: dimension(upload.duration),
+                    caption: upload.caption.trim(),
                 },
                 upload.reply_to.as_deref(),
             )
             .await
             .map_err(|error| error.to_string())?;
         let caption = upload.caption.trim();
-        if !caption.is_empty() {
+        if !caption.is_empty() && !crate::client::takes_caption(kind) {
             let text = live
                 .client()?
                 .send_text(&chat, caption, None)
@@ -1384,6 +1544,26 @@ mod tests {
         assert!(local("acc", "acc:x").is_err());
         assert!(part_path(Path::new("/x"), "123-4").is_ok());
         assert!(part_path(Path::new("/x"), "../../a").is_err());
+    }
+
+    #[test]
+    fn the_row_ticks_only_the_accounts_own_last_message() {
+        let chat = |last_outgoing| Chat {
+            id: ChatId::encrypted_dialog("7"),
+            kind: ChatKind::Dialog,
+            title: "Bob".into(),
+            picture_url: None,
+            last_activity_ms: 5_500,
+            snippet: "hi".into(),
+            unread: 0,
+            muted: false,
+            peer_id: Some("7".into()),
+            last_outgoing,
+        };
+        assert_eq!(receipt(&chat(false), 9), core::Receipt::None);
+        assert_eq!(receipt(&chat(true), 0), core::Receipt::Sent);
+        assert_eq!(receipt(&chat(true), 4), core::Receipt::Sent);
+        assert_eq!(receipt(&chat(true), 5), core::Receipt::Read);
     }
 
     #[test]
@@ -1523,6 +1703,7 @@ mod tests {
                     unread: 0,
                     muted: false,
                     peer_id: None,
+                    last_outgoing: false,
                 })
                 .collect(),
             names: HashMap::from([("7".to_owned(), "Bob".to_owned())]),
@@ -1719,6 +1900,23 @@ mod tests {
         until(&accounts, core::Connection::WaitingForNetwork).await;
         until(&accounts, core::Connection::Ready).await;
         assert_eq!(messenger.asked(), 4);
+        accounts.close().await;
+        std::fs::remove_dir_all(root).expect("cleans up");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_changed_network_is_tried_at_once() {
+        let root = saved_account("a");
+        let messenger = Messenger::new(&[offline()]);
+        let accounts = messenger.accounts(&root);
+        accounts.restore().await.expect("restores");
+        until(&accounts, core::Connection::WaitingForNetwork).await;
+        // A few failures in: the next try is a while off.
+        tokio::time::sleep(Duration::from_secs(100)).await;
+        let before = messenger.asked();
+        accounts.network_changed("a").await.expect("told");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(messenger.asked(), before + 1);
         accounts.close().await;
         std::fs::remove_dir_all(root).expect("cleans up");
     }

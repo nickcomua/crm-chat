@@ -306,8 +306,35 @@ impl Client {
                             Some(chat) => membership_of(chat, client_id).await.member,
                             None => false,
                         };
+                        let mut invite = invite_info(link, info, member);
+                        // A chat A can see already (a public one) may come
+                        // without its count: the supergroup has it.
+                        if invite.members == 0 {
+                            if let Some(enums::ChatType::Supergroup(supergroup)) =
+                                chat.as_ref().map(|chat| &chat.r#type)
+                            {
+                                if let Ok(enums::Supergroup::Supergroup(found)) =
+                                    functions::get_supergroup(supergroup.supergroup_id, client_id)
+                                        .await
+                                {
+                                    invite.members = found.member_count.max(0);
+                                }
+                                // 0 there is "not known": the full info asks.
+                                if invite.members == 0 {
+                                    if let Ok(enums::SupergroupFullInfo::SupergroupFullInfo(full)) =
+                                        functions::get_supergroup_full_info(
+                                            supergroup.supergroup_id,
+                                            client_id,
+                                        )
+                                        .await
+                                    {
+                                        invite.members = full.member_count.max(0);
+                                    }
+                                }
+                            }
+                        }
                         LinkTarget::Invite {
-                            invite: invite_info(link, info, member),
+                            invite,
                             chat: chat.map(|chat| chat_row(id, chat, me)),
                         }
                     }
@@ -438,6 +465,28 @@ impl Client {
                 .await
                 .map_err(public_error)?;
         Ok(link.invite_link)
+    }
+
+    /// Makes a channel or supergroup the account owns public under `name`
+    /// (`setSupergroupUsername`); answers its link.
+    pub async fn set_public_name(
+        &self,
+        id: &str,
+        chat_id: &str,
+        name: &str,
+    ) -> Result<String, String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let enums::Chat::Chat(chat) = functions::get_chat(td_chat_id, client_id)
+            .await
+            .map_err(public_error)?;
+        let ChatType::Supergroup(supergroup) = &chat.r#type else {
+            return Err("only a channel or a supergroup can be public".to_owned());
+        };
+        functions::set_supergroup_username(supergroup.supergroup_id, name.to_owned(), client_id)
+            .await
+            .map_err(|error| format!("{} ({})", public_error(error.clone()), error.message))?;
+        Ok(format!("https://t.me/{name}"))
     }
 
     /// Creates a private channel (or supergroup) owned by the account.

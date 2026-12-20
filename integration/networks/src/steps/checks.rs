@@ -15,23 +15,35 @@ use crate::text::{plain, utf16_slice};
 use crate::world::{is_kind, World, CONNECT};
 use crate::{check, eventually, holds};
 
+/// A forum's topic as A's topic list shows it.
+async fn topic_of(w: &World, topic: &str, forum: &str) -> Result<crm_chat_core::ForumTopic> {
+    let forums =
+        w.a.forums()
+            .ok_or_else(|| anyhow!("the network has no forums"))?;
+    let forum_id = w.a_chat(&ChatRef::Group(forum.to_owned())).await?;
+    let page = forums.forum_topics(&w.aid, &forum_id, None).await?;
+    let name = w.alias(topic);
+    page.topics
+        .into_iter()
+        .find(|t| t.info.name == name)
+        .ok_or_else(|| anyhow!("no topic {name:?}"))
+}
+
 /// A row's unread count; a topic's from `Forums`.
 async fn unread_of(w: &World, chat: &ChatRef) -> Result<i32> {
     if let ChatRef::Topic { topic, forum } = chat {
-        let forums =
-            w.a.forums()
-                .ok_or_else(|| anyhow!("the network has no forums"))?;
-        let forum_id = w.a_chat(&ChatRef::Group(forum.clone())).await?;
-        let page = forums.forum_topics(&w.aid, &forum_id, None).await?;
-        let name = w.alias(topic);
-        return page
-            .topics
-            .iter()
-            .find(|t| t.info.name == name)
-            .map(|t| t.unread)
-            .ok_or_else(|| anyhow!("no topic {name:?}"));
+        return Ok(topic_of(w, topic, forum).await?.unread);
     }
     Ok(w.row(chat).await?.unread)
+}
+
+/// What a row's preview reads; a topic's is its newest message.
+async fn preview_of(w: &World, chat: &ChatRef) -> Result<String> {
+    if let ChatRef::Topic { topic, forum } = chat {
+        let topic = topic_of(w, topic, forum).await?;
+        return Ok(topic.last.map(|m| m.text).unwrap_or_default());
+    }
+    Ok(w.row(chat).await?.text)
 }
 
 pub async fn shows_unread(w: &mut World, a: Args) -> Result<()> {
@@ -76,22 +88,33 @@ fn describe(row: &ChatPreview) -> String {
     )
 }
 
+/// Where a row sits in the main list, higher first: pinned, then the
+/// newest. Times are in seconds, so two chats written to within the same
+/// second tie and neither is above the other: WhatsApp's and Discord's
+/// order is that time, and Telegram's own order may put either first.
+fn rank(row: &ChatPreview) -> (bool, i32) {
+    (row.pinned, row.date)
+}
+
 pub async fn is_first(w: &mut World, a: Args) -> Result<()> {
     let chat = a.chat(0)?;
     eventually!(a.bound(), {
         let id = w.a_chat(&chat).await?;
-        let mut rows: Vec<ChatPreview> = w
+        let rows: Vec<ChatPreview> = w
             .previews()
             .await?
             .into_iter()
             .filter(|r| !r.archived)
             .collect();
-        // Pinned first, then the newest.
-        rows.sort_by(|x, y| y.pinned.cmp(&x.pinned).then(y.date.cmp(&x.date)));
-        let first = rows
-            .first()
-            .ok_or_else(|| anyhow!("the main list is empty"))?;
-        ensure!(first.id == id, "{:?} is first, not {chat}", first.title);
+        let ours = rows
+            .iter()
+            .find(|r| r.id == id)
+            .ok_or_else(|| anyhow!("{chat} is not in the main list"))?;
+        // First: no chat above it (a tie, within the same second, is not
+        // above: the network cannot tell them apart).
+        if let Some(above) = rows.iter().find(|r| rank(r) > rank(ours)) {
+            bail!("{:?} is above {chat}", above.title);
+        }
         Ok(())
     })
 }
@@ -150,11 +173,10 @@ fn preview_shows(w: &World, line: &str, text: &str) -> bool {
 pub async fn preview_reads(w: &mut World, a: Args) -> Result<()> {
     let chat = a.chat(0)?;
     eventually!(a.bound(), {
-        let row = w.row(&chat).await?;
+        let text = preview_of(w, &chat).await?;
         ensure!(
-            preview_shows(w, &row.text, a.text(1)),
-            "the preview reads {:?}",
-            row.text
+            preview_shows(w, &text, a.text(1)),
+            "the preview reads {text:?}"
         );
         Ok(())
     })
@@ -363,6 +385,68 @@ fn key(w: &World, m: &Message) -> (i32, String) {
     (m.date, w.nonce.shown(&m.text).to_owned())
 }
 
+/// A message as both sides can tell it: its date, its text, whether it has
+/// a file.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Seen {
+    date: i32,
+    text: String,
+    media: bool,
+}
+
+/// The messages of `pages` both sides show: a client's kept copy of a
+/// deleted message is its own.
+fn seen(w: &World, pages: &[Vec<Message>]) -> Vec<Seen> {
+    let mut all: Vec<Seen> = pages
+        .iter()
+        .flatten()
+        // A view-once or timed file goes from one side and not the other
+        // (opened, or its time ran out): it is no gap.
+        .filter(|m| {
+            !m.deleted
+                && !m
+                    .media
+                    .as_ref()
+                    .is_some_and(|media| media.destruct.is_some() || media.destroyed)
+        })
+        .map(|m| Seen {
+            date: m.date,
+            text: w.nonce.shown(&m.text).to_owned(),
+            media: m.media.is_some(),
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+/// Whether two sides' messages are one: dates a second or two apart (the
+/// sides may be told a time rounded differently), and the same text, or a
+/// file on either (whose text each side makes up).
+fn same_message(a: &Seen, b: &Seen) -> bool {
+    (a.date - b.date).abs() <= 2 && (a.text == b.text || a.media || b.media)
+}
+
+/// What only one side has, the other matched one to one.
+fn unmatched(mine: &[Seen], theirs: &[Seen]) -> (Vec<Seen>, Vec<Seen>) {
+    let mut left: Vec<Option<&Seen>> = theirs.iter().map(Some).collect();
+    let mut only_mine = Vec::new();
+    for m in mine {
+        // The same text first, then any file at about that time.
+        let at = left
+            .iter()
+            .position(|t| t.is_some_and(|t| same_message(m, t) && t.text == m.text))
+            .or_else(|| {
+                left.iter()
+                    .position(|t| t.is_some_and(|t| same_message(m, t)))
+            });
+        match at {
+            Some(at) => left[at] = None,
+            None => only_mine.push(m.clone()),
+        }
+    }
+    (only_mine, left.into_iter().flatten().cloned().collect())
+}
+
 pub async fn same_pages(w: &mut World, a: Args) -> Result<()> {
     let n = a.n(0)? as usize;
     let chat = a.chat(1)?;
@@ -375,33 +459,43 @@ pub async fn same_pages(w: &mut World, a: Args) -> Result<()> {
     let b_id = w.b_chat(&chat).await?;
     let b_pages = pages_of(w.b_other.network.as_ref(), &w.b_other.id, &b_id, n + 1).await?;
     // Ids differ between accounts on some networks: compare dates and texts.
-    // A message deleted for everyone stays, marked deleted, only with the
-    // side that did not delete it (`kept`): it is not history both share.
-    let mut mine: Vec<(i32, String)> = a_pages
-        .iter()
-        .flatten()
-        .filter(|m| !m.deleted)
-        .map(|m| key(w, m))
+    let mine = seen(w, &a_pages);
+    let (oldest, newest) = match (mine.first(), mine.last()) {
+        (Some(first), Some(last)) => (first.date, last.date),
+        _ => bail!("A has no pages"),
+    };
+    // Over the same time (B's pages were read later, and reach further).
+    let theirs: Vec<Seen> = seen(w, &b_pages)
+        .into_iter()
+        .filter(|s| s.date >= oldest - 2 && s.date <= newest + 2)
         .collect();
-    let mut theirs: Vec<(i32, String)> = b_pages
-        .iter()
-        .flatten()
-        .filter(|m| !m.deleted)
-        .map(|m| key(w, m))
-        .collect();
-    mine.sort();
-    theirs.sort();
-    let oldest = mine
-        .first()
-        .cloned()
-        .ok_or_else(|| anyhow!("A has no pages"))?;
-    theirs.retain(|k| *k >= oldest);
-    ensure!(
-        mine == theirs,
-        "A's last {n} pages have {} messages, B's {} over the same time",
-        mine.len(),
-        theirs.len()
-    );
+    let (only_mine, only_theirs) = unmatched(&mine, &theirs);
+    // At the edges the other side's neighbour may fall just outside.
+    let inside = |s: &Seen| s.date > oldest + 2 && s.date < newest - 2;
+    let only_mine: Vec<Seen> = only_mine.into_iter().filter(inside).collect();
+    let only_theirs: Vec<Seen> = only_theirs.into_iter().filter(inside).collect();
+    if !only_mine.is_empty() || !only_theirs.is_empty() {
+        let show = |these: &[Seen]| -> Vec<String> {
+            these
+                .iter()
+                .take(8)
+                .map(|s| {
+                    format!(
+                        "{} {:?}",
+                        s.date,
+                        s.text.chars().take(30).collect::<String>()
+                    )
+                })
+                .collect()
+        };
+        bail!(
+            "A's last {n} pages have {} messages, B's {} over the same time; only A's: {:?}; only B's: {:?}",
+            mine.len(),
+            theirs.len(),
+            show(&only_mine),
+            show(&only_theirs)
+        );
+    }
     Ok(())
 }
 
@@ -539,10 +633,13 @@ pub async fn sees(w: &mut World, a: Args, from_a: bool) -> Result<()> {
     let since = w.action_at;
     eventually!(a.bound(), {
         let (_, found) = w.find(&message).await?;
+        // Everything in A's own notes is A's: Telegram marks a message A
+        // forwarded there from B incoming, shown as its origin's.
+        let mine = found.outgoing || (chat == ChatRef::Notes && found.forward.is_some());
         ensure!(
-            found.outgoing == from_a,
+            mine == from_a,
             "{text:?} is {}",
-            if found.outgoing { "A's" } else { "not A's" }
+            if mine { "A's" } else { "not A's" }
         );
         if !from_a {
             ensure!(
@@ -578,10 +675,14 @@ pub async fn quotes(w: &mut World, a: Args, deleted: bool) -> Result<()> {
     let message = a.msg(0)?;
     eventually!(a.bound(), {
         let (chat, found) = w.find(&message).await?;
-        let reply = found
-            .reply
-            .clone()
-            .ok_or_else(|| anyhow!("it quotes nothing"))?;
+        let reply = found.reply.clone().ok_or_else(|| {
+            anyhow!(
+                "it quotes nothing (id {}, edited {}, deleted {})",
+                found.id,
+                found.edited,
+                found.deleted
+            )
+        })?;
         if deleted {
             let history = w.history(&chat).await?;
             let target = history.iter().find(|m| m.id == reply.message_id);
@@ -645,7 +746,9 @@ pub async fn marked_deleted(w: &mut World, a: Args) -> Result<()> {
     message.chat = Some(a.chat(1)?);
     eventually!(a.bound(), {
         let (_, found) = w.find(&message).await?;
-        ensure!(found.deleted, "it is not marked deleted");
+        // Secret media the network destroyed stays as this client's copy.
+        let destroyed = found.media.as_ref().is_some_and(|m| m.destroyed);
+        ensure!(found.deleted || destroyed, "it is not marked deleted");
         Ok(())
     })
 }
@@ -840,17 +943,9 @@ pub enum Mark {
 }
 
 /// Whether a chat's `read_outbox` mark covers `message`, as the page reads
-/// it (`isRead` in `web/src/threadView.ts`): the newest read message's id
-/// where ids are numbers (Telegram), else the time in Unix seconds up to
-/// which the other side has read (WhatsApp, Instagram). A mark that is no
-/// number names the one message.
+/// it (`isRead` in `web/src/threadView.ts`; `ReadMark` in `crm_chat_core`).
 pub(crate) fn read_up_to(message: &crm_chat_core::Message, mark: &str) -> bool {
-    match (message.id.parse::<i64>(), mark.parse::<i64>()) {
-        (Ok(id), Ok(mark)) => id <= mark,
-        // A message with no date is read by no time.
-        (Err(_), Ok(mark)) => message.date > 0 && i64::from(message.date) <= mark,
-        _ => message.id == mark,
-    }
+    crm_chat_core::ReadMark::parse(mark).covers(&message.id, i64::from(message.date))
 }
 
 pub async fn mark(w: &mut World, a: Args, mark: Mark, positive: bool) -> Result<()> {
@@ -910,7 +1005,12 @@ pub async fn receives(w: &mut World, a: Args, what: Received) -> Result<()> {
         let history = w.history(&id).await?;
         let fresh: Vec<&Message> = history
             .iter()
-            .filter(|m| !m.outgoing && m.date >= since && is_kind(m, kind))
+            .filter(|m| {
+                !m.outgoing
+                    && m.date >= since
+                    && !w.before_media.contains(&m.id)
+                    && is_kind(m, kind)
+            })
             .collect();
         match what {
             Received::Kind => ensure!(!fresh.is_empty(), "no {kind:?} from B in {chat}"),
@@ -964,13 +1064,8 @@ pub async fn downloads_whole(w: &mut World, a: Args) -> Result<()> {
     })
     .await?;
     let bytes = tokio::fs::read(&path).await?;
-    ensure!(
-        Sha256::digest(&bytes) == Sha256::digest(&sent),
-        "the file A downloaded ({} bytes) is not what B sent ({} bytes)",
-        bytes.len(),
-        sent.len()
-    );
-    Ok(())
+    same_file(w.a.as_ref(), media.kind, &bytes, &sent)
+        .map_err(|error| anyhow!("A's download: {error}"))
 }
 
 pub async fn caption(w: &mut World, a: Args) -> Result<()> {
@@ -1169,4 +1264,112 @@ pub async fn connection_reports(w: &mut World, a: Args) -> Result<()> {
         );
         Ok(())
     })
+}
+
+/// Whether a downloaded file is the one sent: the same bytes, or, for a
+/// photo on a network that re-encodes photos (`keeps_photo_bytes`), the
+/// same picture: a picture of the same size.
+pub(crate) fn same_file(
+    network: &dyn crm_chat_network::Network,
+    kind: crm_chat_core::MediaKind,
+    got: &[u8],
+    sent: &[u8],
+) -> Result<()> {
+    if Sha256::digest(got) == Sha256::digest(sent) {
+        return Ok(());
+    }
+    if kind == crm_chat_core::MediaKind::Photo && !network.keeps_photo_bytes() {
+        let (got_size, sent_size) = (picture_size(got), picture_size(sent));
+        ensure!(
+            got_size.is_some() && got_size == sent_size,
+            "the photo ({} bytes, {got_size:?}) is not the picture sent ({} bytes, {sent_size:?})",
+            got.len(),
+            sent.len()
+        );
+        return Ok(());
+    }
+    bail!(
+        "the file ({} bytes) is not what was sent ({} bytes)",
+        got.len(),
+        sent.len()
+    )
+}
+
+/// A PNG's or a JPEG's width and height, from its header.
+pub(crate) fn picture_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let be16 = |at: usize| -> Option<u32> {
+        Some(u32::from(u16::from_be_bytes(
+            bytes.get(at..at + 2)?.try_into().ok()?,
+        )))
+    };
+    let be32 = |at: usize| -> Option<u32> {
+        Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+    };
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Some((be32(16)?, be32(20)?));
+    }
+    if !bytes.starts_with(&[0xFF, 0xD8]) {
+        return None;
+    }
+    let mut at = 2;
+    while at + 4 <= bytes.len() {
+        if bytes[at] != 0xFF {
+            at += 1;
+            continue;
+        }
+        let marker = bytes[at + 1];
+        // A start of frame (not DHT, JPG or DAC, which share the range).
+        if (0xC0..=0xCF).contains(&marker) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
+            return Some((be16(at + 7)?, be16(at + 5)?));
+        }
+        if marker == 0xFF || marker == 0x01 || (0xD0..=0xD9).contains(&marker) {
+            at += if marker == 0xFF { 1 } else { 2 };
+            continue;
+        }
+        at += 2 + usize::try_from(be16(at + 2)?).ok()?;
+    }
+    None
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::{picture_size, unmatched, Seen};
+
+    fn seen(date: i32, text: &str, media: bool) -> Seen {
+        Seen {
+            date,
+            text: text.into(),
+            media,
+        }
+    }
+
+    #[test]
+    fn pages_match_a_second_apart_and_files_by_time() {
+        let mine = [
+            seen(10, "a", false),
+            seen(20, "Mock tune", true),
+            seen(31, "b", false),
+        ];
+        let theirs = [
+            seen(10, "a", false),
+            seen(20, "", true),
+            seen(30, "b", false),
+            seen(40, "c", false),
+        ];
+        let (only_mine, only_theirs) = unmatched(&mine, &theirs);
+        assert!(only_mine.is_empty());
+        assert_eq!(only_theirs, [seen(40, "c", false)]);
+    }
+
+    #[test]
+    fn a_png_and_a_jpeg_say_their_size() {
+        assert_eq!(picture_size(crate::world::TINY_PNG), Some((1, 1)));
+        // SOI, an APP0 of 2 bytes, SOF0: 8 bits, 3 high, 5 wide.
+        let jpeg = [
+            0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x02, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x00, 0x03, 0x00,
+            0x05,
+        ];
+        assert_eq!(picture_size(&jpeg), Some((5, 3)));
+        assert_eq!(picture_size(b"GIF89a"), None);
+    }
 }

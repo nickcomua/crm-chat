@@ -291,6 +291,10 @@ impl Network for Accounts {
         &[DialogKind::Plain, DialogKind::Encrypted]
     }
 
+    async fn network_changed(&self, id: &str) -> Result<()> {
+        Ok(Accounts::network_changed(self, id).await?)
+    }
+
     /// Closes the account's sockets from this side without a word to the
     /// page: the connection drops, and the account opens a new one by
     /// itself, as after any other drop.

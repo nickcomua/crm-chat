@@ -225,6 +225,11 @@ impl Network for Telegram {
         Ok(self.client.network_changed(id).await?)
     }
 
+    #[cfg(all(feature = "testing", not(target_os = "emscripten")))]
+    async fn drop_connections(&self, id: &str) -> Result<()> {
+        Ok(self.client.drop_connections(id).await?)
+    }
+
     async fn chat_previews(&self, id: &str) -> Result<Vec<ChatPreview>> {
         let mut previews = self.client.chat_previews(id).await?;
         // What was read here in ghost mode shows read until more comes.
@@ -383,6 +388,11 @@ impl Network for Telegram {
 
     fn sends_silently(&self) -> bool {
         true
+    }
+
+    /// Telegram stores every photo as a JPEG of its own.
+    fn keeps_photo_bytes(&self) -> bool {
+        false
     }
 
     fn ghost(&self) -> bool {
@@ -714,12 +724,17 @@ impl Joining for Telegram {
             .map_err(|_| Error::new("user id is not a Telegram id"))?;
         Ok(self.client.add_member(id, chat_id, user_id).await?)
     }
+
+    async fn set_public_name(&self, id: &str, chat_id: &str, name: &str) -> Result<String> {
+        Ok(self.client.set_public_name(id, chat_id, name).await?)
+    }
 }
 
 capability!(Profiles {
     fn chat_profile(&self, id: &str, chat_id: &str) -> ChatProfile;
     fn shared_media(&self, id: &str, chat_id: &str, kind: SharedKind, from: Option<&str>, topic: Option<&str>) -> SharedPage;
     fn shared_counts(&self, id: &str, chat_id: &str, topic: Option<&str>) -> Vec<SharedCount>;
+    fn set_username(&self, id: &str, name: &str) -> String;
 });
 
 capability!(SavedMessages {
@@ -752,6 +767,8 @@ capability!(DeletedMessages {
 
 capability!(ApproveLogin {
     fn confirm_qr(&self, id: &str, link: &str) -> ();
+    fn this_session(&self, id: &str) -> String;
+    fn end_session(&self, id: &str, session: &str) -> ();
 });
 // In ghost mode Telegram is not told of typing, playing or opening, and the
 // account stays offline (`Ghost`).
