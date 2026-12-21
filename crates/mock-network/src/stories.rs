@@ -694,6 +694,18 @@ mod tests {
         assert!(error.text().contains("seen unseen"), "{}", error.text());
     }
 
+    /// Whether `text` reaches `peer` within two seconds.
+    async fn arrives(peer: &crate::MockPeer, text: &str) -> bool {
+        for _ in 0..100 {
+            let got = peer.received(&Conversation::Direct).await.expect("its view");
+            if got.iter().any(|m| m.text == text) {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        false
+    }
+
     #[tokio::test]
     async fn a_reply_goes_to_the_chat_with_the_author() {
         let network = online("reply").await;
@@ -707,8 +719,8 @@ mod tests {
             .expect("replied");
         assert!(sent.outgoing);
         let b = network.peer_b();
-        let got = b.received(&Conversation::Direct).await.expect("B's view");
-        assert!(got.iter().any(|m| m.text == "nice story"));
+        // It reaches B once the network has it, a moment after.
+        assert!(arrives(&b, "nice story").await);
 
         network
             .react_to_story(A, "b", &story, "🔥")
@@ -734,8 +746,7 @@ mod tests {
             .await
             .expect("replied");
         let c = network.third();
-        let got = c.received(&Conversation::Direct).await.expect("C's view");
-        assert!(got.iter().any(|m| m.text == "hello C"));
+        assert!(arrives(&c, "hello C").await);
     }
 
     #[tokio::test]
