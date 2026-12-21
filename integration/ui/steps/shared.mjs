@@ -981,7 +981,7 @@ export const shared = [
     async (w, a) => {
       const msg = parseMsg(a.text(0))
       // A message B keeps in its notes is forwarded from there.
-      const from = msg.chat ?? ((w.inBNotes ?? []).includes(msg.text) ? { kind: 'notes' } : { kind: 'direct' })
+      const from = msg.chat ?? ((w.inBNotes ?? []).includes(msg.text) ? { kind: 'notes' } : (w.lastChat ?? { kind: 'direct' }))
       await w.peer('b', 'forward', { from: mockChat(from), text: msg.text, to: 'direct' })
     },
   ],

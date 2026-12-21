@@ -44,6 +44,7 @@ Feature: Messages and stickers go from one network to another
   Scenario: One network's pack is in the panel of the other
     Given A is online
     And B sends a sticker from the pack "Test pack"
+    And A receives a sticker from B in the chat with B
     When A adds the sticker pack "Test pack"
     And A sends the first network's sticker of the pack "Test pack" to B on the other network
     Then B receives a sticker on the other network within 30 seconds
