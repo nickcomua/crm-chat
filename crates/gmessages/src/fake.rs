@@ -312,6 +312,18 @@ impl Fake {
         self.world().poll = None;
     }
 
+    /// The long poll ends, and the next one begins with `text` as it once was.
+    pub fn replay(&self, text: wire::Text) {
+        let mut world = self.world();
+        world.poll = None;
+        world.update(&wire::Update {
+            messages: Some(wire::Messages {
+                messages: vec![text],
+            }),
+            ..Default::default()
+        });
+    }
+
     pub fn held(&self) -> usize {
         self.world().held.len()
     }

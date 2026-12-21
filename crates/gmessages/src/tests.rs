@@ -474,6 +474,20 @@ async fn a_poll_that_ends_is_taken_up_again() {
 }
 
 #[tokio::test]
+async fn a_replayed_message_does_not_undo_a_newer_one() {
+    let fake = Fake::start().await;
+    fake.have(with_ann("7"));
+    let setup = Setup::paired(fake).await;
+    setup.fake.text(text("m1", "7", "2", 1000, "as it is now"));
+    setup.held("7", |all| all.len() == 1).await;
+    setup.fake.replay(text("m1", "7", "2", 1000, "as it was"));
+    setup.fake.text(text("m2", "7", "2", 2000, "after"));
+    let all = setup.held("7", |all| all.len() == 2).await;
+    let first = all.iter().find(|message| message.id == "m1").unwrap();
+    assert_eq!(first.text, "as it is now");
+}
+
+#[tokio::test]
 async fn writing_here_takes_over_from_another_browser() {
     let fake = Fake::start().await;
     fake.have(with_ann("7"));

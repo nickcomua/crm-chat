@@ -691,6 +691,10 @@ impl Phone {
         }
         let hub = &self.hub;
         let known = hub.find_message(&chat, &id)?;
+        if old && known.is_some() {
+            // How it was then; what is held is newer.
+            return Ok(());
+        }
         let status = text.status.as_ref().map_or(0, |status| status.status);
         let state = convert::state(status);
         match state {

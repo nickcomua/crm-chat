@@ -208,7 +208,7 @@ administrator has rules about it.
 3. Log in there, with whatever second step Google wants. The window closes
    once Google Chat has opened in it.
 4. If the window says the browser is not secure, stop: do not try repeatedly.
-   Tell the coordinator the exact words.
+   Write the exact words down in this document.
 5. The chats arrive within half a minute. Send "test" in a chat with another
    account of your own.
 6. To undo: log out in the app, then check
