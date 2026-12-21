@@ -527,7 +527,7 @@ mod tests {
         assert!(network.sendable().is_empty());
         let capabilities = network.capabilities();
         // The page's row for TikTok (`web/src/networks.ts`).
-        assert_eq!(capabilities.page_features(), ["groupAdmin", "people", "profilePhotos"]);
+        assert_eq!(capabilities.page_features(), ["groupAdmin", "people", "profilePhotos", "resend"]);
         for name in ["delete", "resend", "loginWindow", "readReceipts", "groups"] {
             assert!(capabilities.has(name), "{name}");
         }
