@@ -33,6 +33,7 @@ import androidx.lifecycle.Lifecycle
 
 class MainActivity : TauriActivity() {
   private var page: WebView? = null
+  private lateinit var picker: MediaPicker
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // The test build (debug, app.crmchat.android.test) lets the integration
@@ -43,6 +44,7 @@ class MainActivity : TauriActivity() {
     }
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    picker = MediaPicker(this)
     // Android draws the app edge to edge (enforced from Android 15 at this
     // targetSdk), and the page has no safe-area layout. Keep the web view
     // clear of the status and navigation bars, the display cutout and the
@@ -136,7 +138,10 @@ class MainActivity : TauriActivity() {
     )
     // wry sets its WebViewClient after this hook, in the same main-thread
     // task: wrap it once that has run.
-    webView.post { guardRenderer(webView) }
+    webView.post {
+      guardRenderer(webView)
+      pickMedia(webView)
+    }
   }
 
   /**
@@ -154,6 +159,21 @@ class MainActivity : TauriActivity() {
     val client = webView.webViewClient
     if (client !is RenderGuard) {
       webView.webViewClient = RenderGuard(client, ::renderProcessGone)
+    }
+  }
+
+  /**
+   * The page's photo, video and camera inputs open Android's photo picker
+   * and camera ([MediaPicker]). Before Android 8.0 a WebView does not hand
+   * out its client, and wry's own file picker stays.
+   */
+  private fun pickMedia(webView: WebView) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+      return
+    }
+    val client = webView.webChromeClient
+    if (client != null && client !is PickerClient) {
+      webView.webChromeClient = PickerClient(client, picker)
     }
   }
 
