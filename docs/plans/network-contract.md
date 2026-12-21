@@ -302,6 +302,7 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `secret_media` | `SecretMedia` (`open_secret`, `keep`) | `secretMedia` |
 | `listened` | `Listened` (`open_content`) | `listened` |
 | `approve_login` | `ApproveLogin` (`confirm_qr`; `this_session` and `end_session`, unsupported by default) | `approveLogin` |
+| `clone_logins` | `CloneLogin` (`clone_wanted`, `clone_login`, `clone_password`, `clone_cancel`) | `cloneLogin` |
 
 Some names come from behaviours rather than traits:
 

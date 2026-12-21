@@ -23,7 +23,7 @@ async fn main() -> Result<()> {
     let api_id: i32 = std::env::var("TG_ID")?.parse()?;
     let api_hash = std::env::var("TG_HASH")?;
     let text = |error: String| anyhow!(error);
-    let client = crm_chat_telegram::Client::new(root.into());
+    let client = crm_chat_telegram::Client::open(root.into()).map_err(text)?;
     let before = client.restore(api_id, &api_hash).await.map_err(text)?;
     println!("restored {}", before.len());
     let application = client.session_application(id).await.map_err(text)?;

@@ -222,6 +222,52 @@ This adds no Firebase SDK, no `google-services.json` and no Gradle
 dependency. The other networks need the same pieces with their own sender,
 once their verdicts allow it.
 
+## Logging in again from the session that is here (`cloneLogin`)
+
+Telegram keeps the application a session logged in as, so an account that
+logged in under another api_id needs a new session before Telegram takes an
+FCM token for it. The owner asked for a way to make one from the existing
+session (2026-12-21). `crates/telegram/src/clone.rs`:
+
+1. A second TDLib client opens in `<id>.clone`, beside the account's folder,
+   as the wanted application, and asks for a QR code
+   (`requestQrCodeAuthentication`).
+2. The account's own session approves the code
+   (`confirmQrCodeAuthentication`). A code that ran out is followed by the
+   fresh one TDLib asks for, three at most.
+3. With two-step verification, `AuthStep::Password` comes back with the
+   account's hint. The new session waits while the person types, and after a
+   wrong password too. The password goes to TDLib and nowhere else.
+4. Once the new session is logged in and is the same user's, both databases
+   close and the folders change places. The old one becomes
+   `<id>.before-<time>`. If the new session does not open there, they change
+   back, and any earlier failure leaves the account as it was.
+
+- **QR is the only way in.** There is no fallback to a phone number and code.
+  Telegram asks for a passkey only where a login is started by one, so an
+  account with a passkey goes the same way as any other.
+- **Kept:** the account's id, and with it its place in the list, its
+  settings and its chats' ids; the history of edits and deletes, kept secret
+  media and downloaded links (copied). Cloud drafts come from Telegram.
+- **Not kept:** downloaded files, messages still being sent, and secret chats,
+  which belong to one session. They stay in the old folder.
+- **The old session is not logged out.** Telegram goes on listing it, and its
+  folder stays on the phone, login key included, until the person decides.
+  Only its push address is taken back, so a message does not push twice.
+- **In the app:** Settings, under "Native notifications" while it is on. An
+  account whose session is another application's
+  (`getActiveSessions`) gets the button "Log in again for native
+  notifications". The dialog says a new device will appear in Telegram's
+  list before anything is done. After the switch the page loads anew,
+  because file ids are a database's own.
+- **In the trait:** `CloneLogin`, name `cloneLogin`. Not in the browser, whose
+  file system cannot rename a folder.
+- **Checked live** on a test account without a password, under our own
+  api_id on both sides
+  (`integration/networks/examples/clone_login.rs`): 8 seconds, same id and
+  chats, the old session still logged in. The password, a wrong password, an
+  expired code and a cut-off switch are covered by unit and mock tests only.
+
 ## Core and trait changes (done on this branch)
 
 - `crm_chat_core::PushAddress` is now an enum:

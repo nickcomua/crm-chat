@@ -469,6 +469,7 @@ From the vocabulary:
 | `secretMedia` | view-once media: open it, keep it once destroyed | `SecretMedia` |
 | `listened` | report a voice or round video message as played | `Listened` |
 | `approveLogin` | approve a QR login from a logged-in session | `ApproveLogin` |
+| `cloneLogin` | log an account in once more from its own session, which the new one replaces in the app | `CloneLogin` |
 | `silent` | send without sound | `Network::sends_silently` |
 | `ghost` | read, play and type without telling the other side | `Network::ghost` |
 | `voice` | send voice messages (B sending one needs it too) | `sendable` has `Voice` |
