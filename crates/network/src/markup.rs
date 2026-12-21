@@ -282,7 +282,7 @@ fn closing(inner: &str, mark: &str, single: bool) -> Option<usize> {
         let after = line[at + mark.len()..].chars().next();
         let own = mark.chars().next();
         // A longer mark of the same character is not this one.
-        let longer = single && (after == own || line[..at].chars().last() == own);
+        let longer = (single || mark == "`") && (after == own || line[..at].chars().last() == own);
         if at > 0
             && !longer
             && !line[..at].ends_with(char::is_whitespace)
