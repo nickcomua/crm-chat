@@ -117,9 +117,14 @@ Telegram alone has this.
   - Nekogram could not update the "FCM credentials" tied to its old api_id
     once that account was banned
     ([nekogram.app/api-id-migration](https://nekogram.app/api-id-migration)).
-- The credential is set up on Telegram's side. my.telegram.org has no field
-  for it (*inferred*; Telegram's docs say only that the application needs its
-  push key configured, [push-updates](https://core.telegram.org/api/push-updates)).
+- The credential is set at my.telegram.org, on the application's page, under
+  "Push credentials": the service account JSON of the application's own
+  Firebase project. (An earlier version of this plan inferred that there was
+  no such field, which was wrong.) Reported by developers there:
+  [td#3721](https://github.com/tdlib/td/issues/3721) (it clears
+  `APP_PUSH_APIKEY_MISSING`),
+  [td#3815](https://github.com/tdlib/td/issues/3815) (FCM, WNS and APNS are
+  offered). Not seen on our own application's page yet.
 - Telegram for Android's own application (api_id 4, with the hash its source
   publishes in `BuildVars.java`) has that credential, for Telegram's own
   Firebase project (sender 760348033671, project `tmessages2`, in its
@@ -344,6 +349,18 @@ Play Services 26.40.32, Android 17, Sunup 1.4.0 (the fork). Branch
   and only reached the log, which left the account with no push address at
   all. Now an FCM token is registered first, opening the account if it
   must, and saved only once Telegram takes it.
+- **api_id 4 does not help either.** The owner logged the account in again
+  from its own session at about 02:11 (`cloneLogin`; the first run on a phone,
+  from 705358 to 4). The account came back with its chats, and Settings no
+  longer offers it, so the session is most likely api_id 4's (the offer is
+  also hidden when that check fails). Telegram still answers
+  `APP_PUSH_APIKEY_MISSING`, also in a new process. So Telegram seems to have
+  no FCM key for api_id 4, and the reason for moving to it is gone.
+- **Next, for the owner to decide:** our own application (705358) with a
+  Firebase project of our own, its service account uploaded at
+  my.telegram.org, and the build naming that project's sender
+  (`CRM_CHAT_TELEGRAM_FCM_SENDER`). The Android app then logs in as 705358
+  again. It also ends the use of Telegram's own application id.
 - Whether Telegram's FCM reaches a token whose package is not
   `org.telegram.messenger` is still open: no account took the token.
 - **UnifiedPush:** Sunup had been force-stopped in Settings (00:05:10)
