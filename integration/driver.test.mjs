@@ -120,6 +120,21 @@ describe('the browser shells', { concurrency: 2 }, () => {
         assert.equal((await log()).includes('right'), true)
       })
 
+      test('a row that moves while it is pressed is pressed again', async () => {
+        // The mouse goes down on it and up on another: that is no click.
+        await show(`<div id="b" role="listitem" style="position:absolute;top:100px;width:200px;height:60px" onclick="note('right')">Right</div>
+          <div id="o" style="position:absolute;top:300px;width:200px;height:60px" onclick="note('wrong')">Other</div>`)
+        await shell.evaluate(() => {
+          b.addEventListener('pointerdown', () => {
+            b.style.top = '300px'
+            o.style.top = '100px'
+          }, { once: true })
+        })
+        await shell.getByRole('listitem').click()
+        assert.deepEqual((await log()).filter(line => line === 'wrong'), [])
+        assert.equal((await log()).includes('right'), true)
+      })
+
       test('a right click opens the context menu', async () => {
         await show(`<div role="listitem" style="width:200px;height:60px" oncontextmenu="note('menu'); event.preventDefault()" onclick="note('click')">Row</div>`)
         await shell.getByRole('listitem').rightClick()

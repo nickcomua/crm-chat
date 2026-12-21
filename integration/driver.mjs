@@ -566,9 +566,10 @@ const aim = (chain, action) => `(async () => { ${ENGINE};
     // A row may be another chat's by the time it is pressed: the element has
     // to be what was asked for still.
     if (press.hit === undefined) press.hit = event.composedPath().includes(el) && q.single(${json(chain)}, 'enabled').el === el
-    // A finger's click is aimed afresh once it has lifted. (An element that
-    // is gone was replaced by what its press did, and has had it.)
-    else if (event.type === 'click' && event.pointerType === 'touch' && el.isConnected) press.hit = event.composedPath().includes(el)
+    // The click goes where the pointer is let go, and a finger's is aimed
+    // afresh after that: an element that moved meanwhile has not had it. (One
+    // that is gone, or covered, was so by what its press did.)
+    else if (event.type === 'click' && el.isConnected && box() !== before && !event.composedPath().includes(el)) press.hit = false
     if (!press.hit) {
       event.preventDefault()
       event.stopImmediatePropagation()

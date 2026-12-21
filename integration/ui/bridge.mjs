@@ -53,7 +53,7 @@ class Backend {
     this.waiting = new Map()
   }
 
-  /** Leaves the app's page for a file of the app's that runs nothing. */
+  /** The app shows a file of its own that runs nothing. */
   async ready() {
     await this.app.call('POST', '/url', { url: 'tauri://localhost/build.js' })
     this.open = true
@@ -170,6 +170,9 @@ class Backend {
  * quitting and closing it do the same to the app, as one program.
  */
 export const openBridged = async (target, options, app) => {
+  // The app's own page never runs (desktop/src/mock.rs): it would begin a
+  // login of its own, and take updates meant for the browser's.
+  process.env.CRM_CHAT_MOCK_PAGE = 'build.js'
   const desktop = await openShell('desktop', app)
   const backend = new Backend(desktop)
   try {
