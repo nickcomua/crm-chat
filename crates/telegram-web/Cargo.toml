@@ -13,6 +13,8 @@ name = "crm-chat-telegram-web"
 path = "src/main.rs"
 
 [target.'cfg(target_os = "emscripten")'.dependencies]
+crm-chat-network = { path = "../network" }
+crm-chat-share = { path = "../share" }
 crm-chat-telegram = { path = "../telegram" }
 serde = "1"
 serde_json = "1"

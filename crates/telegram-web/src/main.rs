@@ -19,7 +19,8 @@ mod web {
     use std::cell::OnceCell;
     use std::ffi::{c_char, c_void, CString};
     use std::panic::AssertUnwindSafe;
-    use std::rc::Rc;
+    use std::path::PathBuf;
+    use std::sync::Arc;
 
     use crm_chat_telegram::Client;
     use serde::Serialize;
@@ -29,8 +30,28 @@ mod web {
     /// TDLib's databases, one directory per account: the OPFS mount point.
     pub const DATABASE_ROOT: &str = "/tdlib";
 
+    /// The app's own stickers: beside the accounts, under a name that is no
+    /// account's.
+    const STICKERS: &str = "/tdlib/.stickers";
+
+    /// Telegram alone, for the commands that reach over networks.
+    struct Browser;
+
+    impl crm_chat_share::Hub for Browser {
+        fn network(&self, name: &str) -> crm_chat_network::Result<Arc<dyn crm_chat_network::Network>> {
+            if name != "telegram" {
+                return Err(crm_chat_network::Error::unsupported(name));
+            }
+            Ok(Arc::new(crm_chat_telegram::Telegram::new(client()?, 0, "")))
+        }
+
+        fn stickers(&self) -> crm_chat_network::Result<PathBuf> {
+            Ok(STICKERS.into())
+        }
+    }
+
     thread_local! {
-        static CLIENT: OnceCell<Rc<Client>> = const { OnceCell::new() };
+        static CLIENT: OnceCell<Arc<Client>> = const { OnceCell::new() };
     }
 
     unsafe extern "C" {
@@ -69,15 +90,15 @@ mod web {
             let client =
                 Client::open(DATABASE_ROOT.into()).map_err(|error| JsValue::from_str(&error))?;
             CLIENT
-                .with(|cell| cell.set(Rc::new(client)))
+                .with(|cell| cell.set(Arc::new(client)))
                 .map_err(|_| JsValue::from_str("TDLib is already open"))?;
             Ok(JsValue::UNDEFINED)
         }))
     }
 
-    fn client() -> Result<Rc<Client>, String> {
+    fn client() -> Result<Arc<Client>, String> {
         CLIENT
-            .with(|cell| cell.get().map(Rc::clone))
+            .with(|cell| cell.get().map(Arc::clone))
             .ok_or_else(|| "TDLib is not open".to_owned())
     }
 
@@ -637,6 +658,20 @@ mod web {
                     .await?,
             ),
             "telegram_recent_stickers" => json(client.recent_stickers(&text(args, "id")?).await?),
+            "telegram_search_stickers" => json(
+                client
+                    .search_stickers(&text(args, "id")?, &text(args, "query")?)
+                    .await?,
+            ),
+            "across" => json(
+                crm_chat_share::run(
+                    &Browser,
+                    &text(args, "command")?,
+                    args.get("args").cloned().unwrap_or_default(),
+                    js_sys::Date::now() as i64,
+                )
+                .await?,
+            ),
             "telegram_set_sticker_pack_installed" => json(
                 client
                     .set_sticker_pack_installed(

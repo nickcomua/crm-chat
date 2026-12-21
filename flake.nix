@@ -661,6 +661,8 @@
               ./crates/telegram
               # crates/telegram implements the network contract.
               ./crates/network
+              ./crates/share
+              ./crates/stickers
               ./crates/telegram-web
               ./third_party/tdlib-rs
             ] [];
