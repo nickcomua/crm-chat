@@ -12,6 +12,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <!-- Reminders' alarms are set again after the phone restarts
+         (Reminders.kt). Granted at install, without asking. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- FCM pushes through Play Services (FcmReceiver.kt). -->
     <uses-permission android:name="com.google.android.c2dm.permission.RECEIVE" />
     <!-- FcmTokens.kt binds to Play Services' registration service. -->
@@ -88,6 +91,15 @@
             <intent-filter>
                 <action android:name="com.google.android.c2dm.intent.RECEIVE" />
                 <category android:name="${applicationId}" />
+            </intent-filter>
+        </receiver>
+        <!-- A reminder's alarm (from this app itself), and the phone's start,
+             which only the system may send. -->
+        <receiver
+            android:name=".ReminderReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
         <service

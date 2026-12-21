@@ -219,6 +219,7 @@ class MainActivity : TauriActivity() {
     }
     tellPage(true)
     PushWork.refresh(this)
+    Reminders.check(this)
   }
 
   override fun onStop() {
@@ -319,6 +320,12 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun syncPushes() {
       Pushes.syncNative(applicationContext)
+    }
+
+    /** A reminder was set or forgotten, or is due now (web/src/later.ts). */
+    @JavascriptInterface
+    fun checkReminders() {
+      Reminders.check(applicationContext)
     }
 
     /** Streamer mode: hides the app from screenshots and screen capture. */
