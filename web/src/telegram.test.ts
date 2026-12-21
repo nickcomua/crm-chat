@@ -527,8 +527,27 @@ test('the desktop app saves a file to Downloads itself and plays a big one from 
       args: { id: 'acct', fileId: 7, name: 'archive.bin' },
     },
     { command: 'telegram_file', args: { id: 'acct', fileId: 9 } },
+    { command: 'big_files', args: undefined },
   ])
   expect(wasmInvoke).not.toHaveBeenCalled()
+})
+
+test('the Linux app plays a big video from the address it says, and shows a big picture as the others do', async () => {
+  const { fileUrl } = await import('./telegram')
+  Reflect.set(globalThis, '__TAURI_INTERNALS__', {
+    invoke: (command: string) =>
+      command === 'big_files'
+        ? Promise.resolve('http://127.0.0.1:4000/secret')
+        : Promise.reject('FILE_TOO_LARGE'),
+    convertFileSrc: (path: string, protocol: string) =>
+      `${protocol}://localhost/${encodeURIComponent(path)}`,
+  })
+  expect(await fileUrl('acct', 9, 'video/mp4')).toBe(
+    'http://127.0.0.1:4000/secret/acct%2F9%2Fvideo%2Fmp4',
+  )
+  expect(await fileUrl('acct', 8, 'image/png')).toBe(
+    'tdfile://localhost/acct%2F8%2Fimage%2Fpng',
+  )
 })
 
 test('the Android app saves on a thread of its own and answers with an event', async () => {

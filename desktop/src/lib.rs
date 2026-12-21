@@ -25,6 +25,8 @@ mod linkmedia;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod live_share;
 mod login_window;
+#[cfg(target_os = "linux")]
+mod media_server;
 mod messenger;
 mod messenger_login;
 #[cfg(feature = "mock-network")]
@@ -504,6 +506,41 @@ async fn kit_file(
     kit_networks::file_path_if_owned(registry, &wanted.account, wanted.file_id).await
 }
 
+/// Where the client's copy of a file is on disk, downloaded first if needed.
+async fn file_on_disk(app: &tauri::AppHandle, wanted: &files::Wanted) -> Result<String, String> {
+    if let Some(path) = discord::file_path_if_owned(&wanted.account, wanted.file_id).await {
+        return path;
+    }
+    if let Some(path) = kit_file(app, wanted).await {
+        return path;
+    }
+    if let Some(network) = dispatch::registry(app).and_then(|registry| registry.get("telegram")) {
+        // Telegram's commands on the trait (the test build's mock): its
+        // file_path, as the page's other calls for the account go there.
+        return network
+            .file_path(&wanted.account, wanted.file_id)
+            .await
+            .map_err(|error| error.to_string());
+    }
+    client(app)?
+        .file_path(&wanted.account, wanted.file_id)
+        .await
+}
+
+/// Where the page finds a file too big for its byte limit, in place of
+/// `tdfile:`: only the Linux app has one (media_server.rs).
+#[tauri::command]
+async fn big_files(app: tauri::AppHandle) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    return tauri::Manager::try_state::<media_server::Address>(&app)
+        .map(|address| address.0.clone());
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = app;
+        None
+    }
+}
+
 /// A `tdfile:` request (files.rs): TDLib's copy of a file too big for the
 /// page's byte limit, downloaded first if needed, served a range at a time
 /// so a video plays without the page holding it.
@@ -514,28 +551,7 @@ async fn file_response(
     let Some(wanted) = files::wanted(request.uri().path()) else {
         return files::status(tauri::http::StatusCode::BAD_REQUEST);
     };
-    let path = if let Some(discord_path) =
-        discord::file_path_if_owned(&wanted.account, wanted.file_id).await
-    {
-        discord_path
-    } else if let Some(path) = kit_file(&app, &wanted).await {
-        path
-    } else if let Some(network) =
-        dispatch::registry(&app).and_then(|registry| registry.get("telegram"))
-    {
-        // Telegram's commands on the trait (the test build's mock): its
-        // file_path, as the page's other calls for the account go there.
-        network
-            .file_path(&wanted.account, wanted.file_id)
-            .await
-            .map_err(|error| error.to_string())
-    } else {
-        match client(&app) {
-            Ok(client) => client.file_path(&wanted.account, wanted.file_id).await,
-            Err(error) => Err(error),
-        }
-    };
-    let Ok(path) = path else {
+    let Ok(path) = file_on_disk(&app, &wanted).await else {
         return files::status(tauri::http::StatusCode::NOT_FOUND);
     };
     let range = request
@@ -1340,6 +1356,24 @@ fn data_dir() -> Option<std::path::PathBuf> {
         .map(|data| data.join("app.crmchat.desktop"))
 }
 
+/// The microphone and the camera, for voice and video messages: WebKitGTK
+/// refuses a page both unless the app says otherwise (a browser would ask).
+/// The app's own page, which the main window never leaves, uses them when
+/// the person records; a network's login page has no use for them.
+#[cfg(target_os = "linux")]
+fn devices(
+    window: &str,
+    kind: tauri::webview::PermissionKind,
+) -> tauri::webview::PermissionResponse {
+    use tauri::webview::{PermissionKind, PermissionResponse};
+    match kind {
+        PermissionKind::Microphone | PermissionKind::Camera if window == "main" => {
+            PermissionResponse::Allow
+        }
+        _ => PermissionResponse::Default,
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // One app per data directory: a second start shows the first one.
@@ -1349,7 +1383,10 @@ pub fn run() {
             return;
         }
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "linux")]
+    let builder = builder.on_permission_request(|webview, kind| devices(webview.label(), kind));
+    builder
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("stay-local")
                 .on_navigation(|webview, url| {
@@ -1383,6 +1420,7 @@ pub fn run() {
             {
                 webgl::guard(app);
                 bus::serve(app.handle());
+                media_server::start(app.handle());
             }
             #[cfg(desktop)]
             {
@@ -1455,6 +1493,7 @@ pub fn run() {
             telegram_restore,
             telegram_file_path,
             telegram_save_file,
+            big_files,
             telegram_send_album,
             telegram_edit_message,
             telegram_forward_messages,

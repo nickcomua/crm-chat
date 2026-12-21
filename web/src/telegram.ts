@@ -1391,24 +1391,27 @@ const opfsFile = async (path: string, mime: string): Promise<Blob> => {
 /**
  * A file at the desktop or Android app's `tdfile:` protocol
  * (desktop/src/files.rs), which serves TDLib's copy on disk a range at a
- * time; undefined outside those apps.
+ * time; undefined outside those apps. The Linux app says another address:
+ * its web view plays nothing from `tdfile:` (desktop/src/media_server.rs).
  */
-const appFileUrl = (
+const appFileUrl = async (
   id: string,
   fileId: number,
   mime: string,
-): string | undefined => {
+): Promise<string | undefined> => {
+  const file = `${id}/${fileId}/${mime}`
+  const base = /^(audio|video)\//.test(mime)
+    ? await tauriInvoke()?.('big_files').catch(() => undefined)
+    : undefined
+  if (typeof base === 'string') {
+    return `${base}/${encodeURIComponent(file)}`
+  }
   const internals: unknown = Reflect.get(globalThis, '__TAURI_INTERNALS__')
   const convert: unknown = isRecord(internals)
     ? Reflect.get(internals, 'convertFileSrc')
     : undefined
   return typeof convert === 'function'
-    ? String(
-        Reflect.apply(convert, internals, [
-          `${id}/${fileId}/${mime}`,
-          'tdfile',
-        ]),
-      )
+    ? String(Reflect.apply(convert, internals, [file, 'tdfile']))
     : undefined
 }
 
@@ -1439,7 +1442,7 @@ export const fileUrl = async (
     const big =
       String(error).includes('FILE_TOO_LARGE') &&
       (network === 'telegram' || network === 'discord')
-        ? appFileUrl(id, fileId, mime)
+        ? await appFileUrl(id, fileId, mime)
         : undefined
     if (big === undefined) {
       throw error

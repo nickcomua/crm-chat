@@ -204,11 +204,17 @@ fn percent_decode(text: &str) -> Option<String> {
     String::from_utf8(decoded).ok()
 }
 
-/// The bytes, first to last, that a `Range` header asks for of a file of
-/// `len` bytes, at most `MAX_CHUNK` of them. `Ok(None)`: the whole file (no
-/// header, or not in bytes). `Err`: a range the file cannot satisfy. Of
-/// several ranges only the first is served.
+/// The bytes `asked_range` finds, at most `MAX_CHUNK` of them.
 pub fn byte_range(header: Option<&str>, len: u64) -> Result<Option<(u64, u64)>, ()> {
+    Ok(asked_range(header, len)?
+        .map(|(first, last)| (first, last.min(first.saturating_add(MAX_CHUNK - 1)))))
+}
+
+/// The bytes, first to last, that a `Range` header asks for of a file of
+/// `len` bytes. `Ok(None)`: the whole file (no header, or not in bytes).
+/// `Err`: a range the file cannot satisfy. Of several ranges only the first
+/// is served.
+pub fn asked_range(header: Option<&str>, len: u64) -> Result<Option<(u64, u64)>, ()> {
     let Some(ranges) = header.and_then(|header| header.trim().strip_prefix("bytes=")) else {
         return Ok(None);
     };
@@ -230,10 +236,7 @@ pub fn byte_range(header: Option<&str>, len: u64) -> Result<Option<(u64, u64)>, 
     if first > last || wanted_last < first {
         return Err(());
     }
-    Ok(Some((
-        first,
-        wanted_last.min(first.saturating_add(MAX_CHUNK - 1)),
-    )))
+    Ok(Some((first, wanted_last)))
 }
 
 /// A response with no body.

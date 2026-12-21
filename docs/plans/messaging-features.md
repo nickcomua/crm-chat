@@ -505,11 +505,18 @@ A round video message records in a circle over the thread
   only in that format.
 - **The sound.** AAC where the browser has an AAC encoder (Android's
   WebView), else Opus: Chromium on Linux has no AAC encoder.
-- **Not in the desktop app.** WebKitGTK's MediaRecorder says it writes
-  MPEG-4, but starting a recording took its web process down, in GStreamer
-  as its video playback does. So the desktop app stays on voice and says
-  "Video messages cannot be recorded here" (`isWebKitGtk` in
-  `videoRecorder.ts`).
+- **In the Linux app.** WebKitGTK's MediaRecorder writes an empty file for
+  a microphone's own track as AAC, so the sound goes through Web Audio
+  there (`recordableSound` in `videoRecorder.ts`).
+- **Silent playback in the Linux app.** A muted video or camera preview
+  never moves on in WebKitGTK 2.54.1: it says it plays and its time stays 0
+  (files with a sound track, and every stream). At volume 0 it plays, so
+  what plays without sound is turned down there and muted elsewhere
+  (`web/src/webKitGtk.ts`).
+- **The Linux app's microphone and camera.** WebKitGTK refuses both unless
+  the app answers its request, so the shell allows them to its own page
+  (`devices` in `desktop/src/lib.rs`). Under WebDriver they are always
+  allowed, so no scenario shows a missing answer.
 - **What is sent.** A still taken from the canvas, and the recorded length
   and side, go with it as an `inputMessageVideoNote`, so nothing needs to
   read the file back.
@@ -550,7 +557,10 @@ file whole, then it is copied into the Downloads folder (XDG's, or
 and the page says where; the document's button shows TDLib's progress
 meanwhile. The page used to get a file's bytes over IPC, which stops at
 64 MB; media bigger than that now plays from a `tdfile:` URL that serves
-TDLib's copy in ranges of at most 1 MiB. Its responses are never a page:
+TDLib's copy in ranges of at most 1 MiB. WebKitGTK plays nothing from an
+app's own scheme (WebKit bug 146351), so the Linux app serves the same files
+to its page over HTTP on 127.0.0.1, at an address with a random secret made
+at each start (`desktop/src/media_server.rs`). The responses are never a page:
 `nosniff`, a `sandbox` CSP, and SVG served as bytes.
 
 Not done yet: such a video plays only once TDLib has downloaded it whole

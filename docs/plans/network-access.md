@@ -251,7 +251,9 @@ network with no entry contacts nothing.
   - `img-src` and `media-src`: the page itself, `data:`, `blob:` and the apps'
     big-file protocol (`tdfile:`, `http://tdfile.localhost` on Android). The
     page's policy must name `tdfile:` too, or it blocks the apps' videos over
-    64 MB.
+    64 MB. `media-src` also has `http://127.0.0.1:*`, where the Linux app
+    serves those videos to its own page (`desktop/src/media_server.rs`): the
+    port is the system's choice at each start.
   - `font-src 'self'`, `style-src 'self' 'unsafe-inline'`, `frame-src 'none'`,
     `object-src 'none'`, `form-action 'none'`, `base-uri 'none'`. A TGS
     sticker is Lottie JSON, and Lottie loads any image, font or "footage" URL
