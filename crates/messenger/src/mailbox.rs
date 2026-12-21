@@ -82,6 +82,14 @@ struct MessagesRangeQuery<'a> {
     cursor: Option<&'a str>,
 }
 
+/// The web client's task for a thread read up to a time.
+#[derive(Serialize)]
+struct MarkThreadRead {
+    thread_id: i64,
+    last_read_watermark_ts: i64,
+    sync_group: i64,
+}
+
 /// How long the chat list waits for the encrypted chats after the mailbox;
 /// later ones join it as they come.
 const ENCRYPTED_WAIT: Duration = Duration::from_secs(10);
@@ -304,6 +312,32 @@ impl Mailbox {
         self.dgw.send(stream, bytes);
     }
 
+    /// Tells the server that a thread was read up to the newest of these
+    /// messages; the thread's unread count here falls at once.
+    pub fn mark_read(&self, thread_key: i64, message_ids: &[String]) {
+        let bytes = {
+            let mut inner = self.lock();
+            let Some(up_to_ms) = inner.read_up_to(thread_key, message_ids) else {
+                return;
+            };
+            let Some(requests) = inner.requests.as_mut() else {
+                return;
+            };
+            let task = requests.task(
+                "21",
+                &thread_key.to_string(),
+                &MarkThreadRead {
+                    thread_id: thread_key,
+                    last_read_watermark_ts: up_to_ms,
+                    sync_group: 1,
+                },
+            );
+            requests.tasks(&[task]).1
+        };
+        let stream = self.dgw.open(b"{}".to_vec());
+        self.dgw.send(stream, bytes);
+    }
+
     pub fn close(&self) {
         self.dgw.close();
     }
@@ -474,6 +508,26 @@ impl Inner {
             peer_id: (kind == ChatKind::Dialog).then(|| peer.to_string()),
             last_outgoing: thread.snippet_sender == Some(self.me),
         })
+    }
+
+    /// Marks a thread read up to the newest of these messages, and gives
+    /// that message's time. `None`: none of them is known here.
+    fn read_up_to(&mut self, thread_key: i64, message_ids: &[String]) -> Option<i64> {
+        let messages = self.messages.get(&thread_key)?;
+        let up_to = messages
+            .keys()
+            .rev()
+            .find(|(_, id)| message_ids.contains(id))
+            .map(|(timestamp_ms, _)| *timestamp_ms)?;
+        // Read here up to an older message: the newer ones still count.
+        let left = messages
+            .iter()
+            .filter(|((timestamp_ms, _), row)| *timestamp_ms > up_to && row.sender_id != self.me)
+            .count();
+        let thread = self.threads.get_mut(&thread_key)?;
+        thread.last_read_ms = thread.last_read_ms.max(up_to);
+        thread.unread_count = Some(i64::try_from(left).unwrap_or(i64::MAX));
+        Some(up_to)
     }
 
     fn message(&self, row: &MessageRow) -> Message {
@@ -1019,6 +1073,46 @@ mod tests {
         );
         assert_eq!(list[0].last_activity_ms, 1_700_000_003_000);
         assert_eq!(list[0].unread, 1, "as this device counts it");
+    }
+
+    #[test]
+    fn reading_a_thread_counts_only_what_came_after() {
+        let row = |id: &str, timestamp_ms, sender_id| {
+            let row = MessageRow {
+                thread_key: 500,
+                message_id: id.into(),
+                timestamp_ms,
+                sender_id,
+                ..MessageRow::default()
+            };
+            ((timestamp_ms, id.to_owned()), row)
+        };
+        let mut inner = inner();
+        inner.threads.insert(
+            500,
+            Thread {
+                thread_key: 500,
+                thread_type: 1,
+                last_activity_ms: 40,
+                unread_count: Some(3),
+                ..Thread::default()
+            },
+        );
+        let rows = [
+            row("a", 10, BOB),
+            row("b", 20, BOB),
+            row("c", 30, ME),
+            row("d", 40, BOB),
+        ];
+        inner.messages.insert(500, rows.into_iter().collect());
+        let unread = |inner: &Inner| inner.threads[&500].unread_count;
+        assert_eq!(inner.read_up_to(500, &["z".into()]), None);
+        assert_eq!(unread(&inner), Some(3), "nothing known was read");
+        assert_eq!(inner.read_up_to(500, &["a".into(), "b".into()]), Some(20));
+        assert_eq!(unread(&inner), Some(1), "one came after");
+        assert_eq!(inner.read_up_to(500, &["d".into(), "a".into()]), Some(40));
+        assert_eq!(unread(&inner), Some(0));
+        assert_eq!(inner.threads[&500].last_read_ms, 40);
     }
 
     #[test]

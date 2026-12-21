@@ -610,9 +610,13 @@ impl Client {
         }
     }
 
-    /// Tells the other person of an encrypted dialog that these messages
-    /// were read.
+    /// Marks these messages read: at the server in the mailbox's chats, and
+    /// with the other person of an encrypted dialog.
     pub fn mark_read(&self, chat: &ChatId, message_ids: &[String]) -> Result<(), Error> {
+        if let Some(key) = chat.thread_key() {
+            self.mailbox.mark_read(key, message_ids);
+            return Ok(());
+        }
         let peer = Self::peer(chat)?;
         self.e2ee.mark_read(peer, message_ids);
         Ok(())

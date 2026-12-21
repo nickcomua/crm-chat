@@ -1721,8 +1721,8 @@ impl Accounts {
         }
     }
 
-    /// Read receipts, in encrypted dialogs (the mailbox's are not sent),
-    /// and the dialog's unread count here falls.
+    /// Marks messages read, and the chat's unread count here falls. Nothing
+    /// in encrypted groups, which cannot be read here.
     pub async fn mark_read(
         &self,
         id: &str,
@@ -1731,7 +1731,7 @@ impl Accounts {
     ) -> Result<(), String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
-        if chat.encrypted_user().is_none() {
+        if chat.encrypted_user().is_none() && chat.thread_key().is_none() {
             return Ok(());
         }
         // Read straight after a start, before the connection stands: the
