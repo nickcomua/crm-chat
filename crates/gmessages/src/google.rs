@@ -1,0 +1,449 @@
+//! Pairing through a Google account, as Messages for web does it now: the
+//! person logs in on Google's own page in a window, the relay names the
+//! account's phones, and the person picks on the phone the emoji shown
+//! here. The keys come from a handshake with the phone (`ukey2`).
+//!
+//! Two things Google's own page sends are left out, and this app has no
+//! switch for them: a statement by which the page vouches for being
+//! Google's, and the result of a check that only runs in that page
+//! (BotGuard). Where a phone or Google insists on one, the login ends and
+//! says so (`docs/plans/new-networks.md`).
+
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use crm_chat_account_kit::{Identity, LoginDesk};
+use crm_chat_network::{Error, LoginPage, Result, WindowLogin};
+use crm_chat_web_session::{Ask, Browser, Session as Cookies};
+use futures::StreamExt;
+use prost::Message as _;
+use tokio::sync::{mpsc, Notify};
+use url::Url;
+
+use crate::client::{Pace, FROM_PHONE, SILENCE};
+use crate::convert::ME;
+use crate::crypto::{self, Keys};
+use crate::emoji;
+use crate::pblite::{self, at, Items};
+use crate::relay::{new_id, Failed, Hosts, Registration, Relay};
+use crate::session::{now, ByAccount, Session, COOKIES};
+use crate::ukey2::{self, Handshake};
+use crate::wire::{self, Action};
+
+/// Google's list of accounts to log in with, which goes on to a page of
+/// Messages for web that does not pair by itself.
+pub const LOGIN_PAGE: &str =
+    "https://accounts.google.com/AccountChooser?continue=https%3A%2F%2Fmessages.google.com%2Fweb%2Fconfig";
+/// The sites whose cookies the window hands over.
+pub const COOKIE_SITES: [&str; 2] = ["messages.google.com", "accounts.google.com"];
+/// The cookies of a login that is through.
+const COOKIES_WANTED: [&str; 6] = ["SID", "HSID", "SSID", "OSID", "APISID", "SAPISID"];
+
+/// The kinds of registration that are phones.
+const PHONES: [i64; 2] = [1, 4];
+/// A phone the relay has not heard of for this long, in microseconds, is
+/// the likely reason when none answers.
+const LONG_AWAY: i64 = 2 * DAY;
+const DAY: i64 = 24 * 60 * 60 * 1_000_000;
+
+const ENDED: &str = "Google did not accept this login. Log in again";
+const SEVERAL: &str = "The window was logged in to more than one Google account. Log in again with only the one that is on your phone";
+const NO_PHONE: &str = "No phone uses Google Messages with this Google account. On the phone, open Google Messages, tap your picture, then Device pairing, and choose this account. Then log in again";
+const PAIRING_OFF: &str = "Device pairing is off for this Google account. On the phone, open Google Messages, tap your picture, then Device pairing, and choose this account. Then log in again";
+const SILENT: &str = "Your phone did not answer. Check that it is on and connected to the internet, open Google Messages on it, and log in again";
+const NOT_PICKED: &str = "No emoji was tapped on the phone in time. Log in again";
+const WRONG: &str =
+    "Another emoji was tapped on the phone. Log in again, and tap the one shown here";
+const CANCELLED: &str = "The pairing was cancelled on the phone";
+const NOT_ME: &str = "On the phone, the pairing was turned down as somebody else's";
+const REPLACED: &str = "Another pairing was begun meanwhile. Log in again";
+const NO_STATEMENT: &str = "Your phone pairs only with Google's own web page (code 32), and this app does not pretend to be it. Try the older way, by QR code";
+const STRANGE: &str = "Your phone wants to pair in a way this app does not know yet";
+
+pub fn login_page() -> LoginPage {
+    LoginPage {
+        url: LOGIN_PAGE.to_owned(),
+        cookie_sites: COOKIE_SITES.map(str::to_owned).to_vec(),
+        storage: Vec::new(),
+    }
+}
+
+fn cookies(login: WindowLogin, site: &Url) -> Cookies {
+    let host = site.host_str().unwrap_or_default();
+    let hosts: Vec<&str> = COOKIE_SITES.into_iter().chain([host]).collect();
+    Cookies::new(login, &hosts)
+}
+
+/// Whether the person is through Google's login: the window is at Messages
+/// for web, with all it needs.
+pub fn is_logged_in(login: &WindowLogin, hosts: &Hosts) -> bool {
+    let (Ok(at), Ok(site)) = (Url::parse(&login.url), Url::parse(&hosts.site)) else {
+        return false;
+    };
+    if at.host_str() != site.host_str() {
+        return false;
+    }
+    let cookies = cookies(login.clone(), &site);
+    COOKIES_WANTED.iter().all(|name| cookies.has(&site, name))
+}
+
+/// The client of a saved login.
+pub fn relay(hosts: &Hosts, dir: &Path) -> Result<Relay> {
+    let cookies = Cookies::load_from(dir, COOKIES)?;
+    let browser = Browser::kept_in(cookies, Some((dir.to_owned(), COOKIES)))?;
+    Relay::with_google(hosts.clone(), Arc::new(browser))
+}
+
+/// Ends the window's login at Google, as "Sign out" there does.
+pub async fn log_out(hosts: &Hosts, browser: &Browser) -> Result<()> {
+    let url = format!("{}/Logout", hosts.accounts);
+    let url = url.parse().map_err(|_| Error::new("Not an address"))?;
+    let answer = browser.send(Ask::get(url)).await.map_err(Error::new)?;
+    if answer.status().is_client_error() || answer.status().is_server_error() {
+        return Err(Error::new("Google did not end the login"));
+    }
+    Ok(())
+}
+
+/// The phone to pair with, as Google's page chooses: the one where device
+/// pairing was turned on last.
+fn choose(all: &[Registration]) -> Result<&Registration> {
+    let phones = || all.iter().filter(|one| PHONES.contains(&one.kind));
+    phones()
+        .filter(|phone| phone.pairing.on && phone.pairing.since > 0)
+        .max_by_key(|phone| phone.pairing.since)
+        .ok_or_else(|| {
+            Error::new(if phones().next().is_some() {
+                PAIRING_OFF
+            } else {
+                NO_PHONE
+            })
+        })
+}
+
+/// Why no phone answered: the likeliest reason there is a sign of.
+fn silent(phone: &Registration) -> Error {
+    let away = now() * 1000 - phone.seen;
+    if phone.seen > 0 && away > LONG_AWAY {
+        return Error::new(format!(
+            "Your phone did not answer: Google has not heard from its Google Messages for {} days. Open Google Messages on it, check that it is connected to the internet, and log in again",
+            away / DAY
+        ));
+    }
+    Error::new(SILENT)
+}
+
+/// Why the phone did not pair, in words.
+fn refusal(why: i32) -> Error {
+    Error::new(match why {
+        2 | 3 | 6 | 17 | 18 => NOT_PICKED,
+        4 => NO_PHONE,
+        5 => WRONG,
+        7 | 26 => CANCELLED,
+        10 | 23 => REPLACED,
+        25 | 28 => STRANGE,
+        27 => NOT_ME,
+        32 | 33 | 35 => NO_STATEMENT,
+        other => return Error::new(format!("Your phone did not pair (code {other}). Try again")),
+    })
+}
+
+/// A pairing under way; the phone is told when it is given up.
+struct Attempt {
+    relay: Relay,
+    session: Session,
+    id: String,
+    begun: i64,
+    /// The phone knows of it, and has not ended it.
+    open: AtomicBool,
+}
+
+impl Attempt {
+    async fn say(&self, action: Action, plain: Vec<u8>) -> Result<String, Failed> {
+        let request = wire::Request {
+            id: new_id(),
+            action: action as i32,
+            plain,
+            sealed: Vec::new(),
+            session: self.id.clone(),
+        };
+        self.relay.pair(&self.session, &request).await?;
+        Ok(request.id)
+    }
+
+    /// Sends a message of the handshake and waits for the phone's answer to
+    /// it; `None` when it does not come in time.
+    async fn ask(
+        &self,
+        action: Action,
+        handshake: &[u8],
+        answers: &mut mpsc::UnboundedReceiver<wire::Response>,
+        wait: Duration,
+    ) -> Result<Option<wire::PairAnswer>> {
+        let first = action == Action::PairFirst;
+        let ask = wire::PairAsk {
+            attempt: self.id.clone(),
+            browser: Some(self.relay.describe()),
+            begun: self.begun,
+            handshake: handshake.to_vec(),
+            emoji_revision: if first { emoji::REVISION } else { 0 },
+            keys_revision: if first { ukey2::KEYS_REVISION } else { 0 },
+        };
+        let asked = async {
+            let id = self.say(action, ask.encode_to_vec()).await?;
+            while let Some(response) = answers.recv().await {
+                if response.request != id || response.plain.is_empty() {
+                    continue;
+                }
+                return wire::PairAnswer::decode(&response.plain[..])
+                    .map_err(|_| Error::new(STRANGE));
+            }
+            Err(Error::new(SILENT))
+        };
+        match tokio::time::timeout(wait, asked).await {
+            Ok(answer) => answer.map(Some),
+            Err(_) => Ok(None),
+        }
+    }
+}
+
+impl Drop for Attempt {
+    fn drop(&mut self) {
+        if !self.open.load(Ordering::Relaxed) {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let attempt = Self {
+            relay: self.relay.clone(),
+            session: self.session.clone(),
+            id: self.id.clone(),
+            begun: self.begun,
+            open: AtomicBool::new(false),
+        };
+        runtime.spawn(async move {
+            let plain = wire::Attempt {
+                attempt: attempt.id.clone(),
+            };
+            let told = attempt.say(Action::CancelPairing, plain.encode_to_vec());
+            if let Err(error) = told.await {
+                tracing::debug!("the phone was not told that the pairing is off: {error:?}");
+            }
+        });
+    }
+}
+
+/// Hands on what the phone says, until the relay ends the login. `open`
+/// hears once anything can arrive.
+async fn listen(
+    relay: &Relay,
+    session: &Session,
+    heard: mpsc::UnboundedSender<wire::Response>,
+    open: &Notify,
+) -> Error {
+    let id = new_id();
+    let mut failures = 0;
+    loop {
+        match relay.listen(session, &id).await {
+            Ok(answer) => {
+                open.notify_one();
+                failures = 0;
+                let mut pieces = answer.bytes_stream();
+                let mut items = Items::default();
+                while let Ok(Some(Ok(piece))) = tokio::time::timeout(SILENCE, pieces.next()).await {
+                    for item in items.feed(&piece) {
+                        let incoming = at(&item, &[2]);
+                        if pblite::read_int(at(incoming, &[2])) != FROM_PHONE {
+                            continue;
+                        }
+                        let data = pblite::read_bytes(at(incoming, &[12]));
+                        if let Ok(response) = wire::Response::decode(&data[..]) {
+                            let _ = heard.send(response);
+                        }
+                    }
+                }
+            }
+            Err(Failed::Other(why)) if failures < 5 => {
+                tracing::debug!("waiting for the phone: {why}");
+                failures += 1;
+            }
+            Err(failed) => return refused(failed),
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+fn refused(failed: Failed) -> Error {
+    match failed {
+        Failed::Unknown => Error::new(ENDED),
+        other => other.into(),
+    }
+}
+
+/// Takes the login over from the window, and pairs.
+pub async fn pair(
+    hosts: &Hosts,
+    pace: Pace,
+    login: WindowLogin,
+    desk: LoginDesk,
+) -> Result<Identity> {
+    let site: Url = hosts
+        .site
+        .parse()
+        .map_err(|_| Error::new("Not an address"))?;
+    let browser = Arc::new(Browser::unsaved(cookies(login, &site))?);
+    let mut relay = Relay::with_google(hosts.clone(), Arc::clone(&browser))?;
+    if relay.learn_version().await.accounts.len() > 1 {
+        return Err(Error::new(SEVERAL));
+    }
+
+    let mut session = Session::new();
+    let device = format!("messages-web-{}", new_id().replace('-', ""));
+    let known = match relay.sign_in(&device, None).await {
+        Ok(answer) => answer.registrations,
+        Err(failed) => return Err(refused(failed)),
+    };
+    let phone = choose(&known)?;
+    let here = relay
+        .sign_in(&device, Some(session.renewal.public()?))
+        .await
+        .map_err(refused)?;
+    if here.token.is_empty() || here.browser.source.is_empty() {
+        return Err(Error::new(
+            "Google did not take this computer in. Try again",
+        ));
+    }
+    let account = here.browser.source.to_lowercase();
+    session.set_token(here.token, here.token_life);
+    session.phone = crate::session::Device {
+        source: account.clone(),
+        ..here.browser.clone()
+    };
+    session.browser = here.browser;
+    session.account = Some(ByAccount {
+        registration: phone.id.clone(),
+        ..ByAccount::default()
+    });
+
+    let (heard, answers) = mpsc::unbounded_channel();
+    let open = Notify::new();
+    let (keys, done, attempt) = tokio::select! {
+        error = listen(&relay, &session, heard, &open) => return Err(error),
+        paired = shake_hands(&relay, &session, phone, pace, &desk, answers, &open) => paired?,
+    };
+    session.keys = keys;
+    let phone = if done.phone.is_empty() {
+        phone.pairing.since.to_string()
+    } else {
+        done.phone.to_lowercase()
+    };
+    session.account = Some(ByAccount {
+        attempt,
+        user: format!("{account}/{phone}"),
+        ..session.account.unwrap_or_default()
+    });
+    browser.session().save_to(desk.dir(), COOKIES)?;
+    session.save(desk.dir())?;
+    // The phone notes the pairing first.
+    tokio::time::sleep(pace.settle).await;
+    Ok(Identity {
+        title: account,
+        me: ME.to_owned(),
+    })
+}
+
+/// The conversation with the phone: the handshake, then the person's choice
+/// of the emoji. Answers the keys, which phone it is, and the pairing's name.
+async fn shake_hands(
+    relay: &Relay,
+    session: &Session,
+    phone: &Registration,
+    pace: Pace,
+    desk: &LoginDesk,
+    mut answers: mpsc::UnboundedReceiver<wire::Response>,
+    open: &Notify,
+) -> Result<(Keys, wire::PairDone, String)> {
+    // An answer that comes before anyone listens would wait for the next
+    // poll.
+    open.notified().await;
+    let handshake = Handshake::new();
+    let attempt = Attempt {
+        relay: relay.clone(),
+        session: session.clone(),
+        id: new_id(),
+        begun: now(),
+        open: AtomicBool::new(true),
+    };
+    let first = attempt
+        .ask(
+            Action::PairFirst,
+            handshake.first(),
+            &mut answers,
+            pace.phone,
+        )
+        .await?
+        .ok_or_else(|| silent(phone))?;
+    if first.failed != 0 || first.why != 0 {
+        attempt.open.store(false, Ordering::Relaxed);
+        return Err(refusal(first.why));
+    }
+    let agreed = handshake.answered(&first.handshake)?;
+    let strange = || Error::new(STRANGE);
+    let picture = emoji::of(&agreed.proof, first.emoji_revision).ok_or_else(strange)?;
+    let keys = agreed.keys(first.keys_revision).ok_or_else(strange)?;
+    // The phone shows its choice once it has the last message.
+    desk.emoji(&picture);
+    let last = attempt
+        .ask(Action::PairLast, handshake.last(), &mut answers, pace.pick)
+        .await?
+        .ok_or_else(|| Error::new(NOT_PICKED))?;
+    attempt.open.store(false, Ordering::Relaxed);
+    if last.failed != 0 || last.why != 0 {
+        return Err(refusal(last.why));
+    }
+    let done = crypto::open_consent(&last.sealed, &keys.aes)
+        .and_then(|plain| wire::PairDone::decode(&plain[..]).ok())
+        .unwrap_or_default();
+    Ok((keys, done, attempt.id.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn phone(id: &str, kind: i64, on: bool, since: u64) -> Registration {
+        Registration {
+            id: id.to_owned(),
+            kind,
+            seen: 0,
+            pairing: wire::PairingState { on, since },
+        }
+    }
+
+    #[test]
+    fn the_phone_turned_on_last_is_asked() {
+        let all = [
+            phone("computer", 3, true, 90),
+            phone("old", 1, true, 10),
+            phone("new", 4, true, 20),
+            phone("off", 1, false, 30),
+            phone("never", 1, true, 0),
+        ];
+        assert_eq!(choose(&all).unwrap().id, "new");
+        assert_eq!(choose(&all[3..]).unwrap_err().text(), PAIRING_OFF);
+        assert_eq!(choose(&all[..1]).unwrap_err().text(), NO_PHONE);
+    }
+
+    #[test]
+    fn a_phone_long_away_is_said_to_be() {
+        let mut away = phone("a", 1, true, 1);
+        assert_eq!(silent(&away).text(), SILENT);
+        away.seen = now() * 1000 - 9 * DAY;
+        assert!(silent(&away).text().contains("9 days"));
+        away.seen = now() * 1000;
+        assert_eq!(silent(&away).text(), SILENT);
+    }
+}

@@ -304,6 +304,10 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                 crate::AuthStep::Window {
                     id: "a1".to_owned(),
                 },
+                crate::AuthStep::Emoji {
+                    id: "a1".to_owned(),
+                    emoji: "🦊".to_owned(),
+                },
             ]),
         ),
         (

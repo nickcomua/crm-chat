@@ -10,7 +10,9 @@
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { emojiImage } from './emoji'
 import { networkIcon } from './icons'
+import type { Login } from './login'
 import type { Model } from './main'
 import { Message } from './message'
 import { NETWORKS, type Network, isExperimental, networkName } from './networks'
@@ -90,15 +92,15 @@ const signalLogin = codeLogin({
   note: 'Older messages stay on your phone: only new ones appear here.',
 })
 
-/** Google Messages: this app becomes one of the phone's paired computers. */
-const googleMessagesLogin = codeLogin({
+/** Google Messages by QR code, the older way: phones that still offer it. */
+const googleMessagesQr = codeLogin({
   app: 'Google Messages',
   steps: [
     'Open Google Messages on your Android phone',
     'Tap your picture, then Device pairing → QR code scanner',
     'Point your phone at this screen to scan the code',
   ],
-  note: 'Texts go through your phone: it has to be on and connected.',
+  note: 'Google is taking this way away: many phones no longer have the scanner. Texts go through your phone: it has to be on and connected.',
 })
 
 const primaryClass =
@@ -221,6 +223,124 @@ const discordLogin: LoginView = (model, h) => {
         inWindow
           ? 'Use a QR code instead'
           : 'Log in with email or phone instead',
+      ),
+  )
+}
+
+/** Google Messages, before the emoji: what to set on the phone, and Google's page. */
+const googleMessagesWindow = (
+  login: Login & { readonly _tag: 'Network' },
+  h: Html.H<Message>,
+) =>
+  h.div.class('flex w-full flex-col items-center gap-4').children(
+    h.p
+      .class(noteClass)
+      .attr('role', 'status')
+      .children(
+        login.id === undefined
+          ? 'Opening Google’s login page…'
+          : 'Log in to Google in the window that opened.',
+      ),
+    h.ol
+      .class(
+        'm-0 flex w-full list-none flex-col gap-[0.55rem] p-0 text-[15px] leading-[1.35] text-tg-text [counter-reset:step]',
+      )
+      .children(
+        h.li
+          .class(stepClass)
+          .children(
+            'On your Android phone, open Google Messages, tap your picture, then Device pairing, and choose your Google account',
+          ),
+        h.li
+          .class(stepClass)
+          .children('Log in to that same account, and no other, in the window'),
+        h.li
+          .class(stepClass)
+          .children('Pick on your phone the emoji that appears here'),
+      ),
+    h.p
+      .class(noteClass)
+      .children(
+        'You give your password to Google only. This app keeps the login, which opens your whole Google account, on this device. If Google says that this browser or app may not be secure, it does not allow the login here.',
+      ),
+  )
+
+/** Google Messages: the emoji to pick on the phone, large. */
+const googleMessagesEmoji = (emoji: string, h: Html.H<Message>) => {
+  const image = emojiImage(emoji)
+  return h.div
+    .class('flex w-full flex-col items-center gap-4')
+    .attr('role', 'status')
+    .children(
+      ...(emoji === ''
+        ? [
+            h.p.class(noteClass).children('Waiting for your phone…'),
+            h.p
+              .class(noteClass)
+              .children(
+                'Keep it on and connected, and open Google Messages on it.',
+              ),
+          ]
+        : [
+            image === undefined
+              ? h.span.class('text-[7rem] leading-none').children(emoji)
+              : h.img.class('size-32').attrs({ src: image, alt: emoji }),
+            h.p
+              .class('text-center text-[17px] leading-6 text-tg-text')
+              .children(
+                'Open Google Messages on your phone and tap this emoji.',
+              ),
+          ]),
+    )
+}
+
+/**
+ * Google Messages: the person logs in to Google on its own page, in a
+ * window, then picks on the phone the emoji shown here (crates/gmessages).
+ * The QR code is the older way, for phones that still have the scanner.
+ */
+const googleMessagesLogin: LoginView = (model, h) => {
+  if (model.login._tag !== 'Network') {
+    return null
+  }
+  const { login } = model
+  const byCode = login.method === 'Qr'
+  const failed = model.error !== ''
+  return h.div.class('flex w-full flex-col items-center gap-4').children(
+    byCode
+      ? googleMessagesQr(model, h)
+      : login.emoji === undefined
+        ? googleMessagesWindow(login, h)
+        : failed
+          ? null
+          : googleMessagesEmoji(login.emoji, h),
+    failed
+      ? h.button
+          .class(primaryClass)
+          .attrs({ type: 'button' })
+          .disabled(model.status === 'Busy')
+          .on(
+            'click',
+            Message.ClickedNetwork({
+              network: 'googlemessages',
+              method: byCode ? 'Qr' : 'Window',
+            }),
+          )
+          .children('Try again')
+      : null,
+    h.button
+      .class(linkClass)
+      .attrs({ type: 'button' })
+      .disabled(model.status === 'Busy')
+      .on(
+        'click',
+        Message.ClickedNetwork({
+          network: 'googlemessages',
+          method: byCode ? 'Window' : 'Qr',
+        }),
+      )
+      .children(
+        byCode ? 'Log in with Google instead' : 'Older way: use a QR code',
       ),
   )
 }

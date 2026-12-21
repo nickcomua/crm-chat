@@ -4597,9 +4597,9 @@ export const update = AppDef.update({
         .run(Refresh.make({ id: account.id }))
         .pipe(step => registerPush(step, [account]))
     }
-    if (result._tag === 'Window') {
-      // Only a network's login view has a window; given up meanwhile, the
-      // account it began goes.
+    if (result._tag === 'Window' || result._tag === 'Emoji') {
+      // Only a network's login view has a window, or an emoji to pick on
+      // the phone; given up meanwhile, the account it began goes.
       if (model.login._tag !== 'Network') {
         return sourceId === '' ? $.run(Disconnect.make({ id: result.id })) : $
       }
@@ -4608,6 +4608,7 @@ export const update = AppDef.update({
           network: model.login.network,
           ...wayIn(model.login),
           id: result.id,
+          ...(result._tag === 'Emoji' ? { emoji: result.emoji } : {}),
         }),
         status: 'Ready',
         error: '',

@@ -485,6 +485,16 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
             network.elsewhere().approve_qr(link.as_deref())?;
             json!({})
         }
+        "login_page_done" => {
+            let emoji: Option<String> = arg_or(&body, "emoji", None)?;
+            network.write(|state| state.login_page_done(emoji.as_deref()))?;
+            json!({})
+        }
+        "tap_emoji" => {
+            let right: bool = arg_or(&body, "right", true)?;
+            network.write(|state| state.tap_emoji(right))?;
+            json!({})
+        }
         "end_session" => {
             network.elsewhere().end_session(account.as_deref())?;
             json!({})

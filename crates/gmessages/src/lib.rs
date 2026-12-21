@@ -1,7 +1,8 @@
 //! Google Messages: the person's Android phone sends and receives (SMS, MMS
 //! and RCS); this app is one of its paired computers, as Messages for web
-//! (messages.google.com) is. Pairing is by QR code. Google's relay carries
-//! encrypted requests to the phone and its answers back, so nothing works
+//! (messages.google.com) is. The person logs in with their Google account
+//! and picks an emoji on the phone, or, the older way, scans a QR code.
+//! Google's relay carries encrypted requests to the phone and its answers back, so nothing works
 //! while the phone is off.
 //!
 //! The protocol was learned from what Messages for web sends and from the
@@ -10,6 +11,8 @@
 //!
 //! - [`accounts`]: the network, on the shared account kit.
 //! - `client`: a paired phone: the long poll, requests, updates.
+//! - `google`: pairing through a Google account. `ukey2`: its handshake.
+//!   `emoji`: what the person compares.
 //! - `convert`: the phone's conversations and messages as the kit keeps them.
 //! - `relay`: Google's relay over HTTP. `pblite`: its JSON form of protobuf.
 //! - `crypto`: what only the phone and this app can read.
@@ -18,13 +21,19 @@
 mod client;
 mod convert;
 mod crypto;
+mod emoji;
 #[cfg(test)]
 mod fake;
+mod google;
 mod pblite;
 mod relay;
 mod session;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_google;
+mod ukey2;
 mod wire;
 
 pub use client::{accounts, GoogleMessages};
+pub use google::LOGIN_PAGE;
