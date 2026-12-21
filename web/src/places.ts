@@ -97,6 +97,8 @@ export const PlacesState = Schema.Struct({
   viewing: Schema.Option(
     Schema.Struct({ chatId: Schema.String, messageId: Schema.String }),
   ),
+  // It could not be loaded.
+  mapFailed: Schema.Boolean,
   contacts: Schema.Option(ContactPicker),
   // By account: what each shares now.
   shares: Schema.Record(Schema.String, Schema.Array(LiveShare)),
@@ -109,6 +111,7 @@ export type PlacesState = typeof PlacesState.Type
 export const initialPlaces: PlacesState = {
   picker: Option.none(),
   viewing: Option.none(),
+  mapFailed: false,
   contacts: Option.none(),
   shares: {},
   now: 0,

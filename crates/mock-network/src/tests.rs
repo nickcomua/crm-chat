@@ -994,7 +994,7 @@ async fn a_live_location_moves_until_it_is_stopped_or_over() {
 #[tokio::test]
 async fn contacts_are_listed_sent_and_lead_to_their_chat() {
     let network = online("contacts").await;
-    let contacts = network.contacts(A).await.expect("listed");
+    let contacts = Contacts::contacts(&network, A).await.expect("listed");
     let phones: Vec<&str> = contacts.iter().map(|c| c.phones[0].as_str()).collect();
     assert_eq!(phones, [B_PHONE, C_PHONE]);
     network

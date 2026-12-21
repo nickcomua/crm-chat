@@ -216,6 +216,8 @@ export const TellService = Command.make(
     }),
 )
 
+const MAP_FAILED = 'The map could not be loaded. Check the connection.'
+
 // Updates
 
 const evolvePicker = (
@@ -300,10 +302,9 @@ export const placesUpdates = ({ sentLine }: PlacesSteps) => ({
       point: Option.some({ latitude, longitude }),
     })),
   FailedMap: ($: Step): Step =>
-    evolvePicker($, picker => ({
-      ...picker,
-      error: 'The map could not be loaded. Check the connection.',
-    })),
+    evolvePicker($, picker => ({ ...picker, error: MAP_FAILED })).evolve({
+      places: places => ({ ...places, mapFailed: true }),
+    }),
   LocatedDevice: (
     $: Step,
     { purpose, seconds, point }: Of<'LocatedDevice'>,
@@ -388,6 +389,7 @@ export const placesUpdates = ({ sentLine }: PlacesSteps) => ({
       places: places => ({
         ...places,
         viewing: Option.some({ chatId, messageId }),
+        mapFailed: false,
       }),
     }),
   ClosedLocationMap: ($: Step): Step =>
@@ -1082,7 +1084,15 @@ export const locationMap = (model: Model, h: Html.H<Message>) => {
             ),
         ),
         h.div.class('flex flex-col gap-1 overflow-y-auto p-2').children(
+          model.places.mapFailed
+            ? h.p
+                .key('error')
+                .class('m-0 px-2 py-1 text-[14px] text-tg-danger')
+                .attr('role', 'alert')
+                .children(MAP_FAILED)
+            : null,
           h.p
+            .key('line')
             .class('m-0 px-2 py-1 text-[14px] text-tg-muted')
             .children(...emojiText(placeLine(place, model.places.now), h)),
           h.button

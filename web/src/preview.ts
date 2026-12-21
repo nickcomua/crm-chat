@@ -376,6 +376,99 @@ const previewModel = (screen: string): Model => {
             },
     })
   }
+  // `?screen=places`: a location, a place, a live one of the other side's, one
+  // shared from here, an ended one and contacts; `location-picker` and
+  // `contact-picker`: what the attach menu's entries open; `place-map`: a
+  // card's map (the preview's policy lets no tiles in).
+  if (
+    screen === 'places' ||
+    screen === 'location-picker' ||
+    screen === 'contact-picker' ||
+    screen === 'place-map'
+  ) {
+    const model = shell(base)
+    const now = Math.floor(Date.now() / 1000)
+    const accountId = model.selectedAccountId
+    const sent = (
+      id: string,
+      mine: boolean,
+      held: Pick<ChatLine, 'location' | 'contacts'>,
+    ): ChatLine => ({
+      id,
+      text: '',
+      mine,
+      time: '12:00',
+      date: now - 120,
+      ...held,
+    })
+    const live = (left: number, stopped = false) => ({
+      until: now + left,
+      updated: now - 130,
+      ...(stopped ? { stopped } : {}),
+    })
+    const contacts = [
+      { name: 'Grace Hopper', phones: ['+1 555 0107'] },
+      { name: 'Alan Turing', phones: ['+1 555 0108', '+1 555 0109'] },
+      { name: '', phones: ['+1 555 0110'] },
+    ]
+    const point = { latitude: 10.25, longitude: 20.5 }
+    const lines: ReadonlyArray<ChatLine> = [
+      sent('1048576', false, { location: point }),
+      sent('2097152', true, {
+        location: { ...point, title: 'Old well', address: '3 Sand Road' },
+      }),
+      sent('3145728', false, { location: { ...point, live: live(1500) } }),
+      sent('4194304', false, { location: { ...point, live: live(900, true) } }),
+      sent('5242880', false, { contacts: contacts.slice(0, 2) }),
+      sent('6291456', true, { contacts: contacts.slice(2) }),
+      sent('7340032', true, { location: { ...point, live: live(840) } }),
+    ]
+    return UiStruct.evolve(model, {
+      maybeOpenChatId: Option.some('ada'),
+      faces: model.faces.map(face =>
+        face.id === 'ada' ? { ...face, lines } : face,
+      ),
+      places: places => ({
+        ...places,
+        now,
+        shares:
+          screen === 'places'
+            ? {
+                [accountId]: [
+                  { chatId: 'ada', messageId: '7340032', until: now + 840 },
+                ],
+              }
+            : {},
+        viewing:
+          screen === 'place-map'
+            ? Option.some({ chatId: 'ada', messageId: '2097152' })
+            : Option.none(),
+        picker:
+          screen === 'location-picker'
+            ? Option.some({
+                chatId: 'ada',
+                point: Option.some(point),
+                here: Option.none(),
+                flights: 0,
+                locating: false,
+                title: '',
+                choosing: true,
+                error: '',
+              })
+            : Option.none(),
+        contacts:
+          screen === 'contact-picker'
+            ? Option.some({
+                chatId: 'ada',
+                contacts: Option.some(contacts),
+                query: '',
+                chosen: Option.none(),
+                error: '',
+              })
+            : Option.none(),
+      }),
+    })
+  }
   if (screen === 'media' || screen === 'media-viewer') {
     const model = shell(base)
     return UiStruct.evolve(model, {

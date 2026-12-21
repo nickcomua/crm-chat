@@ -296,6 +296,10 @@ const face = (contact: Contact, h: Html.H<Message>) =>
     .attr('aria-hidden', 'true')
     .children(...emojiText(markFor(contactName(contact)), h))
 
+/** The numbers under the name: a contact without one goes by its first. */
+const shownNumbers = (contact: Contact): ReadonlyArray<string> =>
+  (contact.phones ?? []).filter(phone => phone !== contactName(contact))
+
 const nameAndNumbers = (contact: Contact, muted: string, h: Html.H<Message>) =>
   h.span
     .class('min-w-0 flex-1')
@@ -305,7 +309,7 @@ const nameAndNumbers = (contact: Contact, muted: string, h: Html.H<Message>) =>
           'block text-[15px] font-semibold leading-[1.3] [overflow-wrap:anywhere]',
         )
         .children(...emojiText(contactName(contact), h)),
-      ...(contact.phones ?? []).map(phone =>
+      ...shownNumbers(contact).map(phone =>
         h.span.key(phone).class(`block text-[14px] ${muted}`).children(phone),
       ),
     )
