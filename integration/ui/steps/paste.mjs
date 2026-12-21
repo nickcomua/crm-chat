@@ -1,6 +1,6 @@
 // The sentences of scenarios/ui-only/paste-login.feature: a session the
 // person copied from their own browser. The app runs with a second mock
-// network beside the first (`World.also`), posing as Instagram.
+// network beside the first (`World.also`), posing as LinkedIn.
 import { DEFAULT, eventually } from '../world.mjs'
 import { accountsTab } from './ui-only.mjs'
 
@@ -16,18 +16,18 @@ const paste = async (w, cookies) => {
 
 export const pasting = [
   [
-    'A also uses Instagram',
+    'A also uses LinkedIn',
     async w => {
       if (w.started) throw new Error('the second network is set up before A starts the app')
-      w.also = 'instagram'
+      w.also = 'linkedin'
     },
   ],
   [
-    'A chooses to paste an Instagram session',
+    'A chooses to paste a LinkedIn session',
     async w => {
       const accounts = await accountsTab(w)
       await accounts.getByRole('button', { name: 'Add account', exact: true }).click()
-      await w.page.getByRole('button', { name: /^Instagram/ }).first().click()
+      await w.page.getByRole('button', { name: /^LinkedIn/ }).first().click()
       await w.page.getByRole('button', { name: 'Paste a session', exact: true }).click()
       await field(w).waitFor({ timeout: DEFAULT })
     },
