@@ -40,5 +40,10 @@ png = "0.18"
 imagesize = "0.15"
 
 [dev-dependencies]
+crm-chat-webpush = { path = "../webpush", features = ["receiver"] }
 env_logger = { version = "0.11", default-features = false }
 tokio = { version = "1", features = ["io-std", "io-util", "signal"] }
+
+[[example]]
+name = "push_check"
+required-features = ["testing"]

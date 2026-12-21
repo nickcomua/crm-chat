@@ -1228,6 +1228,7 @@ dependencies = [
  "crm-chat-chrome-net",
  "crm-chat-core",
  "crm-chat-network",
+ "crm-chat-webpush",
  "env_logger",
  "futures-util",
  "imagesize",

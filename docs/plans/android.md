@@ -267,8 +267,9 @@ decrypts both `aesgcm` so framed and `aes128gcm` (RFC 8291):
     `crates/instagram/src/push.rs`.
 
   WhatsApp, Messenger and Instagram are sent an address only when it
-  changed since they were last given one; none of them has a request to
-  take one back.
+  changed since they were last given one, and none is asked to forget it.
+  WhatsApp Web has a request for that (`<clear platform="web"/>` in
+  `urn:xmpp:whatsapp:push`); we do not send it.
 - A push goes to `PushWork.kt`, a foreground service while it works (the
   distributor raises the app to the foreground for a push, which allows
   starting one). It calls the Rust library through JNI (`TelegramPush.kt`,

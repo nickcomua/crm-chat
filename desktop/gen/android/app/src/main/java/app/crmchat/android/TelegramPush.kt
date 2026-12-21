@@ -40,6 +40,12 @@ object TelegramPush {
   /** Marks the notification's messages read. "" or an error. */
   @JvmStatic external fun read(dataDir: String, account: String, group: Int): String
 
+  /**
+   * The app came on screen, or left it: WhatsApp accounts show online only
+   * while it is there. Returns at once, so any thread may call it.
+   */
+  @JvmStatic external fun shown(shown: Boolean)
+
   // WhatsApp, Messenger and Instagram (`network` is the app data folder's
   // name for them): a push wakes the account. Instagram's push is first
   // shown as it says.
