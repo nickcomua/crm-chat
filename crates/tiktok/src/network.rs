@@ -31,6 +31,7 @@ use crm_chat_core::{
     Account, AuthStep, Chat, ChatPreview, Connection, LiveEvent, MediaKind, Message, MessageActions,
     PushAddress, SendOptions, Upload,
 };
+use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
     Deletes, Error, GroupAdmin, LoginInput, LoginKind, LoginMethod, LoginPage, Network, Resend,
     Result,
@@ -112,6 +113,44 @@ fn window_login(login: WindowLogin) -> Option<page::WindowLogin> {
     })
 }
 
+/// What a pasted session has to hold. The key TikTok's page signs messages
+/// with is in the page's database, not in a cookie: a pasted session has
+/// none.
+pub fn pasted() -> Wanted {
+    Wanted {
+        name: "TikTok",
+        page: "https://www.tiktok.com/".to_owned(),
+        site: LOGIN_SITE.to_owned(),
+        needed: &["sessionid"],
+        also: &[
+            "sessionid_ss",
+            "sid_tt",
+            "sid_guard",
+            "uid_tt",
+            "uid_tt_ss",
+            "sid_ucp_v1",
+            "ssid_ucp_v1",
+            "cmpl_token",
+            "multi_sids",
+            "odin_tt",
+            "passport_csrf_token",
+            "passport_csrf_token_default",
+            "tt_csrf_token",
+            "tt_chain_token",
+            "tt-target-idc",
+            "tt-target-idc-sign",
+            "store-idc",
+            "store-country-code",
+            "store-country-code-src",
+            "store-country-sign",
+            "ttwid",
+            "msToken",
+            "s_v_web_id",
+        ],
+        host_only: &["tt_csrf_token", "s_v_web_id"],
+    }
+}
+
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl Network for Accounts {
@@ -138,15 +177,21 @@ impl Network for Accounts {
     }
 
     fn login_kinds(&self) -> &'static [LoginKind] {
-        &[LoginKind::Window]
+        &[LoginKind::Window, LoginKind::Keys]
     }
 
     async fn begin_login(&self, id: &str, method: LoginMethod) -> Result<AuthStep> {
         valid_id(id)?;
         match method {
             LoginMethod::Window => Ok(AuthStep::Window { id: id.to_owned() }),
-            LoginMethod::Qr | LoginMethod::Phone { .. } | LoginMethod::Keys { .. } => {
-                Err(Error::new("TikTok logs in on TikTok's own page only"))
+            LoginMethod::Keys { keys } => {
+                let wanted = pasted();
+                self.finish_window(id, wanted.login(&keys)?)
+                    .await?
+                    .ok_or_else(|| paste::refused(wanted.name))
+            }
+            LoginMethod::Qr | LoginMethod::Phone { .. } => {
+                Err(Error::new("TikTok logs in on its own page, or with a pasted session"))
             }
         }
     }
@@ -414,7 +459,7 @@ mod tests {
         let (accounts, _) = accounts();
         let network: &dyn Network = &accounts;
         assert_eq!(network.network(), crm_chat_core::Network::TikTok);
-        assert_eq!(network.login_kinds(), [LoginKind::Window]);
+        assert_eq!(network.login_kinds(), [LoginKind::Window, LoginKind::Keys]);
         assert!(network.sendable().is_empty());
         let capabilities = network.capabilities();
         // The page's row for TikTok (`web/src/networks.ts`).

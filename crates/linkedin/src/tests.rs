@@ -12,7 +12,7 @@ use crm_chat_core::{
     Activity, AuthStep, ChatPreview, Connection, LiveEvent, MediaKind, Message, Receipt,
     SendOptions, Upload,
 };
-use crm_chat_network::{BrowserIdentity, Network, WindowCookie, WindowLogin};
+use crm_chat_network::{BrowserIdentity, Keys, LoginMethod, Network, WindowCookie, WindowLogin};
 use serde_json::{json, Value};
 
 use crate::client::LinkedIn;
@@ -168,6 +168,20 @@ async fn with_ann() -> Fake {
     fake.have(chat("2-group", &["ann", "bob"]));
     fake.had(said("2-ann", "m10", "ann", 10, "hello"));
     fake
+}
+
+#[tokio::test]
+async fn a_pasted_session_logs_in() {
+    let setup = Setup::new(with_ann().await);
+    let paste = async |text: String| {
+        let keys = Keys(vec![text]);
+        setup.network.begin_login("a", LoginMethod::Keys { keys }).await
+    };
+    let missing = paste("li_at=token".into()).await.unwrap_err();
+    assert!(missing.to_string().starts_with("Missing or expired: JSESSIONID."));
+    assert!(setup.fake.calls("").is_empty(), "nothing was asked");
+    let step = paste(format!("li_at=token; JSESSIONID=\"{CSRF}\"")).await;
+    assert!(matches!(step, Ok(AuthStep::Authorized { .. })), "{step:?}");
 }
 
 #[tokio::test]

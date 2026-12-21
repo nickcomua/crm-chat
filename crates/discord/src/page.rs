@@ -2331,6 +2331,29 @@ impl Accounts {
         self.adopt(id, session).await.map(Some)
     }
 
+    /// A login with a token the person copied from their own browser. It
+    /// goes on as that browser where the paste says which (copied as cURL),
+    /// and as after a QR code otherwise. Discord says whose it is before
+    /// anything is kept.
+    pub async fn paste_login(
+        &self,
+        id: &str,
+        keys: &crm_chat_network::Keys,
+    ) -> Result<AuthStep, String> {
+        valid_account_id(id)?;
+        let session = crate::window_login::pasted_session(keys)
+            .ok_or("This is not a Discord token. Copy the value of the authorization header.")?;
+        let session = crate::client::session_with_user(session)
+            .await
+            .map_err(|err| match err {
+                crate::Error::Unauthorized(_) => {
+                    crm_chat_network::paste::refused("Discord").to_string()
+                }
+                err => err.to_string(),
+            })?;
+        self.adopt(id, session).await
+    }
+
     /// Forgets the account here: its connection, its login under way, its
     /// directory.
     pub async fn logout(&self, id: &str) -> Result<(), String> {

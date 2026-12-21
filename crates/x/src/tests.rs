@@ -12,7 +12,7 @@ use crm_chat_core::{
     Activity, AuthStep, ChatPreview, Connection, LiveEvent, MediaKind, Message, Receipt,
     SendOptions, Upload,
 };
-use crm_chat_network::{BrowserIdentity, Network, WindowCookie, WindowLogin};
+use crm_chat_network::{BrowserIdentity, Keys, LoginMethod, Network, WindowCookie, WindowLogin};
 use serde_json::{json, Value};
 
 use crate::client::X;
@@ -198,6 +198,23 @@ async fn the_window_is_taken_over_once_the_person_is_in() {
         matches!(step, Ok(Some(AuthStep::Authorized { .. }))),
         "{step:?}"
     );
+}
+
+#[tokio::test]
+async fn a_pasted_session_is_asked_about_and_kept() {
+    let setup = Setup::new(with_ann().await);
+    let paste = async |text: &str| {
+        let keys = Keys(vec![text.to_owned()]);
+        setup.network.begin_login("a", LoginMethod::Keys { keys }).await
+    };
+    let missing = paste("auth_token=token; twid=\"u=1\"").await.unwrap_err();
+    assert!(missing.to_string().starts_with("Missing or expired: ct0."));
+    assert!(setup.fake.calls("").is_empty(), "nothing was asked");
+    assert!(!setup.root.join("a").exists(), "nothing is kept");
+    let step = paste("auth_token=token; ct0=csrf; twid=\"u=1\"; ad=1").await;
+    assert!(matches!(step, Ok(AuthStep::Authorized { .. })), "{step:?}");
+    let kept = std::fs::read_to_string(setup.root.join("a/session.json")).unwrap();
+    assert!(kept.contains("auth_token") && !kept.contains("\"ad\""));
 }
 
 #[tokio::test]

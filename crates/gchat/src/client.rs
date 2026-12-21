@@ -11,6 +11,7 @@ use crm_chat_account_kit::{
     Sent,
 };
 use crm_chat_core::{Activity, MediaKind};
+use crm_chat_network::paste::Wanted;
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use serde_json::{json, Value};
 use tokio::sync::Notify;
@@ -48,7 +49,7 @@ const ANSWERS: i64 = 50;
 const PEOPLE: usize = 50;
 
 static FEATURES: Features = Features {
-    login: &[LoginKind::Window],
+    login: &[LoginKind::Window, LoginKind::Keys],
     sendable: &[
         MediaKind::Photo,
         MediaKind::Video,
@@ -140,6 +141,27 @@ impl Protocol for GoogleChat {
             url: LOGIN_PAGE.to_owned(),
             cookie_sites: COOKIE_SITES.map(str::to_owned).to_vec(),
             storage: Vec::new(),
+        })
+    }
+
+    fn pasted(&self) -> Option<Wanted> {
+        let page = format!("{}/", self.hosts.chat.trim_end_matches('/'));
+        let site = match Url::parse(&page).ok()?.host_str()? {
+            "chat.google.com" => "google.com".to_owned(),
+            other => other.to_owned(),
+        };
+        Some(Wanted {
+            name: "Google Chat",
+            page,
+            site,
+            needed: &["SID"],
+            also: &[
+                "HSID", "SSID", "APISID", "SAPISID", "SIDCC", "NID", "AEC",
+                "__Secure-1PSID", "__Secure-3PSID", "__Secure-1PAPISID", "__Secure-3PAPISID",
+                "__Secure-1PSIDTS", "__Secure-3PSIDTS", "__Secure-1PSIDCC", "__Secure-3PSIDCC",
+                "OSID", "__Secure-OSID", "COMPASS",
+            ],
+            host_only: &["OSID", "__Secure-OSID", "COMPASS"],
         })
     }
 

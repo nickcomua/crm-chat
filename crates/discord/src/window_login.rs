@@ -12,10 +12,10 @@
 
 use std::collections::BTreeMap;
 
-use crm_chat_network::{WindowCookie, WindowLogin};
+use crm_chat_network::{paste, Keys, WindowCookie, WindowLogin};
 use url::Url;
 
-use crate::properties::WebIdentity;
+use crate::properties::{WebIdentity, FALLBACK_CLIENT_BUILD_NUMBER};
 use crate::Session;
 
 /// Where the window opens.
@@ -111,6 +111,34 @@ pub fn session_from_window(login: &WindowLogin, client_build_number: u64) -> Opt
     Some(session)
 }
 
+/// The session of a pasted token, before Discord has said whose it is.
+/// `None` when the paste holds no token (`header.time.signature`).
+pub fn pasted_session(keys: &Keys) -> Option<Session> {
+    let (token, identity) = paste::token(keys, "discord.com")?;
+
+    if token.split('.').filter(|part| !part.is_empty()).count() != 3 {
+        return None;
+    }
+    let mut session = Session::new(
+        token,
+        String::new(),
+        String::new(),
+        None,
+        None,
+        FALLBACK_CLIENT_BUILD_NUMBER,
+    );
+    if let Some(identity) = identity {
+        session.identity = WebIdentity::captured(identity.user_agent, identity.client_hints);
+        if let Some(locale) = first_language(&identity.accept_language) {
+            session.locale = locale;
+        }
+    }
+    if let Some(zone) = keys.0.get(1).filter(|zone| !zone.is_empty()) {
+        session.timezone.clone_from(zone);
+    }
+    Some(session)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,6 +198,22 @@ mod tests {
     fn a_window_without_a_token_is_not_logged_in_yet() {
         assert!(session_from_window(&login("https://discord.com/channels/@me", &[]), 1).is_none());
         assert!(session_from_window(&login(LOGIN_PAGE, &[("token", "\"t\"")]), 1).is_none());
+    }
+
+    #[test]
+    fn a_pasted_token_makes_a_session_and_other_text_none() {
+        let read = |text: &str| pasted_session(&Keys(vec![text.into(), "Europe/Kyiv".into()]));
+        let session = read("\"aaa.bbb.c-c_c\"").expect("a token");
+        assert_eq!(session.token, "aaa.bbb.c-c_c");
+        assert_eq!(session.timezone, "Europe/Kyiv");
+        assert!(!session.identity.captured, "it did not say its browser");
+        let session = read("curl 'https://discord.com/api/v9/users/@me' -H 'authorization: aaa.bbb.ccc' -H 'accept-language: uk-UA,uk;q=0.9' -H 'user-agent: Real/1.0'").expect("a token");
+        assert_eq!(session.identity.user_agent, "Real/1.0");
+        assert!(session.identity.captured);
+        assert_eq!(session.locale, "uk-UA");
+        for text in ["", "aaa.bbb", "my password", "curl 'https://example.com/' -H 'authorization: a.b.c'"] {
+            assert!(read(text).is_none(), "{text}");
+        }
     }
 
     #[test]

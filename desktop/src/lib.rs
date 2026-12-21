@@ -34,6 +34,7 @@ mod mock;
 mod networks;
 mod notices;
 mod notifier;
+mod paste_login;
 mod push;
 mod share;
 mod songs;

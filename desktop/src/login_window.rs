@@ -21,6 +21,10 @@ use tauri::Url;
 /// How long a window's page may take to answer a question.
 const ANSWER_WAIT: Duration = Duration::from_secs(5);
 
+/// Why a login is refused where another account was to log in again.
+pub(crate) const ANOTHER_ACCOUNT: &str =
+    "That is another account than the one to log in again. Use Add account for it.";
+
 /// A network's login.
 #[derive(Clone)]
 pub(crate) struct LoginPage {
@@ -110,10 +114,7 @@ impl LoginPage {
     pub(crate) fn is_for(&self, id: &str, user: &str) -> Result<(), String> {
         let all = FOR_USER.lock().unwrap_or_else(PoisonError::into_inner);
         match all.get(&self.label(id)) {
-            Some(expected) if expected != user => Err(
-                "That is another account than the one to log in again. Use Add account for it."
-                    .to_owned(),
-            ),
+            Some(expected) if expected != user => Err(ANOTHER_ACCOUNT.to_owned()),
             _ => Ok(()),
         }
     }
