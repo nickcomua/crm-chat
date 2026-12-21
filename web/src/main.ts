@@ -102,6 +102,7 @@ import {
   accountIdOf,
   accountOfChat,
   canHere,
+  canInChat,
   folderTab,
   listsSlowly,
   networkName,
@@ -109,6 +110,9 @@ import {
 import { NowPlaying } from './nowPlaying'
 import * as Overlays from './overlays'
 import { hasPaste, isPasting } from './pasteLogin'
+import * as People from './people'
+import { PeopleState, noPeople } from './people'
+import * as PeopleView from './peopleView'
 import { PlacesState, initialPlaces } from './places'
 import * as Places from './placesView'
 import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
@@ -346,6 +350,9 @@ export const Model = Schema.Struct({
   invite: Schema.Option(InviteDialog),
   // The accounts' message requests (join.ts).
   requests: Requests,
+  // People on the networks: found, asking, a chat's person, New group
+  // (people.ts).
+  people: PeopleState,
   // Temporary ids of sent messages that already got their server id.
   replacedIds: Schema.Array(Schema.String),
   // How often each account's login was renewed since the page loaded.
@@ -3375,6 +3382,8 @@ export const update = AppDef.update({
   // them (join.ts).
   ...activityHandlers,
   ...Join.joinHandlers({ openChat: openForwardTarget, loadFiles }),
+  // People on the networks (people.ts).
+  ...People.peopleHandlers({ openChat: openForwardTarget }),
   // The composer's attach menu (attachMenu.ts).
   ...Attach.attachUpdates,
   // The camera, and the files about to be sent (cameraView.ts,
@@ -4156,7 +4165,7 @@ export const update = AppDef.update({
       : viewMedia($, chatId, next.id, profile === true)
   },
   ClickedChatInfo: ($, { chatId }) =>
-    openProfile($.evolve(closedMenus), chatId),
+    People.loadPersonOfChat(openProfile($.evolve(closedMenus), chatId), chatId),
   ClosedProfile: $ => $.evolve({ profile: Option.none() }),
   ClickedProfileTab: ($, { tab }) =>
     Option.match($.model.profile, {
@@ -4468,14 +4477,29 @@ export const update = AppDef.update({
     }
     const { chatId, revoke } = model.deletingChat.value
     const next = $.evolve({ deletingChat: Option.none() })
+    const kind = model.accounts
+      .flatMap(account => account.chats)
+      .find(chat => chat.id === chatId)?.kind
+    // Delete chat leaves a group where the network has it; elsewhere a
+    // network that makes groups (`groupAdmin`) leaves one so.
+    const leave =
+      kind === 'Group' &&
+      !revoke &&
+      !canInChat(model, chatId, 'deleteChat') &&
+      canInChat(model, chatId, 'groupAdmin')
     return model.fixturePreview || model.selectedAccountId === ''
       ? removeChat(next, model.selectedAccountId, chatId)
       : next.run(
-          Commands.DeleteChat.make({
-            accountId: model.selectedAccountId,
-            chatId,
-            revoke,
-          }),
+          leave
+            ? People.LeaveGroup.make({
+                accountId: model.selectedAccountId,
+                chatId,
+              })
+            : Commands.DeleteChat.make({
+                accountId: model.selectedAccountId,
+                chatId,
+                revoke,
+              }),
         )
   },
   DeletedChat: ($, { accountId, chatId }) => removeChat($, accountId, chatId),
@@ -4567,6 +4591,7 @@ export const update = AppDef.update({
           .pipe(step => registerPush(step, accounts))
           // A restored account's message requests are asked for too.
           .pipe(Join.startRequests)
+          .pipe(People.startAsking)
       )
     }
     if (
@@ -4695,15 +4720,17 @@ export const update = AppDef.update({
   },
   SucceededRefresh: ($, { account, faces }) =>
     loadFiles(
-      Join.startRequests(
-        $.evolve({
-          accounts: Array.map(current =>
-            current.id === account.id ? account : current,
-          ),
-          status: 'Ready',
-          faces: current =>
-            faces === undefined ? current : mergeFaces(current, faces),
-        }),
+      People.startAsking(
+        Join.startRequests(
+          $.evolve({
+            accounts: Array.map(current =>
+              current.id === account.id ? account : current,
+            ),
+            status: 'Ready',
+            faces: current =>
+              faces === undefined ? current : mergeFaces(current, faces),
+          }),
+        ),
       ),
       account.id,
       avatarFiles(faces ?? []),
@@ -6084,6 +6111,7 @@ export const initialModel: Model = {
   membership: {},
   invite: Option.none(),
   requests: noRequests,
+  people: noPeople,
   replacedIds: [],
   connection: {},
   trouble: {},
@@ -6264,6 +6292,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(model.deletingChat)) {
     return Option.some(Message.ClosedDeleteChatDialog())
   }
+  if (Option.isSome(model.people.newGroup)) {
+    return Option.some(Message.ClosedNewGroup())
+  }
   if (Option.isSome(model.invite)) {
     return Option.some(Message.ClosedInvite())
   }
@@ -6396,6 +6427,7 @@ export const view = (h: Html.H<Message>, model: Model) =>
             Overlays.chatMenu(model, h),
             Overlays.deleteDialog(model, h),
             Overlays.deleteChatDialog(model, h),
+            PeopleView.newGroupDialog(model, h),
             Forward.forwardPicker(model, h),
             Forward.forwardTray(model, h),
             Overlays.packDialog(model, h),

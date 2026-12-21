@@ -25,6 +25,7 @@ import { type Model, loadedFile } from './main'
 import { avatar, file, listen, stillOf } from './mediaView'
 import { Message } from './message'
 import { previewText } from './overlays'
+import { profilePerson } from './peopleView'
 import { emojiText, veiled } from './richText'
 import { SIDE_SCROLL } from './sideScroll'
 
@@ -492,6 +493,9 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
                 ),
                 infoRow('Phone', info.phone === '' ? '' : `+${info.phone}`),
               ),
+        // A private chat's person: what the account is to them, and
+        // their buttons (peopleView.ts).
+        chat.kind === 'Dialog' ? profilePerson(model, chat.id, h) : null,
         topic === undefined
           ? null
           : h.div

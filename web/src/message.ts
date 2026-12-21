@@ -27,6 +27,7 @@ import { linkMediaMessages } from './linkMedia'
 import { LoginMethod } from './login'
 import { messageInfoMessages } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
+import { peopleMessages } from './people'
 import { contactMessages, placesMessages } from './places'
 import { pollMessages } from './poll'
 import { scheduleMessages } from './scheduled'
@@ -98,6 +99,7 @@ export const Message = UiSchema.TaggedEnum({
   // Typing status (typing.ts), and joining chats and links to them (join.ts).
   ...activityMessages,
   ...joinMessages,
+  ...peopleMessages,
   // Sending messages on to any network, and the app's stickers (across.ts).
   ...acrossMessages,
   // Restoring Messenger's encrypted chats from their backup (backup.ts).

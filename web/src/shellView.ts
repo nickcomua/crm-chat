@@ -62,6 +62,7 @@ import {
   accountOfChat,
   can,
   canHere,
+  canInChat,
   folderTab,
   networkName,
   networkTab,
@@ -80,6 +81,8 @@ import {
   previewText,
   selectionHeader,
 } from './overlays'
+import { groupAccounts } from './people'
+import { networkSearch } from './peopleView'
 import { sharingBar, sharingList } from './placesView'
 import { playerSlot } from './player'
 import { canCreatePoll, pollIcon } from './pollView'
@@ -376,6 +379,14 @@ const autoDeleteLabel = (seconds: number): string => {
   const count = seconds / size
   return `${count} ${unit}${count === 1 ? '' : 's'}`
 }
+
+/**
+ * Whether the open chat's menu has Delete chat (Leave group, Leave
+ * channel): where the network deletes chats, or makes and leaves groups.
+ */
+const canDeleteChat = (model: Model, chat: Chat): boolean =>
+  canInChat(model, chat.id, 'deleteChat') ||
+  (chat.kind === 'Group' && canInChat(model, chat.id, 'groupAdmin'))
 
 /** What the open chat's menu calls Delete chat for each kind, as Telegram. */
 const deleteChatLabel = (kind: Chat['kind']): string =>
@@ -944,6 +955,8 @@ const searchResults = (
             .class('m-0 px-4 py-6 text-center text-sm text-tg-muted')
             .children('Nothing found')
         : null,
+      // Then the networks themselves, once asked (peopleView.ts).
+      networkSearch(model, h),
     )
 }
 
@@ -1033,6 +1046,14 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                           Message.ClickedLaterList(),
                           h,
                         ),
+                        groupAccounts(model).length > 0
+                          ? menuButton(
+                              usersIcon(h),
+                              'New group',
+                              Message.ClickedNewGroup(),
+                              h,
+                            )
+                          : null,
                         menuButton(
                           usersIcon(h),
                           'Accounts',
@@ -1545,17 +1566,24 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                               h,
                                             ),
                                           ),
-                                    h.button
-                                      .class(`${menuItemClass} text-tg-danger`)
-                                      .on('click', Message.ClickedDeleteChat())
-                                      .children(
-                                        ...menuLabel(
-                                          trashIcon(h),
-                                          deleteChatLabel(chat.kind),
-                                          h,
-                                          true,
-                                        ),
-                                      ),
+                                    !canDeleteChat(model, chat)
+                                      ? null
+                                      : h.button
+                                          .class(
+                                            `${menuItemClass} text-tg-danger`,
+                                          )
+                                          .on(
+                                            'click',
+                                            Message.ClickedDeleteChat(),
+                                          )
+                                          .children(
+                                            ...menuLabel(
+                                              trashIcon(h),
+                                              deleteChatLabel(chat.kind),
+                                              h,
+                                              true,
+                                            ),
+                                          ),
                                   )
                               : null,
                           ),
