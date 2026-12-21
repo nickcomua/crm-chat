@@ -253,19 +253,13 @@ impl Dgw {
                 request.headers_mut().insert(name, value);
             }
         }
-        let connector =
-            tokio_tungstenite::Connector::Rustls(Arc::new(super::http::tls_config_http1()));
-        let (socket, response) =
-            tokio_tungstenite::connect_async_tls_with_config(request, None, true, Some(connector))
-                .await
-                .map_err(|e| match e {
-                    tokio_tungstenite::tungstenite::Error::Http(response) => Error::Http(format!(
-                        "gateway refused the socket: HTTP {}",
-                        response.status()
-                    )),
-                    other => Error::Http(format!("gateway: {other}")),
-                })?;
-        tracing::debug!(status = %response.status(), "gateway socket open");
+        let socket = super::http::connect_websocket(request)
+            .await
+            .map_err(|e| match e.strip_prefix("HTTP ") {
+                Some(status) => Error::Http(format!("gateway refused the socket: HTTP {status}")),
+                None => Error::Http(format!("gateway: {e}")),
+            })?;
+        tracing::debug!("gateway socket open");
         let (commands, receiver) = mpsc::unbounded_channel();
         let (events, events_receiver) = mpsc::unbounded_channel();
         tokio::spawn(run(socket, receiver, events));
@@ -307,7 +301,7 @@ impl Dgw {
 }
 
 type Socket =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+    super::http::WsStream;
 
 async fn run(
     socket: Socket,

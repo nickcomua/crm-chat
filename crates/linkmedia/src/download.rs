@@ -5,6 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crm_chat_chrome_net::wreq;
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -57,10 +59,10 @@ fn part_path(path: &Path, suffix: &str) -> PathBuf {
 }
 
 /// Writes one response body to `file`, counting bytes.
-async fn copy_body(response: reqwest::Response, file: &mut tokio::fs::File, counter: &mut Counter<'_>) -> Result<u64> {
-    let mut response = response;
+async fn copy_body(response: wreq::Response, file: &mut tokio::fs::File, counter: &mut Counter<'_>) -> Result<u64> {
+    let mut stream = std::pin::pin!(response.bytes_stream());
     let mut written = 0u64;
-    while let Some(chunk) = response.chunk().await? {
+    while let Some(chunk) = stream.next().await.transpose()? {
         file.write_all(&chunk).await?;
         written += chunk.len() as u64;
         counter.add(chunk.len() as u64);
@@ -69,8 +71,8 @@ async fn copy_body(response: reqwest::Response, file: &mut tokio::fs::File, coun
 }
 
 /// The total length from a `Content-Range: bytes a-b/total` header.
-fn range_total(response: &reqwest::Response) -> Option<u64> {
-    let value = response.headers().get(reqwest::header::CONTENT_RANGE)?.to_str().ok()?;
+fn range_total(response: &wreq::Response) -> Option<u64> {
+    let value = response.headers().get(wreq::header::CONTENT_RANGE)?.to_str().ok()?;
     value.rsplit('/').next()?.parse().ok()
 }
 
@@ -122,13 +124,13 @@ async fn fetch(http: &Http, source: &HttpSource, path: &Path, counter: &mut Coun
                 let response = http.get_media(&source.url, &source.headers, Some((position, end))).await?;
                 // 200 instead of 206: the server ignored the range and sends
                 // the whole file.
-                let whole = response.status() == reqwest::StatusCode::OK;
+                let whole = response.status() == wreq::StatusCode::OK;
                 if total.is_none() {
                     total = range_total(&response);
                 }
                 let mut body = Vec::new();
-                let mut response = response;
-                while let Some(bytes) = response.chunk().await? {
+                let mut stream = std::pin::pin!(response.bytes_stream());
+                while let Some(bytes) = stream.next().await.transpose()? {
                     counter.add(bytes.len() as u64);
                     body.extend_from_slice(&bytes);
                 }

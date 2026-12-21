@@ -4,7 +4,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use crm_chat_chrome_net::wreq::{
+    self,
+    header::{HeaderMap, HeaderName, HeaderValue},
+};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -138,33 +141,43 @@ pub enum Fetch {
 /// One account's HTTP client. Cheap to clone; clones share the cookie jar.
 #[derive(Clone)]
 pub struct Http {
-    client: reqwest::Client,
+    client: wreq::Client,
     jar: Arc<Mutex<CookieJar>>,
     identity: BrowserIdentity,
     origin: Url,
 }
 
-/// The rustls configuration every connection uses: ring, Mozilla's roots.
-pub fn tls_config() -> rustls::ClientConfig {
-    let mut config = tls_config_http1();
-    // Offer HTTP/2 first, as Chrome does.
-    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    config
-}
+/// A WebSocket over a Chrome connection.
+pub type WsStream = tokio_tungstenite::WebSocketStream<wreq::Upgraded>;
 
-/// The same, offering HTTP/1.1 only: for WebSocket upgrades.
-pub fn tls_config_http1() -> rustls::ClientConfig {
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .expect("ring supports the default TLS versions")
-    .with_root_certificates(roots)
-    .with_no_client_auth();
-    config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    config
+/// Opens the WebSocket a `tungstenite` request describes (URL and headers),
+/// over BoringSSL as the Chrome its User-Agent names, offering only
+/// http/1.1 as Chrome does for a WebSocket (`crm-chat-chrome-net`). A
+/// refusal keeps its status: `HTTP 401`.
+pub async fn connect_websocket(
+    request: tokio_tungstenite::tungstenite::handshake::client::Request,
+) -> Result<WsStream, String> {
+    let user_agent = request
+        .headers()
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let client = crm_chat_chrome_net::websocket_client(&user_agent);
+    let upgraded = crm_chat_chrome_net::websocket_request(&client, request)
+        .await
+        .map_err(|e| match e {
+            crm_chat_chrome_net::UpgradeError::Refused { status, .. } => {
+                format!("HTTP {}", status.as_u16())
+            }
+            other => other.to_string(),
+        })?;
+    Ok(tokio_tungstenite::WebSocketStream::from_raw_socket(
+        upgraded.stream,
+        tokio_tungstenite::tungstenite::protocol::Role::Client,
+        None,
+    )
+    .await)
 }
 
 /// A response's body and final URL.
@@ -184,9 +197,10 @@ impl Response {
 impl Http {
     /// `origin` is the site the page lives on (`https://www.facebook.com`).
     pub fn new(jar: CookieJar, identity: BrowserIdentity, origin: Url) -> Result<Self, Error> {
-        let client = reqwest::Client::builder()
-            .tls_backend_preconfigured(tls_config())
-            .redirect(reqwest::redirect::Policy::none())
+        // BoringSSL with the TLS and HTTP/2 fingerprint of the Chrome the
+        // identity names (`crm-chat-chrome-net`).
+        let client = crm_chat_chrome_net::client_builder(&identity.user_agent)
+            .redirect(wreq::redirect::Policy::none())
             .build()
             .map_err(|e| Error::Http(format!("could not build the HTTP client: {e}")))?;
         Ok(Self {
@@ -289,7 +303,7 @@ impl Http {
     /// redirects by hand, so cookies set on the way are kept too.
     pub async fn send(
         &self,
-        method: reqwest::Method,
+        method: wreq::Method,
         url: Url,
         fetch: Fetch,
         extra: &[(&str, String)],
@@ -303,7 +317,7 @@ impl Http {
             put_headers(&mut headers, extra);
             let mut request = self
                 .client
-                .request(method.clone(), url.clone())
+                .request(method.clone(), url.as_str())
                 .headers(headers);
             request = match body.take() {
                 Some(Body::Form(pairs)) => request
@@ -329,10 +343,10 @@ impl Http {
                 url = url
                     .join(location)
                     .map_err(|e| Error::Http(format!("{url}: bad redirect {location}: {e}")))?;
-                if status != reqwest::StatusCode::TEMPORARY_REDIRECT
-                    && status != reqwest::StatusCode::PERMANENT_REDIRECT
+                if status != wreq::StatusCode::TEMPORARY_REDIRECT
+                    && status != wreq::StatusCode::PERMANENT_REDIRECT
                 {
-                    method = reqwest::Method::GET;
+                    method = wreq::Method::GET;
                 }
                 continue;
             }
@@ -358,10 +372,9 @@ impl Http {
         extra: &[(&str, String)],
         form: Vec<(String, String)>,
     ) -> Result<Response, Error> {
-        let client = reqwest::Client::builder()
-            .tls_backend_preconfigured(tls_config())
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
+        let client = crm_chat_chrome_net::client_builder(&self.identity.user_agent)
+            .redirect(wreq::redirect::Policy::none())
+            .retry(wreq::retry::Policy::never())
             .pool_max_idle_per_host(0)
             .timeout(ONCE_TIMEOUT)
             .build()
@@ -369,7 +382,7 @@ impl Http {
         let mut headers = self.base_headers(&url, Fetch::Api);
         put_headers(&mut headers, extra);
         let response = client
-            .post(url.clone())
+            .post(url.as_str())
             .headers(headers)
             .header("content-type", "application/x-www-form-urlencoded")
             .body(encode(&form))
@@ -397,7 +410,7 @@ impl Http {
     }
 
     pub async fn get(&self, url: Url, fetch: Fetch) -> Result<Response, Error> {
-        self.send(reqwest::Method::GET, url, fetch, &[], None).await
+        self.send(wreq::Method::GET, url, fetch, &[], None).await
     }
 }
 
@@ -422,7 +435,7 @@ fn encode(form: &[(String, String)]) -> String {
 }
 
 /// First what happened: the rest stays out of the log (`diag`).
-fn failed(url: &Url, e: &reqwest::Error) -> Error {
+fn failed(url: &Url, e: &wreq::Error) -> Error {
     let what = if e.is_timeout() {
         "timed out"
     } else if e.is_connect() {
@@ -433,7 +446,7 @@ fn failed(url: &Url, e: &reqwest::Error) -> Error {
     Error::Http(format!("{what}: {url}: {e}"))
 }
 
-fn cut_short(url: &Url, e: &reqwest::Error) -> Error {
+fn cut_short(url: &Url, e: &wreq::Error) -> Error {
     Error::Http(format!("the answer was cut short: {url}: {e}"))
 }
 
@@ -441,7 +454,7 @@ fn cut_short(url: &Url, e: &reqwest::Error) -> Error {
 pub enum Body {
     Form(Vec<(String, String)>),
     Bytes { content_type: String, data: Vec<u8> },
-    Multipart(reqwest::multipart::Form),
+    Multipart(wreq::multipart::Form),
 }
 
 #[cfg(test)]

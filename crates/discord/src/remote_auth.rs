@@ -80,11 +80,7 @@ impl EphemeralRsaKey {
 }
 
 /// Connects to `wss://remote-auth-gateway.discord.gg/?v=2` with `Origin: https://discord.com`.
-async fn connect_remote_auth() -> Result<
-    tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
-> {
+async fn connect_remote_auth() -> Result<tls::WsStream> {
     let req = crate::gateway::gateway_request(
         REMOTE_AUTH_GATEWAY_URL,
         &crate::properties::WebIdentity::default(),
@@ -92,10 +88,9 @@ async fn connect_remote_auth() -> Result<
     )
     .map_err(|err| Error::RemoteAuth(format!("build WS request: {err}")))?;
 
-    let (ws, _resp) =
-        tokio_tungstenite::connect_async_tls_with_config(req, None, false, Some(tls::ws_connector()))
-            .await
-            .map_err(|err| Error::RemoteAuth(format!("connect remote auth gateway: {err}")))?;
+    let ws = tls::connect_ws(req, &crate::properties::WebIdentity::default().user_agent)
+        .await
+        .map_err(|err| Error::RemoteAuth(format!("connect remote auth gateway: {err}")))?;
     Ok(ws)
 }
 
@@ -450,9 +445,7 @@ impl Drop for PendingQrLogin {
 }
 
 async fn send_client_msg(
-    ws: &mut tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
+    ws: &mut tls::WsStream,
     msg: &RemoteAuthClientMessage,
 ) -> Result<()> {
     let text = serde_json::to_string(msg)

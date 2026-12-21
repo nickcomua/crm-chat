@@ -1,6 +1,7 @@
 //! Files in encrypted chats: encrypted with a per-file key before upload,
 //! and kept encrypted on Meta's media servers.
 
+use crm_chat_chrome_net::wreq;
 use serde::{Deserialize, Serialize};
 
 /// What a message carries about an encrypted file.
@@ -133,7 +134,7 @@ pub async fn upload(
     let length = encrypted.data_to_upload.len().to_string();
     let response = http
         .send(
-            reqwest::Method::POST,
+            wreq::Method::POST,
             url,
             crate::meta::http::Fetch::Api,
             &[

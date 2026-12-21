@@ -56,7 +56,10 @@ The build is pure Nix, cached per step:
   prebuilt in the store and frozen (`FROZEN_CACHE`), so later builds neither
   rebuild nor copy it.
 - `nix/openssl-wasm.nix`, `nix/tdlib-wasm.nix`: OpenSSL 1.1.0l and TDLib as
-  static wasm libraries (`nix build .#tdlibWasm`).
+  static wasm libraries (`nix build .#tdlibWasm`). The browser build keeps
+  OpenSSL: TDLib uses it only for MTProto's own crypto there, and the
+  connection's TLS is the browser's. The native builds link BoringSSL
+  (`nix/boringssl.nix`, `docs/plans/client-identity.md`).
 - `nix/tdlib-wasm-archive.nix`: one `libtdwasm.a` with every TDLib library,
   OpenSSL and a shim for TDLib's scheduler timeout. tdlib-rs links it on
   emscripten through `TDLIB_WASM_DIR`; a dependency's build script cannot pass

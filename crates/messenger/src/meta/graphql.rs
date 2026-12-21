@@ -4,6 +4,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde::de::DeserializeOwned;
+use crm_chat_chrome_net::wreq;
 use serde::{Deserialize, Serialize};
 
 use super::http::{Body, Fetch, Http, Response};
@@ -155,7 +156,7 @@ impl GraphQl {
         let response = self
             .http
             .send(
-                reqwest::Method::POST,
+                wreq::Method::POST,
                 url,
                 Fetch::Api,
                 &headers,

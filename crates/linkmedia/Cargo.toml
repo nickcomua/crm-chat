@@ -6,15 +6,16 @@ publish = false
 
 [dependencies]
 base64 = "0.23"
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "gzip", "brotli"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+# Connections as Chrome makes them: BoringSSL, Chrome's TLS and HTTP/2
+# (`crm-chat-chrome-net`, which re-exports its `wreq`).
+crm-chat-chrome-net = { path = "../chrome-net" }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "rt", "sync", "time"] }
 url = "2"
-webpki-roots = "1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }

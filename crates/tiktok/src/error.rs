@@ -3,7 +3,7 @@ use std::fmt;
 /// What can go wrong talking to TikTok.
 #[derive(Debug)]
 pub enum Error {
-    Http(reqwest::Error),
+    Http(crm_chat_chrome_net::wreq::Error),
     WebSocket(String),
     Io(std::io::Error),
     /// TikTok answered something this client does not understand.

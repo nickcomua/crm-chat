@@ -1,6 +1,6 @@
 # Client identity: how each network's own client presents itself, and how ours does
 
-Status: research and changes of 2026-12-20, branches `t3/network-client-identity` (Discord, Messenger, Instagram client hints) and `t3/client-identity-research` (Telegram, WhatsApp, Instagram headers and pacing, TikTok, test-run hygiene).
+Status: research and changes of 2026-12-20, branches `t3/network-client-identity` (Discord, Messenger, Instagram client hints) and `t3/client-identity-research` (Telegram, WhatsApp, Instagram headers and pacing, TikTok, test-run hygiene); TLS and HTTP/2 on branch `t3/chrome-tls-boringssl`.
 
 ## Why
 
@@ -34,6 +34,81 @@ Downloads and outputs are kept under `/var/cache/cargo/re/`. They are not in the
 - **WhatsApp Web,** build 2.3000.1060085773, fetched anonymously from `https://web.whatsapp.com/` (`whatsapp-web/index.html` and the nine scripts it loads, `whatsapp-web/js/`). The protocol library we use, whatsapp-rust 0.8.0 and wacore 0.8.0, was read from the cargo registry. The whatsmeow and Baileys issue trackers and WhatsApp's help pages are cited by URL.
 - **instagram.com,** an anonymous `GET https://www.instagram.com/` and the nine scripts it loads (`instagram-web/`), at a few seconds apart. The Relay environment, `getAsyncHeaders`, `PolarisInstajax` and `WebSession` are in `js/5.js`.
 - **Telegram.** No traffic. The API terms and method pages on core.telegram.org, TDLib's source, and the TDLib, Telethon and Telegram Desktop issue trackers, cited by URL.
+
+## TLS and HTTP/2: every connection as Chrome makes it
+
+Branch `t3/chrome-tls-boringssl`.
+
+A server sees the TLS ClientHello before any header, and on HTTP/2 the SETTINGS frame and the first HEADERS frame too. Before this change, every Rust network spoke rustls: Discord, Messenger, Instagram, TikTok, Web Push, link previews, and WhatsApp through whatsapp-rust's own transport and ureq. Its JA3/JA4 and HTTP/2 frames are no browser's, while the headers said Chrome. TDLib linked OpenSSL.
+
+### What changed
+
+- **One TLS library: BoringSSL,** Chrome's own, built once in Nix (`nix/boringssl.nix`).
+  - The source is the BoringSSL that `btls-sys` 0.5.6 vendors, with that crate's patches. Our patch (`nix/boringssl-chrome.patch`) adds what Chrome 159 sends and that BoringSSL lacks: a GREASE signature algorithm, the ML-DSA signature algorithms, and Chrome's trust anchor IDs. All three are sent only by contexts with GREASE on, which only our Chrome profile turns on.
+  - The Rust side (`btls`, `wreq`) links this build through `BORING_BSSL_PATH`, so it compiles no copy of its own.
+  - TDLib links the same build in place of OpenSSL (`nix/tdlib.nix`, `nix/tdlib-android.nix`). `libtdjson.so` keeps its copy's symbols to itself (`--exclude-libs`), so the process exports one set. The two copies are the same version from the same source.
+  - Android builds the same BoringSSL per ABI, for both TDLib and btls-sys.
+  - The browser build of TDLib (`nix/tdlib-wasm.nix`) keeps OpenSSL. TDLib uses it only for MTProto's own cryptography there, and the browser does the connection's TLS.
+  - OpenSSL, rustls, ureq and native-tls are gone from the app's dependencies. In `Cargo.lock`, rustls and ureq remain only behind tdlib-rs's `download-tdlib` feature, which we do not enable. ring remains as AES-GCM and HMAC in TikTok and Messenger; it does no TLS.
+- **`crates/chrome-net`** holds the Chrome profile, the WebSocket upgrade, and the tools that check them.
+  - `Profile::for_user_agent` picks the Chrome major version that the User-Agent names. A User-Agent that names no Chrome gets the current one.
+  - The TLS settings follow Chrome: cipher and signature-algorithm lists, GREASE, extension permutation, ECH GREASE, X25519MLKEM768 then X25519, P-256 and P-384, ALPN `h2` and `http/1.1`, ALPS with the new codepoint, Brotli certificate compression, OCSP and SCT requests.
+  - The settings differ by era. Chrome 130 and older use the Kyber draft key share. Chrome 131 uses ML-KEM with the old ALPS codepoint.
+  - HTTP/2 follows Chrome too: the SETTINGS values and their order, the 15 MB connection window, the pseudo-header order (`m,a,s,p`), and the HEADERS priority (exclusive, weight 256).
+  - `client_builder(user_agent)` gives an HTTP client. Each network keeps sending its own headers, as before.
+  - `websocket_client(user_agent)` with `websocket(…)` or `websocket_request(…)` gives a WebSocket. Like Chrome's WebSocket pool, it offers only `http/1.1`, with no ALPS. The upgrade request uses Chrome's header order.
+- **Every network uses it:**
+  - Discord: REST, the gateway, and remote auth.
+  - Instagram and Messenger: HTTP, the DGW socket, and Messenger's E2EE socket and media.
+  - TikTok: HTTP and push.
+  - link previews (`linkmedia`).
+  - Web Push (autopush).
+  - WhatsApp: `crates/whatsapp/src/transport.rs` replaces whatsapp-rust's rustls transport and ureq client. The chat socket and the media and version requests now come from the current Chrome on Linux, which is what the linked device says it is.
+
+### Evidence
+
+- **Real Chrome:** Chromium 159.0.8154.58, headless, on this machine, against `crates/chrome-net`'s capture server (`cargo run -p crm-chat-chrome-net --example capture`).
+  - The server logs the ClientHello and the first HTTP/2 or HTTP/1.1 request.
+  - It serves a page over h2 that opens `wss://…/ws`, so one run captures both of Chrome's connection kinds.
+  - The captures are `crates/chrome-net/tests/fixtures/chromium-159-{https,wss}.json`.
+- **Chrome 159's page connection:**
+  - JA4 `t13d1517h2_8daaf6152771_cb7bf5808d99`
+  - Akamai HTTP/2 `1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p`
+- **Chrome 159's WebSocket connection:** ALPN `http/1.1` only, with no ALPS. Its JA4 without the session-resumption extension is `t13d1516h1_8daaf6152771_5b37b36a67c0`. Chrome had resumed the session, so the capture also has `pre_shared_key`.
+- **Ours:** `crates/chrome-net/tests/fingerprint.rs` runs our client against the same server and compares it with the captures. `nix flake check` runs it (cargoTests). It compares:
+  - the cipher list
+  - the set of extensions (Chrome and we both shuffle their order on every connection)
+  - each extension's content: groups, key shares, signature algorithms with GREASE and ML-DSA, ALPN, ALPS, certificate compression, supported versions, PSK modes, trust anchor IDs
+  - each extension's length
+  - the JA4
+  - the Akamai string, the HEADERS priority, and the header order of the page request and of the WebSocket upgrade
+
+  Two things are left out of the comparison. The ECH GREASE length varies from connection to connection in Chrome as well. The PSK extension is present only on a resumed session.
+
+  Ours equals Chrome 159 on all of the compared parts, with the same JA4 on both connection kinds.
+
+### Live check, 2026-12-20
+
+`nix run .#integration-test-networks`. Scenarios that failed were run again on the base commit (9c44d07, rustls and OpenSSL) and compared.
+
+- **WhatsApp, full set:** 77 of 97 scenarios passed over the new transport and HTTP client.
+  - The base fails the same way in 10 of the 20 that failed: pushes within 10 seconds, the lost network, message order, and others.
+  - "Reading the chat here tells B" failed once and passed when run again.
+  - The others were not run on the base. They are refused by configuration (logging out), not in the network half yet (ending a session), about transfer progress, which `crates/whatsapp` never reports, or push scenarios like the ones the base fails.
+- **Telegram, full set, TDLib on BoringSSL:** 159 of 193 passed.
+  - 20 of the failures also fail on the base.
+  - Three failed on the branch only (a restart, ghost mode, two notifications) and passed when run again.
+  - The others were not run on the base: log-in secrets that are not configured, steps the network half does not have, and FLOOD_WAIT on push registration.
+  - The runner aborted while exiting, after its results: TDLib's receiver thread against its static destructor. A run with the OpenSSL TDLib aborted in the same race.
+- **Discord, Messenger, Instagram, TikTok:** not run live. Unit tests only.
+
+### Gaps left
+
+1. **The extras of our patch are Chrome 159's and process-wide.** These are the ML-DSA signature algorithms and the trust anchor IDs. A session whose User-Agent names an older Chrome (157 and 158 are in use) gets them too. Those versions' hellos were not captured, so whether they sent the extras is not checked.
+2. **Sessions from the WebKitGTK login windows** keep a WebKit User-Agent (see Messenger and Instagram) but get the current Chrome's TLS. Before this change, rustls did not match them either. The windows' own traffic goes through WebKitGTK and GnuTLS, which we do not control.
+3. **No permessage-deflate** on WebSockets. Chrome offers it, but the WebSocket libraries we use do not speak it. Otherwise the upgrade headers and their order are Chrome's.
+4. **Session resumption** (PSK on a reconnect) was not compared with Chrome's.
+5. **The APK was not built.** Its TDLib (`nix/tdlib-android.nix`, now on BoringSSL) builds on x86_64 only, and this work was done on aarch64. Checked on aarch64: BoringSSL for arm64 Android builds, and `crates/chrome-net` compiles and links against it with the environment `nix/android-app.nix` sets.
 
 ## Discord
 
@@ -99,11 +174,10 @@ Existing sessions have no installation id: it comes from `/experiments` before l
 
 ### Gaps left, by detection impact
 
-1. **TLS and HTTP/2 fingerprint.** rustls has its own JA3/JA4 and its own HTTP/2 SETTINGS and frame order, not Chrome's. Every network can see this; Discord and Cloudflare are known to score it. Matching it would mean BoringSSL with Chrome's settings (for example `rquest` or `boring`), which risks symbol clashes with TDLib's OpenSSL in one binary. This needs a decision.
-2. **`capabilities` is 2047, not 1767421.** Discord's value adds bits that change the shape of events (`DEBOUNCE_MESSAGE_REACTIONS`, `PASSIVE_GUILD_UPDATE_V2`, and others), so adopting it means handling those shapes first.
-3. **No `launch_signature`.** It comes from the `libdiscore` wasm module, which we do not run.
-4. **No `qos_token`, no op 41,** and no `gateway_connect_reasons` detail beyond the field.
-5. **`X-Discord-TC`, `X-Routing-Key`** are not sent.
+1. **`capabilities` is 2047, not 1767421.** Discord's value adds bits that change the shape of events (`DEBOUNCE_MESSAGE_REACTIONS`, `PASSIVE_GUILD_UPDATE_V2`, and others), so adopting it means handling those shapes first.
+2. **No `launch_signature`.** It comes from the `libdiscore` wasm module, which we do not run.
+3. **No `qos_token`, no op 41,** and no `gateway_connect_reasons` detail beyond the field.
+4. **`X-Discord-TC`, `X-Routing-Key`** are not sent.
 
 ## Messenger and Instagram (Meta)
 
@@ -133,8 +207,7 @@ Commit dc426c8, plus the network crate's `browser.rs` (commit d1d9354).
 
 ### Gaps left
 
-1. **TLS and HTTP/2 fingerprint,** as for Discord.
-2. **The login window is WebKitGTK.** It sends no client hints and has a Safari-like user agent. A session from the window is a consistent WebKit browser (no hints are invented for it), but it is not Chrome. That is fine as long as later requests stay WebKit, which they do.
+1. **The login window is WebKitGTK.** It sends no client hints and has a Safari-like user agent. A session from the window is a consistent WebKit browser (no hints are invented for it), but it is not Chrome. That is fine as long as later requests stay WebKit, which their headers do. Their TLS is Chrome's (see the TLS section, gap 2).
 
 ## Messenger push
 
@@ -412,7 +485,6 @@ What every network above rewards, and what got Discord, Messenger and TikTok acc
 
 - **Log in again:** Discord `account1` and Messenger `a2`. Use the login window (Discord: Add account → Discord → "Log in with email or phone instead"), or the CLI's CDP login, so the session is the browser that logged in.
 - **Try Discord's login window** in the desktop app. Any captcha or code Discord asks for is shown in that window.
-- **TLS fingerprint:** decide whether to bring in BoringSSL with Chrome's settings (it risks clashes with TDLib's OpenSSL).
 - **Messenger pushes for encrypted chats:** these need the Messenger Android login and FCM, as mautrix-meta found. Deciding on that is the owner's call.
 - **TikTok:** wait out the block, then test with a few slow, human-paced runs only.
 - **Messenger plain-chat pushes:** to check this path, someone must send A a message in a chat that is not encrypted while A is offline. A's `push.json` still names the probe's address from the live check. Nobody listens on it any more, and the next address the app gives replaces it.

@@ -4,10 +4,13 @@
 
 use crate::error::{Error, Result};
 use crate::sign::{SignRequest, Signer, WebSigner};
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use crm_chat_chrome_net::wreq::{
+    self,
+    header::{HeaderMap, HeaderName, HeaderValue},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Chrome on Linux, the version the signer profile was captured from.
@@ -280,18 +283,6 @@ fn parse_http_date(text: &str) -> Option<i64> {
     Some(days * 86_400 + h * 3600 + m * 60 + s)
 }
 
-/// TLS like the rest of the app: rustls with ring and the webpki roots, so
-/// Android needs no system verifier.
-pub fn tls_config() -> rustls::ClientConfig {
-    let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .expect("ring supports the default TLS versions")
-        .with_root_certificates(roots)
-        .with_no_client_auth()
-}
-
 /// How a request is sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -302,7 +293,7 @@ pub enum Kind {
 }
 
 pub struct Request<'a> {
-    pub method: reqwest::Method,
+    pub method: wreq::Method,
     /// Scheme, host and path.
     pub url: &'a str,
     pub query: String,
@@ -319,7 +310,7 @@ pub struct Request<'a> {
 impl<'a> Request<'a> {
     pub fn get(url: &'a str, query: String) -> Self {
         Request {
-            method: reqwest::Method::GET,
+            method: wreq::Method::GET,
             url,
             query,
             body: Vec::new(),
@@ -333,7 +324,7 @@ impl<'a> Request<'a> {
     }
 
     pub fn post(url: &'a str, query: String, body: Vec<u8>, content_type: &'a str) -> Self {
-        Request { method: reqwest::Method::POST, body, content_type: Some(content_type), ..Self::get(url, query) }
+        Request { method: wreq::Method::POST, body, content_type: Some(content_type), ..Self::get(url, query) }
     }
 }
 
@@ -358,7 +349,7 @@ impl Response {
 
 /// The browser, its cookies and the signer, shared by the account's parts.
 pub struct Web {
-    http: reqwest::Client,
+    http: wreq::Client,
     pub browser: Mutex<Browser>,
     pub jar: Mutex<Jar>,
     signer: Box<dyn Signer>,
@@ -366,9 +357,10 @@ pub struct Web {
 
 impl Web {
     pub fn new(browser: Browser, jar: Jar) -> Result<Self> {
-        let http = reqwest::Client::builder()
-            .tls_backend_preconfigured(tls_config())
-            .redirect(reqwest::redirect::Policy::none())
+        // BoringSSL with the TLS and HTTP/2 fingerprint of the Chrome the
+        // browser names (`crm-chat-chrome-net`).
+        let http = crm_chat_chrome_net::client_builder(&browser.user_agent)
+            .redirect(wreq::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(30))
             .build()
             .map_err(Error::Http)?;
@@ -430,7 +422,7 @@ impl Web {
                     put("sec-fetch-mode", "cors");
                     put("sec-fetch-site", if host == "www.tiktok.com" { "same-origin" } else { "same-site" });
                     put("priority", "u=1, i");
-                    if host != "www.tiktok.com" || request.method != reqwest::Method::GET {
+                    if host != "www.tiktok.com" || request.method != wreq::Method::GET {
                         put("origin", "https://www.tiktok.com");
                     }
                 }
