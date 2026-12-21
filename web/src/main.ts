@@ -55,6 +55,8 @@ import * as Details from './details'
 import { diag } from './diag'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
+import * as Later from './later'
+import { LaterState, initialLater } from './laterState'
 import {
   LinkMediaState,
   initialLinkMedia,
@@ -176,6 +178,8 @@ export const Model = Schema.Struct({
   // The Send button's menu, the schedule picker and a chat's scheduled
   // messages (schedule.ts).
   schedule: ScheduleState,
+  // Reminders and snoozed chats (later.ts).
+  later: LaterState,
   // Links' play and download buttons and their downloads (linkMedia.ts).
   linkMedia: LinkMediaState,
   phone: Secret,
@@ -2560,6 +2564,25 @@ export const comesAfter = (
 }
 
 /**
+ * Opens a chat of any account, at a message when one is named
+ * (reminders, later.ts).
+ */
+export const openMessage = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  messageId?: string,
+): Component.Step<Model, Message, never> => {
+  const owner = accountOfChat($.model.accounts, chatId)
+  const own =
+    owner === undefined || owner.id === $.model.selectedAccountId
+      ? $
+      : selectAccount($, owner.id)
+  return messageId === undefined
+    ? openChatStep(own, chatId)
+    : jumpTo(openChatStep(own, chatId, false), chatId, messageId)
+}
+
+/**
  * The network's ids of messages it has; a message on its way has another.
  * Telegram's are numbers (multiples of 2^20) within a double's safe range;
  * other networks' are their own strings (WhatsApp's `3EB0…`, Discord's
@@ -3027,6 +3050,7 @@ export const update = AppDef.update({
       ),
   }),
   ...Scheduling.scheduleUpdates,
+  ...Later.laterUpdates,
   // Forum topics and channel posts' comments (topics.ts).
   ...Topics.topicUpdates(threadSteps),
   // Details, "Messages from" and Deleted messages (details.ts,
@@ -3497,19 +3521,22 @@ export const update = AppDef.update({
   // A forum topic or a post's comments open here take their events too;
   // then topic lists and comment counts follow (topics.ts).
   ReceivedLive: ($, { accountId, events }) =>
-    Topics.afterLive(
-      Topics.routeLive($.model, events).reduce<
-        Component.Step<Model, Message, never>
-      >((step, event) => {
-        const known = Polls.applyPollLive(
-          Scheduling.applyScheduleLive(step, event),
-          event,
-        )
-        return Scheduling.onlyScheduled(event)
-          ? known
-          : applyLive(known, accountId, event)
-      }, $),
-      accountId,
+    Later.afterArrivals(
+      Topics.afterLive(
+        Topics.routeLive($.model, events).reduce<
+          Component.Step<Model, Message, never>
+        >((step, event) => {
+          const known = Polls.applyPollLive(
+            Scheduling.applyScheduleLive(step, event),
+            event,
+          )
+          return Scheduling.onlyScheduled(event)
+            ? known
+            : applyLive(known, accountId, event)
+        }, $),
+        accountId,
+        events,
+      ),
       events,
     ),
   LoadedFile: ($, { key, url }) => {
@@ -4123,7 +4150,10 @@ export const update = AppDef.update({
     }).run(Commands.LogOut.make({ accountId }))
   },
   LoggedOut: ($, { accountId }) =>
-    loggedOut($.evolve({ loggingOut: Option.none() }), accountId),
+    loggedOut(
+      Later.forgetAccount($.evolve({ loggingOut: Option.none() }), accountId),
+      accountId,
+    ),
   FailedLogOut: ($, { error }) =>
     $.evolve({ loggingOut: Option.none(), notice: error }),
   ClickedDismissMenu: $ => $.evolve(closedMenus),
@@ -5620,6 +5650,7 @@ export const initialModel: Model = {
   polls: initialPolls,
   linkMedia: initialLinkMedia,
   schedule: initialSchedule,
+  later: initialLater,
   phone: Redacted.make(''),
   countryIso: defaultCountryIso,
   countryOpen: false,
@@ -5818,6 +5849,10 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(ownBack)) {
     return ownBack
   }
+  const laterBack = Later.laterBack(model)
+  if (Option.isSome(laterBack)) {
+    return laterBack
+  }
   if (Option.isSome(model.cloneDialog)) {
     return Clone.cloneBack(model)
   }
@@ -5965,6 +6000,8 @@ export const view = (h: Html.H<Message>, model: Model) =>
             Scheduling.sendMenu(model, h),
             Scheduling.scheduledList(model, h),
             Scheduling.schedulePicker(model, h),
+            Later.laterList(model, h),
+            Later.laterPicker(model, h),
           ]),
       // The player sits outside the thread, so playback survives scrolling.
       Option.match(model.audio, {
@@ -6326,6 +6363,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...networkChanges(model),
     ...backgroundDownloads(model),
     ...firstLoadPopup(model),
+    ...Later.laterSubscriptions(model),
     HtmlSubscription.onConnectivity(online =>
       Message.ChangedConnectivity({ online }),
     ),

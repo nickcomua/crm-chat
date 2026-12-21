@@ -52,6 +52,7 @@ import {
   voiceIcon,
 } from './icons'
 import { joinBar, joinable, requestsButton, requestsList } from './join'
+import { dueRow, isSnoozed } from './later'
 import type { Model } from './main'
 import { avatar } from './mediaView'
 import { Message } from './message'
@@ -162,6 +163,7 @@ const unreadIn = (model: Model, folder: string): number =>
     const face = faceFor(model.faces, chat.id)
     return (
       (face.unread > 0 || face.markedUnread === true) &&
+      !isSnoozed(model, chat.id) &&
       face.muted !== true &&
       inFolder(model, chat, folder) &&
       (folder.startsWith('f') || face.archived !== true)
@@ -284,10 +286,11 @@ const shownChats = (model: Model): ReadonlyArray<Chat> => {
         : needle === ''
           ? model.archiveOpen
             ? isArchived(model, chat.id)
-            : // A Telegram folder holds what it holds, archived or not.
-              folder.startsWith('f')
-              ? inFolder(model, chat, folder)
-              : !isArchived(model, chat.id) && inFolder(model, chat, folder)
+            : // Snoozed (later.ts): off the list for now; a search finds it.
+              !isSnoozed(model, chat.id) && // A Telegram folder holds what it holds, archived or not.
+              (folder.startsWith('f')
+                ? inFolder(model, chat, folder)
+                : !isArchived(model, chat.id) && inFolder(model, chat, folder))
           : chat.title.toLowerCase().includes(needle),
     ),
   ].sort(byOrder(model))
@@ -1049,6 +1052,12 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                             )
                           : null,
                         menuButton(
+                          timerIcon(h),
+                          'Reminders and snoozed',
+                          Message.ClickedLaterList(),
+                          h,
+                        ),
+                        menuButton(
                           settingsIcon(h),
                           'Settings',
                           Message.ClickedSettings(),
@@ -1176,6 +1185,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                 .class('px-4 py-2 text-sm text-[#9a9aa8]')
                 .children('Loading chats…')
             : null,
+          model.archiveOpen ? null : dueRow(model, h),
           model.archiveOpen ? null : requestsButton(model, h),
           model.requests.open && !model.archiveOpen
             ? requestsList(model, h)

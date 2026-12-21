@@ -32,18 +32,21 @@ import {
   forwardIcon,
   ghostIcon,
   infoIcon,
+  moonIcon,
   pinIcon,
   replyIcon,
   searchIcon,
   selectIcon,
   stickerIcon,
   streamIcon,
+  timerIcon,
   translateIcon,
   trashIcon,
   unpinIcon,
   unreadIcon,
   upIcon,
 } from './icons'
+import { desktopSection, isSnoozed } from './later'
 import { type Model, isServerId, lineIn } from './main'
 import { animatedSticker, avatar } from './mediaView'
 import { Message } from './message'
@@ -142,7 +145,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
       .on('contextmenu', Message.ClosedMessageMenu(), { preventDefault: true }),
     h.div
       .class(`${menuClass} fixed z-100 w-[14.5rem]`)
-      .style(placed(x, y, '14.5rem', '28rem'))
+      .style(placed(x, y, '14.5rem', '30rem'))
       .attrs({
         role: 'menu',
         'aria-label': 'Message menu',
@@ -277,6 +280,14 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
               forwardIcon(h),
               'Forward',
               Message.ClickedForward({ chatId, messageIds: [messageId] }),
+              h,
+            )
+          : null,
+        isServerId(messageId) && line.deleted !== true
+          ? item(
+              timerIcon(h),
+              'Remind me',
+              Message.ClickedRemind({ chatId, messageId }),
               h,
             )
           : null,
@@ -612,7 +623,7 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
   )
 }
 
-/** A chat row's menu: pin, archive, mute, mark read. */
+/** A chat row's menu: pin, archive, mute, mark read, snooze, remind me. */
 export const chatMenu = (model: Model, h: Html.H<Message>) => {
   if (Option.isNone(model.chatMenu)) {
     return null
@@ -657,10 +668,12 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
           h,
         )
       : null,
-  ].filter(entry => entry !== null)
-  if (items.length === 0) {
-    return null
-  }
+    // On every network: these are kept on this device (later.ts).
+    isSnoozed(model, chatId)
+      ? item(bellIcon(h), 'Unsnooze', Message.ClickedUnsnooze({ chatId }), h)
+      : item(moonIcon(h), 'Snooze', Message.ClickedSnooze({ chatId }), h),
+    item(timerIcon(h), 'Remind me', Message.ClickedRemind({ chatId }), h),
+  ]
   return h.div.children(
     h.button
       .class(backdropClass)
@@ -669,7 +682,7 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       .on('contextmenu', Message.ClosedChatMenu(), { preventDefault: true }),
     h.div
       .class(`${menuClass} fixed z-100 w-[13.5rem]`)
-      .style(placed(x, y, '13.5rem', '12rem'))
+      .style(placed(x, y, '13.5rem', '17rem'))
       .attrs({ role: 'menu', 'aria-label': 'Chat actions' })
       .children(...items),
   )
@@ -1019,7 +1032,7 @@ export const packDialog = (model: Model, h: Html.H<Message>) => {
   )
 }
 
-const switchRow = (
+export const switchRow = (
   icon: View.Input<Message>,
   label: string,
   detail: string,
@@ -1112,6 +1125,7 @@ export const settingsDialog = (model: Model, h: Html.H<Message>) =>
                 )
               : null,
             cloneOffers(model, h),
+            desktopSection(model, h),
             // The apps show notifications of their own (Android).
             model.inApp
               ? null
