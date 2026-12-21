@@ -109,7 +109,7 @@ fn contact(contact: &types::Contact) -> Contact {
 }
 
 /// Telegram gives numbers in full without their `+`.
-fn international(phone: &str) -> String {
+pub(crate) fn international(phone: &str) -> String {
     if phone.starts_with(|c: char| c.is_ascii_digit() && c != '0') {
         format!("+{phone}")
     } else {
@@ -117,11 +117,11 @@ fn international(phone: &str) -> String {
     }
 }
 
-fn digits(phone: &str) -> String {
+pub(crate) fn digits(phone: &str) -> String {
     phone.chars().filter(char::is_ascii_digit).collect()
 }
 
-fn user_ref(user_id: i64) -> String {
+pub(crate) fn user_ref(user_id: i64) -> String {
     if user_id == 0 {
         String::new()
     } else {
@@ -206,7 +206,7 @@ fn contact_content(contact: &Contact) -> Result<InputMessageContent, String> {
     ))
 }
 
-fn user_id(user: &str) -> Option<i64> {
+pub(crate) fn user_id(user: &str) -> Option<i64> {
     user.strip_prefix("user:")?.parse().ok()
 }
 

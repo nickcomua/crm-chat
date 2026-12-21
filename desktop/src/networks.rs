@@ -117,6 +117,41 @@ fn clients() -> Vec<(Network, Handler)> {
     ]
 }
 
+/// Telegram's contract commands with no command of their own in `lib.rs`:
+/// the shell answers them through Telegram's trait
+/// (`crm_chat_telegram::Telegram`), as the dispatcher does a registered
+/// network's. Telegram is not registered (its login and files are the
+/// shell's own), so these are listed here. All are in `telegram-contract`.
+pub(crate) const TELEGRAM_ON_TRAIT: &[&str] = &[
+    "find_people",
+    "person",
+    "person_of_chat",
+    "relate",
+    "people_asking",
+    "person_chat",
+    "match_contacts",
+    "profile_photos",
+    "chat_photos",
+    "story_authors",
+    "stories",
+    "reply_to_story",
+    "react_to_story",
+    "posts",
+    "own_user_id",
+    "create_group",
+    "leave_group",
+    "delete_group",
+];
+
+/// The contract command a `telegram_<command>` of [`TELEGRAM_ON_TRAIT`] is.
+fn telegram_on_trait(command: &str) -> Option<&'static str> {
+    let rest = command.strip_prefix("telegram_")?;
+    TELEGRAM_ON_TRAIT
+        .iter()
+        .find(|known| **known == rest)
+        .copied()
+}
+
 /// The network a command is for, by its prefix.
 fn network_of(command: &str) -> Option<Network> {
     Network::ALL.into_iter().find(|network| {
@@ -149,6 +184,17 @@ pub(crate) fn handler(telegram: Handler) -> impl Fn(Invoke<Wry>) -> bool + Send 
             .and_then(|registry| registry.route_from_page(command, own_module))
         {
             crate::dispatch::invoke(Arc::clone(network), command, invoke);
+            return true;
+        }
+        if let Some(command) = telegram_on_trait(command) {
+            match crate::client(&app) {
+                Ok(client) => crate::dispatch::invoke(
+                    Arc::new(crm_chat_telegram::Telegram::new(client, 0, "")),
+                    command,
+                    invoke,
+                ),
+                Err(error) => invoke.resolver.reject(error),
+            }
             return true;
         }
         let network = network_of(command);
@@ -217,6 +263,29 @@ mod tests {
         assert_eq!(network_of("open_link"), None);
         assert_eq!(network_of("networks"), None);
         assert_eq!(network_of("discordant_thing"), None);
+    }
+
+    #[test]
+    fn telegram_people_go_through_its_trait() {
+        for command in super::TELEGRAM_ON_TRAIT {
+            assert!(
+                crate::contract::COMMANDS.contains(command),
+                "{command} is no contract command"
+            );
+            // Not one of lib.rs's own Telegram commands.
+            assert!(
+                !include_str!("lib.rs").contains(&format!("async fn telegram_{command}(")),
+                "telegram_{command} has a command of its own"
+            );
+        }
+        assert_eq!(
+            super::telegram_on_trait("telegram_find_people"),
+            Some("find_people")
+        );
+        assert_eq!(super::telegram_on_trait("telegram_messages"), None);
+        assert_eq!(super::telegram_on_trait("whatsapp_find_people"), None);
+        let capability = include_str!("../capabilities/default.json");
+        assert!(capability.contains("\"telegram-contract\""));
     }
 
     #[test]

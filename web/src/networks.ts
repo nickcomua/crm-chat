@@ -170,23 +170,14 @@ export type ReportedFeatures = typeof ReportedFeatures.Type
  * lands.
  */
 const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
-  // Telegram has no message requests. The last five come with its part of
-  // docs/plans/people.md.
-  telegram: every.filter(
-    feature =>
-      ![
-        'requests',
-        'people',
-        'matchContacts',
-        'profilePhotos',
-        'stories',
-        'posts',
-      ].includes(feature),
-  ),
+  // Telegram has no message requests. Its people, stories and posts (the
+  // stories kept on a profile) go through its trait (crates/telegram/src/people.rs).
+  telegram: every.filter(feature => feature !== 'requests'),
   // WhatsApp: voice messages (Opus in Ogg, as the page records them),
   // "Message yourself" as Saved Messages, muting, pinning, archiving and
-  // marking chats unread, its sticker lists. Next: polls, autoDelete (disappearing
-  // messages), ghost (read receipts).
+  // marking chats unread, its sticker lists, deleting chats, groups, people by
+  // number, pictures and status updates (crates/whatsapp/src/people.rs).
+  // Next: autoDelete (disappearing messages), ghost (read receipts).
   whatsapp: [
     'polls',
     'locations',
@@ -198,6 +189,12 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'archive',
     'pinChats',
     'markUnread',
+    'deleteChat',
+    'groupAdmin',
+    'people',
+    'matchContacts',
+    'profilePhotos',
+    'stories',
   ],
   // Instagram: voice messages. Next: mute, markUnread, stickers, ghost.
   instagram: ['voice'],

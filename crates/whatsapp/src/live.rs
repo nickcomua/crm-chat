@@ -169,6 +169,15 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
         }
         Event::Receipt(receipt) => {
             inner.heard_from(&receipt.source, receipt.timestamp.as_secs());
+            #[cfg(feature = "testing")]
+            if receipt.source.chat == Jid::status_broadcast()
+                && matches!(receipt.r#type, ReceiptType::Read | ReceiptType::Played)
+            {
+                crate::people::TEST_STATUS_READS
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .extend(receipt.message_ids.iter().map(|id| id.as_str().to_owned()));
+            }
             let state = match receipt.r#type {
                 // `inactive`: delivered to a device of theirs that is not in
                 // use (a linked device in the background); WhatsApp Web shows
@@ -446,6 +455,9 @@ fn on_message(
     let info = &inbound.info;
     let own = inner.own();
     let chat_jid = ids::bare(&info.source.chat);
+    if chat_jid == Jid::status_broadcast() {
+        return crate::people::on_status(inner, inbound);
+    }
     let Some(kind) = ids::chat_kind(&chat_jid, &own.jids()) else {
         return Ok(());
     };

@@ -27,6 +27,7 @@ pub mod network;
 mod ogg;
 mod outbox;
 pub mod page;
+pub mod people;
 mod places;
 mod polls;
 mod presence;

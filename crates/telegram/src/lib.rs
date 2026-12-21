@@ -43,6 +43,7 @@ pub mod network;
 mod origin;
 mod outbox;
 mod parts;
+mod people;
 mod places;
 mod polls;
 mod profile;
@@ -98,6 +99,8 @@ pub use rt::socket_activity;
 
 /// What a reply quotes when the message it answers was deleted for everyone.
 pub(crate) const DELETED_REPLY: &str = "Deleted message";
+/// What a reply quotes when it answers a story.
+pub(crate) const STORY_REPLY: &str = "Story";
 const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 const STEP_TIMEOUT: Duration = Duration::from_secs(60);
 /// What a command gets while a new session takes its account's place.
@@ -168,6 +171,12 @@ struct Shared {
     live_shares: Mutex<std::collections::HashMap<i32, Vec<places::Share>>>,
     /// Saved Messages topics TDLib sent, per client (`profile.rs`).
     saved_topics: Mutex<std::collections::HashMap<i32, profile::Topics>>,
+    /// Each client's active stories by the chat that posted them, as TDLib
+    /// last sent them (`people.rs`).
+    stories: Mutex<people::ActiveStories>,
+    /// Who each phone number asked about is, per client (`people.rs`): a
+    /// number is asked of Telegram once.
+    phones: Mutex<people::Phones>,
     /// Texts of messages this client has shown, to keep what an edit or a
     /// delete replaces (see `history.rs`).
     history: Mutex<history::Seen>,
@@ -214,6 +223,8 @@ impl Shared {
             connection: Mutex::new(std::collections::HashMap::new()),
             folders: Mutex::new(std::collections::HashMap::new()),
             saved_topics: Mutex::new(std::collections::HashMap::new()),
+            stories: Mutex::default(),
+            phones: Mutex::default(),
             history: Mutex::new(history::Seen::default()),
             backfill: Mutex::new(backfill::Registry::default()),
             sends: Mutex::new(std::collections::HashMap::new()),
@@ -237,6 +248,9 @@ async fn handle_update(shared: &Shared, client_id: i32, update: Update) {
     match update {
         Update::AuthorizationState(update) => {
             apply_authorization(shared, client_id, update.authorization_state).await;
+        }
+        Update::ChatActiveStories(update) => {
+            people::record(shared, client_id, update.active_stories);
         }
         update => {
             if let Some(update) = push::record(shared, client_id, update) {
@@ -829,6 +843,21 @@ impl Client {
         if text.is_empty() {
             return Err("message is empty".into());
         }
+        self.send_text(id, chat_id, text, reply_target(reply_to)?, options)
+            .await
+    }
+
+    /// Sends `text` (already trimmed, not empty) as a reply to `reply_to`:
+    /// a message, or a story (`people.rs`).
+    pub(crate) async fn send_text(
+        &self,
+        id: &str,
+        chat_id: &str,
+        text: &str,
+        reply_to: Option<enums::InputMessageReplyTo>,
+        options: &SendOptions,
+    ) -> Result<Message, String> {
+        let client_id = self.ready_client(id)?;
         let td_chat_id = chat_tdlib_id(id, chat_id)?;
         // sendMessage needs the chat in TDLib's memory; getChat loads it.
         functions::get_chat(td_chat_id, client_id)
@@ -842,7 +871,7 @@ impl Client {
         let enums::Message::Message(sent) = functions::send_message(
             td_chat_id,
             threads::topic_of(chat_id),
-            reply_target(reply_to)?,
+            reply_to,
             schedule::send_options(options),
             content,
             client_id,
@@ -2143,6 +2172,13 @@ fn message_from_td(message: types::Message) -> Message {
                 text: DELETED_REPLY.to_owned(),
             })
         }
+        // An answer to a story: the story is no message to go to.
+        Some(enums::MessageReplyTo::Story(_)) => Some(Reply {
+            message_id: String::new(),
+            chat_id: String::new(),
+            sender: String::new(),
+            text: STORY_REPLY.to_owned(),
+        }),
         _ => None,
     };
     let forward = message.forward_info.as_ref().map(origin::forward_of);

@@ -38,7 +38,10 @@ mod web {
     struct Browser;
 
     impl crm_chat_share::Hub for Browser {
-        fn network(&self, name: &str) -> crm_chat_network::Result<Arc<dyn crm_chat_network::Network>> {
+        fn network(
+            &self,
+            name: &str,
+        ) -> crm_chat_network::Result<Arc<dyn crm_chat_network::Network>> {
             if name != "telegram" {
                 return Err(crm_chat_network::Error::unsupported(name));
             }
@@ -785,6 +788,116 @@ mod web {
                         .await?,
                 )
             }
+            // People, stories and groups (crates/telegram/src/people.rs).
+            "telegram_find_people" => json(
+                client
+                    .find_people(&text(args, "id")?, &text(args, "query")?)
+                    .await?,
+            ),
+            "telegram_person" => json(
+                client
+                    .person(&text(args, "id")?, &text(args, "user")?)
+                    .await?,
+            ),
+            "telegram_person_of_chat" => json(
+                client
+                    .person_of_chat(&text(args, "id")?, &text(args, "chatId")?)
+                    .await?,
+            ),
+            "telegram_relate" => json(
+                client
+                    .relate(
+                        &text(args, "id")?,
+                        &text(args, "user")?,
+                        decoded(args, "action")?,
+                    )
+                    .await?,
+            ),
+            // Telegram has no friend requests.
+            "telegram_people_asking" => json(Vec::<()>::new()),
+            "telegram_person_chat" => json(
+                client
+                    .person_chat(&text(args, "id")?, &text(args, "user")?)
+                    .await?,
+            ),
+            "telegram_match_contacts" => json(
+                client
+                    .match_contacts(&text(args, "id")?, &decoded::<Vec<_>>(args, "contacts")?)
+                    .await?,
+            ),
+            "telegram_profile_photos" => json(
+                client
+                    .profile_photos(
+                        &text(args, "id")?,
+                        &text(args, "user")?,
+                        optional_text(args, "from"),
+                    )
+                    .await?,
+            ),
+            "telegram_chat_photos" => json(
+                client
+                    .chat_photos(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        optional_text(args, "from"),
+                    )
+                    .await?,
+            ),
+            "telegram_story_authors" => json(client.story_authors(&text(args, "id")?).await?),
+            "telegram_stories" => json(
+                client
+                    .stories(&text(args, "id")?, &text(args, "user")?)
+                    .await?,
+            ),
+            "telegram_reply_to_story" => json(
+                client
+                    .reply_to_story(
+                        &text(args, "id")?,
+                        &text(args, "user")?,
+                        &text(args, "story")?,
+                        &text(args, "text")?,
+                    )
+                    .await?,
+            ),
+            "telegram_react_to_story" => json(
+                client
+                    .react_to_story(
+                        &text(args, "id")?,
+                        &text(args, "user")?,
+                        &text(args, "story")?,
+                        &text(args, "emoji")?,
+                    )
+                    .await?,
+            ),
+            "telegram_posts" => json(
+                client
+                    .posts(
+                        &text(args, "id")?,
+                        &text(args, "user")?,
+                        optional_text(args, "from"),
+                    )
+                    .await?,
+            ),
+            "telegram_own_user_id" => json(client.own_user_id(&text(args, "id")?).await?),
+            "telegram_create_group" => json(
+                client
+                    .create_group(
+                        &text(args, "id")?,
+                        &text(args, "title")?,
+                        &decoded::<Vec<String>>(args, "members")?,
+                    )
+                    .await?,
+            ),
+            "telegram_leave_group" => json(
+                client
+                    .leave_group(&text(args, "id")?, &text(args, "chatId")?)
+                    .await?,
+            ),
+            "telegram_delete_group" => json(
+                client
+                    .delete_group(&text(args, "id")?, &text(args, "chatId")?)
+                    .await?,
+            ),
             "later" | "later_change" | "later_due" => later(command, args).await,
             "telegram_chat_previews" => json(client.chat_previews(&text(args, "id")?).await?),
             "telegram_logout" => json(client.logout(&text(args, "id")?).await?),

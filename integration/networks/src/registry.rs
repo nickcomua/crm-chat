@@ -156,6 +156,11 @@ fn telegram_client() -> Result<(Arc<crm_chat_telegram::Client>, i32, String)> {
 /// logs in, made in the client's root. Each is a network of its own on the
 /// one client, so closing one leaves the others open.
 fn telegram(dir: &Path) -> Result<Arc<dyn Network>> {
+    Ok(telegram_network(dir)?)
+}
+
+/// [`telegram`], as itself: for checks that need its test hooks.
+pub fn telegram_network(dir: &Path) -> Result<Arc<crm_chat_telegram::Telegram>> {
     use crm_chat_telegram::Telegram;
     let (client, api_id, api_hash) = telegram_client()?;
     if !dir.join("td.binlog").is_file() {
