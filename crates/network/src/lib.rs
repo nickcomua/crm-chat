@@ -196,6 +196,15 @@ pub trait Network: MaybeSendSync {
 
     // Chats and history.
 
+    /// The person reached the end of the chat list, or searches it
+    /// (`all`): a network that reads its older chats slowly behind the
+    /// connection reads the next ones (all of them) now, and they come as
+    /// `LiveEvent::Preview`. By default nothing: the list is whole.
+    async fn more_chats(&self, id: &str, all: bool) -> Result<()> {
+        let _ = (id, all);
+        Ok(())
+    }
+
     /// The chat list.
     async fn chat_previews(&self, id: &str) -> Result<Vec<ChatPreview>>;
 

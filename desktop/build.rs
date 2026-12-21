@@ -193,6 +193,7 @@ fn main() {
             "instagram_send_message",
             "instagram_mark_read",
             "instagram_network_changed",
+            "instagram_more_chats",
             "instagram_set_draft",
             "instagram_file",
             "instagram_file_path",

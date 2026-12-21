@@ -48,6 +48,9 @@
 //!   or the page was hidden long enough for a phone to drop connections:
 //!   reconnect now. Optional: a network without it waits for its own
 //!   connection to fail.
+//! - `<network>_more_chats(id, all)`: the person reached the end of the chat
+//!   list, or searches it (`all`): older chats not read yet come now.
+//!   Optional: a network without it has the whole list.
 //! - Files: `<network>_file(id, file_id)` → base64,
 //!   `<network>_file_path(id, file_id)`, `<network>_upload_part(id, part,
 //!   offset, data)` → part name, `<network>_upload_abort(id, part)`,

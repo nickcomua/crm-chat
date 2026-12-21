@@ -39,6 +39,13 @@ export const networkName: Readonly<Record<Network, string>> = {
 }
 
 /**
+ * The networks that read their older chats slowly, behind the connection:
+ * the page says when the person wants them (`moreChats`).
+ */
+export const listsSlowly = (network: Network): boolean =>
+  network === 'instagram'
+
+/**
  * The page's actions a network may not have. What every network has (the
  * chat list, history, text, photos, videos, files, replies, reactions, and
  * what a message's own actions allow, `MessageActions`) is not listed.

@@ -13,12 +13,24 @@
 //! is away. Only Instagram turning the session down logs it out
 //! (`Connection::LoggedOut`, and a `logged-out` mark so later starts do not
 //! try it again).
+//!
+//! A connection continues from the last one (`keep`): the live session
+//! starts at the position kept with the chat list, and Instagram sends what
+//! changed since. The list itself is read (`list`) when there is no
+//! position, or Instagram cannot continue from it; the chats before its
+//! newest pages are read once, slowly.
+
+mod keep;
+mod list;
+
+#[cfg(test)]
+mod against_server;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -28,7 +40,8 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use crate::model::{self, Chat, ChatKind, Connection, Media, MediaKind, Message, Reaction, Share};
+use crate::model::{self, Chat, ChatKind, Media, MediaKind, Message, Reaction, Share};
+use crate::resume::{Older, Position};
 use crate::store::write_private;
 use crate::{BrowserIdentity, Client, CookieJar, Error, Session, Upload, Viewer};
 
@@ -39,9 +52,9 @@ const POLL_WAIT: Duration = Duration::from_secs(25);
 const RETRY_FIRST: Duration = Duration::from_secs(5);
 const RETRY_LAST: Duration = Duration::from_secs(300);
 const STABLE: Duration = Duration::from_secs(60);
-/// The chat list read at each connect: pages of `CHAT_PAGE`, at most
-/// `CHAT_PAGES` of them. Instagram's web inbox loads the same way, a page at
-/// a time; an account with more chats than that shows its newest.
+/// The chat list is read in pages of `CHAT_PAGE`, as Instagram's web inbox
+/// loads it, and at most `CHAT_PAGES` of them before the live session
+/// starts (`list`).
 const CHAT_PAGE: u32 = 50;
 const CHAT_PAGES: usize = 10;
 const HISTORY_LIMIT: u32 = 40;
@@ -57,6 +70,9 @@ const PAGE_SPACING: Duration = Duration::from_millis(1_200);
 /// messages or to catch it up ([`paced`]), as a person opening a few
 /// chats would.
 const READ_SPACING: Duration = Duration::from_millis(700);
+/// How long a chat that was not on Instagram's list is not looked for
+/// again.
+const UNLISTED: Duration = Duration::from_secs(600);
 /// How often a changed chat list is written while the account runs.
 const SAVE_EVERY: Duration = Duration::from_secs(30);
 const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
@@ -75,6 +91,9 @@ pub struct Accounts {
     root: PathBuf,
     open: tokio::sync::Mutex<HashMap<String, Arc<Live>>>,
     opener: Opener,
+    /// How many times faster than real time the pauses are: 1, but in tests
+    /// against a stand-in server.
+    haste: u32,
 }
 
 type Connected = (Arc<Client>, Viewer);
@@ -107,6 +126,18 @@ struct Overview {
     /// Instagram's web inbox says only whether a chat is unread.
     #[serde(default)]
     unread: HashMap<String, i32>,
+    /// The point in Instagram's changes this list stands at; none until it
+    /// was read.
+    #[serde(default)]
+    position: Option<Position>,
+    /// How far back the list was read.
+    #[serde(default)]
+    older: Older,
+    /// The id messages know the account by, and its mailbox's.
+    #[serde(default)]
+    me: String,
+    #[serde(default)]
+    mailbox: String,
 }
 
 impl Overview {
@@ -179,6 +210,15 @@ impl Overview {
             .collect();
         self.unread = unread;
         self.chats = chats;
+    }
+
+    /// Whether a chat older than `date` is kept as unread.
+    fn unread_before(&self, date: Option<i64>) -> bool {
+        date.is_some_and(|date| {
+            self.chats
+                .iter()
+                .any(|chat| chat.unread && !chat.pinned && chat.date < date)
+        })
     }
 
     /// Puts chats Instagram listed again in place of what was kept, newest
@@ -285,6 +325,9 @@ struct Live {
     overview: Mutex<Overview>,
     /// When the overview was last written, and whether it changed since.
     saved: Mutex<(Instant, bool)>,
+    /// Changes are being applied to the overview and its position is not
+    /// theirs yet: it is not written meanwhile.
+    applying: AtomicBool,
     events: Mutex<Vec<core::LiveEvent>>,
     notify: Notify,
     connection: Mutex<core::Connection>,
@@ -307,6 +350,14 @@ struct Live {
     /// The chats the page has opened (`messages`): a new connection brings
     /// them the messages that came while there was none.
     opened: Mutex<HashSet<String>>,
+    /// How soon the person wants older chats, and that they just asked.
+    wanted: Mutex<list::Wanted>,
+    more: Arc<Notify>,
+    /// Chats Instagram's list did not have when a message came in them, and
+    /// when that was looked up.
+    unlisted: Mutex<HashMap<String, Instant>>,
+    /// `Accounts::haste`.
+    haste: u32,
     /// Ends the live session, for the next to start at once (`network_changed`).
     restart: Arc<Notify>,
     /// Cuts the live session without a word, as a lost network does (the
@@ -644,13 +695,20 @@ fn not_connected(state: core::Connection, problem: Option<String>) -> String {
 }
 
 impl Live {
-    fn new(id: &str, dir: PathBuf, overview: Overview, connection: core::Connection) -> Self {
+    fn new(
+        id: &str,
+        dir: PathBuf,
+        overview: Overview,
+        connection: core::Connection,
+        haste: u32,
+    ) -> Self {
         Self {
             id: id.to_owned(),
             dir,
             client: RwLock::new(None),
             overview: Mutex::new(overview),
             saved: Mutex::new((Instant::now(), false)),
+            applying: AtomicBool::new(false),
             events: Mutex::new(Vec::new()),
             notify: Notify::new(),
             connection: Mutex::new(connection),
@@ -663,9 +721,18 @@ impl Live {
             shares: Mutex::new(HashMap::new()),
             cursors: Mutex::new(HashMap::new()),
             opened: Mutex::new(HashSet::new()),
+            wanted: Mutex::new(list::Wanted::default()),
+            more: Arc::new(Notify::new()),
+            unlisted: Mutex::new(HashMap::new()),
+            haste,
             restart: Arc::new(Notify::new()),
             cut: Arc::new(Notify::new()),
         }
+    }
+
+    /// [`paced`], at this account's haste.
+    fn pause(&self, base: Duration) -> Duration {
+        paced(base) / self.haste
     }
 
     /// The client, for what only Instagram can do.
@@ -716,6 +783,10 @@ impl Live {
         let due = {
             let mut saved = lock(&self.saved);
             saved.1 |= !now;
+            if self.applying.load(Ordering::Acquire) {
+                saved.1 = true;
+                return;
+            }
             let due = now || (saved.1 && saved.0.elapsed() >= SAVE_EVERY);
             if due {
                 *saved = (Instant::now(), false);
@@ -780,62 +851,6 @@ impl Live {
         })
     }
 
-    /// Reads the chat list from Instagram, as far as `CHAT_PAGES` pages, and
-    /// shows it. Its first page is where the live session starts from.
-    /// Returns each chat's date as it was, for `catch_up`.
-    async fn sync(&self, client: &Client, viewer: &Viewer) -> Result<HashMap<String, i64>, Error> {
-        let mut chats = Vec::new();
-        let mut cursor: Option<String> = None;
-        for _ in 0..CHAT_PAGES {
-            if cursor.is_some() {
-                tokio::time::sleep(paced(PAGE_SPACING)).await;
-            }
-            let page = client.chats(cursor.as_deref(), CHAT_PAGE).await?;
-            chats.extend(page.chats);
-            cursor = page.cursor;
-            if cursor.is_none() {
-                break;
-            }
-        }
-        if cursor.is_some() {
-            tracing::info!(
-                "instagram: {} chats listed; older ones are not",
-                chats.len()
-            );
-        }
-        let listed = chats.len();
-        let before = {
-            let mut overview = lock(&self.overview);
-            let before = overview.dates();
-            overview.user_id = viewer.user_id.clone();
-            overview.username = viewer.username.clone();
-            overview.name = viewer.name.clone();
-            overview.replace_chats(chats);
-            before
-        };
-        self.count_unread(client, &before).await;
-        self.save(true);
-        diag!("connected: {listed} chats listed");
-        Ok(before)
-    }
-
-    /// A new live session with the same client: the chat list's first
-    /// page, where the session starts from, and what the opened chats
-    /// missed. Returns each chat's date as it was, for `catch_up`.
-    async fn refresh(&self, client: &Client) -> Result<HashMap<String, i64>, Error> {
-        let page = client.chats(None, CHAT_PAGE).await?;
-        let before = {
-            let mut overview = lock(&self.overview);
-            let before = overview.dates();
-            overview.merge_chats(page.chats);
-            before
-        };
-        self.count_unread(client, &before).await;
-        self.save(false);
-        diag!("reconnected");
-        Ok(before)
-    }
-
     /// Counts the unread messages of the chats that are unread and moved
     /// since `before` (each chat's date before the list was read again):
     /// Instagram's inbox says only whether a chat is unread, so what came
@@ -855,7 +870,7 @@ impl Live {
             .map(|chat| (chat.id.clone(), chat.read_at_ms))
             .collect();
         for (chat_id, read_at) in due {
-            tokio::time::sleep(paced(READ_SPACING)).await;
+            tokio::time::sleep(self.pause(READ_SPACING)).await;
             let page = match client.history(&chat_id, None, HISTORY_LIMIT).await {
                 Ok(page) => page,
                 Err(error) => {
@@ -886,8 +901,9 @@ impl Live {
     }
 
     /// Brings the page what came while there was no connection, in the
-    /// chats it has opened. A live session starts from the chat list it
-    /// connects with, so it never brings those messages: the list says the
+    /// chats it has opened, after the chat list was read again. A live
+    /// session that starts from a fresh list never brings those messages:
+    /// the list says the
     /// chat is unread, the open chat lacks them, and opening it marks an
     /// older message read, which leaves the chat unread at Instagram.
     /// Runs once the client serves commands: the page marks read what it
@@ -896,7 +912,7 @@ impl Live {
         let moved = self.moved(before);
         let mut caught = 0;
         for chat_id in &moved {
-            tokio::time::sleep(paced(READ_SPACING)).await;
+            tokio::time::sleep(self.pause(READ_SPACING)).await;
             match client.history(chat_id, None, HISTORY_LIMIT).await {
                 Ok(page) => {
                     let events = self.missed(&page.messages);
@@ -965,10 +981,9 @@ impl Live {
 
     /// A new connection stands: its client serves the commands, and the
     /// page gets the chat list again.
-    fn connected(&self, client: Arc<Client>) {
+    fn serve(&self, client: Arc<Client>) {
         self.set_client(Some(client));
         *lock(&self.problem) = None;
-        self.connection(core::Connection::Ready);
         let previews = self.previews();
         self.push(
             previews
@@ -1211,6 +1226,21 @@ impl Live {
         (0..count).map(|index| part_id(message_id, index)).collect()
     }
 
+    /// Whether to read the chat list for a chat it does not have: a request
+    /// or a hidden chat stays off it, and its every message would read the
+    /// list again.
+    fn look_for(&self, chat_id: &str) -> bool {
+        let mut unlisted = lock(&self.unlisted);
+        let now = Instant::now();
+        let looked = unlisted
+            .get(chat_id)
+            .is_some_and(|at| now.duration_since(*at) < UNLISTED);
+        if !looked {
+            unlisted.insert(chat_id.to_owned(), now);
+        }
+        !looked
+    }
+
     /// One of the client's live changes, as the page's live events. A
     /// message in a chat not listed yet reads the chat list's first page.
     async fn apply(&self, client: &Client, event: model::LiveEvent) -> Vec<core::LiveEvent> {
@@ -1223,14 +1253,13 @@ impl Live {
                     .any(|chat| chat.id == message.chat_id);
                 if known {
                     lock(&self.overview).message(&message, snippet(&message));
-                } else {
+                } else if self.look_for(&message.chat_id) {
                     // Instagram's row already has the message and its count.
                     match client.chats(None, CHAT_PAGE).await {
                         Ok(page) => lock(&self.overview).merge_chats(page.chats),
                         Err(error) => tracing::warn!("instagram: chat list: {error}"),
                     }
                 }
-                self.save(false);
                 let mut events = self.message_events(&message);
                 events.extend(self.preview_of(&message.chat_id));
                 events
@@ -1288,204 +1317,10 @@ impl Live {
                         chat.read_outbox = chat.read_outbox.max(date);
                     }
                 }
-                self.save(false);
                 self.preview_of(&chat_id).into_iter().collect()
             }
             // `keep_open` handles the connection's own state.
             model::LiveEvent::Connection { .. } => Vec::new(),
-        }
-    }
-}
-
-/// How a connection attempt or session ended.
-enum Ended {
-    /// Instagram turned the session down.
-    LoggedOut(Error),
-    /// The network, or Instagram for now: try again.
-    Failed(Error),
-    /// The live session closed or asked to start over.
-    Dropped,
-    /// The device's network may have changed (`network_changed`): a new
-    /// live session starts at once, with the same client.
-    Restarted(Arc<Client>),
-}
-
-fn ended(error: Error) -> Ended {
-    match error {
-        Error::LoggedOut(_) | Error::Session(_) => Ended::LoggedOut(error),
-        other => Ended::Failed(other),
-    }
-}
-
-/// Where a session starts from.
-enum Start {
-    /// Nothing: connect, and read the whole chat list.
-    Connect,
-    /// A connection that has read the chat list already (a login).
-    Connected(Connected),
-    /// A client that works: read the chat list's first page again.
-    Again(Arc<Client>),
-}
-
-/// Connects the account (unless `connected` already did), reads its chat
-/// list, passes its live changes on, and connects again whenever that
-/// fails or drops, however long the network is away. Ends when Instagram
-/// has turned the session down, or with `live`.
-async fn keep_open(live: std::sync::Weak<Live>, open: Opener, connected: Option<Connected>) {
-    let mut wait = RETRY_FIRST;
-    let mut start = connected.map_or(Start::Connect, Start::Connected);
-    loop {
-        let opened = Instant::now();
-        let end = session(&live, &open, std::mem::replace(&mut start, Start::Connect)).await;
-        let Some(account) = live.upgrade() else {
-            return;
-        };
-        account.set_client(None);
-        match end {
-            Ended::LoggedOut(error) => {
-                tracing::warn!("instagram: logged out: {error}");
-                diag!("logged out: {}", error.kind());
-                // Instagram turned the session down: later starts do not
-                // try it again either. A session file gone is not that.
-                if matches!(error, Error::LoggedOut(_)) {
-                    if let Err(error) = write_private(&account.dir.join(LOGGED_OUT), b"") {
-                        tracing::warn!("instagram: {error}");
-                    }
-                }
-                *lock(&account.problem) = Some(error.to_string());
-                account.connection(core::Connection::LoggedOut);
-                return;
-            }
-            Ended::Restarted(client) => {
-                start = Start::Again(client);
-                continue;
-            }
-            Ended::Failed(error) => {
-                tracing::warn!("instagram: connection: {error}");
-                diag!("the connection failed: {}", error.kind());
-                *lock(&account.problem) = Some(error.to_string());
-            }
-            Ended::Dropped => diag!("the live session dropped"),
-        }
-        account.connection(core::Connection::WaitingForNetwork);
-        let restart = account.restart.clone();
-        drop(account);
-        // A connection that keeps dropping right away is tried ever more
-        // rarely; a changed network is tried at once.
-        if opened.elapsed() > STABLE {
-            wait = RETRY_FIRST;
-        }
-        tokio::select! {
-            () = tokio::time::sleep(wait) => {}
-            () = restart.notified() => {}
-        }
-        wait = (wait * 2).min(RETRY_LAST);
-    }
-}
-
-/// One connection, from connecting to its end.
-async fn session(live: &std::sync::Weak<Live>, open: &Opener, start: Start) -> Ended {
-    // Each chat's date before the list was read again: what the chats the
-    // page has open missed meanwhile comes once the client serves commands.
-    let (client, before) = match start {
-        Start::Connected((client, _)) => (client, None),
-        Start::Again(client) => {
-            let Some(account) = live.upgrade() else {
-                return Ended::Dropped;
-            };
-            account.connection(core::Connection::Updating);
-            match account.refresh(&client).await {
-                Ok(before) => (client, Some(before)),
-                Err(error) => return ended(error),
-            }
-        }
-        Start::Connect => {
-            let Some(account) = live.upgrade() else {
-                return Ended::Dropped;
-            };
-            account.connection(core::Connection::Connecting);
-            let dir = account.dir.clone();
-            drop(account);
-            match open(dir).await {
-                Ok((client, viewer)) => {
-                    let Some(account) = live.upgrade() else {
-                        return Ended::Dropped;
-                    };
-                    account.connection(core::Connection::Updating);
-                    match account.sync(&client, &viewer).await {
-                        Ok(before) => (client, Some(before)),
-                        Err(error) => return ended(error),
-                    }
-                }
-                Err(error) => return ended(error),
-            }
-        }
-    };
-    let mut stream = match client.live().await {
-        Ok(stream) => stream,
-        Err(error) => return ended(error),
-    };
-    let (restart, cut) = match live.upgrade() {
-        Some(account) => {
-            account.connected(client.clone());
-            // The push address, when it changed since Instagram was last told.
-            crate::push::on_connect(account.dir.clone(), client.clone());
-            (account.restart.clone(), account.cut.clone())
-        }
-        None => return Ended::Dropped,
-    };
-    let restarted = restart.notified();
-    tokio::pin!(restarted);
-    restarted.as_mut().enable();
-    let cut = cut.notified();
-    tokio::pin!(cut);
-    cut.as_mut().enable();
-    if let (Some(before), Some(account)) = (before, live.upgrade()) {
-        account.catch_up(&client, &before).await;
-    }
-    loop {
-        let next = tokio::select! {
-            next = client.updates(&mut stream) => next,
-            () = &mut restarted => {
-                stream.close().await;
-                return Ended::Restarted(client);
-            }
-            () = &mut cut => {
-                // Gone without a goodbye: the socket is dropped, not closed.
-                drop(stream);
-                return Ended::Dropped;
-            }
-        };
-        let Some(account) = live.upgrade() else {
-            stream.close().await;
-            return Ended::Dropped;
-        };
-        match next {
-            Ok(Some(events)) => {
-                // Instagram lost this session's place: start over, reading
-                // the chat list again.
-                let resnapshot = events.iter().any(|event| {
-                    matches!(
-                        event,
-                        model::LiveEvent::Connection {
-                            state: Connection::Waiting
-                        }
-                    )
-                });
-                for event in events {
-                    let page = account.apply(&client, event).await;
-                    account.push(page);
-                }
-                if resnapshot {
-                    stream.close().await;
-                    return Ended::Dropped;
-                }
-            }
-            Ok(None) => return Ended::Dropped,
-            Err(error) => {
-                stream.close().await;
-                return ended(error);
-            }
         }
     }
 }
@@ -1628,6 +1463,7 @@ impl Accounts {
             root: root.into(),
             open: tokio::sync::Mutex::new(HashMap::new()),
             opener: Arc::new(connect),
+            haste: 1,
         }
     }
 
@@ -1652,7 +1488,7 @@ impl Accounts {
     }
 
     fn run(&self, live: &Arc<Live>, connected: Option<Connected>) {
-        *lock(&live.pump) = Some(tokio::spawn(keep_open(
+        *lock(&live.pump) = Some(tokio::spawn(keep::keep_open(
             Arc::downgrade(live),
             self.opener.clone(),
             connected,
@@ -1673,9 +1509,21 @@ impl Accounts {
             .ok_or("no saved login")?;
         let overview = Overview::load(&dir, &session.user_id);
         let live = if logged_out(&dir) {
-            Arc::new(Live::new(id, dir, overview, core::Connection::LoggedOut))
+            Arc::new(Live::new(
+                id,
+                dir,
+                overview,
+                core::Connection::LoggedOut,
+                self.haste,
+            ))
         } else {
-            let live = Arc::new(Live::new(id, dir, overview, core::Connection::Connecting));
+            let live = Arc::new(Live::new(
+                id,
+                dir,
+                overview,
+                core::Connection::Connecting,
+                self.haste,
+            ));
             self.run(&live, None);
             live
         };
@@ -1739,8 +1587,12 @@ impl Accounts {
                 dir.clone(),
                 Overview::load(&dir, &session.user_id),
                 core::Connection::Updating,
+                self.haste,
             ));
-            live.sync(&client, &viewer).await.map_err(shown)?;
+            live.identify(&viewer);
+            // A login starts from Instagram's list, whatever was kept.
+            lock(&live.overview).position = None;
+            live.read_newest(&client).await.map_err(shown)?;
             Ok::<_, String>((live, (client, viewer)))
         }
         .await;
@@ -1931,10 +1783,7 @@ impl Accounts {
     ) -> Result<core::Chat, String> {
         let live = self.live(id).await?;
         let client = live.client()?;
-        let thread = client
-            .create_group(title, members)
-            .await
-            .map_err(shown)?;
+        let thread = client.create_group(title, members).await.map_err(shown)?;
         // Instagram tells no one of an empty new thread: the list is read
         // again, the group on it.
         let page = client.chats(None, CHAT_PAGE).await.map_err(shown)?;
@@ -2037,6 +1886,19 @@ impl Accounts {
         let live = self.live(id).await?;
         diag!("network changed: the live session starts over");
         live.restart.notify_waiters();
+        Ok(())
+    }
+
+    /// The person reached the end of the chat list, or searches it
+    /// (`all`): the older chats not read yet come now, not at their slow
+    /// pace.
+    pub async fn more_chats(&self, id: &str, all: bool) -> Result<(), String> {
+        let live = self.live(id).await?;
+        live.want(if all {
+            list::Wanted::All
+        } else {
+            list::Wanted::Page
+        });
         Ok(())
     }
 
@@ -2401,6 +2263,7 @@ mod tests {
             name: "Ann".into(),
             chats: vec![chat("900", 100, false), chat("901", 50, true)],
             unread: HashMap::from([("901".to_owned(), 3)]),
+            ..Overview::default()
         }
     }
 
@@ -2410,6 +2273,7 @@ mod tests {
             dir.to_owned(),
             overview(),
             core::Connection::Connecting,
+            1,
         )
     }
 
@@ -2852,6 +2716,7 @@ mod tests {
                 let error = error.clone();
                 Box::pin(async move { Err(error) })
             }),
+            haste: 1,
         };
         (accounts, asked)
     }

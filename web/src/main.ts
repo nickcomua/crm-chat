@@ -78,6 +78,7 @@ import {
   ReportedFeatures,
   accountOfChat,
   canHere,
+  listsSlowly,
   networkName,
 } from './networks'
 import * as Overlays from './overlays'
@@ -1451,6 +1452,19 @@ export const autoFile = (media: Media): WantedFile | undefined => {
   }
 }
 /** Starts downloads for files not loaded or loading yet. */
+/** Asks for the older chats of the accounts that list theirs slowly. */
+const moreChatsStep = (
+  $: Component.Step<Model, Message, never>,
+  all: boolean,
+): Component.Step<Model, Message, never> =>
+  $.model.accounts
+    .filter(account => listsSlowly(account.network))
+    .reduce(
+      (step, account) =>
+        step.run(Commands.MoreChats.make({ accountId: account.id, all })),
+      $,
+    )
+
 const loadFiles = (
   $: Component.Step<Model, Message, never>,
   accountId: string,
@@ -4994,6 +5008,8 @@ export const update = AppDef.update({
           unread: read ? 0 : face.unread,
           markedUnread: !read,
         })),
+  ScrolledChatListEnd: $ =>
+    $.model.fixturePreview ? $ : moreChatsStep($, false),
   // The list's query paused: ask Telegram for chats and messages.
   SearchPaused: ($, { query }) => {
     const { model } = $
@@ -5006,18 +5022,20 @@ export const update = AppDef.update({
     ) {
       return $
     }
-    return $.evolve({
-      search: search => ({
-        ...search,
-        query: trimmed,
-        status: 'Loading' as const,
-      }),
-    }).run(
-      Commands.SearchTelegram.make({
-        accountId: model.selectedAccountId,
-        query: trimmed,
-      }),
-    )
+    return moreChatsStep($, true)
+      .evolve({
+        search: search => ({
+          ...search,
+          query: trimmed,
+          status: 'Loading' as const,
+        }),
+      })
+      .run(
+        Commands.SearchTelegram.make({
+          accountId: model.selectedAccountId,
+          query: trimmed,
+        }),
+      )
   },
   FoundChats: ($, { query, chats, messages }) => {
     if (query !== $.model.query.trim()) {

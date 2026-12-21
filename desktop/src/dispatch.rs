@@ -359,6 +359,10 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
         "poll" => json(n.poll(&a.id()?).await?),
         "connection" => json(n.connection(&a.id()?).await?),
         "network_changed" => json(n.network_changed(&a.id()?).await?),
+        "more_chats" => json(
+            n.more_chats(&a.id()?, a.opt("all")?.unwrap_or(false))
+                .await?,
+        ),
         "chat_previews" => json(n.chat_previews(&a.id()?).await?),
         "messages" => json(
             n.messages(&a.id()?, &a.chat()?, a.opt::<String>("before")?.as_deref())

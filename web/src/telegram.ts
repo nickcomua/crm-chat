@@ -713,6 +713,14 @@ export const networkChanged = async (id: string): Promise<void> => {
   await accountCall(id, 'network_changed')
 }
 
+/**
+ * The person reached the end of the account's chat list, or searches it
+ * (`all`): the network reads its older chats now (`listsSlowly`).
+ */
+export const moreChats = async (id: string, all: boolean): Promise<void> => {
+  await accountCall(id, 'more_chats', { all })
+}
+
 export const setPinned = async (
   id: string,
   chatId: string,

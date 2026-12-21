@@ -34,7 +34,11 @@ pub mod session;
 mod client;
 mod convert;
 mod push;
+pub mod resume;
 mod store;
+
+#[cfg(test)]
+mod fake;
 
 pub use client::{Client, Upload, UploadKind, Viewer};
 pub use meta::cookies::{Cookie, CookieJar};

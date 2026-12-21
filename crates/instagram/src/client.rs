@@ -1,7 +1,7 @@
 //! The Instagram account client: its directory, the web session, and the
 //! operations the page model needs.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -14,6 +14,7 @@ use crate::model::{ChatPage, HistoryPage};
 use crate::meta::graphql::{Operation, PageRequests};
 use crate::meta::http::{Fetch, Http};
 use crate::meta::page::PageConfig;
+use crate::resume::Position;
 use crate::session::Session;
 use crate::{Error, ORIGIN};
 
@@ -45,6 +46,8 @@ struct PolarisViewerData {
 pub struct Client {
     dir: PathBuf,
     http: Http,
+    /// The gateway live changes come over; a test's own.
+    gateway: Url,
     page: Mutex<Option<PageConfig>>,
     /// The page's request state, once `connect` loaded the inbox page.
     requests: Mutex<Option<std::sync::Arc<PageRequests>>>,
@@ -56,6 +59,9 @@ pub struct Client {
     threads: Mutex<HashMap<String, String>>,
     /// What the live session needs from the page.
     live: Mutex<LiveConfig>,
+    /// Chats somebody may be looking at: read or written in by this client.
+    /// Only their messages' reactions are read again when one changes.
+    shown: Mutex<HashSet<String>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -64,9 +70,8 @@ struct LiveConfig {
     igid: String,
     device_id: String,
     region: Option<String>,
-    /// From the first chat page: where the sync resumes, and when.
-    seq_id: Option<i64>,
-    snapshot_at_ms: i64,
+    /// From the first chat page: where the sync resumes.
+    position: Option<Position>,
 }
 
 /// `IGDMqttWebDeviceID`: the page's device id for Direct's sync.
@@ -155,14 +160,6 @@ fn offline_threading_id() -> String {
     ((millis << 22) | random).to_string()
 }
 
-fn origin() -> Url {
-    Url::parse(ORIGIN).expect("ORIGIN is a URL")
-}
-
-fn inbox_url() -> Url {
-    origin().join("/direct/inbox/").expect("inbox URL")
-}
-
 impl Client {
     /// Saves `session` in `dir` and opens it.
     pub fn login(dir: &Path, session: Session) -> Result<Self, Error> {
@@ -179,16 +176,88 @@ impl Client {
     }
 
     fn from_session(dir: &Path, session: Session) -> Result<Self, Error> {
+        let origin = Url::parse(ORIGIN).expect("ORIGIN is a URL");
+        let gateway = Url::parse(crate::live::GATEWAY).expect("GATEWAY is a URL");
+        Self::at(dir, session, origin, gateway)
+    }
+
+    /// The account in `dir`, with Instagram's site and gateway at these
+    /// addresses.
+    pub(crate) fn at(
+        dir: &Path,
+        session: Session,
+        origin: Url,
+        gateway: Url,
+    ) -> Result<Self, Error> {
         Ok(Self {
             dir: dir.to_owned(),
-            http: Http::new(session.cookies, session.identity, origin())?,
+            http: Http::new(session.cookies, session.identity, origin)?,
+            gateway,
             page: Mutex::new(None),
             requests: Mutex::new(None),
             people: Mutex::new(None),
             mailbox: Mutex::new(None),
             threads: Mutex::new(HashMap::new()),
             live: Mutex::new(LiveConfig::default()),
+            shown: Mutex::new(HashSet::new()),
         })
+    }
+
+    fn inbox_url(&self) -> Url {
+        self.http
+            .origin()
+            .join("/direct/inbox/")
+            .expect("inbox URL")
+    }
+
+    /// What a chat list kept from before taught: who this account is in
+    /// messages, its mailbox, and each chat's legacy id. A client that
+    /// resumes without reading the list knows them from here.
+    pub(crate) fn remember<'a>(
+        &self,
+        me: &str,
+        mailbox: &str,
+        threads: impl Iterator<Item = (&'a str, &'a str)>,
+    ) {
+        if !me.is_empty() {
+            self.people
+                .lock()
+                .expect("people lock")
+                .get_or_insert_with(|| People::new(me.to_owned(), self.user_id()));
+        }
+        if !mailbox.is_empty() {
+            self.mailbox
+                .lock()
+                .expect("mailbox lock")
+                .get_or_insert_with(|| mailbox.to_owned());
+        }
+        let mut known = self.threads.lock().expect("threads lock");
+        for (chat, legacy) in threads.filter(|(_, legacy)| !legacy.is_empty()) {
+            known
+                .entry(chat.to_owned())
+                .or_insert_with(|| legacy.to_owned());
+        }
+    }
+
+    /// Who this account is in messages, and its mailbox, as the chat list
+    /// said ("" before it was read).
+    pub(crate) fn learned(&self) -> (String, String) {
+        let me = self
+            .people
+            .lock()
+            .expect("people lock")
+            .as_ref()
+            .map(|people| people.me.clone())
+            .unwrap_or_default();
+        let mailbox = self.mailbox.lock().expect("mailbox lock").clone();
+        (me, mailbox.unwrap_or_default())
+    }
+
+    fn show(&self, chat_id: &str) {
+        self.shown
+            .lock()
+            .expect("shown lock")
+            .insert(chat_id.to_owned());
     }
 
     pub fn dir(&self) -> &Path {
@@ -221,7 +290,7 @@ impl Client {
     /// Loads the inbox page, as the browser does when it opens Direct, and
     /// keeps its configuration for later requests.
     pub async fn connect(&self) -> Result<Viewer, Error> {
-        let reply = self.http.get(inbox_url(), Fetch::Document).await?;
+        let reply = self.http.get(self.inbox_url(), Fetch::Document).await?;
         self.save_cookies()?;
         let path = reply.url.path();
         if path.starts_with("/accounts/login") {
@@ -352,13 +421,17 @@ impl Client {
         variables: &V,
     ) -> Result<R, Error> {
         let requests = self.requests()?;
-        let endpoint = origin().join("/graphql/query").expect("graphql URL");
+        let endpoint = self
+            .http
+            .origin()
+            .join("/graphql/query")
+            .expect("graphql URL");
         let headers = self.api_headers(&requests, operation);
         let result = crate::meta::graphql::call(
             &self.http,
             &requests,
             &endpoint,
-            &inbox_url(),
+            &self.inbox_url(),
             operation,
             variables,
             &headers,
@@ -381,6 +454,7 @@ impl Client {
     /// The newest chats of the main folder, and the cursor for more.
     pub async fn chats(&self, cursor: Option<&str>, limit: u32) -> Result<ChatPage, Error> {
         let mut people = self.people()?;
+        let mut position = None;
         let connection = match cursor {
             None => {
                 let device = uuid::Uuid::new_v4().to_string();
@@ -392,17 +466,12 @@ impl Client {
                     people.me = mailbox.id.clone();
                 }
                 *self.mailbox.lock().expect("mailbox lock") = Some(mailbox.id.clone());
-                {
-                    let mut live = self.live.lock().expect("live lock");
-                    live.seq_id = mailbox
-                        .iris_inactive_subscription_uq_seq_id
-                        .as_deref()
-                        .and_then(|s| s.parse().ok());
-                    live.snapshot_at_ms = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_millis() as i64;
-                }
+                position = mailbox
+                    .iris_inactive_subscription_uq_seq_id
+                    .as_deref()
+                    .and_then(|s| s.parse().ok())
+                    .map(Position::now);
+                self.live.lock().expect("live lock").position = position;
                 mailbox.threads_by_folder
             }
             Some(cursor) => {
@@ -447,7 +516,11 @@ impl Client {
             .page_info
             .filter(|p| p.has_next_page)
             .and_then(|p| p.end_cursor);
-        Ok(ChatPage { chats, cursor })
+        Ok(ChatPage {
+            chats,
+            cursor,
+            position,
+        })
     }
 
     fn mailbox_id(&self) -> Result<String, Error> {
@@ -466,6 +539,7 @@ impl Client {
         cursor: Option<&str>,
         limit: u32,
     ) -> Result<HistoryPage, Error> {
+        self.show(chat_id);
         let mut people = self.people()?;
         let connection = match cursor {
             None => {
@@ -602,6 +676,7 @@ impl Client {
         text: &str,
         reply_to: Option<&str>,
     ) -> Result<String, Error> {
+        self.show(chat_id);
         let otid = offline_threading_id();
         let data: api::SendTextData = self
             .graphql(
@@ -714,7 +789,7 @@ impl Client {
         url.query_pairs_mut().extend_pairs(requests.params());
         let name: String = url::form_urlencoded::byte_serialize(upload.name.as_bytes()).collect();
         let mut headers = vec![
-            ("referer", inbox_url().to_string()),
+            ("referer", self.inbox_url().to_string()),
             ("x-entity-name", name.replace('+', "%20")),
             ("x-entity-type", upload.mime.clone()),
             ("x-entity-length", upload.data.len().to_string()),
@@ -798,22 +873,30 @@ impl Client {
 
     /// Opens the live session from where the first chat page left off.
     pub async fn live(&self) -> Result<crate::live::Live, Error> {
+        let position = self.live.lock().expect("live lock").position;
+        self.live_from(
+            position.ok_or_else(|| Error::Protocol("load the first chat page first".into()))?,
+        )
+        .await
+    }
+
+    /// Opens the live session from `position`: Instagram sends what changed
+    /// since, or answers that it cannot (`Connection::Waiting`).
+    pub async fn live_from(&self, position: Position) -> Result<crate::live::Live, Error> {
         let config = self.live.lock().expect("live lock").clone();
-        let seq_id = config
-            .seq_id
-            .ok_or_else(|| Error::Session("load the first chat page first".into()))?;
         if config.app_id.is_empty() {
             return Err(Error::Protocol("the page names no gateway app id".into()));
         }
         crate::live::Live::connect(
             &self.http,
+            &self.gateway,
             crate::live::Params {
                 app_id: config.app_id,
                 igid: config.igid,
                 device_id: config.device_id,
                 region: config.region,
-                seq_id,
-                snapshot_at_ms: config.snapshot_at_ms,
+                seq_id: position.seq_id,
+                snapshot_at_ms: position.snapshot_at_ms,
                 doc_id: api::DELTAS.doc_id.to_owned(),
             },
         )
@@ -833,9 +916,12 @@ impl Client {
             return Ok(None);
         };
         let mut events = Vec::new();
+        // Chats whose messages this batch read again for a reaction: each
+        // is read once, however many of its reactions changed.
+        let mut read = HashMap::new();
         for update in updates {
             match update {
-                Update::Subscribed => events.push(LiveEvent::Connection {
+                Update::Subscribed | Update::Caught => events.push(LiveEvent::Connection {
                     state: Connection::Ready,
                 }),
                 Update::Resnapshot => events.push(LiveEvent::Connection {
@@ -849,7 +935,7 @@ impl Client {
                             continue;
                         }
                     };
-                    if let Some(event) = self.event_from(mutation).await? {
+                    if let Some(event) = self.event_from(mutation, &mut read).await? {
                         events.push(event);
                     }
                 }
@@ -861,6 +947,7 @@ impl Client {
     async fn event_from(
         &self,
         mutation: api::Mutation,
+        read: &mut HashMap<String, Vec<crate::model::Message>>,
     ) -> Result<Option<crate::model::LiveEvent>, Error> {
         use crate::model::LiveEvent;
         Ok(match mutation {
@@ -908,15 +995,39 @@ impl Client {
                 message_id,
             } => {
                 // The change names one reaction; the event carries the
-                // message's full list, so read it again.
-                let page = self.history(&thread_fbid, None, 40).await?;
-                page.messages
-                    .into_iter()
+                // message's full list, so its chat is read again: but only
+                // a chat somebody may be looking at, as the chat list shows
+                // no reactions.
+                if !self
+                    .shown
+                    .lock()
+                    .expect("shown lock")
+                    .contains(&thread_fbid)
+                {
+                    return Ok(None);
+                }
+                if !read.contains_key(&thread_fbid) {
+                    let messages = match self.history(&thread_fbid, None, 40).await {
+                        Ok(page) => page.messages,
+                        Err(error @ (Error::LoggedOut(_) | Error::Checkpoint(_))) => {
+                            return Err(error)
+                        }
+                        // The messages of this batch count more than one
+                        // chat's reactions.
+                        Err(error) => {
+                            diag!("reading a reaction failed: {}", error.kind());
+                            Vec::new()
+                        }
+                    };
+                    read.insert(thread_fbid.clone(), messages);
+                }
+                read[&thread_fbid]
+                    .iter()
                     .find(|m| m.id == message_id)
                     .map(|m| LiveEvent::Reactions {
                         chat_id: thread_fbid,
                         message_id,
-                        reactions: m.reactions,
+                        reactions: m.reactions.clone(),
                     })
             }
             api::Mutation::SlideUQPPReadReceipt {

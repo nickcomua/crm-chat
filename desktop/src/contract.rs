@@ -39,6 +39,7 @@ pub const COMMANDS: &[&str] = &[
     "connection",
     "network_changed",
     // Chats and history.
+    "more_chats",
     "chat_previews",
     "messages",
     "updates",
