@@ -68,6 +68,13 @@ impl ReadLine {
     }
 }
 
+/// A chat the person deleted, as a line of the log: what came before is
+/// gone from this device; what comes after it is a new start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct ForgetLine {
+    forgotten_chat: ChatId,
+}
+
 /// Says the log keeps read marks, so that a chat without one was never read
 /// (rather than kept from before there were marks).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +126,10 @@ impl History {
                 reaches.insert(reach.restored_chat.clone(), reach);
             } else if let Ok(read) = serde_json::from_str::<ReadLine>(text) {
                 reads.insert(read.read_chat.clone(), read);
+            } else if let Ok(forget) = serde_json::from_str::<ForgetLine>(text) {
+                chats.remove(&forget.forgotten_chat);
+                reaches.remove(&forget.forgotten_chat);
+                reads.remove(&forget.forgotten_chat);
             } else if serde_json::from_str::<MarksLine>(text).is_ok() {
                 marked = true;
             }
@@ -229,6 +240,20 @@ impl History {
             .filter(|m| !mark.is_some_and(|mark| mark.covers(m)))
             .count();
         i64::try_from(unread).unwrap_or(i64::MAX)
+    }
+
+    /// Forgets a chat the person deleted: its messages, its read mark and
+    /// how far it was restored.
+    pub fn forget(&mut self, chat: &ChatId) {
+        Self::write(
+            &mut self.log,
+            &ForgetLine {
+                forgotten_chat: chat.clone(),
+            },
+        );
+        self.chats.remove(chat);
+        self.reaches.remove(chat);
+        self.reads.remove(chat);
     }
 
     /// Changes a message, when this device has it.
@@ -446,6 +471,29 @@ mod tests {
             location: None,
             contacts: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_deleted_chat_is_gone_and_what_came_after_stays() {
+        let dir = std::env::temp_dir().join(format!("crm-chat-history-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let chat = ChatId::encrypted_dialog("7");
+        let mut history = History::open(&dir).unwrap();
+        history.insert(message("a", 1_000));
+        history.forget(&chat);
+        assert!(history.recent().is_empty());
+        history.insert(message("b", 2_000));
+        drop(history);
+        let history = History::open(&dir).unwrap();
+        let ids: Vec<String> = history
+            .page(&chat, None, 10)
+            .messages
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(ids, ["b"]);
+        assert_eq!(history.unread(&chat), 1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -19,7 +19,7 @@ use tokio_tungstenite::tungstenite::Message as WsMessage;
 use super::{lock, Accounts, Opener, Source, Start};
 use crate::client::Base;
 use crate::kept::Kept;
-use crate::mailbox::Mailbox;
+use crate::mailbox::{Mailbox, Remove};
 use crate::meta::dgw::Frame;
 use crate::{BrowserIdentity, CookieJar, ReceiptPolicy, Session};
 
@@ -74,6 +74,9 @@ fn program(calls: &[Call]) -> String {
 }
 
 const START_MS: i64 = 1_700_000_000_000;
+
+/// The answer to a task: a program the client has nothing to do with.
+const DONE: &str = r#"{"name":null,"step":[1,[5,"taskExists",[19,"1"]]]}"#;
 
 impl Messenger {
     async fn new() -> Self {
@@ -153,6 +156,25 @@ impl Messenger {
                     ],
                 ));
             }
+        }
+        if database == 95 && from == 0 {
+            // An encrypted dialog with Bob (7): its thread is 500.
+            calls.push((
+                "updateOrInsertThread",
+                113,
+                vec![
+                    (0, json!(START_MS)),
+                    (1, json!(START_MS)),
+                    (7, json!(500)),
+                    (9, json!(15)),
+                    (10, json!("inbox")),
+                ],
+            ));
+            calls.push((
+                "verifyHybridThreadExists",
+                13,
+                vec![(0, json!(500)), (1, json!(7))],
+            ));
         }
         calls.push((
             "executeFirstBlockForSyncTransactionV4",
@@ -255,6 +277,12 @@ impl Messenger {
                                 params: br#"{"code":200}"#.to_vec(),
                             },
                             Frame::Data { stream, data, .. } => {
+                                if let Some(answer_to) = self.task(&data) {
+                                    match answer_to {
+                                        Some(request) => answer(stream, Some(request), DONE.to_owned()),
+                                        None => continue,
+                                    }
+                                } else {
                                 match self.sync(&data) {
                                     (database, request, Some(rows)) => {
                                         if database == 1 {
@@ -269,6 +297,7 @@ impl Messenger {
                                         continue;
                                     }
                                 }
+                                }
                             }
                             _ => continue,
                         };
@@ -276,6 +305,38 @@ impl Messenger {
                     }
                 }
             }
+        }
+    }
+
+    /// A task request (type 3, answered: its number) or a fire-and-forget
+    /// one (type 4, not answered), noted as asked; `None` for a sync.
+    fn task(&self, data: &[u8]) -> Option<Option<u64>> {
+        let request: Value = serde_json::from_slice(data).expect("a request");
+        let number = request["request_id"].as_u64().expect("a number");
+        let payload: Value =
+            serde_json::from_str(request["payload"].as_str().expect("a payload")).expect("JSON");
+        match request["type"].as_u64() {
+            Some(3) => {
+                for task in payload["tasks"].as_array().expect("tasks") {
+                    self.world().asked.push(format!(
+                        "task {} {} {}",
+                        task["label"].as_str().expect("a label"),
+                        task["queue_name"].as_str().expect("a queue"),
+                        task["payload"].as_str().expect("a payload"),
+                    ));
+                }
+                Some(Some(number))
+            }
+            Some(4) => {
+                self.world().asked.push(format!(
+                    "fire {} {} {}",
+                    payload["label"].as_str().expect("a label"),
+                    payload["payload"].as_str().expect("a payload"),
+                    payload["version"].as_str().expect("a version"),
+                ));
+                Some(None)
+            }
+            _ => None,
         }
     }
 
@@ -491,5 +552,102 @@ async fn a_checkpoint_stops_every_request_until_it_is_done() {
     until(&accounts, core::Connection::Ready).await;
     assert_eq!(server.asked()[..4], FIRST);
     accounts.close().await;
+    std::fs::remove_dir_all(root).expect("cleans up");
+}
+
+/// What each chat action sends: the web client's tasks, labels, queues and
+/// payloads (facebook.com/messages, 2026-12-21), for a mailbox group and an
+/// encrypted dialog alike.
+#[tokio::test(flavor = "multi_thread")]
+async fn chat_actions_are_the_web_clients_tasks() {
+    let (root, server) = (logged_in(), Messenger::new().await);
+    let dir = root.join("a");
+    let url = |scheme: &str, path: &str| {
+        url::Url::parse(&format!("{scheme}://127.0.0.1:{}{path}", server.port)).expect("a URL")
+    };
+    let base = Base::load_at(&dir, url("http", "/"), url("ws", "/ws/lightspeed"), 1)
+        .await
+        .expect("the page");
+    let (http, page, shelf) = base.parts();
+    let (events, _coming) = mpsc::unbounded_channel();
+    let mailbox = Mailbox::start(
+        http,
+        page,
+        &url("ws", "/ws/lightspeed"),
+        "device",
+        shelf,
+        events,
+    )
+    .await
+    .expect("a mailbox");
+    let encrypted = crate::ChatId::encrypted_dialog("7");
+    assert_eq!(mailbox.thread_of(&crate::ChatId::mailbox(3)), Some(3));
+    assert_eq!(mailbox.thread_of(&encrypted), Some(500));
+    assert_eq!(
+        mailbox.thread_of(&crate::ChatId::encrypted_dialog("8")),
+        None
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    server.asked();
+
+    mailbox
+        .remove_thread(3, Remove::Archive)
+        .await
+        .expect("archived");
+    let chat = |id: &crate::ChatId| mailbox.chats().into_iter().find(|c| &c.id == id);
+    assert!(chat(&crate::ChatId::mailbox(3)).expect("listed").archived);
+    mailbox.unarchive(3).await.expect("back");
+    mailbox.mute(3, -1).await.expect("muted");
+    assert!(chat(&crate::ChatId::mailbox(3)).expect("listed").muted);
+    mailbox.mark_unread(3).await.expect("unread");
+    assert!(
+        chat(&crate::ChatId::mailbox(3))
+            .expect("listed")
+            .marked_unread
+    );
+    mailbox.mark_all_read(3).await.expect("read");
+    assert!(
+        !chat(&crate::ChatId::mailbox(3))
+            .expect("listed")
+            .marked_unread
+    );
+    mailbox.typing(3, true).expect("typing");
+    mailbox.unsend(3, "mid.0").await.expect("unsent");
+    mailbox.mute(500, 0).await.expect("unmuted");
+    mailbox
+        .remove_thread(500, Remove::Delete)
+        .await
+        .expect("deleted");
+    assert_eq!(mailbox.thread_of(&encrypted), None);
+    assert!(chat(&encrypted).is_none());
+    // Someone else's message is not this account's to edit.
+    assert!(matches!(
+        mailbox.edit("mid.0", "new").await,
+        Err(crate::Error::Refused(_))
+    ));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let version = "29441062292203199";
+    assert_eq!(
+        server.asked(),
+        [
+            r#"task 146 3 {"thread_key":3,"remove_type":1,"sync_group":1,"offline_threading_id":""}"#.to_owned(),
+            r#"task 242 unarchive_thread {"thread_id":3,"sync_group":1}"#.to_owned(),
+            r#"task 144 3 {"thread_key":3,"mailbox_type":0,"mute_expire_time_ms":-1,"sync_group":1}"#.to_owned(),
+            format!(
+                r#"task 49 3 {{"thread_key":3,"last_read_watermark_timestamp_ms":{},"sync_group":1}}"#,
+                START_MS - 1
+            ),
+            format!(
+                r#"task 21 3 {{"thread_id":3,"last_read_watermark_ts":{START_MS},"sync_group":1}}"#
+            ),
+            format!(
+                r#"fire 3 {{"thread_key":3,"is_group_thread":true,"is_typing":true,"attribution":0,"sync_group":1,"thread_type":2}} {version}"#
+            ),
+            r#"task 33 unsend_message {"message_id":"mid.0","thread_key":3,"sync_group":1}"#.to_owned(),
+            r#"task 144 500 {"thread_key":500,"mailbox_type":0,"mute_expire_time_ms":0,"sync_group":95}"#.to_owned(),
+            r#"task 146 500 {"thread_key":500,"remove_type":0,"sync_group":95,"offline_threading_id":""}"#.to_owned(),
+        ]
+    );
+    mailbox.close();
     std::fs::remove_dir_all(root).expect("cleans up");
 }

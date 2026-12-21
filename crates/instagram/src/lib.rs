@@ -29,6 +29,7 @@ pub mod meta;
 pub mod model;
 pub mod network;
 pub mod page;
+pub mod people;
 pub mod session;
 
 mod client;

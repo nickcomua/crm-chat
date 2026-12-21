@@ -146,6 +146,8 @@ pub(crate) fn chat_list(
             muted: false,
             peer_id: Some(peer),
             last_outgoing: last.outgoing,
+            archived: false,
+            marked_unread: false,
         });
     }
     chats.sort_by_key(|c| std::cmp::Reverse(c.last_activity_ms));

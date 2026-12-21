@@ -60,6 +60,10 @@ struct Inner {
     pending_syncs: HashMap<u64, (i64, bool)>,
     /// Texts on their way, by request id, and why the server refused them.
     sends: HashMap<u64, Option<&'static str>>,
+    /// Other tasks on their way, by request id: whether they were answered.
+    tasks: HashMap<u64, bool>,
+    /// Threads marked unread by hand here, until they are read.
+    marked_unread: BTreeSet<i64>,
     synced: BTreeSet<i64>,
     /// The database synced on each stream not accepted yet.
     streams: HashMap<u16, i64>,
@@ -114,6 +118,92 @@ struct ReplyMetadata<'a> {
     reply_source_type: i64,
     reply_type: i64,
 }
+
+/// What the remove-thread task does (`LSThreadRemoveType`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Remove {
+    /// Gone from this account's list, with its history.
+    Delete = 0,
+    Archive = 1,
+    /// A message request turned down.
+    Ignore = 2,
+}
+
+/// The web client's remove-thread task (`LSTaskSerializerRemoveThread`).
+#[derive(Serialize)]
+struct RemoveThread<'a> {
+    thread_key: i64,
+    remove_type: i64,
+    sync_group: i64,
+    offline_threading_id: &'a str,
+}
+
+/// A task that names a thread only (`unarchive_thread`).
+#[derive(Serialize)]
+struct ThreadTask {
+    thread_id: i64,
+    sync_group: i64,
+}
+
+#[derive(Serialize)]
+struct MuteThread {
+    thread_key: i64,
+    mailbox_type: i64,
+    mute_expire_time_ms: i64,
+    sync_group: i64,
+}
+
+#[derive(Serialize)]
+struct MarkThreadUnread {
+    thread_key: i64,
+    last_read_watermark_timestamp_ms: i64,
+    sync_group: i64,
+}
+
+/// The typing indicator's fire-and-forget task (`LSSendTypingIndicator`).
+#[derive(Serialize)]
+struct Typing {
+    thread_key: i64,
+    is_group_thread: bool,
+    is_typing: bool,
+    attribution: i64,
+    sync_group: i64,
+    thread_type: i64,
+}
+
+#[derive(Serialize)]
+struct EditMessage<'a> {
+    message_id: &'a str,
+    text: &'a str,
+}
+
+#[derive(Serialize)]
+struct UnsendMessage<'a> {
+    message_id: &'a str,
+    thread_key: i64,
+    sync_group: i64,
+}
+
+#[derive(Serialize)]
+struct AcceptRequest {
+    thread_key: i64,
+    sync_group: i64,
+}
+
+#[derive(Serialize)]
+struct RemoveParticipant {
+    thread_id: i64,
+    contact_id: i64,
+    sync_group: i64,
+}
+
+/// How long a task's answer may take.
+const TASK_WAIT: Duration = Duration::from_secs(15);
+
+/// How often, and how long after sending, Messenger lets a message be
+/// edited (the web client's own checks, `LSOptimisticEditMessage`).
+const EDITS: i64 = 5;
+const EDIT_WINDOW_MS: i64 = 15 * 60 * 1000;
 
 /// How long the server may take to send a sent message back.
 const SENT_WAIT: Duration = Duration::from_secs(20);
@@ -432,6 +522,354 @@ impl Mailbox {
         self.dgw.send(stream, bytes);
     }
 
+    /// The thread a chat of the list is: a mailbox chat's own, or the
+    /// thread an encrypted chat has in the encrypted chats' metadata, which
+    /// the same tasks act on.
+    pub fn thread_of(&self, chat: &ChatId) -> Option<i64> {
+        if let Some(key) = chat.thread_key() {
+            return Some(key);
+        }
+        let (other, kind) = match chat.encrypted_user() {
+            Some(user) => (user, Thread::ENCRYPTED_DIALOG),
+            None => (chat.0.strip_prefix("eg:")?, Thread::ENCRYPTED_GROUP),
+        };
+        let other: i64 = other.parse().ok()?;
+        let inner = self.lock();
+        inner
+            .threads
+            .values()
+            .filter(|thread| thread.thread_type == kind)
+            .find(|thread| inner.encrypted_chat(thread) == Some(other))
+            .map(|thread| thread.thread_key)
+    }
+
+    /// Runs one task and waits for the server's answer to it.
+    async fn run(&self, label: &str, queue: &str, payload: &impl Serialize) -> Result<(), Error> {
+        let (request, bytes) = {
+            let mut inner = self.lock();
+            let requests = inner
+                .requests
+                .as_mut()
+                .ok_or_else(|| Error::Protocol("the mailbox is not open yet".to_owned()))?;
+            let task = requests.task(label, queue, payload);
+            let (request, bytes) = requests.tasks(&[task]);
+            inner.tasks.insert(request, false);
+            (request, bytes)
+        };
+        let stream = self.dgw.open(b"{}".to_vec());
+        self.dgw.send(stream, bytes);
+        let answered = async {
+            loop {
+                let notified = self.changed.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if self.lock().tasks.get(&request) == Some(&true) || self.dgw.is_closed() {
+                    return;
+                }
+                notified.await;
+            }
+        };
+        let answered = tokio::time::timeout(TASK_WAIT, answered).await.is_ok();
+        let done = self.lock().tasks.remove(&request) == Some(true);
+        if done {
+            Ok(())
+        } else if answered {
+            Err(Error::Http("the connection to Messenger closed".to_owned()))
+        } else {
+            Err(Error::Protocol("Messenger did not answer".to_owned()))
+        }
+    }
+
+    /// The sync group of a thread's tasks: the encrypted chats' metadata
+    /// for an encrypted one, else the mailbox.
+    fn sync_group(&self, thread_key: i64) -> i64 {
+        match self.lock().threads.get(&thread_key) {
+            Some(thread) if thread.is_encrypted() => DB_E2EE_METADATA,
+            _ => DB_MAILBOX,
+        }
+    }
+
+    /// Deletes a thread from this account's list, archives it, or turns a
+    /// message request down (the web client's remove-thread task); the
+    /// list here follows at once.
+    pub async fn remove_thread(&self, thread_key: i64, how: Remove) -> Result<(), Error> {
+        let sync_group = self.sync_group(thread_key);
+        self.run(
+            "146",
+            &thread_key.to_string(),
+            &RemoveThread {
+                thread_key,
+                remove_type: how as i64,
+                sync_group,
+                offline_threading_id: "",
+            },
+        )
+        .await?;
+        let mut inner = self.lock();
+        match how {
+            Remove::Archive => {
+                if let Some(thread) = inner.threads.get_mut(&thread_key) {
+                    thread.folder = Some("archived".to_owned());
+                }
+            }
+            Remove::Delete | Remove::Ignore => inner.forget_thread(thread_key),
+        }
+        Ok(())
+    }
+
+    /// Brings an archived thread back to the inbox.
+    pub async fn unarchive(&self, thread_key: i64) -> Result<(), Error> {
+        let sync_group = self.sync_group(thread_key);
+        self.run(
+            "242",
+            "unarchive_thread",
+            &ThreadTask {
+                thread_id: thread_key,
+                sync_group,
+            },
+        )
+        .await?;
+        if let Some(thread) = self.lock().threads.get_mut(&thread_key) {
+            thread.folder = Some("inbox".to_owned());
+        }
+        Ok(())
+    }
+
+    /// Mutes a thread's notifications until this time (ms), for good with
+    /// -1, or unmutes it with 0.
+    pub async fn mute(&self, thread_key: i64, until_ms: i64) -> Result<(), Error> {
+        let sync_group = self.sync_group(thread_key);
+        self.run(
+            "144",
+            &thread_key.to_string(),
+            &MuteThread {
+                thread_key,
+                mailbox_type: 0,
+                mute_expire_time_ms: until_ms,
+                sync_group,
+            },
+        )
+        .await?;
+        if let Some(thread) = self.lock().threads.get_mut(&thread_key) {
+            thread.mute_expire_ms = until_ms;
+        }
+        Ok(())
+    }
+
+    /// Marks a thread unread ("Mark as unread"): read up to just before its
+    /// newest message.
+    pub async fn mark_unread(&self, thread_key: i64) -> Result<(), Error> {
+        let sync_group = self.sync_group(thread_key);
+        let watermark = {
+            let inner = self.lock();
+            let newest = inner
+                .messages
+                .get(&thread_key)
+                .and_then(|messages| messages.keys().next_back())
+                .map(|(at, _)| *at);
+            let thread = inner
+                .threads
+                .get(&thread_key)
+                .ok_or_else(|| Error::Protocol(format!("no thread {thread_key}")))?;
+            newest.unwrap_or(thread.last_activity_ms) - 1
+        };
+        self.run(
+            "49",
+            &thread_key.to_string(),
+            &MarkThreadUnread {
+                thread_key,
+                last_read_watermark_timestamp_ms: watermark,
+                sync_group,
+            },
+        )
+        .await?;
+        let mut inner = self.lock();
+        inner.marked_unread.insert(thread_key);
+        if let Some(thread) = inner.threads.get_mut(&thread_key) {
+            thread.last_read_ms = watermark;
+            thread.unread_count = Some(thread.unread_count.unwrap_or(0).max(1));
+        }
+        Ok(())
+    }
+
+    /// Marks a whole thread read, up to its newest message.
+    pub async fn mark_all_read(&self, thread_key: i64) -> Result<(), Error> {
+        let sync_group = self.sync_group(thread_key);
+        let up_to = {
+            let inner = self.lock();
+            let newest = inner
+                .messages
+                .get(&thread_key)
+                .and_then(|messages| messages.keys().next_back())
+                .map(|(at, _)| *at);
+            let thread = inner
+                .threads
+                .get(&thread_key)
+                .ok_or_else(|| Error::Protocol(format!("no thread {thread_key}")))?;
+            newest.unwrap_or(0).max(thread.last_activity_ms)
+        };
+        self.run(
+            "21",
+            &thread_key.to_string(),
+            &MarkThreadRead {
+                thread_id: thread_key,
+                last_read_watermark_ts: up_to,
+                sync_group,
+            },
+        )
+        .await?;
+        self.unmark(thread_key);
+        if let Some(thread) = self.lock().threads.get_mut(&thread_key) {
+            thread.last_read_ms = thread.last_read_ms.max(up_to);
+            thread.unread_count = Some(0);
+        }
+        Ok(())
+    }
+
+    /// The thread is read here: no longer marked unread.
+    pub fn unmark(&self, thread_key: i64) {
+        self.lock().marked_unread.remove(&thread_key);
+    }
+
+    /// Tells the thread this account is typing, or stopped. Nothing waits
+    /// for an answer: the server gives none.
+    pub fn typing(&self, thread_key: i64, typing: bool) -> Result<(), Error> {
+        let bytes = {
+            let mut inner = self.lock();
+            let thread = inner
+                .threads
+                .get(&thread_key)
+                .ok_or_else(|| Error::Protocol(format!("no thread {thread_key}")))?;
+            let payload = Typing {
+                thread_key,
+                is_group_thread: thread.thread_type != 1,
+                is_typing: typing,
+                attribution: 0,
+                sync_group: if thread.is_encrypted() {
+                    DB_E2EE_METADATA
+                } else {
+                    DB_MAILBOX
+                },
+                thread_type: thread.thread_type,
+            };
+            let requests = inner
+                .requests
+                .as_mut()
+                .ok_or_else(|| Error::Protocol("the mailbox is not open yet".to_owned()))?;
+            requests.fire_and_forget("3", &payload).1
+        };
+        let stream = self.dgw.open(b"{}".to_vec());
+        self.dgw.send(stream, bytes);
+        Ok(())
+    }
+
+    /// Replaces the text of one of this account's messages. Messenger takes
+    /// five edits within fifteen minutes of the sending.
+    pub async fn edit(&self, message_id: &str, text: &str) -> Result<Message, Error> {
+        let row = {
+            let inner = self.lock();
+            let row = inner
+                .messages
+                .values()
+                .flat_map(|m| m.values())
+                .find(|m| m.message_id == message_id)
+                .cloned()
+                .ok_or_else(|| Error::Protocol(format!("no message {message_id}")))?;
+            if row.sender_id != inner.me {
+                return Err(Error::Refused("Only your own messages can be edited"));
+            }
+            row
+        };
+        let now = crate::meta::cookies::unix_now() * 1000;
+        if row.edit_count >= EDITS || now > row.timestamp_ms + EDIT_WINDOW_MS {
+            return Err(Error::Refused(
+                "Messenger edits a message five times, within 15 minutes of sending it",
+            ));
+        }
+        self.run("742", "edit_message", &EditMessage { message_id, text })
+            .await?;
+        let mut inner = self.lock();
+        let mut edited = None;
+        if let Some(thread) = inner.messages.get_mut(&row.thread_key) {
+            if let Some(message) = thread.values_mut().find(|m| m.message_id == message_id) {
+                message.text = Some(text.to_owned());
+                message.edit_count = message.edit_count.max(row.edit_count + 1);
+                edited = Some(message.clone());
+            }
+        }
+        Ok(inner.message(&edited.unwrap_or(row)))
+    }
+
+    /// Unsends one of this account's messages, for everyone.
+    pub async fn unsend(&self, thread_key: i64, message_id: &str) -> Result<(), Error> {
+        let sync_group = self.sync_group(thread_key);
+        self.run(
+            "33",
+            "unsend_message",
+            &UnsendMessage {
+                message_id,
+                thread_key,
+                sync_group,
+            },
+        )
+        .await?;
+        if let Some(thread) = self.lock().messages.get_mut(&thread_key) {
+            if let Some(message) = thread.values_mut().find(|m| m.message_id == message_id) {
+                message.is_unsent = true;
+                message.text = None;
+            }
+        }
+        Ok(())
+    }
+
+    /// Accepts a message request: the thread moves to the inbox.
+    pub async fn accept_request(&self, thread_key: i64) -> Result<(), Error> {
+        let sync_group = self.sync_group(thread_key);
+        self.run(
+            "66",
+            "message_request",
+            &AcceptRequest {
+                thread_key,
+                sync_group,
+            },
+        )
+        .await?;
+        if let Some(thread) = self.lock().threads.get_mut(&thread_key) {
+            thread.folder = Some("inbox".to_owned());
+        }
+        Ok(())
+    }
+
+    /// The threads among the message requests, newest first.
+    pub fn requests(&self) -> Vec<Chat> {
+        let inner = self.lock();
+        let mut chats: Vec<Chat> = inner
+            .threads
+            .values()
+            .filter(|thread| is_request(thread))
+            .filter_map(|thread| inner.chat(thread))
+            .collect();
+        chats.sort_by_key(|c| std::cmp::Reverse(c.last_activity_ms));
+        chats
+    }
+
+    /// Takes this account out of a group: it leaves it.
+    pub async fn leave_group(&self, thread_key: i64) -> Result<(), Error> {
+        let (sync_group, me) = (self.sync_group(thread_key), self.lock().me);
+        self.run(
+            "140",
+            "remove_participant_v2",
+            &RemoveParticipant {
+                thread_id: thread_key,
+                contact_id: me,
+                sync_group,
+            },
+        )
+        .await?;
+        self.lock().forget_thread(thread_key);
+        Ok(())
+    }
+
     pub fn close(&self) {
         self.dgw.close();
     }
@@ -472,7 +910,22 @@ fn shown(thread: &Thread) -> bool {
     )
 }
 
+/// Threads among the message requests: Messenger's "pending" folder, and
+/// "other" for those it filtered.
+fn is_request(thread: &Thread) -> bool {
+    matches!(thread.folder.as_deref(), Some("pending") | Some("other"))
+}
+
 impl Inner {
+    /// Forgets a thread that left this account's list.
+    fn forget_thread(&mut self, thread_key: i64) {
+        self.threads.remove(&thread_key);
+        self.messages.remove(&thread_key);
+        self.encrypted.remove(&thread_key);
+        self.participants.remove(&thread_key);
+        self.has_more_before.remove(&thread_key);
+    }
+
     /// A new gateway socket is open for `page`.
     fn connected(&mut self, page: &PageConfig) {
         self.me = page.user_id.parse().unwrap_or(0);
@@ -601,6 +1054,8 @@ impl Inner {
             muted: thread.mute_expire_ms != 0,
             peer_id: (kind == ChatKind::Dialog).then(|| peer.to_string()),
             last_outgoing: thread.snippet_sender == Some(self.me),
+            archived: thread.folder.as_deref() == Some("archived"),
+            marked_unread: self.marked_unread.contains(&thread.thread_key),
         })
     }
 
@@ -645,6 +1100,7 @@ impl Inner {
             .iter()
             .filter(|((timestamp_ms, _), row)| *timestamp_ms > up_to && row.sender_id != self.me)
             .count();
+        self.marked_unread.remove(&thread_key);
         let thread = self.threads.get_mut(&thread_key)?;
         thread.last_read_ms = thread.last_read_ms.max(up_to);
         thread.unread_count = Some(i64::try_from(left).unwrap_or(i64::MAX));
@@ -896,6 +1352,7 @@ impl Inner {
                     thread_key,
                     watermark_ms,
                 } => {
+                    self.marked_unread.remove(&thread_key);
                     if let Some(thread) = self.threads.get_mut(&thread_key) {
                         thread.last_read_ms = thread.last_read_ms.max(watermark_ms);
                         thread.unread_count = Some(0);
@@ -1017,6 +1474,9 @@ async fn pump(
                     let mut inner = mailbox.lock();
                     if let Some(id) = response.request_id {
                         inner.send_answered(id, calls.iter().map(|call| call.name.as_str()));
+                        if let Some(answered) = inner.tasks.get_mut(&id) {
+                            *answered = true;
+                        }
                     }
                     let answered = response
                         .request_id

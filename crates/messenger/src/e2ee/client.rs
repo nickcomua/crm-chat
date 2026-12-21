@@ -676,6 +676,15 @@ impl E2ee {
         self.inner.history.lock().expect("history lock").recent()
     }
 
+    /// Forgets what this device keeps of a chat the person deleted.
+    pub fn forget(&self, chat: &ChatId) {
+        self.inner
+            .history
+            .lock()
+            .expect("history lock")
+            .forget(chat);
+    }
+
     /// The messages this device keeps, for the backup to add older ones.
     pub(crate) fn kept(&self) -> &Mutex<History> {
         &self.inner.history

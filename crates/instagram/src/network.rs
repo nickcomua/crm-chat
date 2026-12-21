@@ -21,20 +21,25 @@
 //!   and Unix seconds: Instagram's message ids are not numbers).
 //! - Group chats, made and left ([`GroupAdmin`]; Instagram deletes none);
 //!   voice messages are sendable; a message's link can be
-//!   downloaded ([`LinkDownloads`]). No edits, deletes, typing, drafts or
-//!   mute from here: Instagram's web protocol as this crate speaks it has
-//!   none of them yet.
+//!   downloaded ([`LinkDownloads`]).
+//! - Chat actions as the web inbox's menus do them: "Delete chat" hides
+//!   the chat for this account alone, mute, pin, mark unread, edit (15
+//!   minutes) and unsend, and the message requests. No typing (the web
+//!   sends it over MQTT, which this crate does not speak), drafts or
+//!   Archive.
 
 use std::path::PathBuf;
 
 use crm_chat_core::{
     Account, AuthStep, Chat, ChatPreview, Connection, LinkMedia, LiveEvent, MediaKind, Message,
-    NoticeGroup, PushAddress, SendOptions, Upload,
+    NoticeGroup, Person, PersonAction, PhotoPage, PostPage, PushAddress, SendOptions, Story,
+    StoryAuthor, Upload,
 };
 use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
-    notices, Error, GroupAdmin, LinkDownloads, LinkSlot, LoginInput, LoginKind, LoginMethod,
-    LoginPage, Network, Result, WindowLogin,
+    notices, DeleteChats, Deletes, Edits, Error, GroupAdmin, LinkDownloads, LinkSlot, LoginInput,
+    LoginKind, LoginMethod, LoginPage, MarkUnread, Mute, Network, People, PinChats, Posts,
+    ProfilePhotos, Requests, Result, Stories, WindowLogin,
 };
 
 use crate::page::{valid_id, Accounts, LinkTarget};
@@ -162,9 +167,9 @@ impl Network for Accounts {
                     .await?
                     .ok_or_else(|| paste::refused(wanted.name))
             }
-            LoginMethod::Qr | LoginMethod::Phone { .. } => {
-                Err(Error::new("Instagram logs in on its own page, or with a pasted session"))
-            }
+            LoginMethod::Qr | LoginMethod::Phone { .. } => Err(Error::new(
+                "Instagram logs in on its own page, or with a pasted session",
+            )),
         }
     }
 
@@ -360,6 +365,50 @@ impl Network for Accounts {
     fn link_downloads(&self) -> Option<&dyn LinkDownloads> {
         Some(self)
     }
+
+    fn delete_chats(&self) -> Option<&dyn DeleteChats> {
+        Some(self)
+    }
+
+    fn mute(&self) -> Option<&dyn Mute> {
+        Some(self)
+    }
+
+    fn pin_chats(&self) -> Option<&dyn PinChats> {
+        Some(self)
+    }
+
+    fn mark_unread(&self) -> Option<&dyn MarkUnread> {
+        Some(self)
+    }
+
+    fn edits(&self) -> Option<&dyn Edits> {
+        Some(self)
+    }
+
+    fn deletes(&self) -> Option<&dyn Deletes> {
+        Some(self)
+    }
+
+    fn requests(&self) -> Option<&dyn Requests> {
+        Some(self)
+    }
+
+    fn people(&self) -> Option<&dyn People> {
+        Some(self)
+    }
+
+    fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
+        Some(self)
+    }
+
+    fn story_feed(&self) -> Option<&dyn Stories> {
+        Some(self)
+    }
+
+    fn posts_of(&self) -> Option<&dyn Posts> {
+        Some(self)
+    }
 }
 
 /// Members are named by their messaging (interop) id. Instagram has no
@@ -428,6 +477,176 @@ impl LinkSlot for LinkTarget {
     }
 }
 
+/// "Delete chat" hides the chat from this account's lists; the others keep
+/// it (`revoke` is refused).
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl DeleteChats for Accounts {
+    async fn delete_chat(&self, id: &str, chat_id: &str, revoke: bool) -> Result<()> {
+        Ok(Accounts::delete_chat(self, id, chat_id, revoke).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Mute for Accounts {
+    async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<()> {
+        Ok(Accounts::set_muted(self, id, chat_id, muted).await?)
+    }
+}
+
+/// Instagram has no Archive: a chat is pinned in the one list.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl PinChats for Accounts {
+    async fn set_pinned(
+        &self,
+        id: &str,
+        chat_id: &str,
+        pinned: bool,
+        _archived: bool,
+    ) -> Result<()> {
+        Ok(Accounts::set_pinned(self, id, chat_id, pinned).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl MarkUnread for Accounts {
+    async fn set_chat_read(&self, id: &str, chat_id: &str, read: bool) -> Result<()> {
+        Ok(Accounts::set_chat_read(self, id, chat_id, read).await?)
+    }
+}
+
+/// The account's own texts, in their first 15 minutes.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Edits for Accounts {
+    async fn edit_message(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        text: &str,
+    ) -> Result<Message> {
+        Ok(Accounts::edit_message(self, id, chat_id, message, text).await?)
+    }
+}
+
+/// Unsending: a message goes for everyone (`revoke`), never for this
+/// account alone.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Deletes for Accounts {
+    async fn delete_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+        revoke: bool,
+    ) -> Result<()> {
+        Ok(Accounts::delete_messages(self, id, chat_id, message_ids, revoke).await?)
+    }
+}
+
+/// The requests folder; turning one down deletes it, and its sender is not
+/// told.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Requests for Accounts {
+    async fn message_requests(&self, id: &str) -> Result<Vec<ChatPreview>> {
+        Ok(Accounts::message_requests(self, id).await?)
+    }
+
+    async fn answer_request(&self, id: &str, chat_id: &str, accept: bool) -> Result<()> {
+        Ok(Accounts::answer_request(self, id, chat_id, accept).await?)
+    }
+}
+
+/// Instagram's search box, profile cards and follows. Who asked to follow
+/// this account comes from the activity feed's follow requests; there is
+/// no list of whom it asked. Blocking is not offered.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl People for Accounts {
+    async fn find_people(&self, id: &str, query: &str) -> Result<Vec<Person>> {
+        Ok(Accounts::find_people(self, id, query).await?)
+    }
+
+    async fn person(&self, id: &str, user: &str) -> Result<Person> {
+        Ok(Accounts::person(self, id, user).await?)
+    }
+
+    async fn person_of_chat(&self, id: &str, chat_id: &str) -> Result<Option<Person>> {
+        Ok(Accounts::person_of_chat(self, id, chat_id).await?)
+    }
+
+    /// Instagram's follows take no note.
+    async fn relate(
+        &self,
+        id: &str,
+        user: &str,
+        action: PersonAction,
+        _note: &str,
+    ) -> Result<Person> {
+        Ok(Accounts::relate(self, id, user, action).await?)
+    }
+
+    async fn people_asking(&self, id: &str) -> Result<Vec<Person>> {
+        Ok(Accounts::people_asking(self, id).await?)
+    }
+
+    async fn person_chat(&self, id: &str, user: &str) -> Result<ChatPreview> {
+        Ok(Accounts::person_chat(self, id, user).await?)
+    }
+}
+
+/// Only the current photo: Instagram keeps no others.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl ProfilePhotos for Accounts {
+    async fn profile_photos(&self, id: &str, user: &str, from: Option<&str>) -> Result<PhotoPage> {
+        Ok(Accounts::profile_photos(self, id, user, from).await?)
+    }
+
+    /// Instagram's groups have no photo of their own here.
+    async fn chat_photos(&self, id: &str, chat_id: &str, _from: Option<&str>) -> Result<PhotoPage> {
+        crate::page::valid_id(id)?;
+        let _ = chat_id;
+        Ok(PhotoPage::default())
+    }
+}
+
+/// Seen unseen: the viewer's seen calls are never sent. Answering a story
+/// is not offered yet.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Stories for Accounts {
+    async fn story_authors(&self, id: &str) -> Result<Vec<StoryAuthor>> {
+        Ok(Accounts::story_authors(self, id).await?)
+    }
+
+    async fn stories(&self, id: &str, user: &str) -> Result<Vec<Story>> {
+        Ok(Accounts::stories(self, id, user).await?)
+    }
+
+    async fn reply_to_story(&self, _: &str, _: &str, _: &str, _: &str) -> Result<Message> {
+        Err(Error::unsupported("storyReply"))
+    }
+
+    async fn react_to_story(&self, _: &str, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(Error::unsupported("storyReaction"))
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Posts for Accounts {
+    async fn posts(&self, id: &str, user: &str, from: Option<&str>) -> Result<PostPage> {
+        Ok(Accounts::posts(self, id, user, from).await?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -477,7 +696,22 @@ mod tests {
         assert_eq!(network.login_kinds(), [LoginKind::Window, LoginKind::Keys]);
         let capabilities = network.capabilities();
         // The page's row for Instagram (`web/src/networks.ts`).
-        assert_eq!(capabilities.page_features(), ["voice"]);
+        assert_eq!(
+            capabilities.page_features(),
+            [
+                "pinChats",
+                "mute",
+                "markUnread",
+                "voice",
+                "requests",
+                "deleteChat",
+                "groupAdmin",
+                "people",
+                "profilePhotos",
+                "stories",
+                "posts"
+            ]
+        );
         for name in [
             "loginWindow",
             "push",
@@ -485,10 +719,12 @@ mod tests {
             "readReceipts",
             "groups",
             "linkMedia",
+            "edit",
+            "delete",
         ] {
             assert!(capabilities.has(name), "{name}");
         }
-        for name in ["edit", "delete", "typing", "ghost", "silent", "readPush"] {
+        for name in ["typing", "ghost", "silent", "readPush"] {
             assert!(!capabilities.has(name), "{name}");
         }
         let page = network.login_page().expect("a login window");

@@ -22,6 +22,7 @@
 
 mod keep;
 mod list;
+mod people;
 
 #[cfg(test)]
 mod against_server;
@@ -62,6 +63,9 @@ const CHAT_PAGE: u32 = 50;
 const CHAT_PAGES: usize = 10;
 const HISTORY_LIMIT: u32 = 40;
 const OLDER_PAGE: u32 = 60;
+/// How many message requests are listed, as the web client's requests
+/// folder loads them.
+const REQUEST_PAGE: u32 = 15;
 /// At most this many unread chats have their messages counted at a
 /// connect (`Live::count_unread`); the others show one.
 const COUNTED: usize = 20;
@@ -369,6 +373,9 @@ struct Live {
     /// The page messages that share a link, by message id: a link's
     /// downloaded media is answered with its message.
     shares: Mutex<HashMap<String, core::Message>>,
+    /// Usernames of the people this run has seen, by their user id: a
+    /// profile's posts are asked for by username.
+    usernames: Mutex<HashMap<String, String>>,
     /// The cursor of the page older than a chat's message, by `chat\nmessage`:
     /// the page names an older page by its oldest message alone.
     cursors: Mutex<HashMap<String, String>>,
@@ -757,6 +764,7 @@ impl Live {
             times: Mutex::new(HashMap::new()),
             parts: Mutex::new(HashMap::new()),
             shares: Mutex::new(HashMap::new()),
+            usernames: Mutex::new(HashMap::new()),
             cursors: Mutex::new(HashMap::new()),
             opened: Mutex::new(HashSet::new()),
             wanted: Mutex::new(list::Wanted::default()),
@@ -2122,6 +2130,193 @@ impl Accounts {
         Ok(())
     }
 
+    /// Hides a chat from this account's lists, as the web's "Delete chat"
+    /// does: the others keep it, and a new message from them brings it
+    /// back. Instagram deletes nothing for the others.
+    pub async fn delete_chat(&self, id: &str, chat_id: &str, revoke: bool) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let thread = local(id, chat_id)?;
+        if revoke {
+            return Err("Instagram deletes a chat for you alone, not for the others".into());
+        }
+        live.client()?.hide_thread(thread).await.map_err(shown)?;
+        {
+            let mut overview = lock(&live.overview);
+            overview.chats.retain(|chat| chat.id != thread);
+            overview.unread.remove(thread);
+        }
+        live.save(true);
+        Ok(())
+    }
+
+    /// Changes a chat's row as `change` says, and shows it.
+    fn changed(&self, live: &Live, thread: &str, change: impl FnOnce(&mut Chat, &mut i32)) {
+        {
+            let mut overview = lock(&live.overview);
+            let mut unread = overview.unread.get(thread).copied().unwrap_or(0);
+            if let Some(row) = overview.chat_mut(thread) {
+                change(row, &mut unread);
+                overview.unread.insert(thread.to_owned(), unread);
+            }
+        }
+        live.save(false);
+        live.push(live.preview_of(thread));
+    }
+
+    /// Mutes a chat for good, or unmutes it.
+    pub async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let thread = local(id, chat_id)?;
+        live.client()?.mute(thread, muted).await.map_err(shown)?;
+        self.changed(&live, thread, |row, _| row.muted = muted);
+        Ok(())
+    }
+
+    /// Pins a chat to the top of the list, or unpins it. Instagram has no
+    /// Archive: `archived` is not read.
+    pub async fn set_pinned(&self, id: &str, chat_id: &str, pinned: bool) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let thread = local(id, chat_id)?;
+        live.client()?.pin(thread, pinned).await.map_err(shown)?;
+        self.changed(&live, thread, |row, _| row.pinned = pinned);
+        Ok(())
+    }
+
+    /// Marks a whole chat unread as the list's "Mark as unread" does, or
+    /// read: the mark goes, and the newest message is marked seen.
+    pub async fn set_chat_read(&self, id: &str, chat_id: &str, read: bool) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let thread = local(id, chat_id)?;
+        let client = live.client()?;
+        client.mark_unread(thread, !read).await.map_err(shown)?;
+        if read {
+            let newest = client.history(thread, None, 1).await.map_err(shown)?;
+            if let Some(message) = newest.messages.first() {
+                client.mark_read(thread, &message.id).await.map_err(shown)?;
+            }
+        }
+        self.changed(&live, thread, |row, unread| {
+            row.unread = !read;
+            *unread = if read { 0 } else { (*unread).max(1) };
+        });
+        Ok(())
+    }
+
+    /// Replaces the text of this account's message, within the quarter of
+    /// an hour Instagram's web client allows; answers it as it is now.
+    pub async fn edit_message(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        text: &str,
+    ) -> Result<core::Message, String> {
+        let live = self.live(id).await?;
+        let thread = local(id, chat_id)?;
+        let message = base_id(message);
+        if text.trim().is_empty() {
+            return Err("an edited message needs text".into());
+        }
+        let sent = lock(&live.times).get(message).copied();
+        if sent.is_some_and(|at| now() - at > crate::api::EDIT_WINDOW_SECONDS) {
+            return Err("Instagram edits a message only in the first 15 minutes".into());
+        }
+        let client = live.client()?;
+        client.edit(thread, message, text).await.map_err(shown)?;
+        let page = client
+            .history(thread, None, HISTORY_LIMIT)
+            .await
+            .map_err(shown)?;
+        let edited = page
+            .messages
+            .iter()
+            .find(|kept| kept.id == message)
+            .ok_or("Instagram edited the message but no longer shows it")?;
+        let mut parts = live.page_messages(edited)?;
+        if parts.is_empty() {
+            return Err("Instagram edited the message but no longer shows it".into());
+        }
+        let mut shown = parts.remove(0);
+        // The thread may lag behind the edit for a moment.
+        shown.text = text.to_owned();
+        shown.edited = true;
+        Ok(shown)
+    }
+
+    /// Unsends this account's messages: they go for everyone. Instagram
+    /// removes none for this account alone.
+    pub async fn delete_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+        revoke: bool,
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let thread = local(id, chat_id)?;
+        if !revoke {
+            return Err("Instagram unsends a message for everyone, not for you alone".into());
+        }
+        let client = live.client()?;
+        let mut done: Vec<String> = Vec::new();
+        for message in message_ids {
+            let message = base_id(message);
+            if done.iter().any(|gone| gone == message) {
+                continue;
+            }
+            client.unsend(thread, message).await.map_err(shown)?;
+            done.push(message.to_owned());
+        }
+        let message_ids = done
+            .iter()
+            .flat_map(|message| live.part_ids(message))
+            .collect();
+        live.push([core::LiveEvent::Deleted {
+            chat_id: chat_id.to_owned(),
+            message_ids,
+            kept: Vec::new(),
+        }]);
+        Ok(())
+    }
+
+    /// The chats waiting among the message requests, newest first.
+    pub async fn message_requests(&self, id: &str) -> Result<Vec<core::ChatPreview>, String> {
+        let live = self.live(id).await?;
+        let requests = live
+            .client()?
+            .message_requests(REQUEST_PAGE)
+            .await
+            .map_err(shown)?;
+        Ok(requests
+            .iter()
+            .map(|chat| live.chat_preview(chat, i32::from(chat.unread)))
+            .collect())
+    }
+
+    /// Accepts a message request, and the chat joins the list; or deletes
+    /// it, and its sender is not told.
+    pub async fn answer_request(
+        &self,
+        id: &str,
+        chat_id: &str,
+        accept: bool,
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let thread = local(id, chat_id)?;
+        let client = live.client()?;
+        if !accept {
+            client.delete_request(thread).await.map_err(shown)?;
+            return Ok(());
+        }
+        client.accept_request(thread).await.map_err(shown)?;
+        let page = client.chats(None, CHAT_PAGE).await.map_err(shown)?;
+        let accepted = page.chats.into_iter().filter(|chat| chat.id == thread);
+        lock(&live.overview).merge_chats(accepted.collect());
+        live.save(false);
+        live.push(live.preview_of(thread));
+        Ok(())
+    }
+
     /// The message a link's media is downloaded for; the page has shown it.
     pub async fn link_target(
         &self,
@@ -2744,7 +2939,10 @@ mod tests {
         );
         let account = account_of("acc", &live);
         assert_eq!(account.network, core::Network::Instagram);
-        assert_eq!((account.user.as_str(), account.handle.as_str()), ("1001", "@ann"));
+        assert_eq!(
+            (account.user.as_str(), account.handle.as_str()),
+            ("1001", "@ann")
+        );
     }
 
     #[test]

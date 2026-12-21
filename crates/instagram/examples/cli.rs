@@ -100,6 +100,9 @@ async fn main() -> ExitCode {
         "watch" => watch(&args, &dir).await,
         "react" => react(&args, &dir).await,
         "read" => read(&args, &dir).await,
+        "act" => act(&args, &dir).await,
+        "requests" => requests(&dir).await,
+        "people" => people(&args, &dir).await,
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -215,6 +218,12 @@ async fn raw(args: &Args, dir: &Path) -> Result<()> {
         api::THREAD,
         api::MESSAGES,
         api::DELTAS,
+        api::TOPSEARCH,
+        api::HOVER_CARD,
+        api::FOLLOW_REQUESTS,
+        api::STORY_TRAY,
+        api::STORIES,
+        api::PROFILE_POSTS,
     ]
     .into_iter()
     .find(|o| o.name == name)
@@ -479,6 +488,104 @@ async fn read(args: &Args, dir: &Path) -> Result<()> {
     client.history(chat, None, 1).await?;
     client.mark_read(chat, message).await?;
     println!("ok");
+    Ok(())
+}
+
+/// `act CHAT mute|unmute|pin|unpin|unread|unmark|hide|edit MESSAGE TEXT|unsend
+/// MESSAGE`: one of the inbox's chat actions, then the chat's row as
+/// Instagram has it.
+async fn act(args: &Args, dir: &Path) -> Result<()> {
+    let (Some(chat), Some(action)) = (args.rest.first(), args.rest.get(1)) else {
+        return Err("usage: act CHAT ACTION [MESSAGE [TEXT]]".into());
+    };
+    let (client, _) = connected(dir).await?;
+    let message = || args.rest.get(2).map(String::as_str).ok_or("which message?");
+    match action.as_str() {
+        "mute" | "unmute" => client.mute(chat, action == "mute").await?,
+        "pin" | "unpin" => client.pin(chat, action == "pin").await?,
+        "unread" | "unmark" => client.mark_unread(chat, action == "unread").await?,
+        "hide" => client.hide_thread(chat).await?,
+        "edit" => {
+            let text = args
+                .rest
+                .get(3)
+                .ok_or("usage: act CHAT edit MESSAGE TEXT")?;
+            client.edit(chat, message()?, text).await?
+        }
+        "unsend" => client.unsend(chat, message()?).await?,
+        _ => return Err(format!("no action {action}").into()),
+    }
+    let page = client.chats(None, 20).await?;
+    match page.chats.iter().find(|row| &row.id == chat) {
+        Some(row) => println!(
+            "ok: muted {} pinned {} unread {}",
+            row.muted, row.pinned, row.unread
+        ),
+        None => println!("ok: not among the newest chats"),
+    }
+    Ok(())
+}
+
+/// `people search QUERY|card USER|follow USER|unfollow USER|asking|tray|stories
+/// USER|posts USERNAME`: people, stories and posts, counted rather than
+/// shown (no names). Nothing here marks a story seen.
+async fn people(args: &Args, dir: &Path) -> Result<()> {
+    use crm_chat_instagram::people::Relate;
+    let what = args.rest.first().map(String::as_str).unwrap_or_default();
+    let arg = args.rest.get(1).map(String::as_str).unwrap_or_default();
+    let client = Client::open(dir)?;
+    client.connect().await?;
+    let state = |user: crm_chat_instagram::api::IgUser| {
+        let f = user.friendship_status.unwrap_or_default();
+        format!(
+            "following {} asked {} asks {} private {}",
+            f.following,
+            f.outgoing_request,
+            f.incoming_request,
+            user.is_private.unwrap_or(false)
+        )
+    };
+    match what {
+        "search" => {
+            let found = client.find_people(arg).await?;
+            let exact = found.iter().any(|user| user.username == arg);
+            println!("{} found, the username among them: {exact}", found.len());
+        }
+        "card" => println!("{}", state(client.person(arg).await?)),
+        "follow" | "unfollow" => {
+            let how = if what == "follow" {
+                Relate::Follow
+            } else {
+                Relate::Unfollow
+            };
+            client.relate(arg, how).await?;
+            println!("{}", state(client.person(arg).await?));
+        }
+        "asking" => println!("{} asking", client.follow_requests().await?.len()),
+        "tray" => println!("{} in the stories tray", client.story_tray().await?.len()),
+        "stories" => {
+            let stories = client.stories(arg).await?;
+            let kinds: Vec<i64> = stories.iter().map(|s| s.media_type).collect();
+            println!("{} stories, media types {kinds:?}", stories.len());
+        }
+        "posts" => {
+            let page = client.posts(arg, None).await?;
+            println!("{} posts, more: {}", page.posts.len(), page.next.is_some());
+        }
+        _ => {
+            return Err(
+                "usage: people search|card|follow|unfollow|asking|tray|stories|posts".into(),
+            )
+        }
+    }
+    Ok(())
+}
+
+/// `requests`: the message requests waiting, without opening them.
+async fn requests(dir: &Path) -> Result<()> {
+    let (client, _) = connected(dir).await?;
+    let requests = client.message_requests(15).await?;
+    println!("{} requests", requests.len());
     Ok(())
 }
 

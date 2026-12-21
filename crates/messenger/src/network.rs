@@ -20,13 +20,13 @@
 //!   sendable.
 
 use crm_chat_core::{
-    Account, AuthStep, BackupCheck, BackupMethod, BackupState, ChatPreview, Connection, LiveEvent,
-    MediaKind, Message, NoticeGroup, PushAddress, SendOptions, Upload,
+    Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, ChatPreview, Connection,
+    LiveEvent, MediaKind, Message, NoticeGroup, PushAddress, SendOptions, Upload,
 };
 use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
-    Backup, DialogKind, Error, LoginInput, LoginKind, LoginMethod, LoginPage, Network, Result,
-    WindowLogin,
+    Archive, Backup, DeleteChats, Deletes, DialogKind, Edits, Error, LoginInput, LoginKind,
+    LoginMethod, LoginPage, MarkUnread, Mute, Network, Requests, Result, Typing, WindowLogin,
 };
 
 use crate::page::{valid_id, Accounts};
@@ -154,9 +154,9 @@ impl Network for Accounts {
                     .await?
                     .ok_or_else(|| paste::refused(wanted.name))
             }
-            LoginMethod::Qr | LoginMethod::Phone { .. } => {
-                Err(Error::new("Messenger logs in on Facebook's own page, or with a pasted session"))
-            }
+            LoginMethod::Qr | LoginMethod::Phone { .. } => Err(Error::new(
+                "Messenger logs in on Facebook's own page, or with a pasted session",
+            )),
         }
     }
 
@@ -338,6 +338,129 @@ impl Network for Accounts {
     fn backups(&self) -> Option<&dyn Backup> {
         Some(self)
     }
+
+    fn delete_chats(&self) -> Option<&dyn DeleteChats> {
+        Some(self)
+    }
+
+    fn archive(&self) -> Option<&dyn Archive> {
+        Some(self)
+    }
+
+    fn mute(&self) -> Option<&dyn Mute> {
+        Some(self)
+    }
+
+    fn mark_unread(&self) -> Option<&dyn MarkUnread> {
+        Some(self)
+    }
+
+    fn typing(&self) -> Option<&dyn Typing> {
+        Some(self)
+    }
+
+    fn edits(&self) -> Option<&dyn Edits> {
+        Some(self)
+    }
+
+    fn deletes(&self) -> Option<&dyn Deletes> {
+        Some(self)
+    }
+
+    fn requests(&self) -> Option<&dyn Requests> {
+        Some(self)
+    }
+}
+
+/// Deletes for this account only: the other side keeps the chat.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl DeleteChats for Accounts {
+    async fn delete_chat(&self, id: &str, chat_id: &str, revoke: bool) -> Result<()> {
+        if revoke {
+            return Err(Error::new(
+                "Messenger deletes a chat for you only; the other side keeps theirs",
+            ));
+        }
+        Ok(Accounts::delete_chat(self, id, chat_id).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Archive for Accounts {
+    async fn set_archived(&self, id: &str, chat_id: &str, archived: bool) -> Result<()> {
+        Ok(Accounts::set_archived(self, id, chat_id, archived).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Mute for Accounts {
+    async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<()> {
+        Ok(Accounts::set_muted(self, id, chat_id, muted).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl MarkUnread for Accounts {
+    async fn set_chat_read(&self, id: &str, chat_id: &str, read: bool) -> Result<()> {
+        Ok(Accounts::set_chat_read(self, id, chat_id, read).await?)
+    }
+}
+
+/// Typing only: Messenger has no other activity to tell.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Typing for Accounts {
+    async fn chat_action(&self, id: &str, chat_id: &str, action: Activity) -> Result<()> {
+        match action {
+            Activity::Typing => Ok(Accounts::chat_action(self, id, chat_id, true).await?),
+            Activity::Cancel => Ok(Accounts::chat_action(self, id, chat_id, false).await?),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Edits for Accounts {
+    async fn edit_message(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        text: &str,
+    ) -> Result<Message> {
+        Ok(Accounts::edit_message(self, id, chat_id, message, text).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Deletes for Accounts {
+    async fn delete_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+        revoke: bool,
+    ) -> Result<()> {
+        Ok(Accounts::delete_messages(self, id, chat_id, message_ids, revoke).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Requests for Accounts {
+    async fn message_requests(&self, id: &str) -> Result<Vec<ChatPreview>> {
+        Ok(Accounts::message_requests(self, id).await?)
+    }
+
+    async fn answer_request(&self, id: &str, chat_id: &str, accept: bool) -> Result<()> {
+        Ok(Accounts::answer_request(self, id, chat_id, accept).await?)
+    }
 }
 
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
@@ -414,11 +537,30 @@ mod tests {
         assert_eq!(network.login_kinds(), [LoginKind::Window, LoginKind::Keys]);
         let capabilities = network.capabilities();
         // The page's row for Messenger (`web/src/networks.ts`).
-        assert_eq!(capabilities.page_features(), ["voice"]);
-        for name in ["backup", "loginWindow", "push", "readReceipts", "groups"] {
+        assert_eq!(
+            capabilities.page_features(),
+            [
+                "archive",
+                "mute",
+                "markUnread",
+                "voice",
+                "requests",
+                "deleteChat"
+            ]
+        );
+        for name in [
+            "backup",
+            "loginWindow",
+            "push",
+            "readReceipts",
+            "groups",
+            "edit",
+            "delete",
+            "typing",
+        ] {
             assert!(capabilities.has(name), "{name}");
         }
-        for name in ["pushContent", "edit", "ghost", "silent"] {
+        for name in ["pushContent", "ghost", "silent", "pinChats", "groupAdmin"] {
             assert!(!capabilities.has(name), "{name}");
         }
         let page = network.login_page().expect("a login window");

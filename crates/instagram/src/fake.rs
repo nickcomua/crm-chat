@@ -107,6 +107,11 @@ impl Thread {
 
     /// The thread as a query answers it, with its newest `lines`.
     fn node(&self, lines: usize) -> Value {
+        self.node_in(lines, "INBOX")
+    }
+
+    /// The thread as a query answers it, in `folder`.
+    fn node_in(&self, lines: usize, folder: &str) -> Value {
         let edges: Vec<Value> = self
             .lines
             .iter()
@@ -117,7 +122,7 @@ impl Thread {
         json!({"as_ig_direct_thread": {
             "thread_fbid": self.id, "thread_id": format!("legacy-{}", self.id),
             "last_activity_timestamp_ms": self.at_ms().to_string(),
-            "system_folder": "INBOX",
+            "system_folder": folder,
             "users": [{"id": format!("5{}", self.id), "username": self.name(),
                 "full_name": self.name(),
                 "interop_messaging_user_fbid": format!("7{}", self.id)}],
@@ -154,6 +159,12 @@ struct World {
     /// Until the page is asked for: with a fresh one it takes the login.
     page_mends_login: bool,
     asked: Vec<String>,
+    /// Whom this account follows, of the made-up people.
+    follows: std::collections::BTreeSet<String>,
+    /// Message requests: threads of the `PENDING` folder.
+    requests: Vec<Thread>,
+    /// Every other query and mutation, with its variables.
+    calls: Vec<(String, Value)>,
 }
 
 /// The stand-in. Dropping it leaves its tasks to the test's runtime.
@@ -249,6 +260,9 @@ impl Instagram {
                 refuse_gateway: false,
                 page_mends_login: false,
                 asked: Vec::new(),
+                requests: Vec::new(),
+                calls: Vec::new(),
+                follows: std::collections::BTreeSet::new(),
             })),
             wake: broadcast::channel(256).0,
             port,
@@ -384,6 +398,48 @@ impl Instagram {
         let _ = self.wake.send(None);
     }
 
+    /// What is said from now on is said now, by this machine's clock.
+    pub fn now(&self) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after 1970")
+            .as_millis() as i64;
+        self.world().clock_ms = now;
+    }
+
+    /// A stranger's message request, thread `chat`, waiting.
+    pub fn request(&self, chat: &str, text: &str) {
+        let mut world = self.world();
+        world.clock_ms += 1_000;
+        let at_ms = world.clock_ms;
+        world.requests.push(Thread {
+            id: chat.to_owned(),
+            read_ms: 0,
+            lines: vec![Line {
+                id: format!("mid.request.{chat}"),
+                text: text.to_owned(),
+                at_ms,
+                mine: false,
+            }],
+        });
+    }
+
+    /// The other queries and mutations asked since the last call, with
+    /// their variables.
+    pub fn calls(&self) -> Vec<(String, Value)> {
+        std::mem::take(&mut self.world().calls)
+    }
+
+    /// The thread's messages' texts, oldest first.
+    pub fn texts(&self, chat: &str) -> Vec<String> {
+        self.world()
+            .threads
+            .iter()
+            .find(|thread| thread.id == chat)
+            .map(|thread| thread.lines.iter().map(|line| line.text.clone()).collect())
+            .unwrap_or_default()
+    }
+
     /// Changes until now are no longer kept.
     pub fn forget_changes(&self) {
         let mut world = self.world();
@@ -481,18 +537,65 @@ impl Instagram {
                 "id": MY_INTEROP,
                 "iris_inactive_subscription_uq_seq_id": world.seq.to_string(),
                 "threads_by_folder": list(None)}})
+        } else if name == crate::api::INBOX_PAGE.name && variables["folder"] == "PENDING" {
+            let edges: Vec<Value> = world
+                .requests
+                .iter()
+                .map(|thread| json!({"node": thread.node_in(1, "PENDING")}))
+                .collect();
+            json!({"fetch__SlideMailbox": {"threads_by_folder": {
+                "edges": edges, "page_info": {"has_next_page": false}}}})
         } else if name == crate::api::INBOX_PAGE.name {
             let after = variables["cursor"].as_str().and_then(|c| c.parse().ok());
             json!({"fetch__SlideMailbox": {"threads_by_folder": list(after)}})
-        } else if name == crate::api::THREAD.name {
+        } else if name != crate::api::THREAD.name {
+            world.calls.push((name.clone(), variables.clone()));
+            let thread = |key: &str| variables[key].as_str().unwrap_or_default().to_owned();
+            match name.as_str() {
+                n if n == crate::api::HIDE_THREAD.name => {
+                    let gone = thread("thread_fbid");
+                    world.threads.retain(|kept| kept.id != gone);
+                }
+                n if n == crate::api::ACCEPT_REQUEST.name => {
+                    let accepted = thread("thread_fbid");
+                    if let Some(at) = world.requests.iter().position(|r| r.id == accepted) {
+                        let moved = world.requests.remove(at);
+                        world.threads.push(moved);
+                    }
+                }
+                n if n == crate::api::DELETE_REQUESTS.name => {
+                    let gone = variables["thread_fbids"].to_string();
+                    world
+                        .requests
+                        .retain(|kept| !gone.contains(&format!("\"{}\"", kept.id)));
+                }
+                n if n == crate::api::EDIT_MESSAGE.name => {
+                    let (message, text) = (
+                        thread("target_message_id"),
+                        variables["body"]["sensitive_string_value"].clone(),
+                    );
+                    for line in world.threads.iter_mut().flat_map(|t| &mut t.lines) {
+                        if line.id == message {
+                            line.text = text.as_str().unwrap_or_default().to_owned();
+                        }
+                    }
+                }
+                n if n == crate::api::UNSEND_MESSAGE.name => {
+                    let message = thread("message_id");
+                    for kept in &mut world.threads {
+                        kept.lines.retain(|line| line.id != message);
+                    }
+                }
+                _ => {}
+            }
+            people_data(&mut world, &name, &variables)
+        } else {
             let asked = variables.to_string();
             let thread = world
                 .threads
                 .iter()
                 .find(|thread| asked.contains(&format!("\"{}\"", thread.id)));
             json!({"get_slide_thread_nullable": thread.map(|t| t.node(40))})
-        } else {
-            json!({})
         };
         (200, String::new(), json!({ "data": data }).to_string())
     }
@@ -598,5 +701,120 @@ async fn request(stream: &mut TcpStream) -> (String, String) {
         if read == 0 {
             return (text, String::new());
         }
+    }
+}
+
+/// Made-up people: Carol (`5000`, public, with stories and posts) and Dan
+/// (`5001`, who asked to follow this account).
+fn made_up_user(pk: &str, follows: &std::collections::BTreeSet<String>) -> Value {
+    let (username, name) = match pk {
+        "5000" => ("carol_test", "Carol"),
+        "5001" => ("dan_test", "Dan"),
+        _ => ("someone", ""),
+    };
+    json!({"pk": pk, "id": pk, "username": username, "full_name": name,
+        "profile_pic_url": format!("https://cdn.example/{pk}.jpg?sig=1"),
+        "hd_profile_pic_url_info": {"url": format!("https://cdn.example/{pk}-hd.jpg?sig=1")},
+        "is_private": false,
+        "friendship_status": {"following": follows.contains(pk), "followed_by": false,
+            "outgoing_request": false, "incoming_request": pk == "5001",
+            "blocking": false}})
+}
+
+fn photo(pk: &str, at: i64) -> Value {
+    json!({"pk": pk, "id": format!("{pk}_5000"), "code": format!("C{pk}"), "media_type": 1,
+        "taken_at": at, "original_width": 1080, "original_height": 1350,
+        "image_versions2": {"candidates": [
+            {"url": format!("https://cdn.example/{pk}.jpg?sig=2"), "width": 1080, "height": 1350},
+            {"url": format!("https://cdn.example/{pk}-s.jpg?sig=2"), "width": 320, "height": 400}]}})
+}
+
+fn video(pk: &str, at: i64) -> Value {
+    let mut video = photo(pk, at);
+    video["media_type"] = json!(2);
+    video["video_duration"] = json!(4.6);
+    video["video_versions"] =
+        json!([{"type": 101, "url": format!("https://cdn.example/{pk}.mp4")}]);
+    video
+}
+
+/// What the people, stories and posts queries answer, and what follows do.
+fn people_data(world: &mut World, name: &str, variables: &Value) -> Value {
+    use crate::api;
+    let target = variables["target_user_id"].as_str().unwrap_or_default();
+    match name {
+        n if n == api::TOPSEARCH.name => {
+            let query = variables["data"]["query"].as_str().unwrap_or_default();
+            let users: Vec<Value> = ["5000", "5001"]
+                .iter()
+                .map(|pk| made_up_user(pk, &world.follows))
+                .filter(|user| user["username"].as_str().unwrap_or("").contains(query))
+                .map(|user| json!({"position": 0, "user": user}))
+                .collect();
+            json!({"xdt_api__v1__fbsearch__topsearch_connection": {"users": users,
+                "places": [], "hashtags": []}})
+        }
+        n if n == api::HOVER_CARD.name => {
+            let pk = variables["userID"].as_str().unwrap_or_default();
+            json!({"xig_user_by_igid_v2": {"id": pk,
+                "user_dict": made_up_user(pk, &world.follows)}})
+        }
+        n if n == api::FOLLOW.name => {
+            world.follows.insert(target.to_owned());
+            json!({"xdt_create_friendship": {"friendship_status": {"following": true}}})
+        }
+        n if n == api::UNFOLLOW.name => {
+            world.follows.remove(target);
+            json!({"xdt_destroy_friendship": {"friendship_status": {"following": false}}})
+        }
+        n if n == api::FOLLOW_REQUESTS.name => {
+            let mut dan = made_up_user("5001", &world.follows);
+            dan.as_object_mut()
+                .expect("a user")
+                .remove("friendship_status");
+            json!({"xdt_friendships_pending_users": {"users": {
+                "edges": [{"node": dan}], "page_info": {"has_next_page": false}}}})
+        }
+        n if n == api::STORY_TRAY.name => {
+            json!({"xdt_api__v1__feed__reels_tray": {"broadcasts": [], "tray": [
+                {"__typename": "XDTReelDict", "id": "5000", "reel_type": "user_reel",
+                 "latest_reel_media": 1_797_000_600, "seen": 0,
+                 "user": made_up_user("5000", &world.follows)}]}})
+        }
+        n if n == api::STORIES.name => {
+            let wanted = variables["reel_ids_arr"][0].as_str().unwrap_or_default();
+            let reels: Vec<Value> = (wanted == "5000")
+                .then(|| {
+                    let mut later = video("801", 1_797_000_600);
+                    later["expiring_at"] = json!(1_797_087_000);
+                    let mut first = photo("800", 1_797_000_000);
+                    first["expiring_at"] = json!(1_797_086_400);
+                    json!({"id": "5000", "reel_type": "user_reel",
+                        "user": {"pk": "5000", "id": "5000", "username": "carol_test"},
+                        "items": [later, first]})
+                })
+                .into_iter()
+                .collect();
+            json!({"xdt_api__v1__feed__reels_media": {"reels_media": reels,
+                "unviewable_authors_infos": []}})
+        }
+        n if n == api::PROFILE_POSTS.name => {
+            let first_page = variables["after"].is_null();
+            let edges: Vec<Value> = if first_page && variables["username"] == "carol_test" {
+                let mut album = photo("900", 1_796_000_000);
+                album["media_type"] = json!(8);
+                album["caption"] = json!({"text": "A day out", "pk": "1"});
+                album["carousel_media"] = json!([photo("901", 0), video("902", 0)]);
+                vec![
+                    json!({"node": album, "cursor": null}),
+                    json!({"node": photo("903", 1_795_000_000), "cursor": null}),
+                ]
+            } else {
+                Vec::new()
+            };
+            json!({"xdt_api__v1__feed__user_timeline_graphql_connection": {"edges": edges,
+                "page_info": {"has_next_page": first_page, "end_cursor": "c1"}}})
+        }
+        _ => json!({}),
     }
 }

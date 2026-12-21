@@ -65,6 +65,107 @@ pub const LEAVE_THREAD: Operation = Operation {
     name: "useIGDLeaveChatMutation",
     doc_id: "27243106098639056",
 };
+/// Hides a thread from this account's lists ("Delete chat"): the others
+/// keep it, and a new message brings it back. This and the operations
+/// below are the web client's of 2026-12-21.
+pub const HIDE_THREAD: Operation = Operation {
+    name: "IGDInboxInfoDeleteThreadDialogOffMsysMutation",
+    doc_id: "40587236357587872",
+};
+/// Mutes or unmutes a thread's notifications.
+pub const MUTE_THREAD: Operation = Operation {
+    name: "useIGDMuteThreadMutation",
+    doc_id: "27113115288379422",
+};
+pub const PIN_THREAD: Operation = Operation {
+    name: "useIGDPinThreadMutation",
+    doc_id: "26491513390471063",
+};
+pub const UNPIN_THREAD: Operation = Operation {
+    name: "useIGDUnpinThreadMutation",
+    doc_id: "26719492947719993",
+};
+/// "Mark as unread" and back, in the thread list's menu.
+pub const MARK_UNREAD: Operation = Operation {
+    name: "IGDThreadListActionsMarkUnreadOptionOffMsysMutation",
+    doc_id: "25709394752070378",
+};
+/// Edits a sent text; the web offers it for 15 minutes.
+pub const EDIT_MESSAGE: Operation = Operation {
+    name: "IGDirectEditMessageMutation",
+    doc_id: "28951492551202915",
+};
+/// Unsends a message: it goes for everyone.
+pub const UNSEND_MESSAGE: Operation = Operation {
+    name: "IGDMessageUnsendDialogOffMsysMutation",
+    doc_id: "26948700068153789",
+};
+/// Accepts a message request: the thread moves to the inbox.
+pub const ACCEPT_REQUEST: Operation = Operation {
+    name: "useIGDirectAcceptMessageRequestMutation",
+    doc_id: "36571001125823973",
+};
+/// Deletes message requests; their senders are not told.
+pub const DELETE_REQUESTS: Operation = Operation {
+    name: "IGDBulkDeleteMessageRequestsDialogOffMsysMutation",
+    doc_id: "26489207424084361",
+};
+/// How long the web client offers to edit a sent text.
+pub const EDIT_WINDOW_SECONDS: i64 = 900;
+
+// People, stories and posts: the queries www.instagram.com's search box,
+// profile page, follow requests and stories viewer run (2026-12-21). The
+// stories viewer also sends `PolarisAPIReelSeenMutation` and
+// `PolarisAPIForceStorySeenMutation`; this client never does.
+
+/// The search box's people (`/api/v1/fbsearch/topsearch/`).
+pub const TOPSEARCH: Operation = Operation {
+    name: "PolarisAPITopsearchQuery",
+    doc_id: "40560838120170065",
+};
+/// The card shown over a username: who they are and what this account is
+/// to them.
+pub const HOVER_CARD: Operation = Operation {
+    name: "PolarisUserHoverCardContentV2Query",
+    doc_id: "28949219061332276",
+};
+/// Those who asked to follow this account.
+pub const FOLLOW_REQUESTS: Operation = Operation {
+    name: "PolarisActivityFeedFollowRequestsViewQuery",
+    doc_id: "28906542352288109",
+};
+pub const FOLLOW: Operation = Operation {
+    name: "usePolarisFollowMutation",
+    doc_id: "26508036048874888",
+};
+/// Unfollows, or takes a follow request back.
+pub const UNFOLLOW: Operation = Operation {
+    name: "usePolarisUnfollowMutation",
+    doc_id: "27789106940691111",
+};
+pub const APPROVE_FOLLOW: Operation = Operation {
+    name: "PolarisFollowRequestButtonsApproveMutation",
+    doc_id: "29064527116474163",
+};
+pub const IGNORE_FOLLOW: Operation = Operation {
+    name: "PolarisFollowRequestButtonsIgnoreMutation",
+    doc_id: "29685127434406711",
+};
+/// The stories tray: whom this account sees stories of.
+pub const STORY_TRAY: Operation = Operation {
+    name: "PolarisStoriesV3TrayContainerQuery",
+    doc_id: "38657722893875056",
+};
+/// One person's stories, as `/stories/<username>/` opens them.
+pub const STORIES: Operation = Operation {
+    name: "PolarisStoriesV3ReelPageStandaloneQuery",
+    doc_id: "29794010376906065",
+};
+/// A profile's posts, newest first.
+pub const PROFILE_POSTS: Operation = Operation {
+    name: "PolarisProfilePostsQuery",
+    doc_id: "29516884687930492",
+};
 
 /// Where the requests come from, as the page's router names it.
 pub const CRN: &str = "comet.igweb.PolarisDirectInboxRoute";
@@ -95,6 +196,68 @@ pub struct RenameThreadVariables<'a> {
 #[derive(Serialize)]
 pub struct LeaveThreadVariables<'a> {
     pub thread_fbid: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct HideThreadVariables<'a> {
+    pub should_move_future_requests_to_spam: bool,
+    pub thread_fbid: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct MuteThreadVariables<'a> {
+    /// Seconds muted: -1 for good, 0 to unmute.
+    pub mute_seconds: i64,
+    pub offline_threading_id: &'a str,
+    pub thread_fbid: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct PinThreadVariables<'a> {
+    pub pin: bool,
+    pub thread_fbid: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct MarkUnreadVariables<'a> {
+    /// True marks the thread unread, false takes the mark away.
+    pub marked: bool,
+    pub thread_fbid: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct EditMessageVariables<'a> {
+    pub body: SensitiveString<'a>,
+    pub offline_threading_id: &'a str,
+    pub target_message_id: &'a str,
+    /// The thread's `thread_fbid`.
+    pub thread_id: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct UnsendMessageVariables<'a> {
+    pub message_id: &'a str,
+    pub send_data: UnsendData<'a>,
+}
+
+#[derive(Serialize)]
+pub struct UnsendData<'a> {
+    /// The thread's long legacy id (`thread_id`).
+    pub thread_id: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct AcceptRequestVariables<'a> {
+    /// A professional account's inbox tab; `None` for everyone else.
+    pub ig_inbox_folder: Option<&'a str>,
+    pub offline_threading_id: &'a str,
+    pub thread_fbid: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct DeleteRequestsVariables<'a> {
+    pub should_move_future_requests_to_spam: bool,
+    pub thread_fbids: &'a [&'a str],
 }
 
 #[derive(Debug, Deserialize)]
@@ -136,7 +299,8 @@ impl<'a> InboxVariables<'a> {
 #[derive(Serialize)]
 pub struct InboxPageVariables<'a> {
     pub count: u32,
-    pub cursor: &'a str,
+    /// `None` for a folder's first page.
+    pub cursor: Option<&'a str>,
     /// `INBOX` (the main list), `PENDING` (message requests)…
     pub folder: &'a str,
     /// The mailbox's id: the account's interop id.
@@ -830,4 +994,276 @@ pub(crate) mod tests {
             r#"{"ig_thread_igid":"969165749460935","offline_threading_id":"7538678842823979700","recipient_igids":null,"replied_to_client_context":null,"replied_to_item_id":null,"reply_to_message_id":null,"sampled":null,"text":{"sensitive_string_value":"hi"},"mentions":[],"mentioned_user_ids":[],"commands":null,"forwarded_from_thread_id":null,"is_forwarded_from_own_message":null,"send_attribution":"igd_web_chat_tab:in_thread"}"#
         );
     }
+}
+
+// ---- People, stories and posts ----
+
+#[derive(Serialize)]
+pub struct TopsearchVariables<'a> {
+    pub data: TopsearchData<'a>,
+}
+
+/// What the search box sends (`PolarisAPITopsearch`).
+#[derive(Serialize)]
+pub struct TopsearchData<'a> {
+    pub context: &'a str,
+    pub include_reel: &'a str,
+    pub query: &'a str,
+    pub rank_token: &'a str,
+    pub search_session_id: &'a str,
+    pub search_surface: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct HoverCardVariables<'a> {
+    #[serde(rename = "userID")]
+    pub user_id: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct FollowRequestsVariables {
+    pub _request_data: serde_json::Map<String, serde_json::Value>,
+    pub first: u32,
+}
+
+#[derive(Serialize)]
+pub struct FollowVariables<'a> {
+    pub container_module: &'a str,
+    /// The page's navigation trail; "" when it has none, as the web
+    /// client sends then.
+    pub nav_chain: &'a str,
+    pub target_user_id: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct TargetUserVariables<'a> {
+    pub target_user_id: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct StoryTrayVariables {
+    pub data: StoryTrayData,
+}
+
+#[derive(Serialize)]
+pub struct StoryTrayData {
+    pub is_following_feed: bool,
+    pub reason: &'static str,
+}
+
+#[derive(Serialize)]
+pub struct StoriesVariables<'a> {
+    pub media_id: Option<&'a str>,
+    pub reel_ids_arr: [&'a str; 1],
+    #[serde(rename = "__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider")]
+    pub community_notes: bool,
+    #[serde(rename = "__relay_internal__pv__PolarisLegalReportEnabledrelayprovider")]
+    pub legal_report: bool,
+}
+
+#[derive(Serialize)]
+pub struct ProfilePostsVariables<'a> {
+    pub after: Option<&'a str>,
+    pub before: Option<&'a str>,
+    pub data: ProfilePostsData,
+    pub first: u32,
+    pub last: Option<u32>,
+    pub username: &'a str,
+    #[serde(rename = "__relay_internal__pv__PolarisProductTagIndicatorEnabledrelayprovider")]
+    pub product_tags: bool,
+    #[serde(rename = "__relay_internal__pv__PolarisLinksInMediaEnabledrelayprovider")]
+    pub links_in_media: bool,
+    #[serde(rename = "__relay_internal__pv__PolarisMultiCaptionCarouselEnabledrelayprovider")]
+    pub multi_caption: bool,
+    #[serde(rename = "__relay_internal__pv__PolarisShortDramaEnabledrelayprovider")]
+    pub short_drama: bool,
+    #[serde(rename = "__relay_internal__pv__PolarisFeaturesViewCountEnabledrelayprovider")]
+    pub view_count: bool,
+    #[serde(rename = "__relay_internal__pv__PolarisSEOIsCrawlerrelayprovider")]
+    pub crawler: bool,
+    #[serde(rename = "__relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider")]
+    pub threads_comments: bool,
+    #[serde(rename = "__relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider")]
+    pub reco_debug: bool,
+}
+
+#[derive(Serialize)]
+pub struct ProfilePostsData {
+    pub count: u32,
+    pub include_reel_media_seen_timestamp: bool,
+    pub include_relationship_info: bool,
+    pub latest_besties_reel_media: bool,
+    pub latest_reel_media: bool,
+}
+
+/// Someone as the profile, search and stories queries name them.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct IgUser {
+    pub pk: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub full_name: Option<String>,
+    #[serde(default)]
+    pub profile_pic_url: Option<String>,
+    #[serde(default)]
+    pub hd_profile_pic_url_info: Option<UrlInfo>,
+    #[serde(default)]
+    pub is_private: Option<bool>,
+    #[serde(default)]
+    pub friendship_status: Option<Friendship>,
+    #[serde(default)]
+    pub interop_messaging_user_fbid: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct UrlInfo {
+    pub url: String,
+}
+
+/// What this account is to someone.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Friendship {
+    pub following: bool,
+    pub followed_by: bool,
+    pub outgoing_request: bool,
+    pub incoming_request: bool,
+    pub blocking: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TopsearchResponse {
+    #[serde(rename = "xdt_api__v1__fbsearch__topsearch_connection")]
+    pub found: Option<Topsearch>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Topsearch {
+    #[serde(default)]
+    pub users: Vec<RankedUser>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RankedUser {
+    pub user: IgUser,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct HoverCardResponse {
+    pub xig_user_by_igid_v2: Option<HoverCardUser>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct HoverCardUser {
+    pub user_dict: IgUser,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FollowRequestsResponse {
+    pub xdt_friendships_pending_users: Option<PendingUsers>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PendingUsers {
+    pub users: Connection<IgUser>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StoryTrayResponse {
+    #[serde(rename = "xdt_api__v1__feed__reels_tray")]
+    pub tray: Option<StoryTray>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StoryTray {
+    #[serde(default)]
+    pub tray: Vec<Reel>,
+}
+
+/// Someone's stories: the tray's row, or the viewer's reel with its items.
+#[derive(Debug, Deserialize)]
+pub struct Reel {
+    #[serde(default)]
+    pub reel_type: Option<String>,
+    #[serde(default)]
+    pub latest_reel_media: Option<i64>,
+    pub user: IgUser,
+    #[serde(default)]
+    pub items: Vec<MediaItem>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StoriesResponse {
+    #[serde(rename = "xdt_api__v1__feed__reels_media")]
+    pub reels: Option<ReelsMedia>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReelsMedia {
+    #[serde(default)]
+    pub reels_media: Vec<Reel>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProfilePostsResponse {
+    #[serde(rename = "xdt_api__v1__feed__user_timeline_graphql_connection")]
+    pub posts: Option<Connection<MediaItem>>,
+}
+
+/// A photo, video or album of a post or story (`XDTMediaDict`).
+#[derive(Debug, Clone, Deserialize)]
+pub struct MediaItem {
+    pub pk: String,
+    #[serde(default)]
+    pub code: Option<String>,
+    /// 1 a photo, 2 a video, 8 an album.
+    #[serde(default)]
+    pub media_type: i64,
+    #[serde(default)]
+    pub taken_at: i64,
+    #[serde(default)]
+    pub expiring_at: Option<i64>,
+    #[serde(default)]
+    pub image_versions2: Option<Candidates>,
+    #[serde(default)]
+    pub video_versions: Option<Vec<VideoVersion>>,
+    #[serde(default)]
+    pub video_duration: Option<f64>,
+    #[serde(default)]
+    pub original_width: Option<i64>,
+    #[serde(default)]
+    pub original_height: Option<i64>,
+    #[serde(default)]
+    pub caption: Option<Caption>,
+    #[serde(default)]
+    pub carousel_media: Option<Vec<MediaItem>>,
+    #[serde(default)]
+    pub can_reply: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Candidates {
+    #[serde(default)]
+    pub candidates: Vec<Candidate>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Candidate {
+    pub url: String,
+    #[serde(default)]
+    pub width: i64,
+    #[serde(default)]
+    pub height: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct VideoVersion {
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Caption {
+    #[serde(default)]
+    pub text: String,
 }
