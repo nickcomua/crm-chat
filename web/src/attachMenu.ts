@@ -28,7 +28,8 @@ import type { Html } from 'effect/ui/html'
 import { ATTACH_KEYS, type AttachKey } from './attach'
 import { openCamera } from './cameraView'
 import type { Chat } from './generated/core'
-import { attachIcon, cameraIcon, fileIcon, photoIcon } from './icons'
+import { attachIcon, cameraIcon, fileIcon, musicIcon, photoIcon } from './icons'
+import { openLibrary } from './libraryUpdates'
 import type { Model } from './main'
 import { Message } from './message'
 import { canHere } from './networks'
@@ -73,7 +74,13 @@ const ENTRIES: Partial<Record<AttachKey, AttachEntry>> = {
     files: {},
   },
 
-  // music
+  // The music library, to choose a song from (libraryView.ts); music files
+  // on the device are chosen there too.
+  music: {
+    label: 'Music',
+    icon: h => musicIcon(h),
+    run: $ => openLibrary($, Option.getOrUndefined($.model.maybeOpenChatId)),
+  },
 
   poll: {
     label: 'Poll',

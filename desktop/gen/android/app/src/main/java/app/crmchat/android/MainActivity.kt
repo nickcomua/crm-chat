@@ -45,6 +45,7 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     picker = MediaPicker(this)
+    PlaybackService.onButton = ::tellMediaButton
     // Android draws the app edge to edge (enforced from Android 15 at this
     // targetSdk), and the page has no safe-area layout. Keep the web view
     // clear of the status and navigation bars, the display cutout and the
@@ -247,6 +248,41 @@ class MainActivity : TauriActivity() {
     super.onStop()
   }
 
+  /**
+   * wry pauses the WebView with the activity, which would stop the page's
+   * player; while it plays, the page goes on (PlaybackService.kt keeps the
+   * app running for it).
+   */
+  override fun onPause() {
+    super.onPause()
+    if (PlaybackService.isPlaying) {
+      page?.onResume()
+    }
+  }
+
+  override fun onDestroy() {
+    // The page and its player go with the activity.
+    if (isFinishing) {
+      PlaybackService.onButton = null
+      PlaybackService.close(this)
+    }
+    super.onDestroy()
+  }
+
+  /** A media button (the notification, the lock screen, a headset). */
+  private fun tellMediaButton(action: String, to: Double?) {
+    val detail = JSONObject().put("action", action)
+    if (to != null) {
+      detail.put("to", to)
+    }
+    runOnUiThread {
+      page?.evaluateJavascript(
+        "document.dispatchEvent(new CustomEvent('crm:media', { detail: $detail }))",
+        null,
+      )
+    }
+  }
+
   private fun tellPage(visible: Boolean) {
     page?.evaluateJavascript(
       "document.dispatchEvent(new CustomEvent('crm:app', { detail: $visible }))",
@@ -345,6 +381,21 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun showKeyboard() {
       runOnUiThread { showKeyboard(KEYBOARD_TRIES) }
+    }
+
+    /**
+     * What the page's player plays, for Android's media controls
+     * (web/src/nowPlaying.ts, PlaybackService.kt).
+     */
+    @JavascriptInterface
+    fun nowPlaying(playing: String) {
+      runOnUiThread { PlaybackService.update(applicationContext, playing) }
+    }
+
+    /** The page's player closed. */
+    @JavascriptInterface
+    fun nothingPlaying() {
+      runOnUiThread { PlaybackService.close(applicationContext) }
     }
 
     /** Streamer mode: hides the app from screenshots and screen capture. */

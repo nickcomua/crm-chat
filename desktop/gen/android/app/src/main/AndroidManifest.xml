@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <!-- Music that plays on while the app is away (PlaybackService.kt). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- FCM pushes through Play Services (FcmReceiver.kt). -->
     <uses-permission android:name="com.google.android.c2dm.permission.RECEIVE" />
     <!-- FcmTokens.kt binds to Play Services' registration service. -->
@@ -94,6 +96,10 @@
             android:name=".PushWork"
             android:exported="false"
             android:foregroundServiceType="remoteMessaging" />
+        <service
+            android:name=".PlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
 
         <provider
           android:name="androidx.core.content.FileProvider"

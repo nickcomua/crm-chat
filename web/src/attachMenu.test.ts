@@ -46,9 +46,15 @@ const keys = (model: Model, chat: Chat) =>
   attachEntries(model, chat).map(({ key }) => key)
 
 test('entries show only where the chat takes them, in one order', () => {
-  expect(keys(openIn(team), team)).toEqual(['photo', 'camera', 'file', 'poll'])
+  expect(keys(openIn(team), team)).toEqual([
+    'photo',
+    'camera',
+    'file',
+    'music',
+    'poll',
+  ])
   // Telegram takes no polls in a private chat; TikTok has none.
-  expect(keys(openIn(ann), ann)).toEqual(['photo', 'camera', 'file'])
+  expect(keys(openIn(ann), ann)).toEqual(['photo', 'camera', 'file', 'music'])
   expect(keys(openIn(team, 'tiktok'), team)).not.toContain('poll')
 })
 

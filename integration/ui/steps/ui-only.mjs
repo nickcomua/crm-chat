@@ -18,6 +18,9 @@ import { parseKind, parseMsg, showMsg } from '../sentence.mjs'
 import { DEFAULT, Skip, eventually, stays } from '../world.mjs'
 import { bubbleOf, chatLayout, openProfileTab, sendKind } from './shared.mjs'
 
+/** The music library's dialog. */
+const library = w => w.page.locator('.tg-library')
+
 /** A binding not written yet: fails when it runs. */
 export const pending = reason => {
   const run = () => {
@@ -511,6 +514,75 @@ export const uiOnly = [
       const text = (await w.page.locator('.tg-attach-menu').textContent()) ?? ''
       return wanted.every(entry => text.includes(entry)) ? true : { seen: text }
     }, `the attach menu offers ${wanted.join(', ')}`)
+  }],
+  // The music library (web/src/libraryView.ts).
+  [/^A opens the music library$/u, async w => {
+    await w.page.getByRole('button', { name: 'Menu', exact: true }).first().click()
+    await w.page.getByRole('button', { name: 'Music', exact: true }).first().click()
+    await library(w).waitFor({ timeout: DEFAULT })
+  }],
+  [/^A closes the music library$/u, async w => w.page.getByRole('button', { name: 'Close music' }).click()],
+  [/^A adds a song from the device to the library$/u, async w => {
+    const sample = await w.world('sample', { kind: 'audio' })
+    const path = join(w.options.profile, `from-device-${sample.name}`)
+    await writeFile(path, Buffer.from(sample.data, 'base64'))
+    await library(w).locator('input[data-songs]').setInputFiles([path])
+    await library(w).locator('.tg-song').first().waitFor({ timeout: DEFAULT })
+  }],
+  [/^A adds B's music file to the library$/u, async w => {
+    const bubble = await eventually(DEFAULT, async () => (await w.thread()).messages.findLast(m => !m.mine), "B's music file")
+    await w.messageMenu(bubble.id)
+    await w.page.getByRole('menuitem', { name: 'Add to library', exact: true }).click()
+    await w.page.getByText(/Added to your library|in your library already/).first().waitFor({ timeout: DEFAULT })
+  }],
+  [/^the library is empty$/u, async w => library(w).getByText(/^No music yet/).waitFor({ timeout: DEFAULT })],
+  [/^the library lists (\d+) songs?$/u, async (w, a) => eventually(DEFAULT, async () => {
+    const seen = await library(w).locator('.tg-song').count()
+    return seen === Number(a.text(0)) ? true : { seen }
+  }, `the library lists ${a.text(0)}`)],
+  [/^the library says how much space it takes$/u, async w => library(w).getByText(/^1 song · [\d.]+ [KM]B on this device$/).waitFor({ timeout: DEFAULT })],
+  [/^A plays the library's first song$/u, async w => library(w).getByRole('button', { name: /^Play (?!all)/ }).first().click()],
+  [/^the library's first song plays$/u, async w => {
+    await library(w).getByRole('button', { name: /^Pause / }).first().waitFor({ timeout: DEFAULT })
+    // The bar's clock moves: the sound itself plays. The sample is short,
+    // so it may have ended by the time it is looked at.
+    const clock = async () => (await w.page.getByRole('region', { name: 'Player' }).textContent()) ?? ''
+    await eventually(DEFAULT, async () => {
+      const seen = await clock()
+      return /Audio · 0:0[1-9]/u.test(seen) ? true : { seen }
+    }, 'the song moves on')
+  }],
+  [/^A searches the library for "([^"]*)"$/u, async (w, a) => library(w).getByLabel('Search music').fill(a.text(0))],
+  [/^A makes the playlist "([^"]*)" with the library's first song$/u, async (w, a) => {
+    await library(w).getByRole('button', { name: /^More for / }).first().click()
+    const panel = w.page.locator('.tg-library-panel')
+    await panel.getByRole('menuitem', { name: 'Playlists', exact: true }).click()
+    await panel.getByRole('menuitem', { name: 'New playlist', exact: true }).click()
+    await panel.getByLabel('Playlist name').fill(a.text(0))
+    await panel.getByRole('button', { name: 'Create', exact: true }).click()
+  }],
+  [/^A opens the playlist "([^"]*)"$/u, async (w, a) => library(w).getByRole('button', { name: a.text(0), exact: true }).click()],
+  [/^A adds the link "([^"]*)" to the library$/u, async (w, a) => {
+    await library(w).getByRole('button', { name: 'Add a link', exact: true }).click()
+    const panel = w.page.locator('.tg-library-panel')
+    await panel.getByLabel('Link to a song').fill(a.text(0))
+    await panel.getByRole('button', { name: 'Add', exact: true }).click()
+  }],
+  [/^the library does not take the link$/u, async w => {
+    await w.page.getByText(/^Links to YouTube/).first().waitFor({ timeout: DEFAULT })
+    if ((await library(w).locator('.tg-song').count()) !== 0) throw new Error('the link was added')
+  }],
+  [/^A chooses the library's first song in the attach menu$/u, async w => {
+    await w.page.locator('.tg-attach').click()
+    await w.page.locator('.tg-attach-menu').getByRole('menuitem', { name: 'Music', exact: true }).click()
+    await library(w).getByRole('button', { name: /^Send / }).first().click()
+    await w.page.locator('.tg-send-preview').waitFor({ timeout: DEFAULT })
+  }],
+  [/^A removes the library's first song$/u, async w => {
+    await library(w).getByRole('button', { name: /^More for / }).first().click()
+    const panel = w.page.locator('.tg-library-panel')
+    await panel.getByRole('menuitem', { name: 'Remove', exact: true }).click()
+    await panel.getByRole('button', { name: 'Remove', exact: true }).click()
   }],
   [/^A picks 2 photos and types the caption "([^"]*)"$/u, async (w, a) => {
     const sample = await w.world('sample', { kind: 'photo' })

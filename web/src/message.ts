@@ -19,6 +19,7 @@ import {
 } from './chatFace'
 import { cloneMessages } from './cloneLoginSchema'
 import { joinMessages } from './joinLink'
+import { libraryMessages } from './library'
 import { linkMediaMessages } from './linkMedia'
 import { LoginMethod } from './login'
 import { messageInfoMessages } from './messageInfo'
@@ -62,6 +63,20 @@ export const Message = UiSchema.TaggedEnum({
   // The camera (camera.ts), and the files about to be sent (sendPreview.ts).
   ...cameraMessages,
   ...sendPreviewMessages,
+  // The music library (library.ts), and the system's media buttons
+  // (nowPlaying.ts).
+  ...libraryMessages,
+  PressedSystemMedia: {
+    action: Schema.Literals([
+      'play',
+      'pause',
+      'previous',
+      'next',
+      'stop',
+      'seek',
+    ]),
+    to: Schema.optional(Schema.Number),
+  },
   // Polls (poll.ts), and sending without sound or scheduled (scheduled.ts).
   ...pollMessages,
   // Links' play and download buttons (linkMedia.ts).

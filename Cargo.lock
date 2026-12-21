@@ -967,6 +967,7 @@ dependencies = [
  "crm-chat-telegram",
  "crm-chat-tiktok",
  "crm-chat-whatsapp",
+ "gtk",
  "jni",
  "serde",
  "serde_json",

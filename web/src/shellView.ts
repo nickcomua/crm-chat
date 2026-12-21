@@ -35,6 +35,7 @@ import {
   logOutIcon,
   moonIcon,
   moreIcon,
+  musicIcon,
   networkIcon,
   phoneIcon,
   pinIcon,
@@ -1048,6 +1049,13 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                               h,
                             )
                           : null,
+                        // The music library (libraryView.ts).
+                        menuButton(
+                          musicIcon(h),
+                          'Music',
+                          Message.ClickedLibrary(),
+                          h,
+                        ),
                         menuButton(
                           settingsIcon(h),
                           'Settings',

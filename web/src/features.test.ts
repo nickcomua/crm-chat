@@ -64,6 +64,7 @@ import {
   lineIn,
   toggleReaction,
 } from './main'
+import { NowPlaying } from './nowPlaying'
 import { adjacentTrack } from './player'
 import { RecordButton } from './recordButton'
 import { PlayRoundVideo } from './roundVideo'
@@ -1616,6 +1617,19 @@ test('the viewer plays a video in its own player, and stops the voice playing', 
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expectMount(
+        NowPlaying({
+          title: 'Voice message',
+          artist: 'Ann',
+          cover: '',
+          playing: true,
+          time: 1,
+          duration: 4,
+          rate: 1,
+          previous: false,
+          next: true,
+        }),
+      )
+      .expectMount(
         PlayAudio({ src: '', playing: true, seekAt: 0, seekNonce: 0, rate: 1 }),
       )
       // Its timeline moves the picture while dragged (viewerVideo.ts).
@@ -1965,6 +1979,19 @@ test("the player bar shows what plays, as Telegram's", () => {
       .expectMount(SwipeGestures({ back: true, reply: true }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
+      .expectMount(
+        NowPlaying({
+          title: 'Voice message',
+          artist: 'Ann',
+          cover: '',
+          playing: true,
+          time: 1,
+          duration: 4,
+          rate: 1,
+          previous: true,
+          next: false,
+        }),
+      )
       .expectMount(
         PlayAudio({
           src: '',

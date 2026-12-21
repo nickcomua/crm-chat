@@ -154,6 +154,34 @@ export const musicIcon = <Message>(h: Html.H<Message>) =>
     'M9 17.5V5.5l10-2v12M9 17.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM19 15.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z',
   )
 
+export const plusIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M12 5.5v13M5.5 12h13', 'size-4')
+
+export const linkIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1',
+  )
+
+export const shuffleIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4 7h2.5c1.5 0 2.8.7 3.7 2l3.6 6c.9 1.3 2.2 2 3.7 2H20M4 17h2.5c1.5 0 2.8-.7 3.7-2M13.8 9c.9-1.3 2.2-2 3.7-2H20M17.5 4.5 20 7l-2.5 2.5M17.5 14.5 20 17l-2.5 2.5',
+  )
+
+export const repeatIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4.5 12V10a3 3 0 0 1 3-3h12M17 4.5 19.5 7 17 9.5M19.5 12v2a3 3 0 0 1-3 3h-12M7 19.5 4.5 17 7 14.5',
+  )
+
+/** What plays next, and playlists: lines and a note. */
+export const queueIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4 6.5h16M4 11.5h9M4 16.5h6M20 10.5v7M20 17.5a2 2 0 1 1-4 0 2 2 0 0 1 4 0z',
+  )
+
 export const switchCameraIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(
     h,

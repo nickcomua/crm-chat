@@ -59,6 +59,9 @@ import * as Details from './details'
 import { diag } from './diag'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
+import { LibraryState, initialLibrary } from './library'
+import * as Library from './libraryUpdates'
+import { libraryDialog } from './libraryView'
 import {
   LinkMediaState,
   initialLinkMedia,
@@ -84,6 +87,7 @@ import {
   canHere,
   networkName,
 } from './networks'
+import { NowPlaying } from './nowPlaying'
 import * as Overlays from './overlays'
 import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
 import { PollState, initialPolls } from './poll'
@@ -182,6 +186,8 @@ export const Model = Schema.Struct({
   // with their caption (sendPreviewView.ts).
   camera: CameraState,
   sendPreview: SendPreviewState,
+  // The music library (library.ts).
+  library: LibraryState,
   // Polls: ticks before Vote, the new-poll dialog (pollView.ts).
   polls: PollState,
   // The Send button's menu, the schedule picker and a chat's scheduled
@@ -624,10 +630,23 @@ const selectAccount = (
       maybeOpenChatId: Option.none(),
       ...closedMenus,
       ...leftChat,
-      audio: Option.none(),
+      // Another account's message stops; the library's song plays on.
+      audio: audio =>
+        Option.filter(audio, ({ track }) => Library.isSong(track)),
       viewer: Option.none(),
     }),
   )
+
+/** Opens a chat of any account, with that account selected. */
+const openAnyChat = (
+  $: Component.Step<Model, Message, never>,
+  id: string,
+): Component.Step<Model, Message, never> => {
+  const owner = accountOfChat($.model.accounts, id)
+  return owner === undefined || owner.id === $.model.selectedAccountId
+    ? openChatStep($, id)
+    : openChatStep(selectAccount($, owner.id), id)
+}
 
 /** What belongs to the open chat and goes when another one opens. */
 const leftChat = {
@@ -1834,12 +1853,42 @@ const previewFiles = (
   return $.evolve({
     attachMenu: Option.none(),
     camera: Option.none(),
+    library: library => ({
+      ...library,
+      open: false,
+      sendTo: Option.none(),
+    }),
   }).run(
     SendPreview.OpenSendPreview.make({
       chatId: model.maybeOpenChatId.value,
       files,
     }),
   )
+}
+
+/** Where the player reads a track: a message's file, or the library's. */
+const audioSource = (model: Model, track: AudioTrack): string =>
+  Library.isSong(track)
+    ? model.library.source.id === track.messageId
+      ? model.library.source.url
+      : ''
+    : playableUrl(model.files[fileKey(model.selectedAccountId, track.fileId)])
+
+/** What the system's controls say of the player (nowPlaying.ts). */
+const nowPlayingArgs = (model: Model, { track, ...player }: Player) => {
+  const song = Library.playingSong(model)
+  const voice = track.kind !== 'audio'
+  return {
+    title: song?.title ?? (voice ? 'Voice message' : (track.title ?? 'Audio')),
+    artist: song?.artist ?? (voice ? (track.title ?? '') : ''),
+    cover: song?.cover ?? '',
+    playing: player.playing,
+    time: player.time,
+    duration: player.duration > 0 ? player.duration : track.duration,
+    rate: model.playbackRate,
+    previous: adjacentTrack(model, track, -1) !== undefined,
+    next: adjacentTrack(model, track, 1) !== undefined,
+  }
 }
 
 /** Whether ghost mode is on for a chat: everywhere, or in that chat. */
@@ -1935,14 +1984,35 @@ const startTrack = (
   track: AudioTrack,
   fraction: number,
 ): Component.Step<Model, Message, never> =>
-  retryFiles(
-    reportPlayed(
-      $.evolve({ audio: Option.some(newPlayer(track, fraction)) }),
-      track,
-    ),
-    $.model.selectedAccountId,
-    [{ fileId: track.fileId, mime: track.mime }],
-  )
+  Library.isSong(track)
+    ? Library.loadSong(
+        $.evolve({
+          audio: Option.some(newPlayer(track, fraction)),
+          roundVideo: Option.none(),
+        }),
+        track,
+      )
+    : retryFiles(
+        reportPlayed(
+          $.evolve({ audio: Option.some(newPlayer(track, fraction)) }),
+          track,
+        ),
+        $.model.selectedAccountId,
+        [{ fileId: track.fileId, mime: track.mime }],
+      )
+
+/** The track after (1) or before (-1) the one in the player. */
+const stepPlayer = (
+  $: Component.Step<Model, Message, never>,
+  step: number,
+): Component.Step<Model, Message, never> =>
+  Option.match($.model.audio, {
+    onNone: () => $,
+    onSome: current => {
+      const next = adjacentTrack($.model, current.track, step)
+      return next === undefined ? $ : startTrack($, next, 0)
+    },
+  })
 
 /** A message's line, in its thread or in its chat's open profile. */
 const lineOf = (
@@ -3081,6 +3151,13 @@ export const update = AppDef.update({
   // sendPreviewView.ts).
   ...Camera.cameraUpdates(previewFiles),
   ...SendPreview.sendPreviewUpdates(sendFiles),
+  // The music library (libraryUpdates.ts).
+  ...Library.libraryUpdates({
+    openChat: openAnyChat,
+    preview: previewFiles,
+    play: startTrack,
+    lineOf,
+  }),
   // Polls (pollView.ts), the Send button's menu and scheduled messages
   // (schedule.ts).
   ...Polls.pollUpdates,
@@ -3309,12 +3386,7 @@ export const update = AppDef.update({
   },
   // Every account's chats share the list: one of another account's opens
   // with that account selected.
-  ClickedChat: ($, { id }) => {
-    const owner = accountOfChat($.model.accounts, id)
-    return owner === undefined || owner.id === $.model.selectedAccountId
-      ? openChatStep($, id)
-      : openChatStep(selectAccount($, owner.id), id)
-  },
+  ClickedChat: ($, { id }) => openAnyChat($, id),
   ClickedSavedMessages: $ => {
     const { model } = $
     const saved = Option.flatMap(
@@ -3713,10 +3785,16 @@ export const update = AppDef.update({
           return $
         }
         // A voice message plays on into the next, audio into the next
-        // audio file, as in Telegram.
-        const next = ended
-          ? adjacentTrack($.model, current.track, 1)
-          : undefined
+        // audio file, as in Telegram; the library's by its queue.
+        const next = !ended
+          ? undefined
+          : Library.isSong(current.track) && $.model.library.repeat === 'one'
+            ? current.track
+            : adjacentTrack($.model, current.track, 1)
+        if (next !== undefined && sameTrack(next, current.track)) {
+          // The one song again: its player is there already.
+          return $.evolve({ audio: Option.some(seekPlayer(current, 0)) })
+        }
         return next !== undefined
           ? startTrack($, next, 0)
           : $.evolve({
@@ -3752,25 +3830,51 @@ export const update = AppDef.update({
       playbackRate: PLAYBACK_RATES[(at + 1) % PLAYBACK_RATES.length] ?? 1,
     })
   },
-  ClickedPlayerStep: ($, { step }) =>
-    Option.match($.model.audio, {
-      onNone: () => $,
-      onSome: current => {
-        const next = adjacentTrack($.model, current.track, step)
-        return next === undefined ? $ : startTrack($, next, 0)
-      },
-    }),
+  ClickedPlayerStep: ($, { step }) => stepPlayer($, step),
+  // The notification's, the lock screen's or a headset's buttons.
+  PressedSystemMedia: ($, { action, to }) => {
+    const current = Option.getOrUndefined($.model.audio)
+    if (current === undefined) {
+      return $
+    }
+    switch (action) {
+      case 'play':
+      case 'pause':
+        return $.evolve({
+          audio: Option.some({ ...current, playing: action === 'play' }),
+        })
+      case 'previous':
+        return stepPlayer($, -1)
+      case 'next':
+        return stepPlayer($, 1)
+      case 'stop':
+        return $.evolve({ audio: Option.none() })
+      case 'seek': {
+        const length = current.duration || current.track.duration
+        return length > 0 && to !== undefined
+          ? $.evolve({
+              audio: Option.some({
+                ...seekPlayer(current, Math.min(1, Math.max(0, to / length))),
+                playing: current.playing,
+              }),
+            })
+          : $
+      }
+    }
+  },
   ClickedPlayerTitle: $ =>
     Option.match(currentPlayer($.model), {
       onNone: () => $,
       onSome: ({ track }) =>
-        jumpTo(
-          Option.contains($.model.maybeOpenChatId, track.chatId)
-            ? $
-            : openChatStep($.evolve({ query: '' }), track.chatId, false),
-          track.chatId,
-          track.messageId,
-        ),
+        Library.isSong(track)
+          ? Library.openLibrary($)
+          : jumpTo(
+              Option.contains($.model.maybeOpenChatId, track.chatId)
+                ? $
+                : openChatStep($.evolve({ query: '' }), track.chatId, false),
+              track.chatId,
+              track.messageId,
+            ),
     }),
   ClickedViewMedia: ($, { chatId, messageId }) =>
     viewMedia($.evolve(closedMenus), chatId, messageId),
@@ -5632,6 +5736,7 @@ export const initialModel: Model = {
   attachMenu: Option.none(),
   camera: Option.none(),
   sendPreview: Option.none(),
+  library: initialLibrary,
   polls: initialPolls,
   linkMedia: initialLinkMedia,
   schedule: initialSchedule,
@@ -5822,6 +5927,10 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(model.viewer)) {
     return Option.some(Message.ClosedViewer())
   }
+  const overAll = Library.libraryBack(model)
+  if (Option.isSome(overAll)) {
+    return overAll
+  }
   if (Option.isSome(model.profile)) {
     return Option.some(Message.ClosedProfile())
   }
@@ -5987,6 +6096,7 @@ export const view = (h: Html.H<Message>, model: Model) =>
             Overlays.noticeToast(model, h),
             Camera.cameraDialog(model, h),
             SendPreview.sendPreviewDialog(model, h),
+            libraryDialog(model, h),
             Polls.pollDialog(model, h),
             Polls.stopPollDialog(model, h),
             Scheduling.sendMenu(model, h),
@@ -5998,28 +6108,33 @@ export const view = (h: Html.H<Message>, model: Model) =>
         onNone: () => null,
         onSome: audio =>
           h.div
-            .key(`player:${audio.track.chatId}/${audio.track.messageId}`)
+            .key('player')
             .attr('hidden', '')
             .onMount(
-              PlayAudio({
-                src: playableUrl(
-                  model.files[
-                    fileKey(model.selectedAccountId, audio.track.fileId)
-                  ],
-                ),
-                playing: audio.playing,
-                seekAt: audio.seekAt,
-                seekNonce: audio.seekNonce,
-                rate: model.playbackRate,
-              }).pipe(
-                Mount.map(state =>
-                  Message.ReportedAudio({
-                    ...state,
-                    chatId: audio.track.chatId,
-                    messageId: audio.track.messageId,
-                  }),
-                ),
+              NowPlaying(nowPlayingArgs(model, audio)).pipe(
+                Mount.map(button => Message.PressedSystemMedia(button)),
               ),
+            )
+            .children(
+              h.div
+                .key(`player:${audio.track.chatId}/${audio.track.messageId}`)
+                .onMount(
+                  PlayAudio({
+                    src: audioSource(model, audio.track),
+                    playing: audio.playing,
+                    seekAt: audio.seekAt,
+                    seekNonce: audio.seekNonce,
+                    rate: model.playbackRate,
+                  }).pipe(
+                    Mount.map(state =>
+                      Message.ReportedAudio({
+                        ...state,
+                        chatId: audio.track.chatId,
+                        messageId: audio.track.messageId,
+                      }),
+                    ),
+                  ),
+                ),
             ),
       }),
     )

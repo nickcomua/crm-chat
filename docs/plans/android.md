@@ -341,6 +341,17 @@ only, never contents. Read them with
 
     adb logcat -s RustStdoutStderr CrmChatPage | grep crm-chat:
 
+## Picking, the camera and playback
+
+- `MediaPicker.kt` answers the page's file inputs that take only photos and
+  videos with Android's photo picker (several, in the order picked; no
+  permission), and those with `capture` with the camera app, which writes to
+  a file of the app's (`FileProvider`). Everything else keeps wry's picker.
+- `PlaybackService.kt` shows what the page plays as a media notification and
+  keeps the app running for it (`docs/plans/music-library.md`).
+- The page asks for the keyboard when a message is chosen to answer or edit
+  (`showKeyboard` in `MainActivity.kt`).
+
 ## A dead renderer
 
 The WebView draws the page in a renderer process of its own. When that
