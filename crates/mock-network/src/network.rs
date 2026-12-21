@@ -23,8 +23,8 @@ use crm_chat_core::{
 use crm_chat_network::capabilities::*;
 use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
-    notices, DialogKind, Error, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, Network, Result,
-    WindowLogin,
+    notices, DialogKind, Error, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, Network,
+    Result, WindowLogin,
 };
 use tokio::sync::Notify;
 
@@ -1333,6 +1333,12 @@ impl Network for MockNetwork {
     fn requests(&self) -> Option<&dyn Requests> {
         Some(self)
     }
+    fn people(&self) -> Option<&dyn crm_chat_network::People> {
+        Some(self)
+    }
+    fn match_contact(&self) -> Option<&dyn crm_chat_network::MatchContacts> {
+        Some(self)
+    }
 }
 
 #[async_trait]
@@ -1373,15 +1379,38 @@ impl DeleteChats for MockNetwork {
     async fn delete_chat(&self, id: &str, chat_id: &str, revoke: bool) -> Result<()> {
         let (key, _) = self.chat(id, chat_id)?;
         self.write(|state| {
-            let kind = state.chat(&key)?.kind;
+            let chat = state.chat(&key)?;
+            let (kind, owner) = (chat.kind, chat.owner == A);
+            // As the chat's row says (`can_delete_for_all`).
+            if revoke && kind != ChatKind::Dialog && !owner {
+                return Err(bad("Only the owner can delete this chat for everyone"));
+            }
             if matches!(kind, ChatKind::Group | ChatKind::Channel) {
+                // The owner's "for everyone" takes the group down.
+                if revoke {
+                    drop_member_event(state, id, &key);
+                    state.world.chats.remove(&key);
+                    return Ok(());
+                }
                 let chat = state.chat_mut(&key)?;
                 chat.members.retain(|m| m != A);
                 drop_member_event(state, id, &key);
                 return Ok(());
             }
             let ids: Vec<u64> = state.chat(&key)?.messages.iter().map(|m| m.id).collect();
-            state.delete(Who::device(id), &key, &ids, revoke)
+            state.delete(Who::device(id), &key, &ids, revoke)?;
+            // A private chat leaves the list until its next message; Saved
+            // Messages stay, empty.
+            if kind == ChatKind::Dialog {
+                state
+                    .chat_mut(&key)?
+                    .users
+                    .entry(A.into())
+                    .or_default()
+                    .hidden = true;
+                drop_member_event(state, id, &key);
+            }
+            Ok(())
         })
     }
 }
@@ -2419,7 +2448,7 @@ impl GroupAdmin for MockNetwork {
             Self::signed_in(state, id)?;
             for member in members {
                 let user = user_of(member);
-                if ![B, crate::world::C].contains(&user) {
+                if user == A || !crate::people::is_user(user) {
                     return Err(bad(format!("No user {member}")));
                 }
             }
@@ -3093,9 +3122,32 @@ impl Requests for MockNetwork {
                 .world
                 .chats
                 .values()
-                .filter(|c| c.request_for.as_deref() == Some(A))
+                .filter(|c| {
+                    c.request_for.as_deref() == Some(A) && !c.users.get(A).is_some_and(|m| m.hidden)
+                })
                 .map(|c| state.preview(c, Who::device(id)))
                 .collect())
+        })
+    }
+
+    /// Accepting joins the chat as `join_chat` does; turning it down hides
+    /// it and its messages from A, its sender not told: a new message
+    /// brings it back among the requests.
+    async fn answer_request(&self, id: &str, chat_id: &str, accept: bool) -> Result<()> {
+        let (key, _) = self.chat(id, chat_id)?;
+        self.write(|state| {
+            if state.chat(&key)?.request_for.as_deref() != Some(A) {
+                return Err(bad(format!("{chat_id} is no message request")));
+            }
+            if accept {
+                return join(state, id, &key).map(|_| ());
+            }
+            let chat = state.chat_mut(&key)?;
+            for m in &mut chat.messages {
+                m.hidden_for.insert(A.into());
+            }
+            chat.users.entry(A.into()).or_default().hidden = true;
+            Ok(())
         })
     }
 }

@@ -42,7 +42,7 @@ pub fn name_of(user: &str) -> &'static str {
         A => "A",
         B => "B",
         C => "C",
-        _ => "Someone",
+        _ => crate::people::made_up_name(user).unwrap_or("Someone"),
     }
 }
 
@@ -138,6 +138,11 @@ pub struct Member {
     pub activity: Option<Activity>,
     /// How many activity reports (including stops) the user sent here.
     pub activity_reports: u32,
+    /// Out of the user's list until the chat's next message: a private
+    /// chat it deleted, or one the other side opened and has not written
+    /// in yet.
+    #[serde(default)]
+    pub hidden: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -238,7 +243,13 @@ pub struct ChatData {
 }
 
 impl ChatData {
-    fn new(key: &str, kind: ChatKind, title: &str, members: &[&str], owner: &str) -> Self {
+    pub(crate) fn new(
+        key: &str,
+        kind: ChatKind,
+        title: &str,
+        members: &[&str],
+        owner: &str,
+    ) -> Self {
         Self {
             key: key.into(),
             kind,
@@ -388,6 +399,10 @@ pub struct World {
     /// with (0 before it is stored).
     #[serde(default)]
     pub emoji_animation: i32,
+    /// Who is whose friend, who asked, follows or blocked whom
+    /// (`crate::people`).
+    #[serde(default)]
+    pub relations: crate::people::Relations,
 }
 
 // ---------------------------------------------------------------------
@@ -732,6 +747,7 @@ impl State {
             channel.member(A).read = last;
         }
         self.seed_packs();
+        self.world.relations = crate::people::Relations::seeded();
         if !setup.logged_out {
             let account = setup.account.clone().unwrap_or_else(|| A.into());
             let twice = setup.twice.then(|| (format!("{account}-twice"), 1));
@@ -1088,6 +1104,7 @@ impl State {
     pub fn listed(&self, chat: &ChatData, user: &str) -> bool {
         chat.members.iter().any(|m| m == user)
             && chat.request_for.as_deref() != Some(user)
+            && !chat.users.get(user).is_some_and(|m| m.hidden)
             && (chat.kind != ChatKind::Saved || !chat.messages.is_empty())
     }
 
@@ -1543,6 +1560,12 @@ impl State {
         }
         if chat.request_for.as_deref() == Some(user.as_str()) {
             chat.request_for = None;
+        }
+        // A deleted chat, or one opened and not yet written in, is back.
+        for (member_user, member) in chat.users.iter_mut() {
+            if !pending || *member_user == user {
+                member.hidden = false;
+            }
         }
         let id = chat.next_id;
         chat.next_id += ID_STEP;
