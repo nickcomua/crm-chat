@@ -32,6 +32,6 @@ network's worker keeps its own rows; keep the others' as they are.
 | Instagram | groupAdmin | yes: make a group of three or more, and leave it; Instagram deletes no group |
 | Instagram | people | yes: search, the profile card, follow, unfollow or take a request back, and answer follow requests. A chat with someone is the dialog there is: Instagram makes one with the first message only. Blocking is not offered |
 | Instagram | profilePhotos | yes: the current photo, large; Instagram keeps no older ones |
-| Instagram | stories | yes, seen unseen: the tray and someone's stories, without the viewer's seen calls (`PolarisAPIReelSeenMutation`, `PolarisAPIForceStorySeenMutation`), and the CDN tells nobody. Replying and reacting: later |
+| Instagram | stories | yes, seen unseen: the tray and someone's stories, without the viewer's seen calls (`PolarisAPIReelSeenMutation`, `PolarisAPIForceStorySeenMutation`), and the CDN tells nobody. Replying and reacting: yes, a DM to the author (`IGDirectStoryShareReplyMutation`, words or an emoji), checked offline only so far: the spare b has no story |
 | Instagram | posts | yes: a profile's posts, 12 at a time, an album as one message per photo or video |
 | Instagram | matchContacts | no: Instagram's web client does not match contacts |

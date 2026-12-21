@@ -669,8 +669,47 @@ async fn people_stories_and_posts_are_the_web_clients_queries() {
     let video = stories[1].message.media.as_ref().unwrap();
     assert_eq!((video.kind, video.duration), (core::MediaKind::Video, 5));
     assert!(video.thumb_file_id.is_some());
-    assert!(!stories[0].can_reply && !stories[0].can_react);
     assert!(accounts.stories("acc", "5001").await.unwrap().is_empty());
+    assert!(stories[0].can_reply && stories[0].can_react);
+
+    // Answered in a DM, with words or an emoji; still nothing marks it seen.
+    let answer = accounts
+        .answer_story("acc", "5000", "800", Some("Nice"), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        (answer.id.as_str(), answer.text.as_str()),
+        ("mid.$story-reply", "Nice")
+    );
+    assert!(answer.outgoing);
+    assert_eq!(answer.date, 1_797_000_900);
+    accounts
+        .answer_story("acc", "5000", "801", None, Some("\u{1f525}"))
+        .await
+        .unwrap();
+    assert!(accounts
+        .answer_story("acc", "5000", "../x", Some("x"), None)
+        .await
+        .is_err());
+    let answers: Vec<_> = calls(&server)
+        .into_iter()
+        .filter(|(name, _)| name == STORY_REPLY.name)
+        .map(|(_, variables)| variables)
+        .collect();
+    assert_eq!(answers.len(), 2);
+    let words = &answers[0];
+    assert_eq!(words["data"]["media_id"], "800_5000");
+    assert_eq!(words["data"]["reel_id"], "5000");
+    assert_eq!(words["data"]["text"]["sensitive_string_value"], "Nice");
+    assert!(words["data"]["reaction_emoji"].is_null());
+    assert_eq!(words["send_data"]["recipient_users"], r#"["5000"]"#);
+    assert!(words["send_data"]["thread_id"].is_null());
+    assert_eq!(
+        words["data"]["share_client_context"],
+        words["send_data"]["offline_threading_id"]
+    );
+    assert_eq!(answers[1]["data"]["reaction_emoji"], "\u{1f525}");
+    assert!(answers[1]["data"]["text"].is_null());
 
     // Posts: an album as one message per part, the words with the first.
     let page = accounts.posts("acc", "5000", None).await.unwrap();

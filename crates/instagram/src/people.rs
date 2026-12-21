@@ -199,3 +199,51 @@ impl Client {
         })
     }
 }
+
+impl Client {
+    /// Answers `user`'s story `story` (its media pk) in a DM, with `text`
+    /// or a reaction `emoji`; answers the message's id and its time in
+    /// milliseconds. Nothing here marks the story seen.
+    pub async fn reply_to_story(
+        &self,
+        user: &str,
+        story: &str,
+        text: Option<&str>,
+        emoji: Option<&str>,
+    ) -> Result<(String, i64), Error> {
+        let otid = crate::client::offline_threading_id();
+        let media_id = format!("{story}_{user}");
+        let data: api::StoryReplyResponse = self
+            .graphql(
+                api::STORY_REPLY,
+                &api::StoryReplyVariables {
+                    data: api::StoryReplyData {
+                        is_shh_mode: false,
+                        media_id: &media_id,
+                        reaction_emoji: emoji,
+                        reel_id: user,
+                        sampled: false,
+                        share_client_context: &otid,
+                        text: text.map(|text| api::SensitiveString {
+                            sensitive_string_value: text,
+                        }),
+                    },
+                    send_data: api::StoryReplySendData {
+                        forwarded_from_thread_id: None,
+                        is_forwarded_from_own_message: None,
+                        offline_threading_id: &otid,
+                        recipient_users: Some(serde_json::json!([user]).to_string()),
+                        thread_id: None,
+                    },
+                },
+            )
+            .await?;
+        let sent = data
+            .direct_story_share_reply_with_slide_message_response
+            .ok_or_else(|| Error::Protocol("Instagram did not take the answer".into()))?;
+        Ok((
+            sent.message_id,
+            sent.timestamp_ms.parse().unwrap_or_default(),
+        ))
+    }
+}
