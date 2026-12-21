@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use crm_chat_chrome_net::wreq::Response;
+use futures::stream::{BoxStream, StreamExt};
 use serde_json::Value;
 
 use crate::web::{unreachable, Failed};
@@ -55,14 +56,17 @@ fn heard(mut said: Value) -> Heard {
 }
 
 pub struct Stream {
-    answer: Response,
+    answer: BoxStream<'static, Result<Vec<u8>, Failed>>,
     held: Vec<u8>,
 }
 
 impl Stream {
     pub fn new(answer: Response) -> Self {
         Self {
-            answer,
+            answer: answer
+                .bytes_stream()
+                .map(|piece| Ok(piece.map_err(unreachable)?.to_vec()))
+                .boxed(),
             held: Vec::new(),
         }
     }
@@ -83,12 +87,11 @@ impl Stream {
             if self.held.len() > LONGEST {
                 return Err(Failed::Other("LinkedIn sent an endless event".to_owned()));
             }
-            let piece = tokio::time::timeout(SILENCE, self.answer.chunk())
+            let piece = tokio::time::timeout(SILENCE, self.answer.next())
                 .await
-                .map_err(|_| Failed::Other("LinkedIn fell silent".to_owned()))?
-                .map_err(unreachable)?;
+                .map_err(|_| Failed::Other("LinkedIn fell silent".to_owned()))?;
             match piece {
-                Some(piece) => self.held.extend_from_slice(&piece),
+                Some(piece) => self.held.extend_from_slice(&piece?),
                 None => return Ok(None),
             }
         }

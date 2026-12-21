@@ -53,6 +53,8 @@ const PAGE_AGE: i64 = 24 * 60 * 60;
 
 const TOKEN: &str = "sync";
 const OPENED: &str = "page";
+/// The version it said then.
+const VERSION: &str = "version";
 
 static FEATURES: Features = Features {
     login: &[LoginKind::Window],
@@ -238,11 +240,14 @@ impl Online {
     async fn arrive(&self) -> Result<(), Failed> {
         let last = self.hub.kept(OPENED).and_then(|at| at.parse().ok());
         let fresh = last.is_some_and(|at: i64| (0..PAGE_AGE).contains(&(now() - at)));
-        if fresh && !self.doubt.load(Ordering::Relaxed) {
+        let version = self.hub.kept(VERSION);
+        if let (Some(version), true, false) = (version, fresh, self.doubt.load(Ordering::Relaxed)) {
+            self.web.be(version);
             return Ok(());
         }
         self.web.open().await?;
         self.doubt.store(false, Ordering::Relaxed);
+        self.hub.keep(VERSION, &self.web.version())?;
         self.hub.keep(OPENED, &now().to_string())?;
         Ok(())
     }
@@ -667,7 +672,8 @@ impl Online {
         for row in rows {
             self.hub.message(row, None)?;
         }
-        if old.is_none() && theirs {
+        // Also when a page fetched meanwhile had it first.
+        if theirs {
             self.received(text_of(message, "entityUrn")).await;
         }
         Ok(())

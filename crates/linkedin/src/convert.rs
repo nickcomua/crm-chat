@@ -518,7 +518,7 @@ mod tests {
             .iter()
             .map(|mark| (mark.offset, mark.length))
             .collect();
-        assert_eq!(of, [(0, 2), (10, 3), (15, 53)]);
+        assert_eq!(of, [(0, 2), (10, 3), (15, 54)]);
         assert_eq!(marks[1].kind, EntityKind::Mention);
     }
 

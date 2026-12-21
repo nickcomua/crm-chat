@@ -276,10 +276,6 @@ impl Fake {
         self.world().files.get(path).cloned()
     }
 
-    pub fn loses_file(&self, path: &str) {
-        self.world().files.remove(path);
-    }
-
     pub fn calls(&self, what: &str) -> Vec<Call> {
         let world = self.world();
         let found = world.calls.iter().filter(|call| call.what.contains(what));

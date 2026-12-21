@@ -466,7 +466,7 @@ impl<P: Protocol> Accounts<P> {
                 rows.push(live.hub.preview(&state, &chat)?);
             }
         }
-        rows.sort_by(|a, b| (b.pinned, b.date).cmp(&(a.pinned, a.date)));
+        rows.sort_by_key(|row| std::cmp::Reverse((row.pinned, row.date)));
         Ok(rows)
     }
 

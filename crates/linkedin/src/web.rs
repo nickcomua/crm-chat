@@ -159,7 +159,12 @@ impl Web {
         Ok(url)
     }
 
-    fn version(&self) -> String {
+    /// The version its page said last, from before a restart.
+    pub fn be(&self, version: String) {
+        self.page.lock().unwrap_or_else(|e| e.into_inner()).version = version;
+    }
+
+    pub fn version(&self) -> String {
         let page = self.page.lock().unwrap_or_else(|e| e.into_inner());
         page.version.clone()
     }

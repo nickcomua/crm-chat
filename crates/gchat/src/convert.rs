@@ -203,7 +203,8 @@ pub fn entities(message: &wire::Message) -> Vec<Entity> {
                 }
             } else if mark.mention.is_some() {
                 EntityKind::Mention
-            } else if let Some(link) = mark.link.as_ref().and_then(|card| card.link.as_ref()) {
+            } else {
+                let link = mark.link.as_ref()?.link.as_ref()?;
                 if link.url.is_empty() || run(&message.text, start, length) == link.url {
                     EntityKind::Url
                 } else {
@@ -211,8 +212,6 @@ pub fn entities(message: &wire::Message) -> Vec<Entity> {
                         url: link.url.clone(),
                     }
                 }
-            } else {
-                return None;
             };
             Some(Entity {
                 offset: i32::try_from(start).ok()?,

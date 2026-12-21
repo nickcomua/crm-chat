@@ -371,7 +371,9 @@ async fn the_other_side_reads() {
     setup.row(CHAT, |row| row.receipt == Receipt::Read).await;
     setup.fake.event("message", said(CHAT, 12, ME, "not yet"));
     setup
-        .row(CHAT, |row| row.text == "not yet" && row.receipt == Receipt::Sent)
+        .row(CHAT, |row| {
+            row.text == "not yet" && row.receipt == Receipt::Sent
+        })
         .await;
 }
 

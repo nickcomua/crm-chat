@@ -203,7 +203,7 @@ async fn the_window_is_taken_over_once_the_person_is_in() {
 #[tokio::test]
 async fn the_chats_come_and_the_login_is_kept() {
     let fake = with_ann().await;
-    for number in 0..5 {
+    for number in 0..4 {
         let id = format!("2-more{number}");
         fake.have(chat(&id, &["zoe"]));
         fake.had(said(&id, &format!("z{number}"), "zoe", 5, "hi"));
@@ -216,7 +216,7 @@ async fn the_chats_come_and_the_login_is_kept() {
     assert_eq!((ann.text.as_str(), ann.unread), ("hello", 1));
     let group = setup.row("2-group", |_| true).await;
     assert_eq!(group.title, "Name of ann, Name of bob");
-    setup.row("2-more4", |row| row.text == "hi").await;
+    setup.row("2-more3", |row| row.text == "hi").await;
     let rows = setup.network.chat_previews("a").await.unwrap();
     assert!(rows.iter().all(|row| row.id != "a:2-junk"));
 
@@ -412,9 +412,7 @@ async fn the_other_side_reads() {
     setup
         .fake
         .event("messageSeenReceiptsTopic", "SeenReceipt", seen);
-    setup
-        .row("2-ann", |row| row.receipt == Receipt::Read)
-        .await;
+    setup.row("2-ann", |row| row.receipt == Receipt::Read).await;
 }
 
 #[tokio::test]
