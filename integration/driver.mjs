@@ -1326,9 +1326,43 @@ class ChromeShell extends WebShell {
   }
 }
 
-// A tone for a microphone and a moving square for a camera, as Chromium's
-// fake devices give the web shell: the phone's own are its owner's.
+// A moving square for a camera, as Chromium's fake device gives the web shell.
+const MADE_UP_CAMERA = String.raw`
+const madeUpCamera = () => {
+  const canvas = Object.assign(document.createElement('canvas'), { width: 480, height: 480 })
+  const pen = canvas.getContext('2d')
+  let step = 0
+  const draw = () => {
+    pen.fillStyle = '#246'
+    pen.fillRect(0, 0, 480, 480)
+    pen.fillStyle = '#fc4'
+    pen.fillRect((step += 4) % 480, 200, 80, 80)
+  }
+  draw()
+  setInterval(draw, 40)
+  return canvas.captureStream(25).getVideoTracks()
+}
+`
+
+/**
+ * Gives the page on screen a camera, for a computer without one: the made-up
+ * one beside whatever microphone the page gets by itself. Until it reloads.
+ */
+export const giveCamera = page =>
+  page.evaluate(`() => {
+    ${MADE_UP_CAMERA}
+    const devices = navigator.mediaDevices
+    const real = devices.getUserMedia.bind(devices)
+    devices.getUserMedia = async ({ audio, video }) =>
+      new MediaStream([
+        ...(audio ? (await real({ audio })).getTracks() : []),
+        ...(video ? madeUpCamera() : []),
+      ])
+  }`)
+
+// That, and a tone for a microphone: the phone's own are its owner's.
 const MADE_UP_MEDIA = String.raw`
+${MADE_UP_CAMERA}
 if (navigator.mediaDevices !== undefined) {
   navigator.mediaDevices.getUserMedia = async ({ audio, video }) => {
     const tracks = []
@@ -1343,20 +1377,7 @@ if (navigator.mediaDevices !== undefined) {
       tone.start()
       tracks.push(...out.stream.getAudioTracks())
     }
-    if (video) {
-      const canvas = Object.assign(document.createElement('canvas'), { width: 480, height: 480 })
-      const pen = canvas.getContext('2d')
-      let step = 0
-      const draw = () => {
-        pen.fillStyle = '#246'
-        pen.fillRect(0, 0, 480, 480)
-        pen.fillStyle = '#fc4'
-        pen.fillRect((step += 4) % 480, 200, 80, 80)
-      }
-      draw()
-      setInterval(draw, 40)
-      tracks.push(...canvas.captureStream(25).getVideoTracks())
-    }
+    if (video) tracks.push(...madeUpCamera())
     return new MediaStream(tracks)
   }
 }

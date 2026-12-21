@@ -22,7 +22,8 @@ Feature: Recording voice and round video messages
 
   @needs:roundVideo
   Scenario: Recording a round video message in a circle
-    Given the record button records a round video message
+    Given A's device has a camera
+    And the record button records a round video message
     When A holds the record button and locks it
     Then a circle over the thread shows the camera
     And the bar counts the time, with Cancel
@@ -33,7 +34,8 @@ Feature: Recording voice and round video messages
 
   @needs:roundVideo
   Scenario: Dragging far to the left cancels a recording
-    Given the record button records a round video message
+    Given A's device has a camera
+    And the record button records a round video message
     When A holds the record button and drags it far to the left
     Then the recording says "Release to cancel"
     When A lets go

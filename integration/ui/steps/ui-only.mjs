@@ -16,7 +16,7 @@ import { inflateSync } from 'node:zlib'
 import { attachFiles, holdAndLock } from '../../driver.mjs'
 import { parseKind, parseMsg, showMsg } from '../sentence.mjs'
 import { DEFAULT, Skip, eventually, stays } from '../world.mjs'
-import { bubbleOf, chatLayout, openProfileTab, sendKind } from './shared.mjs'
+import { bubbleOf, chatLayout, openProfileTab, sendKind, withCamera } from './shared.mjs'
 
 /** The music library's dialog. */
 const library = w => w.page.locator('.tg-library')
@@ -1167,6 +1167,7 @@ export const uiOnly = [
     await bars.nth(Math.floor((await bars.count()) / 2)).click()
   }],
   [/^the waveform fills as it plays$/u, async w => eventually(DEFAULT, async () => (await w.page.locator('.tg-open-chat .tg-listen-voice').first().locator('.tg-wave-played').count()) > 0, 'the waveform fills')],
+  [/^A's device has a camera$/u, async w => withCamera(w)],
   [/^A clicks the record button$/u, async w => recordButton(w).click()],
   [/^A holds the record button( and locks it| and drags it far to the left)?$/u, async (w, a) => {
     const how = a.text(0) ?? ''

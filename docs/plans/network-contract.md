@@ -861,29 +861,25 @@ Fixed while wiring it (they failed at first):
   `Url` entities, a camera-sized sample photo.
 
 What fails, by cause, after the scenario and sandbox fixes
-(`integration/ui/known-gaps.json` has each of the 10, with the step and the
-error; 4 of them `flaky:`). The
+(`integration/ui/known-gaps.json` has each, with the step and the error; all
+`flaky:` since 2026-12-21, when round videos on Linux, big videos on Linux,
+a sent video's still and the album's count were fixed). The
 rest of the first run's 83 were fixed in the app, the mock or the steps
 (message requests, the hidden forward, big-file progress, Go to first
 message, ghost mode's read, the player, the viewer's video controls, the
 round video's edge and full screen, and others), or the steps were bound.
 
-- **WebKitGTK cannot play media from a custom URI scheme** (WebKit bug
-  146351): a big video downloads with its progress, but plays from
-  `tdfile:`, which GStreamer has no source for.
-- **The desktop app does not record round videos** (`videoRecorder.ts`:
-  WebKitGTK's MediaRecorder took the web process down), so the three
-  recording scenarios and sending a round video message fail.
-- **An album's unread count:** receiving opens and reads the chat, and the
-  mock counts the album's 3 messages, as Telegram's `unread_count` does,
-  where the scenario wants 1.
 - **WebKitGTK media under load (`flaky:`):** a voice message switched or
   paused just after it starts can deadlock GStreamer (the oggdemux thread
   waits on the main thread in `handleStreamCollectionMessage` while the
   main thread's decodebin3 state change waits on that thread's pad lock),
   freezing the web process: the player's Previous and Next, One thing
-  plays, and now and then Sending a video. A sent video's still, made from
-  the picked file, is missing when WebKit never decodes its `blob:` URL.
+  plays, and now and then Sending a video.
+
+The computer the desktop app is tested on has no camera: the steps give its
+page a made-up one (`giveCamera` in `integration/driver.mjs`), except where
+the scenario is about having none.
+
 The build sandbox (`nix flake check`) differs from a local run, and the
 check makes up for each difference rather than listing what it breaks:
 

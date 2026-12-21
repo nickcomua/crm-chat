@@ -12,7 +12,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-import { attachFiles, holdAndLock } from '../../driver.mjs'
+import { attachFiles, giveCamera, holdAndLock } from '../../driver.mjs'
 import { mockChat, parseChat, parseKind, parseMsg, showChat, showMsg } from '../sentence.mjs'
 import { DEFAULT, QUIET, Skip, eventually, short, stays } from '../world.mjs'
 import { places } from './places.mjs'
@@ -1795,9 +1795,16 @@ export const sendKind = async (w, kind, chat, megabytes) => {
   w.actionDone = Date.now()
 }
 
+/** A camera for A's page: the browser shells have Chromium's made-up one, the
+ *  computer the desktop app is tested on has none. */
+export const withCamera = async w => {
+  if (w.options.shell === 'desktop') await giveCamera(w.page)
+}
+
 /** Records a round video message: a click turns the record button to video, held and locked it records. */
 const recordRound = async (w, chat, seconds) => {
   await w.open(chat)
+  await withCamera(w)
   const video = w.page.getByRole('button', { name: 'Record video message', exact: true })
   if ((await video.count()) === 0) await w.page.getByRole('button', { name: 'Record voice message', exact: true }).click()
   // The shell says so when it cannot record one (a notice that goes).
