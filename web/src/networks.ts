@@ -235,8 +235,9 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   x: [],
   // TikTok: text, replies and reactions. The client cannot send photos,
   // videos, files or voice messages yet: the shell says so
-  // (crates/tiktok/src/page.rs). Next: those, then mute, pinChats, stickers.
-  tiktok: [],
+  // (crates/tiktok/src/page.rs). Groups, who the people in the chats are,
+  // and their pictures. Next: those, then mute, pinChats, stickers.
+  tiktok: ['groupAdmin', 'people', 'profilePhotos'],
 }
 
 /**

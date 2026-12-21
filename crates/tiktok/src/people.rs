@@ -18,6 +18,9 @@ pub struct Person {
     pub unique_id: String,
     /// The profile picture's address; "" when there is none.
     pub avatar: String,
+    /// The largest picture TikTok gave, for showing it whole; "" when none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub large: String,
 }
 
 impl Person {
@@ -69,9 +72,10 @@ struct Profile {
 struct Avatars {
     avatar_small: Option<Image>,
     avatar_medium: Option<Image>,
+    avatar_larger: Option<Image>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Image {
     #[serde(default)]
     url_list: Vec<String>,
@@ -98,13 +102,20 @@ fn read(answer: Answer) -> Result<Vec<(i64, Person)>> {
                 Id::Number(id) => id,
                 Id::Text(text) => text.parse().ok()?,
             };
-            let avatar = profile.avatars.and_then(|a| a.avatar_small.or(a.avatar_medium)).and_then(Image::url);
+            let (small, large) = match profile.avatars {
+                Some(a) => {
+                    let large = a.avatar_larger.or(a.avatar_medium.clone()).and_then(Image::url);
+                    (a.avatar_small.or(a.avatar_medium).and_then(Image::url), large)
+                }
+                None => (None, None),
+            };
             Some((
                 id,
                 Person {
                     nickname: profile.nick_name.unwrap_or_default(),
                     unique_id: profile.unique_id.unwrap_or_default(),
-                    avatar: avatar.unwrap_or_default(),
+                    avatar: small.unwrap_or_default(),
+                    large: large.unwrap_or_default(),
                 },
             ))
         })
@@ -134,13 +145,16 @@ mod tests {
     fn reads_people() {
         let answer = r#"{"status_code":0,"users":[
             {"im_user_profile":{"user_id":"2","unique_id":"bo","nick_name":"Bo","avatars":{
-                "avatar_small":{"url_list":["https://cdn.test/a.webp","https://cdn.test/a.jpeg"]}}}},
+                "avatar_small":{"url_list":["https://cdn.test/a.webp","https://cdn.test/a.jpeg"]},
+                "avatar_larger":{"url_list":["https://cdn.test/big.jpeg"]}}}},
             {"im_user_profile":{"user_id":3,"unique_id":"cy","nick_name":"","avatars":{}}},
             {}]}"#;
         let people = read(serde_json::from_str(answer).unwrap()).unwrap();
         assert_eq!(people.len(), 2);
         assert_eq!((people[0].0, people[0].1.name()), (2, Some("Bo".to_owned())));
         assert_eq!(people[0].1.avatar, "https://cdn.test/a.jpeg");
+        assert_eq!(people[0].1.large, "https://cdn.test/big.jpeg");
+        assert_eq!(people[1].1.large, "");
         assert_eq!((people[1].0, people[1].1.name()), (3, Some("@cy".to_owned())));
         assert!(read(serde_json::from_str(r#"{"status_code":400}"#).unwrap()).is_err());
     }

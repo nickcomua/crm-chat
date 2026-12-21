@@ -270,6 +270,76 @@ impl State {
         ids
     }
 
+    /// The private chat with `user`, by TikTok's conversation id.
+    pub fn chat_with(&self, me: i64, user: i64) -> Option<&str> {
+        self.chats
+            .values()
+            .find(|chat| chat.info.kind != GROUP && chat.info.peer(me) == Some(user))
+            .map(|chat| chat.info.id.as_str())
+    }
+
+    /// Who a private chat is with.
+    pub fn peer_of(&self, me: i64, chat: &str) -> Option<i64> {
+        let chat = self.chats.get(chat)?;
+        chat.info.peer(me).filter(|_| chat.info.kind != GROUP)
+    }
+
+    /// Someone TikTok has named, as the page shows a person. The IM's
+    /// answers say nothing of follows, so the relation is left out.
+    pub fn person(&self, viewer: &Viewer, user: i64) -> Option<core::Person> {
+        let known = self.people.get(&user)?;
+        let listed = self.chat_with(viewer.me, user).filter(|chat| self.preview(viewer, chat).is_some());
+        let link =
+            if known.unique_id.is_empty() { String::new() } else { format!("https://www.tiktok.com/@{}", known.unique_id) };
+        Some(core::Person {
+            user: user.to_string(),
+            name: self.name_or_number(user),
+            username: known.unique_id.clone(),
+            photo: (!known.avatar.is_empty()).then(|| (viewer.avatar)(user, &known.avatar)),
+            link,
+            relation: if user == viewer.me { core::Relation::Me } else { core::Relation::None },
+            chat_id: listed.map(|chat| viewer.chat_id(chat)),
+            ..core::Person::default()
+        })
+    }
+
+    /// Someone's picture, as large as TikTok gave it, as a message of theirs
+    /// with one photo.
+    pub fn profile_photo(&self, viewer: &Viewer, user: i64) -> Option<core::Message> {
+        let known = self.people.get(&user)?;
+        let url = if known.large.is_empty() { &known.avatar } else { &known.large };
+        if url.is_empty() {
+            return None;
+        }
+        let file_id = (viewer.avatar)(user, url);
+        Some(core::Message {
+            id: format!("photo-{user}-{file_id}"),
+            sender: Some(core::Sender { id: format!("user:{user}"), name: self.name_or_number(user) }),
+            media: Some(core::Media {
+                kind: core::MediaKind::Photo,
+                file_id,
+                thumb_file_id: None,
+                mini: None,
+                width: 0,
+                height: 0,
+                duration: 0,
+                name: "photo.jpg".into(),
+                mime: "image/jpeg".into(),
+                size: 0,
+                caption: String::new(),
+                secret: false,
+                spoiler: false,
+                destruct: None,
+                kept: false,
+                waveform: Vec::new(),
+                destroyed: false,
+                set_id: None,
+                listened: false,
+            }),
+            ..core::Message::default()
+        })
+    }
+
     /// The chats that have something to show.
     pub fn chats(&self, viewer: &Viewer) -> Vec<core::Chat> {
         self.chats
