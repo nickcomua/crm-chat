@@ -26,7 +26,8 @@ use std::time::Duration;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use crm_chat_core::{
-    Account, Activity, AuthStep, Chat, ChatActivity, ChatKind, ChatPreview, Connection, ForumTopic,
+    Account, Activity, AuthStep, Chat, ChatActivity, ChatKind, ChatPreview, Connection, Forward,
+    ForwardOrigin, ForumTopic,
     LiveEvent, Media, MediaKind, Message, MessageActions, Network, Reaction, Receipt, Reply,
     Sender, TopicInfo, TopicPage, Upload,
 };
@@ -35,12 +36,13 @@ use tokio::sync::{Notify, RwLock};
 
 use crate::model::{self as dmodel, guess_mime};
 use crate::snowflake;
+use crate::stickers::{self, ServerStickers};
 use crate::{Client, PendingQrLogin, QrPollState, SessionStore, UploadMedia};
 
 const UPDATES_TIMEOUT: Duration = Duration::from_secs(25);
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_PIECE_BYTES: usize = 8 * 1024 * 1024;
-const MAX_UPLOAD_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_UPLOAD_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_QUEUED_EVENTS: usize = 2048;
 const MAX_MESSAGE_META: usize = 4096;
 const HISTORY_LIMIT: u8 = 50;
@@ -1318,7 +1320,15 @@ fn convert_message(
             name: msg.sender.name.clone(),
         }),
         reply,
-        forward: None,
+        forward: msg.forwarded.then(|| Forward {
+            from: String::new(),
+            source: String::new(),
+            origin: ForwardOrigin::default(),
+            chat_id: String::new(),
+            message_id: String::new(),
+            saved_chat_id: String::new(),
+            saved_message_id: String::new(),
+        }),
         album: None,
         silent: false,
         edited: msg.edited,
@@ -1635,9 +1645,18 @@ async fn send_single_upload(
             .map_err(|err| err.to_string())?
     };
 
+    Ok(sent_message(rt, target, &sent))
+}
+
+/// Takes a message just sent into the chat list, and answers it for the page.
+fn sent_message(
+    rt: &Arc<AccountRuntime>,
+    target: &ResolvedTarget,
+    sent: &dmodel::Message,
+) -> Message {
     let core_msg = {
         let mut inner = rt.inner.lock().expect("discord account lock");
-        let core_msg = convert_message(&sent, target.thread_tag.clone(), &mut inner);
+        let core_msg = convert_message(sent, target.thread_tag.clone(), &mut inner);
         let key = target
             .forum_topic
             .as_ref()
@@ -1653,7 +1672,12 @@ async fn send_single_upload(
     };
 
     rt.schedule_sent_confirmation(target, core_msg.clone());
-    Ok(core_msg)
+    core_msg
+}
+
+/// The pause between messages sent one after another.
+pub(crate) async fn paced_pause() {
+    tokio::time::sleep(paced(Duration::from_millis(700))).await;
 }
 
 /// How long an account offline at launch waits before trying again (then
@@ -2296,7 +2320,7 @@ impl Accounts {
             can_edit: outgoing,
             can_delete_for_all: outgoing,
             can_delete_for_self: false,
-            can_forward: false,
+            can_forward: true,
             can_reply: true,
             can_save: false,
             can_translate: false,
@@ -2560,6 +2584,77 @@ impl Accounts {
             sent.push(send_single_upload(&rt, &target, upload).await?);
         }
         Ok(sent)
+    }
+
+    /// The servers' stickers, each with its file's number.
+    pub(crate) async fn server_stickers(
+        &self,
+        id: &str,
+    ) -> Result<Vec<(ServerStickers, Vec<i32>)>, String> {
+        let rt = self.active(id).await?;
+        let servers = rt.connected().await?.server_stickers().await;
+        let mut inner = rt.inner.lock().expect("discord account lock");
+        Ok(servers
+            .into_iter()
+            .map(|server| {
+                let files = server
+                    .stickers
+                    .iter()
+                    .map(|sticker| {
+                        let (url, extension, _) =
+                            stickers::source(&sticker.id, sticker.format_type);
+                        inner.register_file(&url, &format!("{}.{extension}", sticker.name))
+                    })
+                    .collect();
+                (server, files)
+            })
+            .collect())
+    }
+
+    pub(crate) async fn send_server_sticker(
+        &self,
+        id: &str,
+        chat_id: &str,
+        file_id: i32,
+        reply_to: Option<&str>,
+    ) -> Result<Message, String> {
+        let rt = self.active(id).await?;
+        let target = rt.resolve_target(chat_id)?;
+        let sticker = {
+            let inner = rt.inner.lock().expect("discord account lock");
+            inner
+                .files
+                .get(&file_id)
+                .and_then(|file| stickers::id_in(&file.url))
+                .map(ToOwned::to_owned)
+        }
+        .ok_or_else(|| "This is not a Discord sticker.".to_owned())?;
+        let sent = rt
+            .connected()
+            .await?
+            .send_sticker(&target.discord_target, &sticker, reply_to)
+            .await
+            .map_err(|err| err.to_string())?;
+        Ok(sent_message(&rt, &target, &sent))
+    }
+
+    pub(crate) async fn forward_message(
+        &self,
+        id: &str,
+        from: &str,
+        message: &str,
+        to: &str,
+    ) -> Result<Message, String> {
+        let rt = self.active(id).await?;
+        let from = rt.resolve_target(from)?;
+        let to = rt.resolve_target(to)?;
+        let sent = rt
+            .connected()
+            .await?
+            .forward(&from.discord_target, message, &to.discord_target)
+            .await
+            .map_err(|err| err.to_string())?;
+        Ok(sent_message(&rt, &to, &sent))
     }
 }
 #[cfg(test)]
@@ -2966,6 +3061,7 @@ mod tests {
                 chosen: true,
                 custom_id: None,
             }],
+            forwarded: false,
         };
 
         let core = convert_message(&msg, None, &mut inner);

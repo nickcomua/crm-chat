@@ -441,8 +441,19 @@ pub async fn stage(upload: Upload, account: &std::path::Path) -> Result<Staged, 
     })
 }
 
-/// The message content for a staged upload.
-pub fn content(staged: &Staged) -> enums::InputMessageContent {
+/// The message content for a staged upload, its caption formatted as a typed
+/// message is.
+pub async fn content(staged: &Staged, client_id: i32) -> enums::InputMessageContent {
+    let caption = staged.caption.trim();
+    let caption = if caption.is_empty() || staged.kind == MediaKind::Sticker {
+        None
+    } else {
+        Some(crate::rich::typed(caption, client_id).await)
+    };
+    content_with(staged, caption)
+}
+
+fn content_with(staged: &Staged, caption: Option<types::FormattedText>) -> enums::InputMessageContent {
     let local = |path: std::path::PathBuf| {
         enums::InputFile::Local(types::InputFileLocal {
             path: path.to_string_lossy().into_owned(),
@@ -456,10 +467,6 @@ pub fn content(staged: &Staged) -> enums::InputMessageContent {
             height,
         });
     let file = local(staged.dir.join(&staged.file));
-    let caption = (!staged.caption.trim().is_empty()).then(|| types::FormattedText {
-        text: staged.caption.trim().to_owned(),
-        entities: Vec::new(),
-    });
     let (width, height, duration) = (staged.width, staged.height, staged.duration);
     let self_destruct = staged.self_destruct.map(|seconds| {
         if seconds <= 0 {
@@ -529,7 +536,7 @@ pub fn content(staged: &Staged) -> enums::InputMessageContent {
                     width,
                     height,
                 },
-                emoji: String::new(),
+                emoji: staged.caption.trim().to_owned(),
             })
         }
         MediaKind::Voice => {

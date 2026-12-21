@@ -397,6 +397,7 @@ impl RestClient {
             flags: None,
             message_reference,
             attachments: Vec::new(),
+            sticker_ids: Vec::new(),
             allowed_mentions,
         };
         self.request_json(
@@ -404,6 +405,22 @@ impl RestClient {
             &format!("POST /channels/{channel_id}/messages"),
             &format!("/channels/{channel_id}/messages"),
             Some(&body),
+            true,
+        )
+        .await
+    }
+
+    /// Posts a message made elsewhere (`stickers.rs`).
+    pub(crate) async fn create_message(
+        &self,
+        channel_id: u64,
+        body: &CreateMessageRequest,
+    ) -> Result<WireMessage> {
+        self.request_json(
+            Method::POST,
+            &format!("POST /channels/{channel_id}/messages"),
+            &format!("/channels/{channel_id}/messages"),
+            Some(body),
             true,
         )
         .await
@@ -489,6 +506,7 @@ impl RestClient {
                 duration_secs: None,
                 waveform: None,
             }],
+            sticker_ids: Vec::new(),
             allowed_mentions: None,
         };
 
@@ -559,6 +577,7 @@ impl RestClient {
                 duration_secs: Some((duration * 100.0).round() / 100.0),
                 waveform: Some(encoded_waveform),
             }],
+            sticker_ids: Vec::new(),
             allowed_mentions: None,
         };
 

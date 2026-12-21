@@ -332,7 +332,10 @@ async fn stage_copy(
 /// Sends staged copies as one message, or as an album when several, and
 /// notes them in the outbox.
 async fn send_staged(to: i64, staged: Vec<Staged>, client_id: i32) -> Result<Vec<Message>, String> {
-    let mut contents = staged.iter().map(media::content).collect::<Vec<_>>();
+    let mut contents = Vec::with_capacity(staged.len());
+    for one in &staged {
+        contents.push(media::content(one, client_id).await);
+    }
     let sent = if contents.len() == 1 {
         functions::send_message(to, None, None, None, contents.remove(0), client_id)
             .await

@@ -30,6 +30,8 @@ pub struct CreateMessageRequest {
     pub message_reference: Option<MessageReferenceRequest>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<MessageAttachmentRequest>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sticker_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allowed_mentions: Option<AllowedMentionsRequest>,
 }
