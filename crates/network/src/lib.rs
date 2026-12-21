@@ -165,12 +165,20 @@ pub trait Network: MaybeSendSync {
     /// once. A method the network does not offer is an error.
     async fn begin_login(&self, id: &str, method: LoginMethod) -> Result<AuthStep>;
 
+    /// Says, before [`Self::begin_login`], that the login `id` is by the
+    /// person of the account `account`, who chose "Log in again" there. For
+    /// a network that cannot always tell by itself whose login it is; by
+    /// default nothing.
+    fn logs_in_again(&self, id: &str, account: &str) {
+        let _ = (id, account);
+    }
+
     /// Answers the step the network asked for (a code, a password); answers
     /// the next step. Networks that never ask answer an error.
     async fn submit(&self, id: &str, input: LoginInput) -> Result<AuthStep>;
 
     /// Where a login stands, at once: the current QR code, the window still
-    /// open, or the account once it is in.
+    /// open, the emoji to pick on the phone, or the account once it is in.
     async fn poll(&self, id: &str) -> Result<AuthStep>;
 
     /// The page a `Window` login opens, and what the shell reads from it;
@@ -182,6 +190,8 @@ pub trait Network: MaybeSendSync {
     /// Takes what the login window holds as account `id`'s login.
     /// `Ok(None)` while the window is not logged in yet (still on the login
     /// or a checkpoint page): the shell keeps it open and asks again.
+    /// Any step closes the window: a login that goes on without it (an
+    /// emoji to pick on the phone) is followed by [`Self::poll`].
     async fn finish_window(&self, id: &str, login: WindowLogin) -> Result<Option<AuthStep>> {
         let _ = (id, login);
         Err(Error::new("this network has no login window"))
