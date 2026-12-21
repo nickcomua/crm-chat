@@ -263,10 +263,10 @@ accounts A and B only, each check once:
 | Messenger | requests | yes: the pending and "other" folders; accepting is task 66, turning down is task 146 (`remove_type` 2) |
 | Messenger | pinChats | no: facebook.com/messages has no pinned chats |
 | Messenger | groupAdmin | later: making a group is task 130 with a first message, and a group needs two other people; there are only two spare accounts to try it with. Leaving (task 140) is written and waits for it |
-| Messenger | people | later: the friend-request mutations are known (`FriendingCometFriendRequestSendMutation` and the rest), but the crate has no facebook.com GraphQL calls beyond push registration yet, and account `a` is a real account |
-| Messenger | profilePhotos | later: needs the same facebook.com GraphQL calls as people |
+| Messenger | people | yes: through facebook.com's own GraphQL. Finding is the search page's people tab (`SearchCometResultsInitialResultsQuery`); someone's card is their profile header (`ProfileCometHeaderQuery`), where the deferred action bar says what this account is to them; friend requests are the requests page and its "sent requests" dialog. The friend buttons (add, cancel, confirm, delete, unfriend: `FriendingComet*Mutation`, the web page's inputs) are sent once, on a tap only. Reading was checked live from the spare account; the buttons were checked offline only, since the only other spare account is already a friend and the main one is a real account. A person's chat is their existing dialog: Messenger makes one with the first message |
+| Messenger | profilePhotos | yes: the current photo, large, from the profile header. Older photos: later, they are in the profile's photo albums (another set of queries) |
 | Messenger | stories | later: `StoriesTrayRectangularRootQuery` loads them; whether viewing marks one seen is not checked yet, so it stays off |
-| Messenger | posts | later: Facebook profile posts need the same GraphQL calls as people |
+| Messenger | posts | later: a profile's posts are `ProfileCometTimelineFeedQuery`, a Comet feed of many story kinds (shares, check-ins, life events) that needs its own reader |
 | Instagram | deleteChat | yes: "Delete chat" hides it for this account (`IGDInboxInfoDeleteThreadDialogOffMsysMutation`); a new message brings it back. For everyone: no, Instagram has no such thing |
 | Instagram | archive | no: Instagram has no Archive |
 | Instagram | mute | yes: `useIGDMuteThreadMutation`, muted for good or unmuted |
@@ -279,6 +279,6 @@ accounts A and B only, each check once:
 | Instagram | groupAdmin | yes: make a group of three or more, and leave it; Instagram deletes no group |
 | Instagram | people | yes: search, the profile card, follow, unfollow or take a request back, and answer follow requests. A chat with someone is the dialog there is: Instagram makes one with the first message only. Blocking is not offered |
 | Instagram | profilePhotos | yes: the current photo, large; Instagram keeps no older ones |
-| Instagram | stories | yes, seen unseen: the tray and someone's stories, without the viewer's seen calls (`PolarisAPIReelSeenMutation`, `PolarisAPIForceStorySeenMutation`), and the CDN tells nobody. Replying and reacting: later |
+| Instagram | stories | yes, seen unseen: the tray and someone's stories, without the viewer's seen calls (`PolarisAPIReelSeenMutation`, `PolarisAPIForceStorySeenMutation`), and the CDN tells nobody. Replying and reacting: yes, a DM to the author (`IGDirectStoryShareReplyMutation`, words or an emoji), checked offline only so far: the spare b has no story |
 | Instagram | posts | yes: a profile's posts, 12 at a time, an album as one message per photo or video |
 | Instagram | matchContacts | no: Instagram's web client does not match contacts |

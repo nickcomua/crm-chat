@@ -190,7 +190,7 @@ fn empty_connection<T>() -> api::Connection<T> {
 
 /// A new message's client-side id, as Meta's web clients make it: the
 /// time in milliseconds over 22 random bits.
-fn offline_threading_id() -> String {
+pub(crate) fn offline_threading_id() -> String {
     let millis = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()

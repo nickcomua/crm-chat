@@ -617,8 +617,8 @@ impl ProfilePhotos for Accounts {
     }
 }
 
-/// Seen unseen: the viewer's seen calls are never sent. Answering a story
-/// is not offered yet.
+/// Seen unseen: the viewer's seen calls are never sent. An answer or a
+/// reaction is a DM to the author (`IGDirectStoryShareReplyMutation`).
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl Stories for Accounts {
@@ -630,12 +630,27 @@ impl Stories for Accounts {
         Ok(Accounts::stories(self, id, user).await?)
     }
 
-    async fn reply_to_story(&self, _: &str, _: &str, _: &str, _: &str) -> Result<Message> {
-        Err(Error::unsupported("storyReply"))
+    async fn reply_to_story(
+        &self,
+        id: &str,
+        user: &str,
+        story: &str,
+        text: &str,
+    ) -> Result<Message> {
+        if text.trim().is_empty() {
+            return Err(Error::new("an answer needs words"));
+        }
+        Ok(Accounts::answer_story(self, id, user, story, Some(text), None).await?)
     }
 
-    async fn react_to_story(&self, _: &str, _: &str, _: &str, _: &str) -> Result<()> {
-        Err(Error::unsupported("storyReaction"))
+    /// The emoji goes to the author's DMs, as the viewer's quick
+    /// reactions do; Instagram cannot take one back.
+    async fn react_to_story(&self, id: &str, user: &str, story: &str, emoji: &str) -> Result<()> {
+        if emoji.is_empty() {
+            return Err(Error::new("Instagram cannot take a story reaction back"));
+        }
+        Accounts::answer_story(self, id, user, story, None, Some(emoji)).await?;
+        Ok(())
     }
 }
 

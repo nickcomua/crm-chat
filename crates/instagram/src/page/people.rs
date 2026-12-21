@@ -414,9 +414,8 @@ impl Accounts {
                 Some(core::Story {
                     message,
                     until: clamp(item.expiring_at.unwrap_or(0)),
-                    // Answering a story is not offered here yet.
-                    can_reply: false,
-                    can_react: false,
+                    can_reply: item.can_reply != Some(false),
+                    can_react: item.can_reply != Some(false),
                     link: match &username {
                         Some(name) => format!("{SITE}/stories/{name}/{}/", item.pk),
                         None => String::new(),
@@ -426,6 +425,39 @@ impl Accounts {
             .collect();
         stories.sort_by_key(|story| story.message.date);
         Ok(stories)
+    }
+
+    /// Answers a story in a DM to its author: words, or an emoji
+    /// (`emoji`). The author sees that this account saw it; nothing else
+    /// tells them.
+    pub async fn answer_story(
+        &self,
+        id: &str,
+        user: &str,
+        story: &str,
+        text: Option<&str>,
+        emoji: Option<&str>,
+    ) -> Result<core::Message, String> {
+        let live = self.live(id).await?;
+        let valid = |value: &str| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
+        if !valid(user) || !valid(story) {
+            return Err("not an Instagram story".into());
+        }
+        let (message_id, at_ms) = live
+            .client()?
+            .reply_to_story(user, story, text, emoji)
+            .await
+            .map_err(super::shown)?;
+        let me = live.me();
+        let name = lock(&live.overview).name_of(&me);
+        Ok(core::Message {
+            id: message_id,
+            text: text.or(emoji).unwrap_or_default().to_owned(),
+            outgoing: true,
+            date: clamp(at_ms / 1000),
+            sender: Some(core::Sender { name, id: me }),
+            ..core::Message::default()
+        })
     }
 
     /// A page of someone's posts, newest first.

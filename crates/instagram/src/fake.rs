@@ -798,6 +798,10 @@ fn people_data(world: &mut World, name: &str, variables: &Value) -> Value {
             json!({"xdt_api__v1__feed__reels_media": {"reels_media": reels,
                 "unviewable_authors_infos": []}})
         }
+        n if n == api::STORY_REPLY.name => {
+            json!({"direct_story_share_reply_with_slide_message_response": {
+                "message_id": "mid.$story-reply", "timestamp_ms": "1797000900000"}})
+        }
         n if n == api::PROFILE_POSTS.name => {
             let first_page = variables["after"].is_null();
             let edges: Vec<Value> = if first_page && variables["username"] == "carol_test" {

@@ -20,6 +20,11 @@
 //!   device to the account's backup**; or finishes a restore that was cut
 //!   off. Refuses, without connecting, while `backup::LIVE` is `false`.
 //!   `history` shows older messages after it.
+//! - `raw NAME VARIABLES OUT`: a read-only facebook.com query (see
+//!   `people::READ_ONLY`), every line of its answer, to the file `OUT`.
+//! - `people search TEXT|card USER|asking`: what facebook.com says of
+//!   people (ids and states only); `people add|cancel|confirm|delete USER`
+//!   presses that friend button.
 //! - `run --peer ID`: connects and prints events; reads commands from
 //!   stdin, one per line, for the encrypted dialog with `ID` only:
 //!   `send TEXT`, `reply MSG TEXT`, `react MSG EMOJI`, `unreact MSG`,
@@ -91,6 +96,8 @@ async fn main() {
         Some("login") => login(&args).await,
         Some("whoami") => whoami(&args).await,
         Some("chats") => chats(&args).await,
+        Some("raw") => raw(&args).await,
+        Some("people") => people(&args).await,
         Some("history") => history(&args).await,
         Some("backup") => backup(&args).await,
         Some("run") => run(&args).await,
@@ -181,6 +188,77 @@ fn print_chats(client: &Client) {
             chat.id, chat.kind, chat.title, chat.unread
         );
     }
+}
+
+/// `raw NAME VARIABLES OUT`: one of `crate::people`'s read-only queries,
+/// its answer written to OUT (not shown: it names people).
+async fn raw(args: &Args) -> Result<(), String> {
+    let (Some(name), Some(variables), Some(out)) = (
+        args.command.get(1),
+        args.command.get(2),
+        args.command.get(3),
+    ) else {
+        return Err("usage: raw NAME VARIABLES OUT".into());
+    };
+    let variables: serde_json::Value =
+        serde_json::from_str(variables).map_err(|e| e.to_string())?;
+    let (client, _events) = open(args, ReceiptPolicy::None).await?;
+    let data = client.read_raw(name, &variables).await;
+    client.close().map_err(|e| e.to_string())?;
+    let data = data.map_err(|e| e.to_string())?;
+    std::fs::write(out, serde_json::to_vec_pretty(&data).unwrap_or_default())
+        .map_err(|e| e.to_string())?;
+    println!("{name}: wrote {out}");
+    Ok(())
+}
+
+/// `people search TEXT|card USER|asking|add USER|cancel USER|confirm USER|delete USER`.
+/// Prints ids and states, never names.
+async fn people(args: &Args) -> Result<(), String> {
+    use crm_chat_messenger::people::{FbPerson, Relate};
+    let verb = args.command.get(1).map(String::as_str);
+    let what = args.command.get(2).cloned().unwrap_or_default();
+    let show = |person: &FbPerson| {
+        println!(
+            "{} {:?} picture:{} link:{}",
+            person.id,
+            person.friendship,
+            person.picture.is_some(),
+            !person.url.is_empty()
+        );
+    };
+    let (client, _events) = open(args, ReceiptPolicy::None).await?;
+    let done = match verb {
+        Some("search") => client.find_people(&what).await.map(|found| {
+            println!("{} found", found.len());
+            found.iter().for_each(show);
+        }),
+        Some("card") => client.person(&what).await.map(|person| show(&person)),
+        Some("asking") => client.people_asking().await.map(|found| {
+            println!("{} requests", found.len());
+            found.iter().for_each(show);
+        }),
+        Some(button @ ("add" | "cancel" | "confirm" | "delete")) => {
+            let how = match button {
+                "add" => Relate::Add,
+                "cancel" => Relate::Cancel,
+                "confirm" => Relate::Confirm,
+                _ => Relate::Delete,
+            };
+            client
+                .relate(&what, how)
+                .await
+                .map(|()| println!("{button}: done"))
+        }
+        _ => {
+            client.close().map_err(|e| e.to_string())?;
+            return Err(
+                "usage: people search TEXT|card USER|asking|add|cancel|confirm|delete USER".into(),
+            );
+        }
+    };
+    client.close().map_err(|e| e.to_string())?;
+    done.map_err(|e| e.to_string())
 }
 
 async fn chats(args: &Args) -> Result<(), String> {

@@ -8,6 +8,7 @@
 
 #[cfg(test)]
 mod against_server;
+mod people;
 
 use std::collections::HashMap;
 use std::future::Future;

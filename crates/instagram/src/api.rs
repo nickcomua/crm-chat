@@ -17,10 +17,11 @@ pub const INBOX_PAGE: Operation = Operation {
     name: "IGDThreadListOffMsysPaginationQuery",
     doc_id: "29321173247509160",
 };
-/// A thread with its newest messages.
+/// A thread with its newest messages (the web client's of 2026-12-21; the
+/// variables are those of the older one).
 pub const THREAD: Operation = Operation {
     name: "IGDThreadDetailQuery",
-    doc_id: "29251507271144508",
+    doc_id: "29373939912287140",
 };
 /// A page of a thread's messages.
 pub const MESSAGES: Operation = Operation {
@@ -1266,4 +1267,46 @@ pub struct VideoVersion {
 pub struct Caption {
     #[serde(default)]
     pub text: String,
+}
+
+/// Answers a story in a DM, with words or an emoji, as the stories
+/// viewer's reply box does (`IGDMAPISendStoryShareReply`). It sends no
+/// "seen".
+pub const STORY_REPLY: Operation = Operation {
+    name: "IGDirectStoryShareReplyMutation",
+    doc_id: "29327482173525974",
+};
+
+#[derive(Serialize)]
+pub struct StoryReplyVariables<'a> {
+    pub data: StoryReplyData<'a>,
+    pub send_data: StoryReplySendData<'a>,
+}
+
+#[derive(Serialize)]
+pub struct StoryReplyData<'a> {
+    pub is_shh_mode: bool,
+    /// The story's id, `<media pk>_<author's user id>`.
+    pub media_id: &'a str,
+    pub reaction_emoji: Option<&'a str>,
+    /// The author's reel: their user id.
+    pub reel_id: &'a str,
+    pub sampled: bool,
+    pub share_client_context: &'a str,
+    pub text: Option<SensitiveString<'a>>,
+}
+
+#[derive(Serialize)]
+pub struct StoryReplySendData<'a> {
+    pub forwarded_from_thread_id: Option<&'a str>,
+    pub is_forwarded_from_own_message: Option<bool>,
+    pub offline_threading_id: &'a str,
+    /// The author, as a JSON list of user ids.
+    pub recipient_users: Option<String>,
+    pub thread_id: Option<&'a str>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StoryReplyResponse {
+    pub direct_story_share_reply_with_slide_message_response: Option<SentMessage>,
 }
