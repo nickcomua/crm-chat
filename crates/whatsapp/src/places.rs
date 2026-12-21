@@ -236,7 +236,10 @@ mod tests {
             phones: vec!["+1 555 0100".into()],
             user: "15550100@s.whatsapp.net".into(),
         };
-        assert_eq!(contacts_of(&contact_message(&ann).unwrap()), std::slice::from_ref(&ann));
+        assert_eq!(
+            contacts_of(&contact_message(&ann).unwrap()),
+            std::slice::from_ref(&ann)
+        );
         // Not known to be on WhatsApp: the card does not claim it.
         let stranger = Contact {
             user: String::new(),
