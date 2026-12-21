@@ -1,0 +1,473 @@
+//! An in-memory network for the tests of what this crate does for every
+//! network: people named by their directory (`a`, `b`), one chat between
+//! each two and one group, over a [`Server`] both share.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use crm_chat_core::{Activity, MediaKind, Network};
+use crm_chat_network::{Error, LoginKind, LoginMethod, Result};
+use serde_json::json;
+use tokio::sync::mpsc;
+
+use crate::model::{Media, Message, Reaction, Reply};
+use crate::protocol::{
+    async_trait, Client, DeleteScope, End, Features, Identity, LoginDesk, Outgoing, Protocol, Sent,
+};
+use crate::{files, Hub};
+
+const FEATURES: Features = Features {
+    login: &[LoginKind::Qr],
+    sendable: &[MediaKind::Photo, MediaKind::Voice, MediaKind::Document],
+    upload_limit: Some(1_000_000),
+    edit: true,
+    delete: Some(DeleteScope::Everyone),
+    typing: true,
+    mute: true,
+    archive: true,
+    read_receipts: true,
+    delivery_receipts: true,
+};
+
+/// Where the fake network sends the person.
+pub const ACTION_PAGE: &str = "https://fake.example/checkpoint";
+
+/// What travels between two clients.
+#[derive(Debug, Clone)]
+enum Wire {
+    Message(Box<Message>, Option<Vec<u8>>),
+    Edited(String, String),
+    Deleted(Vec<String>),
+    Reacted(String, Option<String>),
+    Read(i64),
+    Delivered(i64),
+    Typing(Activity),
+    /// Something new is in the log.
+    News,
+    Drop,
+    LogOut,
+    /// Something to do on the network's site first.
+    Ask,
+}
+
+#[derive(Default)]
+struct World {
+    clock: i64,
+    /// Everything sent, for a client that was away: who, chat, what.
+    log: Vec<(String, String, Wire)>,
+    online: BTreeMap<String, mpsc::UnboundedSender<Wire>>,
+    seen: BTreeMap<String, usize>,
+    files: BTreeMap<String, Vec<u8>>,
+    history: Vec<Message>,
+    refuse: bool,
+    approved: bool,
+    asks: bool,
+    /// How often a client connected.
+    runs: usize,
+}
+
+/// The network both sides are on.
+#[derive(Clone, Default)]
+pub struct Server(Arc<Mutex<World>>);
+
+impl Server {
+    fn world(&self) -> std::sync::MutexGuard<'_, World> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Sends fail while on.
+    pub fn refuse(&self, on: bool) {
+        self.world().refuse = on;
+    }
+
+    /// The phone approves the login being shown.
+    pub fn approve(&self) {
+        self.world().approved = true;
+    }
+
+    pub fn drop_connection(&self, who: &str) {
+        self.tell(who, Wire::Drop);
+    }
+
+    /// The person ends this login from their phone.
+    pub fn log_out(&self, who: &str) {
+        self.tell(who, Wire::LogOut);
+    }
+
+    /// The network wants the person first, until `on` is false.
+    pub fn ask_person(&self, who: &str, on: bool) {
+        self.world().asks = on;
+        if on {
+            self.tell(who, Wire::Ask);
+        }
+    }
+
+    pub fn runs(&self) -> usize {
+        self.world().runs
+    }
+
+    fn tell(&self, who: &str, wire: Wire) {
+        if let Some(online) = self.world().online.get(who) {
+            let _ = online.send(wire);
+        }
+    }
+
+    /// Puts `count` old messages from `b` in the group, a second apart.
+    pub fn old_messages(&self, count: i64) {
+        self.world().history = (1..=count)
+            .map(|at| Message {
+                id: format!("old-{at}"),
+                chat: "g".into(),
+                at: at * 1000,
+                sender: "b".into(),
+                text: format!("old {at}"),
+                ..Message::default()
+            })
+            .collect();
+    }
+
+    fn publish(&self, who: &str, chat: &str, wire: Wire) {
+        let mut world = self.world();
+        world
+            .log
+            .push((who.to_owned(), chat.to_owned(), wire.clone()));
+        for online in world.online.values() {
+            let _ = online.send(Wire::News);
+        }
+    }
+
+    /// A network of accounts under `root` on this server.
+    pub fn accounts(&self, root: &Path) -> crate::Accounts<Fake> {
+        crate::Accounts::new(root, Fake(self.clone()))
+    }
+
+    /// Saves an account as if it had logged in before.
+    pub fn save(root: &Path, id: &str) {
+        let identity = Identity {
+            title: id.to_uppercase(),
+            me: id.to_owned(),
+        };
+        files::write_json(&root.join(id), crate::ACCOUNT_FILE, &identity).expect("saved");
+    }
+}
+
+pub struct Fake(Server);
+
+#[async_trait]
+impl Protocol for Fake {
+    fn network(&self) -> Network {
+        Network::Telegram
+    }
+
+    fn features(&self) -> &'static Features {
+        &FEATURES
+    }
+
+    async fn login(&self, _method: LoginMethod, desk: LoginDesk) -> Result<Identity> {
+        desk.qr("fake:scan-me");
+        loop {
+            if self.0.world().approved {
+                return Ok(Identity {
+                    title: "New".into(),
+                    me: "new".into(),
+                });
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
+
+    async fn open(&self, _dir: &Path, hub: Hub) -> Result<Arc<dyn Client>> {
+        Ok(Arc::new(FakeClient {
+            server: self.0.clone(),
+            hub,
+        }))
+    }
+}
+
+struct FakeClient {
+    server: Server,
+    hub: Hub,
+}
+
+impl FakeClient {
+    /// The other side's name for a chat: a direct chat is named by the other
+    /// person.
+    fn theirs(&self, chat: &str) -> String {
+        if chat == "g" {
+            chat.to_owned()
+        } else {
+            format!("{chat}<{}", self.hub.me())
+        }
+    }
+
+    /// Our name for a chat on the wire, when it is ours.
+    fn ours(&self, chat: &str) -> Option<String> {
+        if chat == "g" {
+            return Some(chat.to_owned());
+        }
+        let (to, from) = chat.split_once('<')?;
+        (to == self.hub.me()).then(|| from.to_owned())
+    }
+
+    /// Takes what the log has since the last time. Like a real server, this
+    /// one counts a message as seen when the client took it, not when it was
+    /// put on a connection that may be closing.
+    fn catch_up(&self) -> Result<()> {
+        loop {
+            let next = {
+                let mut world = self.server.world();
+                let from = world.seen.get(self.hub.me()).copied().unwrap_or(0);
+                let next = world.log.get(from).cloned();
+                if next.is_some() {
+                    world.seen.insert(self.hub.me().to_owned(), from + 1);
+                }
+                next
+            };
+            let Some((who, chat, wire)) = next else {
+                return Ok(());
+            };
+            self.apply(&who, &chat, wire)?;
+        }
+    }
+
+    fn apply(&self, who: &str, chat: &str, wire: Wire) -> Result<()> {
+        let hub = &self.hub;
+        if who == hub.me() {
+            return Ok(());
+        }
+        let Some(chat) = self.ours(chat) else {
+            return Ok(());
+        };
+        match wire {
+            Wire::Message(message, bytes) => {
+                let mut message = *message;
+                message.chat = chat.clone();
+                message.outgoing = false;
+                if let (Some(media), Some(_)) = (message.media.as_mut(), bytes) {
+                    media.file = hub.file(&message.id, &media.name, &json!(message.id))?;
+                }
+                let at = message.at;
+                hub.message(message, None)?;
+                self.server
+                    .publish(hub.me(), &self.theirs(&chat), Wire::Delivered(at));
+                Ok(())
+            }
+            Wire::Edited(id, text) => hub.edited(&chat, &id, &text, Vec::new()),
+            Wire::Deleted(ids) => hub.deleted(&chat, &ids),
+            Wire::Reacted(id, emoji) => hub.reaction(&chat, &id, who, emoji.as_deref()),
+            Wire::Read(at) => hub.chat(&chat, |row| row.read_out = row.read_out.max(at)),
+            Wire::Delivered(at) => hub.chat(&chat, |row| row.delivered = row.delivered.max(at)),
+            Wire::Typing(action) => {
+                hub.typing(&chat, who, action);
+                Ok(())
+            }
+            Wire::News | Wire::Drop | Wire::LogOut | Wire::Ask => Ok(()),
+        }
+    }
+}
+
+#[async_trait]
+impl Client for FakeClient {
+    async fn run(&self) -> End {
+        let hub = &self.hub;
+        let (sender, mut receiver) = mpsc::unbounded_channel();
+        {
+            let mut world = self.server.world();
+            world.runs += 1;
+            if world.asks {
+                return End::ActionRequired {
+                    page: ACTION_PAGE.to_owned(),
+                };
+            }
+        }
+        self.server
+            .world()
+            .online
+            .insert(hub.me().to_owned(), sender);
+        let set_up = hub.batch(|batch| {
+            for person in ["a", "b"] {
+                batch.person(person, &person.to_uppercase())?;
+                if person != hub.me() {
+                    batch.chat(person, |chat| chat.title = person.to_uppercase())?;
+                }
+            }
+            batch.chat("g", |chat| {
+                chat.title = "Test group".into();
+                chat.group = true;
+            })
+        });
+        if let Err(error) = set_up {
+            return End::Lost(error.to_string());
+        }
+        if let Err(error) = self.catch_up() {
+            return End::Lost(error.to_string());
+        }
+        hub.ready();
+        while let Some(wire) = receiver.recv().await {
+            match wire {
+                Wire::Drop => return End::Lost("dropped".into()),
+                Wire::LogOut => return End::LoggedOut,
+                Wire::Ask => {
+                    return End::ActionRequired {
+                        page: ACTION_PAGE.to_owned(),
+                    }
+                }
+                _ => {
+                    if let Err(error) = self.catch_up() {
+                        return End::Lost(error.to_string());
+                    }
+                }
+            }
+        }
+        End::Lost("the server closed".into())
+    }
+
+    async fn send(&self, out: Outgoing) -> Result<Sent> {
+        let (id, at) = {
+            let mut world = self.server.world();
+            if world.refuse {
+                return Err(Error::new("refused"));
+            }
+            world.clock += 1;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as i64);
+            (format!("m{}", world.clock), now)
+        };
+        let media = out.file.as_ref().map(|file| Media {
+            kind: file.kind,
+            file: 0,
+            thumb: None,
+            mini: None,
+            width: file.width,
+            height: file.height,
+            duration: file.duration,
+            name: file.name.clone(),
+            mime: file.mime.clone(),
+            size: file.bytes.len() as i64,
+            waveform: file.waveform.clone(),
+        });
+        let bytes = out.file.map(|file| file.bytes);
+        if let Some(bytes) = &bytes {
+            self.server.world().files.insert(id.clone(), bytes.clone());
+        }
+        let message = Message {
+            id: id.clone(),
+            at,
+            sender: self.hub.me().to_owned(),
+            text: out.text,
+            media,
+            reply: out.reply.map(|to| Reply {
+                id: to.id.clone(),
+                sender: to.sender.clone(),
+                text: to.summary(),
+            }),
+            ..Message::default()
+        };
+        self.server.publish(
+            self.hub.me(),
+            &self.theirs(&out.chat),
+            Wire::Message(Box::new(message), bytes),
+        );
+        Ok(Sent {
+            id,
+            at,
+            pending: false,
+            extra: serde_json::Value::Null,
+        })
+    }
+
+    async fn read(&self, chat: &str, newest: &Message, _read: &[Message]) -> Result<()> {
+        self.server
+            .publish(self.hub.me(), &self.theirs(chat), Wire::Read(newest.at));
+        Ok(())
+    }
+
+    async fn react(&self, message: &Message, emoji: &str, add: bool) -> Result<()> {
+        self.server.publish(
+            self.hub.me(),
+            &self.theirs(&message.chat),
+            Wire::Reacted(message.id.clone(), add.then(|| emoji.to_owned())),
+        );
+        Ok(())
+    }
+
+    async fn edit(&self, message: &Message, text: &str) -> Result<()> {
+        self.server.publish(
+            self.hub.me(),
+            &self.theirs(&message.chat),
+            Wire::Edited(message.id.clone(), text.to_owned()),
+        );
+        Ok(())
+    }
+
+    async fn delete(&self, messages: &[Message], everyone: bool) -> Result<()> {
+        if let (true, Some(first)) = (everyone, messages.first()) {
+            self.server.publish(
+                self.hub.me(),
+                &self.theirs(&first.chat),
+                Wire::Deleted(messages.iter().map(|m| m.id.clone()).collect()),
+            );
+        }
+        Ok(())
+    }
+
+    async fn typing(&self, chat: &str, activity: Activity) -> Result<()> {
+        self.server
+            .publish(self.hub.me(), &self.theirs(chat), Wire::Typing(activity));
+        Ok(())
+    }
+
+    async fn set_muted(&self, _chat: &str, _muted: bool) -> Result<()> {
+        Ok(())
+    }
+
+    async fn set_archived(&self, _chat: &str, _archived: bool) -> Result<()> {
+        Ok(())
+    }
+
+    async fn history(&self, chat: &str, before: Option<&Message>) -> Result<bool> {
+        if chat != "g" {
+            return Ok(false);
+        }
+        let until = before.map_or(i64::MAX, |m| m.at);
+        let older: Vec<Message> = self
+            .server
+            .world()
+            .history
+            .iter()
+            .rev()
+            .filter(|m| m.at < until)
+            .take(30)
+            .cloned()
+            .collect();
+        let more = older.len() == 30;
+        self.hub.batch(|batch| {
+            older
+                .into_iter()
+                .try_for_each(|message| batch.message(message, None, false))
+        })?;
+        Ok(more)
+    }
+
+    async fn download(&self, source: &serde_json::Value) -> Result<Vec<u8>> {
+        source
+            .as_str()
+            .and_then(|id| self.server.world().files.get(id).cloned())
+            .ok_or_else(|| Error::new("The file is gone"))
+    }
+
+    async fn logout(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// A reaction as the store keeps it, for tests.
+pub fn reaction(who: &str, emoji: &str) -> Reaction {
+    Reaction {
+        who: who.into(),
+        emoji: emoji.into(),
+        mine: false,
+    }
+}

@@ -1,0 +1,51 @@
+[package]
+name = "crm-chat-signal"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Signal accounts: a linked device, on Signal's own library. Compiles to nothing without the feature `agpl-signal`"
+
+[features]
+# OFF by default, and in no build that is given to anyone. presage,
+# libsignal-service and libsignal are AGPL-3.0-only: a program that contains
+# them must be offered under the AGPL too, which is the owner's decision
+# (docs/plans/new-networks.md, "Signal's licence"). Needs protoc to build.
+agpl-signal = [
+    "dep:base64",
+    "dep:chrono",
+    "dep:crm-chat-account-kit",
+    "dep:crm-chat-core",
+    "dep:crm-chat-network",
+    "dep:futures",
+    "dep:presage",
+    "dep:rand",
+    "dep:rusqlite",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:thiserror",
+    "dep:tokio",
+    "dep:tracing",
+]
+testing = ["crm-chat-account-kit?/testing"]
+
+[dependencies]
+base64 = { version = "0.23", optional = true }
+chrono = { version = "0.4", default-features = false, features = ["clock"], optional = true }
+crm-chat-account-kit = { path = "../account-kit", optional = true }
+crm-chat-core = { path = "../core", optional = true }
+crm-chat-network = { path = "../network", optional = true }
+futures = { version = "0.3", optional = true }
+# Signal's protocol. AGPL-3.0-only.
+presage = { git = "https://github.com/whisperfish/presage", rev = "81815abf15f7c7efe476f7476481a86171cd2e40", default-features = false, optional = true }
+rand = { version = "0.9", optional = true }
+rusqlite = { version = "0.43", features = ["bundled"], optional = true }
+serde = { version = "1", optional = true }
+serde_json = { version = "1", optional = true }
+sha2 = { version = "0.11", optional = true }
+thiserror = { version = "2", optional = true }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"], optional = true }
+tracing = { version = "0.1", optional = true }
+
+[dev-dependencies]
+crm-chat-network = { path = "../network", features = ["testing"] }

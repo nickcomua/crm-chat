@@ -46,6 +46,7 @@ fn registrations() -> Vec<Make> {
         |data| crate::tiktok::accounts_at(data.join("tiktok")),
         |data| crate::discord::accounts_at(data.join("discord")),
     ];
+    made.extend(crate::kit_networks::registrations());
     #[cfg(feature = "mock-network")]
     made.extend(crate::mock::registration());
     made
@@ -310,9 +311,9 @@ fn default_method(kinds: &[LoginKind]) -> Result<LoginMethod> {
         .find_map(|kind| match kind {
             LoginKind::Qr => Some(LoginMethod::Qr),
             LoginKind::Window => Some(LoginMethod::Window),
-            LoginKind::Code | LoginKind::Password => None,
+            LoginKind::Code | LoginKind::Password | LoginKind::Keys => None,
         })
-        .ok_or_else(|| Error::new("this network logs in with a phone number"))
+        .ok_or_else(|| Error::new("this network needs something typed to log in"))
 }
 
 /// Calls the trait for `command` (one of [`COMMANDS`] but `save_file`, which

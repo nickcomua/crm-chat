@@ -72,7 +72,7 @@ impl Network for Accounts {
     async fn begin_login(&self, id: &str, method: LoginMethod) -> Result<AuthStep> {
         match method {
             LoginMethod::Qr => Ok(Accounts::begin_login(self, id).await?),
-            LoginMethod::Phone { .. } | LoginMethod::Window => Err(Error::new(
+            LoginMethod::Phone { .. } | LoginMethod::Window | LoginMethod::Keys { .. } => Err(Error::new(
                 "WhatsApp links a device with a QR code scanned on the phone",
             )),
         }

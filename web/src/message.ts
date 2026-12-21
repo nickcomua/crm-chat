@@ -92,6 +92,10 @@ export const Message = UiSchema.TaggedEnum({
   // In the view, `method` is the way in the person chose (Discord's QR code
   // or its login window); Try again begins the same way again.
   ClickedNetwork: { network: Network, method: Schema.optional(LoginMethod) },
+  // A network that logs in with keys from its site (Slack): one typed or
+  // pasted, by its place, and all of them given in.
+  UpdatedLoginKey: { place: Schema.Number, value: Secret },
+  SubmittedLoginKeys: {},
   ClickedCancel: {},
   SelectedAccount: { id: Schema.String },
   ClickedRefresh: {},

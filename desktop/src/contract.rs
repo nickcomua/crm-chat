@@ -17,6 +17,12 @@ pub const NETWORKS: &[&str] = &[
     "instagram",
     "messenger",
     "discord",
+    "signal",
+    "googlemessages",
+    "googlechat",
+    "slack",
+    "linkedin",
+    "x",
     "tiktok",
     #[cfg(feature = "mock-network")]
     "mock",

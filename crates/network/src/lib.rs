@@ -76,7 +76,7 @@ pub mod vocabulary;
 pub use capabilities::*;
 pub use error::{Error, Result};
 pub use login::{
-    BrowserIdentity, LoginInput, LoginKind, LoginMethod, LoginPage, WindowCookie, WindowLogin,
+    BrowserIdentity, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, WindowCookie, WindowLogin,
 };
 pub use vocabulary::Capabilities;
 

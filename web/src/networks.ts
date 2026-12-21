@@ -17,6 +17,12 @@ export const NETWORKS = [
   'instagram',
   'messenger',
   'discord',
+  'signal',
+  'googlemessages',
+  'googlechat',
+  'slack',
+  'linkedin',
+  'x',
   'tiktok',
 ] as const satisfies ReadonlyArray<CoreNetwork>
 
@@ -35,15 +41,44 @@ export const networkName: Readonly<Record<Network, string>> = {
   instagram: 'Instagram',
   messenger: 'Messenger',
   discord: 'Discord',
+  signal: 'Signal',
+  googlemessages: 'Google Messages',
+  googlechat: 'Google Chat',
+  slack: 'Slack',
+  linkedin: 'LinkedIn',
+  x: 'X',
   tiktok: 'TikTok',
 }
+
+/**
+ * Networks built without an account to try them on: Add account says so
+ * (docs/plans/new-networks.md). A network leaves the list once a real
+ * account has used it. Only a shell that has the client lists them: Signal
+ * is left out of ordinary builds.
+ */
+const EXPERIMENTAL: ReadonlyArray<Network> = [
+  'signal',
+  'googlemessages',
+  'googlechat',
+  'slack',
+  'linkedin',
+  'x',
+]
+
+/** Whether a network's client is not yet tried with a real account. */
+export const isExperimental = (network: Network): boolean =>
+  EXPERIMENTAL.includes(network)
 
 /**
  * The networks that pause between their own tries, so that the person can
  * say "try again" (`tryAgain`).
  */
 export const triesAgain = (network: Network): boolean =>
-  network === 'instagram' || network === 'messenger' || network === 'discord'
+  network === 'instagram' ||
+  network === 'messenger' ||
+  network === 'discord' ||
+  network === 'linkedin' ||
+  network === 'x'
 
 /**
  * The networks that read their older chats slowly, behind the connection:
@@ -134,6 +169,20 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // Discord: voice messages (the page's Opus in Ogg, sent as Discord's
   // voice message). Next: mute, markUnread, pinChats, stickers, polls.
   discord: ['voice'],
+  // Signal: voice messages. Muting, pinning and archiving stay on the phone.
+  signal: ['voice'],
+  // Google Messages: SMS, MMS and RCS through the phone.
+  googlemessages: ['voice', 'mute', 'archive'],
+  // Google Chat: text, files, reactions, edits and deletes.
+  googlechat: [],
+  // Slack: files and voice messages; muting is this device's own.
+  slack: ['voice', 'mute'],
+  // LinkedIn: text, files, reactions, edits, deletes, typing. It takes voice
+  // messages in one format only, which the page does not record.
+  linkedin: ['mute'],
+  // X: text, photos, videos, reactions. Its encrypted chats (X Chat) are
+  // listed, and to be read in X.
+  x: [],
   // TikTok: text, replies and reactions. The client cannot send photos,
   // videos, files or voice messages yet: the shell says so
   // (crates/tiktok/src/page.rs). Next: those, then mute, pinChats, stickers.

@@ -367,6 +367,65 @@ const networkGlyphs: Readonly<Record<Network, Glyph>> = {
       },
     ],
   },
+  // A round speech bubble with a padlock in it.
+  signal: {
+    viewBox: '0 0 24 24',
+    parts: [
+      {
+        d: 'M12 3.2a8.8 8.8 0 0 0-7.6 13.2L3.3 20.7l4.4-1.1A8.8 8.8 0 1 0 12 3.2z',
+        ring: true,
+      },
+      { d: 'M9.9 11V9.6a2.1 2.1 0 0 1 4.2 0V11', ring: true },
+      {
+        d: 'M8.9 10.8h6.2a.7.7 0 0 1 .7.7v3.7a.7.7 0 0 1-.7.7H8.9a.7.7 0 0 1-.7-.7v-3.7a.7.7 0 0 1 .7-.7z',
+      },
+    ],
+  },
+  // A phone's text: a square speech bubble with three lines.
+  googlemessages: {
+    viewBox: '0 0 24 24',
+    parts: [
+      {
+        d: 'M5.5 3h13A2.5 2.5 0 0 1 21 5.5v9a2.5 2.5 0 0 1-2.5 2.5H8l-5 4.5v-16A2.5 2.5 0 0 1 5.5 3zM7 6.2v1.6h10V6.2zM7 9.2v1.6h10V9.2zM7 12.2v1.6h6V12.2z',
+      },
+    ],
+  },
+  // Two people talking: a bubble in front of another.
+  googlechat: {
+    viewBox: '0 0 24 24',
+    parts: [
+      {
+        d: 'M4.5 3h10A2 2 0 0 1 16.5 5v1H9a3.5 3.5 0 0 0-3.5 3.5V13L2.5 15.5V5a2 2 0 0 1 2-2z',
+      },
+      {
+        d: 'M9 7.5h10.5a2 2 0 0 1 2 2V21l-3.5-3H9a2 2 0 0 1-2-2V9.5a2 2 0 0 1 2-2z',
+      },
+    ],
+  },
+  // A channel's sign.
+  slack: {
+    viewBox: '0 0 24 24',
+    parts: [
+      {
+        d: 'M9.8 3.8 7.4 20.2M16.6 3.8l-2.4 16.4M4.2 9h16.4M3.4 15h16.4',
+        ring: true,
+      },
+    ],
+  },
+  // A briefcase.
+  linkedin: {
+    viewBox: '0 0 24 24',
+    parts: [
+      {
+        d: 'M9 6V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V6h4a2 2 0 0 1 2 2v3.5l-7 2V12h-4v1.5l-7-2V8a2 2 0 0 1 2-2zm1.8 0h2.4V4.8h-2.4zM3 13.4l7 2V17h4v-1.6l7-2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+      },
+    ],
+  },
+  // Two crossed strokes.
+  x: {
+    viewBox: '0 0 24 24',
+    parts: [{ d: 'M5 4.5 19 19.5M19 4.5 5 19.5', ring: true }],
+  },
   // A music note.
   tiktok: {
     viewBox: '0 0 24 24',

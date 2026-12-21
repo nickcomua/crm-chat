@@ -11,6 +11,12 @@ import { Network } from './networks'
 export const LoginMethod = Schema.Literals(['Qr', 'Window'])
 export type LoginMethod = typeof LoginMethod.Type
 
+/**
+ * The keys a network's own site gave the person for this app, as typed so
+ * far (slackLogin.ts). They go with the login: nothing else holds them.
+ */
+export const LoginKeys = Schema.Array(Schema.Redacted(Schema.String))
+
 export const Login = UiSchema.TaggedEnum({
   Editing: {},
   Closed: {},
@@ -29,6 +35,7 @@ export const Login = UiSchema.TaggedEnum({
     method: Schema.optional(LoginMethod),
     id: Schema.optional(Schema.String),
     image: Schema.optional(Schema.String),
+    keys: Schema.optional(LoginKeys),
   },
 })
 export type Login = typeof Login.Type
