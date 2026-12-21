@@ -541,8 +541,9 @@ fn unsupported_text(what: &str) -> String {
     format!("{what}: not supported here yet")
 }
 
-/// A file's type from its name, for what Instagram asks with an upload.
-fn mime_of(name: &str, kind: core::MediaKind) -> &'static str {
+/// A file's type from its name, for what Instagram asks with an upload and
+/// does not say of a received file.
+pub(crate) fn mime_of(name: &str, kind: core::MediaKind) -> &'static str {
     let extension = Path::new(name)
         .extension()
         .map(|extension| extension.to_string_lossy().to_ascii_lowercase())

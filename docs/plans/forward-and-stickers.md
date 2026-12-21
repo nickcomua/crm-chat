@@ -78,7 +78,8 @@ a person had written them.
 | Telegram | a sticker: WebP, TGS and WebM as they are, the rest as WebP or WebM |
 | WhatsApp | a sticker: WebP 512×512, still up to 100 kB, animated up to 500 kB |
 | Discord | the server's own sticker where the account may; else a picture or GIF |
-| Messenger, Instagram | a picture (PNG) or a GIF, transparent where kept |
+| Messenger | a picture (PNG) or a GIF, transparent where kept |
+| Instagram | a picture (PNG), also of a moving sticker: it takes a GIF only as a file |
 | TikTok | not offered |
 
 - **Where they come from**: Telegram's packs, recents and favourites;
@@ -115,4 +116,10 @@ when those commands go through the dispatcher. The APK is not measured.
   two networks. All of it passed between Telegram and WhatsApp, both ways: text,
   media, stickers, a song, a place and a contact, and a WhatsApp poll in words
   (2026-12-21). Take both `live-*.lock`s first.
+- `integration/networks/examples/small.rs`: live, a few chosen sends from
+  Telegram to Discord, Messenger or Instagram, 30 seconds apart, ending at the
+  first thing that goes wrong. Passed on 2026-12-21: Discord (photo, forward,
+  song, poll, sticker) and Messenger (photo, sticker, GIF, file). On Instagram
+  the photo and the GIF arrived; the sticker did as a file, and has gone as a
+  PNG since, not sent live yet.
 - `web/src/forward.test.ts`, `web/src/stickerShelf.test.ts`.

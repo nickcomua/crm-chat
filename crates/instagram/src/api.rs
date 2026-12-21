@@ -517,7 +517,7 @@ pub enum Content {
         attachments: Vec<MediaAttachment>,
     },
     SlideMessageVideosContent {
-        #[serde(default = "Vec::new", alias = "attachments")]
+        #[serde(default = "Vec::new", alias = "videos", alias = "attachments")]
         video_attachments: Vec<MediaAttachment>,
     },
     SlideMessageAudiosContent {
@@ -622,7 +622,7 @@ pub struct MediaAttachment {
     pub filename: Option<String>,
     #[serde(default)]
     pub mimetype: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "file_size_bytes")]
     pub filesize: Option<u64>,
 }
 

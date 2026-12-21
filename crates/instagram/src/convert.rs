@@ -304,7 +304,10 @@ fn media_from(content: &api::Content) -> Vec<Media> {
                     MediaKind::Photo => "image/jpeg",
                     MediaKind::Video => "video/mp4",
                     MediaKind::Voice => "audio/mp4",
-                    _ => "application/octet-stream",
+                    _ => crate::page::mime_of(
+                        a.filename.as_deref().unwrap_or_default(),
+                        crm_chat_core::MediaKind::Document,
+                    ),
                 }
                 .to_owned()
             });
@@ -467,6 +470,32 @@ mod tests {
         );
         assert_eq!(message.date, 1_797_361_191);
         assert_eq!(message.client_id.as_deref(), Some("7538679232622483861"));
+    }
+
+    /// As Instagram answered for a video and a file sent from this app
+    /// (2026-12-21).
+    #[test]
+    fn a_video_and_a_file_have_their_media() {
+        let mut people = people();
+        let mut media = |content: &str| {
+            let raw: api::SlideMessage = serde_json::from_str(&format!(
+                r#"{{"message_id":"mid.$v","sender_fbid":"1","timestamp_ms":"1","content":{content}}}"#
+            ))
+            .unwrap();
+            message_from(&raw, "9", &mut people).media.remove(0)
+        };
+        let video = media(
+            r#"{"__typename":"SlideMessageVideosContent","videos":[{"__typename":"XFBSlideVideoAttachment","attachment_cdn_fallback_url":null,"attachment_cdn_url":"https://video.example/v.mp4","attachment_fbid":"1","attachment_type":4,"preview_cdn_url":"https://scontent.example/v.jpg","preview_height":64,"preview_width":48}]}"#,
+        );
+        assert_eq!(video.kind, MediaKind::Video);
+        assert_eq!(video.url, "https://video.example/v.mp4");
+        assert_eq!((video.width, video.height), (48, 64));
+        let file = media(
+            r#"{"__typename":"SlideMessageFilesContent","file_attachments":[{"attachment_cdn_url":"https://cdn.example/f","attachment_fbid":"2","file_extension":"gif","file_size_bytes":154645,"filename":"sticker.gif"}]}"#,
+        );
+        assert_eq!(file.kind, MediaKind::Document);
+        assert_eq!((file.name.as_str(), file.size), ("sticker.gif", 154_645));
+        assert_eq!(file.mime, "image/gif");
     }
 
     #[test]

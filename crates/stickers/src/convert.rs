@@ -180,7 +180,7 @@ fn write(animation: &Animation, spec: &StickerSpec) -> Result<Converted, Error> 
         format: to,
         width: animation.width,
         height: animation.height,
-        lasts: if animation.moves() {
+        lasts: if animation.moves() && to != StickerFormat::Png {
             animation.lasts()
         } else {
             0
@@ -286,11 +286,12 @@ fn gif(animation: &Animation) -> Result<Vec<u8>, Error> {
     Ok(bytes)
 }
 
+/// Its middle picture: many stickers draw themselves in from nothing.
 fn png(animation: &Animation) -> Result<Vec<u8>, Error> {
     let mut bytes = Vec::new();
     PngEncoder::new(&mut bytes)
         .write_image(
-            &animation.frames[0].rgba,
+            &animation.frames[animation.frames.len() / 2].rgba,
             animation.width,
             animation.height,
             ExtendedColorType::Rgba8,

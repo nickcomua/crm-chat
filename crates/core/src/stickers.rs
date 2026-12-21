@@ -148,4 +148,12 @@ impl StickerSpec {
         longest: 6_000,
         frames_per_second: 15,
     };
+
+    /// A still picture also of a moving sticker, for a network that takes a
+    /// GIF only as a file to download.
+    pub const STILL_PICTURE: Self = Self {
+        takes: &[StickerFormat::Png],
+        moving: StickerFormat::Png,
+        ..Self::PICTURE
+    };
 }
