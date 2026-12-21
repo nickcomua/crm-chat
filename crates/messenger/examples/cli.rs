@@ -24,7 +24,9 @@
 //!   stdin, one per line, for the encrypted dialog with `ID` only:
 //!   `send TEXT`, `reply MSG TEXT`, `react MSG EMOJI`, `unreact MSG`,
 //!   `photo PATH`, `file PATH`, `voice PATH`, `video PATH`,
-//!   `download MSG DIR`, `read MSG`, `history`, `chats`, `quit`.
+//!   `download MSG DIR`, `read MSG`, `history`, `chats`, `mute`, `unmute`,
+//!   `archive`, `unarchive`, `unread`, `markread`, `typing`, `stoptyping`,
+//!   `edit MSG TEXT`, `unsend MSG`, `requests`, `quit`.
 //!   Delivery receipts go to `ID` only.
 
 #[path = "cli/browser.rs"]
@@ -278,8 +280,13 @@ async fn backup(args: &Args) -> Result<(), String> {
     let (client, _events) = open(args, ReceiptPolicy::None).await?;
     let done = match method {
         None => client.backup_check().await.map(|status| {
-            let attempts = status.attempts.map_or("unknown".to_owned(), |n| n.to_string());
-            println!("backup found; PIN: {}; attempts left: {attempts}", status.pin);
+            let attempts = status
+                .attempts
+                .map_or("unknown".to_owned(), |n| n.to_string());
+            println!(
+                "backup found; PIN: {}; attempts left: {attempts}",
+                status.pin
+            );
             if let Some(refusal) = status.pin_refusal() {
                 println!("{refusal}");
             }
@@ -472,6 +479,23 @@ async fn command(
             }
         }
         "chats" => print_chats(client),
+        "mute" | "unmute" => client.set_muted(chat, verb == "mute").await.map_err(err)?,
+        "archive" | "unarchive" => client
+            .set_archived(chat, verb == "archive")
+            .await
+            .map_err(err)?,
+        "unread" | "markread" => client
+            .set_read(chat, verb == "markread")
+            .await
+            .map_err(err)?,
+        "typing" | "stoptyping" => client.typing(chat, verb == "typing").map_err(err)?,
+        "edit" => {
+            let (target, text) = rest.split_once(' ').ok_or("edit MSG TEXT")?;
+            let m = client.edit(chat, target, text).await.map_err(err)?;
+            print_message(&m);
+        }
+        "unsend" => client.unsend(chat, &[rest.to_owned()]).await.map_err(err)?,
+        "requests" => println!("{} requests", client.requests().len()),
         _ => return Err(format!("unknown command {verb}")),
     }
     Ok(())
