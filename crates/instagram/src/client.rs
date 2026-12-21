@@ -1,25 +1,29 @@
 //! The Instagram account client: its directory, the web session, and the
 //! operations the page model needs.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use crm_chat_chrome_net::wreq;
+use crm_chat_network::pace::PAGE_LASTS;
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::api;
 use crate::convert::{self, People};
 use crate::model::{ChatPage, HistoryPage};
 
-use crate::meta::graphql::{Operation, PageRequests};
+use crate::meta::graphql::{required_action, Operation, PageRequests};
 use crate::meta::http::{Fetch, Http};
 use crate::meta::page::PageConfig;
+use crate::resume::Position;
 use crate::session::Session;
+use crate::store::{read_json, write_private};
 use crate::{Error, ORIGIN};
 
 /// Who is logged in, as the inbox page says.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Viewer {
     /// Instagram's user id (`ds_user_id`).
     pub user_id: String,
@@ -27,6 +31,38 @@ pub struct Viewer {
     pub name: String,
     /// The `17841…` id Direct knows the account by (`NON_FACEBOOK_USER_ID`).
     pub igid: String,
+}
+
+/// The inbox page as this client has it open, kept in the account's
+/// directory (`page.json`, private like the session: it holds the page's
+/// tokens). A browser's tab does not load its page again because the
+/// computer slept, and neither does an app that was closed and opened.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenPage {
+    /// In Unix seconds.
+    loaded_at: i64,
+    /// `__s`, and how many requests were made (`__req`).
+    session: String,
+    made: u64,
+    viewer: Viewer,
+    page: PageConfig,
+    gateway_app: String,
+    device_id: String,
+}
+
+const PAGE: &str = "page.json";
+
+impl OpenPage {
+    fn fresh(&self, now: i64) -> bool {
+        u64::try_from(now - self.loaded_at)
+            .is_ok_and(|age| std::time::Duration::from_secs(age) < PAGE_LASTS)
+    }
+}
+
+/// The page in `dir` stopped working: the next connection loads another.
+pub(crate) fn forget_page(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(PAGE));
 }
 
 /// `PolarisViewer`: the logged-in Instagram user, as the page has it.
@@ -46,7 +82,9 @@ struct PolarisViewerData {
 pub struct Client {
     dir: PathBuf,
     http: Http,
-    page: Mutex<Option<PageConfig>>,
+    /// The gateway live changes come over; a test's own.
+    gateway: Url,
+    page: Mutex<Option<OpenPage>>,
     /// The page's request state, once `connect` loaded the inbox page.
     requests: Mutex<Option<std::sync::Arc<PageRequests>>>,
     /// Who is who, learned from every thread and message read.
@@ -57,6 +95,12 @@ pub struct Client {
     threads: Mutex<HashMap<String, String>>,
     /// What the live session needs from the page.
     live: Mutex<LiveConfig>,
+    /// Chats somebody may be looking at: read or written in by this client.
+    /// Only their messages' reactions are read again when one changes.
+    shown: Mutex<HashSet<String>>,
+    /// The page where Instagram wants the person to do something, once it
+    /// said so. This client asks for nothing more then.
+    asks: tokio::sync::watch::Sender<Option<String>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -65,9 +109,8 @@ struct LiveConfig {
     igid: String,
     device_id: String,
     region: Option<String>,
-    /// From the first chat page: where the sync resumes, and when.
-    seq_id: Option<i64>,
-    snapshot_at_ms: i64,
+    /// From the first chat page: where the sync resumes.
+    position: Option<Position>,
 }
 
 /// `IGDMqttWebDeviceID`: the page's device id for Direct's sync.
@@ -156,14 +199,6 @@ fn offline_threading_id() -> String {
     ((millis << 22) | random).to_string()
 }
 
-fn origin() -> Url {
-    Url::parse(ORIGIN).expect("ORIGIN is a URL")
-}
-
-fn inbox_url() -> Url {
-    origin().join("/direct/inbox/").expect("inbox URL")
-}
-
 impl Client {
     /// Saves `session` in `dir` and opens it.
     pub fn login(dir: &Path, session: Session) -> Result<Self, Error> {
@@ -180,16 +215,116 @@ impl Client {
     }
 
     fn from_session(dir: &Path, session: Session) -> Result<Self, Error> {
+        let origin = Url::parse(ORIGIN).expect("ORIGIN is a URL");
+        let gateway = Url::parse(crate::live::GATEWAY).expect("GATEWAY is a URL");
+        Self::at(dir, session, origin, gateway)
+    }
+
+    /// The account in `dir`, with Instagram's site and gateway at these
+    /// addresses.
+    pub(crate) fn at(
+        dir: &Path,
+        session: Session,
+        origin: Url,
+        gateway: Url,
+    ) -> Result<Self, Error> {
         Ok(Self {
             dir: dir.to_owned(),
-            http: Http::new(session.cookies, session.identity, origin())?,
+            http: Http::new(session.cookies, session.identity, origin)?,
+            gateway,
             page: Mutex::new(None),
             requests: Mutex::new(None),
             people: Mutex::new(None),
             mailbox: Mutex::new(None),
             threads: Mutex::new(HashMap::new()),
             live: Mutex::new(LiveConfig::default()),
+            shown: Mutex::new(HashSet::new()),
+            asks: tokio::sync::watch::Sender::new(None),
         })
+    }
+
+    /// Instagram wants the person first: nothing goes out any more.
+    fn stopped(&self) -> Result<(), Error> {
+        match &*self.asks.borrow() {
+            Some(page) => Err(Error::Checkpoint(page.clone())),
+            None => Ok(()),
+        }
+    }
+
+    /// Notes when an answer was that Instagram wants the person first.
+    pub(crate) fn heard<T>(&self, answer: Result<T, Error>) -> Result<T, Error> {
+        if let Err(Error::Checkpoint(page)) = &answer {
+            self.asks.send_replace(Some(page.clone()));
+        }
+        answer
+    }
+
+    /// Waits until Instagram wants the person to do something, at this
+    /// page.
+    pub(crate) async fn asked(&self) -> String {
+        let mut asks = self.asks.subscribe();
+        let page = asks.wait_for(Option::is_some).await.ok();
+        match page.and_then(|page| page.clone()) {
+            Some(page) => page,
+            None => std::future::pending().await,
+        }
+    }
+
+    fn inbox_url(&self) -> Url {
+        self.http
+            .origin()
+            .join("/direct/inbox/")
+            .expect("inbox URL")
+    }
+
+    /// What a chat list kept from before taught: who this account is in
+    /// messages, its mailbox, and each chat's legacy id. A client that
+    /// resumes without reading the list knows them from here.
+    pub(crate) fn remember<'a>(
+        &self,
+        me: &str,
+        mailbox: &str,
+        threads: impl Iterator<Item = (&'a str, &'a str)>,
+    ) {
+        if !me.is_empty() {
+            self.people
+                .lock()
+                .expect("people lock")
+                .get_or_insert_with(|| People::new(me.to_owned(), self.user_id()));
+        }
+        if !mailbox.is_empty() {
+            self.mailbox
+                .lock()
+                .expect("mailbox lock")
+                .get_or_insert_with(|| mailbox.to_owned());
+        }
+        let mut known = self.threads.lock().expect("threads lock");
+        for (chat, legacy) in threads.filter(|(_, legacy)| !legacy.is_empty()) {
+            known
+                .entry(chat.to_owned())
+                .or_insert_with(|| legacy.to_owned());
+        }
+    }
+
+    /// Who this account is in messages, and its mailbox, as the chat list
+    /// said ("" before it was read).
+    pub(crate) fn learned(&self) -> (String, String) {
+        let me = self
+            .people
+            .lock()
+            .expect("people lock")
+            .as_ref()
+            .map(|people| people.me.clone())
+            .unwrap_or_default();
+        let mailbox = self.mailbox.lock().expect("mailbox lock").clone();
+        (me, mailbox.unwrap_or_default())
+    }
+
+    fn show(&self, chat_id: &str) {
+        self.shown
+            .lock()
+            .expect("shown lock")
+            .insert(chat_id.to_owned());
     }
 
     pub fn dir(&self) -> &Path {
@@ -222,7 +357,12 @@ impl Client {
     /// Loads the inbox page, as the browser does when it opens Direct, and
     /// keeps its configuration for later requests.
     pub async fn connect(&self) -> Result<Viewer, Error> {
-        let reply = self.http.get(inbox_url(), Fetch::Document).await?;
+        self.load(crm_chat_network::pace::wall_clock()()).await
+    }
+
+    /// [`connect`](Self::connect), at `now` in Unix seconds.
+    pub(crate) async fn load(&self, now: i64) -> Result<Viewer, Error> {
+        let reply = self.http.get(self.inbox_url(), Fetch::Document).await?;
         self.save_cookies()?;
         let path = reply.url.path();
         if path.starts_with("/accounts/login") {
@@ -231,17 +371,14 @@ impl Client {
                 reply.url
             )));
         }
-        if path.starts_with("/challenge")
-            || path.starts_with("/auth_platform")
-            || path.contains("checkpoint")
-        {
-            return Err(Error::Checkpoint(reply.url.to_string()));
+        if let Some(page) = required_action(&reply.url, &reply.body) {
+            return Err(Error::Checkpoint(page));
         }
         if !(200..300).contains(&reply.status) {
-            return Err(Error::Http(format!(
-                "the inbox page answered {}",
-                reply.status
-            )));
+            return Err(Error::Status {
+                what: "the inbox page".into(),
+                status: reply.status,
+            });
         }
         let html = reply.text();
         let page = PageConfig::parse(&html)?;
@@ -266,29 +403,84 @@ impl Client {
             name: data.full_name,
             igid: page.non_facebook_user_id.clone().unwrap_or_default(),
         };
+        let gateway_app = crate::meta::page::define::<DgwWebConfig>(&html, "DGWWebConfig")
+            .map(|c| c.app_id)
+            .unwrap_or_default();
+        let device_id = crate::meta::page::define::<IgdDeviceId>(&html, "IGDMqttWebDeviceID")
+            .map(|d| d.client_id)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let requests = self.page_requests(&page, &viewer);
+        self.start(OpenPage {
+            loaded_at: now,
+            session: requests.session().to_owned(),
+            made: requests.made(),
+            viewer: viewer.clone(),
+            page,
+            gateway_app,
+            device_id,
+        });
+        self.keep_page();
+        Ok(viewer)
+    }
+
+    fn page_requests(&self, page: &PageConfig, viewer: &Viewer) -> PageRequests {
         let dpr = self.http.identity().hint("dpr").unwrap_or("1").to_owned();
-        let requests = PageRequests::new(
+        PageRequests::new(
             page.clone(),
             viewer.igid.clone(),
             "0".to_owned(),
             vec![("__d".to_owned(), "www".to_owned())],
             vec![("__crn".to_owned(), crate::api::CRN.to_owned())],
             dpr,
-        );
+        )
+    }
+
+    /// Works from this page from now on.
+    fn start(&self, open: OpenPage) {
+        let requests = self
+            .page_requests(&open.page, &open.viewer)
+            .going_on(open.session.clone(), open.made);
         {
             let mut live = self.live.lock().expect("live lock");
-            live.app_id = crate::meta::page::define::<DgwWebConfig>(&html, "DGWWebConfig")
-                .map(|c| c.app_id)
-                .unwrap_or_default();
-            live.device_id = crate::meta::page::define::<IgdDeviceId>(&html, "IGDMqttWebDeviceID")
-                .map(|d| d.client_id)
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-            live.igid = viewer.igid.clone();
-            live.region = page.messaging_region.clone();
+            live.app_id = open.gateway_app.clone();
+            live.device_id = open.device_id.clone();
+            live.igid = open.viewer.igid.clone();
+            live.region = open.page.messaging_region.clone();
         }
         *self.requests.lock().expect("requests lock") = Some(std::sync::Arc::new(requests));
-        *self.page.lock().expect("page lock") = Some(page);
-        Ok(viewer)
+        *self.page.lock().expect("page lock") = Some(open);
+    }
+
+    /// Goes on from the page an earlier run loaded, asking nobody: `None`
+    /// when there is none, or it is another user's or a day old.
+    pub(crate) fn resume(&self, now: i64) -> Option<Viewer> {
+        let open: OpenPage = read_json(&self.dir.join(PAGE)).ok().flatten()?;
+        if open.viewer.user_id != self.user_id() || !open.fresh(now) {
+            return None;
+        }
+        let viewer = open.viewer.clone();
+        self.start(open);
+        Some(viewer)
+    }
+
+    /// Whether the page is young enough for another connection.
+    pub(crate) fn fresh(&self, now: i64) -> bool {
+        let page = self.page.lock().expect("page lock");
+        page.as_ref().is_some_and(|open| open.fresh(now))
+    }
+
+    /// Keeps the page for a later run, with how far its requests are.
+    pub(crate) fn keep_page(&self) {
+        let Some(mut open) = self.page.lock().expect("page lock").clone() else {
+            return;
+        };
+        if let Ok(requests) = self.requests() {
+            open.made = requests.made();
+        }
+        let bytes = serde_json::to_vec(&open).expect("a page serializes");
+        if let Err(error) = write_private(&self.dir.join(PAGE), &bytes) {
+            tracing::warn!("instagram: {error}");
+        }
     }
 
     /// The inbox page's tokens and build, once `connect` loaded it.
@@ -296,7 +488,8 @@ impl Client {
         self.page
             .lock()
             .expect("page lock")
-            .clone()
+            .as_ref()
+            .map(|open| open.page.clone())
             .ok_or_else(|| Error::Session("not connected: call connect first".into()))
     }
 
@@ -352,21 +545,26 @@ impl Client {
         operation: Operation,
         variables: &V,
     ) -> Result<R, Error> {
+        self.stopped()?;
         let requests = self.requests()?;
-        let endpoint = origin().join("/graphql/query").expect("graphql URL");
+        let endpoint = self
+            .http
+            .origin()
+            .join("/graphql/query")
+            .expect("graphql URL");
         let headers = self.api_headers(&requests, operation);
         let result = crate::meta::graphql::call(
             &self.http,
             &requests,
             &endpoint,
-            &inbox_url(),
+            &self.inbox_url(),
             operation,
             variables,
             &headers,
         )
         .await;
         self.save_cookies()?;
-        result
+        self.heard(result)
     }
 
     fn people(&self) -> Result<People, Error> {
@@ -382,6 +580,7 @@ impl Client {
     /// The newest chats of the main folder, and the cursor for more.
     pub async fn chats(&self, cursor: Option<&str>, limit: u32) -> Result<ChatPage, Error> {
         let mut people = self.people()?;
+        let mut position = None;
         let connection = match cursor {
             None => {
                 let device = uuid::Uuid::new_v4().to_string();
@@ -393,17 +592,12 @@ impl Client {
                     people.me = mailbox.id.clone();
                 }
                 *self.mailbox.lock().expect("mailbox lock") = Some(mailbox.id.clone());
-                {
-                    let mut live = self.live.lock().expect("live lock");
-                    live.seq_id = mailbox
-                        .iris_inactive_subscription_uq_seq_id
-                        .as_deref()
-                        .and_then(|s| s.parse().ok());
-                    live.snapshot_at_ms = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_millis() as i64;
-                }
+                position = mailbox
+                    .iris_inactive_subscription_uq_seq_id
+                    .as_deref()
+                    .and_then(|s| s.parse().ok())
+                    .map(Position::now);
+                self.live.lock().expect("live lock").position = position;
                 mailbox.threads_by_folder
             }
             Some(cursor) => {
@@ -448,7 +642,11 @@ impl Client {
             .page_info
             .filter(|p| p.has_next_page)
             .and_then(|p| p.end_cursor);
-        Ok(ChatPage { chats, cursor })
+        Ok(ChatPage {
+            chats,
+            cursor,
+            position,
+        })
     }
 
     fn mailbox_id(&self) -> Result<String, Error> {
@@ -467,6 +665,7 @@ impl Client {
         cursor: Option<&str>,
         limit: u32,
     ) -> Result<HistoryPage, Error> {
+        self.show(chat_id);
         let mut people = self.people()?;
         let connection = match cursor {
             None => {
@@ -603,6 +802,7 @@ impl Client {
         text: &str,
         reply_to: Option<&str>,
     ) -> Result<String, Error> {
+        self.show(chat_id);
         let otid = offline_threading_id();
         let data: api::SendTextData = self
             .graphql(
@@ -699,6 +899,7 @@ impl Client {
     /// Uploads a file as the web client's resumable upload does, and
     /// returns its `media_id`, the `attachment_fbid` a media send takes.
     pub async fn upload(&self, upload: &Upload) -> Result<String, Error> {
+        self.stopped()?;
         let requests = self.requests()?;
         let (consumer, param, value) = match upload.kind {
             UploadKind::Image => ("messenger_image", "image_type", "FILE_ATTACHMENT"),
@@ -715,7 +916,7 @@ impl Client {
         url.query_pairs_mut().extend_pairs(requests.params());
         let name: String = url::form_urlencoded::byte_serialize(upload.name.as_bytes()).collect();
         let mut headers = vec![
-            ("referer", inbox_url().to_string()),
+            ("referer", self.inbox_url().to_string()),
             ("x-entity-name", name.replace('+', "%20")),
             ("x-entity-type", upload.mime.clone()),
             ("x-entity-length", upload.data.len().to_string()),
@@ -743,6 +944,9 @@ impl Client {
             )
             .await?;
         self.save_cookies()?;
+        if let Some(page) = required_action(&response.url, &response.body) {
+            return self.heard(Err(Error::Checkpoint(page)));
+        }
         if response.status != 200 {
             return Err(Error::Http(format!(
                 "upload: {}: {}",
@@ -799,22 +1003,30 @@ impl Client {
 
     /// Opens the live session from where the first chat page left off.
     pub async fn live(&self) -> Result<crate::live::Live, Error> {
+        let position = self.live.lock().expect("live lock").position;
+        self.live_from(
+            position.ok_or_else(|| Error::Protocol("load the first chat page first".into()))?,
+        )
+        .await
+    }
+
+    /// Opens the live session from `position`: Instagram sends what changed
+    /// since, or answers that it cannot (`Connection::Waiting`).
+    pub async fn live_from(&self, position: Position) -> Result<crate::live::Live, Error> {
         let config = self.live.lock().expect("live lock").clone();
-        let seq_id = config
-            .seq_id
-            .ok_or_else(|| Error::Session("load the first chat page first".into()))?;
         if config.app_id.is_empty() {
             return Err(Error::Protocol("the page names no gateway app id".into()));
         }
         crate::live::Live::connect(
             &self.http,
+            &self.gateway,
             crate::live::Params {
                 app_id: config.app_id,
                 igid: config.igid,
                 device_id: config.device_id,
                 region: config.region,
-                seq_id,
-                snapshot_at_ms: config.snapshot_at_ms,
+                seq_id: position.seq_id,
+                snapshot_at_ms: position.snapshot_at_ms,
                 doc_id: api::DELTAS.doc_id.to_owned(),
             },
         )
@@ -834,9 +1046,12 @@ impl Client {
             return Ok(None);
         };
         let mut events = Vec::new();
+        // Chats whose messages this batch read again for a reaction: each
+        // is read once, however many of its reactions changed.
+        let mut read = HashMap::new();
         for update in updates {
             match update {
-                Update::Subscribed => events.push(LiveEvent::Connection {
+                Update::Subscribed | Update::Caught => events.push(LiveEvent::Connection {
                     state: Connection::Ready,
                 }),
                 Update::Resnapshot => events.push(LiveEvent::Connection {
@@ -850,7 +1065,7 @@ impl Client {
                             continue;
                         }
                     };
-                    if let Some(event) = self.event_from(mutation).await? {
+                    if let Some(event) = self.event_from(mutation, &mut read).await? {
                         events.push(event);
                     }
                 }
@@ -862,6 +1077,7 @@ impl Client {
     async fn event_from(
         &self,
         mutation: api::Mutation,
+        read: &mut HashMap<String, Vec<crate::model::Message>>,
     ) -> Result<Option<crate::model::LiveEvent>, Error> {
         use crate::model::LiveEvent;
         Ok(match mutation {
@@ -909,15 +1125,39 @@ impl Client {
                 message_id,
             } => {
                 // The change names one reaction; the event carries the
-                // message's full list, so read it again.
-                let page = self.history(&thread_fbid, None, 40).await?;
-                page.messages
-                    .into_iter()
+                // message's full list, so its chat is read again: but only
+                // a chat somebody may be looking at, as the chat list shows
+                // no reactions.
+                if !self
+                    .shown
+                    .lock()
+                    .expect("shown lock")
+                    .contains(&thread_fbid)
+                {
+                    return Ok(None);
+                }
+                if !read.contains_key(&thread_fbid) {
+                    let messages = match self.history(&thread_fbid, None, 40).await {
+                        Ok(page) => page.messages,
+                        Err(error @ (Error::LoggedOut(_) | Error::Checkpoint(_))) => {
+                            return Err(error)
+                        }
+                        // The messages of this batch count more than one
+                        // chat's reactions.
+                        Err(error) => {
+                            diag!("reading a reaction failed: {}", error.kind());
+                            Vec::new()
+                        }
+                    };
+                    read.insert(thread_fbid.clone(), messages);
+                }
+                read[&thread_fbid]
+                    .iter()
                     .find(|m| m.id == message_id)
                     .map(|m| LiveEvent::Reactions {
                         chat_id: thread_fbid,
                         message_id,
-                        reactions: m.reactions,
+                        reactions: m.reactions.clone(),
                     })
             }
             api::Mutation::SlideUQPPReadReceipt {

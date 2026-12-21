@@ -38,6 +38,7 @@ import {
   loadAround,
   loadNewer,
   messageActions,
+  moreChats,
   networkChanged,
   openContent,
   openLink,
@@ -67,6 +68,7 @@ import {
   stickerPack,
   stickerPacks,
   translateMessage,
+  tryAgain,
 } from './telegram'
 
 const quietly = {
@@ -798,11 +800,12 @@ export const SendAlbum = Command.make(
       files: Schema.Array(Schema.instanceOf(File)),
       caption: Schema.String,
       replyTo: Schema.optional(Schema.String),
+      batch: Schema.optional(Schema.String),
     },
   },
-  ({ accountId, chatId, files, caption, replyTo }) =>
+  ({ accountId, chatId, files, caption, replyTo, batch }) =>
     Effect.tryPromise(() =>
-      sendAlbum(accountId, chatId, files, caption, replyTo),
+      sendAlbum(accountId, chatId, files, caption, replyTo, batch),
     ).pipe(
       Effect.match({
         onSuccess: messages =>
@@ -855,6 +858,24 @@ export const NetworkChanged = Command.make(
   { args: { accountId: Schema.String } },
   ({ accountId }) =>
     Effect.tryPromise(() => networkChanged(accountId)).pipe(
+      Effect.match(quietly),
+    ),
+)
+
+/** Connects an account now, as the person asked (`tryAgain`). */
+export const TryAgain = Command.make(
+  'TryAgain',
+  { args: { accountId: Schema.String } },
+  ({ accountId }) =>
+    Effect.tryPromise(() => tryAgain(accountId)).pipe(Effect.match(quietly)),
+)
+
+/** Asks an account's network for the older chats it has not listed yet. */
+export const MoreChats = Command.make(
+  'MoreChats',
+  { args: { accountId: Schema.String, all: Schema.Boolean } },
+  ({ accountId, all }) =>
+    Effect.tryPromise(() => moreChats(accountId, all)).pipe(
       Effect.match(quietly),
     ),
 )

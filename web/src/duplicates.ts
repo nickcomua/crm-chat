@@ -34,8 +34,10 @@ const sameUser = (one: Account, other: Account): boolean =>
 
 /** Whether the first of two logins of one user is the one to use. */
 const goesFirst = (model: Known, one: Account, other: Account): boolean => {
-  const works = (account: Account) =>
-    connectionEnded(model.connection[account.id]) ? 0 : 1
+  const works = (account: Account) => {
+    const state = model.connection[account.id]
+    return connectionEnded(state) || state === 'ActionRequired' ? 0 : 1
+  }
   const order =
     works(one) - works(other) || (one.added ?? 0) - (other.added ?? 0)
   return order === 0 ? one.id > other.id : order > 0

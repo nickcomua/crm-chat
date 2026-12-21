@@ -3,7 +3,9 @@ import { UiSchema } from 'effect/ui'
 
 import { accountMessages } from './accountManagerSchema'
 import { activityMessages } from './activity'
+import { attachMessages } from './attach'
 import { backupMessages } from './backupSchema'
+import { cameraMessages } from './camera'
 import {
   ChatLine,
   CustomEmoji,
@@ -18,12 +20,14 @@ import {
 } from './chatFace'
 import { cloneMessages } from './cloneLoginSchema'
 import { joinMessages } from './joinLink'
+import { libraryMessages } from './library'
 import { linkMediaMessages } from './linkMedia'
 import { LoginMethod } from './login'
 import { messageInfoMessages } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
 import { pollMessages } from './poll'
 import { scheduleMessages } from './scheduled'
+import { sendPreviewMessages } from './sendPreview'
 import {
   Account,
   AuthResult,
@@ -55,6 +59,25 @@ export type AudioTrack = typeof AudioTrack.Type
 const Files = Schema.Array(Schema.instanceOf(File))
 
 export const Message = UiSchema.TaggedEnum({
+  // The composer's attach menu (attach.ts).
+  ...attachMessages,
+  // The camera (camera.ts), and the files about to be sent (sendPreview.ts).
+  ...cameraMessages,
+  ...sendPreviewMessages,
+  // The music library (library.ts), and the system's media buttons
+  // (nowPlaying.ts).
+  ...libraryMessages,
+  PressedSystemMedia: {
+    action: Schema.Literals([
+      'play',
+      'pause',
+      'previous',
+      'next',
+      'stop',
+      'seek',
+    ]),
+    to: Schema.optional(Schema.Number),
+  },
   // Polls (poll.ts), and sending without sound or scheduled (scheduled.ts).
   ...pollMessages,
   // Links' play and download buttons (linkMedia.ts).
@@ -94,6 +117,10 @@ export const Message = UiSchema.TaggedEnum({
   // In the view, `method` is the way in the person chose (Discord's QR code
   // or its login window); Try again begins the same way again.
   ClickedNetwork: { network: Network, method: Schema.optional(LoginMethod) },
+  // A network that logs in with keys from its site (Slack): one typed or
+  // pasted, by its place, and all of them given in.
+  UpdatedLoginKey: { place: Schema.Number, value: Secret },
+  SubmittedLoginKeys: {},
   ClickedCancel: {},
   ClickedRefresh: {},
   ClickedChat: { id: Schema.String },
@@ -375,6 +402,8 @@ export const Message = UiSchema.TaggedEnum({
   PlayedViewerVideo: {},
   // The swipe from an open chat back to the list (on a phone).
   SwipedBack: {},
+  // The chat list's end is on screen.
+  ScrolledChatListEnd: {},
   // The chat list: archive, pinned, a row's context menu.
   ClickedArchive: {},
   OpenedChatMenu: { chatId: Schema.String, x: Schema.Number, y: Schema.Number },
@@ -483,6 +512,9 @@ export const Message = UiSchema.TaggedEnum({
   // The device's network changed (Wi-Fi to mobile data, say).
   ChangedNetwork: {},
   DismissedNotice: {},
+  // The line of an account that is not connected (accountTrouble.ts).
+  ClickedActionPage: { accountId: Schema.String },
+  ClickedTryAgain: { accountId: Schema.String },
   // Pinned messages: pin or unpin one, the bar's tap, and what loaded.
   ClickedPinMessage: {
     chatId: Schema.String,

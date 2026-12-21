@@ -463,6 +463,11 @@ pub enum Size {
     Seconds,
 }
 
+/// What a sent music file's tags say, as the page reads them
+/// (web/src/songTags.ts), and its cover.
+pub const SONG: (&str, &str, i32) = ("Test song", "crm-chat", 3);
+const COVER: &[u8] = include_bytes!("../../samples/cover.jpg");
+
 /// A file as an upload: inline, or in parts through `upload_part`.
 pub async fn upload(
     network: &dyn Network,
@@ -491,6 +496,7 @@ pub async fn upload(
         }
         (String::new(), part)
     };
+    let music = kind == Kind::Music;
     Ok(Upload {
         kind: kind.media(),
         name,
@@ -499,10 +505,16 @@ pub async fn upload(
         caption,
         width: 0,
         height: 0,
-        duration,
+        duration: if music { SONG.2 } else { duration },
         self_destruct: (kind == Kind::ViewOnce).then_some(0),
         waveform: String::new(),
-        thumbnail: None,
+        thumbnail: music.then(|| crm_chat_core::UploadThumbnail {
+            data: engine.encode(COVER),
+            width: 320,
+            height: 320,
+        }),
+        title: if music { SONG.0.into() } else { String::new() },
+        performer: if music { SONG.1.into() } else { String::new() },
         reply_to: None,
         options: SendOptions::default(),
     })

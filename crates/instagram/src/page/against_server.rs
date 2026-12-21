@@ -1,0 +1,388 @@
+//! Whole accounts against the stand-in for Instagram (`crate::fake`): what
+//! a connect and a reconnect ask for, and that nothing is lost by asking
+//! less. The pauses run `HASTE` times faster than real time.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use crm_chat_core as core;
+
+use super::{lock, Accounts, Clock, OVERVIEW};
+use crate::fake::{Instagram, Instead};
+use crate::meta::http::BrowserIdentity;
+use crate::Session;
+
+const HASTE: u32 = 400;
+
+fn root() -> PathBuf {
+    std::env::temp_dir().join(format!("crm-chat-ig-server-{}", uuid::Uuid::new_v4()))
+}
+
+fn accounts(root: &Path, server: &Instagram) -> Accounts {
+    let server = server.clone();
+    Accounts {
+        root: root.to_owned(),
+        open: tokio::sync::Mutex::new(std::collections::HashMap::new()),
+        opener: Arc::new(move |dir, start| {
+            let client = server.client(&dir);
+            Box::pin(async move { super::begin(client?, start).await })
+        }),
+        adopting: tokio::sync::Mutex::new(()),
+        haste: HASTE,
+        clock: clock(),
+    }
+}
+
+/// A clock as fast as the pauses, the same for every start of the app.
+fn clock() -> Clock {
+    static STARTED: std::sync::LazyLock<std::time::Instant> =
+        std::sync::LazyLock::new(std::time::Instant::now);
+    Arc::new(|| 1_797_000_000 + (STARTED.elapsed() * HASTE).as_secs() as i64)
+}
+
+/// The account as a login leaves it, not connected yet.
+fn logged_in(root: &Path) {
+    Session::from_cookies(Instagram::cookies(), BrowserIdentity::default())
+        .and_then(|session| session.save(&root.join("acc")))
+        .expect("a session");
+}
+
+/// Waits until `check` holds.
+async fn until(what: &str, mut check: impl AsyncFnMut() -> bool) {
+    for _ in 0..1_000 {
+        if check().await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("never: {what}");
+}
+
+async fn is(accounts: &Accounts, state: core::Connection) -> bool {
+    accounts.connection("acc").await.unwrap() == state
+}
+
+async fn ready(accounts: &Accounts) {
+    until("ready", async || {
+        is(accounts, core::Connection::Ready).await
+    })
+    .await;
+}
+
+async fn read_through(accounts: &Accounts) {
+    let live = accounts.live("acc").await.unwrap();
+    until("the older chats", async || {
+        !lock(&live.overview).older.due()
+    })
+    .await;
+}
+
+async fn listed(accounts: &Accounts) -> usize {
+    accounts.chat_previews("acc").await.unwrap().len()
+}
+
+async fn unread(accounts: &Accounts, chat: &str) -> i32 {
+    accounts
+        .chat_previews("acc")
+        .await
+        .unwrap()
+        .iter()
+        .find(|row| row.id == format!("acc:{chat}"))
+        .map_or(-1, |row| row.unread)
+}
+
+fn asked(counts: &[(&str, usize)]) -> BTreeMap<String, usize> {
+    counts
+        .iter()
+        .map(|(what, times)| ((*what).to_owned(), *times))
+        .collect()
+}
+
+const FIRST: &str = crate::api::INBOX.name;
+const FURTHER: &str = crate::api::INBOX_PAGE.name;
+const THREAD: &str = crate::api::THREAD.name;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connect_reads_one_page_and_the_rest_once_and_slowly() {
+    let (root, server) = (root(), Instagram::with_chats(480).await);
+    logged_in(&root);
+    let first = accounts(&root, &server);
+    first.restore().await.unwrap();
+    ready(&first).await;
+    // Connected with the newest page alone.
+    assert_eq!(
+        server.counts(),
+        asked(&[("page", 1), (FIRST, 1), ("socket", 1)])
+    );
+    // The rest comes behind it, and stays across a restart in the middle.
+    until("a further page", async || listed(&first).await >= 150).await;
+    first.close().await;
+    let before = listed_on_disk(&root);
+    assert!((150..480).contains(&before), "{before}");
+    let read = server.counts().get(FURTHER).copied().unwrap_or(0);
+
+    let second = accounts(&root, &server);
+    second.restore().await.unwrap();
+    ready(&second).await;
+    assert_eq!(listed(&second).await, before, "none is gone meanwhile");
+    read_through(&second).await;
+    assert_eq!(listed(&second).await, 480);
+    let counts = server.counts();
+    assert_eq!(counts.get(FIRST), None, "the list is not started again");
+    // 480 chats are ten pages, the first of them another query: no page is
+    // read twice (one may have been cut off by the restart).
+    let read = read + counts[FURTHER];
+    assert!((9..=10).contains(&read), "{read}");
+
+    // Read once: neither a drop nor another start reads any of it again.
+    server.hang_up();
+    until("a new socket", async || {
+        server.counts() == asked(&[("socket", 1)])
+    })
+    .await;
+    ready(&second).await;
+    second.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+fn listed_on_disk(root: &Path) -> usize {
+    let bytes = std::fs::read(root.join("acc").join(OVERVIEW)).unwrap();
+    let overview: super::Overview = serde_json::from_slice(&bytes).unwrap();
+    overview.chats.len()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reconnect_brings_what_came_meanwhile_over_one_socket() {
+    let (root, server) = (root(), Instagram::with_chats(60).await);
+    logged_in(&root);
+    let accounts = accounts(&root, &server);
+    accounts.restore().await.unwrap();
+    ready(&accounts).await;
+    read_through(&accounts).await;
+    server.asked();
+
+    // The app is closed; the person writes in two chats, one of them is
+    // read elsewhere, and a new person writes.
+    accounts.close().await;
+    server.say("1000", "one", false);
+    server.say("1000", "two", false);
+    server.say("1001", "seen elsewhere", false);
+    server.read("1001");
+    server.say("1001", "after that", false);
+    server.say("1002", "read all", false);
+    server.read("1002");
+    server.react("1003", 5);
+    server.say("9000", "hello, stranger", false);
+    server.say("9000", "anyone?", false);
+    accounts.restore().await.unwrap();
+    ready(&accounts).await;
+    until("all of it", async || unread(&accounts, "9000").await == 2).await;
+    assert_eq!(unread(&accounts, "1000").await, 2);
+    assert_eq!(unread(&accounts, "1001").await, 1);
+    assert_eq!(unread(&accounts, "1002").await, 0);
+    assert_eq!(listed(&accounts).await, 61);
+    // The page is the one the last run loaded; the list is read once, for
+    // the chat that was not on it; no chat is read for reactions nobody
+    // sees.
+    assert_eq!(server.counts(), asked(&[(FIRST, 1), ("socket", 1)]));
+
+    // The same after a drop, while the page shows one of the chats.
+    accounts.messages("acc", "acc:1000", None).await.unwrap();
+    accounts.updates("acc", false).await.unwrap();
+    server.asked();
+    server.hang_up();
+    // Told in the events: the connection may stand again before a look at it.
+    until("the drop", async || {
+        let events = accounts.updates("acc", false).await.unwrap();
+        events.iter().any(|event| {
+            matches!(event, core::LiveEvent::Connection { state } if *state != core::Connection::Ready)
+        })
+    })
+    .await;
+    server.say("1000", "three", false);
+    ready(&accounts).await;
+    until("the message", async || unread(&accounts, "1000").await == 3).await;
+    assert_eq!(server.counts(), asked(&[("socket", 1)]));
+    let events = accounts.updates("acc", false).await.unwrap();
+    let texts: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            core::LiveEvent::Message { message, .. } => Some(message.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, ["three"]);
+    accounts.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_position_instagram_forgot_reads_back_to_the_known_chats_only() {
+    let (root, server) = (root(), Instagram::with_chats(400).await);
+    logged_in(&root);
+    let accounts = accounts(&root, &server);
+    accounts.restore().await.unwrap();
+    ready(&accounts).await;
+    read_through(&accounts).await;
+    accounts.messages("acc", "acc:1001", None).await.unwrap();
+    accounts.close().await;
+    server.asked();
+
+    // Away for so long that Instagram no longer has the changes: 70 chats
+    // moved, two of them unread here with three messages each.
+    for chat in 10..80 {
+        server.say(&(1000 + chat).to_string(), "mine", true);
+    }
+    for text in ["one", "two", "three"] {
+        server.say("1000", text, false);
+        server.say("1001", text, false);
+    }
+    server.forget_changes();
+    accounts.restore().await.unwrap();
+    ready(&accounts).await;
+    until("the counts", async || unread(&accounts, "1000").await == 3).await;
+    assert_eq!(unread(&accounts, "1001").await, 3);
+    assert_eq!(listed(&accounts).await, 400, "older chats stay");
+    // Two pages reach the chats that did not move; each unread chat that
+    // moved is counted; the first socket found the position gone.
+    assert_eq!(
+        server.counts(),
+        asked(&[(FIRST, 1), (FURTHER, 1), (THREAD, 2), ("socket", 2)])
+    );
+    // And what comes next is counted on from there.
+    server.say("1000", "four", false);
+    until("the next", async || unread(&accounts, "1000").await == 4).await;
+    accounts.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_person_does_not_wait_for_the_slow_reading() {
+    let (root, server) = (root(), Instagram::with_chats(300).await);
+    logged_in(&root);
+    let mut accounts = accounts(&root, &server);
+    // The slow pace is some seconds here, the person's a few milliseconds.
+    accounts.haste = 20;
+    accounts.restore().await.unwrap();
+    ready(&accounts).await;
+    accounts.more_chats("acc", false).await.unwrap();
+    until("the next page", async || listed(&accounts).await == 100).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(listed(&accounts).await, 100, "one page for one scroll");
+    accounts.more_chats("acc", true).await.unwrap();
+    until("the whole list", async || listed(&accounts).await == 300).await;
+    accounts.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_neither_loses_nor_counts_a_message_twice() {
+    let (root, server) = (root(), Instagram::with_chats(10).await);
+    logged_in(&root);
+    let first = accounts(&root, &server);
+    first.restore().await.unwrap();
+    ready(&first).await;
+    server.say("1000", "one", false);
+    server.say("1000", "two", false);
+    until("both", async || unread(&first, "1000").await == 2).await;
+    // Killed: what is on the disk is from before the messages.
+    let kept = std::fs::read(root.join("acc").join(OVERVIEW)).unwrap();
+    first.close().await;
+    std::fs::write(root.join("acc").join(OVERVIEW), kept).unwrap();
+    let second = accounts(&root, &server);
+    second.restore().await.unwrap();
+    ready(&second).await;
+    until("both again", async || unread(&second, "1000").await == 2).await;
+    second.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_login_is_made_sure_of_with_one_full_reload() {
+    let (root, server) = (root(), Instagram::with_chats(10).await);
+    logged_in(&root);
+    let accounts = accounts(&root, &server);
+    accounts.restore().await.unwrap();
+    ready(&accounts).await;
+    server.asked();
+
+    // Only the gateway's: with a fresh page Instagram takes the login.
+    server.refuse_gateway(true);
+    server.hang_up();
+    until("a full reload", async || {
+        server.asked().iter().any(|what| what == "page")
+    })
+    .await;
+    server.refuse_gateway(false);
+    ready(&accounts).await;
+    accounts.messages("acc", "acc:1000", None).await.unwrap();
+    server.asked();
+
+    // Refused again within the hour: the login is over.
+    server.refuse_gateway(true);
+    server.hang_up();
+    until("logged out", async || {
+        is(&accounts, core::Connection::LoggedOut).await
+    })
+    .await;
+    assert_eq!(server.counts(), asked(&[("socket", 1)]));
+    accounts.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_stops_every_request_until_it_is_done() {
+    let (root, server) = (root(), Instagram::with_chats(10).await);
+    logged_in(&root);
+    let accounts = accounts(&root, &server);
+    accounts.restore().await.unwrap();
+    ready(&accounts).await;
+    read_through(&accounts).await;
+    server.asked();
+
+    // One of the person's own requests hears of it.
+    let refused = r#"{"message":"checkpoint_required","checkpoint_url":"/challenge/x/"}"#;
+    server.answer_queries(Some(Instead::Status(400, refused)));
+    server.answer_page(Some(Instead::Redirect("/challenge/x/")));
+    let open = accounts.messages("acc", "acc:1000", None).await;
+    assert!(open.unwrap_err().contains("checkpoint"));
+    let paused = core::Connection::ActionRequired;
+    until("paused", async || is(&accounts, paused).await).await;
+    assert_eq!(server.counts(), asked(&[(THREAD, 1)]));
+
+    // Whatever happens now, nothing goes out: 200 seconds at this haste.
+    server.say("1000", "missed", false);
+    accounts.network_changed("acc").await.unwrap();
+    accounts.more_chats("acc", true).await.unwrap();
+    for _ in 0..3 {
+        accounts
+            .messages("acc", "acc:1000", None)
+            .await
+            .unwrap_err();
+        let sent = accounts.send_message("acc", "acc:1000", "x", None).await;
+        sent.unwrap_err();
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(server.counts(), asked(&[]));
+
+    // It is not done yet; then it is, and what came meanwhile arrives.
+    accounts.try_again("acc").await.unwrap();
+    until("a look", async || server.counts() == asked(&[("page", 1)])).await;
+    assert!(is(&accounts, paused).await);
+    server.answer_queries(None);
+    server.answer_page(None);
+    until("on again by itself", async || {
+        unread(&accounts, "1000").await == 1
+    })
+    .await;
+    ready(&accounts).await;
+    accounts.messages("acc", "acc:1000", None).await.unwrap();
+    assert_eq!(
+        server.counts(),
+        asked(&[("page", 1), ("socket", 1), (THREAD, 1)])
+    );
+    accounts.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}

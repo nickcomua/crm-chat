@@ -6,6 +6,9 @@
 //! login (cookies of Messenger's own login page, kept by the shell's login
 //! window), and what `Client` keeps beside it.
 
+#[cfg(test)]
+mod against_server;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -16,6 +19,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use crm_chat_core as core;
+use crm_chat_network::pace::{self, Clock, Pace, Pacer};
 use crm_chat_network::renewal;
 use tokio::sync::{mpsc, watch, Notify};
 use tokio::time::Instant;
@@ -24,6 +28,7 @@ use tokio::time::Instant;
 const READ_WAITS: Duration = Duration::from_secs(60);
 
 use crate::backup::{self, Backup, Secret, Standing};
+use crate::client::{forget_page, Base};
 use crate::diag::diag;
 use crate::kept::Kept;
 use crate::store::write_private;
@@ -41,6 +46,11 @@ const RETRY_LAST: Duration = Duration::from_secs(300);
 /// The longest a connection may take to open before it is tried again.
 const OPEN_LIMIT: Duration = Duration::from_secs(60);
 const STABLE: Duration = Duration::from_secs(60);
+/// After this many refusals in a row the page's own tokens are doubted, and
+/// the messages page is loaded again, if it may be.
+const DOUBT_AFTER: u32 = 3;
+/// The longest sleep before the device's clock is looked at again.
+const NAP: Duration = Duration::from_secs(60);
 const HISTORY_LIMIT: usize = 40;
 const OLDER_PAGE: usize = 100;
 const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
@@ -59,6 +69,7 @@ pub struct Accounts {
     opener: Opener,
     /// Logins are taken in one at a time (`finish_login`).
     adopting: tokio::sync::Mutex<()>,
+    clock: Clock,
 }
 
 /// Where an account's chats come from: the client once Messenger has been
@@ -126,14 +137,45 @@ impl Source {
 
 type Opened = (Source, mpsc::UnboundedReceiver<Event>);
 type Opening = Pin<Box<dyn Future<Output = Result<Opened, Error>> + Send>>;
-/// How an account in a directory is connected: `connect`, or a test's own.
-type Opener = Arc<dyn Fn(PathBuf, ClientOptions) -> Opening + Send + Sync>;
+type Paging = Pin<Box<dyn Future<Output = Result<Option<Base>, Error>> + Send>>;
 
-fn connect(dir: PathBuf, options: ClientOptions) -> Opening {
-    Box::pin(async move {
-        let (client, events) = Client::open(&dir, options).await?;
-        Ok((Source::Client(Arc::new(client)), events))
-    })
+/// Where a connection's page comes from, at this time in Unix seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Start {
+    /// The one an earlier run loaded: asks nobody, and finds none (`None`)
+    /// when there is no usable one.
+    Kept(i64),
+    /// Facebook's messages page, loaded now: a full reload, which `Pacer`
+    /// counts.
+    Load(i64),
+}
+
+/// How an account in a directory is connected; a test's own ways.
+#[derive(Clone)]
+struct Opener {
+    page: Arc<dyn Fn(PathBuf, Start) -> Paging + Send + Sync>,
+    connect: Arc<dyn Fn(PathBuf, ClientOptions, Base) -> Opening + Send + Sync>,
+}
+
+impl Opener {
+    fn messenger() -> Self {
+        Self {
+            page: Arc::new(|dir, start| {
+                Box::pin(async move {
+                    match start {
+                        Start::Kept(now) => Base::kept(&dir, now),
+                        Start::Load(now) => Base::load(&dir, now).await.map(Some),
+                    }
+                })
+            }),
+            connect: Arc::new(|dir, options, base| {
+                Box::pin(async move {
+                    let (client, events) = Client::connect(&dir, base, options).await?;
+                    Ok((Source::Client(Arc::new(client)), events))
+                })
+            }),
+        }
+    }
 }
 
 /// One account: where its chats come from, and what the page has not fetched
@@ -146,7 +188,8 @@ struct Live {
     notify: Notify,
     connection: Mutex<core::Connection>,
     /// Why the last connect failed, for the person; empty once one stands.
-    trouble: Mutex<String>,
+    /// With the page where Facebook wants them to do something.
+    trouble: Mutex<(String, Option<String>)>,
     pump: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// The media the page has seen, by file id (its index here).
     files: Mutex<Vec<(String, Media)>>,
@@ -169,6 +212,8 @@ struct Live {
     /// Told when the device's network changed: a connection waiting to
     /// be tried again is tried now.
     retry_now: Arc<Notify>,
+    /// How often the messages page may be loaded.
+    pacer: Arc<Pacer>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -297,7 +342,8 @@ fn reactions(me: &str, list: &[crate::Reaction]) -> Vec<core::Reaction> {
     rows
 }
 
-/// How long a text sent while the connection was down waits for it.
+/// How long a text sent while the connection was down waits for it. The
+/// time Facebook waits for the person does not count.
 const OUTBOX_WAITS: Duration = Duration::from_secs(600);
 
 /// Holds a text sent while the connection is down: it shows as sending at
@@ -324,12 +370,16 @@ fn queue(live: Arc<Live>, chat: ChatId, text: &str, reply_to: Option<&str>) -> c
     let (text, reply_to) = (text.to_owned(), reply_to.map(str::to_owned));
     tokio::spawn(async move {
         let chat_id = namespaced(&live.id, &chat);
-        let started = tokio::time::Instant::now();
+        let mut started = tokio::time::Instant::now();
         let outcome = loop {
             if *live.ended.borrow() {
                 return;
             }
-            let ready = *lock(&live.connection) == core::Connection::Ready;
+            let state = *lock(&live.connection);
+            if state == core::Connection::ActionRequired {
+                started = tokio::time::Instant::now();
+            }
+            let ready = state == core::Connection::Ready;
             if let (true, Ok(client)) = (ready, live.client()) {
                 match client.send_text(&chat, &text, reply_to.as_deref()).await {
                     Ok(sent) => break live.message(&sent),
@@ -430,14 +480,15 @@ fn account_of(id: &str, live: &Live, dir: &Path) -> core::Account {
 }
 
 impl Live {
-    fn new(id: &str, source: Source, connection: core::Connection) -> Self {
+    fn new(id: &str, source: Source, connection: core::Connection, pacer: Arc<Pacer>) -> Self {
         Self {
+            pacer,
             id: id.to_owned(),
             source: RwLock::new(Arc::new(source)),
             events: Mutex::new(Vec::new()),
             notify: Notify::new(),
             connection: Mutex::new(connection),
-            trouble: Mutex::new(String::new()),
+            trouble: Mutex::default(),
             pump: Mutex::new(None),
             files: Mutex::new(Vec::new()),
             reactions: Mutex::new(HashMap::new()),
@@ -479,8 +530,12 @@ impl Live {
 
     /// The client, for what only Messenger can do.
     fn client(&self) -> Result<Arc<Client>, String> {
-        if *lock(&self.connection) == core::Connection::LoggedOut {
-            return Err("Facebook logged this account out. Log in again under Accounts.".into());
+        match *lock(&self.connection) {
+            core::Connection::LoggedOut => {
+                return Err("Facebook logged this account out. Log in again under Accounts.".into())
+            }
+            core::Connection::ActionRequired => return Err(pace::paused_text("Messenger")),
+            _ => {}
         }
         match &*self.source() {
             Source::Client(client) => Ok(client.clone()),
@@ -494,7 +549,7 @@ impl Live {
             .source
             .write()
             .unwrap_or_else(|poison| poison.into_inner()) = Arc::new(source);
-        self.trouble(String::new());
+        self.trouble(String::new(), None);
         self.connection(core::Connection::Ready);
         let previews = self.previews();
         self.push(
@@ -604,10 +659,12 @@ impl Live {
     }
 
     /// Tells the person why the chats are not here, or that they are.
-    fn trouble(&self, text: String) {
-        let before = std::mem::replace(&mut *lock(&self.trouble), text.clone());
-        if before != text {
-            self.push([core::LiveEvent::Trouble { text }]);
+    fn trouble(&self, text: String, page: Option<String>) {
+        let now = (text, page);
+        let before = std::mem::replace(&mut *lock(&self.trouble), now.clone());
+        if before != now {
+            let (text, page) = now;
+            self.push([core::LiveEvent::Trouble { text, page }]);
         }
     }
 
@@ -747,56 +804,219 @@ impl Live {
     }
 }
 
-/// Connects the account when it is not (`events` is none), passes the
+/// Why there is no page to connect from.
+enum NoPage {
+    /// It would have to be loaded, and was not long ago.
+    TooSoon,
+    Failed(Error),
+}
+
+/// The page to connect from: the last connection's, the one an earlier run
+/// kept, or one loaded now if that may be.
+async fn page(
+    live: &Live,
+    dir: &Path,
+    open: &Opener,
+    last: &mut Option<Base>,
+) -> Result<Base, NoPage> {
+    let now = live.pacer.now();
+    // Looking whether what Facebook asked for is done is a page load, and
+    // has its own pauses.
+    let looking = live.pacer.look(|pace, _| pace.action().is_some());
+    let kept = if looking {
+        None
+    } else {
+        if let Some(base) = last.as_ref() {
+            if base.fresh(now) || !live.pacer.look(Pace::reload_in).is_zero() {
+                return Ok(base.clone());
+            }
+        }
+        let kept = (open.page)(dir.to_owned(), Start::Kept(now)).await;
+        kept.map_err(NoPage::Failed)?
+    };
+    let base = match kept {
+        Some(base) => base,
+        None if !looking && !live.pacer.look(Pace::reload_in).is_zero() => {
+            return Err(NoPage::TooSoon)
+        }
+        None => {
+            if !looking {
+                live.connection(core::Connection::Connecting);
+            }
+            let load = (open.page)(dir.to_owned(), Start::Load(now));
+            match in_time(load).await {
+                Ok(Some(base)) => {
+                    live.pacer.change(|pace, now| {
+                        pace.reloaded(now, true);
+                        pace.go_on(now);
+                    });
+                    base
+                }
+                Ok(None) => return Err(NoPage::TooSoon),
+                Err(error) => {
+                    if error.answered() {
+                        live.pacer.change(|pace, now| {
+                            pace.reloaded(now, false);
+                            if matches!(error, Error::LoggedOut(_)) {
+                                pace.go_on(now);
+                            }
+                        });
+                    }
+                    return Err(NoPage::Failed(error));
+                }
+            }
+        }
+    };
+    Ok(last.insert(base).clone())
+}
+
+/// A connection that never answers is tried again, as one that fails is.
+async fn in_time<T>(work: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+    let limit = OPEN_LIMIT.as_secs();
+    tokio::time::timeout(OPEN_LIMIT, work)
+        .await
+        .unwrap_or_else(|_| Err(Error::Http(format!("no connection after {limit} s"))))
+}
+
+/// Facebook wants the person to do something at `page`: found just now, for
+/// the first time or again.
+fn stop(live: &Live, dir: &Path, page: &str) {
+    diag!("Facebook wants the person first: the account is paused");
+    live.pacer.change(|pace, now| pace.stop(now, page));
+    forget_page(dir);
+}
+
+/// While Facebook wants the person to do something on its page, the account
+/// says so, closes what is open and holds still until it is time to look
+/// again.
+async fn rest_while_asked(live: &std::sync::Weak<Live>) {
+    let Some(live) = live.upgrade() else {
+        return;
+    };
+    let page = live
+        .pacer
+        .look(|pace, _| pace.action().map(|action| action.page.clone()));
+    let Some(page) = page else {
+        return;
+    };
+    let _ = live.source().close();
+    live.trouble(pace::action_text("Messenger"), Some(page));
+    live.connection(core::Connection::ActionRequired);
+    rest(live, |pace, now| pace.look_in(now).unwrap_or_default()).await;
+}
+
+/// What becomes of an account Facebook turned down.
+enum Turned {
+    /// Maybe only the page's tokens: one more full reload makes sure.
+    Again,
+    /// The login is over. Later starts do not try it again either.
+    Out,
+}
+
+fn turned_down(live: &Live, dir: &Path, error: &Error) -> Turned {
+    if matches!(error, Error::LoggedOut(_)) && live.pacer.change(Pace::doubt_logout) {
+        diag!("the login was refused, making sure: {}", error.reason());
+        forget_page(dir);
+        live.connection(core::Connection::Connecting);
+        return Turned::Again;
+    }
+    diag!("not connected, and not tried again: {}", error.reason());
+    live.trouble(String::new(), None);
+    if matches!(error, Error::LoggedOut(_)) {
+        if let Err(error) = write_private(&dir.join(LOGGED_OUT), b"") {
+            diag!("could not keep that it is logged out: {}", error.reason());
+        }
+    }
+    live.connection(core::Connection::LoggedOut);
+    Turned::Out
+}
+
+/// Connects the account when it is not (`connected` is none), passes the
 /// client's events on, and connects again when that connection drops. Ends
 /// when Facebook has logged the account out, or with `live`.
+///
+/// A connection that drops costs two new sockets: the page stays, and the
+/// mailbox goes on from where it stood. Facebook's page is loaded again (a
+/// full reload) only when that stopped working or is a day old, and by
+/// itself once an hour at most (`Pacer`).
 async fn keep_open(
     live: std::sync::Weak<Live>,
     dir: PathBuf,
     options: ClientOptions,
     open: Opener,
-    mut events: Option<mpsc::UnboundedReceiver<Event>>,
+    connected: Option<(Base, mpsc::UnboundedReceiver<Event>)>,
 ) {
     let mut wait = RETRY_FIRST;
+    let mut refusals = 0;
+    let (mut base, mut events) = match connected {
+        Some((base, events)) => (Some(base), Some(events)),
+        None => (None, None),
+    };
     loop {
+        // Nothing is asked of Facebook while it waits for the person.
+        rest_while_asked(&live).await;
         let mut coming = match events.take() {
             Some(events) => events,
             None => {
                 let Some(live) = live.upgrade() else {
                     return;
                 };
-                live.connection(core::Connection::Connecting);
                 // Both sockets go, and what the old client holds is written
                 // before the new one reads it.
                 let _ = live.source().close();
-                // A connection that never answers is tried again, as one that
-                // fails is.
-                let opened = tokio::time::timeout(OPEN_LIMIT, open(dir.clone(), options.clone()))
-                    .await
-                    .unwrap_or_else(|_| {
-                        Err(Error::Http(format!(
-                            "no connection after {} s",
-                            OPEN_LIMIT.as_secs()
-                        )))
-                    });
+                let opened = match page(&live, &dir, &open, &mut base).await {
+                    Ok(base) => {
+                        live.connection(core::Connection::Connecting);
+                        in_time((open.connect)(dir.clone(), options.clone(), base)).await
+                    }
+                    Err(NoPage::Failed(error)) => Err(error),
+                    Err(NoPage::TooSoon) => {
+                        diag!("Facebook's page was loaded not long ago: waiting");
+                        live.trouble(
+                            "Messenger stopped working with this connection. The app starts a \
+                             new one within the hour, or when you try again."
+                                .to_owned(),
+                            None,
+                        );
+                        live.connection(core::Connection::WaitingForNetwork);
+                        rest(live, Pace::reload_in).await;
+                        continue;
+                    }
+                };
                 match opened {
                     Ok((source, events)) => {
+                        refusals = 0;
                         live.connected(source);
                         push_on_connect(&dir, &live.source());
                         events
                     }
                     Err(error @ (Error::LoggedOut(_) | Error::Session(_))) => {
-                        diag!("not connected, and not tried again: {}", error.reason());
-                        live.trouble(String::new());
-                        // Facebook turned the login down: later starts do
-                        // not try it again either.
-                        if matches!(error, Error::LoggedOut(_)) {
-                            if let Err(error) = write_private(&dir.join(LOGGED_OUT), b"") {
-                                diag!("could not keep that it is logged out: {}", error.reason());
+                        match turned_down(&live, &dir, &error) {
+                            Turned::Out => return,
+                            Turned::Again => {
+                                base = None;
+                                let retry_now = live.retry_now.clone();
+                                drop(live);
+                                pause(&retry_now, RETRY_FIRST).await;
+                                continue;
                             }
                         }
-                        live.connection(core::Connection::LoggedOut);
-                        return;
+                    }
+                    Err(Error::Checkpoint(page)) => {
+                        stop(&live, &dir, &page);
+                        base = None;
+                        continue;
+                    }
+                    // It stays paused until Facebook itself says otherwise.
+                    Err(error) if live.pacer.look(|pace, _| pace.action().is_some()) => {
+                        live.pacer.change(|pace, now| {
+                            let page = pace.action().map(|action| action.page.clone());
+                            match page.filter(|_| error.answered()) {
+                                Some(page) => pace.stop(now, &page),
+                                None => pace.look_failed(now),
+                            }
+                        });
+                        continue;
                     }
                     Err(error) => {
                         diag!(
@@ -804,7 +1024,24 @@ async fn keep_open(
                             wait.as_secs(),
                             error.reason()
                         );
-                        live.trouble(format!("{} The app keeps trying.", error.for_person()));
+                        // Out of reach says nothing about the page.
+                        if error.answered() {
+                            refusals += 1;
+                        }
+                        if let Some(base) = &mut base {
+                            if matches!(error, Error::Status { .. }) {
+                                base.forget_token();
+                            }
+                        }
+                        // While the page may not be loaded, the one there is
+                        // goes on being tried.
+                        if refusals >= DOUBT_AFTER && live.pacer.look(Pace::reload_in).is_zero() {
+                            refusals = 0;
+                            base = None;
+                            forget_page(&dir);
+                        }
+                        let text = format!("{} The app keeps trying.", error.for_person());
+                        live.trouble(text, None);
                         live.connection(core::Connection::WaitingForNetwork);
                         let retry_now = live.retry_now.clone();
                         drop(live);
@@ -815,28 +1052,59 @@ async fn keep_open(
             }
         };
         let opened = Instant::now();
-        while let Some(event) = coming.recv().await {
+        let asking = base.clone();
+        loop {
+            let event = tokio::select! {
+                event = coming.recv() => match event {
+                    Some(event) => event,
+                    None => break,
+                },
+                page = async {
+                    match &asking {
+                        Some(base) => base.asked().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    let Some(live) = live.upgrade() else {
+                        return;
+                    };
+                    stop(&live, &dir, &page);
+                    base = None;
+                    break;
+                }
+            };
             let Some(live) = live.upgrade() else {
                 return;
             };
-            let state = match &event {
-                Event::Connection { state } => Some(state.clone()),
+            if let Event::Connection {
+                state: ConnectionState::LoggedOut { reason },
+            } = &event
+            {
+                let _ = live.source().close();
+                match turned_down(&live, &dir, &Error::LoggedOut(reason.clone())) {
+                    Turned::Out => return,
+                    Turned::Again => {
+                        base = None;
+                        break;
+                    }
+                }
+            }
+            let dropped = match &event {
+                Event::Connection {
+                    state: ConnectionState::Disconnected { reason },
+                } => Some(Error::Http(reason.clone())),
                 _ => None,
             };
             let page = live.apply(event);
             live.push(page);
-            match state {
-                Some(ConnectionState::LoggedOut { reason }) => {
-                    diag!("the login ended: {}", Error::LoggedOut(reason).reason());
-                    let _ = live.source().close();
-                    return;
-                }
-                Some(ConnectionState::Disconnected { reason }) => {
-                    diag!("the connection dropped: {}", Error::Http(reason).reason());
-                    break;
-                }
-                _ => {}
+            if let Some(reason) = dropped {
+                diag!("the connection dropped: {}", reason.reason());
+                break;
             }
+        }
+        let paused = |live: Arc<Live>| live.pacer.look(|pace, _| pace.action().is_some());
+        if live.upgrade().is_some_and(paused) {
+            continue;
         }
         // A connection that keeps dropping right away is asked for ever
         // more rarely.
@@ -847,6 +1115,24 @@ async fn keep_open(
             return;
         };
         wait = pause(&retry_now, wait).await;
+    }
+}
+
+/// Waits until `due` says it is time, by the device's clock (which goes on
+/// while the device sleeps). The person's "try again" makes it time.
+async fn rest(live: Arc<Live>, due: impl Fn(&Pace, i64) -> Duration) {
+    let (retry_now, pacer) = (live.retry_now.clone(), live.pacer.clone());
+    // Not held while waiting: the account may end meanwhile.
+    drop(live);
+    loop {
+        let left = pacer.look(&due);
+        if left.is_zero() {
+            return;
+        }
+        tokio::select! {
+            () = tokio::time::sleep(left.min(NAP)) => {}
+            () = retry_now.notified() => {}
+        }
     }
 }
 
@@ -906,8 +1192,9 @@ impl Accounts {
             root: root.into(),
             receipts,
             open: tokio::sync::Mutex::new(HashMap::new()),
-            opener: Arc::new(connect),
             adopting: tokio::sync::Mutex::new(()),
+            opener: Opener::messenger(),
+            clock: pace::wall_clock(),
         }
     }
 
@@ -930,6 +1217,24 @@ impl Accounts {
         }
         live.retry_now.notify_one();
         Ok(())
+    }
+
+    /// The person wants the account connected now ("try again"): the next
+    /// try waits for nothing, a full reload neither; or they did what
+    /// Facebook asked on its page: the app looks at once. One that is
+    /// connected stays so, and one Facebook logged out needs a login.
+    pub async fn try_again(&self, id: &str) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let state = *lock(&live.connection);
+        match state {
+            core::Connection::LoggedOut => live.client().map(|_| ()),
+            core::Connection::Ready => Ok(()),
+            _ => {
+                live.pacer.change(|pace, _| pace.person_asks());
+                live.retry_now.notify_one();
+                Ok(())
+            }
+        }
     }
 
     /// Account `id`'s client, while it is connected.
@@ -955,10 +1260,23 @@ impl Accounts {
         if let Some(live) = open.get(id) {
             return Ok(live.clone());
         }
-        let (source, events) = (self.opener)(self.dir(id), self.options()).await?;
-        push_on_connect(&self.dir(id), &source);
-        let live = Arc::new(Live::new(id, source, core::Connection::Ready));
-        self.run(&live, Some(events));
+        let dir = self.dir(id);
+        // What was asked for an earlier login here is not this one's.
+        forget_page(&dir);
+        let pacer = Arc::new(Pacer::open(&dir, self.clock.clone()));
+        pacer.reset();
+        let opened = async {
+            let page = (self.opener.page)(dir.clone(), Start::Load(pacer.now())).await?;
+            let base = page.ok_or_else(|| Error::Http("no page".to_owned()))?;
+            pacer.change(|pace, now| pace.reloaded(now, true));
+            let connect = (self.opener.connect)(dir.clone(), self.options(), base.clone());
+            connect.await.map(|(source, events)| (base, source, events))
+        };
+        let (base, source, events) = opened
+            .await?;
+        push_on_connect(&dir, &source);
+        let live = Arc::new(Live::new(id, source, core::Connection::Ready, pacer));
+        self.run(&live, Some((base, events)));
         open.insert(id.to_owned(), live.clone());
         Ok(live)
     }
@@ -975,10 +1293,11 @@ impl Accounts {
         let text = |error: Error| error.to_string();
         let session = Session::load(&dir).map_err(text)?.ok_or("no saved login")?;
         let kept = Source::Kept(Box::new(Kept::open(&dir, &session.user_id).map_err(text)?));
+        let pacer = Arc::new(Pacer::open(&dir, self.clock.clone()));
         let live = if dir.join(LOGGED_OUT).is_file() {
-            Arc::new(Live::new(id, kept, core::Connection::LoggedOut))
+            Arc::new(Live::new(id, kept, core::Connection::LoggedOut, pacer))
         } else {
-            let live = Arc::new(Live::new(id, kept, core::Connection::Connecting));
+            let live = Arc::new(Live::new(id, kept, core::Connection::Connecting, pacer));
             self.run(&live, None);
             live
         };
@@ -986,13 +1305,13 @@ impl Accounts {
         Ok(live)
     }
 
-    fn run(&self, live: &Arc<Live>, events: Option<mpsc::UnboundedReceiver<Event>>) {
+    fn run(&self, live: &Arc<Live>, connected: Option<(Base, mpsc::UnboundedReceiver<Event>)>) {
         *lock(&live.pump) = Some(tokio::spawn(keep_open(
             Arc::downgrade(live),
             self.dir(&live.id),
             self.options(),
             self.opener.clone(),
-            events,
+            connected,
         )));
     }
 
@@ -1112,7 +1431,12 @@ impl Accounts {
         }
         let before = match renewal::Before::read(
             &dir,
-            &[crate::session::FILE, LOGGED_OUT, crate::push::FILE],
+            &[
+                crate::session::FILE,
+                LOGGED_OUT,
+                crate::push::FILE,
+                pace::FILE,
+            ],
         ) {
             Ok(before) => before,
             Err(error) => {
@@ -1340,9 +1664,9 @@ impl Accounts {
         if first {
             let state = *lock(&live.connection);
             let mut events = vec![core::LiveEvent::Connection { state }];
-            let text = lock(&live.trouble).clone();
+            let (text, page) = lock(&live.trouble).clone();
             if !text.is_empty() {
-                events.push(core::LiveEvent::Trouble { text });
+                events.push(core::LiveEvent::Trouble { text, page });
             }
             events.append(&mut lock(&live.events));
             return Ok(events);
@@ -1366,12 +1690,13 @@ impl Accounts {
         let chat = local(id, chat_id)?;
         // A connection that stood and dropped is coming back: a text waits
         // for it. Before the first one, or once logged out, it fails.
-        let dropped = || {
-            matches!(&*live.source(), Source::Client(_))
-                && matches!(
-                    *lock(&live.connection),
-                    core::Connection::WaitingForNetwork | core::Connection::Connecting
-                )
+        // While Facebook wants the person first, it always waits.
+        let dropped = || match *lock(&live.connection) {
+            core::Connection::ActionRequired => true,
+            core::Connection::WaitingForNetwork | core::Connection::Connecting => {
+                matches!(&*live.source(), Source::Client(_))
+            }
+            _ => false,
         };
         if dropped() {
             return Ok(queue(live, chat, text, reply_to));
@@ -1623,6 +1948,7 @@ impl Accounts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bootstrap::PageConfig;
 
     #[test]
     fn ids_and_chat_names() {
@@ -1721,7 +2047,7 @@ mod tests {
         until(&accounts, core::Connection::WaitingForNetwork).await;
         let trouble = |events: &[core::LiveEvent]| {
             let mut texts = events.iter().filter_map(|event| match event {
-                core::LiveEvent::Trouble { text } => Some(text.clone()),
+                core::LiveEvent::Trouble { text, .. } => Some(text.clone()),
                 _ => None,
             });
             texts.next()
@@ -1857,11 +2183,36 @@ mod tests {
         }
     }
 
+    /// The messages page as it was loaded at `now`, kept in `dir`.
+    fn made_up_page(dir: &Path, now: i64) -> Result<Base, Error> {
+        let page = PageConfig {
+            user_id: "9".into(),
+            name: "Ann".into(),
+            dtsg: "d".into(),
+            lsd: "l".into(),
+            app_id: "2".into(),
+            ls_version: 3,
+            region_hint: None,
+            locale: "en_US".into(),
+            cat: None,
+            revision: 1,
+            haste_session: String::new(),
+            hsi: String::new(),
+            spin_t: 1,
+            session_id: None,
+        };
+        Base::made_up(dir, now, page)
+    }
+
     /// Answers each connect in turn, the last one again and again, and
     /// counts them. A connect that succeeds finds one more group.
     struct Messenger {
         answers: Mutex<Vec<Result<(), Error>>>,
         asked: AtomicU64,
+        /// How often the page was loaded.
+        loads: AtomicU64,
+        /// The time tokio's pauses pass in, over restarts of the app.
+        clock: Clock,
         /// Says what happens on the connection that stands.
         wire: Mutex<Option<mpsc::UnboundedSender<Event>>>,
     }
@@ -1871,8 +2222,17 @@ mod tests {
             Arc::new(Self {
                 answers: Mutex::new(answers.to_vec()),
                 asked: AtomicU64::new(0),
+                loads: AtomicU64::new(0),
+                clock: {
+                    let started = Instant::now();
+                    Arc::new(move || 1_797_000_000 + started.elapsed().as_secs() as i64)
+                },
                 wire: Mutex::new(None),
             })
+        }
+
+        fn loads(&self) -> u64 {
+            self.loads.load(Ordering::Relaxed)
         }
 
         fn asked(&self) -> u64 {
@@ -1887,27 +2247,43 @@ mod tests {
 
         fn accounts(self: &Arc<Self>, root: &Path) -> Accounts {
             let messenger = self.clone();
+            let server = self.clone();
+            let page = Arc::new(move |dir: PathBuf, start| -> Paging {
+                if let Start::Load(_) = start {
+                    server.loads.fetch_add(1, Ordering::Relaxed);
+                }
+                Box::pin(async move {
+                    match start {
+                        Start::Kept(now) => Base::kept(&dir, now),
+                        Start::Load(now) => made_up_page(&dir, now).map(Some),
+                    }
+                })
+            });
             Accounts {
-                opener: Arc::new(move |dir, _| {
-                    messenger.asked.fetch_add(1, Ordering::Relaxed);
-                    let answer = {
-                        let mut answers = lock(&messenger.answers);
-                        if answers.len() > 1 {
-                            answers.remove(0)
-                        } else {
-                            answers[0].clone()
-                        }
-                    };
-                    let messenger = messenger.clone();
-                    Box::pin(async move {
-                        answer?;
-                        let (wire, events) = mpsc::unbounded_channel();
-                        *lock(&messenger.wire) = Some(wire);
-                        let mut kept = Kept::open(&dir, "9")?;
-                        kept.overview = overview("Ann", &[(3, "Team")]);
-                        Ok((Source::Kept(Box::new(kept)), events))
-                    })
-                }),
+                clock: self.clock.clone(),
+                opener: Opener {
+                    page,
+                    connect: Arc::new(move |dir, _, _| {
+                        messenger.asked.fetch_add(1, Ordering::Relaxed);
+                        let answer = {
+                            let mut answers = lock(&messenger.answers);
+                            if answers.len() > 1 {
+                                answers.remove(0)
+                            } else {
+                                answers[0].clone()
+                            }
+                        };
+                        let messenger = messenger.clone();
+                        Box::pin(async move {
+                            answer?;
+                            let (wire, events) = mpsc::unbounded_channel();
+                            *lock(&messenger.wire) = Some(wire);
+                            let mut kept = Kept::open(&dir, "9")?;
+                            kept.overview = overview("Ann", &[(3, "Team")]);
+                            Ok((Source::Kept(Box::new(kept)), events))
+                        })
+                    }),
+                },
                 ..Accounts::new(root, ReceiptPolicy::None)
             }
         }
@@ -2002,7 +2378,8 @@ mod tests {
     async fn removing_an_account_stops_its_work_first() {
         let kept = saved_account("a");
         let source = Source::Kept(Box::new(Kept::open(&kept.join("a"), "9").expect("opens")));
-        let live = Arc::new(Live::new("a", source, core::Connection::Ready));
+        let pacer = Arc::new(Pacer::open(&kept.join("a"), pace::wall_clock()));
+        let live = Arc::new(Live::new("a", source, core::Connection::Ready, pacer));
         let stopped = Arc::new(AtomicU64::new(0));
         let work = tokio::spawn({
             let (live, stopped) = (live.clone(), stopped.clone());
@@ -2047,6 +2424,20 @@ mod tests {
         until(&accounts, core::Connection::WaitingForNetwork).await;
         until(&accounts, core::Connection::Ready).await;
         assert_eq!(messenger.asked(), 4);
+        assert_eq!(messenger.loads(), 1, "the page stays");
+        // It stays over a restart of the app, too, for a day.
+        accounts.close().await;
+        let accounts = messenger.accounts(&root);
+        accounts.restore().await.expect("restores");
+        until(&accounts, core::Connection::Ready).await;
+        assert_eq!(messenger.loads(), 1);
+        tokio::time::sleep(pace::PAGE_LASTS).await;
+        messenger.say(ConnectionState::Disconnected {
+            reason: "closed".into(),
+        });
+        until(&accounts, core::Connection::WaitingForNetwork).await;
+        until(&accounts, core::Connection::Ready).await;
+        assert_eq!(messenger.loads(), 2);
         accounts.close().await;
         std::fs::remove_dir_all(root).expect("cleans up");
     }
@@ -2069,6 +2460,89 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_page_that_stopped_working_is_loaded_once_an_hour_at_most() {
+        let refused = || Error::Status {
+            what: "the gateway",
+            status: 500,
+        };
+        let root = saved_account("a");
+        let messenger = Messenger::new(&[Err(refused())]);
+        let accounts = messenger.accounts(&root);
+        accounts.restore().await.expect("restores");
+        tokio::time::sleep(pace::PAGE_LASTS).await;
+        let loads = messenger.loads();
+        assert!((12..=24).contains(&loads), "{loads} in a day");
+        accounts.close().await;
+        // Restarts load nothing more, and "try again" does so at once.
+        for _ in 0..5 {
+            let accounts = messenger.accounts(&root);
+            accounts.restore().await.expect("restores");
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            accounts.close().await;
+        }
+        assert!(messenger.loads() <= loads + 1);
+        let accounts = messenger.accounts(&root);
+        accounts.restore().await.expect("restores");
+        until(&accounts, core::Connection::WaitingForNetwork).await;
+        forget_page(&root.join("a"));
+        accounts.close().await;
+        let accounts = messenger.accounts(&root);
+        accounts.restore().await.expect("restores");
+        until(&accounts, core::Connection::WaitingForNetwork).await;
+        let before = messenger.loads();
+        accounts.try_again("a").await.expect("tries");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(messenger.loads(), before + 1);
+        accounts.close().await;
+        std::fs::remove_dir_all(root).expect("cleans up");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_check_pauses_the_account_and_a_text_waits_through_it() {
+        let page = "https://www.facebook.com/checkpoint/1/";
+        let root = saved_account("a");
+        let check = || Err(Error::Checkpoint(page.into()));
+        let messenger = Messenger::new(&[check(), check(), check()]);
+        let accounts = messenger.accounts(&root);
+        accounts.restore().await.expect("restores");
+        until(&accounts, core::Connection::ActionRequired).await;
+        let told = accounts.updates("a", true).await.expect("updates");
+        assert!(told.iter().any(|event| matches!(
+            event,
+            core::LiveEvent::Trouble { page: Some(at), .. } if at == page
+        )));
+        // A text sent now waits, shown, for as long as it takes.
+        let sent = accounts.send_message("a", "a:e:7", "later", None).await;
+        assert_eq!(sent.expect("waits").sending, Some(core::Sending::Pending));
+        let hour = || tokio::time::sleep(Duration::from_secs(3600));
+        hour().await;
+        assert_eq!(texts(&accounts).await, ["kept", "later"]);
+        // 5, 10, 20 and 40 minutes: each a page load, whatever the network
+        // does meanwhile.
+        accounts.network_changed("a").await.expect("told");
+        assert_eq!(messenger.loads(), 4);
+        assert!(!root.join("a").join(LOGGED_OUT).exists());
+        accounts.close().await;
+
+        // The next start says so at once, and asks nobody.
+        let accounts = messenger.accounts(&root);
+        accounts.restore().await.expect("restores");
+        until(&accounts, core::Connection::ActionRequired).await;
+        assert_eq!(messenger.loads(), 4);
+        // The person did it: the app looks, and goes on.
+        *lock(&messenger.answers) = vec![Ok(())];
+        accounts.try_again("a").await.expect("looks");
+        until(&accounts, core::Connection::Ready).await;
+        assert_eq!(messenger.loads(), 5);
+        let first = accounts.updates("a", true).await.expect("updates");
+        assert!(!first
+            .iter()
+            .any(|event| matches!(event, core::LiveEvent::Trouble { .. })));
+        accounts.close().await;
+        std::fs::remove_dir_all(root).expect("cleans up");
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_login_facebook_turned_down_is_shown_and_never_tried_again() {
         let root = saved_account("a");
         let messenger = Messenger::new(&[turned_down()]);
@@ -2076,7 +2550,8 @@ mod tests {
         assert_eq!(accounts.restore().await.expect("restores").len(), 1);
         until(&accounts, core::Connection::LoggedOut).await;
         tokio::time::sleep(Duration::from_secs(3600)).await;
-        assert_eq!(messenger.asked(), 1);
+        // Once more, with a new page, to make sure; then never.
+        assert_eq!((messenger.asked(), messenger.loads()), (2, 2));
         accounts.close().await;
         // Nor by the next start of the app.
         let accounts = messenger.accounts(&root);
@@ -2090,7 +2565,7 @@ mod tests {
             .expect_err("not sent")
             .contains("logged this account out"));
         tokio::time::sleep(Duration::from_secs(3600)).await;
-        assert_eq!(messenger.asked(), 1);
+        assert_eq!((messenger.asked(), messenger.loads()), (2, 2));
         // Removing it leaves nothing behind.
         accounts.logout("a").await.expect("removes");
         assert!(!root.join("a").exists());
@@ -2160,12 +2635,18 @@ mod tests {
         let accounts = messenger.accounts(&root);
         accounts.restore().await.expect("restores");
         until(&accounts, core::Connection::Ready).await;
-        messenger.say(ConnectionState::LoggedOut {
+        let refused = || ConnectionState::LoggedOut {
             reason: "refused".into(),
-        });
+        };
+        // It may be the page's tokens only: one full reload.
+        messenger.say(refused());
+        until(&accounts, core::Connection::Ready).await;
+        assert_eq!((messenger.asked(), messenger.loads()), (2, 2));
+        messenger.say(refused());
         until(&accounts, core::Connection::LoggedOut).await;
         tokio::time::sleep(Duration::from_secs(3600)).await;
-        assert_eq!(messenger.asked(), 1);
+        assert_eq!((messenger.asked(), messenger.loads()), (2, 2));
+        assert!(root.join("a").join(LOGGED_OUT).is_file());
         accounts.close().await;
         std::fs::remove_dir_all(root).expect("cleans up");
     }

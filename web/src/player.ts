@@ -17,6 +17,7 @@ import {
   playIcon,
   previousTrackIcon,
 } from './icons'
+import { isSong, trackBeside } from './libraryUpdates'
 import { withLinkItems } from './linkMedia'
 import { type Model, isServerId } from './main'
 import { type AudioTrack, Message } from './message'
@@ -63,6 +64,10 @@ export const adjacentTrack = (
 ): AudioTrack | undefined => {
   if (track.kind === 'videoNote') {
     return undefined
+  }
+  // The music library's songs follow its queue.
+  if (isSong(track)) {
+    return trackBeside(model.library, track, step)
   }
   const kind = track.kind === 'audio' ? 'audio' : 'voice'
   const playableIn = (lines: ReadonlyArray<ChatLine>) =>

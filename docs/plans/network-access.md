@@ -193,6 +193,15 @@ network with no entry contacts nothing.
     iOS Producer apps), and for a song's title and artist
     `https://music.youtube.com/youtubei/v1/player`. The streams come from
     the `*.googlevideo.com` addresses the answer names, in byte ranges.
+  - **The music library's links** (`song.rs`, `docs/plans/music-library.md`):
+    when the person adds a link, its title, artist and cover, from the
+    link's own site only, without cookies:
+    `https://www.youtube.com/oembed`, `https://open.spotify.com/oembed` and
+    `/embed/…`, `https://soundcloud.com/oembed`,
+    `https://itunes.apple.com/lookup` for Apple Music,
+    `https://api.deezer.com/track/…`, and the page itself for other Deezer
+    links, Tidal and Bandcamp. The cover comes from the HTTPS address the
+    answer names. No other host is asked, and the website asks none.
   - **Spotify** is not downloaded (KAM-140): its links show Telegram's
     card only, which is Telegram's file.
 

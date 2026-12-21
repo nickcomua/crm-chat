@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -57,6 +57,8 @@ pub struct Accounts {
     /// The logins that renewed an account here (`renewal`), by the id each
     /// had. Held while one does.
     renewed: tokio::sync::Mutex<HashMap<String, String>>,
+    /// The app is in the background (`set_hidden`).
+    hidden: AtomicBool,
 }
 
 /// One open account: the client, and what the page has not fetched yet.
@@ -564,6 +566,7 @@ impl Accounts {
             root: root.into(),
             open: tokio::sync::Mutex::new(HashMap::new()),
             renewed: tokio::sync::Mutex::new(HashMap::new()),
+            hidden: AtomicBool::new(false),
         }
     }
 
@@ -609,6 +612,10 @@ impl Accounts {
         let (whatsapp, updates) = WhatsApp::open(self.dir(id), Options::default())
             .await
             .map_err(|error| error.to_string())?;
+        whatsapp
+            .inner
+            .presence
+            .hide(self.hidden.load(Ordering::SeqCst));
         let live = Arc::new(Live::new(id, whatsapp));
         *lock(&live.pump) = Some(tokio::spawn(pump(Arc::downgrade(&live), updates)));
         open.insert(id.to_owned(), live.clone());
@@ -1019,6 +1026,28 @@ impl Accounts {
             .map_err(|error| error.to_string())
     }
 
+    /// The app went to the background, or came back: while it is there no
+    /// account shows online, whatever the page last asked for. For a shell
+    /// whose page may not hear of it (Android's). WhatsApp hears it from
+    /// [`tell_hidden`](Self::tell_hidden).
+    pub fn set_hidden(&self, hidden: bool) {
+        self.hidden.store(hidden, Ordering::SeqCst);
+    }
+
+    /// Tells WhatsApp what [`set_hidden`](Self::set_hidden) changed.
+    pub async fn tell_hidden(&self) {
+        let open: Vec<Arc<Live>> = self.open.lock().await.values().cloned().collect();
+        for live in open {
+            if live.whatsapp.logged_out() {
+                continue;
+            }
+            let hidden = self.hidden.load(Ordering::SeqCst);
+            if let Err(error) = live.whatsapp.set_hidden(hidden).await {
+                log::warn!("whatsapp: presence: {error}");
+            }
+        }
+    }
+
     /// Tells a chat what this account is doing: typing, recording a voice
     /// or round video message (WhatsApp has one recording state), or
     /// stopped. Anything else is said as stopped.
@@ -1337,7 +1366,12 @@ impl Accounts {
                 },
                 // WhatsApp's audio has no caption: with one, it goes as a file.
                 core::MediaKind::Audio if upload.caption.is_empty() => {
-                    match live.whatsapp.send_audio(chat, &path, reply).await {
+                    let seconds = u32::try_from(upload.duration).unwrap_or(0);
+                    match live
+                        .whatsapp
+                        .send_audio(chat, &path, seconds, reply)
+                        .await
+                    {
                         Err(crate::Error::Unsupported(_)) => {
                             live.whatsapp
                                 .send_file(chat, &path, &upload.caption, reply)

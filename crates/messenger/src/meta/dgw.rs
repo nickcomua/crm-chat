@@ -256,7 +256,10 @@ impl Dgw {
         let socket = super::http::connect_websocket(request)
             .await
             .map_err(|e| match e.strip_prefix("HTTP ") {
-                Some(status) => Error::Http(format!("gateway refused the socket: HTTP {status}")),
+                Some(status) => Error::Status {
+                    what: "the gateway",
+                    status: status.parse().unwrap_or_default(),
+                },
                 None => Error::Http(format!("gateway: {e}")),
             })?;
         tracing::debug!("gateway socket open");

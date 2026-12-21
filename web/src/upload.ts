@@ -100,3 +100,37 @@ export const streamFile = (
       throw error
     }
   })
+
+// The last send of each batch of files picked together.
+const batches = new Map<string, Promise<unknown>>()
+
+/**
+ * Sends one file of a batch once the files before it are sent, so they
+ * arrive in the order they were picked; the files are prepared meanwhile. A
+ * file that fails holds up none after it. Called in the batch's order.
+ */
+export const inOrder = <A, B>(
+  batch: string | undefined,
+  prepared: Promise<A>,
+  send: (prepared: A) => Promise<B>,
+): Promise<B> => {
+  if (batch === undefined) {
+    return prepared.then(send)
+  }
+  const before = batches.get(batch) ?? Promise.resolve()
+  const sent = Promise.all([prepared, before.catch(() => undefined)]).then(
+    ([ready]) => send(ready),
+  )
+  // The next waits for this one, whatever became of it.
+  const settled = sent.then(
+    () => undefined,
+    () => undefined,
+  )
+  batches.set(batch, settled)
+  void settled.then(() => {
+    if (batches.get(batch) === settled) {
+      batches.delete(batch)
+    }
+  })
+  return sent
+}

@@ -212,6 +212,9 @@ impl Network for Telegram {
             LoginMethod::Window => {
                 return Err(Error::new("Telegram has no login window"));
             }
+            LoginMethod::Keys { .. } => {
+                return Err(Error::new("Telegram takes no keys"));
+            }
         };
         self.settled(id, step).await
     }

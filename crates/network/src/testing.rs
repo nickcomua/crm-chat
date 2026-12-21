@@ -311,6 +311,7 @@ impl Network for Everything {
             LoginKind::Code,
             LoginKind::Password,
             LoginKind::Window,
+            LoginKind::Keys,
         ]
     }
     fn push_content(&self) -> bool {

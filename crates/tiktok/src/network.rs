@@ -145,7 +145,7 @@ impl Network for Accounts {
         valid_id(id)?;
         match method {
             LoginMethod::Window => Ok(AuthStep::Window { id: id.to_owned() }),
-            LoginMethod::Qr | LoginMethod::Phone { .. } => {
+            LoginMethod::Qr | LoginMethod::Phone { .. } | LoginMethod::Keys { .. } => {
                 Err(Error::new("TikTok logs in on TikTok's own page only"))
             }
         }

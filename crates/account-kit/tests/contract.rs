@@ -1,0 +1,480 @@
+//! The network contract, through the trait and the scenarios' `Peer`, on the
+//! in-memory network: what every network built on this crate gets.
+#![cfg(feature = "testing")]
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use crm_chat_account_kit::fake::{Server, ACTION_PAGE};
+use crm_chat_core::{
+    Activity, AuthStep, Connection, LiveEvent, MediaKind, Message, Receipt, SendOptions, Sending,
+};
+use crm_chat_network::peer::{AccountPeer, Conversation, Peer, PeerMedia};
+use crm_chat_network::{vocabulary, LoginMethod, Network};
+
+struct Pair {
+    server: Server,
+    root: PathBuf,
+    a: Arc<dyn Network>,
+    b: AccountPeer,
+}
+
+const DIRECT: Conversation = Conversation::Direct;
+
+fn root() -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "crm-chat-account-kit-{}-{}",
+        std::process::id(),
+        crm_chat_account_kit::files::random_hex(8)
+    ))
+}
+
+async fn ready(network: &dyn Network, id: &str) {
+    for _ in 0..500 {
+        if network.connection(id).await.expect("open") == Connection::Ready {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("{id} did not connect");
+}
+
+async fn pair() -> Pair {
+    let (server, root) = (Server::default(), root());
+    Server::save(&root.join("one"), "a");
+    Server::save(&root.join("two"), "b");
+    let a: Arc<dyn Network> = Arc::new(server.accounts(&root.join("one")));
+    let b: Arc<dyn Network> = Arc::new(server.accounts(&root.join("two")));
+    for (network, id) in [(&a, "a"), (&b, "b")] {
+        assert_eq!(network.restore().await.expect("restored").len(), 1);
+        ready(network.as_ref(), id).await;
+    }
+    let b = AccountPeer::new("B", b, "b").with_direct("b:a");
+    Pair { server, root, a, b }
+}
+
+impl Drop for Pair {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+impl Pair {
+    async fn send(&self, text: &str) -> Message {
+        self.a
+            .send_message("a", "a:b", text, None, &SendOptions::default())
+            .await
+            .expect("sent")
+    }
+
+    /// A's messages with B once `done` holds.
+    async fn until(&self, done: impl Fn(&[Message]) -> bool) -> Vec<Message> {
+        for _ in 0..400 {
+            let messages = self.a.messages("a", "a:b", None).await.expect("history");
+            if done(&messages) {
+                return messages;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("it did not come");
+    }
+
+    async fn receipt(&self, wanted: Receipt) {
+        for _ in 0..400 {
+            let rows = self.a.chat_previews("a").await.expect("list");
+            if rows.iter().any(|r| r.id == "a:b" && r.receipt == wanted) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("no {wanted:?} receipt");
+    }
+
+    async fn b_until(&self, done: impl Fn(&[Message]) -> bool) -> Vec<Message> {
+        for _ in 0..400 {
+            let messages = self.b.received(&DIRECT).await.expect("history");
+            if done(&messages) {
+                return messages;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("it did not reach B");
+    }
+}
+
+#[tokio::test]
+async fn text_goes_both_ways_with_replies_and_receipts() {
+    let pair = pair().await;
+    let sent = pair.send("hello").await;
+    assert!(sent.outgoing && sent.sending.is_none());
+    pair.b_until(|all| all.iter().any(|m| m.text == "hello"))
+        .await;
+    pair.receipt(Receipt::Delivered).await;
+    pair.b.read(&DIRECT).await.expect("read");
+    pair.receipt(Receipt::Read).await;
+
+    pair.b.reply(&DIRECT, "hello", "hi").await.expect("replied");
+    let all = pair.until(|all| all.len() == 2).await;
+    let reply = all[1].reply.as_ref().expect("a reply");
+    assert_eq!(
+        (reply.message_id.as_str(), reply.text.as_str()),
+        (sent.id.as_str(), "hello")
+    );
+    assert_eq!(reply.sender, "You");
+    let row = &pair.a.chat_previews("a").await.unwrap()[0];
+    assert_eq!((row.unread, row.text.as_str()), (1, "hi"));
+    pair.a
+        .mark_read("a", "a:b", &[all[1].id.clone()])
+        .await
+        .expect("read");
+    assert_eq!(pair.a.chat_previews("a").await.unwrap()[0].unread, 0);
+}
+
+#[tokio::test]
+async fn edits_deletes_and_reactions_reach_the_other_side() {
+    let pair = pair().await;
+    pair.b.send(&DIRECT, "first").await.expect("sent");
+    pair.b.send(&DIRECT, "second").await.expect("sent");
+    pair.until(|all| all.len() == 2).await;
+    pair.b
+        .edit(&DIRECT, "first", "fixed")
+        .await
+        .expect("edited");
+    let all = pair.until(|all| all[0].text == "fixed").await;
+    assert!(all[0].edited);
+    pair.a
+        .react("a", "a:b", &all[0].id, "👍", true)
+        .await
+        .expect("reacted");
+    let seen = pair
+        .b_until(|all| all.iter().any(|m| !m.reactions.is_empty()))
+        .await;
+    let reaction = &seen[0].reactions[0];
+    assert_eq!(
+        (reaction.emoji.as_str(), reaction.count, reaction.chosen),
+        ("👍", 1, false)
+    );
+    pair.b
+        .delete(&DIRECT, "second", true)
+        .await
+        .expect("deleted");
+    pair.until(|all| all.len() == 1).await;
+    // Only one's own can go for everyone.
+    let refused = pair
+        .a
+        .deletes()
+        .expect("deletes")
+        .delete_messages("a", "a:b", &[all[0].id.clone()], true)
+        .await;
+    assert!(refused.is_err());
+}
+
+#[tokio::test]
+async fn files_arrive_whole_inline_and_in_parts() {
+    let pair = pair().await;
+    for size in [10, 500_000] {
+        let bytes: Vec<u8> = (0..size).map(|n| (n % 251) as u8).collect();
+        pair.b
+            .send_media(
+                &DIRECT,
+                PeerMedia {
+                    kind: MediaKind::Document,
+                    name: format!("{size}.pdf"),
+                    bytes: bytes.clone(),
+                    caption: "look".into(),
+                    duration: 0,
+                },
+            )
+            .await
+            .expect("sent");
+        let all = pair
+            .until(|all| {
+                all.last()
+                    .is_some_and(|m| m.media.as_ref().is_some_and(|f| f.size == size))
+            })
+            .await;
+        let file = all.last().unwrap().media.clone().unwrap();
+        assert_eq!(
+            (file.mime.as_str(), file.caption.as_str()),
+            ("application/pdf", "look")
+        );
+        let path = pair.a.file_path("a", file.file_id).await.expect("fetched");
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
+    // In parts, in order, then sent.
+    let part = pair.a.upload_part("a", None, 0, "aGVs").await.unwrap();
+    pair.a
+        .upload_part("a", Some(&part), 3, "bG8=")
+        .await
+        .unwrap();
+    assert!(pair
+        .a
+        .upload_part("a", Some("../../x"), 0, "")
+        .await
+        .is_err());
+    let upload = serde_json::from_value(
+        serde_json::json!({"kind": "document", "name": "n.txt", "part": part}),
+    )
+    .unwrap();
+    let sent = pair.a.send_media("a", "a:b", upload).await.expect("sent");
+    let file = pair.a.file("a", sent.media.unwrap().file_id).await.unwrap();
+    assert_eq!(file, "aGVsbG8=");
+}
+
+#[tokio::test]
+async fn a_refused_message_stays_and_can_be_sent_again() {
+    let pair = pair().await;
+    pair.server.refuse(true);
+    let failed = pair.send("again").await;
+    assert!(matches!(
+        failed.sending,
+        Some(Sending::Failed { retry: true, .. })
+    ));
+    let resend = pair.a.resending().expect("resends");
+    pair.server.refuse(false);
+    resend
+        .resend("a", "a:b", std::slice::from_ref(&failed.id))
+        .await
+        .expect("sent again");
+    let all = pair.until(|all| all.len() == 1).await;
+    assert!(all[0].sending.is_none() && all[0].id != failed.id);
+    let events = pair.a.updates("a", true).await.unwrap();
+    assert!(events.iter().any(|event| matches!(
+        event, LiveEvent::Sent { old_id, .. } if *old_id == failed.id)));
+}
+
+#[tokio::test]
+async fn what_came_while_away_is_caught_up_once() {
+    let pair = pair().await;
+    pair.a.updates("a", true).await.unwrap();
+    pair.a.close().await;
+    assert!(pair.a.updates("a", false).await.is_err());
+    pair.b.send(&DIRECT, "while away").await.expect("sent");
+    pair.a.restore().await.expect("restored");
+    ready(pair.a.as_ref(), "a").await;
+    pair.until(|all| all.iter().any(|m| m.text == "while away"))
+        .await;
+    pair.server.drop_connection("a");
+    let waited = pair.a.updates("a", false).await.unwrap();
+    assert!(!waited.is_empty());
+    pair.b.send(&DIRECT, "after the drop").await.expect("sent");
+    let all = pair.until(|all| all.len() == 2).await;
+    assert_eq!(all[1].text, "after the drop");
+}
+
+#[tokio::test]
+async fn a_login_ended_elsewhere_is_said_and_keeps_its_chats() {
+    let pair = pair().await;
+    pair.send("kept").await;
+    pair.server.log_out("a");
+    for _ in 0..200 {
+        if pair.a.connection("a").await.unwrap() == Connection::LoggedOut {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(pair.a.connection("a").await.unwrap(), Connection::LoggedOut);
+    assert_eq!(pair.a.messages("a", "a:b", None).await.unwrap().len(), 1);
+    pair.a.logout("a").await.expect("forgotten");
+    assert!(pair.a.restore().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn history_pages_back_to_the_first_message() {
+    let pair = pair().await;
+    pair.server.old_messages(75);
+    let mut seen = Vec::new();
+    let mut before: Option<String> = None;
+    loop {
+        let page = pair
+            .a
+            .messages("a", "a:g", before.as_deref())
+            .await
+            .unwrap();
+        let Some(first) = page.first() else { break };
+        before = Some(first.id.clone());
+        assert!(page[0].sender.as_ref().is_some_and(|s| s.name == "B"));
+        seen.splice(0..0, page.into_iter().map(|m| m.text));
+        assert!(seen.len() <= 75);
+    }
+    assert_eq!(
+        seen,
+        (1..=75).map(|n| format!("old {n}")).collect::<Vec<_>>()
+    );
+    // Old messages are not news.
+    assert!(!pair
+        .a
+        .updates("a", true)
+        .await
+        .unwrap()
+        .iter()
+        .any(|event| matches!(event, LiveEvent::Message { .. })));
+}
+
+#[tokio::test]
+async fn typing_shows_who() {
+    let pair = pair().await;
+    pair.a.updates("a", true).await.unwrap();
+    let group = Conversation::Group("Test group".into());
+    pair.b
+        .typing(&group, Activity::Typing)
+        .await
+        .expect("typed");
+    let events = pair.a.updates("a", false).await.unwrap();
+    assert!(events.iter().any(|event| matches!(event,
+        LiveEvent::Activity(activity) if activity.chat_id == "a:g" && activity.name == "B")));
+}
+
+#[tokio::test]
+async fn search_and_jump_use_what_is_here() {
+    let pair = pair().await;
+    for n in 0..60 {
+        pair.send(&format!("needle {n}")).await;
+    }
+    let search = pair.a.search().expect("searches");
+    let found = search.search_messages("a", "needle 7").await.unwrap();
+    assert_eq!(found.len(), 1);
+    let around = pair
+        .a
+        .jump()
+        .expect("jumps")
+        .messages_around("a", "a:b", &found[0].message.id)
+        .await
+        .unwrap();
+    assert!(around.iter().any(|m| m.text == "needle 0"));
+    assert!(around.iter().any(|m| m.text == "needle 20"));
+    assert_eq!(search.search_chats("a", "test gr").await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_qr_login_ends_in_an_account() {
+    let (server, root) = (Server::default(), root());
+    let network: Arc<dyn Network> = Arc::new(server.accounts(&root));
+    let step = network.begin_login("new", LoginMethod::Qr).await.unwrap();
+    assert!(matches!(step, AuthStep::Qr { ref link, .. } if link == "fake:scan-me"));
+    assert!(network.restore().await.unwrap().is_empty(), "not in yet");
+    server.approve();
+    let mut account = None;
+    for _ in 0..200 {
+        if let AuthStep::Authorized { account: done } = network.poll("new").await.unwrap() {
+            account = Some(done);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(account.expect("logged in").title, "New");
+    assert!(network.begin_login("new", LoginMethod::Qr).await.is_err());
+    // A login given up leaves nothing.
+    network.logout("new").await.unwrap();
+    assert!(network.poll("new").await.is_err());
+    network.close().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Logs `id` in on `network`; the account that came of it.
+async fn log_in(network: &dyn Network, id: &str) -> crm_chat_core::Account {
+    let mut step = network.begin_login(id, LoginMethod::Qr).await.unwrap();
+    for _ in 0..200 {
+        if let AuthStep::Authorized { account } = step {
+            return account;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        step = network.poll(id).await.unwrap();
+    }
+    panic!("{id} did not log in");
+}
+
+#[tokio::test]
+async fn a_login_of_the_same_user_renews_the_account() {
+    let (server, root) = (Server::default(), root());
+    let network: Arc<dyn Network> = Arc::new(server.accounts(&root));
+    server.approve();
+    let first = log_in(&*network, "first").await;
+    assert_eq!((first.id.as_str(), first.user.as_str()), ("first", "new"));
+    std::fs::create_dir_all(root.join("first/files")).unwrap();
+    std::fs::write(root.join("first/files/kept"), "kept").unwrap();
+    let again = log_in(&*network, "again").await;
+    assert_eq!((again.id.as_str(), again.user.as_str()), ("first", "new"));
+    ready(&*network, "first").await;
+    // The page asks for the login it began.
+    assert!(matches!(
+        network.poll("again").await.unwrap(),
+        AuthStep::Authorized { account } if account.id == "first"
+    ));
+    assert!(root.join("first/files/kept").exists());
+    assert!(!root.join("again").exists());
+    network.close().await;
+    let restarted: Arc<dyn Network> = Arc::new(server.accounts(&root));
+    let accounts = restarted.restore().await.unwrap();
+    assert_eq!(accounts.len(), 1);
+    restarted.close().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn capabilities_follow_the_features() {
+    let pair = pair().await;
+    let has = pair.a.capabilities();
+    for name in [
+        vocabulary::EDIT,
+        vocabulary::DELETE,
+        vocabulary::TYPING,
+        vocabulary::MUTE,
+        vocabulary::SEARCH,
+        vocabulary::JUMP,
+        vocabulary::RESEND,
+    ] {
+        assert!(has.has(name), "{name}");
+    }
+    assert!(!has.has(vocabulary::POLLS) && !has.has(vocabulary::SCHEDULED));
+}
+
+/// The network wants the person on its own site first: the account holds
+/// still, over a restart too, until the person says it is done.
+#[tokio::test]
+async fn an_account_holds_still_while_the_network_wants_the_person() {
+    let pair = pair().await;
+    pair.server.ask_person("a", true);
+    let paused = |network: Arc<dyn Network>| async move {
+        for _ in 0..500 {
+            if network.connection("a").await.ok() == Some(Connection::ActionRequired) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("not paused");
+    };
+    paused(pair.a.clone()).await;
+    let events = pair.a.updates("a", true).await.unwrap();
+    assert!(events.iter().any(|event| matches!(
+        event, LiveEvent::Trouble { page: Some(page), .. } if page == ACTION_PAGE)));
+    let runs = pair.server.runs();
+    let failed = pair.send("meanwhile").await;
+    assert!(matches!(&failed.sending,
+        Some(Sending::Failed { error, retry: true }) if error.contains("paused")));
+    // A changed network is no reason to look.
+    pair.a.network_changed("a").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(pair.server.runs(), runs);
+    // Nor is a restart of the app.
+    pair.a.close().await;
+    let again: Arc<dyn Network> = Arc::new(pair.server.accounts(&pair.root.join("one")));
+    again.restore().await.unwrap();
+    paused(again.clone()).await;
+    assert_eq!(pair.server.runs(), runs);
+    // Said too early: it looks once, and holds still again.
+    again.try_again("a").await.unwrap();
+    while pair.server.runs() == runs {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    paused(again.clone()).await;
+    pair.server.ask_person("a", false);
+    again.try_again("a").await.unwrap();
+    ready(&*again, "a").await;
+    let events = again.updates("a", true).await.unwrap();
+    assert!(matches!(
+        events.iter().rev().find(|event| matches!(event, LiveEvent::Trouble { .. })),
+        Some(LiveEvent::Trouble { text, page: None }) if text.is_empty()));
+    again.close().await;
+}

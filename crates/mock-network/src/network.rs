@@ -29,7 +29,8 @@ use tokio::sync::Notify;
 use crate::format;
 use crate::samples;
 use crate::world::{
-    mid, name_of, notes_key, ChatData, Content, PollData, PushPayload, State, Who, A, B,
+    mid, name_of, notes_key, ChatData, Content, PollData, PushPayload, RequiredAction, State, Who,
+    A, B,
 };
 
 /// The shared state of one mock: the world, and who waits on it.
@@ -265,6 +266,39 @@ impl MockNetwork {
                     rt.opened_at = Instant::now();
                 }
                 state.flush_pending(&account);
+            }
+            Ok(())
+        });
+    }
+
+    /// The network wants the person to do something at `page` before it
+    /// serves account `id` (or every account) again; `text` tells them.
+    pub fn require_action(&self, id: Option<&str>, text: &str, page: &str) {
+        let _ = self.write(|state| {
+            for (account, rt) in state.rt.sessions.iter_mut() {
+                if id.is_none_or(|id| id == account) {
+                    rt.action = Some(RequiredAction {
+                        text: text.to_owned(),
+                        page: page.to_owned(),
+                        done: false,
+                    });
+                    rt.action_news = true;
+                }
+            }
+            Ok(())
+        });
+    }
+
+    /// The person did what account `id` (or every account) was asked for.
+    /// The app hears of it when it looks: [`Network::try_again`].
+    pub fn action_done(&self, id: Option<&str>) {
+        let _ = self.write(|state| {
+            for (account, rt) in state.rt.sessions.iter_mut() {
+                if id.is_none_or(|id| id == account) {
+                    if let Some(action) = &mut rt.action {
+                        action.done = true;
+                    }
+                }
             }
             Ok(())
         });
@@ -592,6 +626,7 @@ impl Network for MockNetwork {
                 LoginMethod::Qr => state.begin_login(id, "qr"),
                 LoginMethod::Phone { .. } => state.begin_login(id, "code"),
                 LoginMethod::Window => state.begin_login(id, "window"),
+                LoginMethod::Keys { .. } => return Err(Error::unsupported("loginKeys")),
             })
         })
     }
@@ -700,6 +735,21 @@ impl Network for MockNetwork {
         })
     }
 
+    async fn try_again(&self, id: &str) -> Result<()> {
+        self.write(|state| {
+            state.session(id)?;
+            if let Some(rt) = state.rt.sessions.get_mut(id) {
+                if rt.action.as_ref().is_some_and(|action| action.done) {
+                    rt.action = None;
+                    rt.action_news = true;
+                    rt.opened_at = Instant::now();
+                }
+            }
+            state.flush_pending(id);
+            Ok(())
+        })
+    }
+
     async fn chat_previews(&self, id: &str) -> Result<Vec<ChatPreview>> {
         self.read(|state| {
             Self::signed_in(state, id)?;
@@ -741,12 +791,19 @@ impl Network for MockNetwork {
                     return Ok(Vec::new());
                 }
                 let mut out = Vec::new();
+                if std::mem::take(&mut rt.action_news) || (first && rt.action.is_some()) {
+                    let action = rt.action.as_ref();
+                    out.push(LiveEvent::Trouble {
+                        text: action.map_or_else(String::new, |action| action.text.clone()),
+                        page: action.map(|action| action.page.clone()),
+                    });
+                }
                 if first || rt.last_conn != Some(connection) {
                     out.push(LiveEvent::Connection { state: connection });
                     rt.last_conn = Some(connection);
                     first = false;
                 }
-                if !rt.dropped {
+                if !rt.cut() {
                     out.extend(rt.queue.drain(..));
                 }
                 if !out.is_empty() {

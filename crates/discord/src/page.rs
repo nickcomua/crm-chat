@@ -30,6 +30,7 @@ use crm_chat_core::{
     LiveEvent, Media, MediaKind, Message, MessageActions, Network, Reaction, Receipt, Reply,
     Sender, TopicInfo, TopicPage, Upload,
 };
+use crm_chat_network::pace::{self, wall_clock, Clock, Pacer};
 use crm_chat_network::renewal;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, RwLock};
@@ -114,6 +115,9 @@ struct UnreadCount {
 
 struct AccountInner {
     connection: Connection,
+    /// What the person has to know (`LiveEvent::Trouble`), and Discord's
+    /// page for it; empty when there is nothing.
+    trouble: (String, Option<String>),
     events: VecDeque<LiveEvent>,
     topic_to_num: HashMap<String, i32>,
     num_to_topic: HashMap<i32, String>,
@@ -144,6 +148,7 @@ impl AccountInner {
     fn new(drafts: BTreeMap<String, String>) -> Self {
         Self {
             connection: Connection::Ready,
+            trouble: Default::default(),
             events: VecDeque::new(),
             topic_to_num: HashMap::new(),
             num_to_topic: HashMap::new(),
@@ -347,6 +352,16 @@ const LOGGED_OUT_ERROR: &str = "Discord logged this account out. Log in again un
 /// later starts do not try it again.
 const LOGGED_OUT_FILE: &str = "logged-out";
 
+/// Where Discord's own client shows what it wants the person to do.
+const ACTION_PAGE: &str = "https://discord.com/channels/@me";
+
+/// How long a look whether that is done waits for Discord's answer.
+const LOOK_WAIT: Duration = Duration::from_secs(60);
+
+/// The longest single sleep of a long pause: tokio's clock stops while the
+/// device sleeps, the device's own does not.
+const NAP: Duration = Duration::from_secs(60);
+
 /// Whether Discord refused the account's login (HTTP 401, or the gateway's
 /// close code 4004), rather than not being reachable.
 fn login_rejected(error: &crate::Error) -> bool {
@@ -371,11 +386,16 @@ struct AccountRuntime {
     forwarder: Mutex<Option<tokio::task::JoinHandle<()>>>,
     retry: Mutex<Option<tokio::task::JoinHandle<()>>>,
     logged_out: std::sync::atomic::AtomicBool,
+    /// What Discord wants the person to do, and when to look again, over
+    /// restarts of the app.
+    pacer: Pacer,
+    /// The person wants it now (`Accounts::try_again`).
+    retry_now: Arc<Notify>,
 }
 
 impl AccountRuntime {
     /// The account from its saved session, without contacting Discord.
-    async fn open(id: String, dir: PathBuf) -> Result<Arc<Self>, String> {
+    async fn open(id: String, dir: PathBuf, clock: Clock) -> Result<Arc<Self>, String> {
         let _ = tokio::fs::remove_dir_all(dir.join(PARTS_DIR)).await;
         let _ = tokio::fs::remove_dir_all(dir.join(OLD_CACHE_DIR)).await;
         let session = SessionStore::new(&dir)
@@ -394,10 +414,13 @@ impl AccountRuntime {
         } else {
             Connection::Connecting
         };
+        let pacer = Pacer::open(&dir, clock);
         Ok(Arc::new(Self {
             id,
             dir,
             handle: format!("@{}", session.username),
+            pacer,
+            retry_now: Arc::new(Notify::new()),
             title: session
                 .display_name
                 .filter(|name| !name.is_empty())
@@ -412,8 +435,24 @@ impl AccountRuntime {
         }))
     }
 
-    /// The connected client, or the page's error while there is none.
+    /// Whether the account waits for the person to do something on Discord's
+    /// own page.
+    fn paused(&self) -> bool {
+        self.pacer.look(|pace, _| pace.action().is_some())
+    }
+
+    /// The connected client, or the page's error while there is none, or
+    /// while nothing may be asked of Discord.
     fn client(&self) -> Result<&Arc<Client>, String> {
+        if self.paused() {
+            return Err(pace::paused_text("Discord"));
+        }
+        self.opened()
+    }
+
+    /// The connected client for what it knows already, which asks Discord
+    /// for nothing.
+    fn opened(&self) -> Result<&Arc<Client>, String> {
         if self.logged_out.load(Ordering::Relaxed) {
             return Err(LOGGED_OUT_ERROR.to_owned());
         }
@@ -433,6 +472,7 @@ impl AccountRuntime {
                 Ok(client) => return Ok(Arc::clone(client)),
                 Err(error)
                     if self.logged_out.load(Ordering::Relaxed)
+                        || self.paused()
                         || tokio::time::Instant::now() >= deadline
                         || self.inner.lock().expect("discord account lock").closed =>
                 {
@@ -446,7 +486,9 @@ impl AccountRuntime {
     /// Tries to connect once. False when Discord could not be reached, so
     /// that trying again makes sense.
     async fn try_connect(self: &Arc<Self>, connect: &Connector) -> bool {
-        self.set_connection(Connection::Connecting);
+        if !self.paused() {
+            self.set_connection(Connection::Connecting);
+        }
         match connect(self.dir.clone()).await {
             Ok(client) => {
                 self.attach(client).await;
@@ -456,7 +498,12 @@ impl AccountRuntime {
                 self.login_refused().await;
                 true
             }
-            Err(_) => {
+            Err(_) if self.paused() => {
+                self.pacer.change(|pace, now| pace.look_failed(now));
+                false
+            }
+            Err(error) => {
+                eprintln!("discord: could not connect: {error}");
                 self.set_connection(Connection::WaitingForNetwork);
                 false
             }
@@ -474,23 +521,52 @@ impl AccountRuntime {
         let handle = tokio::spawn(async move {
             let mut wait = first_wait;
             loop {
+                rest_while_asked(&weak).await;
                 let Some(rt) = weak.upgrade() else {
                     return;
                 };
                 if rt.try_connect(&connect).await {
-                    // What came while the app was closed, then the list.
-                    rt.catch_up().await;
-                    for preview in rt.build_previews().await.unwrap_or_default() {
-                        rt.push_event(LiveEvent::Preview { preview });
-                    }
+                    rt.come_back().await;
                     return;
                 }
+                let retry_now = Arc::clone(&rt.retry_now);
                 drop(rt);
-                tokio::time::sleep(wait).await;
+                tokio::select! {
+                    () = tokio::time::sleep(wait) => {}
+                    () = retry_now.notified() => {}
+                }
                 wait = (wait * 2).min(Duration::from_secs(60));
             }
         });
         *self.retry.lock().expect("retry lock") = Some(handle);
+    }
+
+    /// What came while the app was closed or the account paused, then the
+    /// list.
+    async fn come_back(self: &Arc<Self>) {
+        self.catch_up().await;
+        for preview in self.build_previews().await.unwrap_or_default() {
+            self.push_event(LiveEvent::Preview { preview });
+        }
+    }
+
+    /// The account waits for the person: it says so, with Discord's page.
+    fn show_paused(&self) {
+        self.set_trouble(pace::action_text("Discord"), Some(ACTION_PAGE.to_owned()));
+        self.set_connection(Connection::ActionRequired);
+    }
+
+    fn set_trouble(&self, text: String, page: Option<String>) {
+        let now = (text, page);
+        {
+            let mut inner = self.inner.lock().expect("discord account lock");
+            if inner.trouble == now {
+                return;
+            }
+            inner.trouble.clone_from(&now);
+        }
+        let (text, page) = now;
+        self.push_event(LiveEvent::Trouble { text, page });
     }
 
     /// Discord refused the login: the account says so and is not tried again,
@@ -500,6 +576,8 @@ impl AccountRuntime {
         if let Err(err) = tokio::fs::write(self.dir.join(LOGGED_OUT_FILE), b"").await {
             eprintln!("discord: could not keep that an account is logged out: {err}");
         }
+        self.pacer.change(|pace, now| pace.go_on(now));
+        self.set_trouble(String::new(), None);
         self.set_connection(Connection::LoggedOut);
     }
 
@@ -539,7 +617,7 @@ impl AccountRuntime {
         if self.client.set(Arc::new(client)).is_err() {
             return;
         }
-        let Ok(client) = self.client() else {
+        let Ok(client) = self.opened() else {
             return;
         };
         if let Ok(chats) = client.chats().await {
@@ -550,13 +628,24 @@ impl AccountRuntime {
                 }
             }
         }
-        self.set_connection(Connection::Ready);
+        // What its READY says of a required action decides first.
+        let mut asks = client.asks();
+        let asked = asks.borrow_and_update().is_some();
+        self.heard_asks(asked, true);
+        if !asked {
+            self.set_connection(Connection::Ready);
+        }
 
         if let Some(mut rx) = rx {
             let weak = Arc::downgrade(self);
             let handle = tokio::spawn(async move {
+                let mut paused = std::pin::pin!(follow_asks(weak.clone(), asks, asked));
                 loop {
-                    match rx.recv().await {
+                    let event = tokio::select! {
+                        event = rx.recv() => event,
+                        () = &mut paused => break,
+                    };
+                    match event {
                         Ok(event) => {
                             let Some(rt) = weak.upgrade() else {
                                 break;
@@ -570,6 +659,24 @@ impl AccountRuntime {
             });
             *self.forwarder.lock().expect("forwarder lock") = Some(handle);
         }
+    }
+
+    /// Discord said whether it wants the person to do something, `looked`:
+    /// as the app asked it. True when the account was paused and goes on.
+    fn heard_asks(&self, asked: bool, looked: bool) -> bool {
+        if asked {
+            if looked || !self.paused() {
+                self.pacer.change(|pace, now| pace.stop(now, ACTION_PAGE));
+            }
+            self.show_paused();
+            return false;
+        }
+        if !self.paused() {
+            return false;
+        }
+        self.pacer.change(|pace, now| pace.go_on(now));
+        self.set_trouble(String::new(), None);
+        true
     }
 
     fn shutdown(&self) {
@@ -626,6 +733,10 @@ impl AccountRuntime {
     /// after another behind the page, and sends each chat's preview again
     /// with its count.
     fn start_counts(self: &Arc<Self>) {
+        // They stay queued.
+        if self.paused() {
+            return;
+        }
         let queued = std::mem::take(&mut self.inner.lock().expect("discord account lock").to_count);
         if queued.is_empty() {
             return;
@@ -675,7 +786,16 @@ impl AccountRuntime {
             .last_read_message_id(chat_id)
             .await
             .and_then(|id| snowflake::parse_id(&id).ok());
-        let page = client.history(chat_id, None, 100).await.ok()?;
+        let page = match client.history(chat_id, None, 100).await {
+            Ok(page) => page,
+            Err(error) => {
+                // Nothing the person asked for: no more of it in this run.
+                if matches!(error, crate::Error::CaptchaRequired(_)) {
+                    self.inner.lock().expect("discord account lock").counts_left = 0;
+                }
+                return None;
+            }
+        };
         let mut counted = UnreadCount {
             count: 0,
             newest: 0,
@@ -701,6 +821,8 @@ impl AccountRuntime {
             dmodel::LiveEvent::Connection {
                 state: dmodel::ConnectionState::LoggedOut,
             } => self.login_refused().await,
+            // It stays paused, whatever its connection does meanwhile.
+            dmodel::LiveEvent::Connection { .. } if self.paused() => {}
             dmodel::LiveEvent::Connection { state } => {
                 let mapped = map_connection(state);
                 let mut inner = self.inner.lock().expect("discord account lock");
@@ -924,7 +1046,7 @@ impl AccountRuntime {
 
     /// The chat list, once connected.
     async fn chats(&self) -> Result<Vec<dmodel::ChatPreview>, String> {
-        self.client()?.chats().await.map_err(|err| err.to_string())
+        self.opened()?.chats().await.map_err(|err| err.to_string())
     }
 
     async fn build_account(&self) -> Result<Account, String> {
@@ -1027,8 +1149,10 @@ impl AccountRuntime {
             if at > 0 {
                 tokio::time::sleep(paced(CATCH_UP_SPACING)).await;
             }
-            let Ok(page) = client.history(&chat_id, None, HISTORY_LIMIT).await else {
-                continue;
+            let page = match client.history(&chat_id, None, HISTORY_LIMIT).await {
+                Ok(page) => page,
+                Err(crate::Error::CaptchaRequired(_) | crate::Error::ActionRequired(_)) => break,
+                Err(_) => continue,
             };
             let mut inner = self.inner.lock().expect("discord account lock");
             // Oldest first, as they came.
@@ -1163,6 +1287,93 @@ impl AccountRuntime {
                 }
             }
         });
+    }
+}
+
+/// While Discord wants the person to do something on its page, the account
+/// says so, and nothing goes out until it is time to look again.
+async fn rest_while_asked(rt: &std::sync::Weak<AccountRuntime>) {
+    loop {
+        let Some(rt) = rt.upgrade() else {
+            return;
+        };
+        let left = rt.pacer.look(|pace, now| pace.look_in(now));
+        let Some(left) = left.filter(|_| !rt.logged_out.load(Ordering::Relaxed)) else {
+            return;
+        };
+        rt.set_trouble(pace::action_text("Discord"), Some(ACTION_PAGE.to_owned()));
+        let shown = rt.inner.lock().expect("discord account lock").connection;
+        if shown != Connection::ActionRequired {
+            rt.set_connection(Connection::ActionRequired);
+        }
+        if left.is_zero() {
+            return;
+        }
+        let retry_now = Arc::clone(&rt.retry_now);
+        drop(rt);
+        tokio::select! {
+            () = tokio::time::sleep(left.min(NAP)) => {}
+            () = retry_now.notified() => {}
+        }
+    }
+}
+
+/// Follows what Discord wants of the person on an open connection: pauses
+/// the account, looks again when it is time (or the person says so), and
+/// goes on once it is over. The connection stays open meanwhile, silent but
+/// for its heartbeat, as Discord's own client keeps it: that is how the end
+/// is heard at once. Ends with the account.
+async fn follow_asks(
+    rt: std::sync::Weak<AccountRuntime>,
+    mut asks: tokio::sync::watch::Receiver<Option<String>>,
+    mut asked: bool,
+) {
+    loop {
+        let mut looked = false;
+        if asked {
+            let heard = tokio::select! {
+                heard = asks.changed() => heard.map(|()| true),
+                () = rest_while_asked(&rt) => Ok(false),
+            };
+            let Ok(heard) = heard else {
+                return;
+            };
+            if !heard {
+                let Some(account) = rt.upgrade() else {
+                    return;
+                };
+                // Not there once the login is over.
+                let Ok(client) = account.opened().map(Arc::clone) else {
+                    return;
+                };
+                drop(account);
+                looked = true;
+                client.look();
+                drop(client);
+                match tokio::time::timeout(LOOK_WAIT, asks.changed()).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(_)) => return,
+                    Err(_) => {
+                        let Some(account) = rt.upgrade() else {
+                            return;
+                        };
+                        account.pacer.change(|pace, now| pace.look_failed(now));
+                        continue;
+                    }
+                }
+            }
+        } else if asks.changed().await.is_err() {
+            return;
+        }
+        asked = asks.borrow_and_update().is_some();
+        let Some(account) = rt.upgrade() else {
+            return;
+        };
+        if account.heard_asks(asked, looked) {
+            account.set_connection(Connection::Ready);
+            // Behind this, which goes on listening.
+            tokio::spawn(async move { account.come_back().await });
+        }
     }
 }
 
@@ -1702,6 +1913,7 @@ pub struct Accounts {
     only: Option<String>,
     connect: Connector,
     first_wait: Duration,
+    clock: Clock,
     accounts: RwLock<HashMap<String, Arc<AccountRuntime>>>,
     logins: RwLock<HashMap<String, (PendingQrLogin, tokio::time::Instant)>>,
     /// Logins are taken in one at a time ([`Accounts::adopt`]).
@@ -1743,6 +1955,7 @@ impl Accounts {
             only,
             connect,
             first_wait,
+            clock: wall_clock(),
             accounts: RwLock::new(HashMap::new()),
             logins: RwLock::new(HashMap::new()),
             adopting: tokio::sync::Mutex::new(()),
@@ -1813,7 +2026,9 @@ impl Accounts {
                 }
                 continue;
             }
-            let rt = match AccountRuntime::open(id.clone(), self.root.join(&id)).await {
+            let rt = match AccountRuntime::open(id.clone(), self.root.join(&id), self.clock.clone())
+                .await
+            {
                 Ok(rt) => rt,
                 Err(err) => {
                     eprintln!("discord restore: skipping an account: {err}");
@@ -1906,7 +2121,8 @@ impl Accounts {
             .map_err(|err| err.to_string())?;
         // A login anew takes an earlier refusal back.
         let _ = tokio::fs::remove_file(dir.join(LOGGED_OUT_FILE)).await;
-        let rt = AccountRuntime::open(id.to_owned(), dir).await?;
+        let rt = AccountRuntime::open(id.to_owned(), dir, self.clock.clone()).await?;
+        rt.pacer.reset();
         if !rt.try_connect(&self.connect).await {
             rt.keep_connecting(Arc::clone(&self.connect), self.first_wait);
         }
@@ -1942,7 +2158,7 @@ impl Accounts {
             old.stopped().await;
         }
         let taken = async {
-            let before = renewal::Before::read(&dir, &[SESSION_FILE, LOGGED_OUT_FILE])
+            let before = renewal::Before::read(&dir, &[SESSION_FILE, LOGGED_OUT_FILE, pace::FILE])
                 .map_err(|err| err.to_string())?;
             let opened = async {
                 SessionStore::new(&dir)
@@ -1950,7 +2166,9 @@ impl Accounts {
                     .await
                     .map_err(|err| err.to_string())?;
                 let _ = tokio::fs::remove_file(dir.join(LOGGED_OUT_FILE)).await;
-                let rt = AccountRuntime::open(id.to_owned(), dir.clone()).await?;
+                let rt = AccountRuntime::open(id.to_owned(), dir.clone(), self.clock.clone()).await?;
+                // What Discord wanted of the old login is not this one's.
+                rt.pacer.reset();
                 if !rt.try_connect(&self.connect).await {
                     rt.keep_connecting(Arc::clone(&self.connect), self.first_wait);
                 } else if rt.logged_out.load(Ordering::Relaxed) {
@@ -1969,7 +2187,7 @@ impl Accounts {
         let (rt, error) = match taken {
             Ok(rt) => (rt, None),
             Err(error) => {
-                let rt = AccountRuntime::open(id.to_owned(), dir).await?;
+                let rt = AccountRuntime::open(id.to_owned(), dir, self.clock.clone()).await?;
                 rt.keep_connecting(Arc::clone(&self.connect), self.first_wait);
                 (rt, Some(error))
             }
@@ -2048,6 +2266,15 @@ impl Accounts {
     }
 
     /// How the account's connection stands.
+    /// The person wants the account connected now, or did what Discord asked
+    /// on its page: the app looks at once.
+    pub async fn try_again(&self, id: &str) -> Result<(), String> {
+        let rt = self.active(id).await?;
+        rt.pacer.change(|pace, _| pace.person_asks());
+        rt.retry_now.notify_one();
+        Ok(())
+    }
+
     pub async fn connection(&self, id: &str) -> Result<Connection, String> {
         let rt = self.active(id).await?;
         let state = rt.inner.lock().expect("discord account lock").connection;
@@ -2198,6 +2425,10 @@ impl Accounts {
                 out.push(LiveEvent::Connection {
                     state: inner.connection,
                 });
+                let (text, page) = inner.trouble.clone();
+                if !text.is_empty() {
+                    out.push(LiveEvent::Trouble { text, page });
+                }
             }
             out.extend(inner.events.drain(..));
             out
@@ -2668,6 +2899,10 @@ impl Accounts {
         Ok(sent)
     }
 }
+
+#[cfg(test)]
+mod against_server;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2683,7 +2918,7 @@ mod tests {
     }
 
     /// A folder with one saved account, `dc-1`, and the root it is in.
-    async fn saved_account(test: &str) -> PathBuf {
+    pub(super) async fn saved_account(test: &str) -> PathBuf {
         let root =
             std::env::temp_dir().join(format!("crm-chat-discord-{test}-{}", std::process::id()));
         let _ = tokio::fs::remove_dir_all(&root).await;
@@ -2722,7 +2957,7 @@ mod tests {
     }
 
     /// Waits for the account to say `state`.
-    async fn until(rt: &AccountRuntime, state: Connection) {
+    pub(super) async fn until(rt: &AccountRuntime, state: Connection) {
         for _ in 0..1000 {
             if rt.inner.lock().expect("lock").connection == state {
                 return;
@@ -2732,9 +2967,9 @@ mod tests {
         panic!("never {state:?}");
     }
 
-    const SOON: Duration = Duration::from_millis(5);
+    pub(super) const SOON: Duration = Duration::from_millis(5);
 
-    fn block_on<F: Future>(work: F) -> F::Output {
+    pub(super) fn block_on<F: Future>(work: F) -> F::Output {
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -2935,7 +3170,7 @@ mod tests {
     fn a_login_ended_while_connected_shows_logged_out() {
         block_on(async {
             let root = saved_account("ended").await;
-            let rt = AccountRuntime::open("dc-1".into(), root.join("dc-1"))
+            let rt = AccountRuntime::open("dc-1".into(), root.join("dc-1"), wall_clock())
                 .await
                 .expect("opens");
             rt.handle_gateway_event(dmodel::LiveEvent::Connection {

@@ -3,16 +3,24 @@
 // empty encrypted chat says instead of looking broken.
 //
 // Every account's chats share the list, so once there are several each is
-// named here; the connection's own line (`connectionStatus`) says it all
-// while there is one.
+// named here; the connection's own line (`connectionLine`) says it all while
+// there is one.
+//
+// An account its network paused until the person does something on its own
+// site says so there too, with that page to open and a way to say it is done.
 
 import type { Html } from 'effect/ui/html'
 
 import { type Connection, connectionEnded, connectionLabel } from './chatFace'
 import { shownAccounts } from './duplicates'
 import type { Model } from './main'
-import type { Message } from './message'
-import { type Network, accountOfChat, networkName } from './networks'
+import { Message } from './message'
+import {
+  type Network,
+  accountOfChat,
+  networkName,
+  triesAgain,
+} from './networks'
 import type { Account } from './telegram'
 
 /** The accounts a tab of the chat list is about: a network's, or all. */
@@ -41,17 +49,17 @@ export const connectionLine = (
   }
   const stateOf = (account: Account): Connection | undefined =>
     model.connection[account.id]
+  // Nothing is on its way for a connection that ended, nor for one that
+  // waits for the person.
+  const settled = (account: Account): boolean =>
+    connectionEnded(stateOf(account)) || stateOf(account) === 'ActionRequired'
   // An account added twice is the other one's business.
   const accounts = shownAccounts(model)
   const [only, ...others] = accounts
-  if (
-    only !== undefined &&
-    others.length === 0 &&
-    connectionEnded(stateOf(only))
-  ) {
+  if (only !== undefined && others.length === 0 && settled(only)) {
     return { text: connectionLabel(stateOf(only)), ended: true }
   }
-  const trying = accounts.filter(account => !connectionEnded(stateOf(account)))
+  const trying = accounts.filter(account => !settled(account))
   if (trying.length > 0 && !model.browserOnline) {
     return { text: 'Waiting for network…', ended: false }
   }
@@ -72,11 +80,20 @@ export const connectionLine = (
   }
 }
 
+interface Trouble {
+  readonly id: string
+  readonly text: string
+  /** The network whose own page the person has to open first. */
+  readonly open?: string
+  /** What asks the network again at once. */
+  readonly again?: string
+}
+
 /** What is wrong with the accounts a tab shows, a sentence each. */
 export const troublesIn = (
   model: Model,
   network: Network | undefined,
-): ReadonlyArray<{ readonly id: string; readonly text: string }> =>
+): ReadonlyArray<Trouble> =>
   accountsOf(model, network).flatMap(account => {
     const state = model.connection[account.id]
     if (connectionEnded(state)) {
@@ -91,9 +108,34 @@ export const troublesIn = (
           ]
     }
     const text = model.trouble[account.id] ?? ''
+    const name = networkName[account.network]
+    if (state === 'ActionRequired') {
+      return [
+        {
+          id: account.id,
+          text:
+            text === ''
+              ? `${name} wants you to confirm something on its own site.`
+              : text,
+          ...(model.actionPages[account.id] !== undefined && { open: name }),
+          again: 'I’ve done it',
+        },
+      ]
+    }
     // Without a network the connection's line says all there is to say.
-    return text === '' || !model.browserOnline ? [] : [{ id: account.id, text }]
+    return text === '' || !model.browserOnline
+      ? []
+      : [
+          {
+            id: account.id,
+            text,
+            ...(triesAgain(account.network) && { again: 'Try again' }),
+          },
+        ]
   })
+
+const button =
+  'cursor-pointer rounded-md border-0 bg-transparent p-0 text-[13px] font-medium text-tg-primary hover:underline'
 
 export const accountTroubles = (
   model: Model,
@@ -107,8 +149,34 @@ export const accountTroubles = (
         .class('flex flex-col gap-1 px-4 py-1 text-[13px] text-tg-danger')
         .attrs({ role: 'status', 'aria-label': 'Chats not loaded' })
         .children(
-          ...troubles.map(({ id, text }) =>
-            h.p.key(id).class('m-0').children(text),
+          ...troubles.map(({ id, text, open, again }) =>
+            h.div.key(id).children(
+              h.p.class('m-0').children(text),
+              open === undefined && again === undefined
+                ? null
+                : h.div.class('flex gap-4 py-1').children(
+                    open === undefined
+                      ? null
+                      : h.button
+                          .class(button)
+                          .attrs({ type: 'button' })
+                          .on(
+                            'click',
+                            Message.ClickedActionPage({ accountId: id }),
+                          )
+                          .children(`Open ${open}`),
+                    again === undefined
+                      ? null
+                      : h.button
+                          .class(button)
+                          .attrs({ type: 'button' })
+                          .on(
+                            'click',
+                            Message.ClickedTryAgain({ accountId: id }),
+                          )
+                          .children(again),
+                  ),
+            ),
           ),
         )
 }

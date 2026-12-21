@@ -1,0 +1,684 @@
+//! The messages Google Messages exchanges, as far as this client reads or
+//! writes them: our own names, with the field numbers seen on the wire
+//! (`docs/plans/new-networks.md` lists the sources). Unknown fields are
+//! skipped.
+
+use prost::Message;
+
+// Pairing, spoken with Google's relay.
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Version {
+    #[prost(int32, tag = "3")]
+    pub year: i32,
+    #[prost(int32, tag = "4")]
+    pub month: i32,
+    #[prost(int32, tag = "5")]
+    pub day: i32,
+    #[prost(int32, tag = "7")]
+    pub major: i32,
+    #[prost(int32, tag = "9")]
+    pub minor: i32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Auth {
+    #[prost(string, tag = "1")]
+    pub request: String,
+    #[prost(string, tag = "3")]
+    pub network: String,
+    #[prost(bytes = "vec", tag = "6")]
+    pub token: Vec<u8>,
+    #[prost(message, optional, tag = "7")]
+    pub version: Option<Version>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Browser {
+    #[prost(string, tag = "1")]
+    pub user_agent: String,
+    /// 2: Chrome.
+    #[prost(int32, tag = "2")]
+    pub browser: i32,
+    #[prost(string, tag = "3")]
+    pub system: String,
+    /// 1: a web page.
+    #[prost(int32, tag = "6")]
+    pub device: i32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Device {
+    #[prost(int64, tag = "1")]
+    pub user: i64,
+    #[prost(string, tag = "2")]
+    pub source: String,
+    #[prost(string, tag = "3")]
+    pub network: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct PublicKey {
+    /// 2, always.
+    #[prost(int64, tag = "1")]
+    pub kind: i64,
+    #[prost(bytes = "vec", tag = "2")]
+    pub key: Vec<u8>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct KeyData {
+    #[prost(message, optional, tag = "6")]
+    pub renewal: Option<PublicKey>,
+}
+
+/// Registers with the relay, or asks for a new QR code.
+#[derive(Clone, PartialEq, Message)]
+pub struct Register {
+    #[prost(message, optional, tag = "1")]
+    pub auth: Option<Auth>,
+    #[prost(message, optional, tag = "3")]
+    pub browser: Option<Browser>,
+    #[prost(message, optional, tag = "4")]
+    pub keys: Option<KeyData>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Token {
+    #[prost(bytes = "vec", tag = "1")]
+    pub token: Vec<u8>,
+    /// Microseconds.
+    #[prost(int64, tag = "2")]
+    pub life: i64,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Registered {
+    #[prost(message, optional, tag = "2")]
+    pub browser: Option<Device>,
+    #[prost(bytes = "vec", tag = "3")]
+    pub pairing: Vec<u8>,
+    /// Microseconds.
+    #[prost(int64, tag = "4")]
+    pub valid_for: i64,
+    #[prost(message, optional, tag = "5")]
+    pub token: Option<Token>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct NewCode {
+    #[prost(bytes = "vec", tag = "2")]
+    pub pairing: Vec<u8>,
+    #[prost(int64, tag = "3")]
+    pub valid_for: i64,
+}
+
+/// What the QR code says.
+#[derive(Clone, PartialEq, Message)]
+pub struct Code {
+    #[prost(bytes = "vec", tag = "1")]
+    pub pairing: Vec<u8>,
+    #[prost(bytes = "vec", tag = "2")]
+    pub aes: Vec<u8>,
+    #[prost(bytes = "vec", tag = "3")]
+    pub hmac: Vec<u8>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Unpair {
+    #[prost(message, optional, tag = "1")]
+    pub auth: Option<Auth>,
+    #[prost(message, optional, tag = "2")]
+    pub browser: Option<Device>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Paired {
+    #[prost(message, optional, tag = "1")]
+    pub phone: Option<Device>,
+    #[prost(message, optional, tag = "2")]
+    pub token: Option<Token>,
+    #[prost(message, optional, tag = "3")]
+    pub browser: Option<Device>,
+}
+
+/// The relay's word on the pairing itself.
+#[derive(Clone, PartialEq, Message)]
+pub struct PairEvent {
+    #[prost(message, optional, tag = "4")]
+    pub paired: Option<Paired>,
+    #[prost(message, optional, tag = "5")]
+    pub revoked: Option<Empty>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Empty {}
+
+/// `messages.google.com/web/config`, for the web client's current version.
+#[derive(Clone, PartialEq, Message)]
+pub struct Config {
+    #[prost(string, tag = "1")]
+    pub client: String,
+}
+
+// Files.
+
+#[derive(Clone, PartialEq, Message)]
+pub struct StartUpload {
+    /// 1, always.
+    #[prost(int64, tag = "1")]
+    pub kind: i64,
+    #[prost(message, optional, tag = "2")]
+    pub auth: Option<Auth>,
+    #[prost(message, optional, tag = "3")]
+    pub phone: Option<Device>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct UploadedFile {
+    #[prost(string, tag = "1")]
+    pub id: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Uploaded {
+    #[prost(message, optional, tag = "1")]
+    pub file: Option<UploadedFile>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WantedFile {
+    #[prost(string, tag = "1")]
+    pub id: String,
+    #[prost(bool, tag = "2")]
+    pub encrypted: bool,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Download {
+    #[prost(message, optional, tag = "1")]
+    pub file: Option<WantedFile>,
+    #[prost(message, optional, tag = "2")]
+    pub auth: Option<Auth>,
+}
+
+// Requests to the phone and its answers.
+
+/// What a request asks of the phone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum Action {
+    ListConversations = 1,
+    ListMessages = 2,
+    SendMessage = 3,
+    MarkRead = 10,
+    Typing = 12,
+    UpdateConversation = 15,
+    /// Makes this browser the one that gets updates; they come under it.
+    Updates = 16,
+    Ping = 22,
+    DeleteMessage = 23,
+    FullSizeImage = 36,
+    React = 38,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Request {
+    #[prost(string, tag = "1")]
+    pub id: String,
+    #[prost(int32, tag = "2")]
+    pub action: i32,
+    #[prost(bytes = "vec", tag = "5")]
+    pub sealed: Vec<u8>,
+    #[prost(string, tag = "6")]
+    pub session: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Response {
+    /// The request it answers; an update names the session's.
+    #[prost(string, tag = "1")]
+    pub request: String,
+    #[prost(int32, tag = "4")]
+    pub action: i32,
+    #[prost(bytes = "vec", tag = "5")]
+    pub plain: Vec<u8>,
+    #[prost(bytes = "vec", tag = "8")]
+    pub sealed: Vec<u8>,
+    /// Sealed too: which Google account the phone has now.
+    #[prost(bytes = "vec", tag = "11")]
+    pub account: Vec<u8>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Ping {
+    #[prost(bool, tag = "2")]
+    pub active: bool,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Success1 {
+    #[prost(bool, tag = "1")]
+    pub success: bool,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Success2 {
+    #[prost(bool, tag = "2")]
+    pub success: bool,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Cursor {
+    #[prost(string, tag = "1")]
+    pub id: String,
+    /// Milliseconds.
+    #[prost(int64, tag = "2")]
+    pub at: i64,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct ListConversations {
+    #[prost(int64, tag = "2")]
+    pub count: i64,
+    /// 1 the inbox, 2 the archive.
+    #[prost(int32, tag = "4")]
+    pub folder: i32,
+    #[prost(message, optional, tag = "5")]
+    pub cursor: Option<Cursor>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Conversations {
+    #[prost(message, repeated, tag = "2")]
+    pub conversations: Vec<Conversation>,
+    #[prost(message, optional, tag = "5")]
+    pub cursor: Option<Cursor>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct ListMessages {
+    #[prost(string, tag = "2")]
+    pub conversation: String,
+    #[prost(int64, tag = "3")]
+    pub count: i64,
+    #[prost(message, optional, tag = "5")]
+    pub cursor: Option<Cursor>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Messages {
+    #[prost(message, repeated, tag = "2")]
+    pub messages: Vec<Text>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct MarkRead {
+    #[prost(string, tag = "2")]
+    pub conversation: String,
+    #[prost(string, tag = "3")]
+    pub message: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct TypingIn {
+    #[prost(string, tag = "1")]
+    pub conversation: String,
+    #[prost(bool, tag = "3")]
+    pub typing: bool,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Typing {
+    #[prost(message, optional, tag = "2")]
+    pub typing: Option<TypingIn>,
+    #[prost(message, optional, tag = "3")]
+    pub sim: Option<Sim>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Change {
+    #[prost(string, tag = "1")]
+    pub conversation: String,
+    #[prost(int32, optional, tag = "12")]
+    pub folder: Option<i32>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct UpdateConversation {
+    #[prost(message, optional, tag = "1")]
+    pub change: Option<Change>,
+    /// 5 mute, 6 unmute.
+    #[prost(int32, tag = "2")]
+    pub action: i32,
+    #[prost(string, tag = "3")]
+    pub conversation: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct DeleteMessage {
+    #[prost(string, tag = "2")]
+    pub message: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct FullSizeImage {
+    #[prost(string, tag = "1")]
+    pub message: String,
+    #[prost(string, tag = "2")]
+    pub part: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct FullSizeImageAnswer {
+    #[prost(message, optional, tag = "1")]
+    pub message: Option<Text>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct ReplyTo {
+    #[prost(string, tag = "1")]
+    pub message: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Payload {
+    #[prost(string, tag = "1")]
+    pub temporary: String,
+    #[prost(string, tag = "7")]
+    pub conversation: String,
+    #[prost(string, tag = "9")]
+    pub sender: String,
+    #[prost(message, repeated, tag = "10")]
+    pub parts: Vec<Part>,
+    #[prost(string, tag = "12")]
+    pub temporary_again: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct SendMessage {
+    #[prost(string, tag = "2")]
+    pub conversation: String,
+    #[prost(message, optional, tag = "3")]
+    pub payload: Option<Payload>,
+    #[prost(message, optional, tag = "4")]
+    pub sim: Option<Sim>,
+    #[prost(string, tag = "5")]
+    pub temporary: String,
+    #[prost(message, optional, tag = "8")]
+    pub reply: Option<ReplyTo>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct SendAnswer {
+    /// 1 taken, 4 Messages is not the phone's texting app.
+    #[prost(int32, tag = "3")]
+    pub status: i32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct React {
+    #[prost(string, tag = "1")]
+    pub message: String,
+    #[prost(message, optional, tag = "2")]
+    pub emoji: Option<Emoji>,
+    /// 1 add, 2 remove, 3 instead of the one there.
+    #[prost(int32, tag = "3")]
+    pub action: i32,
+    #[prost(message, optional, tag = "4")]
+    pub sim: Option<Sim>,
+}
+
+// What the phone keeps.
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Sim {
+    #[prost(int32, tag = "1")]
+    pub kind: i32,
+    #[prost(int32, tag = "2")]
+    pub number: i32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct SimData {
+    #[prost(message, optional, tag = "1")]
+    pub sim: Option<Sim>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct SimCard {
+    #[prost(message, optional, tag = "5")]
+    pub data: Option<SimData>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct PersonId {
+    #[prost(string, tag = "2")]
+    pub number: String,
+    #[prost(string, tag = "3")]
+    pub id: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Person {
+    #[prost(message, optional, tag = "1")]
+    pub id: Option<PersonId>,
+    #[prost(string, tag = "2")]
+    pub first_name: String,
+    #[prost(string, tag = "3")]
+    pub full_name: String,
+    #[prost(bool, tag = "6")]
+    pub is_me: bool,
+    #[prost(message, optional, tag = "7")]
+    pub sim: Option<Sim>,
+    #[prost(string, tag = "15")]
+    pub shown_number: String,
+}
+
+/// A second place some answers put an id in.
+#[derive(Clone, PartialEq, Message)]
+pub struct OtherId {
+    #[prost(string, tag = "1")]
+    pub id: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Conversation {
+    #[prost(string, tag = "1")]
+    pub id: String,
+    #[prost(string, tag = "2")]
+    pub name: String,
+    /// Microseconds.
+    #[prost(int64, tag = "5")]
+    pub at: i64,
+    #[prost(bool, tag = "6")]
+    pub unread: bool,
+    #[prost(bool, tag = "10")]
+    pub group: bool,
+    /// The person id this account writes under here.
+    #[prost(string, tag = "11")]
+    pub me: String,
+    /// 1 inbox, 2 and 4 archived, 3 and 8 deleted, 5 spam, 6 blocked.
+    #[prost(int32, tag = "12")]
+    pub folder: i32,
+    #[prost(string, tag = "17")]
+    pub latest: String,
+    #[prost(message, repeated, tag = "20")]
+    pub people: Vec<Person>,
+    /// 1 SMS and MMS, 2 RCS.
+    #[prost(int32, tag = "22")]
+    pub kind: i32,
+    #[prost(bool, tag = "26")]
+    pub pinned: bool,
+    #[prost(message, optional, tag = "31")]
+    pub other_id: Option<OtherId>,
+    #[prost(message, optional, tag = "32")]
+    pub sim: Option<SimCard>,
+    #[prost(message, optional, tag = "35")]
+    pub other_latest: Option<OtherId>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Status {
+    #[prost(int32, tag = "2")]
+    pub status: i32,
+    #[prost(string, tag = "4")]
+    pub error: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Words {
+    #[prost(string, tag = "1")]
+    pub text: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Size {
+    #[prost(int64, tag = "1")]
+    pub width: i64,
+    #[prost(int64, tag = "2")]
+    pub height: i64,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct File {
+    #[prost(int32, tag = "1")]
+    pub format: i32,
+    #[prost(string, tag = "2")]
+    pub id: String,
+    #[prost(string, tag = "4")]
+    pub name: String,
+    #[prost(int64, tag = "5")]
+    pub length: i64,
+    #[prost(message, optional, tag = "6")]
+    pub size: Option<Size>,
+    /// A small picture, whole.
+    #[prost(bytes = "vec", tag = "7")]
+    pub inline: Vec<u8>,
+    #[prost(string, tag = "9")]
+    pub thumb: String,
+    #[prost(bytes = "vec", tag = "11")]
+    pub key: Vec<u8>,
+    #[prost(bytes = "vec", tag = "12")]
+    pub thumb_key: Vec<u8>,
+    #[prost(string, tag = "14")]
+    pub mime: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Place {
+    #[prost(message, optional, tag = "2")]
+    pub words: Option<Words>,
+}
+
+/// One part of a message; one of the last three is set.
+#[derive(Clone, PartialEq, Message)]
+pub struct Part {
+    #[prost(string, optional, tag = "1")]
+    pub id: Option<String>,
+    #[prost(message, optional, tag = "2")]
+    pub words: Option<Words>,
+    #[prost(message, optional, tag = "3")]
+    pub file: Option<File>,
+    #[prost(message, optional, tag = "5")]
+    pub place: Option<Place>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Emoji {
+    #[prost(string, tag = "1")]
+    pub emoji: String,
+    #[prost(int32, tag = "2")]
+    pub kind: i32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Reacted {
+    #[prost(message, optional, tag = "1")]
+    pub emoji: Option<Emoji>,
+    #[prost(string, repeated, tag = "2")]
+    pub people: Vec<String>,
+}
+
+/// A message, SMS, MMS or RCS.
+#[derive(Clone, PartialEq, Message)]
+pub struct Text {
+    #[prost(string, tag = "1")]
+    pub id: String,
+    #[prost(message, optional, tag = "4")]
+    pub status: Option<Status>,
+    /// Microseconds.
+    #[prost(int64, tag = "5")]
+    pub at: i64,
+    #[prost(string, tag = "7")]
+    pub conversation: String,
+    #[prost(string, tag = "9")]
+    pub sender: String,
+    #[prost(message, repeated, tag = "10")]
+    pub parts: Vec<Part>,
+    /// 1 SMS, 2 and 3 MMS, 4 RCS.
+    #[prost(int64, tag = "11")]
+    pub kind: i64,
+    #[prost(string, tag = "12")]
+    pub temporary: String,
+    #[prost(string, optional, tag = "14")]
+    pub subject: Option<String>,
+    #[prost(message, repeated, tag = "19")]
+    pub reactions: Vec<Reacted>,
+    #[prost(message, optional, tag = "21")]
+    pub reply: Option<ReplyTo>,
+    #[prost(message, optional, tag = "23")]
+    pub other_conversation: Option<OtherId>,
+    #[prost(message, optional, tag = "24")]
+    pub other_id: Option<OtherId>,
+    #[prost(message, optional, tag = "25")]
+    pub person: Option<Person>,
+}
+
+// Updates.
+
+#[derive(Clone, PartialEq, Message)]
+pub struct ChangedConversations {
+    #[prost(message, repeated, tag = "2")]
+    pub conversations: Vec<Conversation>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct TypingPerson {
+    #[prost(string, tag = "2")]
+    pub number: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct SomeoneTypes {
+    #[prost(string, tag = "1")]
+    pub conversation: String,
+    #[prost(message, optional, tag = "2")]
+    pub person: Option<TypingPerson>,
+    #[prost(int32, tag = "3")]
+    pub typing: i32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct TypingUpdate {
+    #[prost(message, optional, tag = "2")]
+    pub typing: Option<SomeoneTypes>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Alert {
+    #[prost(int32, tag = "2")]
+    pub kind: i32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Update {
+    #[prost(message, optional, tag = "2")]
+    pub conversations: Option<ChangedConversations>,
+    #[prost(message, optional, tag = "3")]
+    pub messages: Option<Messages>,
+    #[prost(message, optional, tag = "4")]
+    pub typing: Option<TypingUpdate>,
+    #[prost(message, optional, tag = "6")]
+    pub alert: Option<Alert>,
+}

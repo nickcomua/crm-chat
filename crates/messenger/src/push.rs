@@ -187,6 +187,7 @@ pub(crate) async fn register(
     ];
     let form = form(graphql.request_params(), address);
     let response = http.post_once(url, &headers, form).await?;
+    graphql.heard(&response)?;
     if response.status != 200 {
         return Err(Error::Http(format!(
             "push registration answered HTTP {}",

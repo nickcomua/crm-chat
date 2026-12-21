@@ -116,7 +116,7 @@ export const accountState = (
   const label = connectionLabel(state)
   return label === ''
     ? { text: 'Connected', tone: 'good' }
-    : { text: label, tone: 'wait' }
+    : { text: label, tone: state === 'ActionRequired' ? 'bad' : 'wait' }
 }
 
 /**

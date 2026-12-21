@@ -66,6 +66,7 @@ pub mod capabilities;
 pub mod error;
 pub mod login;
 pub mod notices;
+pub mod pace;
 pub mod renewal;
 #[cfg(any(test, feature = "testing"))]
 pub mod peer;
@@ -76,7 +77,7 @@ pub mod vocabulary;
 pub use capabilities::*;
 pub use error::{Error, Result};
 pub use login::{
-    BrowserIdentity, LoginInput, LoginKind, LoginMethod, LoginPage, WindowCookie, WindowLogin,
+    BrowserIdentity, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, WindowCookie, WindowLogin,
 };
 pub use vocabulary::Capabilities;
 
@@ -195,7 +196,26 @@ pub trait Network: MaybeSendSync {
         Ok(())
     }
 
+    /// The person wants the account connected now: "try again" after a
+    /// failure, or "it is done" for what the network asked them to do on its
+    /// own site (`Connection::ActionRequired`). A network that waits between
+    /// its tries, or before it looks again, stops waiting. By default
+    /// nothing: the network keeps trying anyway.
+    async fn try_again(&self, id: &str) -> Result<()> {
+        let _ = id;
+        Ok(())
+    }
+
     // Chats and history.
+
+    /// The person reached the end of the chat list, or searches it
+    /// (`all`): a network that reads its older chats slowly behind the
+    /// connection reads the next ones (all of them) now, and they come as
+    /// `LiveEvent::Preview`. By default nothing: the list is whole.
+    async fn more_chats(&self, id: &str, all: bool) -> Result<()> {
+        let _ = (id, all);
+        Ok(())
+    }
 
     /// The chat list.
     async fn chat_previews(&self, id: &str) -> Result<Vec<ChatPreview>>;

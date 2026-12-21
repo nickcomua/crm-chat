@@ -8,15 +8,18 @@
 // coverage.mjs counts and lists those bindings, so "bound" never means
 // "passes without a check".
 import { createHash } from 'node:crypto'
-import { readFile, readdir } from 'node:fs/promises'
+import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { inflateSync } from 'node:zlib'
 
-import { holdAndLock } from '../../driver.mjs'
+import { attachFiles, holdAndLock } from '../../driver.mjs'
 import { parseKind, parseMsg, showMsg } from '../sentence.mjs'
 import { DEFAULT, Skip, eventually, stays } from '../world.mjs'
 import { bubbleOf, chatLayout, openProfileTab, sendKind } from './shared.mjs'
+
+/** The music library's dialog. */
+const library = w => w.page.locator('.tg-library')
 
 /** A binding not written yet: fails when it runs. */
 export const pending = reason => {
@@ -32,6 +35,8 @@ const skipOn = (shells, why) => w => {
 }
 
 const q = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+const PAUSED = 'Confirm your account on the test network’s site.'
 
 const B_ROW = { kind: 'direct' }
 
@@ -219,6 +224,8 @@ const lastSent = w =>
     }
   })
 
+const paused = w => w.page.getByRole('status', { name: 'Chats not loaded' })
+
 export const uiOnly = [
   // The account manager.
   [/^A was added twice$/u, async w => w.reset({ twice: true })],
@@ -268,6 +275,22 @@ export const uiOnly = [
     await closeSettings(w)
   }],
 
+  // An account its network paused until the person does something.
+  [/^the network wants A to confirm something on its own site$/u, async w => w.world('require_action', { text: PAUSED })],
+  [/^A has confirmed it on the network's site$/u, async w => w.world('action_done', {})],
+  [/^A says in the chat list that it is done$/u, async w => paused(w).getByRole('button', { name: 'I’ve done it' }).click()],
+  [
+    /^the chat list says the account is paused, with the network's page to open$/u,
+    async w => {
+      await w.chatList()
+      await eventually(DEFAULT, async () => (await paused(w).textContent().catch(() => ''))?.includes(PAUSED) === true, 'the chat list says why')
+      await paused(w).getByRole('button', { name: /^Open / }).waitFor({ timeout: DEFAULT })
+      const connection = w.page.getByRole('status', { name: 'Connection' })
+      await eventually(DEFAULT, async () => (await connection.textContent().catch(() => '')) === 'Paused', 'the connection line says Paused')
+    },
+  ],
+  [/^the account stays paused$/u, async w => stays(3_000, async () => (await paused(w).count()) > 0, 'the account stays paused')],
+  [/^the chat list no longer says the account is paused$/u, async w => eventually(DEFAULT, async () => (await paused(w).count()) === 0, 'the line is gone')],
   // Highlights and the thread.
   [/^"([^"]*)" shows highlighted$/u, async (w, a) => highlighted(w, m => m.text === a.text(0))],
   [/^"([^"]*)" shows highlighted in the chat with B$/u, async (w, a) => highlighted(w, m => m.text === a.text(0) || m.all.includes(a.text(0)))],
@@ -557,6 +580,7 @@ export const uiOnly = [
     await w.entry('Schedule message').waitFor({ timeout: DEFAULT })
   }],
   [/^the message field has the focus$/u, async w => eventually(DEFAULT, () => fieldFocused(w), 'the field has the focus')],
+  [/^the phone's keyboard is open$/u, skipOn(['web', 'desktop'], 'only a phone has a keyboard on screen')],
   [/^the message field is empty$/u, async w => eventually(DEFAULT, async () => (await fieldText(w))?.trim() === '', 'the field is empty')],
   [/^the message field reads "([^"]*)"$/u, async (w, a) => eventually(DEFAULT, async () => (await fieldText(w)) === a.text(0), `the field reads ${a.text(0)}`)],
   [/^the message field shows "([^"]*)" as an image$/u, async (w, a) => eventually(DEFAULT, async () => (await w.page.locator(`[role=textbox][aria-label=Message] img[alt="${a.text(0)}"]`).count()) > 0, 'the emoji image')],
@@ -566,20 +590,124 @@ export const uiOnly = [
   }],
   [/^the composer shows it is replying to B$/u, async w => eventually(DEFAULT, async () => /Reply to B|Replying to B|\bB\b/.test(await w.page.locator('.tg-open-chat').textContent()), 'the reply bar')],
   [/^nothing is sent$/u, async w => stays(DEFAULT, async () => (await w.thread()).messages.every(m => !m.mine), 'nothing is sent')],
-  [/^A taps the paper clip$/u, async w => {
-    // The paper clip is a label around a hidden file input: a tap clicks
-    // the input, which opens the shell's file picker. The test notes that
-    // click and stops the native picker there (a modal no step could close).
-    await w.page.evaluate(() => {
-      globalThis.__picker = undefined
-      for (const input of document.querySelectorAll('.tg-attach input[type=file]')) {
-        input.addEventListener('click', event => {
-          globalThis.__picker = { multiple: input.multiple }
-          event.preventDefault()
-        }, { once: true })
-      }
-    })
+  [/^A opens the attach menu$/u, async w => {
     await w.page.locator('.tg-attach').click()
+    await w.page.locator('.tg-attach-menu').waitFor({ timeout: DEFAULT })
+  }],
+  [/^the attach menu offers "([^"]*)"$/u, async (w, a) => {
+    const wanted = a.text(0).split(',').map(entry => entry.trim())
+    await eventually(DEFAULT, async () => {
+      const text = (await w.page.locator('.tg-attach-menu').textContent()) ?? ''
+      return wanted.every(entry => text.includes(entry)) ? true : { seen: text }
+    }, `the attach menu offers ${wanted.join(', ')}`)
+  }],
+  // The music library (web/src/libraryView.ts).
+  [/^A opens the music library$/u, async w => {
+    await w.page.getByRole('button', { name: 'Menu', exact: true }).first().click()
+    await w.page.getByRole('button', { name: 'Music', exact: true }).first().click()
+    await library(w).waitFor({ timeout: DEFAULT })
+  }],
+  [/^A closes the music library$/u, async w => w.page.getByRole('button', { name: 'Close music' }).click()],
+  [/^A adds a song from the device to the library$/u, async w => {
+    const sample = await w.world('sample', { kind: 'audio' })
+    const path = join(w.options.profile, `from-device-${sample.name}`)
+    await writeFile(path, Buffer.from(sample.data, 'base64'))
+    await library(w).locator('input[data-songs]').setInputFiles([path])
+    await library(w).locator('.tg-song').first().waitFor({ timeout: DEFAULT })
+  }],
+  [/^A adds B's music file to the library$/u, async w => {
+    const { id } = await eventually(DEFAULT, async () => {
+      const bubble = (await w.thread()).messages.findLast(m => !m.mine)
+      return { ok: bubble !== undefined, id: bubble?.id }
+    }, "B's music file")
+    await w.messageMenu(id)
+    await w.page.getByRole('menuitem', { name: 'Add to library', exact: true }).click()
+    await w.page.getByText(/Added to your library|in your library already/).first().waitFor({ timeout: DEFAULT })
+  }],
+  [/^the library is empty$/u, async w => library(w).getByText(/^No music yet/).waitFor({ timeout: DEFAULT })],
+  [/^the library lists (\d+) songs?$/u, async (w, a) => eventually(DEFAULT, async () => {
+    const seen = await library(w).locator('.tg-song').count()
+    return seen === Number(a.text(0)) ? true : { seen }
+  }, `the library lists ${a.text(0)}`)],
+  [/^the library says how much space it takes$/u, async w => library(w).getByText(/^1 song · [\d.]+ [KM]B on this device$/).waitFor({ timeout: DEFAULT })],
+  [/^A plays the library's first song$/u, async w => library(w).getByRole('button', { name: /^Play (?!all)/ }).first().click()],
+  [/^the library's first song plays$/u, async w => {
+    await library(w).getByRole('button', { name: /^Pause / }).first().waitFor({ timeout: DEFAULT })
+    // The bar's clock moves: the sound itself plays. The sample is short,
+    // so it may have ended by the time it is looked at.
+    const clock = async () => (await w.page.getByRole('region', { name: 'Player' }).textContent()) ?? ''
+    await eventually(DEFAULT, async () => {
+      const seen = await clock()
+      return /Audio · 0:0[1-9]/u.test(seen) ? true : { seen }
+    }, 'the song moves on')
+  }],
+  [/^A searches the library for "([^"]*)"$/u, async (w, a) => library(w).getByLabel('Search music').fill(a.text(0))],
+  [/^A makes the playlist "([^"]*)" with the library's first song$/u, async (w, a) => {
+    await library(w).getByRole('button', { name: /^More for / }).first().click()
+    const panel = w.page.locator('.tg-library-panel')
+    await panel.getByRole('menuitem', { name: 'Playlists', exact: true }).click()
+    await panel.getByRole('menuitem', { name: 'New playlist', exact: true }).click()
+    await panel.getByLabel('Playlist name').fill(a.text(0))
+    await panel.getByRole('button', { name: 'Create', exact: true }).click()
+  }],
+  [/^A opens the playlist "([^"]*)"$/u, async (w, a) => library(w).getByRole('button', { name: a.text(0), exact: true }).click()],
+  [/^A adds the link "([^"]*)" to the library$/u, async (w, a) => {
+    await library(w).getByRole('button', { name: 'Add a link', exact: true }).click()
+    const panel = w.page.locator('.tg-library-panel')
+    await panel.getByLabel('Link to a song').fill(a.text(0))
+    await panel.getByRole('button', { name: 'Add', exact: true }).click()
+  }],
+  [/^the library does not take the link$/u, async w => {
+    await w.page.getByText(/^Links to YouTube/).first().waitFor({ timeout: DEFAULT })
+    if ((await library(w).locator('.tg-song').count()) !== 0) throw new Error('the link was added')
+  }],
+  [/^A chooses the library's first song in the attach menu$/u, async w => {
+    await w.page.locator('.tg-attach').click()
+    await w.page.locator('.tg-attach-menu').getByRole('menuitem', { name: 'Music', exact: true }).click()
+    await library(w).getByRole('button', { name: /^Send / }).first().click()
+    await w.page.locator('.tg-send-preview').waitFor({ timeout: DEFAULT })
+  }],
+  [/^A removes the library's first song$/u, async w => {
+    await library(w).getByRole('button', { name: /^More for / }).first().click()
+    const panel = w.page.locator('.tg-library-panel')
+    await panel.getByRole('menuitem', { name: 'Remove', exact: true }).click()
+    await panel.getByRole('button', { name: 'Remove', exact: true }).click()
+  }],
+  [/^A picks 2 photos and types the caption "([^"]*)"$/u, async (w, a) => {
+    const sample = await w.world('sample', { kind: 'photo' })
+    const paths = ['first', 'second'].map(name => join(w.options.profile, `${name}-${sample.name}`))
+    for (const path of paths) await writeFile(path, Buffer.from(sample.data, 'base64'))
+    await attachFiles(w.page, paths, { send: false })
+    await w.page.locator('.tg-send-preview').getByLabel('Caption').fill(a.text(0))
+  }],
+  [/^the preview shows (\d+) photos? to send$/u, async (w, a) => {
+    const wanted = Number(a.text(0))
+    await eventually(DEFAULT, async () => {
+      const seen = await w.page.locator('.tg-send-preview .tg-send-item img').count()
+      return seen === wanted ? true : { seen }
+    }, `the preview shows ${wanted} photos`)
+  }],
+  [/^A removes the first photo from the preview$/u, async w => w.page.locator('.tg-send-preview').getByRole('button', { name: /^Remove first/ }).click()],
+  [/^A presses (Send|Cancel) in the preview$/u, async (w, a) => w.page.locator('.tg-send-preview').getByRole('button', { name: a.text(0), exact: true }).click()],
+  [/^A's sent photo shows with the text "([^"]*)"$/u, async (w, a) => eventually(DEFAULT, async () => {
+    const mine = (await w.thread()).messages.filter(m => m.mine)
+    return mine.length === 1 && mine[0].all.includes(a.text(0)) ? true : { seen: mine.map(m => m.all) }
+  }, 'one photo with its caption')],
+  [/^the attach menu is closed$/u, async w => eventually(DEFAULT, async () => (await w.page.locator('.tg-attach-menu').count()) === 0, 'the attach menu is closed')],
+  [/^A chooses (File|Photo or video) from the attach menu$/u, async (w, a) => {
+    // The entry is a label around a hidden file input: a tap clicks the
+    // input, which opens the shell's file picker. The test notes that click
+    // and stops the native picker there (a modal no step could close).
+    const key = a.text(0) === 'File' ? 'file' : 'photo'
+    await w.page.evaluate(wanted => {
+      globalThis.__picker = undefined
+      const input = document.querySelector(`.tg-attach-menu input[data-attach="${wanted}"]`)
+      input?.addEventListener('click', event => {
+        globalThis.__picker = { multiple: input.multiple }
+        event.preventDefault()
+      }, { once: true })
+    }, key)
+    await w.page.locator('.tg-attach-menu label').filter({ hasText: a.text(0) }).click()
   }],
   [/^the file picker opens, allowing several files$/u, async w => {
     await eventually(DEFAULT, async () => {

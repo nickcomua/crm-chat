@@ -1161,7 +1161,18 @@ test('picked files are each sent as their type says, the first with the caption'
       .resolve(LoadPresence, quiet)
       .resolve(LoadHistory, Message.LoadedHistory({ id: 'first:1', lines: [] }))
       .send(Message.UpdatedDraft({ value: 'holiday' }))
-      .send(Message.ChoseAttachment({ files: [photo, clip, notes] }))
+      .send(
+        Message.OpenedSendPreview({
+          chatId: 'first:1',
+          items: [clip, notes, photo].map((file, key) => ({
+            key,
+            file,
+            kind: 'file' as const,
+            url: '',
+          })),
+        }),
+      )
+      .send(Message.ClickedSendFiles())
       .keepPending(SendMedia)
     const sends = s.pending
       .filter(item => item.command.name === 'SendMedia')
@@ -1170,9 +1181,9 @@ test('picked files are each sent as their type says, the first with the caption'
         return [Reflect.get(args, 'kind'), Reflect.get(args, 'caption')]
       })
     expect(sends).toEqual([
-      ['photo', 'holiday'],
-      ['video', ''],
+      ['video', 'holiday'],
       ['document', ''],
+      ['photo', ''],
     ])
     expect(s.model.draft).toBe('')
     for (let sent = 0; sent < 3; sent += 1) {

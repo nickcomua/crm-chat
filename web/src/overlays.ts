@@ -34,6 +34,7 @@ import {
   forwardIcon,
   ghostIcon,
   infoIcon,
+  musicIcon,
   pinIcon,
   replyIcon,
   searchIcon,
@@ -46,6 +47,8 @@ import {
   unreadIcon,
   upIcon,
 } from './icons'
+import { musicLinkOf } from './library'
+import { isMusic } from './libraryUpdates'
 import { type Model, isServerId, lineIn } from './main'
 import { animatedSticker, avatar } from './mediaView'
 import { Message } from './message'
@@ -136,6 +139,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
   const canTranslate =
     line.text !== '' && !line.mine && (loaded?.canTranslate ?? true)
   const sender = senderOf(model, chatId, line)
+  const musicLink = musicLinkOf(line)
   return h.div.children(
     h.button
       .class(backdropClass)
@@ -246,6 +250,23 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
               h,
             )
           : null,
+        // The music library (library.ts): a message's song, or its link.
+        canSave && isMusic(line.media)
+          ? item(
+              musicIcon(h),
+              'Add to library',
+              Message.ClickedKeepSong({ chatId, messageId }),
+              h,
+            )
+          : null,
+        musicLink === undefined
+          ? null
+          : item(
+              musicIcon(h),
+              'Add link to library',
+              Message.ClickedKeepLink({ chatId, messageId, url: musicLink }),
+              h,
+            ),
         line.media?.kind === 'videoNote'
           ? item(
               searchIcon(h),
@@ -1326,7 +1347,6 @@ export const connectionStatus = (model: Model, h: Html.H<Message>) => {
       'aria-live': 'polite',
     })
     .children(
-      // Nothing is on its way for a connection that ended.
       ended
         ? null
         : h.span

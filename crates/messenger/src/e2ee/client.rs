@@ -1197,7 +1197,11 @@ fn refused(reason: &str) -> Error {
     let text = format!("the encrypted-chat login failed (reason {reason})");
     match reason {
         "401" | "403" | "406" => Error::LoggedOut(text),
-        _ => Error::Http(text),
+        // The server busy, or a token it no longer takes.
+        _ => Error::Status {
+            what: "the encrypted-chat login",
+            status: reason.parse().unwrap_or_default(),
+        },
     }
 }
 
@@ -1217,7 +1221,7 @@ mod tests {
         }
         // The server busy, or an expired token: another try may do.
         for reason in ["413", "500", "503", ""] {
-            assert!(matches!(refused(reason), Error::Http(_)));
+            assert!(matches!(refused(reason), Error::Status { .. }));
         }
     }
 
