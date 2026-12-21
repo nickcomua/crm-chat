@@ -55,7 +55,11 @@ does not come into it; the worker reads Telegram's JSON itself
    - `mute` "1", or `MESSAGE_MUTED`: nothing shown (Telegram applies the
      account's mute settings when it sends; this is its own flag).
    - `READ_HISTORY`, `READ_REACTION`, `MESSAGE_DELETED`: the chat's
-     notification comes down (read or deleted on another device).
+     notification comes down (read or deleted on another device). Telegram
+     has not been seen to send these to a Web Push address: on 2026-12-21
+     none came within 60 s of a read, or 30 s of a delete, while message
+     pushes came in 8 to 9 s. So Telegram does not claim `readPush`, and
+     the notification stays until the next wake. FCM is not tried.
    - Anything else with a `loc_key`: one notification per chat (tag
      `<account>:<chat>`), titled by Telegram's `title`, its text Telegram's
      `description`; `custom.silent` makes it silent.
