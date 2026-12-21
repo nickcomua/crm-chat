@@ -12,12 +12,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crm_chat_account_kit::model::Message;
+use crm_chat_account_kit::model::{Chat, Message};
 use crm_chat_account_kit::{
     async_trait, Accounts, Client, DeleteScope, End, Features, Hub, Identity, LoginDesk, OutFile,
     Outgoing, Protocol, Sent,
 };
-use crm_chat_core::{Activity, MediaKind};
+use crm_chat_core::{Activity, MediaKind, Person, PhotoPage};
 use crm_chat_network::{Error, LoginKind, LoginMethod, Result};
 use futures::future::LocalBoxFuture;
 use futures::StreamExt;
@@ -45,6 +45,7 @@ use crate::convert::{
     chat_extra, chat_id, message_id, parse_id, pointer, quote, read, thread_of, whole, with_files,
     Fact, Place, BASE64,
 };
+use crate::people;
 use crate::store::{Error as StoreError, SignalStore};
 
 /// What presage keeps, in the account's directory.
@@ -63,6 +64,8 @@ const SWEEP: Duration = Duration::from_secs(2);
 /// How long presage may take to fetch a new person's profile.
 const PROFILE_WAIT: Duration = Duration::from_secs(4);
 const EXPIRING: &str = "expiring";
+/// The side of a Signal profile picture, as its apps crop it.
+const AVATAR: i32 = 640;
 
 static FEATURES: Features = Features {
     login: &[LoginKind::Qr],
@@ -82,6 +85,8 @@ static FEATURES: Features = Features {
     archive: false,
     read_receipts: true,
     delivery_receipts: true,
+    people: true,
+    photos: true,
     ..Features::NONE
 };
 
@@ -403,6 +408,68 @@ impl Client for SignalClient {
             .await
     }
 
+    async fn find_people(&self, query: &str) -> Result<Vec<Person>> {
+        let query = query.to_owned();
+        self.on(move |worker| async move { worker.find_people(&query) })
+            .await
+    }
+
+    async fn person(&self, user: &str) -> Result<Person> {
+        let user = user.to_owned();
+        self.on(move |worker| async move {
+            let row = worker.contact(&user)?;
+            Ok(worker.person_of(&row))
+        })
+        .await
+    }
+
+    async fn user_of_chat(&self, chat: &str) -> Result<Option<String>> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move {
+            let row = worker.hub.find_chat(&chat)?;
+            Ok(row
+                .filter(|row| people::is_contact(row) && row.id != worker.hub.me())
+                .map(|row| row.id))
+        })
+        .await
+    }
+
+    async fn person_chat(&self, user: &str) -> Result<String> {
+        let user = user.to_owned();
+        self.on(move |worker| async move {
+            let row = worker.contact(&user)?;
+            worker.hub.chat(&row.id, |chat| chat.quiet = false)?;
+            Ok(row.id)
+        })
+        .await
+    }
+
+    async fn profile_photos(&self, user: &str, from: Option<&str>) -> Result<PhotoPage> {
+        if from.is_some() {
+            return Ok(PhotoPage::default());
+        }
+        let user = user.to_owned();
+        self.on(move |worker| async move {
+            let row = worker.contact(&user)?;
+            // Signal keeps one picture, the one the chat already shows.
+            if row.photo.is_none() {
+                return Ok(PhotoPage::default());
+            }
+            let source = json!({ "avatar": row.id });
+            let photo = worker.hub.photo_of(
+                &row.id,
+                &format!("photo/{}", row.id),
+                &source,
+                (AVATAR, AVATAR),
+            )?;
+            Ok(PhotoPage {
+                photos: vec![photo],
+                next: None,
+            })
+        })
+        .await
+    }
+
     async fn logout(&self) -> Result<()> {
         self.on(|worker| async move {
             let manager = worker.manager().await.map_err(|e| say(&e))?;
@@ -710,6 +777,39 @@ impl Worker {
         self.hub.deleted(&message.chat, &ids)
     }
 
+    // People.
+
+    /// Someone's private chat, which `people` made from the phone's
+    /// contacts.
+    fn contact(&self, user: &str) -> Result<Chat> {
+        self.hub
+            .find_chat(user)?
+            .filter(people::is_contact)
+            .ok_or_else(|| Error::new("Signal on this device does not know them"))
+    }
+
+    fn person_of(&self, row: &Chat) -> Person {
+        let phone = self.hub.kept(&people::phone_key(&row.id));
+        people::person(row, self.hub.me(), phone)
+    }
+
+    fn find_people(&self, query: &str) -> Result<Vec<Person>> {
+        let mut found = Vec::new();
+        for row in self.hub.chats()? {
+            if !people::is_contact(&row) || row.left || row.id == self.hub.me() {
+                continue;
+            }
+            let phone = self.hub.kept(&people::phone_key(&row.id));
+            if people::matches(&row, phone.as_deref(), query) {
+                found.push(people::person(&row, self.hub.me(), phone));
+            }
+            if found.len() == people::FOUND {
+                break;
+            }
+        }
+        Ok(found)
+    }
+
     /// Names and groups as the store has them now.
     async fn people(&self) -> Result<()> {
         let failed = |error: StoreError| Error::new(error.to_string());
@@ -725,6 +825,12 @@ impl Worker {
                     .map_err(failed)?,
                 None => None,
             };
+            if let Some(phone) = &contact.phone_number {
+                self.hub.keep(
+                    &people::phone_key(&contact.uuid.to_string()),
+                    &phone.to_string(),
+                )?;
+            }
             let named = profile.as_ref().and_then(|p| p.name.as_ref());
             let title = [
                 contact.name.clone(),

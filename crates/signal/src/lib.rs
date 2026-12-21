@@ -18,6 +18,8 @@ mod client;
 #[cfg(feature = "agpl-signal")]
 mod convert;
 #[cfg(feature = "agpl-signal")]
+mod people;
+#[cfg(feature = "agpl-signal")]
 mod store;
 
 #[cfg(feature = "agpl-signal")]
