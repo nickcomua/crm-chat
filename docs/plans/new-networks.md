@@ -123,6 +123,10 @@ and deletes made by a group's administrator.
 library carries it and trusts nothing else, so the phone's certificate store
 is not used. Link previews, the one thing that would use it, are not made.
 
+**View-once photos and videos** show like any others, with a mark, and can be
+opened again, saved and forwarded: what was sent to the person is theirs.
+Messages in a chat with a timer do go once the time is up, as on the phone.
+
 **A changed safety number** is trusted, with a note, as Signal's own apps do
 for a contact nobody has verified.
 

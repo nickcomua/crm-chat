@@ -684,6 +684,51 @@ describe('Add account', () => {
     }).pipe(Effect.scoped, Effect.runSync)
   })
 
+  test('media to view once says so outside Telegram, with no timer to start', () => {
+    const signal: Account = {
+      id: 'sg',
+      title: 'Ann',
+      network: 'signal',
+      chats: [{ id: 'sg:1', title: 'Mira', kind: 'Dialog' }],
+    }
+    const media = {
+      kind: 'photo' as const,
+      fileId: 5,
+      width: 100,
+      height: 100,
+      duration: 0,
+      name: '',
+      mime: 'image/jpeg',
+      size: 10,
+      caption: '',
+      secret: true,
+      spoiler: false,
+    }
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(
+        UiStruct.evolve(both, {
+          accounts: () => [signal],
+          selectedAccountId: () => 'sg',
+          maybeOpenChatId: () => Option.some('sg:1'),
+          faces: () => [
+            {
+              ...face('sg:1', '', '1'),
+              lines: [{ id: 'm', text: '', mine: false, time: '12:00', media }],
+            },
+          ],
+        }),
+      )
+        .expect(HtmlLocator.role('region', { name: 'Open chat' }))
+        .toHaveText(/View once · kept here/)
+        .expect(HtmlLocator.role('button', { name: /view once/ }))
+        .toBeAbsent()
+        .expectMount(SwipeGestures)
+        .expectMount(EmojiField)
+        .expectMount(RecordButton)
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
   test('LinkedIn and X log in in a window, and can be tried again', () => {
     for (const [network, name] of [
       ['linkedin', 'LinkedIn'],

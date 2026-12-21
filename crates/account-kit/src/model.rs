@@ -95,6 +95,10 @@ pub struct Message {
     pub entities: Vec<Entity>,
     #[serde(default)]
     pub media: Option<Media>,
+    /// Its media was sent to be seen once. It is kept and shown as any other,
+    /// with a mark: what was sent to the person is theirs.
+    #[serde(default)]
+    pub once: bool,
     #[serde(default)]
     pub reply: Option<Reply>,
     #[serde(default)]

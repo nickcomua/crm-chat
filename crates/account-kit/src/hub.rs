@@ -534,7 +534,7 @@ impl Hub {
             media: message
                 .media
                 .as_ref()
-                .map(|media| shown_media(media, &message.text)),
+                .map(|media| shown_media(media, &message.text, message.once)),
             sending: message.sending.clone(),
             sender,
             reply,
@@ -563,7 +563,7 @@ impl Hub {
     }
 }
 
-fn shown_media(media: &Media, caption: &str) -> core::Media {
+fn shown_media(media: &Media, caption: &str, once: bool) -> core::Media {
     core::Media {
         kind: media.kind,
         file_id: media.file,
@@ -576,7 +576,7 @@ fn shown_media(media: &Media, caption: &str) -> core::Media {
         mime: media.mime.clone(),
         size: media.size,
         caption: caption.to_owned(),
-        secret: false,
+        secret: once,
         spoiler: false,
         destruct: None,
         kept: false,
