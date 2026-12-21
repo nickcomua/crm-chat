@@ -70,6 +70,20 @@ impl Two {
         )
     }
 
+    /// The same, once the network has every one A sent: a message still on
+    /// its way is not forwarded (`carry.rs`), and the mock, as Telegram,
+    /// takes a moment.
+    async fn here_sent(&self) -> Vec<Message> {
+        for _ in 0..100 {
+            let here = self.here().await;
+            if here.iter().all(|message| message.sending.is_none()) {
+                return here;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("a message of A's is on its way for ever");
+    }
+
     /// The same, of the second account.
     async fn there(&self) -> Vec<Message> {
         in_order(self.to.messages("w", "w:b", None).await.expect("messages"))
@@ -104,7 +118,7 @@ async fn text_keeps_the_formatting_the_other_network_has() {
     hub.b()
         .send_text(&Place::Direct, "a **bold** word", false)
         .expect("sent");
-    let answer = hub.forward(&hub.here().await).await;
+    let answer = hub.forward(&hub.here_sent().await).await;
     assert_eq!(answer["failed"], json!([]));
     assert_eq!(hub.there().await[0].text, "a *bold* word");
 }
@@ -158,7 +172,7 @@ async fn an_album_stays_together() {
             &[of(MediaKind::Photo), of(MediaKind::Video)],
         )
         .expect("sent");
-    let answer = hub.forward(&hub.here().await).await;
+    let answer = hub.forward(&hub.here_sent().await).await;
     assert_eq!(answer["failed"], json!([]));
     let there = hub.there().await;
     assert_eq!(there.len(), 2);
@@ -194,7 +208,7 @@ async fn sends_what_is_no_text(hub: &Two) {
 async fn a_place_and_a_contact_stay_what_they_are() {
     let hub = two("place", Name::WhatsApp).await;
     sends_what_is_no_text(&hub).await;
-    let answer = hub.forward(&hub.here().await).await;
+    let answer = hub.forward(&hub.here_sent().await).await;
     assert_eq!(answer["failed"], json!([]));
     let there = hub.there().await;
     let place = there[0].location.as_ref().expect("a place");
@@ -214,7 +228,7 @@ async fn a_place_and_a_contact_stay_what_they_are() {
 async fn where_there_are_none_they_go_in_words() {
     let hub = two("words", Name::Slack).await;
     sends_what_is_no_text(&hub).await;
-    let answer = hub.forward(&hub.here().await).await;
+    let answer = hub.forward(&hub.here_sent().await).await;
     assert_eq!(answer["failed"], json!([]));
     let there = hub.there().await;
     assert!(there[0].location.is_none());
@@ -238,7 +252,7 @@ async fn a_poll_is_asked_again() {
         .send_poll("a", "a:b", &poll, &Default::default())
         .await
         .expect("sent");
-    let answer = hub.forward(&hub.here().await).await;
+    let answer = hub.forward(&hub.here_sent().await).await;
     assert_eq!(answer["failed"], json!([]));
     let there = hub.there().await;
     let poll = there[0].poll.as_ref().expect("a poll");

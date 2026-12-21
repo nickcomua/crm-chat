@@ -134,6 +134,11 @@ const threadIds = async w => {
   }
 }
 
+/** Ticks a checkbox unless it is ticked (the driver has no `check()`). */
+const tick = async box => {
+  if (!(await box.evaluate(el => el.checked))) await box.click()
+}
+
 /** The bubble of a message in the open chat (opening its chat first), now. */
 const bubbleNow = async (w, msg, fallbackChat = undefined) => {
   const chat = msg.chat ?? fallbackChat ?? w.openChat ?? w.lastChat ?? { kind: 'direct' }
@@ -881,7 +886,7 @@ export const shared = [
       await w.entry('New group').click()
       const dialog = w.page.getByRole('dialog', { name: 'New group', exact: true })
       await dialog.getByRole('textbox', { name: 'Group name', exact: true }).fill(a.text(0))
-      await dialog.getByRole('checkbox', { name: w.titleOf({ kind: 'direct' }), exact: true }).check()
+      await tick(dialog.getByRole('checkbox', { name: w.titleOf({ kind: 'direct' }), exact: true }))
       await dialog.getByRole('button', { name: 'Create', exact: true }).click()
       await eventually(DEFAULT, async () => ((await dialog.count()) === 0 ? true : { seen: 'the dialog is open' }), 'the group is made')
     },
@@ -1286,7 +1291,7 @@ export const shared = [
       const dialog = w.page.getByRole('dialog', { name: 'Delete chat', exact: true })
       const box = dialog.getByRole('checkbox', { name: `Also delete for ${w.titleOf(a.chat(0))}`, exact: true })
       await eventually(a.bound(), async () => ((await box.count()) > 0 ? true : { seen: 'no "Also delete for" box' }), `${showChat(a.chat(0))} can be deleted for B too`)
-      if (await box.isChecked()) throw new Error('"Also delete for" is ticked before A ticks it')
+      if (await box.evaluate(el => el.checked)) throw new Error('"Also delete for" is ticked before A ticks it')
       await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     },
   ],
@@ -2448,7 +2453,7 @@ const asking = async (w, bound, is) => {
 const deleteChat = async (w, chat, revoke) => {
   await chatMenuAction(w, chat, 'Delete chat')
   const dialog = w.page.getByRole('dialog', { name: 'Delete chat', exact: true })
-  if (revoke) await dialog.getByRole('checkbox', { name: `Also delete for ${w.titleOf(chat)}`, exact: true }).check()
+  if (revoke) await tick(dialog.getByRole('checkbox', { name: `Also delete for ${w.titleOf(chat)}`, exact: true }))
   await dialog.getByRole('button', { name: 'Delete chat', exact: true }).click()
 }
 void QUIET
