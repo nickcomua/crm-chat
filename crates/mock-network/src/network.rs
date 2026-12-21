@@ -21,8 +21,9 @@ use crm_chat_core::{
     Translation, Upload,
 };
 use crm_chat_network::capabilities::*;
+use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
-    notices, DialogKind, Error, LoginInput, LoginKind, LoginMethod, LoginPage, Network, Result,
+    notices, DialogKind, Error, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, Network, Result,
     WindowLogin,
 };
 use tokio::sync::Notify;
@@ -76,6 +77,7 @@ const LOGINS: &[LoginKind] = &[
     LoginKind::Code,
     LoginKind::Password,
     LoginKind::Window,
+    LoginKind::Keys,
 ];
 
 const DIALOGS: &[DialogKind] = &[DialogKind::Plain, DialogKind::Encrypted];
@@ -96,6 +98,44 @@ const HISTORY_TICK: Duration = Duration::from_millis(400);
 
 fn bad(text: impl Into<String>) -> Error {
     Error::new(text)
+}
+
+impl MockNetwork {
+    /// A pasted session of A's: `mock_session` (`ended`: one the network
+    /// refuses) and `mock_user`, or for Discord a token whose first part is
+    /// the session. The other cookies are dropped, as a real network's are.
+    fn paste_login(&self, id: &str, keys: &Keys) -> Result<AuthStep> {
+        let pose = self.inner.pose;
+        let session = if pose == crm_chat_core::Network::Discord {
+            let (token, _) = paste::token(keys, "discord.com")
+                .ok_or_else(|| bad("This is not a Discord token."))?;
+            token.split('.').next().unwrap_or_default().to_owned()
+        } else {
+            let wanted = Wanted {
+                name: "The test network",
+                page: "https://mock.example/".into(),
+                site: "mock.example".into(),
+                needed: &["mock_session", "mock_user"],
+                also: &[],
+                host_only: &[],
+            };
+            let login = wanted.login(keys)?;
+            let session = login.cookies.iter().find(|c| c.name == "mock_session");
+            session.map(|c| c.value.clone()).unwrap_or_default()
+        };
+        if session == "ended" {
+            return Err(paste::refused("The test network"));
+        }
+        self.write(|state| {
+            Ok(match state.finish_login(id) {
+                AuthStep::Authorized { mut account } => {
+                    account.network = pose;
+                    AuthStep::Authorized { account }
+                }
+                other => other,
+            })
+        })
+    }
 }
 
 impl MockNetwork {
@@ -643,6 +683,9 @@ impl Network for MockNetwork {
     }
 
     async fn begin_login(&self, id: &str, method: LoginMethod) -> Result<AuthStep> {
+        if let LoginMethod::Keys { keys } = &method {
+            return self.paste_login(id, keys);
+        }
         self.write(|state| {
             Ok(match method {
                 LoginMethod::Qr => state.begin_login(id, "qr"),
