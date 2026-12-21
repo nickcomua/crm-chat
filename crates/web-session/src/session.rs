@@ -62,12 +62,22 @@ impl Session {
     }
 
     pub fn load(dir: &Path) -> Result<Self> {
-        read_json(dir, FILE)?
+        Self::load_from(dir, FILE)
+    }
+
+    /// From a file of another name, for a network with a session of its own
+    /// beside the cookies.
+    pub fn load_from(dir: &Path, file: &str) -> Result<Self> {
+        read_json(dir, file)?
             .ok_or_else(|| Error::new("The saved login cannot be read. Log in again"))
     }
 
     pub fn save(&self, dir: &Path) -> Result<()> {
-        write_json(dir, FILE, self)
+        self.save_to(dir, FILE)
+    }
+
+    pub fn save_to(&self, dir: &Path, file: &str) -> Result<()> {
+        write_json(dir, file, self)
     }
 
     /// The `Cookie` header for `url`; longer paths first, as browsers do.

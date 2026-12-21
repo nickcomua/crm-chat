@@ -47,11 +47,21 @@ pub struct Identity {
     pub me: String,
 }
 
-/// Where a login leaves its session, and how it shows its QR code.
+/// What the person needs for a login now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Shown {
+    /// A QR code to scan.
+    Qr(String),
+    /// The emoji to pick on the phone; "" until the phone has answered.
+    Emoji(String),
+}
+
+/// Where a login leaves its session, and how it shows the person what to
+/// scan or to pick.
 #[derive(Clone)]
 pub struct LoginDesk {
     pub(crate) dir: PathBuf,
-    pub(crate) link: watch::Sender<Option<String>>,
+    pub(crate) shown: watch::Sender<Option<Shown>>,
 }
 
 impl LoginDesk {
@@ -63,7 +73,13 @@ impl LoginDesk {
 
     /// The QR code to scan now; a later one replaces it.
     pub fn qr(&self, link: &str) {
-        self.link.send_replace(Some(link.to_owned()));
+        self.shown.send_replace(Some(Shown::Qr(link.to_owned())));
+    }
+
+    /// The emoji the person has to pick on their phone.
+    pub fn emoji(&self, emoji: &str) {
+        self.shown
+            .send_replace(Some(Shown::Emoji(emoji.to_owned())));
     }
 }
 
@@ -105,6 +121,22 @@ pub trait Protocol: Send + Sync + 'static {
     /// Takes over a window login: `None` while the person is not in yet.
     async fn finish_window(&self, dir: &Path, login: WindowLogin) -> Result<Option<Identity>> {
         let _ = (dir, login);
+        Err(Error::new("This network has no login window"))
+    }
+
+    /// Whether the window has done its part of a login that goes on without
+    /// it, in [`Self::after_window`]. Asked before
+    /// [`Self::finish_window`], which such a network does not have.
+    fn window_is_done(&self, login: &WindowLogin) -> bool {
+        let _ = login;
+        false
+    }
+
+    /// Goes on with a login whose window is closed: shows the emoji to pick
+    /// on the phone through `desk`, and answers once the session is in
+    /// [`LoginDesk::dir`]. Dropped when the person gives up.
+    async fn after_window(&self, login: WindowLogin, desk: LoginDesk) -> Result<Identity> {
+        let _ = (login, desk);
         Err(Error::new("This network has no login window"))
     }
 

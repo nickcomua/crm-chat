@@ -11,7 +11,7 @@ use crm_chat_core::{
     Activity, AuthStep, Connection, LiveEvent, MediaKind, Message, Receipt, SendOptions, Sending,
 };
 use crm_chat_network::peer::{AccountPeer, Conversation, Peer, PeerMedia};
-use crm_chat_network::{vocabulary, LoginMethod, Network};
+use crm_chat_network::{vocabulary, BrowserIdentity, LoginMethod, Network, WindowLogin};
 
 struct Pair {
     server: Server,
@@ -368,6 +368,77 @@ async fn a_qr_login_ends_in_an_account() {
     // A login given up leaves nothing.
     network.logout("new").await.unwrap();
     assert!(network.poll("new").await.is_err());
+    network.close().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The login window, at `url`.
+fn window(url: &str) -> WindowLogin {
+    WindowLogin {
+        url: url.into(),
+        cookies: Vec::new(),
+        identity: BrowserIdentity {
+            user_agent: "test".into(),
+            client_hints: Vec::new(),
+            accept_language: "en".into(),
+            time_zone: String::new(),
+        },
+        stored: Default::default(),
+        late: false,
+    }
+}
+
+/// Polls `id` until `done` says so of its step.
+async fn step_until(network: &dyn Network, id: &str, done: impl Fn(&Step) -> bool) -> Step {
+    for _ in 0..200 {
+        let step = network.poll(id).await;
+        if done(&step) {
+            return step;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("{id} never got there");
+}
+
+type Step = crm_chat_network::Result<AuthStep>;
+
+#[tokio::test]
+async fn a_window_login_goes_on_with_an_emoji_on_the_phone() {
+    let (server, root) = (Server::default(), root());
+    let network: Arc<dyn Network> = Arc::new(server.accounts(&root));
+    server.with_window();
+    let shown = |step: &Step| matches!(step, Ok(AuthStep::Emoji { emoji, .. }) if emoji == "🦊");
+    let begin = || async {
+        let step = network.begin_login("w", LoginMethod::Window).await;
+        assert!(matches!(step, Ok(AuthStep::Window { .. })));
+        let still = network.finish_window("w", window(ACTION_PAGE)).await;
+        assert_eq!(still.unwrap(), None);
+        let through = network.finish_window("w", window("https://in")).await;
+        assert!(matches!(through, Ok(Some(AuthStep::Emoji { .. }))));
+        step_until(&*network, "w", shown).await.unwrap();
+        // A second look at the window starts nothing over.
+        let again = network.finish_window("w", window("https://in")).await;
+        assert!(shown(&again.map(|step| step.expect("under way"))));
+    };
+    begin().await;
+    server.tap(false);
+    step_until(&*network, "w", Result::is_err)
+        .await
+        .unwrap_err();
+    // Said for as long as the page asks, and nothing is left of the login.
+    let error = network.poll("w").await.unwrap_err();
+    assert_eq!(error.to_string(), "Another emoji was tapped");
+    assert!(!root.join("w").exists());
+    // Given up: nothing is left either.
+    begin().await;
+    network.logout("w").await.unwrap();
+    assert!(!root.join("w").exists());
+    begin().await;
+    server.tap(true);
+    let step = step_until(&*network, "w", |step| {
+        matches!(step, Ok(AuthStep::Authorized { .. }))
+    });
+    step.await.unwrap();
     network.close().await;
     let _ = std::fs::remove_dir_all(root);
 }
