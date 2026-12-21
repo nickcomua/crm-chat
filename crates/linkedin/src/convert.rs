@@ -111,6 +111,7 @@ pub fn chat(row: &mut Chat, conversation: &Value, others: &[(String, String)]) {
     let closed = list_of(conversation, "disabledFeatures")
         .iter()
         .any(|one| one["disabledFeature"] == "REPLY");
+    row.request = state == "PENDING";
     row.extra = json!({ "state": state, "closed": closed });
 }
 

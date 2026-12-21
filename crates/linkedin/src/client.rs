@@ -11,7 +11,7 @@ use crm_chat_account_kit::{
     async_trait, crowd, files, Accounts, Client, DeleteScope, End, Features, Hub, Identity,
     OutFile, Outgoing, Protocol, Sent,
 };
-use crm_chat_core::{Activity, MediaKind};
+use crm_chat_core::{Activity, MediaKind, Person, PhotoPage, Relation};
 use crm_chat_network::paste::Wanted;
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::{now, Session};
@@ -76,6 +76,17 @@ static FEATURES: Features = Features {
     archive: false,
     read_receipts: true,
     delivery_receipts: false,
+    // LinkedIn's "Mark as unread".
+    mark_unread: true,
+    // For this account only, as LinkedIn's "Delete conversation".
+    delete_chat: true,
+    // Message requests: conversations LinkedIn keeps pending.
+    requests: true,
+    // Those in the conversations, as LinkedIn describes them there. Finding
+    // others and inviting them is not here yet (docs/plans/networks-features.md).
+    people: true,
+    // The picture someone has now: LinkedIn shows no earlier ones.
+    photos: true,
     ..Features::NONE
 };
 
@@ -118,13 +129,19 @@ impl Protocol for LinkedIn {
     }
 
     fn pasted(&self) -> Option<Wanted> {
-        let site = Url::parse(&self.site).ok()?.host_str()?.trim_start_matches("www.").to_owned();
+        let site = Url::parse(&self.site)
+            .ok()?
+            .host_str()?
+            .trim_start_matches("www.")
+            .to_owned();
         Some(Wanted {
             name: "LinkedIn",
             page: format!("{}/feed/", self.site.trim_end_matches('/')),
             site,
             needed: &["li_at", "JSESSIONID"],
-            also: &["bcookie", "bscookie", "lidc", "liap", "li_rm", "li_mc", "lang", "timezone"],
+            also: &[
+                "bcookie", "bscookie", "lidc", "liap", "li_rm", "li_mc", "lang", "timezone",
+            ],
             host_only: &[],
         })
     }
@@ -232,6 +249,10 @@ fn chat_of(message: &Value) -> Option<&str> {
     .into_iter()
     .find(|name| !name.is_empty())
     .map(urn::id)
+}
+
+fn member_key(id: &str) -> String {
+    format!("member/{id}")
 }
 
 impl Online {
@@ -364,6 +385,9 @@ impl Online {
                     photo = Some(file);
                 }
             }
+            if one["participantType"]["member"].is_object() {
+                self.hub.keep(&member_key(&id), &one.to_string())?;
+            }
             if id != self.hub.me() {
                 others.push((id, name));
             }
@@ -372,6 +396,9 @@ impl Online {
             convert::chat(row, conversation, &others);
             if !row.group {
                 row.photo = photo.or(row.photo);
+                if let [(with, _)] = &others[..] {
+                    row.extra["with"] = json!(with);
+                }
             }
         })
     }
@@ -583,6 +610,41 @@ impl Online {
         self.hub.deleted(chat, &ids)
     }
 
+    // People.
+
+    /// What a conversation said of someone, when one did.
+    fn member(&self, id: &str) -> Option<Value> {
+        let kept = self.hub.kept(&member_key(id))?;
+        serde_json::from_str(&kept).ok()
+    }
+
+    /// Someone as a conversation describes them.
+    fn someone(&self, id: &str, participant: &Value) -> Result<Person> {
+        let member = &participant["participantType"]["member"];
+        let relation = if id == self.hub.me() {
+            Relation::Me
+        } else if text_of(member, "distance") == "DISTANCE_1" {
+            Relation::Friend
+        } else {
+            Relation::None
+        };
+        let chat = self
+            .hub
+            .chats()?
+            .into_iter()
+            .find(|row| !row.group && !row.left && row.extra["with"] == id);
+        Ok(Person {
+            user: id.to_owned(),
+            name: convert::name_of(participant),
+            bio: text_of(&member["headline"], "text").to_owned(),
+            photo: self.hub.find_file(&format!("person/{id}"))?,
+            link: text_of(member, "profileUrl").to_owned(),
+            relation,
+            chat_id: chat.map(|row| row.id),
+            ..Person::default()
+        })
+    }
+
     // Events.
 
     async fn happened(&self, heard: Heard) -> Result<(), Failed> {
@@ -791,6 +853,12 @@ impl Online {
             body["conversationState"] = json!("ACCEPTED");
         }
         let answer = self.act(SENT, "action=createMessage", &body).await?;
+        if text_of(&extra, "state") == "PENDING" {
+            self.hub.chat(&message.chat, |row| {
+                row.request = false;
+                row.extra["state"] = json!("ACCEPTED");
+            })?;
+        }
         let made = &answer["value"];
         let id = urn::id(text_of(made, "entityUrn"));
         if id.is_empty() {
@@ -900,6 +968,99 @@ impl Client for Online {
         self.patch(CONVERSATIONS, &self.conversation(chat), set)
             .await?;
         Ok(())
+    }
+
+    /// LinkedIn's "Mark as unread"; a read mark ends it.
+    async fn set_marked_unread(&self, chat: &str, unread: bool) -> Result<()> {
+        if !unread {
+            return Ok(());
+        }
+        let name = self.conversation(chat);
+        let query = format!("ids=List({})", quoted(&name));
+        let body = json!({ "entities": { name: { "patch": { "$set": { "read": false } } } } });
+        self.act(CONVERSATIONS, &query, &body).await?;
+        Ok(())
+    }
+
+    /// Gone for this account; the others keep it.
+    async fn delete_chat(&self, chat: &str, everyone: bool) -> Result<()> {
+        if everyone {
+            return Err(Error::new("LinkedIn deletes a conversation for you only"));
+        }
+        let path = format!("{CONVERSATIONS}/{}", quoted(&self.conversation(chat)));
+        let done = self.web.remove(&path).await;
+        if let Err(failed @ (Failed::LoggedOut | Failed::Action(_))) = &done {
+            self.stopped.send_replace(Some(failed.clone()));
+        }
+        done?;
+        Ok(())
+    }
+
+    /// Accepting as LinkedIn's "Accept" does; turning down deletes the
+    /// conversation, which tells the sender nothing.
+    async fn answer_request(&self, chat: &str, accept: bool) -> Result<()> {
+        if !accept {
+            return self.delete_chat(chat, false).await;
+        }
+        let set = json!({ "state": "ACCEPTED" });
+        self.patch(CONVERSATIONS, &self.conversation(chat), set)
+            .await?;
+        self.hub
+            .chat(chat, |row| row.extra["state"] = json!("ACCEPTED"))
+    }
+
+    async fn find_people(&self, _: &str) -> Result<Vec<Person>> {
+        Err(Error::new(
+            "Finding people on LinkedIn is not here yet: open a conversation with them",
+        ))
+    }
+
+    async fn person(&self, user: &str) -> Result<Person> {
+        let member = self
+            .member(user)
+            .ok_or_else(|| Error::new("LinkedIn has not shown this person here yet"))?;
+        self.someone(user, &member)
+    }
+
+    async fn user_of_chat(&self, chat: &str) -> Result<Option<String>> {
+        let row = self.hub.find_chat(chat)?;
+        Ok(row.and_then(|row| row.extra["with"].as_str().map(str::to_owned)))
+    }
+
+    /// The conversation with someone there is one with.
+    async fn person_chat(&self, user: &str) -> Result<String> {
+        let row = self
+            .hub
+            .chats()?
+            .into_iter()
+            .find(|row| !row.group && !row.left && row.extra["with"] == user);
+        row.map(|row| row.id).ok_or_else(|| {
+            Error::new(
+                "Write to them first on LinkedIn: this app starts no conversations there yet",
+            )
+        })
+    }
+
+    /// The picture someone has now, the largest LinkedIn gives.
+    async fn profile_photos(&self, user: &str, from: Option<&str>) -> Result<PhotoPage> {
+        let found = self
+            .member(user)
+            .and_then(|member| convert::picture(&member));
+        let (Some(url), None) = (found, from) else {
+            return Ok(PhotoPage::default());
+        };
+        let name = url.rsplit('/').next().unwrap_or_default();
+        let key = format!(
+            "photo/{user}/{}",
+            name.split('?').next().unwrap_or_default()
+        );
+        let photo = self
+            .hub
+            .photo_of(user, &key, &json!({ "url": url }), (0, 0))?;
+        Ok(PhotoPage {
+            photos: vec![photo],
+            next: None,
+        })
     }
 
     async fn history(&self, chat: &str, before: Option<&Message>) -> Result<bool> {

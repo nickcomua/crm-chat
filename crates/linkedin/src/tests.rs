@@ -175,10 +175,15 @@ async fn a_pasted_session_logs_in() {
     let setup = Setup::new(with_ann().await);
     let paste = async |text: String| {
         let keys = Keys(vec![text]);
-        setup.network.begin_login("a", LoginMethod::Keys { keys }).await
+        setup
+            .network
+            .begin_login("a", LoginMethod::Keys { keys })
+            .await
     };
     let missing = paste("li_at=token".into()).await.unwrap_err();
-    assert!(missing.to_string().starts_with("Missing or expired: JSESSIONID."));
+    assert!(missing
+        .to_string()
+        .starts_with("Missing or expired: JSESSIONID."));
     assert!(setup.fake.calls("").is_empty(), "nothing was asked");
     let step = paste(format!("li_at=token; JSESSIONID=\"{CSRF}\"")).await;
     assert!(matches!(step, Ok(AuthStep::Authorized { .. })), "{step:?}");
@@ -643,3 +648,81 @@ async fn a_check_in_the_way_of_a_message_stops_the_account_too() {
     assert!(sent.is_err() || sent.is_ok_and(|message| message.sending.is_some()));
     setup.is(Connection::ActionRequired).await;
 }
+
+#[tokio::test]
+async fn people_requests_marks_and_deletes() {
+    let fake = Fake::start().await;
+    let mut ann = chat("2-ann", &["ann"]);
+    let member = &mut ann["conversationParticipants"][0]["participantType"]["member"];
+    member["headline"] = json!({ "text": "Grows tomatoes" });
+    member["profileUrl"] = json!("https://www.linkedin.com/in/ann-example");
+    member["distance"] = json!("DISTANCE_1");
+    member["profilePicture"] = json!({
+        "rootUrl": format!("{}/files/ann-", "https://media.example"),
+        "artifacts": [
+            { "height": 100, "fileIdentifyingUrlPathSegment": "100.jpg" },
+            { "height": 800, "fileIdentifyingUrlPathSegment": "800.jpg" },
+        ],
+    });
+    fake.have(ann);
+    let mut asked = chat("2-new", &["zoe"]);
+    asked["state"] = json!("PENDING");
+    fake.have(asked);
+    fake.had(said("2-ann", "m10", "ann", 10, "hello"));
+    fake.had(said("2-new", "m1", "zoe", 10, "May I?"));
+    let setup = Setup::online(fake).await;
+    let network = &setup.network;
+
+    let people = network.people().expect("people");
+    let ann = people.person_of_chat("a", "a:2-ann").await.unwrap();
+    let ann = ann.expect("Ann");
+    assert_eq!(ann.name, "Name of ann");
+    assert_eq!(ann.bio, "Grows tomatoes");
+    assert_eq!(ann.link, "https://www.linkedin.com/in/ann-example");
+    assert_eq!(ann.relation, crm_chat_core::Relation::Friend);
+    assert_eq!(ann.chat_id.as_deref(), Some("a:2-ann"));
+    let row = people.person_chat("a", "ann").await.unwrap();
+    assert_eq!(row.id, "a:2-ann");
+    assert!(people.find_people("a", "zoe").await.is_err());
+    let photos = network.photos_of().expect("photos");
+    let page = photos.profile_photos("a", "ann", None).await.unwrap();
+    assert_eq!(page.photos.len(), 1);
+
+    let requests = network.requests().expect("requests");
+    let waiting = requests.message_requests("a").await.unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].id, "a:2-new");
+    requests.answer_request("a", "a:2-new", true).await.unwrap();
+    let accepted = setup.fake.calls(CONVERSATION_PATH);
+    let accepted = accepted
+        .iter()
+        .find(|call| call.body["patch"]["$set"]["state"] == "ACCEPTED");
+    assert!(accepted.is_some(), "accepted at LinkedIn");
+    assert!(requests.message_requests("a").await.unwrap().is_empty());
+
+    let marks = network.mark_unread().expect("markUnread");
+    marks.set_chat_read("a", "a:2-ann", false).await.unwrap();
+    let name = urn::conversation(ME, "2-ann");
+    let unread = setup.fake.calls("ids=List(");
+    let unread = unread
+        .iter()
+        .find(|call| call.body["entities"][&name]["patch"]["$set"]["read"] == false);
+    assert!(unread.is_some(), "marked unread at LinkedIn");
+
+    let deletes = network.delete_chats().expect("deleteChat");
+    assert!(deletes.delete_chat("a", "a:2-ann", true).await.is_err());
+    deletes.delete_chat("a", "a:2-ann", false).await.unwrap();
+    let gone = setup
+        .fake
+        .calls("DELETE /voyager/api/voyagerMessagingDashMessengerConversations/");
+    assert_eq!(gone.len(), 1);
+    assert!(setup
+        .network
+        .chat_previews("a")
+        .await
+        .unwrap()
+        .iter()
+        .all(|row| row.id != "a:2-ann"));
+}
+
+const CONVERSATION_PATH: &str = "POST /voyager/api/voyagerMessagingDashMessengerConversations/";
