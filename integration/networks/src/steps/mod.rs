@@ -24,6 +24,7 @@ pub mod features;
 pub mod login;
 pub mod places;
 pub mod push;
+pub mod stories;
 
 /// What a step's sentence gave its binding.
 #[derive(Debug, Clone, Default)]
@@ -198,6 +199,17 @@ fn table() -> Vec<Binding> {
         bind!("A and B are in the group {text}", a::in_group, false),
         bind!("A and B are in the forum {text}", a::in_group, true),
         bind!("B is a stranger to A", a::stranger),
+        // Stories, profile photos and posts (stories.rs).
+        bind!("B has a story", stories::b_has_story),
+        bind!("B has posts", stories::b_has_posts),
+        bind!("A watches B's stories", stories::watches),
+        bind!("A replies {text} to B's story", stories::replies),
+        bind!(
+            "A opens the profile photos of {chat}",
+            stories::opens_photos
+        ),
+        bind!("A opens B's posts", stories::opens_posts),
+        bind!("A sends B's newest post to {chat}", stories::sends_post),
         bind!("A is not in the channel {text}", a::not_in_channel),
         bind!("A is in the channel {text}", a::in_channel),
         bind!("A is logged out", login::logged_out),
@@ -842,6 +854,20 @@ fn table() -> Vec<Binding> {
             features::BGot::InChat
         ),
         bind!("B has {text} exactly once", features::b_has_once),
+        bind!(
+            "B is among the people with stories",
+            stories::among_authors
+        ),
+        bind!(
+            "B is not told that A saw B's stories",
+            stories::b_not_told
+        ),
+        bind!("A sees B's profile photos", stories::sees_photos),
+        bind!("A sees B's posts", stories::sees_posts),
+        bind!(
+            "B receives the link of B's newest post in {chat}",
+            stories::b_receives_post
+        ),
         bind!(
             "B has no more than one document from A",
             features::b_one_document
