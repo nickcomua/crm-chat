@@ -90,6 +90,6 @@ accounts A and B only, each check once:
   posts a text status only A receives; A lists it; no read receipt reaches
   B; A's reply quotes it and is deleted; the status is revoked). No
   profile picture on either account either.
-- With `ownPhotos` built, the live check gives B a made-up photo, has A
-  see it through `profilePhotos`, and deletes it again, so the photo
-  download is checked too.
+- `ownphoto`, on both: B sets a made-up 640×640 JPEG as its profile
+  photo, A sees it through `profilePhotos` and downloads it, B deletes it,
+  and A sees none again. So the photo download is checked too.
