@@ -382,6 +382,11 @@ impl Client {
     }
 
     /// Disconnects, and saves what the next run starts from.
+    /// The page's GraphQL, for the facebook.com calls of `crate::people`.
+    pub(crate) fn graphql(&self) -> &GraphQl {
+        &self.base.graphql
+    }
+
     pub fn close(&self) -> Result<(), Error> {
         self.mailbox.close();
         self.e2ee.close();

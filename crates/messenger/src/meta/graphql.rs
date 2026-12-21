@@ -264,6 +264,35 @@ impl GraphQl {
         operation: &Operation,
         variables: &V,
     ) -> Result<T, Error> {
+        let text = self.answer(operation, variables).await?;
+        // A streamed answer has one JSON object per line; the first is the
+        // query's result.
+        data_of(operation, text.lines().next().unwrap_or_default())
+    }
+
+    /// Runs `operation` and decodes the `data` of its first line, with
+    /// the lines streamed after it (the deferred parts, each a
+    /// `{"label", "path", "data"}`) as they came.
+    pub async fn query_streamed<V: Serialize, T: DeserializeOwned>(
+        &self,
+        operation: &Operation,
+        variables: &V,
+    ) -> Result<(T, Vec<serde_json::Value>), Error> {
+        let text = self.answer(operation, variables).await?;
+        let mut lines = text.lines();
+        let data = data_of(operation, lines.next().unwrap_or_default())?;
+        let rest = lines
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        Ok((data, rest))
+    }
+
+    /// The text of a 200 answer to `operation`.
+    async fn answer<V: Serialize>(
+        &self,
+        operation: &Operation,
+        variables: &V,
+    ) -> Result<String, Error> {
         self.stopped()?;
         let Request { url, headers, form } = self.request(operation, variables);
         let response = self
@@ -283,25 +312,27 @@ impl GraphQl {
                 status: response.status,
             });
         }
-        // A streamed answer has one JSON object per line; the first is the
-        // query's result.
-        let text = response.text();
-        let first = text.lines().next().unwrap_or_default();
-        let envelope: Envelope<T> = serde_json::from_str(first)
-            .map_err(|e| Error::Protocol(format!("{}: {e}: {}", operation.name, short(first))))?;
-        match envelope.data {
-            Some(data) => Ok(data),
-            None => Err(Error::Protocol(format!(
-                "{} failed: {}",
-                operation.name,
-                envelope
-                    .errors
-                    .iter()
-                    .map(|e| e.message.as_str())
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            ))),
-        }
+        Ok(response.text())
+    }
+}
+
+/// The `data` of one line of an answer to `operation`; its errors when it
+/// has none.
+pub fn data_of<T: DeserializeOwned>(operation: &Operation, line: &str) -> Result<T, Error> {
+    let envelope: Envelope<T> = serde_json::from_str(line)
+        .map_err(|e| Error::Protocol(format!("{}: {e}: {}", operation.name, short(line))))?;
+    match envelope.data {
+        Some(data) => Ok(data),
+        None => Err(Error::Protocol(format!(
+            "{} failed: {}",
+            operation.name,
+            envelope
+                .errors
+                .iter()
+                .map(|e| e.message.as_str())
+                .collect::<Vec<_>>()
+                .join("; ")
+        ))),
     }
 }
 

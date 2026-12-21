@@ -216,8 +216,18 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'posts',
   ],
   // Messenger: voice messages, archiving, muting, marking chats unread,
-  // message requests, deleting chats. Next: polls, stickers.
-  messenger: ['archive', 'mute', 'markUnread', 'voice', 'requests', 'deleteChat'],
+  // message requests, deleting chats, people (search, cards, friend
+  // requests) and their current photos. Next: polls, stickers.
+  messenger: [
+    'archive',
+    'mute',
+    'markUnread',
+    'voice',
+    'requests',
+    'deleteChat',
+    'people',
+    'profilePhotos',
+  ],
   // Discord: voice messages (the page's Opus in Ogg, sent as Discord's
   // voice message), and its servers' stickers. Next: mute, markUnread, pinChats.
   discord: ['polls', 'albums', 'stickers', 'voice'],

@@ -14,6 +14,7 @@ pub mod mailbox;
 pub mod meta;
 pub mod network;
 pub mod page;
+pub mod people;
 mod push;
 pub mod session;
 mod store;

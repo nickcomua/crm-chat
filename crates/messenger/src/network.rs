@@ -21,12 +21,14 @@
 
 use crm_chat_core::{
     Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, ChatPreview, Connection,
-    LiveEvent, MediaKind, Message, NoticeGroup, PushAddress, SendOptions, Upload,
+    LiveEvent, MediaKind, Message, NoticeGroup, Person, PersonAction, PhotoPage, PushAddress,
+    SendOptions, Upload,
 };
 use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
     Archive, Backup, DeleteChats, Deletes, DialogKind, Edits, Error, LoginInput, LoginKind,
-    LoginMethod, LoginPage, MarkUnread, Mute, Network, Requests, Result, Typing, WindowLogin,
+    LoginMethod, LoginPage, MarkUnread, Mute, Network, People, ProfilePhotos, Requests, Result,
+    Typing, WindowLogin,
 };
 
 use crate::page::{valid_id, Accounts};
@@ -370,6 +372,14 @@ impl Network for Accounts {
     fn requests(&self) -> Option<&dyn Requests> {
         Some(self)
     }
+
+    fn people(&self) -> Option<&dyn People> {
+        Some(self)
+    }
+
+    fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
+        Some(self)
+    }
 }
 
 /// Deletes for this account only: the other side keeps the chat.
@@ -484,6 +494,63 @@ impl Backup for Accounts {
     }
 }
 
+/// Facebook's friends, as facebook.com's pages show them. The friend
+/// buttons are pressed on the person's tap only.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl People for Accounts {
+    async fn find_people(&self, id: &str, query: &str) -> Result<Vec<Person>> {
+        Ok(Accounts::find_people(self, id, query).await?)
+    }
+
+    async fn person(&self, id: &str, user: &str) -> Result<Person> {
+        Ok(Accounts::person(self, id, user).await?)
+    }
+
+    async fn person_of_chat(&self, id: &str, chat_id: &str) -> Result<Option<Person>> {
+        Ok(Accounts::person_of_chat(self, id, chat_id).await?)
+    }
+
+    /// Facebook's friend requests take no note.
+    async fn relate(
+        &self,
+        id: &str,
+        user: &str,
+        action: PersonAction,
+        _note: &str,
+    ) -> Result<Person> {
+        Ok(Accounts::relate(self, id, user, action).await?)
+    }
+
+    async fn people_asking(&self, id: &str) -> Result<Vec<Person>> {
+        Ok(Accounts::people_asking(self, id).await?)
+    }
+
+    async fn person_chat(&self, id: &str, user: &str) -> Result<ChatPreview> {
+        Ok(Accounts::person_chat(self, id, user).await?)
+    }
+}
+
+/// Only the current photo: the header names no others.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl ProfilePhotos for Accounts {
+    async fn profile_photos(&self, id: &str, user: &str, from: Option<&str>) -> Result<PhotoPage> {
+        Ok(Accounts::profile_photos(self, id, user, from).await?)
+    }
+
+    /// Messenger's groups have no photo pages here.
+    async fn chat_photos(
+        &self,
+        id: &str,
+        _chat_id: &str,
+        _from: Option<&str>,
+    ) -> Result<PhotoPage> {
+        valid_id(id)?;
+        Ok(PhotoPage::default())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -545,7 +612,9 @@ mod tests {
                 "markUnread",
                 "voice",
                 "requests",
-                "deleteChat"
+                "deleteChat",
+                "people",
+                "profilePhotos"
             ]
         );
         for name in [
