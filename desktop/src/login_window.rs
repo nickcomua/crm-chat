@@ -50,6 +50,14 @@ impl LoginPage {
             })
     }
 
+    /// Whether Android's window asks for the site's desktop pages, and so says
+    /// it is a desktop browser. Not to log in to Google Messages: Google
+    /// turns some embedded browsers away, and this one says what it is.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn asks_for_desktop_site(&self) -> bool {
+        self.label != crate::trait_login::GOOGLE_MESSAGES.label
+    }
+
     /// Whether a window is one of this network's logins.
     #[cfg(any(desktop, test))]
     pub(crate) fn owns(&self, label: &str) -> bool {
@@ -287,6 +295,7 @@ mod shell {
                     "title": login.title,
                     "url": login.page,
                     "sites": login.sites,
+                    "desktopSite": login.asks_for_desktop_site(),
                     "cookies": cookies.iter().map(ToString::to_string).collect::<Vec<_>>(),
                 }),
             )
