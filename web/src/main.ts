@@ -62,7 +62,7 @@ import {
   sharedItems,
 } from './linkMedia'
 import * as LinkMedia from './linkMediaUpdates'
-import { Login, LoginMethod } from './login'
+import { Login, LoginKeys, LoginMethod } from './login'
 import { loginScreen } from './loginView'
 import { mediaViewer, viewerItems } from './mediaView'
 import { AudioTrack, Message, Secret } from './message'
@@ -91,6 +91,7 @@ import { ScheduleState, initialSchedule } from './scheduled'
 import { SendOptions } from './sendOptions'
 import * as SenderSearch from './senderSearch'
 import { chatShell, folderTabs, loadingShell } from './shellView'
+import { LOGIN_KEYS, givesKeys, takesKeys } from './slackLogin'
 import {
   Account,
   MessageActions,
@@ -717,16 +718,20 @@ export const BeginLogin = Command.make(
 export const BeginNetworkLogin = Command.make(
   'BeginNetworkLogin',
   {
-    args: { network: Network, method: Schema.optional(LoginMethod) },
+    args: {
+      network: Network,
+      method: Schema.optional(LoginMethod),
+      keys: Schema.optional(LoginKeys),
+    },
   },
-  ({ network, method }) =>
+  ({ network, method, keys }) =>
     Effect.gen(function* () {
       const random = yield* SecureRandom.SecureRandom
       const id = yield* random.uuidV4()
       return yield* Effect.tryPromise(() =>
         network === 'telegram'
           ? Promise.reject(new Error('Telegram has its own login'))
-          : beginNetworkLogin(network, id, method),
+          : beginNetworkLogin(network, id, method, keys?.map(Redacted.value)),
       )
     }).pipe(
       Effect.provide(BrowserCrypto.layerSecureRandom),
@@ -3178,7 +3183,12 @@ export const update = AppDef.update({
         login: Login.Network({ network, ...way }),
         error: '',
       })
-      if (model.fixturePreview || !canLogIn(model, network)) {
+      // Slack's login begins once the person has given its keys.
+      if (
+        model.fixturePreview ||
+        !canLogIn(model, network) ||
+        takesKeys(network)
+      ) {
         return next
       }
       const begin = next
@@ -3199,6 +3209,36 @@ export const update = AppDef.update({
       return next
     }
     return startLogin(next, true)
+  },
+  UpdatedLoginKey: ($, { place, value }) => {
+    const { login } = $.model
+    if (login._tag !== 'Network' || !takesKeys(login.network)) {
+      return $
+    }
+    const keys = Array.makeBy(LOGIN_KEYS, index =>
+      index === place ? value : (login.keys?.[index] ?? Redacted.make('')),
+    )
+    return $.evolve({ login: Login.Network({ ...login, keys }), error: '' })
+  },
+  SubmittedLoginKeys: $ => {
+    const { model } = $
+    const { login } = model
+    if (
+      model.fixturePreview ||
+      model.status === 'Busy' ||
+      login._tag !== 'Network' ||
+      !canLogIn(model, login.network) ||
+      !givesKeys(login)
+    ) {
+      return $
+    }
+    const { network, keys } = login
+    return $.evolve({ status: 'Busy', error: '' }).run(
+      BeginNetworkLogin.make({
+        network,
+        ...(keys === undefined ? {} : { keys }),
+      }),
+    )
   },
   ClickedCancel: $ => {
     const { model } = $

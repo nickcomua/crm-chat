@@ -157,6 +157,7 @@
           # Non-Rust files the crates compile in (include_str!/include_bytes!).
           ./crates/webpush/tests/vectors.json
           ./crates/mock-network/samples
+          ./crates/slack/src/emoji.tsv
           ./crates/chrome-net/tests/fixtures
         ];
         src = pkgs.lib.fileset.toSource {
@@ -241,7 +242,7 @@
               cargo test --no-run -p crm-chat-integration-desktop --locked
               cargo build -p crm-chat-integration-desktop --locked
               cargo test --no-run -p crm-chat-network -p crm-chat-webpush -p crm-chat-chrome-net -p crm-chat-integration-networks --locked
-              cargo test --no-run -p crm-chat-account-kit -p crm-chat-gmessages -p crm-chat-gchat --features crm-chat-account-kit/testing --locked
+              cargo test --no-run -p crm-chat-account-kit -p crm-chat-gmessages -p crm-chat-gchat -p crm-chat-slack --features crm-chat-account-kit/testing --locked
             '';
           });
         # What the desktop app and the Android library compile: everything
@@ -259,6 +260,7 @@
           ./crates/account-kit
           ./crates/gmessages
           ./crates/gchat
+          ./crates/slack
           ./crates/linkmedia
           ./crates/chrome-net
           ./third_party/tdlib-rs
@@ -680,6 +682,7 @@
                 ./crates/account-kit
                 ./crates/gmessages
                 ./crates/gchat
+                ./crates/slack
                 ./crates/webpush
                 ./integration/networks
                 # The networks the network half runs (its registry).
@@ -692,6 +695,8 @@
                 ./web/src/generated/core.ts
                 # crm-chat-network's vocabulary test reads the page's list.
                 ./web/src/networks.ts
+                # What the page has people make their Slack app from.
+                ./web/src/slackManifest.json
                 # Web Push test vectors; the scenarios the harness binds.
                 ./crates/webpush/tests/vectors.json
                 ./crates/chrome-net/tests/fixtures
@@ -713,7 +718,7 @@
               cargo test -p crm-chat-network -p crm-chat-webpush -p crm-chat-chrome-net -p crm-chat-integration-networks --locked
               # The account kit and the networks on it, each against a fake of its
               # service (Signal is not among them: docs/plans/new-networks.md).
-              cargo test -p crm-chat-account-kit -p crm-chat-gmessages -p crm-chat-gchat --features crm-chat-account-kit/testing --locked
+              cargo test -p crm-chat-account-kit -p crm-chat-gmessages -p crm-chat-gchat -p crm-chat-slack --features crm-chat-account-kit/testing --locked
             '';
             installPhaseCommand = ''
               mkdir -p $out

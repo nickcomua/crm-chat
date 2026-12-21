@@ -2068,19 +2068,25 @@ export const pollAccount = async (id: string): Promise<AuthResult> =>
  *
  * `method` picks the way in where the network has more than one (Discord's
  * QR code or its login window); without it the shell begins the network's
- * first.
+ * first. `keys` are the way in where the network's site gives the person
+ * keys for this app (Slack).
  */
 export const beginNetworkLogin = async (
   network: Exclude<Network, 'telegram'>,
   id: string,
   method?: LoginMethod,
+  keys?: ReadonlyArray<string>,
 ): Promise<AuthResult> => {
   accountNetworks.set(id, network)
   return decodeAuth(
     await accountCall(
       id,
       'begin_login',
-      method === undefined ? {} : { method: { _tag: method } },
+      keys !== undefined
+        ? { method: { _tag: 'Keys', keys } }
+        : method === undefined
+          ? {}
+          : { method: { _tag: method } },
     ),
   )
 }

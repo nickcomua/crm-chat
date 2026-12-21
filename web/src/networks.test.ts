@@ -33,6 +33,7 @@ import {
 } from './networks'
 import { byOrder } from './overlays'
 import { RecordButton } from './recordButton'
+import { SLACK_APP_PAGE } from './slackLogin'
 import type { Account } from './telegram'
 import { isRead } from './threadView'
 
@@ -639,6 +640,43 @@ describe('Add account', () => {
         .expect(HtmlLocator.role('status'))
         .toHaveText('Log in to Google in the window that opened.')
     }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('Slack begins its login once both keys are given', () => {
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(
+        UiStruct.evolve(adding(true), {
+          networks: () => ['telegram', 'slack'] as const,
+          login: () => Login.Choosing(),
+        }),
+      )
+        .click(HtmlLocator.role('button', { name: 'Slack' }))
+        .expect(HtmlLocator.role('region', { name: 'Slack login' }))
+        .toHaveText(/Experimental: not yet tested.*connections:write/)
+        .expect(HtmlLocator.role('link', { name: /Make the app/ }))
+        .toHaveAttribute('href', SLACK_APP_PAGE)
+        .expect(HtmlLocator.role('button', { name: 'Log in' }))
+        .toHaveAttribute('disabled')
+        .type(HtmlLocator.label('App-Level Token'), 'xapp-1')
+        .type(HtmlLocator.label('User OAuth Token'), 'xoxp-1')
+        .click(HtmlLocator.role('button', { name: 'Log in' }))
+        .resolve(
+          BeginNetworkLogin,
+          Message.FailedAuthenticate({
+            error: 'Slack does not take this User OAuth Token (xoxp-)',
+            sourceId: '',
+          }),
+        )
+        // What was typed stays, to be put right.
+        .expect(HtmlLocator.role('button', { name: 'Log in' }))
+        .toHaveAttribute('disabled', false)
+    }).pipe(Effect.scoped, Effect.runSync)
+    // The description fits in the link whole.
+    const given = new URL(SLACK_APP_PAGE).searchParams.get('manifest_json')
+    expect(JSON.parse(given ?? '')).toMatchObject({
+      settings: { socket_mode_enabled: true },
+    })
   })
 
   test('Telegram goes to its login', () => {

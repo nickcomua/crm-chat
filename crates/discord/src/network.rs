@@ -71,7 +71,7 @@ impl Network for Accounts {
         match method {
             LoginMethod::Qr => Ok(Accounts::begin_login(self, id).await?),
             LoginMethod::Window => Ok(AuthStep::Window { id: id.to_owned() }),
-            LoginMethod::Phone { .. } => Err(Error::new(
+            LoginMethod::Phone { .. } | LoginMethod::Keys { .. } => Err(Error::new(
                 "Discord logs in with a QR code or on Discord's own page",
             )),
         }

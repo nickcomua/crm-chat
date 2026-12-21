@@ -13,6 +13,7 @@ members = [
     "crates/signal",
     "crates/gmessages",
     "crates/gchat",
+    "crates/slack",
     "crates/linkmedia",
     "crates/network",
     "crates/mock-network",

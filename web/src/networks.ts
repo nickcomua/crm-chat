@@ -20,6 +20,7 @@ export const NETWORKS = [
   'signal',
   'googlemessages',
   'googlechat',
+  'slack',
   'tiktok',
 ] as const satisfies ReadonlyArray<CoreNetwork>
 
@@ -41,6 +42,7 @@ export const networkName: Readonly<Record<Network, string>> = {
   signal: 'Signal',
   googlemessages: 'Google Messages',
   googlechat: 'Google Chat',
+  slack: 'Slack',
   tiktok: 'TikTok',
 }
 
@@ -54,6 +56,7 @@ const EXPERIMENTAL: ReadonlyArray<Network> = [
   'signal',
   'googlemessages',
   'googlechat',
+  'slack',
 ]
 
 /** Whether a network's client is not yet tried with a real account. */
@@ -162,6 +165,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   googlemessages: ['voice', 'mute', 'archive'],
   // Google Chat: text, files, reactions, edits and deletes.
   googlechat: [],
+  // Slack: files and voice messages; muting is this device's own.
+  slack: ['voice', 'mute'],
   // TikTok: text, replies and reactions. The client cannot send photos,
   // videos, files or voice messages yet: the shell says so
   // (crates/tiktok/src/page.rs). Next: those, then mute, pinChats, stickers.

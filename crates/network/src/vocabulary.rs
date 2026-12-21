@@ -69,6 +69,7 @@
 //! | `loginCode` | `LoginKind::Code` in [`Network::login_kinds`] | |
 //! | `loginPassword` | `LoginKind::Password` in [`Network::login_kinds`] | |
 //! | `loginWindow` | `LoginKind::Window` in [`Network::login_kinds`] | |
+//! | `loginKeys` | `LoginKind::Keys` in [`Network::login_kinds`] | |
 //!
 //! Four names are not the network's but the test run's ([`TEST_ONLY`]):
 //! `secondSession` (the run has a second session of A, "A elsewhere"),
@@ -149,6 +150,7 @@ pub const LOGIN_QR: &str = "loginQr";
 pub const LOGIN_CODE: &str = "loginCode";
 pub const LOGIN_PASSWORD: &str = "loginPassword";
 pub const LOGIN_WINDOW: &str = "loginWindow";
+pub const LOGIN_KEYS: &str = "loginKeys";
 
 /// Test-only: the run has a second session of A ("A elsewhere").
 pub const SECOND_SESSION: &str = "secondSession";
@@ -170,7 +172,7 @@ pub const TEST_ONLY: [&str; 4] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 58] = [
+pub const ALL: [&str; 59] = [
     EDIT,
     DELETE,
     DELETE_CHAT,
@@ -229,6 +231,7 @@ pub const ALL: [&str; 58] = [
     LOGIN_CODE,
     LOGIN_PASSWORD,
     LOGIN_WINDOW,
+    LOGIN_KEYS,
 ];
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
@@ -260,7 +263,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 58] = [
+        let pairs: [(&'static str, bool); 59] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (DELETE_CHAT, network.delete_chats().is_some()),
@@ -327,6 +330,7 @@ impl Capabilities {
             (LOGIN_CODE, logins.contains(&LoginKind::Code)),
             (LOGIN_PASSWORD, logins.contains(&LoginKind::Password)),
             (LOGIN_WINDOW, logins.contains(&LoginKind::Window)),
+            (LOGIN_KEYS, logins.contains(&LoginKind::Keys)),
         ];
         Self(
             pairs

@@ -14,6 +14,7 @@ import { networkIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { NETWORKS, type Network, isExperimental, networkName } from './networks'
+import { slackLogin } from './slackLogin'
 
 type OtherNetwork = Exclude<Network, 'telegram'>
 
@@ -231,6 +232,7 @@ const loginViews: { readonly [N in OtherNetwork]?: LoginView } = {
   signal: signalLogin,
   googlemessages: googleMessagesLogin,
   googlechat: windowLogin('Google'),
+  slack: slackLogin,
   messenger: windowLogin('Facebook'),
   instagram: windowLogin('Instagram'),
   tiktok: windowLogin(

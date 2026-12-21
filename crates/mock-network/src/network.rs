@@ -626,6 +626,7 @@ impl Network for MockNetwork {
                 LoginMethod::Qr => state.begin_login(id, "qr"),
                 LoginMethod::Phone { .. } => state.begin_login(id, "code"),
                 LoginMethod::Window => state.begin_login(id, "window"),
+                LoginMethod::Keys { .. } => return Err(Error::unsupported("loginKeys")),
             })
         })
     }

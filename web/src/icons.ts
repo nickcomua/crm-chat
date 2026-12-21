@@ -402,6 +402,13 @@ const networkGlyphs: Readonly<Record<Network, Glyph>> = {
       },
     ],
   },
+  // A channel's sign.
+  slack: {
+    viewBox: '0 0 24 24',
+    parts: [
+      { d: 'M9.8 3.8 7.4 20.2M16.6 3.8l-2.4 16.4M4.2 9h16.4M3.4 15h16.4', ring: true },
+    ],
+  },
   // A music note.
   tiktok: {
     viewBox: '0 0 24 24',
