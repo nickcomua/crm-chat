@@ -2,34 +2,58 @@
 // with the dispatcher (src/dispatch.rs).
 include!("src/contract.rs");
 
-/// The commands written out below, and `<network>_<command>` for every
-/// contract command of every network that may be registered: the
-/// dispatcher answers those once a network is on the trait, and
-/// `dispatch::allow` grants them to the window then. In a test build
-/// (`mock-network`), the mock's and the test-only commands too.
-fn commands(listed: &[&'static str]) -> &'static [&'static str] {
-    let mut all = listed.to_vec();
-    for network in NETWORKS {
-        for command in COMMANDS {
-            let name = format!("{network}_{command}");
-            if !all.contains(&name.as_str()) {
-                all.push(Box::leak(name.into_boxed_str()));
-            }
-        }
-    }
+/// Writes the app's permissions and returns the pattern they are found by:
+/// `allow-<command>` for each command `listed` below, and one
+/// `<network>-contract` with every contract command of a network that may be
+/// registered. The dispatcher answers those once a network is on the trait,
+/// and `dispatch::allow` grants the permission to the window then. In a
+/// test build (`mock-network`), the test-only commands too.
+///
+/// Written here, not by `AppManifest::commands`: that makes two permissions
+/// for each command of each network, and `generate_context!` puts them all in
+/// one function. With thousands of them the compiler took over 20 GB and more
+/// than ten minutes for it.
+fn permissions(listed: &[&str]) -> &'static str {
+    use std::fmt::Write;
     #[cfg(feature = "mock-network")]
-    all.extend([
-        "test_shown_notices",
-        "test_shown_reminders",
-        "test_advance_clock",
-    ]);
-    all.leak()
+    let listed = [
+        listed,
+        &[
+            "test_shown_notices",
+            "test_shown_reminders",
+            "test_advance_clock",
+        ],
+    ]
+    .concat();
+    let mut toml = String::new();
+    for command in listed {
+        let name = command.replace('_', "-");
+        let _ = writeln!(
+            toml,
+            "[[permission]]\nidentifier = \"allow-{name}\"\ncommands.allow = [\"{command}\"]\n"
+        );
+    }
+    for network in NETWORKS {
+        let all: Vec<String> = COMMANDS
+            .iter()
+            .map(|command| format!("{network}_{command}"))
+            .collect();
+        let _ = writeln!(
+            toml,
+            "[[permission]]\nidentifier = \"{network}-contract\"\ncommands.allow = {all:?}\n"
+        );
+    }
+    let out = std::env::var("OUT_DIR").expect("cargo sets OUT_DIR");
+    let folder = std::path::Path::new(&out).join("app-permissions");
+    std::fs::create_dir_all(&folder).expect("the permissions' folder");
+    std::fs::write(folder.join("commands.toml"), toml).expect("the app's permissions");
+    folder.join("*.toml").display().to_string().leak()
 }
 
 fn main() {
     println!("cargo:rerun-if-changed=src/contract.rs");
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
-        tauri_build::AppManifest::new().commands(commands(&[
+        tauri_build::AppManifest::new().permissions_path_pattern(permissions(&[
             "telegram_begin_login",
             "telegram_submit_code",
             "telegram_submit_password",

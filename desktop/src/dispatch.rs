@@ -160,6 +160,7 @@ pub(crate) fn registered() -> Option<&'static Registry> {
 }
 
 /// The permission that lets the page call `command`.
+#[cfg(feature = "mock-network")]
 fn permission(command: &str) -> String {
     format!("allow-{}", command.replace('_', "-"))
 }
@@ -179,10 +180,9 @@ pub(crate) fn allow(app: &tauri::AppHandle) -> tauri::Result<()> {
             );
             continue;
         }
-        for command in COMMANDS {
-            capability = capability.permission(permission(&format!("{name}_{command}")));
-            any = true;
-        }
+        // Every contract command of the network (`build.rs`).
+        capability = capability.permission(format!("{name}-contract"));
+        any = true;
     }
     #[cfg(feature = "mock-network")]
     for command in crate::mock::TEST_COMMANDS {

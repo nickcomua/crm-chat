@@ -1,3 +1,7 @@
+// The networks' futures end up here, whatsapp-rust's downloads the deepest:
+// the compiler needs more than the default limit to prove them `Send`.
+#![recursion_limit = "256"]
+
 use std::future::Future;
 use std::pin::Pin;
 
