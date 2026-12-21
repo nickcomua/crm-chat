@@ -41,7 +41,8 @@ pub const PAGE_LASTS: Duration = Duration::from_secs(24 * 60 * 60);
 pub const LOOK_FIRST: Duration = Duration::from_secs(5 * 60);
 pub const LOOK_LAST: Duration = Duration::from_secs(20 * 60 * 60);
 
-const FILE: &str = "pace.json";
+/// In the account's folder.
+pub const FILE: &str = "pace.json";
 
 /// Something the person has to do on the network's own site.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -4,7 +4,12 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
-import { emptyListText, encryptedChat, troublesIn } from './accountTrouble'
+import {
+  connectionLine,
+  emptyListText,
+  encryptedChat,
+  troublesIn,
+} from './accountTrouble'
 import { LiveEvent } from './chatFace'
 import { OpenLink, TryAgain } from './commands'
 import { App, type Model, initialModel } from './main'
@@ -77,8 +82,9 @@ test('an account its network paused offers the page, and to look again', () => {
     s.given(asked)
       .expect(HtmlLocator.role('status', { name: 'Chats not loaded' }))
       .toHaveText(/Confirm it first\./)
+      // The other account is connected; this one is named above.
       .expect(HtmlLocator.role('status', { name: 'Connection' }))
-      .toHaveText(/^Paused$/)
+      .toBeAbsent()
       .click(HtmlLocator.role('button', { name: 'Open Messenger' }))
       .expectExact(OpenLink)
       .resolve(OpenLink, quiet)
@@ -86,6 +92,11 @@ test('an account its network paused offers the page, and to look again', () => {
       .expectExact(TryAgain)
       .resolve(TryAgain, quiet)
   }).pipe(Effect.scoped, Effect.runSync)
+  // With no other account, the connection's line is about this one.
+  expect(connectionLine({ ...asked, accounts: [messenger] })).toEqual({
+    text: 'Paused',
+    ended: true,
+  })
   // It is over: the page's address goes with the text.
   const over = told(asked, [LiveEvent.Trouble({ text: '' })])
   expect(over.actionPages).toEqual({})
@@ -114,7 +125,7 @@ test('an account logged out behind the selected one is named', () => {
   expect(troublesIn(out, undefined)).toEqual([
     {
       id: 'f',
-      text: 'Messenger: Logged out. Remove the account and log in again.',
+      text: 'Messenger: Logged out. Log in again under Accounts in the menu.',
     },
   ])
 })

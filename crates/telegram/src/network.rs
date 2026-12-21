@@ -90,6 +90,19 @@ struct Ghost {
 }
 
 impl Telegram {
+    /// A login's step for the page: in the app a login of a user already
+    /// here renews that account (`renewal.rs`).
+    async fn settled(
+        &self,
+        id: &str,
+        step: std::result::Result<AuthStep, String>,
+    ) -> Result<AuthStep> {
+        if self.only.is_some() {
+            return Ok(step?);
+        }
+        Ok(self.client.renew_login(id, step).await?)
+    }
+
     /// Every account in the client's root.
     pub fn new(client: Arc<Client>, api_id: i32, api_hash: impl Into<String>) -> Self {
         Self {
@@ -191,16 +204,12 @@ impl Network for Telegram {
 
     async fn begin_login(&self, id: &str, method: LoginMethod) -> Result<AuthStep> {
         self.own(id);
-        Ok(match method {
-            LoginMethod::Qr => {
-                self.client
-                    .begin_qr(id, self.api_id, &self.api_hash)
-                    .await?
-            }
+        let step = match method {
+            LoginMethod::Qr => self.client.begin_qr(id, self.api_id, &self.api_hash).await,
             LoginMethod::Phone { phone } => {
                 self.client
                     .begin_phone(id, self.api_id, &self.api_hash, &phone)
-                    .await?
+                    .await
             }
             LoginMethod::Window => {
                 return Err(Error::new("Telegram has no login window"));
@@ -208,18 +217,21 @@ impl Network for Telegram {
             LoginMethod::Keys { .. } => {
                 return Err(Error::new("Telegram takes no keys"));
             }
-        })
+        };
+        self.settled(id, step).await
     }
 
     async fn submit(&self, id: &str, input: LoginInput) -> Result<AuthStep> {
-        Ok(match input {
-            LoginInput::Code { code } => self.client.submit_code(id, &code).await?,
-            LoginInput::Password { password } => self.client.submit_password(id, &password).await?,
-        })
+        let step = match input {
+            LoginInput::Code { code } => self.client.submit_code(id, &code).await,
+            LoginInput::Password { password } => self.client.submit_password(id, &password).await,
+        };
+        self.settled(id, step).await
     }
 
     async fn poll(&self, id: &str) -> Result<AuthStep> {
-        Ok(self.client.poll(id).await?)
+        let step = self.client.poll(id).await;
+        self.settled(id, step).await
     }
 
     async fn connection(&self, id: &str) -> Result<Connection> {

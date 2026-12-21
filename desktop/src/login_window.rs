@@ -84,7 +84,7 @@ impl LoginPage {
     }
 
     /// Notes whom the login of account `id` is for; `None`: anyone.
-    fn expect(&self, id: &str, user: Option<String>) {
+    pub(crate) fn expect(&self, id: &str, user: Option<String>) {
         let mut all = FOR_USER.lock().unwrap_or_else(PoisonError::into_inner);
         match user {
             Some(user) => all.insert(self.label(id), user),

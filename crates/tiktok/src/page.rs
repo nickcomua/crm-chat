@@ -24,6 +24,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use crm_chat_core as core;
+use crm_chat_network::renewal;
 use tokio::sync::Mutex;
 
 use crate::web::{Browser, Jar};
@@ -54,6 +55,8 @@ pub struct Accounts {
     root: PathBuf,
     site: Arc<Site>,
     open: Mutex<HashMap<String, Arc<Live>>>,
+    /// Logins are taken in one at a time (`finish_login`).
+    adopting: Mutex<()>,
 }
 
 /// An account id as the page makes them (a UUID): letters, digits, `-` and
@@ -83,7 +86,7 @@ fn plain(error: &Error) -> String {
     match error {
         Error::Http(_) | Error::WebSocket(_) => "TikTok could not be reached. Try again".into(),
         Error::LoggedOut | Error::NoSession => {
-            "TikTok logged this account out. Remove it and log in again".into()
+            "TikTok logged this account out. Log in again under Accounts".into()
         }
         Error::Verification(_) => {
             "TikTok wants you to verify this account. Open TikTok and confirm it is you, then try again".into()
@@ -101,7 +104,7 @@ impl Accounts {
     }
 
     fn on(root: impl Into<PathBuf>, site: Site) -> Self {
-        Accounts { root: root.into(), site: Arc::new(site), open: Mutex::new(HashMap::new()) }
+        Accounts { root: root.into(), site: Arc::new(site), open: Mutex::new(HashMap::new()), adopting: Mutex::new(()) }
     }
 
     async fn live(&self, id: &str) -> Result<Arc<Live>, String> {
@@ -149,9 +152,11 @@ impl Accounts {
     }
 
     /// Makes the login window's session account `id`, once TikTok confirms
-    /// who it is, and opens it.
+    /// who it is, and opens it. A login of a user already here renews that
+    /// account ([`Accounts::renew`]).
     pub async fn finish_login(&self, id: &str, login: WindowLogin) -> Result<core::AuthStep, String> {
         valid_id(id)?;
+        let _one = self.adopting.lock().await;
         let dir = self.root.join(id);
         let saved = async {
             login::import_browser(&dir, login.browser, login.cookies).await?;
@@ -169,7 +174,61 @@ impl Accounts {
             self.logout(id).await?;
             return Err(plain(&error));
         }
-        Ok(core::AuthStep::Authorized { account: self.show(id).await?.account() })
+        let account = match self.renew(id).await {
+            Ok(Some(renewed)) => renewed,
+            Ok(None) => self.show(id).await?.account(),
+            Err(error) => {
+                self.logout(id).await?;
+                return Err(error);
+            }
+        };
+        Ok(core::AuthStep::Authorized { account })
+    }
+
+    /// Puts the login just saved as `login` in the place of the account of
+    /// the same user, when there is one (`crm_chat_network::renewal`). TikTok
+    /// has confirmed the login by now, so nothing is left to fail but this
+    /// device's own files; if they do, the account keeps the session it had.
+    ///
+    /// The replaced session is not ended at TikTok, as `logout` does not end
+    /// one either: both logins can come from the same browser window, whose
+    /// device cookies they share, and TikTok answers what it finds odd with a
+    /// check. It is listed at TikTok under "Manage devices".
+    async fn renew(&self, login: &str) -> Result<Option<core::Account>, String> {
+        let from = self.root.join(login);
+        let mut session = Session::load(&from).map_err(|e| plain(&e))?;
+        let mut open = self.open.lock().await;
+        let kept = open.values().map(|live| live.kept());
+        let Some(id) = renewal::renews(kept, login, &session.me.user_id) else {
+            return Ok(None);
+        };
+        if let Some(live) = open.remove(&id) {
+            live.stop().await;
+            live.save();
+        }
+        drop(open);
+        let dir = self.root.join(&id);
+        let taken = renewal::Before::read(&dir, &[crate::session::FILE, LOGGED_OUT]).and_then(|before| {
+            // The inbox is read on from where this device was.
+            if let Ok(old) = Session::load(&dir) {
+                session.cursors = old.cursors;
+            }
+            match session.save(&dir) {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(dir.join(LOGGED_OUT));
+                    Ok(())
+                }
+                Err(error) => {
+                    tracing::warn!("tiktok: login: {error}");
+                    before.put_back()?;
+                    Err(std::io::Error::other("the new login could not be saved"))
+                }
+            }
+        });
+        let live = self.show(&id).await?;
+        taken.map_err(|e| e.to_string())?;
+        let _ = tokio::fs::remove_dir_all(&from).await;
+        Ok(Some(live.account()))
     }
 
     /// Where a login stands: the account once it is open.

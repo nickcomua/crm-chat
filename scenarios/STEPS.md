@@ -185,7 +185,7 @@ Given, where it waits for that state.
 | `A joins the channel {text}` / `A leaves the channel {text}` | `Joining` join / leave | Join channel / the chat menu's Leave channel |
 | `A comments {text} on {msg}` | `Comments` | Leave a comment, type, send |
 | `A accepts the request from B` | accept through the `requests` capability | the requests list, Accept |
-| `A logs out` | `logout(A)` | the menu's Log out |
+| `A logs out` | `logout(A)` | Log out under Accounts in the menu |
 
 ## A: login
 

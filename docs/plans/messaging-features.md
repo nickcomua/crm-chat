@@ -82,9 +82,10 @@ after reconnecting.
   `setChatMessageAutoDeleteTime`; a refusal puts the old timer back with a
   notice.
 - Calls are not implemented: the header's Call button says so in a notice.
-- The menu's Log out asks first, then calls TDLib's `logOut`, which deletes
-  the account's TDLib data. The account leaves the page, which shows another
-  signed-in account, or the login card (with a QR code) when none is left.
+- Log out, in the account's row under Accounts (Settings' account manager,
+  `web/src/accountManager.ts`), asks first, then calls TDLib's `logOut`,
+  which deletes the account's TDLib data. The account leaves the page, which
+  shows the login card (with a QR code) when none is left.
   The account's directory stays with TDLib's data gone, so a restart opens
   it, finds no session and leaves it out.
 

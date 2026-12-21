@@ -56,8 +56,9 @@ and what it leaves out.
   Add account starts from a clean browser, and so does an account that was
   removed: removing it deletes its cookies. The login of somebody else in a
   window opened with `again` is refused.
-- The page's part is `beginNetworkLogin(network, id, method, again)`. No
-  button passes `again` yet: that is "Log in again" in the account manager.
+- "Log in again" in Settings' accounts passes `again`, and so does trying
+  that login once more. The login then renews the account in place
+  (`crates/network/src/renewal.rs`), with the new session's cookies.
 
 ## Discord
 

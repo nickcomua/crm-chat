@@ -379,7 +379,10 @@ test('logging out forgets what the account had put off', () => {
     expect(pendingArgs(s, 'ChangeLater')).toEqual([
       { change: { _tag: 'LoggedOut', account: 'a' } },
     ])
-    s.resolve(ChangeLater, nothing).resolve(BeginLogin, quiet)
+    s.resolve(ChangeLater, nothing).resolve(
+      BeginLogin,
+      Message.FailedAuthenticate({ error: 'offline', sourceId: '' }),
+    )
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

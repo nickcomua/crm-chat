@@ -1,6 +1,7 @@
 import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
+import { accountMessages } from './accountManagerSchema'
 import { activityMessages } from './activity'
 import { attachMessages } from './attach'
 import { backupMessages } from './backupSchema'
@@ -100,6 +101,7 @@ export const Message = UiSchema.TaggedEnum({
   ...backupMessages,
   // A new session for native notifications (cloneLogin.ts).
   ...cloneMessages,
+  ...accountMessages,
   UpdatedPhone: { value: Secret },
   ClickedCountry: {},
   SelectedCountry: { iso: Schema.String },
@@ -127,7 +129,6 @@ export const Message = UiSchema.TaggedEnum({
   UpdatedLoginKey: { place: Schema.Number, value: Secret },
   SubmittedLoginKeys: {},
   ClickedCancel: {},
-  SelectedAccount: { id: Schema.String },
   ClickedRefresh: {},
   ClickedChat: { id: Schema.String },
   // A tapped notification asks the page to open its chat (Android).
@@ -191,7 +192,7 @@ export const Message = UiSchema.TaggedEnum({
   DeletedChat: { accountId: Schema.String, chatId: Schema.String },
   FailedDeleteChat: { error: Schema.String },
   // The menu's Log out, for the account shown: the dialog and the result.
-  ClickedLogOut: {},
+  ClickedLogOut: { accountId: Schema.String },
   ConfirmedLogOut: {},
   ClosedLogOutDialog: {},
   LoggedOut: { accountId: Schema.String },
@@ -421,6 +422,7 @@ export const Message = UiSchema.TaggedEnum({
   // Telegram's search: chats and messages, and within the open chat.
   SearchPaused: { query: Schema.String },
   FoundChats: {
+    accountId: Schema.String,
     query: Schema.String,
     chats: Schema.Array(
       Schema.Struct({ face: StoredFace, global: Schema.Boolean }),

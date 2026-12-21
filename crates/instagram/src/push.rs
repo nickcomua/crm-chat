@@ -82,7 +82,7 @@ use crate::model::{Chat, ChatKind};
 use crate::store::{read_json, write_private};
 use crate::{Client, Error, ORIGIN};
 
-const ADDRESS_FILE: &str = "push.json";
+pub(crate) const ADDRESS_FILE: &str = "push.json";
 const REGISTER_PATH: &str = "/api/v1/web/push/register/";
 /// `PushTokenDeviceType.WEB_VAPID`, what the web page registers as.
 const DEVICE_TYPE: &str = "web_vapid";

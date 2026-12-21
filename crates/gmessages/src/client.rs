@@ -106,6 +106,12 @@ pub struct GoogleMessages {
 
 #[async_trait]
 impl Protocol for GoogleMessages {
+    /// Google Messages does not say whose phone was paired: two phones look
+    /// alike, so a second pairing is always an account of its own.
+    fn user(&self, _dir: &Path, _identity: &Identity) -> String {
+        String::new()
+    }
+
     fn network(&self) -> crm_chat_core::Network {
         crm_chat_core::Network::GoogleMessages
     }

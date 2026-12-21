@@ -207,6 +207,17 @@ mod tests {
     }
 
     #[test]
+    fn a_login_from_an_accounts_browser_is_for_its_person_only() {
+        LOGIN.expect("again", Some("1001".to_owned()));
+        assert!(LOGIN.is_for("again", "1001").is_ok());
+        assert!(LOGIN.is_for("again", "2002").is_err());
+        // Add account is for anyone, also under an id used before.
+        assert!(LOGIN.is_for("new", "2002").is_ok());
+        LOGIN.expect("again", None);
+        assert!(LOGIN.is_for("again", "2002").is_ok());
+    }
+
+    #[test]
     fn the_login_window_shows_instagram_only() {
         assert!(LOGIN.allows(&url(LOGIN_PAGE)));
         assert!(LOGIN.allows(&url("https://instagram.com/")));

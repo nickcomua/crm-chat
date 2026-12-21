@@ -32,6 +32,7 @@ const settings = (extra: Partial<Model> = {}): Model => ({
     androidApp: () => true,
     inApp: () => true,
     settingsOpen: () => true,
+    settingsTab: () => 'Accounts' as const,
     settings: current => ({ ...current, nativePush: true }),
   }),
   ...extra,

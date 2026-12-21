@@ -182,6 +182,9 @@ fn shape() -> Result<(), String> {
                 kind: crm_chat_telegram::ChatKind::Channel,
             },
         ],
+        user: "7".to_owned(),
+        handle: String::new(),
+        added: 0,
     };
     crm_chat_telegram::require_desktop_authorized(&account)?;
     println!("authorized shape: pass");
@@ -1624,6 +1627,9 @@ mod tests {
             title: "Ada".to_owned(),
             network: crm_chat_telegram::Network::Telegram,
             chats: Vec::new(),
+            user: "7".to_owned(),
+            handle: String::new(),
+            added: 0,
         };
         assert_eq!(
             require_listed_chats(&account).expect_err("empty list"),
@@ -1642,6 +1648,9 @@ mod tests {
                 title: "Ada".to_owned(),
                 kind: crm_chat_telegram::ChatKind::Dialog,
             }],
+            user: "7".to_owned(),
+            handle: String::new(),
+            added: 0,
         };
         require_listed_chats(&account).expect("chat list");
     }

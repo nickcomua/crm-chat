@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use crm_chat_core as core;
 use crm_chat_core::{AuthStep, Connection, LiveEvent, Sending, Upload};
 use crm_chat_network::pace::{self, Pacer};
+use crm_chat_network::renewal;
 use crm_chat_network::{Error, LoginMethod, Result, WindowLogin};
 use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
@@ -70,6 +71,8 @@ pub struct Accounts<P> {
     root: PathBuf,
     live: Mutex<HashMap<String, Arc<Live>>>,
     logins: Mutex<HashMap<String, Login>>,
+    /// The logins that renewed an account here, by the id each had.
+    renewed: Mutex<HashMap<String, String>>,
     /// Opening, logging in and out happen one at a time.
     gate: tokio::sync::Mutex<()>,
 }
@@ -180,6 +183,7 @@ impl<P: Protocol> Accounts<P> {
             root: root.into(),
             live: Mutex::default(),
             logins: Mutex::default(),
+            renewed: Mutex::default(),
             gate: tokio::sync::Mutex::default(),
         }
     }
@@ -269,6 +273,9 @@ impl<P: Protocol> Accounts<P> {
                     title: chat.title,
                 })
                 .collect(),
+            user: self.protocol.user(live.hub.dir(), live.hub.identity()),
+            handle: String::new(),
+            added: renewal::added(live.hub.dir()),
         })
     }
 
@@ -276,6 +283,7 @@ impl<P: Protocol> Accounts<P> {
 
     pub async fn restore(&self) -> Result<Vec<core::Account>> {
         let _gate = self.gate.lock().await;
+        self.finish_renewals();
         let mut accounts = Vec::new();
         for id in self.saved() {
             // One broken account does not hide the others.
@@ -289,8 +297,107 @@ impl<P: Protocol> Accounts<P> {
 
     pub async fn load_account(&self, id: &str) -> Result<core::Account> {
         let _gate = self.gate.lock().await;
+        if self.live(id).is_err() {
+            self.finish_renewals();
+        }
         let live = self.start(id).await?;
         self.account(id, &live)
+    }
+
+    /// Renewals the app's end cut short: a session on its way out comes
+    /// back, and one that was replaced is ended.
+    fn finish_renewals(&self) {
+        let Ok(entries) = std::fs::read_dir(&self.root) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if let Err(error) = crate::renewal::swap_back(&entry.path()) {
+                tracing::warn!("a replaced login did not come back: {error}");
+            }
+            let replaced = entry.path().join(crate::renewal::REPLACED);
+            if replaced.is_dir() {
+                self.end_replaced(replaced);
+            }
+        }
+    }
+
+    /// The account of `user` that the login `login` renews.
+    fn renews(&self, login: &str, user: &str) -> Option<String> {
+        let kept = self.saved().into_iter().filter_map(|id| {
+            let dir = self.dir(&id).ok()?;
+            let identity = files::read_json::<Identity>(&dir, ACCOUNT_FILE).ok()??;
+            let works = self.live(&id).is_ok_and(|live| {
+                !matches!(
+                    live.hub.state().connection,
+                    Connection::LoggedOut | Connection::Refused
+                )
+            });
+            Some(renewal::Kept {
+                user: self.protocol.user(&dir, &identity),
+                works,
+                added: renewal::added(&dir),
+                id,
+            })
+        });
+        renewal::renews(kept, login, user)
+    }
+
+    /// Puts the finished login `login` in the place of account `id`'s. One
+    /// that does not open leaves the account the session it had.
+    async fn renew(&self, login: &str, id: &str) -> Result<Arc<Live>> {
+        let (dir, from) = (self.dir(id)?, self.dir(login)?);
+        let old = lock(&self.live).remove(id);
+        if let Some(old) = old {
+            Self::stop(&old).await;
+        }
+        let opened = match crate::renewal::swap(&dir, &from) {
+            Ok(()) => self.start(id).await,
+            Err(error) => Err(failed("The new login could not be saved", error)),
+        };
+        let live = match opened {
+            Ok(live) => live,
+            Err(error) => {
+                crate::renewal::swap_back(&dir)
+                    .map_err(|error| failed("The old login could not be kept", error))?;
+                let _ = self.start(id).await;
+                let _ = std::fs::remove_dir_all(from);
+                return Err(error);
+            }
+        };
+        match crate::renewal::settle(&dir) {
+            Ok(replaced) => self.end_replaced(replaced),
+            Err(error) => tracing::warn!("a replaced login stays for now: {error}"),
+        }
+        let _ = std::fs::remove_dir_all(from);
+        lock(&self.renewed).insert(login.to_owned(), id.to_owned());
+        Ok(live)
+    }
+
+    /// Ends the session in `replaced` at the network where that is its own
+    /// ([`Protocol::ends_replaced`]), and forgets it. One the network does
+    /// not answer for is tried again when the app next starts; one it
+    /// refuses to end stays in the person's list of devices.
+    fn end_replaced(&self, replaced: PathBuf) {
+        let protocol = Arc::clone(&self.protocol);
+        tokio::spawn(async move {
+            if protocol.ends_replaced() {
+                let end = async {
+                    let identity = files::read_json(&replaced, ACCOUNT_FILE)?
+                        .ok_or_else(|| Error::new("it is not whole"))?;
+                    let hub = Hub::open("replaced", &replaced, identity)?;
+                    protocol.open(&replaced, hub).await?.logout().await
+                };
+                match tokio::time::timeout(LOGOUT_WAIT, end).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        // Perhaps the network ended it before.
+                        tracing::warn!("ending a replaced login failed: {error}");
+                    }
+                    Err(_) => return,
+                }
+            }
+            let _ = std::fs::remove_dir_all(replaced);
+        });
     }
 
     async fn stop(live: &Live) {
@@ -349,6 +456,7 @@ impl<P: Protocol> Accounts<P> {
         if let Some(earlier) = lock(&self.logins).remove(id) {
             earlier.task.abort();
         }
+        lock(&self.renewed).remove(id);
         // What an unfinished login left is of no use.
         let _ = std::fs::remove_dir_all(&dir);
         files::private_dir(&dir)?;
@@ -372,6 +480,8 @@ impl<P: Protocol> Accounts<P> {
     pub async fn poll(&self, id: &str) -> Result<AuthStep> {
         valid_id(id)?;
         let _gate = self.gate.lock().await;
+        let renewed = lock(&self.renewed).get(id).cloned();
+        let id = renewed.as_deref().unwrap_or(id);
         if let Ok(live) = self.live(id) {
             return Ok(AuthStep::Authorized {
                 account: self.account(id, &live)?,
@@ -410,10 +520,17 @@ impl<P: Protocol> Accounts<P> {
         self.finish(id, &identity).await
     }
 
-    /// The session is saved: the account opens.
+    /// The session is saved: the account opens, or the one of the same user
+    /// is renewed.
     async fn finish(&self, id: &str, identity: &Identity) -> Result<AuthStep> {
-        files::write_json(&self.dir(id)?, ACCOUNT_FILE, identity)?;
-        let live = self.start(id).await?;
+        let dir = self.dir(id)?;
+        files::write_json(&dir, ACCOUNT_FILE, identity)?;
+        let renewed = self.renews(id, &self.protocol.user(&dir, identity));
+        let live = match &renewed {
+            Some(kept) => self.renew(id, kept).await?,
+            None => self.start(id).await?,
+        };
+        let id = renewed.as_deref().unwrap_or(id);
         Ok(AuthStep::Authorized {
             account: self.account(id, &live)?,
         })
@@ -422,6 +539,8 @@ impl<P: Protocol> Accounts<P> {
     pub async fn finish_window(&self, id: &str, login: WindowLogin) -> Result<Option<AuthStep>> {
         let dir = self.dir(id)?;
         let _gate = self.gate.lock().await;
+        let renewed = lock(&self.renewed).get(id).cloned();
+        let id = renewed.as_deref().unwrap_or(id);
         if let Ok(live) = self.live(id) {
             return Ok(Some(AuthStep::Authorized {
                 account: self.account(id, &live)?,

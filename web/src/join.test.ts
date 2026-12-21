@@ -347,7 +347,8 @@ test('an invite link shows what it leads to; Join opens the chat in the list', (
     const dialog = HtmlLocator.role('dialog', { name: 'Invite link' })
     s.given(
       UiStruct.evolve(signedIn, {
-        invite: () => Option.some({ info: invite, busy: false }),
+        invite: () =>
+          Option.some({ accountId: 'a', info: invite, busy: false }),
       }),
     )
       .expect(dialog)
@@ -386,7 +387,7 @@ test('Back closes the invite dialog; a request to join is not asked twice', () =
     const s = yield* Story.make(App, {})
     s.given(
       UiStruct.evolve(signedIn, {
-        invite: () => Option.some({ info: invite, busy: true }),
+        invite: () => Option.some({ accountId: 'a', info: invite, busy: true }),
       }),
     )
     expect(Option.getOrUndefined(backMessage(s.model))).toEqual(

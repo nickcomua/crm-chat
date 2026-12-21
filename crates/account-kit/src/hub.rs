@@ -84,6 +84,10 @@ impl Hub {
         &self.0.identity.me
     }
 
+    pub(crate) fn identity(&self) -> &Identity {
+        &self.0.identity
+    }
+
     pub(crate) fn title(&self) -> &str {
         &self.0.identity.title
     }

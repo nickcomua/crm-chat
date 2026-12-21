@@ -149,6 +149,9 @@ impl Network for Bare {
             title: "B".into(),
             network: self.network(),
             chats: Vec::new(),
+            user: String::new(),
+            handle: String::new(),
+            added: 0,
         })
     }
 

@@ -372,6 +372,46 @@ async fn a_qr_login_ends_in_an_account() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// Logs `id` in on `network`; the account that came of it.
+async fn log_in(network: &dyn Network, id: &str) -> crm_chat_core::Account {
+    let mut step = network.begin_login(id, LoginMethod::Qr).await.unwrap();
+    for _ in 0..200 {
+        if let AuthStep::Authorized { account } = step {
+            return account;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        step = network.poll(id).await.unwrap();
+    }
+    panic!("{id} did not log in");
+}
+
+#[tokio::test]
+async fn a_login_of_the_same_user_renews_the_account() {
+    let (server, root) = (Server::default(), root());
+    let network: Arc<dyn Network> = Arc::new(server.accounts(&root));
+    server.approve();
+    let first = log_in(&*network, "first").await;
+    assert_eq!((first.id.as_str(), first.user.as_str()), ("first", "new"));
+    std::fs::create_dir_all(root.join("first/files")).unwrap();
+    std::fs::write(root.join("first/files/kept"), "kept").unwrap();
+    let again = log_in(&*network, "again").await;
+    assert_eq!((again.id.as_str(), again.user.as_str()), ("first", "new"));
+    ready(&*network, "first").await;
+    // The page asks for the login it began.
+    assert!(matches!(
+        network.poll("again").await.unwrap(),
+        AuthStep::Authorized { account } if account.id == "first"
+    ));
+    assert!(root.join("first/files/kept").exists());
+    assert!(!root.join("again").exists());
+    network.close().await;
+    let restarted: Arc<dyn Network> = Arc::new(server.accounts(&root));
+    let accounts = restarted.restore().await.unwrap();
+    assert_eq!(accounts.len(), 1);
+    restarted.close().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[tokio::test]
 async fn capabilities_follow_the_features() {
     let pair = pair().await;

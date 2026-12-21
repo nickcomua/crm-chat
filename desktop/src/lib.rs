@@ -107,11 +107,12 @@ async fn telegram_begin_login(
     on_heap(async move {
         let client = client(&app)?;
         let api_id = parse_api_id(&api_id)?;
-        if qr {
+        let step = if qr {
             client.begin_qr(&id, api_id, &api_hash).await
         } else {
             client.begin_phone(&id, api_id, &api_hash, &phone).await
-        }
+        };
+        client.renew_login(&id, step).await
     })
     .await
 }
@@ -122,7 +123,12 @@ async fn telegram_submit_code(
     id: String,
     code: String,
 ) -> Result<crm_chat_telegram::AuthStep, String> {
-    on_heap(async move { client(&app)?.submit_code(&id, &code).await }).await
+    on_heap(async move {
+        let client = client(&app)?;
+        let step = client.submit_code(&id, &code).await;
+        client.renew_login(&id, step).await
+    })
+    .await
 }
 
 #[tauri::command]
@@ -131,7 +137,12 @@ async fn telegram_submit_password(
     id: String,
     password: String,
 ) -> Result<crm_chat_telegram::AuthStep, String> {
-    on_heap(async move { client(&app)?.submit_password(&id, &password).await }).await
+    on_heap(async move {
+        let client = client(&app)?;
+        let step = client.submit_password(&id, &password).await;
+        client.renew_login(&id, step).await
+    })
+    .await
 }
 
 #[tauri::command]
@@ -180,7 +191,12 @@ async fn telegram_poll(
     app: tauri::AppHandle,
     id: String,
 ) -> Result<crm_chat_telegram::AuthStep, String> {
-    on_heap(async move { client(&app)?.poll(&id).await }).await
+    on_heap(async move {
+        let client = client(&app)?;
+        let step = client.poll(&id).await;
+        client.renew_login(&id, step).await
+    })
+    .await
 }
 
 #[tauri::command]

@@ -33,6 +33,7 @@ mod hub;
 pub mod model;
 mod network;
 mod protocol;
+mod renewal;
 mod store;
 
 pub use accounts::{Accounts, ACCOUNT_FILE};

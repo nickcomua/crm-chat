@@ -86,6 +86,22 @@ pub trait Protocol: Send + Sync + 'static {
         None
     }
 
+    /// The network's id of the account's user, over all of the network: a
+    /// login of a user already here renews that account. "" where the
+    /// network does not say who it is; no login is a renewal then.
+    fn user(&self, dir: &Path, identity: &Identity) -> String {
+        let _ = dir;
+        identity.me.clone()
+    }
+
+    /// Whether a login that was replaced is ended at the network
+    /// ([`Client::logout`]). Only where each login is a device of its own,
+    /// so that ending the old one cannot touch the new one: logins on a web
+    /// page may share the browser's session, and stay for the person to end.
+    fn ends_replaced(&self) -> bool {
+        false
+    }
+
     /// Takes over a window login: `None` while the person is not in yet.
     async fn finish_window(&self, dir: &Path, login: WindowLogin) -> Result<Option<Identity>> {
         let _ = (dir, login);

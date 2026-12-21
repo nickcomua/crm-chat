@@ -261,6 +261,9 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
             title: "Team".to_owned(),
             kind: crate::ChatKind::Group,
         }],
+        user: "42".to_owned(),
+        handle: "@ann".to_owned(),
+        added: 1_700_000_000,
     };
     let upload: crate::Upload = serde_json::from_str(
         r#"{"kind":"voice","name":"v.ogg","part":"p1","caption":"c","width":0,"height":0,"duration":3,"selfDestruct":5,"waveform":"AAA","thumbnail":{"data":"jpg","width":90,"height":90},"replyTo":"1048576","options":{"silent":true,"schedule":{"_tag":"WhenOnline"}}}"#,

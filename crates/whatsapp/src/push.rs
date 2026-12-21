@@ -184,6 +184,14 @@ async fn register_saved(directory: &Path, client: &Client) -> Result<(), String>
     save(directory, &saved)
 }
 
+/// A new linked device: WhatsApp has not been given the address for it.
+pub(crate) fn forget_registration(directory: &Path) {
+    let mut saved = load(directory);
+    if saved.registered.take().is_some() {
+        let _ = save(directory, &saved);
+    }
+}
+
 /// For an account that has just connected: its address, if WhatsApp does not
 /// have it yet. In the background, as the connection's other requests.
 pub(crate) fn on_connected(inner: &Arc<Inner>, client: &Arc<Client>) {

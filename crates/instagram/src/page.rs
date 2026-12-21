@@ -36,6 +36,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use crm_chat_core as core;
+use crm_chat_network::renewal;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -93,6 +94,8 @@ pub struct Accounts {
     root: PathBuf,
     open: tokio::sync::Mutex<HashMap<String, Arc<Live>>>,
     opener: Opener,
+    /// Logins are taken in one at a time (`finish_login`).
+    adopting: tokio::sync::Mutex<()>,
     /// How many times faster than real time the pauses are: 1, but in tests
     /// against a stand-in server.
     haste: u32,
@@ -686,7 +689,8 @@ fn preview(account: &str, chat: &Chat, unread: i32, photo: Option<i32>) -> core:
     }
 }
 
-fn account_of(id: &str, overview: &Overview) -> core::Account {
+fn account_of(id: &str, live: &Live) -> core::Account {
+    let overview = lock(&live.overview);
     core::Account {
         id: id.to_owned(),
         title: overview.title(),
@@ -700,6 +704,13 @@ fn account_of(id: &str, overview: &Overview) -> core::Account {
                 kind: chat_kind(chat.kind),
             })
             .collect(),
+        user: overview.user_id.clone(),
+        handle: if overview.username.is_empty() {
+            String::new()
+        } else {
+            format!("@{}", overview.username)
+        },
+        added: renewal::added(&live.dir),
     }
 }
 
@@ -707,7 +718,7 @@ fn account_of(id: &str, overview: &Overview) -> core::Account {
 fn not_connected(state: core::Connection, problem: Option<String>) -> String {
     match state {
         core::Connection::LoggedOut => {
-            "Instagram logged this account out. Remove it and log in again.".to_owned()
+            "Instagram logged this account out. Log in again under Accounts.".to_owned()
         }
         core::Connection::ActionRequired => pace::paused_text("Instagram"),
         _ => match problem {
@@ -1512,6 +1523,7 @@ impl Accounts {
             root: root.into(),
             open: tokio::sync::Mutex::new(HashMap::new()),
             opener: Arc::new(connect),
+            adopting: tokio::sync::Mutex::new(()),
             haste: 1,
             clock: pace::wall_clock(),
         }
@@ -1603,7 +1615,7 @@ impl Accounts {
         let mut accounts = Vec::new();
         for id in ids {
             match self.show(&id).await {
-                Ok(live) => accounts.push(account_of(&id, &lock(&live.overview))),
+                Ok(live) => accounts.push(account_of(&id, &live)),
                 Err(error) => tracing::warn!("instagram: restore {id}: {error}"),
             }
         }
@@ -1615,6 +1627,15 @@ impl Accounts {
     /// `None` while the page is not logged in yet (no `sessionid`,
     /// `csrftoken` and `ds_user_id` cookies). A login Instagram does not
     /// take leaves nothing behind.
+    ///
+    /// A login of a user already here renews that account
+    /// (`crm_chat_network::renewal`): the new session takes the place of the
+    /// old in its folder, and one that fails leaves it the session it had.
+    /// The replaced session is not ended at Instagram, as `logout` does not
+    /// end one either: both logins can come from the same browser window,
+    /// whose device cookies they share, and a logout sent right after a login
+    /// is one more thing for Instagram to find odd. It is listed at Instagram
+    /// under "Where you're logged in".
     pub async fn finish_login(
         &self,
         id: &str,
@@ -1625,7 +1646,14 @@ impl Accounts {
         let Ok(session) = Session::from_cookies(cookies, identity) else {
             return Ok(None);
         };
+        let _one = self.adopting.lock().await;
+        let renewed = self.account_of(id, &session.user_id).await;
+        let id = renewed.as_deref().unwrap_or(id);
         let dir = self.dir(id);
+        let before = match &renewed {
+            Some(_) => Some(self.set_aside(id).await?),
+            None => None,
+        };
         let opened = async {
             private_dir(&dir)?;
             session.save(&dir).map_err(shown)?;
@@ -1659,11 +1687,19 @@ impl Accounts {
         let (live, connected) = match opened {
             Ok(opened) => opened,
             Err(error) => {
-                let _ = self.forget(id).await;
+                match before {
+                    Some(before) => {
+                        before.put_back().map_err(|error| error.to_string())?;
+                        self.show(id).await?;
+                    }
+                    None => {
+                        let _ = self.forget(id).await;
+                    }
+                }
                 return Err(error);
             }
         };
-        let account = account_of(id, &lock(&live.overview));
+        let account = account_of(id, &live);
         self.run(&live, Some(connected));
         self.open.lock().await.insert(id.to_owned(), live);
         Ok(Some(core::AuthStep::Authorized { account }))
@@ -1678,12 +1714,48 @@ impl Accounts {
         Ok(session.map(|session| (session.user_id.clone(), session.device_cookies())))
     }
 
+    /// The account of Instagram's `user` that a login under `login` renews.
+    async fn account_of(&self, login: &str, user: &str) -> Option<String> {
+        let open = self.open.lock().await;
+        let kept = open.values().map(|live| renewal::Kept {
+            id: live.id.clone(),
+            user: live.me(),
+            works: *lock(&live.connection) != core::Connection::LoggedOut,
+            added: renewal::added(&live.dir),
+        });
+        renewal::renews(kept, login, user)
+    }
+
+    /// Stops account `id` for a login to take its place, with the login it
+    /// has.
+    async fn set_aside(&self, id: &str) -> Result<renewal::Before, String> {
+        let live = self.open.lock().await.remove(id);
+        if let Some(live) = live {
+            live.stop().await;
+        }
+        match renewal::Before::read(
+            &self.dir(id),
+            &[
+                crate::session::FILE,
+                LOGGED_OUT,
+                crate::push::ADDRESS_FILE,
+                pace::FILE,
+            ],
+        ) {
+            Ok(before) => Ok(before),
+            Err(error) => {
+                self.show(id).await?;
+                Err(error.to_string())
+            }
+        }
+    }
+
     /// Where a login stands: the account once it is open.
     pub async fn poll(&self, id: &str) -> Result<Option<core::AuthStep>, String> {
         valid_id(id)?;
         let live = self.open.lock().await.get(id).cloned();
         Ok(live.map(|live| core::AuthStep::Authorized {
-            account: account_of(id, &lock(&live.overview)),
+            account: account_of(id, &live),
         }))
     }
 
@@ -1722,7 +1794,7 @@ impl Accounts {
 
     pub async fn load_account(&self, id: &str) -> Result<core::Account, String> {
         let live = self.live(id).await?;
-        let account = account_of(id, &lock(&live.overview));
+        let account = account_of(id, &live);
         Ok(account)
     }
 
@@ -2661,10 +2733,17 @@ mod tests {
         assert_eq!((row.id.as_str(), row.unread), ("acc:901", 4));
         assert_eq!(overview.name_of("2002"), "Bob");
         assert_eq!(overview.name_of("1001"), "Ann");
-        assert_eq!(
-            account_of("acc", &overview).network,
-            core::Network::Instagram
+        let live = Live::new(
+            "acc",
+            temp_root(),
+            overview,
+            core::Connection::Connecting,
+            1,
+            pace::wall_clock(),
         );
+        let account = account_of("acc", &live);
+        assert_eq!(account.network, core::Network::Instagram);
+        assert_eq!((account.user.as_str(), account.handle.as_str()), ("1001", "@ann"));
     }
 
     #[test]
@@ -2817,6 +2896,7 @@ mod tests {
                 let error = error.clone();
                 Box::pin(async move { Err(error) })
             }),
+            adopting: tokio::sync::Mutex::new(()),
             haste: 1,
             clock: tokio_clock(),
         };
@@ -2825,6 +2905,33 @@ mod tests {
 
     async fn state(accounts: &Accounts, id: &str) -> core::Connection {
         *lock(&accounts.live(id).await.unwrap().connection)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_renewal_that_does_not_open_leaves_the_session_it_had() {
+        let root = temp_root();
+        let dir = saved_account(&root, "acc");
+        std::fs::write(dir.join(LOGGED_OUT), b"").unwrap();
+        let (accounts, asked) = failing(&root, Error::Http("no route to host".into()));
+        let listed = accounts.restore().await.unwrap();
+        assert_eq!(listed[0].user, "1001");
+        let login = |id: &'static str, user: &str| {
+            let jar = format!(r#"{{"sessionid":"new","csrftoken":"c","ds_user_id":"{user}"}}"#);
+            let jar = CookieJar::import(&jar, ".instagram.com").expect("cookies");
+            accounts.finish_login(id, jar, BrowserIdentity::default())
+        };
+        login("b", "1001").await.expect_err("does not open");
+        assert_eq!(asked.load(Ordering::Relaxed), 1, "tried with the new one");
+        let kept = Session::load(&dir).unwrap().expect("a session");
+        assert_eq!(kept.cookies.get("sessionid"), Some("s"));
+        assert_eq!(state(&accounts, "acc").await, core::Connection::LoggedOut);
+        assert!(!root.join("b").exists());
+        // Another user's login leaves the account alone.
+        login("c", "2002").await.expect_err("does not open");
+        assert!(!root.join("c").exists());
+        assert_eq!(accounts.restore().await.unwrap().len(), 1);
+        accounts.close().await;
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[tokio::test(start_paused = true)]
