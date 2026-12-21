@@ -452,7 +452,10 @@ export class World {
     for (let tries = 0; tries < 4 && (await this.openTitle()) !== undefined; tries += 1) {
       const back = this.page.getByRole('button', { name: 'Back', exact: true })
       if ((await back.count()) > 0 && (await back.first().isVisible())) {
-        await back.first().click()
+        // A chat that was left or deleted closes by itself meanwhile.
+        await back.first().click({ timeout: 2_000 }).catch(error => {
+          if (!/no element matches/.test(error.message)) throw error
+        })
       } else if (await this.page.evaluate(() => {
         const hidden = document.querySelector('.tg-open-chat header button[aria-label="Back"]')
         hidden?.click()

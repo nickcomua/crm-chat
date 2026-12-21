@@ -541,7 +541,9 @@ const aim = (chain, action) => `(async () => { ${ENGINE};
   await frame()
   const before = box()
   await frame()
-  if (!el.isConnected || box() !== before) return { wait: 'the element is still moving' }
+  // An animation that waits for its first picture has not moved anything yet.
+  const starting = document.getAnimations().some(move => move.pending && move.effect?.target?.contains(el))
+  if (!el.isConnected || starting || box() !== before) return { wait: 'the element is still moving' }
   // A link over two lines is two boxes, with a gap between them: the first
   // box in view is pressed, in its middle.
   const shown = [...el.getClientRects()]
@@ -561,7 +563,12 @@ const aim = (chain, action) => `(async () => { ${ENGINE};
   const press = { hit: undefined }
   press.done = new Promise(resolve => { press.finish = resolve })
   const guard = event => {
-    if (press.hit === undefined) press.hit = event.composedPath().includes(el)
+    // A row may be another chat's by the time it is pressed: the element has
+    // to be what was asked for still.
+    if (press.hit === undefined) press.hit = event.composedPath().includes(el) && q.single(${json(chain)}, 'enabled').el === el
+    // A finger's click is aimed afresh once it has lifted. (An element that
+    // is gone was replaced by what its press did, and has had it.)
+    else if (event.type === 'click' && event.pointerType === 'touch' && el.isConnected) press.hit = event.composedPath().includes(el)
     if (!press.hit) {
       event.preventDefault()
       event.stopImmediatePropagation()

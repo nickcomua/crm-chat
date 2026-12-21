@@ -1101,6 +1101,8 @@ const zoom = async (w, direction, gesture) => {
   if ((gesture === 'a pinch' || gesture === 'a double tap') && !w.page.touch) {
     throw new Skip('touch gestures need a touch screen')
   }
+  // The whole photo takes the preview's place once it has loaded.
+  await w.calm(300)
   const box = await w.page.locator('img.tg-viewer-media').boundingBox()
   const x = box.x + box.width / 2
   const y = box.y + box.height / 2

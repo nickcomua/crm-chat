@@ -104,6 +104,22 @@ describe('the browser shells', { concurrency: 2 }, () => {
         assert.deepEqual(await log(), ['right'])
       })
 
+      test('a finger lifted from a row that has moved presses no other row', async () => {
+        // The finger's click is aimed again after it lifts: rows that trade
+        // places in between must not hand it to the wrong one.
+        await show(`<div id="b" role="listitem" style="position:absolute;top:100px;width:200px;height:60px" onclick="note('right')">Right</div>
+          <div id="o" style="position:absolute;top:300px;width:200px;height:60px" onclick="note('wrong')">Other</div>`)
+        await shell.evaluate(() => {
+          b.addEventListener('pointerup', () => {
+            b.style.top = '300px'
+            o.style.top = '100px'
+          }, { once: true })
+        })
+        await shell.getByRole('listitem').click()
+        assert.equal((await log()).includes('wrong'), false)
+        assert.equal((await log()).includes('right'), true)
+      })
+
       test('a right click opens the context menu', async () => {
         await show(`<div role="listitem" style="width:200px;height:60px" oncontextmenu="note('menu'); event.preventDefault()" onclick="note('click')">Row</div>`)
         await shell.getByRole('listitem').rightClick()
