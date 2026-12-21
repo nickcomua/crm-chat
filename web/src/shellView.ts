@@ -78,8 +78,8 @@ import {
   previewText,
   selectionHeader,
 } from './overlays'
-import { playerSlot } from './player'
 import { sharingBar, sharingList } from './placesView'
+import { playerSlot } from './player'
 import { canCreatePoll, pollIcon } from './pollView'
 import { profilePanel } from './profileView'
 import { RecordButton, type RecordGesture, recordHint } from './recordButton'
