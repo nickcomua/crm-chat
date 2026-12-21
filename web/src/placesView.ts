@@ -917,7 +917,8 @@ export const locationPicker = (model: Model, h: Html.H<Message>) => {
         h.div.class(mapClass).children(
           h.div
             .key('map')
-            .class('absolute inset-0')
+            // Not `absolute`: MapLibre's own style makes it `relative`.
+            .class('size-full')
             .onMount(
               ShowMap({
                 latitude: here?.latitude ?? 25,
@@ -1072,7 +1073,8 @@ export const locationMap = (model: Model, h: Html.H<Message>) => {
         h.div.class(mapClass).children(
           h.div
             .key('map')
-            .class('absolute inset-0')
+            // Not `absolute`: MapLibre's own style makes it `relative`.
+            .class('size-full')
             .onMount(
               ShowMap({
                 latitude: place.latitude,

@@ -213,7 +213,11 @@ pub async fn sees(w: &mut World, a: Args, side: Side, sort: Sort) -> Result<()> 
             bail!("{side:?} has these places: {places:?}");
         };
         if named {
-            ensure!(w.is(&found.title, a.text(0)), "it is called {:?}", found.title);
+            ensure!(
+                w.is(&found.title, a.text(0)),
+                "it is called {:?}",
+                found.title
+            );
         }
         Ok(())
     })
