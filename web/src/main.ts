@@ -109,6 +109,8 @@ import {
 import { NowPlaying } from './nowPlaying'
 import * as Overlays from './overlays'
 import { hasPaste, isPasting } from './pasteLogin'
+import { PeopleState, initialPeople } from './peopleState'
+import * as People from './peopleView'
 import { PlacesState, initialPlaces } from './places'
 import * as Places from './placesView'
 import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
@@ -188,6 +190,11 @@ export const Settings = Schema.Struct({
   // The browser shows new messages as notifications while the site is
   // closed (Web Push, docs/plans/web-push.md). Not in the apps.
   notify: Schema.optional(Schema.Boolean),
+  // Chats with someone joined across networks show as one row
+  // (peopleView.ts).
+  onePerPerson: Schema.optional(Schema.Boolean),
+  // The phone's address book was imported: read again while allowed.
+  phoneContacts: Schema.optional(Schema.Boolean),
 })
 export type Settings = typeof Settings.Type
 
@@ -221,6 +228,8 @@ export const Model = Schema.Struct({
   schedule: ScheduleState,
   // Reminders and snoozed chats (later.ts).
   later: LaterState,
+  // Contacts and people joined across networks (peopleView.ts).
+  people: PeopleState,
   // Links' play and download buttons and their downloads (linkMedia.ts).
   linkMedia: LinkMediaState,
   phone: Secret,
@@ -3407,6 +3416,8 @@ export const update = AppDef.update({
   }),
   ...Scheduling.scheduleUpdates,
   ...Later.laterUpdates,
+  // Contacts and people joined across networks (peopleView.ts).
+  ...People.peopleUpdates({ openFace: openForwardTarget }),
   // Forum topics and channel posts' comments (topics.ts).
   ...Topics.topicUpdates(threadSteps),
   // Details, "Messages from" and Deleted messages (details.ts,
@@ -6036,6 +6047,7 @@ export const initialModel: Model = {
   linkMedia: initialLinkMedia,
   schedule: initialSchedule,
   later: initialLater,
+  people: initialPeople,
   phone: Redacted.make(''),
   countryIso: defaultCountryIso,
   countryOpen: false,
@@ -6243,6 +6255,7 @@ export const backMessage = (model: Model): Option.Option<Message> => {
     Polls.pollBack(model),
     Places.placesBack(model),
     Contacts.contactsBack(model),
+    People.peopleBack(model),
     Scheduling.scheduleBack(model),
   ])
   if (Option.isSome(ownBack)) {
@@ -6422,6 +6435,7 @@ export const view = (h: Html.H<Message>, model: Model) =>
             Scheduling.scheduledList(model, h),
             Scheduling.schedulePicker(model, h),
             Later.laterList(model, h),
+            People.contactsPanel(model, h),
             Later.laterPicker(model, h),
           ]),
       // The player sits outside the thread, so playback survives scrolling.
@@ -6797,6 +6811,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...backgroundDownloads(model),
     ...firstLoadPopup(model),
     ...Later.laterSubscriptions(model),
+    ...People.peopleSubscriptions(model),
     HtmlSubscription.onConnectivity(online =>
       Message.ChangedConnectivity({ online }),
     ),

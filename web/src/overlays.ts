@@ -63,6 +63,7 @@ import {
   selectedNetwork,
   takesStickers,
 } from './networks'
+import { contactsSettings } from './peopleView'
 import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
 import { emojiText, veiled } from './richText'
 import {
@@ -1018,7 +1019,9 @@ export const settingsDialog = (model: Model, h: Html.H<Message>) =>
               .children(
                 model.settingsTab === 'Accounts'
                   ? accountsPage(model, h)
-                  : generalSettings(model, h),
+                  : model.settingsTab === 'Contacts'
+                    ? contactsSettings(model, h)
+                    : generalSettings(model, h),
               ),
           ),
       )

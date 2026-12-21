@@ -25,6 +25,7 @@ import { type Model, loadedFile } from './main'
 import { avatar, file, listen, stillOf } from './mediaView'
 import { Message } from './message'
 import { previewText } from './overlays'
+import { alsoOn } from './peopleView'
 import { emojiText, veiled } from './richText'
 import { SIDE_SCROLL } from './sideScroll'
 
@@ -492,6 +493,8 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
                 ),
                 infoRow('Phone', info.phone === '' ? '' : `+${info.phone}`),
               ),
+        // Their other accounts, once joined (peopleView.ts).
+        alsoOn(model, chat.id, h),
         topic === undefined
           ? null
           : h.div
