@@ -6,7 +6,7 @@ import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import type { ChatLine, Media, StoredFace } from './chatFace'
-import { LoadAround } from './commands'
+import { LoadAround, OpenLink } from './commands'
 import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
 import {
@@ -354,6 +354,29 @@ test('a failed download says why and can be tried again', () => {
         error: 'again',
       }),
     )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a link nobody marked is a link in the bubble, and opens', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    // What WhatsApp, Discord, Instagram and Messenger send: text alone.
+    const plain: ChatLine = {
+      id: '1048576',
+      text: 'see example.com/a.',
+      mine: false,
+      time: '12:00',
+      date: 1_700_000_000,
+    }
+    s.given(withLine(plain))
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
+      .click(HtmlLocator.role('link', { name: 'example.com/a' }))
+    expect(pendingArgs(s, 'OpenLink')).toEqual([
+      { url: 'https://example.com/a' },
+    ])
+    s.resolve(OpenLink, Message.CompletedQuietly())
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

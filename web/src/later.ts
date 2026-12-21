@@ -19,6 +19,7 @@ import { Command, type Component, Subscription } from 'effect/ui'
 import { type Html, HtmlSubscription } from 'effect/ui/html'
 
 import type { LiveEvent, StoredFace } from './chatFace'
+import { dateField, dateTimeRow, timeField } from './dateTimeRow'
 import { closeIcon, timerIcon, upIcon } from './icons'
 import {
   changeLater,
@@ -543,8 +544,6 @@ const textButton =
   'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 const rowButton =
   'cursor-pointer rounded-lg border-0 bg-transparent px-2 py-1 text-[13px] font-semibold text-tg-primary hover:bg-tg-hover'
-const fieldClass =
-  'w-full min-w-0 rounded-lg border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none focus:border-tg-primary [color-scheme:light] night:[color-scheme:dark]'
 const choiceClass =
   'flex w-full cursor-pointer items-baseline justify-between gap-3 rounded-lg border-0 bg-transparent px-3 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover'
 
@@ -596,9 +595,9 @@ export const laterPicker = (model: Model, h: Html.H<Message>) => {
                 .children('Until a new message')
             : null,
         ),
-        h.div.class('flex gap-2').children(
+        h.div.class(dateTimeRow).children(
           h.input
-            .class(fieldClass)
+            .class(dateField)
             .attrs({
               type: 'date',
               'aria-label': 'Date',
@@ -608,7 +607,7 @@ export const laterPicker = (model: Model, h: Html.H<Message>) => {
             .value(picker.date)
             .on('input', ({ value }) => Message.UpdatedLaterDate({ value })),
           h.input
-            .class(`${fieldClass} w-[8rem] shrink-0`)
+            .class(timeField)
             .attrs({ type: 'time', 'aria-label': 'Time' })
             .value(picker.time)
             .on('input', ({ value }) => Message.UpdatedLaterTime({ value })),
