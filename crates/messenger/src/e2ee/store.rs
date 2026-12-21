@@ -87,7 +87,7 @@ pub struct DeviceState {
     pub sender_keys: BTreeMap<String, Vec<u8>>,
 }
 
-const FILE: &str = "e2ee.json";
+pub const FILE: &str = "e2ee.json";
 
 impl DeviceState {
     /// A new device: fresh identity, Noise and signed pre-keys.

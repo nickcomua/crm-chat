@@ -233,8 +233,9 @@ type Accounts = {
 }
 
 /**
- * The selected account's network. The open chat is always the selected
- * account's: opening another account's chat selects that account.
+ * The selected account's network. The person selects no account: it is the
+ * open chat's (`openChatStep` in main.ts), so these two are for what shows
+ * with an open chat. Anything else asks every account.
  */
 export const selectedNetwork = (model: Accounts): Network =>
   model.accounts.find(account => account.id === model.selectedAccountId)
@@ -267,6 +268,10 @@ export const accountOfChat = <A extends Listed>(
   accounts.find(account => chatId.startsWith(`${account.id}:`)) ??
   accounts.find(account => account.chats.some(chat => chat.id === chatId))
 
+/** That account's id; the selected one's for a chat of no account. */
+export const accountIdOf = (model: Accounts, chatId: string): string =>
+  accountOfChat(model.accounts, chatId)?.id ?? model.selectedAccountId
+
 /** The networks the accounts are on, in `NETWORKS` order. */
 export const networksOf = (
   accounts: ReadonlyArray<{ readonly network: Network }>,
@@ -290,3 +295,20 @@ export const networkTab = (network: Network): string => `n:${network}`
 /** The network a chat-list tab is for, if it is a network's tab. */
 export const tabNetwork = (tab: string): Network | undefined =>
   NETWORKS.find(network => networkTab(network) === tab)
+
+/** A chat-list tab for one of an account's Telegram folders. */
+export const folderTab = (accountId: string, folderId: number | ''): string =>
+  `f:${accountId}/${folderId}`
+
+/** The account and folder a tab is for, if it is a Telegram folder's. */
+export const tabFolder = (
+  tab: string,
+): { readonly accountId: string; readonly folderId: number } | undefined => {
+  const slash = tab.lastIndexOf('/')
+  return tab.startsWith('f:') && slash > 0
+    ? {
+        accountId: tab.slice(2, slash),
+        folderId: Number(tab.slice(slash + 1)),
+      }
+    : undefined
+}

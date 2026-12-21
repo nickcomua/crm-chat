@@ -93,7 +93,9 @@ object Notices {
     val account = Pushes.Instance(network, group.optString("account")).name
     val id = group.optInt("group")
     val notices = group.optJSONArray("notices")
-    if (notices == null || notices.length() == 0) {
+    // A user added twice: the other account notifies.
+    val silent = Pushes.isSilent(context, group.optString("account"))
+    if (silent || notices == null || notices.length() == 0) {
       cancel(context, account, id)
       return
     }

@@ -4,6 +4,7 @@ import { Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
+import { accountsWith } from './accountManager'
 import { accountTroubles, emptyListText } from './accountTrouble'
 import { activityLabel } from './activity'
 import { attachButton } from './attachMenu'
@@ -13,10 +14,10 @@ import {
   durationLabel,
   faceFor,
   kindStatus,
-  markFor,
   presenceLabel,
 } from './chatFace'
 import { deletedMenuItem } from './deletedView'
+import { shownAccounts } from './duplicates'
 import { EmojiField } from './emojiField'
 import type { Chat } from './generated/core'
 import { type SwipeEvent, SwipeGestures } from './gestures'
@@ -32,7 +33,6 @@ import {
   ghostIcon,
   hamburgerIcon,
   lockIcon,
-  logOutIcon,
   moonIcon,
   moreIcon,
   musicIcon,
@@ -48,7 +48,7 @@ import {
   timerIcon,
   trashIcon,
   upIcon,
-  userPlusIcon,
+  usersIcon,
   videoMessageIcon,
   voiceIcon,
 } from './icons'
@@ -61,10 +61,12 @@ import {
   accountOfChat,
   can,
   canHere,
+  folderTab,
   networkName,
   networkTab,
   networksOf,
   showsBadges,
+  tabFolder,
   tabNetwork,
 } from './networks'
 import {
@@ -101,10 +103,10 @@ const kindFolders = ['All', 'Personal', 'Groups', 'Channels'] as const
 
 /**
  * The folder tabs: All, then a tab per network once the accounts are on more
- * than one, then the selected account's Telegram folders, as Telegram's apps
- * show them. An account with no folders gets tabs by chat kind, and so does
- * a list of several accounts' chats (one account's folders hold its chats
- * only).
+ * than one, then every account's Telegram folders, as Telegram's apps show
+ * them, with the account's name once two accounts have some. Accounts with
+ * no folders get tabs by chat kind, and so does a list of several accounts'
+ * chats (a folder holds one account's chats only).
  */
 export const folderTabs = (
   model: Model,
@@ -113,7 +115,10 @@ export const folderTabs = (
   readonly title: string
   readonly network?: Network
 }> => {
-  const telegram = model.folders[model.selectedAccountId] ?? []
+  const accounts = shownAccounts(model)
+  const withFolders = accounts.filter(
+    account => (model.folders[account.id] ?? []).length > 0,
+  )
   const networks = networksOf(model.accounts)
   return [
     { key: 'All', title: 'All' },
@@ -124,13 +129,18 @@ export const folderTabs = (
           network,
         }))
       : []),
-    ...(telegram.length === 0 || model.accounts.length > 1
+    ...(withFolders.length === 0 || accounts.length > 1
       ? kindFolders.slice(1).map(key => ({ key, title: key }))
       : []),
-    ...telegram.map(folder => ({
-      key: `f${folder.id}`,
-      title: folder.title || 'Folder',
-    })),
+    ...withFolders.flatMap(account =>
+      (model.folders[account.id] ?? []).map(folder => ({
+        key: folderTab(account.id, folder.id),
+        title:
+          withFolders.length > 1
+            ? `${folder.title || 'Folder'} · ${account.title}`
+            : folder.title || 'Folder',
+      })),
+    ),
   ]
 }
 
@@ -147,12 +157,12 @@ const inFolder = (model: Model, chat: Chat, folder: string): boolean => {
   if (network !== undefined) {
     return accountOfChat(model.accounts, chat.id)?.network === network
   }
-  if (folder.startsWith('f')) {
-    // A Telegram folder is the selected account's.
-    const id = Number(folder.slice(1))
+  const telegram = tabFolder(folder)
+  if (telegram !== undefined) {
     return (
-      accountOfChat(model.accounts, chat.id)?.id === model.selectedAccountId &&
-      faceFor(model.faces, chat.id).folders?.includes(id) === true
+      accountOfChat(model.accounts, chat.id)?.id === telegram.accountId &&
+      faceFor(model.faces, chat.id).folders?.includes(telegram.folderId) ===
+        true
     )
   }
   return folderFor(chat.kind) === folder
@@ -166,7 +176,7 @@ const unreadIn = (model: Model, folder: string): number =>
       (face.unread > 0 || face.markedUnread === true) &&
       face.muted !== true &&
       inFolder(model, chat, folder) &&
-      (folder.startsWith('f') || face.archived !== true)
+      (tabFolder(folder) !== undefined || face.archived !== true)
     )
   }).length
 
@@ -249,23 +259,15 @@ const chatRowClass = (selected: boolean): string =>
 const rowMetaClass =
   'chat-row-meta text-tg-muted group-[.chat-row-selected]/row:text-tg-selected-text'
 
-const selectedAccount = (model: Model) =>
-  Array.findFirst(
-    model.accounts,
-    account => account.id === model.selectedAccountId,
-  )
-
-const accountChats = (model: Model): ReadonlyArray<Chat> =>
-  Option.match(selectedAccount(model), {
-    onNone: () => [],
-    onSome: account => account.chats,
-  })
-
 /**
  * Every account's chats, on every network: they share the one chat list.
  * Chat ids are namespaced by account, so they do not collide.
  */
 const listedChats = (model: Model): ReadonlyArray<Chat> =>
+  shownAccounts(model).flatMap(account => account.chats)
+
+/** Also those of an account added twice: one may be open. */
+const allChats = (model: Model): ReadonlyArray<Chat> =>
   model.accounts.flatMap(account => account.chats)
 
 /** Whether a chat is in the Archive, as its preview says. */
@@ -287,7 +289,7 @@ const shownChats = (model: Model): ReadonlyArray<Chat> => {
           ? model.archiveOpen
             ? isArchived(model, chat.id)
             : // A Telegram folder holds what it holds, archived or not.
-              folder.startsWith('f')
+              tabFolder(folder) !== undefined
               ? inFolder(model, chat, folder)
               : !isArchived(model, chat.id) && inFolder(model, chat, folder)
           : chat.title.toLowerCase().includes(needle),
@@ -298,7 +300,7 @@ const shownChats = (model: Model): ReadonlyArray<Chat> => {
 // A forum's topic list, a topic or a post's comments too (topics.ts).
 const openChat = (model: Model): Option.Option<Chat> =>
   Option.flatMap(model.maybeOpenChatId, id =>
-    openChatOf(model, accountChats(model), id),
+    openChatOf(model, allChats(model), id),
   )
 
 const receipt = (
@@ -872,7 +874,7 @@ const searchResults = (
         ? h.div.children(
             sectionTitle('Messages'),
             ...search.messages.map(found => {
-              const chat = accountChats(model).find(
+              const chat = listedChats(model).find(
                 known => known.id === found.chatId,
               )
               const title = chat?.title ?? 'Chat'
@@ -943,7 +945,6 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
   const opened = openChat(model)
   const isOpen = Option.isSome(opened)
   const chats = shownChats(model)
-  const account = selectedAccount(model)
 
   return h.section
     .class(shellClass)
@@ -992,44 +993,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       )
                       .attrs({ role: 'menu', 'aria-label': 'Menu' })
                       .children(
-                        h.div
-                          .class('flex items-center gap-3 px-3 py-2')
-                          .children(
-                            h.div
-                              .class(
-                                'flex size-10 shrink-0 items-center justify-center rounded-full bg-tg-primary text-[15px] font-semibold text-tg-primary-text',
-                              )
-                              .children(
-                                Option.match(account, {
-                                  onNone: () => 'Y',
-                                  onSome: current => markFor(current.title),
-                                }),
-                              ),
-                            h.div
-                              .class('min-w-0 truncate text-[15px] font-medium')
-                              .children(
-                                Option.match(account, {
-                                  onNone: () => 'You',
-                                  onSome: current => current.title,
-                                }),
-                              ),
-                          ),
-                        ...model.accounts
-                          .filter(
-                            current => current.id !== model.selectedAccountId,
-                          )
-                          .map(current =>
-                            h.button
-                              .key(current.id)
-                              .class(menuItemClass)
-                              .on(
-                                'click',
-                                Message.SelectedAccount({ id: current.id }),
-                              )
-                              .children(current.title),
-                          ),
-                        h.div.class(menuDividerClass),
-                        canHere(model, 'savedMessages')
+                        accountsWith(model, 'savedMessages').length > 0
                           ? menuButton(
                               bookmarkIcon(h),
                               'Saved messages',
@@ -1058,6 +1022,12 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                           h,
                         ),
                         menuButton(
+                          usersIcon(h),
+                          'Accounts',
+                          Message.ClickedAccounts(),
+                          h,
+                        ),
+                        menuButton(
                           settingsIcon(h),
                           'Settings',
                           Message.ClickedSettings(),
@@ -1072,26 +1042,10 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                         h.div.class(menuDividerClass),
                         h.button
                           .class(menuItemClass)
-                          .attr('aria-label', 'Add account')
-                          .disabled(model.status === 'Busy')
-                          .on('click', Message.ClickedAddAccount())
-                          .children(
-                            ...menuLabel(userPlusIcon(h), 'Add account', h),
-                          ),
-                        h.button
-                          .class(`${menuItemClass} text-tg-danger`)
-                          .attr('aria-label', 'Log out')
-                          .disabled(model.selectedAccountId === '')
-                          .on('click', Message.ClickedLogOut())
-                          .children(
-                            ...menuLabel(logOutIcon(h), 'Log out', h, true),
-                          ),
-                        h.button
-                          .class(menuItemClass)
                           .attr('aria-label', 'Refresh chats')
                           .disabled(
                             model.status === 'Busy' ||
-                              model.selectedAccountId === '',
+                              model.accounts.length === 0,
                           )
                           .on('click', Message.ClickedRefresh())
                           .children(
@@ -1377,7 +1331,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                 : // A topic's forum, or how many comments.
                                                   (threadStatus(
                                                     model,
-                                                    accountChats(model),
+                                                    allChats(model),
                                                     chat.id,
                                                   ) ?? kindStatus[chat.kind]),
                                         ),

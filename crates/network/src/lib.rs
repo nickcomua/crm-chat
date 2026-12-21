@@ -67,6 +67,7 @@ pub mod error;
 pub mod login;
 pub mod notices;
 pub mod pace;
+pub mod renewal;
 #[cfg(any(test, feature = "testing"))]
 pub mod peer;
 #[cfg(any(test, feature = "testing"))]

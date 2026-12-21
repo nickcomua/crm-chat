@@ -186,7 +186,17 @@ const decodeAccount = (value: unknown): Account => {
     }
     return [{ id: chat['id'], title: chat['title'], kind }]
   })
-  return { id: value['id'], title: value['title'], network, chats }
+  const text = (key: string): string =>
+    typeof value[key] === 'string' ? value[key] : ''
+  return {
+    id: value['id'],
+    title: value['title'],
+    network,
+    chats,
+    user: text('user'),
+    handle: text('handle'),
+    added: typeof value['added'] === 'number' ? value['added'] : 0,
+  }
 }
 
 const decodeAuth = async (value: unknown): Promise<AuthResult> => {
@@ -1999,6 +2009,13 @@ export const Account = Schema.Struct({
   title: Schema.String,
   network: Network,
   chats: Schema.Array(ChatSchema),
+  // The network's own id of its user, '' when unknown: two accounts with
+  // the same one are one account added twice (duplicates.ts).
+  user: Schema.optional(Schema.String),
+  // Its user name or phone number, which tells two of one name apart.
+  handle: Schema.optional(Schema.String),
+  // When it was added here, unix seconds.
+  added: Schema.optional(Schema.Number),
 })
 export type Account = typeof Account.Type
 

@@ -261,43 +261,56 @@ export const cloneBack = (model: Model): Option.Option<Message> =>
 const titleOf = (model: Model, accountId: string): string =>
   model.accounts.find(account => account.id === accountId)?.title ?? ''
 
-/** Under "Native notifications": the accounts that need a new session. */
-export const cloneOffers = (model: Model, h: Html.H<Message>) => {
-  const accounts = model.accounts.filter(account =>
-    model.cloneWanted.includes(account.id),
-  )
-  return !model.androidApp ||
-    model.settings.nativePush !== true ||
-    accounts.length === 0
-    ? null
-    : h.div
-        .key('clone-offers')
-        .class('flex flex-col gap-2 pb-2 pl-[3.25rem] pr-3')
+const needsClone = (model: Model, accountId: string): boolean =>
+  model.androidApp &&
+  model.settings.nativePush === true &&
+  model.cloneWanted.includes(accountId)
+
+/** Under "Native notifications": some accounts need a new session. */
+export const cloneHint = (model: Model, h: Html.H<Message>) =>
+  model.accounts.some(account => needsClone(model, account.id))
+    ? h.div
+        .key('clone-hint')
+        .class('flex flex-col items-start gap-1 pb-2 pl-[3.25rem] pr-3')
         .children(
-          accounts.map(account =>
-            h.div
-              .key(account.id)
-              .class('flex flex-col items-start gap-1')
-              .children(
-                h.p
-                  .class('m-0 text-[13px] text-tg-muted')
-                  .children(
-                    `${account.title}: Telegram does not send native notifications to the login it has here.`,
-                  ),
-                h.button
-                  .class(
-                    'cursor-pointer rounded-full border-0 bg-tg-primary px-4 py-2 text-[14px] font-semibold text-tg-primary-text',
-                  )
-                  .attrs({ type: 'button' })
-                  .on(
-                    'click',
-                    Message.ClickedLogInAgain({ accountId: account.id }),
-                  )
-                  .children('Log in again for native notifications'),
-              ),
-          ),
+          h.p
+            .class('m-0 text-[13px] text-tg-muted')
+            .children('Some accounts have to log in again for these.'),
+          h.button
+            .class(
+              'cursor-pointer border-0 bg-transparent p-0 text-[14px] font-semibold text-tg-primary',
+            )
+            .attrs({ type: 'button' })
+            .on('click', Message.ClickedSettingsTab({ tab: 'Accounts' }))
+            .children('Show accounts'),
         )
-}
+    : null
+
+/** In the account manager, under an account that needs a new session. */
+export const cloneOffer = (
+  model: Model,
+  account: { readonly id: string; readonly title: string },
+  h: Html.H<Message>,
+) =>
+  needsClone(model, account.id)
+    ? h.div
+        .key('clone-offer')
+        .class('flex flex-col items-start gap-1 pt-1 pl-14')
+        .children(
+          h.p
+            .class('m-0 text-[13px] text-tg-muted')
+            .children(
+              'Telegram does not send native notifications to the login it has here.',
+            ),
+          h.button
+            .class(
+              'cursor-pointer rounded-full border-0 bg-tg-primary px-4 py-2 text-[14px] font-semibold text-tg-primary-text',
+            )
+            .attrs({ type: 'button' })
+            .on('click', Message.ClickedLogInAgain({ accountId: account.id }))
+            .children('Log in again for native notifications'),
+        )
+    : null
 
 const textButton =
   'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:opacity-50'

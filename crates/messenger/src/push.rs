@@ -29,7 +29,7 @@ use crate::page::{valid_id, Accounts};
 use crate::store::write_private;
 use crate::{Client, Error, Session};
 
-const FILE: &str = "push.json";
+pub(crate) const FILE: &str = "push.json";
 /// The web page's application id for push (mautrix-meta's `app_id`).
 const APP_ID: &str = "1443096165982425";
 const PATH: &str = "/push/register/service_worker/";
@@ -121,6 +121,16 @@ impl Accounts {
                 error.reason()
             )
         })
+    }
+}
+
+/// A new login: its session has not been given the address.
+pub(crate) async fn forget_registration(dir: &Path) {
+    let _one = ONE_AT_A_TIME.lock().await;
+    if let Some(mut saved) = Saved::load(dir) {
+        saved.registered = None;
+        saved.encrypted = false;
+        let _ = saved.save(dir);
     }
 }
 

@@ -381,7 +381,7 @@ impl Fake {
             }
         }
         Ok(match method {
-            "auth.test" => json!({ "user_id": ME, "user": "me", "team": "Garden Club" }),
+            "auth.test" => json!({ "user_id": ME, "user": "me", "team": "Garden Club", "team_id": "T1" }),
             "apps.connections.open" => json!({ "url": format!("ws://{}/socket", self.address) }),
             "users.info" => match field("user").as_str() {
                 "stranger" => return Err("user_not_found"),

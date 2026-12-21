@@ -420,6 +420,15 @@ class MainActivity : TauriActivity() {
     }
 
     /**
+     * The accounts that get no notifications (ids, by spaces): each is a
+     * user added twice, whose other account has them (duplicates.ts).
+     */
+    @JavascriptInterface
+    fun silenceAccounts(accounts: String) {
+      Pushes.silence(applicationContext, accounts.split(' ').filter { it.isNotEmpty() }.toSet())
+    }
+
+    /**
      * Opens the keyboard on the page's focused field (web/src/composerFocus.ts):
      * a message was chosen to answer or edit.
      */

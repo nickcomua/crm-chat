@@ -18,6 +18,7 @@ object Pushes {
   private const val PREFERENCES = "push"
   private const val INSTANCES = "instances"
   private const val TOLD_NONE = "told-no-distributor"
+  private const val SILENT = "silent-accounts"
 
   /**
    * Picks the distributor (the one installed, or the one picked before) and
@@ -155,6 +156,12 @@ object Pushes {
         UnifiedPush.unregister(context, name, keys)
       }
     }
+    // An account silenced since: Telegram forgets its token.
+    for (name in before - telegram) {
+      if (isSilent(context, instance(name).account)) {
+        TelegramPush.fcmToken(data, instance(name).account, "", nativeSender(context, TELEGRAM))
+      }
+    }
     // Back to UnifiedPush: the token is forgotten, and the distributor's
     // address (onNewEndpoint) goes to Telegram in its place.
     val oldSender = nativeSender(context, TELEGRAM)
@@ -166,6 +173,29 @@ object Pushes {
     }
     Log.i(LOG_TAG, "crm-chat: ${now.size} Telegram account(s) on FCM")
   }
+
+  /**
+   * The accounts that get no pushes: a user added twice would be notified
+   * twice, so the page names the one it does not use (duplicates.ts). Kept
+   * for the pushes that come while the app is closed.
+   */
+  fun silence(context: Context, accounts: Set<String>) {
+    val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+    if (silent(context) == accounts) {
+      return
+    }
+    preferences.edit().putStringSet(SILENT, accounts).apply()
+    sync(context)
+    // Without a distributor `sync` does nothing; FCM needs none.
+    syncNative(context)
+  }
+
+  private fun silent(context: Context): Set<String> =
+    context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+      .getStringSet(SILENT, emptySet())?.toSet() ?: emptySet()
+
+  /** Whether `account` (its id) gets no pushes. */
+  fun isSilent(context: Context, account: String): Boolean = account in silent(context)
 
   /** What the distributor may show for a registration. */
   private fun label(network: String): String = when (network) {
@@ -196,7 +226,8 @@ object Pushes {
   }
 
   /**
-   * Every account on the phone, by registration name: Telegram's folders
+   * Every account on the phone that gets pushes, by registration name:
+   * Telegram's folders
    * under `tdlib` (`database_root` in crates/telegram), the others' under
    * their network's folder.
    */
@@ -211,6 +242,7 @@ object Pushes {
     }
     val telegram = folders("tdlib").map { Instance(TELEGRAM, it).name }
     val others = WOKEN.flatMap { network -> folders(network).map { Instance(network, it).name } }
-    return (telegram + others).toSet()
+    val silent = silent(context)
+    return (telegram + others).filter { instance(it).account !in silent }.toSet()
   }
 }

@@ -107,6 +107,9 @@ struct Session {
     app: String,
     /// This person's handle, which group messages are named with.
     handle: String,
+    /// The workspace's id; "" in a login from before it was kept.
+    #[serde(default)]
+    team: String,
 }
 
 /// The two keys among what was pasted: the person's and the app's.
@@ -131,6 +134,17 @@ fn sort(keys: &[String]) -> Result<(String, String)> {
 
 #[async_trait]
 impl Protocol for Slack {
+    /// An organisation's workspaces know a person by the same id, and are
+    /// accounts of their own: the workspace belongs to the user.
+    fn user(&self, dir: &Path, identity: &Identity) -> String {
+        match files::read_json::<Session>(dir, SESSION) {
+            Ok(Some(session)) if !session.team.is_empty() => {
+                format!("{}/{}", session.team, identity.me)
+            }
+            _ => String::new(),
+        }
+    }
+
     fn network(&self) -> crm_chat_core::Network {
         crm_chat_core::Network::Slack
     }
@@ -179,6 +193,7 @@ impl Protocol for Slack {
             person,
             app,
             handle,
+            team: text_of(&who, "team_id").to_owned(),
         };
         files::write_json(desk.dir(), SESSION, &session)?;
         Ok(Identity { title, me })

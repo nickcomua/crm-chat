@@ -4,6 +4,7 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { durationLabel, sizeLabel } from './chatFace'
+import { shownAccounts } from './duplicates'
 import {
   attachIcon,
   closeIcon,
@@ -613,7 +614,7 @@ const playlistsOf = (library: LibraryState, song: Song, h: H) =>
 /** Every account's chats: a song goes to any network. */
 const chatPicker = (model: Model, song: Song, query: string, h: H) => {
   const needle = query.trim().toLowerCase()
-  const chats = model.accounts
+  const chats = shownAccounts(model)
     .flatMap(account => account.chats)
     .filter(chat => chat.title.toLowerCase().includes(needle))
     .sort(byOrder(model))

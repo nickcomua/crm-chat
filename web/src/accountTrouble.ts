@@ -2,15 +2,17 @@
 // for each account that could not be loaded, and what an empty list or an
 // empty encrypted chat says instead of looking broken.
 //
+// Every account's chats share the list, so once there are several each is
+// named here; the connection's own line (`connectionLine`) says it all while
+// there is one.
+//
 // An account its network paused until the person does something on its own
 // site says so there too, with that page to open and a way to say it is done.
-//
-// The connection's own line (overlays.ts) is the selected account's; every
-// account's chats share the list, so this one names the others too.
 
 import type { Html } from 'effect/ui/html'
 
-import { connectionEnded, connectionLabel } from './chatFace'
+import { type Connection, connectionEnded, connectionLabel } from './chatFace'
+import { shownAccounts } from './duplicates'
 import type { Model } from './main'
 import { Message } from './message'
 import {
@@ -19,12 +21,64 @@ import {
   networkName,
   triesAgain,
 } from './networks'
+import type { Account } from './telegram'
 
 /** The accounts a tab of the chat list is about: a network's, or all. */
 const accountsOf = (model: Model, network: Network | undefined) =>
   network === undefined
-    ? model.accounts
-    : model.accounts.filter(account => account.network === network)
+    ? shownAccounts(model)
+    : shownAccounts(model).filter(account => account.network === network)
+
+/** An account in a line about it: its network, and which one of several. */
+const nameOf = (model: Model, account: Account): string =>
+  accountsOf(model, account.network).length > 1
+    ? `${networkName[account.network]} (${account.title})`
+    : networkName[account.network]
+
+/**
+ * The line over the chat list while the accounts are not all connected, and
+ * whether nothing is on its way any more: the one account's connection; of
+ * several, those still trying (the ones that ended are named by
+ * `troublesIn`). Undefined when there is nothing to say.
+ */
+export const connectionLine = (
+  model: Model,
+): { readonly text: string; readonly ended: boolean } | undefined => {
+  if (model.fixturePreview) {
+    return undefined
+  }
+  const stateOf = (account: Account): Connection | undefined =>
+    model.connection[account.id]
+  // Nothing is on its way for a connection that ended, nor for one that
+  // waits for the person.
+  const settled = (account: Account): boolean =>
+    connectionEnded(stateOf(account)) || stateOf(account) === 'ActionRequired'
+  // An account added twice is the other one's business.
+  const accounts = shownAccounts(model)
+  const [only, ...others] = accounts
+  if (only !== undefined && others.length === 0 && settled(only)) {
+    return { text: connectionLabel(stateOf(only)), ended: true }
+  }
+  const trying = accounts.filter(account => !settled(account))
+  if (trying.length > 0 && !model.browserOnline) {
+    return { text: 'Waiting for network…', ended: false }
+  }
+  const waiting = trying.filter(
+    account => connectionLabel(stateOf(account)) !== '',
+  )
+  const first = waiting[0]
+  if (first === undefined) {
+    return undefined
+  }
+  const text = connectionLabel(stateOf(first))
+  return {
+    text:
+      waiting.length === accounts.length
+        ? text
+        : `${nameOf(model, first)}: ${text}`,
+    ended: false,
+  }
+}
 
 interface Trouble {
   readonly id: string
@@ -43,13 +97,13 @@ export const troublesIn = (
   accountsOf(model, network).flatMap(account => {
     const state = model.connection[account.id]
     if (connectionEnded(state)) {
-      // The selected account's is the connection's line.
-      return account.id === model.selectedAccountId
+      // The only account's is the connection's line.
+      return shownAccounts(model).length === 1
         ? []
         : [
             {
               id: account.id,
-              text: `${networkName[account.network]}: ${connectionLabel(state)}`,
+              text: `${nameOf(model, account)}: ${connectionLabel(state)}`,
             },
           ]
     }
@@ -135,10 +189,7 @@ export const emptyListText = (
   if (model.fixturePreview) {
     return model.archiveOpen ? 'No archived chats' : 'No chats'
   }
-  const accounts =
-    network === undefined
-      ? model.accounts.filter(account => account.id === model.selectedAccountId)
-      : accountsOf(model, network)
+  const accounts = accountsOf(model, network)
   const states = accounts.map(account => model.connection[account.id])
   if (accounts.some(account => (model.trouble[account.id] ?? '') !== '')) {
     return 'The chats could not be loaded.'

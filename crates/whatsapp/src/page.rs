@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use crm_chat_core as core;
+use crm_chat_network::renewal;
 use tokio::sync::{mpsc, Notify};
 
 use crate::model::{self, ChatKind, Connection, LoginStep, MediaKind, Update};
@@ -52,15 +53,18 @@ const LOST_NETWORK: Duration = Duration::from_secs(5);
 /// Every WhatsApp account this device keeps.
 pub struct Accounts {
     root: PathBuf,
-    open: tokio::sync::Mutex<HashMap<String, Arc<Live>>>,
+    pub(crate) open: tokio::sync::Mutex<HashMap<String, Arc<Live>>>,
+    /// The logins that renewed an account here (`renewal`), by the id each
+    /// had. Held while one does.
+    renewed: tokio::sync::Mutex<HashMap<String, String>>,
     /// The app is in the background (`set_hidden`).
     hidden: AtomicBool,
 }
 
 /// One open account: the client, and what the page has not fetched yet.
-struct Live {
-    id: String,
-    whatsapp: WhatsApp,
+pub(crate) struct Live {
+    pub(crate) id: String,
+    pub(crate) whatsapp: WhatsApp,
     events: Mutex<Vec<core::LiveEvent>>,
     notify: Notify,
     login: Mutex<Login>,
@@ -198,7 +202,7 @@ fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
     }
 }
 
-fn account_of(id: &str, whatsapp: &WhatsApp) -> Option<core::Account> {
+pub(crate) fn account_of(id: &str, whatsapp: &WhatsApp) -> Option<core::Account> {
     let account = whatsapp.account()?;
     let chats = whatsapp
         .chats()
@@ -213,6 +217,9 @@ fn account_of(id: &str, whatsapp: &WhatsApp) -> Option<core::Account> {
         .collect();
     Some(core::Account {
         id: id.to_owned(),
+        user: account.id,
+        handle: account.phone.clone(),
+        added: renewal::added(&whatsapp.inner.dir),
         title: if account.name.is_empty() {
             account.phone
         } else {
@@ -242,6 +249,14 @@ impl Live {
             }),
             connection: Mutex::new(connection),
             pump: Mutex::new(None),
+        }
+    }
+
+    /// Disconnects, and ends passing updates on.
+    pub(crate) async fn end(&self) {
+        self.whatsapp.close().await;
+        if let Some(pump) = lock(&self.pump).take() {
+            pump.abort();
         }
     }
 
@@ -566,11 +581,12 @@ impl Accounts {
         Self {
             root: root.into(),
             open: tokio::sync::Mutex::new(HashMap::new()),
+            renewed: tokio::sync::Mutex::new(HashMap::new()),
             hidden: AtomicBool::new(false),
         }
     }
 
-    fn dir(&self, id: &str) -> PathBuf {
+    pub(crate) fn dir(&self, id: &str) -> PathBuf {
         self.root.join(id)
     }
 
@@ -603,7 +619,7 @@ impl Accounts {
 
     /// Opens an account's client (connecting it) and starts passing its
     /// updates on.
-    async fn start(&self, id: &str) -> Result<Arc<Live>, String> {
+    pub(crate) async fn start(&self, id: &str) -> Result<Arc<Live>, String> {
         valid_id(id)?;
         let mut open = self.open.lock().await;
         if let Some(live) = open.get(id) {
@@ -626,6 +642,8 @@ impl Accounts {
     /// root holding a linked session. One WhatsApp logged out stays, readable
     /// and not connecting, for the person to remove.
     pub async fn restore(&self) -> Result<Vec<core::Account>, String> {
+        // Not in the middle of a renewal (a page reload).
+        let _none = self.renewed.lock().await;
         let entries = match std::fs::read_dir(&self.root) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -633,6 +651,11 @@ impl Accounts {
         };
         let mut ids: Vec<String> = entries
             .flatten()
+            .inspect(|entry| {
+                if let Err(error) = crate::renewal::put_back(&entry.path()) {
+                    log::warn!("whatsapp: a login cut short: {error}");
+                }
+            })
             .filter(|entry| entry.path().join(crate::session::SESSION_DB).is_file())
             .filter_map(|entry| entry.file_name().into_string().ok())
             .filter(|id| valid_id(id).is_ok())
@@ -642,7 +665,10 @@ impl Accounts {
         for id in ids {
             match self.start(&id).await {
                 Ok(live) => match account_of(&id, &live.whatsapp) {
-                    Some(account) => accounts.push(account),
+                    Some(account) => {
+                        accounts.push(account);
+                        crate::renewal::unlink_replaced(&self.dir(&id));
+                    }
                     // Never linked (a login given up): nothing to keep.
                     None => {
                         let _ = self.forget(&id).await;
@@ -671,9 +697,30 @@ impl Accounts {
     }
 
     /// Where linking stands, at once: the current QR code, or the account
-    /// once the phone linked it.
+    /// once the phone linked it. When the phone's WhatsApp account is already
+    /// here, that account, renewed (`renewal`): once WhatsApp has let the new
+    /// device in, the code until then.
     pub async fn poll(&self, id: &str) -> Result<core::AuthStep, String> {
+        let mut renewed = self.renewed.lock().await;
+        if let Some(account) = renewed.get(id) {
+            let live = self.live(account).await?;
+            return crate::renewal::authorized(&live);
+        }
         let live = self.live(id).await?;
+        if let Some(account) = self.renews(&live).await {
+            if *lock(&live.connection) == core::Connection::Ready {
+                drop(live);
+                let live = self.renew(id, &account).await?;
+                renewed.insert(id.to_owned(), account);
+                return crate::renewal::authorized(&live);
+            }
+            let link = lock(&live.login).link.clone().unwrap_or_default();
+            return Ok(core::AuthStep::Qr {
+                id: id.to_owned(),
+                link,
+            });
+        }
+        drop(renewed);
         let expired = std::mem::take(&mut lock(&live.login).expired);
         if expired {
             // WhatsApp Web's "Click to reload the QR code", done for the
@@ -716,10 +763,7 @@ impl Accounts {
                     log::warn!("whatsapp: logout: {error}");
                 }
             }
-            live.whatsapp.close().await;
-            if let Some(pump) = lock(&live.pump).take() {
-                pump.abort();
-            }
+            live.end().await;
         }
         self.forget(id).await
     }
@@ -736,20 +780,14 @@ impl Accounts {
             .map(|(_, live)| live)
             .collect();
         for live in open {
-            live.whatsapp.close().await;
-            if let Some(pump) = lock(&live.pump).take() {
-                pump.abort();
-            }
+            live.end().await;
         }
     }
 
     async fn forget(&self, id: &str) -> Result<(), String> {
         valid_id(id)?;
         if let Some(live) = self.open.lock().await.remove(id) {
-            live.whatsapp.close().await;
-            if let Some(pump) = lock(&live.pump).take() {
-                pump.abort();
-            }
+            live.end().await;
         }
         match tokio::fs::remove_dir_all(self.dir(id)).await {
             Ok(()) => Ok(()),

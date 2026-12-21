@@ -9,15 +9,17 @@ import * as Option from 'effect/Option'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { accountName, accountsPage } from './accountManager'
+import { SettingsTab } from './accountManagerSchema'
+import { connectionLine } from './accountTrouble'
 import {
   type BackfillStatus,
   type ChatLine,
-  connectionEnded,
-  connectionLabel,
   faceFor,
   fileKey,
 } from './chatFace'
-import { cloneOffers } from './cloneLogin'
+import { cloneHint } from './cloneLogin'
+import { isExtra } from './duplicates'
 import { emojiSections } from './emoji'
 import type { Chat } from './generated/core'
 import {
@@ -475,20 +477,27 @@ export const logOutDialog = (model: Model, h: Html.H<Message>) => {
     return null
   }
   const { accountId, busy } = model.loggingOut.value
-  const title =
-    model.accounts.find(account => account.id === accountId)?.title ?? ''
+  const account = model.accounts.find(known => known.id === accountId)
+  const name = account === undefined ? '' : accountName(model, account)
+  const twice = isExtra(model, accountId)
+  const gone = twice || model.connection[accountId] === 'LoggedOut'
+  const action = gone ? 'Remove' : 'Log out'
   return h.div.class(dialogBackdrop).children(
     h.div
       .class(dialogClass)
-      .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Log out' })
+      .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': action })
       .children(
-        h.h2.class('m-0 mb-2 text-[18px] font-semibold').children('Log out'),
+        h.h2.class('m-0 mb-2 text-[18px] font-semibold').children(action),
         h.p
           .class('m-0 mb-3 text-[15px]')
           .children(
-            title === ''
+            name === ''
               ? 'Are you sure you want to log out?'
-              : `Are you sure you want to log out of ${title}?`,
+              : twice
+                ? `${name} was added twice. Remove this login? The other one stays, with its chats.`
+                : gone
+                  ? `Remove ${name} from this app? Its chats here go with it.`
+                  : `Are you sure you want to log out of ${name}?`,
           ),
         h.div.class('flex justify-end gap-1').children(
           h.button
@@ -502,7 +511,7 @@ export const logOutDialog = (model: Model, h: Html.H<Message>) => {
             .attrs({ type: 'button' })
             .disabled(busy)
             .on('click', Message.ConfirmedLogOut())
-            .children(busy ? 'Logging out…' : 'Log out'),
+            .children(busy ? (gone ? 'Removing…' : 'Logging out…') : action),
         ),
       ),
   )
@@ -1084,13 +1093,37 @@ const switchRow = (
         ),
     )
 
-/** Settings: ghost mode and streamer mode, kept on this device. */
+const settingsTabs = (model: Model, h: Html.H<Message>) =>
+  h.div
+    .class('mb-2 flex shrink-0 gap-1 border-b border-tg-border')
+    .attrs({ role: 'tablist', 'aria-label': 'Settings' })
+    .children(
+      SettingsTab.literals.map(tab => {
+        const shown = tab === model.settingsTab
+        return h.button
+          .key(tab)
+          .class(
+            `cursor-pointer border-0 border-b-2 bg-transparent px-3 py-2 text-[14px] font-medium ${shown ? 'border-tg-primary text-tg-primary' : 'border-transparent text-tg-muted'}`,
+          )
+          .attrs({
+            type: 'button',
+            role: 'tab',
+            'aria-selected': shown ? 'true' : 'false',
+          })
+          .on('click', Message.ClickedSettingsTab({ tab }))
+          .children(tab)
+      }),
+    )
+
+/** Settings: the page's own, kept on this device, and the accounts. */
 export const settingsDialog = (model: Model, h: Html.H<Message>) =>
   !model.settingsOpen
     ? null
     : h.div.class(dialogBackdrop).children(
         h.div
-          .class(dialogClass)
+          .class(
+            `${dialogClass} flex max-h-[calc(100dvh-2rem)] flex-col md:max-w-[28rem]`,
+          )
           .attrs({
             role: 'dialog',
             'aria-modal': 'true',
@@ -1111,74 +1144,87 @@ export const settingsDialog = (model: Model, h: Html.H<Message>) =>
                   .on('click', Message.ClosedSettings())
                   .children(closeIcon(h)),
               ),
-            switchRow(
-              ghostIcon(h),
-              'Ghost mode',
-              'No read receipts, typing or online status while you read. Sending a message still shows you online, as Telegram requires.',
-              model.settings.ghost,
-              Message.ToggledGhost(),
-              h,
-            ),
-            switchRow(
-              streamIcon(h),
-              'Streamer mode',
-              'Hides the app from screenshots and screen capture where the device allows it (the Android app).',
-              model.settings.streamer,
-              Message.ToggledStreamer(),
-              h,
-            ),
-            model.androidApp
-              ? switchRow(
-                  bellIcon(h),
-                  'Native notifications',
-                  "Through Google's push service (FCM), as the official apps get them, for the networks that send it; the others keep using UnifiedPush (Sunup).",
-                  model.settings.nativePush === true,
-                  Message.ToggledNativePush(),
-                  h,
-                )
-              : null,
-            cloneOffers(model, h),
-            // The apps show notifications of their own (Android).
-            model.inApp
-              ? null
-              : switchRow(
-                  bellIcon(h),
-                  'Notifications',
-                  'Shows new messages while this site is closed. The browser asks for permission first.',
-                  model.settings.notify === true,
-                  Message.ToggledNotifications(),
-                  h,
-                ),
-            switchRow(
-              downloadIcon(h),
-              'Download all chats in the background',
-              "Keeps every chat's messages on this device, a chat at a time and slowly. Nothing is marked as read.",
-              model.settings.download === true,
-              Message.ToggledBackgroundDownload(),
-              h,
-            ),
-            model.settings.download === true
-              ? h.div
-                  .class('pb-1 pl-[3.25rem] pr-3 text-[13px] text-tg-muted')
-                  .attrs({
-                    role: 'status',
-                    'aria-label': 'Background download',
-                  })
-                  .children(
-                    model.accounts.map(account =>
-                      h.p
-                        .key(account.id)
-                        .class('m-0')
-                        .children(
-                          model.accounts.length > 1
-                            ? `${account.title}: ${backfillLabel(model.backfill[account.id])}`
-                            : backfillLabel(model.backfill[account.id]),
-                        ),
-                    ),
-                  )
-              : null,
+            settingsTabs(model, h),
+            h.div
+              .class('-mx-2 min-h-0 overflow-y-auto overscroll-contain')
+              .attrs({ role: 'tabpanel', 'aria-label': model.settingsTab })
+              .children(
+                model.settingsTab === 'Accounts'
+                  ? accountsPage(model, h)
+                  : generalSettings(model, h),
+              ),
           ),
       )
+
+const generalSettings = (model: Model, h: Html.H<Message>) =>
+  h.div.key('general').children(
+    switchRow(
+      ghostIcon(h),
+      'Ghost mode',
+      'No read receipts, typing or online status while you read. Sending a message still shows you online, as Telegram requires.',
+      model.settings.ghost,
+      Message.ToggledGhost(),
+      h,
+    ),
+    switchRow(
+      streamIcon(h),
+      'Streamer mode',
+      'Hides the app from screenshots and screen capture where the device allows it (the Android app).',
+      model.settings.streamer,
+      Message.ToggledStreamer(),
+      h,
+    ),
+    model.androidApp
+      ? switchRow(
+          bellIcon(h),
+          'Native notifications',
+          "Through Google's push service (FCM), as the official apps get them, for the networks that send it; the others keep using UnifiedPush (Sunup).",
+          model.settings.nativePush === true,
+          Message.ToggledNativePush(),
+          h,
+        )
+      : null,
+    cloneHint(model, h),
+    // The apps show notifications of their own (Android).
+    model.inApp
+      ? null
+      : switchRow(
+          bellIcon(h),
+          'Notifications',
+          'Shows new messages while this site is closed. The browser asks for permission first.',
+          model.settings.notify === true,
+          Message.ToggledNotifications(),
+          h,
+        ),
+    switchRow(
+      downloadIcon(h),
+      'Download all chats in the background',
+      "Keeps every chat's messages on this device, a chat at a time and slowly. Nothing is marked as read.",
+      model.settings.download === true,
+      Message.ToggledBackgroundDownload(),
+      h,
+    ),
+    model.settings.download === true
+      ? h.div
+          .class('pb-1 pl-[3.25rem] pr-3 text-[13px] text-tg-muted')
+          .attrs({
+            role: 'status',
+            'aria-label': 'Background download',
+          })
+          .children(
+            model.accounts.map(account =>
+              h.p
+                .key(account.id)
+                .class('m-0')
+                .children(
+                  model.accounts.length > 1
+                    ? `${account.title}: ${backfillLabel(model.backfill[account.id])}`
+                    : backfillLabel(model.backfill[account.id]),
+                ),
+            ),
+          )
+      : null,
+  )
 
 /** Where an account's background download is, for Settings. */
 export const backfillLabel = (status: BackfillStatus | undefined): string => {
@@ -1291,17 +1337,11 @@ export const noticeToast = (model: Model, h: Html.H<Message>) =>
 
 /** The connection to Telegram while it is not ready, as its apps show it. */
 export const connectionStatus = (model: Model, h: Html.H<Message>) => {
-  const state = model.connection[model.selectedAccountId]
-  // Nothing is on its way for a connection that ended, nor for one that
-  // waits for the person.
-  const ended = connectionEnded(state) || state === 'ActionRequired'
-  const label =
-    !model.browserOnline && !ended
-      ? 'Waiting for network…'
-      : connectionLabel(state)
-  if (label === '' || model.fixturePreview) {
+  const line = connectionLine(model)
+  if (line === undefined) {
     return null
   }
+  const { text, ended } = line
   return h.div
     .class(
       'tg-connection flex items-center justify-center gap-2 px-3 py-1 text-center text-[13px] font-medium text-tg-muted',
@@ -1319,7 +1359,7 @@ export const connectionStatus = (model: Model, h: Html.H<Message>) => {
               'size-3.5 animate-spin-slow rounded-full border-2 border-tg-muted border-t-transparent motion-reduce:animate-none',
             )
             .attr('aria-hidden', 'true'),
-      label,
+      text,
     )
 }
 

@@ -29,6 +29,7 @@ fn accounts(root: &Path, server: &Instagram) -> Accounts {
             let client = server.client(&dir);
             Box::pin(async move { super::begin(client?, start).await })
         }),
+        adopting: tokio::sync::Mutex::new(()),
         haste: HASTE,
         clock: clock(),
     }

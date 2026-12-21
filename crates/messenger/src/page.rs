@@ -20,6 +20,7 @@ use std::time::Duration;
 use base64::Engine;
 use crm_chat_core as core;
 use crm_chat_network::pace::{self, Clock, Pace, Pacer};
+use crm_chat_network::renewal;
 use tokio::sync::{mpsc, watch, Notify};
 use tokio::time::Instant;
 
@@ -66,6 +67,8 @@ pub struct Accounts {
     receipts: ReceiptPolicy,
     open: tokio::sync::Mutex<HashMap<String, Arc<Live>>>,
     opener: Opener,
+    /// Logins are taken in one at a time (`finish_login`).
+    adopting: tokio::sync::Mutex<()>,
     clock: Clock,
 }
 
@@ -454,7 +457,8 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
     }
 }
 
-fn account_of(id: &str, source: &Source) -> core::Account {
+fn account_of(id: &str, live: &Live, dir: &Path) -> core::Account {
+    let source = live.source();
     core::Account {
         id: id.to_owned(),
         title: source.name().to_owned(),
@@ -468,6 +472,10 @@ fn account_of(id: &str, source: &Source) -> core::Account {
                 kind: kind(chat.kind),
             })
             .collect(),
+        user: source.user_id().to_owned(),
+        // Messenger shows no number or user name.
+        handle: String::new(),
+        added: renewal::added(dir),
     }
 }
 
@@ -524,7 +532,7 @@ impl Live {
     fn client(&self) -> Result<Arc<Client>, String> {
         match *lock(&self.connection) {
             core::Connection::LoggedOut => {
-                return Err("Facebook logged this account out. Remove it and log in again.".into())
+                return Err("Facebook logged this account out. Log in again under Accounts.".into())
             }
             core::Connection::ActionRequired => return Err(pace::paused_text("Messenger")),
             _ => {}
@@ -1186,6 +1194,7 @@ impl Accounts {
             root: root.into(),
             receipts,
             open: tokio::sync::Mutex::new(HashMap::new()),
+            adopting: tokio::sync::Mutex::new(()),
             opener: Opener::messenger(),
             clock: pace::wall_clock(),
         }
@@ -1248,8 +1257,7 @@ impl Accounts {
 
     /// Connects an account that has just logged in, and starts passing its
     /// events on.
-    async fn start(&self, id: &str) -> Result<Arc<Live>, String> {
-        valid_id(id)?;
+    async fn start(&self, id: &str) -> Result<Arc<Live>, Error> {
         let mut open = self.open.lock().await;
         if let Some(live) = open.get(id) {
             return Ok(live.clone());
@@ -1267,14 +1275,7 @@ impl Accounts {
             connect.await.map(|(source, events)| (base, source, events))
         };
         let (base, source, events) = opened
-            .await
-            .map_err(|error| {
-                diag!("the new login did not open: {}", error.reason());
-                format!(
-                    "Facebook logged you in, but your chats could not be loaded. {} Log in again to retry.",
-                    error.for_person()
-                )
-            })?;
+            .await?;
         push_on_connect(&dir, &source);
         let live = Arc::new(Live::new(id, source, core::Connection::Ready, pacer));
         self.run(&live, Some((base, events)));
@@ -1337,7 +1338,7 @@ impl Accounts {
         let mut unread = 0;
         for id in ids {
             match self.show(&id).await {
-                Ok(live) => accounts.push(account_of(&id, &live.source())),
+                Ok(live) => accounts.push(account_of(&id, &live, &self.dir(&id))),
                 Err(_) => unread += 1,
             }
         }
@@ -1353,6 +1354,9 @@ impl Accounts {
     /// Takes the cookies of Messenger's own login page (the shell's login
     /// window) as account `id`'s login, and opens it. `None` while the page
     /// is not logged in yet (no `c_user` and `xs` cookies).
+    ///
+    /// A login of a user already here renews that account
+    /// (`crm_chat_network::renewal`, `renew`).
     pub async fn finish_login(
         &self,
         id: &str,
@@ -1363,19 +1367,112 @@ impl Accounts {
         let Ok(session) = Session::from_cookies(cookies, identity) else {
             return Ok(None);
         };
-        let dir = self.dir(id);
-        std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-        session.save(&dir).map_err(|error| error.to_string())?;
-        let live = match self.start(id).await {
-            Ok(live) => live,
-            Err(error) => {
+        let _one = self.adopting.lock().await;
+        let renewed = self.account_of(id, &session.user_id).await;
+        let id = renewed.as_deref().unwrap_or(id);
+        let opened = if renewed.is_some() {
+            self.renew(id, &session).await?
+        } else {
+            let dir = self.dir(id);
+            std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+            session.save(&dir).map_err(|error| error.to_string())?;
+            let opened = self.start(id).await;
+            if opened.is_err() {
                 let _ = self.forget(id).await;
-                return Err(error);
+            }
+            opened
+        };
+        let live = opened.map_err(|error| {
+            diag!("the new login did not open: {}", error.reason());
+            format!(
+                "Facebook logged you in, but your chats could not be loaded. {} Log in again to retry.",
+                error.for_person()
+            )
+        })?;
+        Ok(Some(core::AuthStep::Authorized {
+            account: account_of(id, &live, &self.dir(id)),
+        }))
+    }
+
+    /// The account of Facebook's `user` that a login under `login` renews.
+    async fn account_of(&self, login: &str, user: &str) -> Option<String> {
+        let open = self.open.lock().await;
+        let kept = open.values().map(|live| renewal::Kept {
+            id: live.id.clone(),
+            user: live.source().user_id().to_owned(),
+            works: *lock(&live.connection) != core::Connection::LoggedOut,
+            added: renewal::added(&self.dir(&live.id)),
+        });
+        renewal::renews(kept, login, user)
+    }
+
+    /// Puts a new login in the place of account `id`'s. The rest of its
+    /// folder stays: the encrypted chats, their history and restored backup,
+    /// and the device they come to, which is the account's rather than the
+    /// login's. If Facebook has dropped that device with the old login, a new
+    /// one is registered. A login that does not open leaves the account the
+    /// session it had: the outer error is this device's (its files), the
+    /// inner one Messenger's.
+    ///
+    /// The replaced session is not ended at Facebook, as `logout` does not
+    /// end one either: both logins can come from the same browser window,
+    /// whose device cookies they share, and ending it could take the
+    /// encrypted device both use. It is listed at Facebook under "Where
+    /// you're logged in".
+    async fn renew(
+        &self,
+        id: &str,
+        session: &Session,
+    ) -> Result<Result<Arc<Live>, Error>, String> {
+        let dir = self.dir(id);
+        let text = |error: std::io::Error| error.to_string();
+        let live = self.open.lock().await.remove(id);
+        if let Some(live) = live {
+            live.end_work().await;
+            let _ = live.stop().await;
+        }
+        let before = match renewal::Before::read(
+            &dir,
+            &[
+                crate::session::FILE,
+                LOGGED_OUT,
+                crate::push::FILE,
+                pace::FILE,
+            ],
+        ) {
+            Ok(before) => before,
+            Err(error) => {
+                self.show(id).await?;
+                return Err(text(error));
             }
         };
-        Ok(Some(core::AuthStep::Authorized {
-            account: account_of(id, &live.source()),
-        }))
+        let opened = async {
+            session.save(&dir)?;
+            // A login that ended here before is not this one's.
+            let _ = std::fs::remove_file(dir.join(LOGGED_OUT));
+            // Nor was the push address registered for this session.
+            crate::push::forget_registration(&dir).await;
+            match self.start(id).await {
+                Err(Error::LoggedOut(_)) => {}
+                opened => return opened,
+            }
+            let device = renewal::Before::read(&dir, &[crate::e2ee::store::FILE])
+                .map_err(|error| Error::Io(error.to_string()))?;
+            let _ = std::fs::remove_file(dir.join(crate::e2ee::store::FILE));
+            let opened = self.start(id).await;
+            if opened.is_err() {
+                device
+                    .put_back()
+                    .map_err(|error| Error::Io(error.to_string()))?;
+            }
+            opened
+        }
+        .await;
+        if opened.is_err() {
+            before.put_back().map_err(text)?;
+            self.show(id).await?;
+        }
+        Ok(opened)
     }
 
     /// Where a login stands: the account once it is open.
@@ -1383,7 +1480,7 @@ impl Accounts {
         valid_id(id)?;
         let live = self.open.lock().await.get(id).cloned();
         Ok(live.map(|live| core::AuthStep::Authorized {
-            account: account_of(id, &live.source()),
+            account: account_of(id, &live, &self.dir(id)),
         }))
     }
 
@@ -1425,7 +1522,7 @@ impl Accounts {
 
     pub async fn load_account(&self, id: &str) -> Result<core::Account, String> {
         let live = self.live(id).await?;
-        Ok(account_of(id, &live.source()))
+        Ok(account_of(id, &live, &self.dir(id)))
     }
 
     pub async fn chat_previews(&self, id: &str) -> Result<Vec<core::ChatPreview>, String> {
@@ -1964,6 +2061,62 @@ mod tests {
             .contains("could not be reached"));
         let seen = until(&accounts, core::Connection::Ready).await;
         assert_eq!(trouble(&seen).as_deref(), Some(""));
+        accounts.close().await;
+        std::fs::remove_dir_all(root).expect("cleans up");
+    }
+
+    async fn login(accounts: &Accounts, id: &str, xs: &str) -> Result<core::Account, String> {
+        let jar = CookieJar::import(&format!("c_user=9; xs={xs}"), ".facebook.com");
+        let jar = jar.expect("a jar");
+        let step = accounts.finish_login(id, jar, BrowserIdentity::default());
+        match step.await?.expect("logged in") {
+            core::AuthStep::Authorized { account } => Ok(account),
+            other => panic!("not let in: {other:?}"),
+        }
+    }
+
+    fn xs(root: &Path, id: &str) -> Option<String> {
+        let session = Session::load(&root.join(id)).expect("readable")?;
+        session.cookies.get("xs").map(str::to_owned)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_login_of_the_same_user_renews_the_account() {
+        let root = saved_account("a");
+        std::fs::write(root.join("a").join(LOGGED_OUT), b"").expect("marked");
+        let messenger = Messenger::new(&[Ok(())]);
+        let accounts = messenger.accounts(&root);
+        let restored = accounts.restore().await.expect("restores");
+        assert_eq!(restored[0].user, "9");
+        let account = login(&accounts, "b", "new").await.expect("logs in");
+        assert_eq!(account.id, "a");
+        assert_eq!(xs(&root, "a").as_deref(), Some("new"));
+        assert!(!root.join("b").exists());
+        assert!(!root.join("a").join(LOGGED_OUT).exists());
+        let state = accounts.connection("a").await;
+        assert_eq!(state, Ok(core::Connection::Ready));
+        assert_eq!(texts(&accounts).await, ["kept"], "its history stays");
+        accounts.close().await;
+        std::fs::remove_dir_all(root).expect("cleans up");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_renewal_that_does_not_open_leaves_the_session_it_had() {
+        let root = saved_account("a");
+        let device = root.join("a").join(crate::e2ee::store::FILE);
+        std::fs::write(&device, b"{}").expect("a device");
+        // The old one connects; the new one is refused, also with a new
+        // device; the old one connects again.
+        let messenger = Messenger::new(&[Ok(()), turned_down(), turned_down(), Ok(())]);
+        let accounts = messenger.accounts(&root);
+        accounts.restore().await.expect("restores");
+        until(&accounts, core::Connection::Ready).await;
+        login(&accounts, "b", "new").await.expect_err("refused");
+        assert_eq!(xs(&root, "a").as_deref(), Some("x"));
+        assert_eq!(std::fs::read(&device).expect("still there"), b"{}");
+        assert!(!root.join("b").exists());
+        until(&accounts, core::Connection::Ready).await;
+        assert_eq!(messenger.asked(), 4);
         accounts.close().await;
         std::fs::remove_dir_all(root).expect("cleans up");
     }

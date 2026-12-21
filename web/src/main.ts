@@ -40,6 +40,8 @@ import {
 } from './chatFace'
 
 export { fileKey }
+import { accountChooser, accountsWith, forAccount } from './accountManager'
+import { AccountChooser, SettingsTab } from './accountManagerSchema'
 import { encryptedChat } from './accountTrouble'
 import { ActivityState, noActivity, received } from './activity'
 import { AttachMenuState } from './attach'
@@ -57,6 +59,7 @@ import * as Deleted from './deleted'
 import { deletedPanel } from './deletedView'
 import * as Details from './details'
 import { diag } from './diag'
+import * as Duplicates from './duplicates'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
 import { LibraryState, initialLibrary } from './library'
@@ -83,8 +86,10 @@ import { canLogIn } from './networkLogin'
 import {
   Network,
   ReportedFeatures,
+  accountIdOf,
   accountOfChat,
   canHere,
+  folderTab,
   listsSlowly,
   networkName,
 } from './networks'
@@ -208,13 +213,16 @@ export const Model = Schema.Struct({
   authEntry: Schema.Literals(['Qr', 'Phone']),
   theme: Schema.Literals(['Day', 'Night']),
   // The folder tab: 'All', a kind ('Personal', 'Groups', 'Channels'), or a
-  // Telegram folder ('f' and its id).
+  // Telegram folder (`folderTab` in networks.ts).
   folder: Schema.String,
   passkeyNote: Schema.Boolean,
   answer: Secret,
   status: Schema.Literals(['Ready', 'Busy']),
   error: Schema.String,
   accounts: Schema.Array(Account),
+  // The open chat's account ('' with no accounts): it follows the chat
+  // (`openChatStep`), nobody selects it. With no chat open it is the last
+  // chat's, and decides nothing.
   selectedAccountId: Schema.String,
   // The page runs in the desktop or Android app, not a browser.
   inApp: Schema.Boolean,
@@ -320,10 +328,12 @@ export const Model = Schema.Struct({
   membership: Schema.Record(Schema.String, Membership),
   // An invite link's dialog.
   invite: Schema.Option(InviteDialog),
-  // The selected account's message requests (join.ts).
+  // The accounts' message requests (join.ts).
   requests: Requests,
   // Temporary ids of sent messages that already got their server id.
   replacedIds: Schema.Array(Schema.String),
+  // How often each account's login was renewed since the page loaded.
+  renewals: Schema.Record(Schema.String, Schema.Number),
   // Each account's connection to Telegram.
   connection: Schema.Record(Schema.String, Connection),
   // Why each account's chats could not be loaded, '' once they were
@@ -342,6 +352,8 @@ export const Model = Schema.Struct({
   search: Schema.Struct({
     query: Schema.String,
     status: Schema.Literals(['Idle', 'Loading', 'Done']),
+    // The accounts that have not answered yet.
+    waiting: Schema.Array(Schema.String),
     chats: Schema.Array(
       Schema.Struct({ face: StoredFace, global: Schema.Boolean }),
     ),
@@ -457,6 +469,9 @@ export const Model = Schema.Struct({
   // mode.
   settings: Settings,
   settingsOpen: Schema.Boolean,
+  settingsTab: SettingsTab,
+  // Which account is it for? (accountManager.ts)
+  accountChooser: Schema.Option(AccountChooser),
   // "Go to the first message" loading a chat's whole history: how far, of
   // about how many (0: unknown), a flood wait in seconds, and whether the
   // popup shows (only once it takes a while).
@@ -533,7 +548,10 @@ const registerPush = (
   $: Component.Step<Model, Message, never>,
   accounts: ReadonlyArray<Account>,
 ): Component.Step<Model, Message, never> => {
-  const accountIds = pushAccounts(accounts)
+  // One added twice would notify twice.
+  const accountIds = pushAccounts(
+    accounts.filter(account => !Duplicates.isExtra($.model, account.id)),
+  )
   return notifying($.model) && accountIds.length > 0
     ? $.run(Commands.RegisterPush.make({ accountIds }))
     : $
@@ -558,6 +576,12 @@ const openChatStep = (
   id: string,
   load = true,
 ): Component.Step<Model, Message, never> => {
+  // Every account's chats share the list: opening one makes its account the
+  // selected one, which all that follows acts for.
+  const owner = accountOfChat($.model.accounts, id)
+  if (owner !== undefined && owner.id !== $.model.selectedAccountId) {
+    return openChatStep(selectAccount($, owner.id), id, load)
+  }
   const { model } = $
   // A forum opens to its topic list (topics.ts); a jump into it opens its
   // messages.
@@ -623,40 +647,29 @@ const openChatStep = (
       : historyLoading(next, id)
 }
 
-/**
- * Another account: what played was the last one's, and its files are that
- * account's, so the player stops.
- */
+/** Another account's chat opens: what was the last account's goes. */
 const selectAccount = (
   $: Component.Step<Model, Message, never>,
   id: string,
 ): Component.Step<Model, Message, never> =>
-  // The account's own message requests are asked for from now on.
-  Join.startRequests(
-    storeDraft($).evolve({
-      selectedAccountId: id,
-      query: '',
-      draft: '',
-      maybeOpenChatId: Option.none(),
-      ...closedMenus,
-      ...leftChat,
-      // Another account's message stops; the library's song plays on.
-      audio: audio =>
-        Option.filter(audio, ({ track }) => Library.isSong(track)),
-      viewer: Option.none(),
-    }),
-  )
+  storeDraft($).evolve({
+    selectedAccountId: id,
+    query: '',
+    draft: '',
+    maybeOpenChatId: Option.none(),
+    ...closedMenus,
+    ...leftChat,
+    viewer: Option.none(),
+    // The sticker panel is an account's.
+    stickers: noStickers,
+  })
 
-/** Opens a chat of any account, with that account selected. */
-const openAnyChat = (
-  $: Component.Step<Model, Message, never>,
-  id: string,
-): Component.Step<Model, Message, never> => {
-  const owner = accountOfChat($.model.accounts, id)
-  return owner === undefined || owner.id === $.model.selectedAccountId
-    ? openChatStep($, id)
-    : openChatStep(selectAccount($, owner.id), id)
-}
+const noStickers = {
+  status: 'Idle',
+  packs: [],
+  recent: [],
+  tab: 'recent',
+} as const
 
 /** What belongs to the open chat and goes when another one opens. */
 const leftChat = {
@@ -1507,7 +1520,7 @@ const moreChatsStep = (
   $: Component.Step<Model, Message, never>,
   all: boolean,
 ): Component.Step<Model, Message, never> =>
-  $.model.accounts
+  Duplicates.shownAccounts($.model)
     .filter(account => listsSlowly(account.network))
     .reduce(
       (step, account) =>
@@ -1899,7 +1912,9 @@ const audioSource = (model: Model, track: AudioTrack): string =>
     ? model.library.source.id === track.messageId
       ? model.library.source.url
       : ''
-    : playableUrl(model.files[fileKey(model.selectedAccountId, track.fileId)])
+    : playableUrl(
+        model.files[fileKey(accountIdOf(model, track.chatId), track.fileId)],
+      )
 
 /** What the system's controls say of the player (nowPlaying.ts). */
 const nowPlayingArgs = (model: Model, { track, ...player }: Player) => {
@@ -2024,7 +2039,7 @@ const startTrack = (
           $.evolve({ audio: Option.some(newPlayer(track, fraction)) }),
           track,
         ),
-        $.model.selectedAccountId,
+        accountIdOf($.model, track.chatId),
         [{ fileId: track.fileId, mime: track.mime }],
       )
 
@@ -2096,7 +2111,7 @@ const reportPlayed = (
   }
   return markListened($, track.chatId, track.messageId).run(
     Commands.OpenContent.make({
-      accountId: model.selectedAccountId,
+      accountId: accountIdOf(model, track.chatId),
       chatId: track.chatId,
       messageId: track.messageId,
     }),
@@ -2312,7 +2327,6 @@ const applyLive = (
         line.media?.secret === true &&
         line.media.kept !== true &&
         line.id !== undefined &&
-        accountId === $.model.selectedAccountId &&
         !$.model.fixturePreview
           ? next.run(
               KeepSecret.make({ accountId, chatId, messageId: line.id ?? '' }),
@@ -2492,9 +2506,10 @@ const applyLive = (
         folders: folders => ({ ...folders, [accountId]: event.folders }),
         // A folder that went away leaves its tab.
         folder: folder =>
-          folder.startsWith('f') &&
-          accountId === $.model.selectedAccountId &&
-          !event.folders.some(known => `f${known.id}` === folder)
+          folder.startsWith(folderTab(accountId, '')) &&
+          !event.folders.some(
+            known => folderTab(accountId, known.id) === folder,
+          )
             ? 'All'
             : folder,
       })
@@ -2852,7 +2867,7 @@ const openForwardTarget = (
   face: StoredFace,
   messageId: string | undefined,
 ): Component.Step<Model, Message, never> => {
-  const accountId = $.model.selectedAccountId
+  const accountId = accountIdOf($.model, face.id)
   const listed = $.evolve({
     profile: Option.none(),
     viewer: Option.none(),
@@ -2879,6 +2894,91 @@ const openForwardTarget = (
     ? openChatStep(listed, face.id)
     : jumpTo(openChatStep(listed, face.id, false), face.id, messageId)
 }
+
+/** Add account's network: Telegram's login, or the network's view. */
+const chooseNetwork = (
+  $: Component.Step<Model, Message, never>,
+  {
+    network,
+    method,
+  }: { readonly network: Network; readonly method?: LoginMethod | undefined },
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  const retrying =
+    model.login._tag === 'Network' && model.login.network === network
+  if (
+    model.status === 'Busy' ||
+    (model.login._tag !== 'Choosing' && !retrying)
+  ) {
+    return $
+  }
+  if (network !== 'telegram') {
+    const way = method === undefined ? {} : { method }
+    const next = $.evolve({
+      login: Login.Network({ network, ...way }),
+      error: '',
+    })
+    // Slack's login begins once the person has given its keys.
+    if (
+      model.fixturePreview ||
+      !canLogIn(model, network) ||
+      takesKeys(network)
+    ) {
+      return next
+    }
+    const begin = next
+      .evolve({ status: 'Busy' })
+      .run(BeginNetworkLogin.make({ network, ...way }))
+    const begun = networkLoginId(model.login)
+    return begun === undefined
+      ? begin
+      : begin.run(Disconnect.make({ id: begun }))
+  }
+  const next = $.evolve({
+    login: Login.Editing(),
+    authEntry: 'Qr',
+    passkeyNote: false,
+    error: '',
+  })
+  if (model.fixturePreview) {
+    return next
+  }
+  return startLogin(next, true)
+}
+
+/** The settings, on one of their tabs. */
+const openSettings = (
+  $: Component.Step<Model, Message, never>,
+  settingsTab: SettingsTab,
+): Component.Step<Model, Message, never> =>
+  Clone.askCloneWanted(
+    $.evolve({ ...closedMenus, settingsOpen: true, settingsTab }),
+  )
+
+/** Opens an account's Saved Messages, asking for the chat if not listed. */
+const openSaved = (
+  $: Component.Step<Model, Message, never>,
+  accountId: string,
+): Component.Step<Model, Message, never> => {
+  const saved = $.model.accounts
+    .find(account => account.id === accountId)
+    ?.chats.find(chat => chat.kind === 'Saved')
+  return saved !== undefined
+    ? openChatStep($, saved.id)
+    : $.model.fixturePreview
+      ? $
+      : $.run(LoadSavedMessages.make({ accountId }))
+}
+
+/** A public chat two accounts found: the same but for the account. */
+const foundKey =
+  (model: Model) =>
+  ({ face }: { readonly face: StoredFace }): string => {
+    const account = accountOfChat(model.accounts, face.id)
+    return account === undefined
+      ? face.id
+      : `${account.network}:${face.id.slice(account.id.length + 1)}`
+  }
 
 /** Back from an open chat to the list, keeping its draft. */
 const backToList = (
@@ -2931,8 +3031,7 @@ const changeChat = (
             }),
           ],
   })
-  const accountId =
-    accountOfChat(model.accounts, chatId)?.id ?? model.selectedAccountId
+  const accountId = accountIdOf(model, chatId)
   return model.fixturePreview || accountId === ''
     ? next
     : next.run(
@@ -3005,6 +3104,13 @@ const loggedOut = (
     cloneDialog: Option.filter(dialog => dialog.accountId !== accountId),
     folders,
     faces: faces => faces.filter(face => !face.id.startsWith(`${accountId}:`)),
+    requests: requests => Join.withoutRequests(requests, accountId),
+    // What it played stops: its files are gone.
+    audio: Option.filter(
+      audio => !audio.track.chatId.startsWith(`${accountId}:`),
+    ),
+    accountChooser: Option.none(),
+    settingsOpen: open => open && remaining.length > 0,
   })
   if (model.selectedAccountId !== accountId) {
     return next
@@ -3017,7 +3123,7 @@ const loggedOut = (
     recording: Option.none(),
     maybeOpenChatId: Option.none(),
     viewer: Option.none(),
-    audio: Option.none(),
+    stickers: noStickers,
     ...leftChat,
     ...closedMenus,
   })
@@ -3189,7 +3295,7 @@ export const update = AppDef.update({
   ...SendPreview.sendPreviewUpdates(sendFiles),
   // The music library (libraryUpdates.ts).
   ...Library.libraryUpdates({
-    openChat: openAnyChat,
+    openChat: openChatStep,
     preview: previewFiles,
     play: startTrack,
     lineOf,
@@ -3290,6 +3396,7 @@ export const update = AppDef.update({
             search: {
               query: '',
               status: 'Idle' as const,
+              waiting: [],
               chats: [],
               messages: [],
             },
@@ -3336,6 +3443,7 @@ export const update = AppDef.update({
     const next = $.evolve({
       login: Login.Choosing(),
       error: '',
+      settingsOpen: false,
       ...closedMenus,
     })
     // A network's login given up: the account it began goes.
@@ -3347,49 +3455,7 @@ export const update = AppDef.update({
   // Telegram's login as before; another network's view (networkLogin.ts).
   // In the network's view, Try again or the other way in (Discord's QR code
   // or login window) begins a new account; the one under way goes.
-  ClickedNetwork: ($, { network, method }) => {
-    const { model } = $
-    const retrying =
-      model.login._tag === 'Network' && model.login.network === network
-    if (
-      model.status === 'Busy' ||
-      (model.login._tag !== 'Choosing' && !retrying)
-    ) {
-      return $
-    }
-    if (network !== 'telegram') {
-      const way = method === undefined ? {} : { method }
-      const next = $.evolve({
-        login: Login.Network({ network, ...way }),
-        error: '',
-      })
-      // Slack's login begins once the person has given its keys.
-      if (
-        model.fixturePreview ||
-        !canLogIn(model, network) ||
-        takesKeys(network)
-      ) {
-        return next
-      }
-      const begin = next
-        .evolve({ status: 'Busy' })
-        .run(BeginNetworkLogin.make({ network, ...way }))
-      const begun = networkLoginId(model.login)
-      return begun === undefined
-        ? begin
-        : begin.run(Disconnect.make({ id: begun }))
-    }
-    const next = $.evolve({
-      login: Login.Editing(),
-      authEntry: 'Qr',
-      passkeyNote: false,
-      error: '',
-    })
-    if (model.fixturePreview) {
-      return next
-    }
-    return startLogin(next, true)
-  },
+  ClickedNetwork: ($, chosen) => chooseNetwork($, chosen),
   UpdatedLoginKey: ($, { place, value }) => {
     const { login } = $.model
     if (login._tag !== 'Network' || !takesKeys(login.network)) {
@@ -3447,48 +3513,56 @@ export const update = AppDef.update({
     }
     return next
   },
-  SelectedAccount: ($, { id }) => selectAccount($, id),
   NotifiedChat: $ => $.run(Commands.TakeNotifiedChat.make()),
   ClickedRefresh: $ => {
     const { model } = $
     return model.fixturePreview ||
       model.status === 'Busy' ||
-      model.selectedAccountId === ''
+      model.accounts.length === 0
       ? $
       : $.evolve({
           status: 'Busy',
           error: '',
-        }).run(Refresh.make({ id: model.selectedAccountId }))
+        }).run(
+          ...model.accounts.map(account => Refresh.make({ id: account.id })),
+        )
   },
-  // Every account's chats share the list: one of another account's opens
-  // with that account selected.
-  ClickedChat: ($, { id }) => openAnyChat($, id),
-  ClickedSavedMessages: $ => {
-    const { model } = $
-    const saved = Option.flatMap(
-      Array.findFirst(
-        model.accounts,
-        account => account.id === model.selectedAccountId,
-      ),
-      account => Array.findFirst(account.chats, chat => chat.kind === 'Saved'),
-    )
-    if (Option.isSome(saved)) {
-      return openChatStep($, saved.value.id)
-    }
-    if (model.fixturePreview || model.selectedAccountId === '') {
-      return $.evolve(closedMenus)
-    }
-    return $.evolve(closedMenus).run(
-      LoadSavedMessages.make({ accountId: model.selectedAccountId }),
-    )
-  },
-  GotSavedMessages: ($, { accountId, chat }) => {
-    if (accountId !== $.model.selectedAccountId) {
+  ClickedChat: ($, { id }) => openChatStep($, id),
+  ClickedSavedMessages: $ =>
+    forAccount(
+      $.evolve(closedMenus),
+      { _tag: 'SavedMessages' },
+      accountsWith($.model, 'savedMessages'),
+      openSaved,
+    ),
+  ClickedAccounts: $ => openSettings($, 'Accounts'),
+  ClickedSettingsTab: ($, { tab }) => $.evolve({ settingsTab: tab }),
+  ClosedAccountChooser: $ => $.evolve({ accountChooser: Option.none() }),
+  ChoseAccount: ($, { accountId }) => {
+    const chooser = Option.getOrUndefined($.model.accountChooser)
+    if (chooser === undefined || !chooser.accountIds.includes(accountId)) {
       return $
     }
-    // Not in the chat list until something is saved: add it at the top.
-    return openChatStep(listSaved($, accountId, chat), chat.id)
+    const closed = $.evolve({ accountChooser: Option.none() })
+    return chooser.what._tag === 'SavedMessages'
+      ? openSaved(closed, accountId)
+      : Join.openLink(closed, accountId, chooser.what.url)
   },
+  ClickedAccountLogin: ($, { accountId }) => {
+    const { model } = $
+    const account = model.accounts.find(known => known.id === accountId)
+    return account === undefined || model.status === 'Busy'
+      ? $
+      : chooseNetwork(
+          $.evolve({ login: Login.Choosing(), settingsOpen: false }),
+          { network: account.network },
+        )
+  },
+  // Not in the chat list until something is saved: add it at the top.
+  GotSavedMessages: ($, { accountId, chat }) =>
+    $.model.accounts.some(account => account.id === accountId)
+      ? openChatStep(listSaved($, accountId, chat), chat.id)
+      : $,
   ListedSavedMessages: ($, { accountId, chat }) =>
     accountId === $.model.selectedAccountId ? listSaved($, accountId, chat) : $,
   // From a topic to its forum's topics, from comments to their post.
@@ -4296,16 +4370,11 @@ export const update = AppDef.update({
   DeletedChat: ($, { accountId, chatId }) => removeChat($, accountId, chatId),
   FailedDeleteChat: ($, { error }) => $.evolve({ notice: error }),
   // Log out asks first, for the account shown.
-  ClickedLogOut: $ =>
+  // The account of the row, whichever chat is open.
+  ClickedLogOut: ($, { accountId }) =>
     $.evolve({
       ...closedMenus,
-      loggingOut:
-        $.model.selectedAccountId === ''
-          ? Option.none()
-          : Option.some({
-              accountId: $.model.selectedAccountId,
-              busy: false,
-            }),
+      loggingOut: Option.some({ accountId, busy: false }),
     }),
   ClosedLogOutDialog: $ =>
     Option.exists($.model.loggingOut, current => current.busy)
@@ -4403,25 +4472,41 @@ export const update = AppDef.update({
       return $
     }
     if (result._tag === 'Authorized') {
-      return $.evolve({
+      const { account, faces = [] } = result
+      const entered = $.evolve({
         login: Login.Closed(),
         status: 'Busy',
         error: '',
         answer: Redacted.make(''),
         phone: Redacted.make(''),
-        accounts: accounts => Array.append(accounts, result.account),
-        selectedAccountId: result.account.id,
-        faces: current =>
-          result.faces === undefined
-            ? current
-            : mergeFaces(current, result.faces),
         query: '',
         draft: '',
         maybeOpenChatId: Option.none(),
         ...closedMenus,
       })
-        .run(Refresh.make({ id: result.account.id }))
-        .pipe(step => registerPush(step, [result.account]))
+      const old = Duplicates.renewedBy(model, account)
+      const added =
+        old === undefined
+          ? entered.evolve({
+              accounts: accounts => Array.append(accounts, account),
+              selectedAccountId: account.id,
+              faces: current => mergeFaces(current, faces),
+            })
+          : Duplicates.renew(
+              entered.evolve({
+                requests: requests => Join.withoutRequests(requests, old.id),
+                audio: Option.filter(
+                  audio => !audio.track.chatId.startsWith(`${old.id}:`),
+                ),
+                stickers: noStickers,
+              }),
+              old,
+              account,
+              faces,
+            )
+      return added
+        .run(Refresh.make({ id: account.id }))
+        .pipe(step => registerPush(step, [account]))
     }
     if (result._tag === 'Window') {
       // Only a network's login view has a window; given up meanwhile, the
@@ -5232,42 +5317,67 @@ export const update = AppDef.update({
       trimmed === '' ||
       trimmed !== model.query.trim() ||
       model.fixturePreview ||
-      model.selectedAccountId === ''
+      model.accounts.length === 0
     ) {
       return $
     }
+    const waiting = Duplicates.shownAccounts(model).map(account => account.id)
     return moreChatsStep($, true)
       .evolve({
-        search: search => ({
-          ...search,
+        search: {
           query: trimmed,
           status: 'Loading' as const,
-        }),
+          waiting,
+          chats: [],
+          messages: [],
+        },
       })
       .run(
-        Commands.SearchTelegram.make({
-          accountId: model.selectedAccountId,
-          query: trimmed,
-        }),
+        ...waiting.map(accountId =>
+          Commands.SearchTelegram.make({ accountId, query: trimmed }),
+        ),
       )
   },
-  FoundChats: ($, { query, chats, messages }) => {
-    if (query !== $.model.query.trim()) {
+  FoundChats: ($, { accountId, query, chats, messages }) => {
+    const { search } = $.model
+    if (
+      query !== $.model.query.trim() ||
+      query !== search.query ||
+      !search.waiting.includes(accountId)
+    ) {
       return $
     }
+    const waiting = search.waiting.filter(id => id !== accountId)
+    // Two accounts find the same public chat: it shows once.
+    const known = new Set(
+      search.chats.filter(found => found.global).map(foundKey($.model)),
+    )
     const next = $.evolve({
-      search: { query, status: 'Done' as const, chats, messages },
+      search: {
+        query,
+        status: waiting.length === 0 ? ('Done' as const) : ('Loading' as const),
+        waiting,
+        chats: [
+          ...search.chats,
+          ...chats.filter(
+            found => !found.global || !known.has(foundKey($.model)(found)),
+          ),
+        ],
+        // Newest first, whichever account they are in.
+        messages: [...search.messages, ...messages].sort(
+          (a, b) => (b.line.date ?? 0) - (a.line.date ?? 0),
+        ),
+      },
     })
     return loadFiles(
       next,
-      $.model.selectedAccountId,
+      accountId,
       avatarFiles(chats.map(found => found.face)),
     )
   },
   // A chat a search found: joins the list (a public one as a preview) and opens.
   ClickedFoundChat: ($, { face }) => {
-    const { model } = $
-    const accountId = model.selectedAccountId
+    const accountId = accountIdOf($.model, face.id)
     const listed = $.evolve({
       query: '',
       faces: faces => mergeFaces(faces, [face]),
@@ -5595,8 +5705,7 @@ export const update = AppDef.update({
       }),
     })
   },
-  ClickedSettings: $ =>
-    Clone.askCloneWanted($.evolve({ ...closedMenus, settingsOpen: true })),
+  ClickedSettings: $ => openSettings($, 'General'),
   ClosedSettings: $ => $.evolve({ settingsOpen: false }),
   ToggledGhost: $ =>
     storeSettings($, { ...$.model.settings, ghost: !$.model.settings.ghost }),
@@ -5629,8 +5738,14 @@ export const update = AppDef.update({
     }
     return model.fixturePreview
       ? storeSettings($, { ...model.settings, notify: true })
-      : $.run(Commands.EnablePush.make({ accountIds }))
+      : $.run(
+          Commands.EnablePush.make({
+            accountIds: pushAccounts(Duplicates.shownAccounts(model)),
+          }),
+        )
   },
+  ChangedExtras: ($, { accountIds }) =>
+    Duplicates.changedExtras($, accountIds, notifying($.model), registerPush),
   EnabledNotifications: $ =>
     storeSettings($, { ...$.model.settings, notify: true }),
   FailedNotifications: ($, { error }) => $.evolve({ notice: error }),
@@ -5841,6 +5956,7 @@ export const initialModel: Model = {
   status: 'Ready',
   error: '',
   accounts: [],
+  renewals: {},
   selectedAccountId: '',
   inApp: false,
   androidApp: false,
@@ -5884,7 +6000,7 @@ export const initialModel: Model = {
   folders: {},
   pinnedBar: {},
   archiveOpen: false,
-  search: { query: '', status: 'Idle', chats: [], messages: [] },
+  search: { query: '', status: 'Idle', waiting: [], chats: [], messages: [] },
   chatSearch: {
     chatId: '',
     query: '',
@@ -5906,7 +6022,7 @@ export const initialModel: Model = {
   forward: Option.none(),
   deleting: Option.none(),
   chatMenu: Option.none(),
-  stickers: { status: 'Idle', packs: [], recent: [], tab: 'recent' },
+  stickers: noStickers,
   pack: Option.none(),
   translations: {},
   shownEarlier: [],
@@ -5915,6 +6031,8 @@ export const initialModel: Model = {
   jump: Option.none(),
   settings: { ghost: false, ghostChats: [], streamer: false },
   settingsOpen: false,
+  settingsTab: 'General',
+  accountChooser: Option.none(),
   firstLoad: Option.none(),
   backfill: {},
   notice: '',
@@ -6077,6 +6195,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(model.chatMenu)) {
     return Option.some(Message.ClosedChatMenu())
   }
+  if (Option.isSome(model.accountChooser)) {
+    return Option.some(Message.ClosedAccountChooser())
+  }
   if (model.settingsOpen) {
     return Option.some(Message.ClosedSettings())
   }
@@ -6177,10 +6298,12 @@ export const view = (h: Html.H<Message>, model: Model) =>
             Overlays.chatMenu(model, h),
             Overlays.deleteDialog(model, h),
             Overlays.deleteChatDialog(model, h),
-            Overlays.logOutDialog(model, h),
             Overlays.forwardPicker(model, h),
             Overlays.packDialog(model, h),
             Overlays.settingsDialog(model, h),
+            // Opened from the settings, so over them.
+            Overlays.logOutDialog(model, h),
+            accountChooser(model, h),
             Overlays.firstLoadDialog(model, h),
             Details.detailsDialog(model, h),
             deletedPanel(model, h),
@@ -6268,8 +6391,12 @@ const LIVE_RETRY = '3 seconds'
 const liveSubscriptions = (model: Model) =>
   model.fixturePreview
     ? []
-    : model.accounts.map(account =>
-        Subscription.make('live', account.id, accountId => {
+    : model.accounts.map(account => {
+        // A renewed account is asked anew: its client is another one.
+        const renewals = model.renewals[account.id] ?? 0
+        const key = `${account.id}${renewals === 0 ? '' : `\u0000${renewals}`}`
+        return Subscription.make('live', key, () => {
+          const accountId = account.id
           // The first poll answers at once with the connection state.
           let first = true
           return Stream.fromEffectRepeat(
@@ -6286,8 +6413,8 @@ const liveSubscriptions = (model: Model) =>
               ),
             ),
           )
-        }),
-      )
+        })
+      })
 
 /** A clock tick each second while a self-destruct countdown runs. */
 const tickSubscription = (model: Model) =>
@@ -6537,6 +6664,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
   const typing = [
     ...typingSubscription(model),
     ...liveSubscriptions(model),
+    ...Duplicates.extrasSubscription(model),
     ...tickSubscription(model),
     ...searchSubscriptions(model),
     ...SenderSearch.memberSearchSubscriptions(model),

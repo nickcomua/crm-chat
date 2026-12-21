@@ -152,6 +152,17 @@ pub struct Account {
     pub title: String,
     pub network: Network,
     pub chats: Vec<Chat>,
+    /// The network's own id of the account's user, which stays whatever they
+    /// rename: two accounts of one network with the same one are the same
+    /// account, logged in twice. "" while it is not known. It is kept with
+    /// the session, so it is known offline too.
+    pub user: String,
+    /// What tells the account from another with the same title: its
+    /// `@username` or phone number. "" when there is nothing to add.
+    pub handle: String,
+    /// When the account was added here, unix seconds; 0 when unknown.
+    #[ts(type = "number")]
+    pub added: i64,
 }
 
 /// Where a login stands: the network wants a code, a password or a scanned

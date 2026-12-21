@@ -623,8 +623,16 @@ async fn every_login_kind_walks_its_steps() {
     let AuthStep::Authorized { account } = step else {
         panic!("logged in");
     };
-    assert!(account.chats.iter().any(|c| c.id == "p:b"));
-    // The login window.
+    // A is here already, as `q`: that account is renewed, not doubled.
+    assert_eq!((account.id.as_str(), account.user.as_str()), ("q", "a"));
+    assert!(account.chats.iter().any(|c| c.id == "q:b"));
+    assert_eq!(network.restore().await.expect("listed").len(), 1);
+    // The login window, once A's session has ended elsewhere: it works again.
+    network.elsewhere().end_session(Some("q")).expect("ended");
+    assert_eq!(
+        network.connection("q").await.expect("state"),
+        Connection::LoggedOut
+    );
     let step = network
         .begin_login("w", LoginMethod::Window)
         .await
@@ -653,15 +661,32 @@ async fn every_login_kind_walks_its_steps() {
     login.url = page.url.replace("/login", "/logged-in");
     assert!(matches!(
         network.finish_window("w", login).await.expect("finished"),
-        Some(AuthStep::Authorized { .. })
+        Some(AuthStep::Authorized { account }) if account.id == "q"
     ));
-    // Ended elsewhere: logged out here.
-    network.elsewhere().end_session(Some("w")).expect("ended");
-    assert_eq!(
-        network.connection("w").await.expect("state"),
+    assert_ne!(
+        network.connection("q").await.expect("state"),
         Connection::LoggedOut
     );
-    assert!(network.notices("w").await.expect("notices").is_empty());
+    // Ended elsewhere: logged out here.
+    network.elsewhere().end_session(Some("q")).expect("ended");
+    assert_eq!(
+        network.connection("q").await.expect("state"),
+        Connection::LoggedOut
+    );
+    assert!(network.notices("q").await.expect("notices").is_empty());
+}
+
+#[tokio::test]
+async fn a_world_can_start_with_a_logged_in_twice() {
+    let network = mock("twice");
+    network.reset(&Setup {
+        twice: true,
+        ..Setup::default()
+    });
+    let accounts = network.restore().await.expect("restored");
+    let extra = crm_chat_network::renewal::extras(&accounts, |_| true);
+    assert_eq!(accounts.len(), 2);
+    assert_eq!(extra.into_iter().collect::<Vec<_>>(), ["a-twice"]);
 }
 
 #[tokio::test]

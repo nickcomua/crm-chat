@@ -637,3 +637,30 @@ fn looks_at_tiktok_at_an_uneven_beat() {
     }
     assert!(pauses.iter().any(|pause| *pause != pauses[0]), "the same pause every time");
 }
+
+#[tokio::test]
+async fn a_login_of_the_same_user_renews_the_account() {
+    let tiktok = TikTok::start(vec![body(1, BO, "hi")]).await;
+    let root = tiktok.saved();
+    std::fs::write(root.0.join("a").join(LOGGED_OUT), b"").unwrap();
+    let accounts = tiktok.accounts(&root.0);
+    let restored = accounts.restore().await.unwrap();
+    assert_eq!((restored[0].user.as_str(), restored[0].handle.as_str()), ("1", "@ann"));
+
+    // The login window's session, confirmed and saved under its own id.
+    let mut new = Session::load(&root.0.join("a")).unwrap();
+    new.cookies.set("tiktok.com", "sessionid", "new");
+    new.save(&root.0.join("b")).unwrap();
+    let account = accounts.renew("b").await.unwrap().expect("renewed");
+    assert_eq!(account.id, "a");
+    assert!(!root.0.join("b").exists());
+    let saved = Session::load(&root.0.join("a")).unwrap();
+    assert_eq!(saved.cookies.get("sessionid"), Some("new"));
+    until(&accounts, is(core::Connection::Ready)).await;
+
+    // Another user's login is an account of its own.
+    new.me.user_id = "7".into();
+    new.save(&root.0.join("c")).unwrap();
+    assert_eq!(accounts.renew("c").await, Ok(None));
+    accounts.close().await;
+}

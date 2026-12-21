@@ -334,7 +334,7 @@ export const connectionLabel = (state: Connection | undefined): string => {
     case 'ActionRequired':
       return 'Paused'
     case 'LoggedOut':
-      return 'Logged out. Remove the account and log in again.'
+      return 'Logged out. Log in again under Accounts in the menu.'
     case 'Replaced':
       return 'This login is in use somewhere else. Restart the app to connect here.'
     case 'Banned':

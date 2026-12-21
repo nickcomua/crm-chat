@@ -69,11 +69,11 @@ export const userPlusIcon = <Message>(h: Html.H<Message>) =>
     'M15 19.5V18a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1.5M8.5 10.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM19 8v6M22 11h-6',
   )
 
-// A door with an arrow out: Log out.
-export const logOutIcon = <Message>(h: Html.H<Message>) =>
+// Two people: the accounts.
+export const usersIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(
     h,
-    'M9.5 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h3.5M16 16.5 20.5 12 16 7.5M20.5 12H9.5',
+    'M16 19.5V18a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1.5M9 10.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM22 19.5V18a4 4 0 0 0-3-3.9M15.5 3.6a3.5 3.5 0 0 1 0 6.8',
   )
 
 export const refreshIcon = <Message>(h: Html.H<Message>) =>

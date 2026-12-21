@@ -59,6 +59,24 @@ const bubbleWhere = async (w, pick) => {
   }
 }
 
+/** Settings, open on its Accounts tab. */
+const accountsTab = async w => {
+  const settings = w.page.getByRole('dialog', { name: 'Settings', exact: true })
+  if ((await settings.count()) === 0) {
+    await w.back()
+    await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
+    await w.entry('Accounts').click()
+  }
+  await settings.waitFor({ timeout: DEFAULT })
+  return settings
+}
+
+const closeSettings = async w => {
+  const settings = w.page.getByRole('dialog', { name: 'Settings', exact: true })
+  await settings.getByRole('button', { name: 'Close settings', exact: true }).click()
+  await settings.waitFor({ state: 'detached', timeout: DEFAULT })
+}
+
 /** The composer's emoji panel, open on its Emoji tab. */
 const emojiPanel = async w => {
   if ((await w.page.getByRole('tablist', { name: 'Emoji sections' }).count()) > 0) return
@@ -209,6 +227,54 @@ const lastSent = w =>
 const paused = w => w.page.getByRole('status', { name: 'Chats not loaded' })
 
 export const uiOnly = [
+  // The account manager.
+  [/^A was added twice$/u, async w => w.reset({ twice: true })],
+  [/^the menu has "Accounts" and no account$/u, async w => {
+    await w.back()
+    await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
+    await w.entry('Accounts').waitFor({ timeout: DEFAULT })
+    const text = await w.page.locator('[role=menu]').first().innerText()
+    if (/Add account|Log out/.test(text)) throw new Error(`the menu still has accounts: ${text}`)
+    await w.page.press('Escape')
+  }],
+  [/^Accounts lists A (\d+) times?, (connected|one of them "Added twice")$/u, async (w, a) => {
+    const accounts = await accountsTab(w)
+    const rows = accounts.locator('.tg-account')
+    await eventually(DEFAULT, async () => {
+      const texts = await rows.allTextContents()
+      const twice = texts.filter(text => text.includes('Added twice')).length
+      const connected = texts.filter(text => text.includes('Connected')).length
+      const extra = a.text(1) === 'connected' ? 0 : 1
+      return texts.length === Number(a.text(0)) && twice === extra && connected === texts.length - extra ? true : { seen: texts }
+    }, "the accounts' rows")
+    await closeSettings(w)
+  }],
+  [/^Accounts offers "Add account"$/u, async w => {
+    const accounts = await accountsTab(w)
+    await accounts.getByRole('button', { name: 'Add account', exact: true }).waitFor({ timeout: DEFAULT })
+    await closeSettings(w)
+  }],
+  [/^A chooses Add account under Accounts$/u, async w => {
+    const accounts = await accountsTab(w)
+    await accounts.getByRole('button', { name: 'Add account', exact: true }).click()
+    // Which network, where the page offers more than one.
+    await w.page.getByRole('button', { name: /^Telegram/ }).first().click()
+  }],
+  [/^a note says "(.+)"$/u, async (w, a) => eventually(DEFAULT, async () => {
+    const said = await w.page.getByRole('status').allTextContents()
+    return said.includes(a.text(0)) ? true : { seen: said }
+  }, 'the notice')],
+  [/^the chat with B is in the list once$/u, async w => stays(DEFAULT, async () => {
+    const titles = (await w.rows()).map(row => row.title)
+    return titles.filter(title => title === w.titleOf(B_ROW)).length === 1
+  }, 'one row for the chat with B')],
+  [/^A removes the account that was added twice$/u, async w => {
+    const accounts = await accountsTab(w)
+    await accounts.locator('.tg-account', { hasText: 'Added twice' }).getByRole('button', { name: /^Remove / }).click()
+    await w.page.getByRole('dialog', { name: 'Remove', exact: true }).getByRole('button', { name: 'Remove', exact: true }).click()
+    await closeSettings(w)
+  }],
+
   // An account its network paused until the person does something.
   [/^the network wants A to confirm something on its own site$/u, async w => w.world('require_action', { text: PAUSED })],
   [/^A has confirmed it on the network's site$/u, async w => w.world('action_done', {})],

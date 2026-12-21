@@ -208,6 +208,12 @@ async fn link(dir: PathBuf, desk: LoginDesk) -> Result<Identity> {
 
 #[async_trait]
 impl Protocol for Signal {
+    /// Each login is a linked device of its own; the phone allows only a
+    /// few.
+    fn ends_replaced(&self) -> bool {
+        true
+    }
+
     fn network(&self) -> crm_chat_core::Network {
         crm_chat_core::Network::Signal
     }

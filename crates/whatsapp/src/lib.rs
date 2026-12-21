@@ -32,6 +32,7 @@ mod presence;
 mod progress;
 mod push;
 pub mod qr;
+mod renewal;
 mod session;
 mod store;
 mod transport;
@@ -63,7 +64,7 @@ pub enum Error {
     #[error("not logged in")]
     NotLoggedIn,
     /// WhatsApp ended the login ([`Connection::LoggedOut`]).
-    #[error("WhatsApp logged this account out. Remove it and log in again.")]
+    #[error("WhatsApp logged this account out. Log in again under Accounts.")]
     LoggedOut,
     #[error("no such chat: {0}")]
     NoChat(String),
