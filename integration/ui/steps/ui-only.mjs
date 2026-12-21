@@ -603,10 +603,9 @@ export const uiOnly = [
     return bubble?.failed === true && bubble.delivery !== 'Sending' ? true : { seen: bubble }
   }, `${a.text(0)} is marked failed`)],
   [/^A chooses (Retry|Delete) under "([^"]*)"$/u, async (w, a) => {
-    const bubble = await bubbleWith(w, a.text(1))
-    if (bubble === undefined) throw new Error(`no message ${a.text(1)}`)
+    // Unsent, it has no network id: found by its text.
     const name = a.text(0) === 'Retry' ? 'Retry sending' : 'Delete unsent message'
-    await w.page.locator(`.tg-open-chat [data-message-id="${bubble.id}"]`).getByRole('button', { name, exact: true }).click()
+    await w.page.locator('.tg-open-chat .tg-message').filter({ hasText: a.text(1) }).last().getByRole('button', { name, exact: true }).click()
   }],
   [/^the message field has the focus$/u, async w => eventually(DEFAULT, () => fieldFocused(w), 'the field has the focus')],
   [/^the phone's keyboard is open$/u, skipOn(['web', 'desktop'], 'only a phone has a keyboard on screen')],

@@ -994,6 +994,10 @@ impl State {
     }
 
     fn receipt_of(&self, chat: &ChatData, m: &Msg) -> Receipt {
+        // Not with the network: no tick (the page shows its own clock).
+        if m.pending {
+            return Receipt::None;
+        }
         let mut others = chat.others(&m.from).peekable();
         if others.peek().is_none() {
             return Receipt::Read;
