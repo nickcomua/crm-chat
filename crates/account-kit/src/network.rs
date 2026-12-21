@@ -48,6 +48,10 @@ impl<P: Protocol> Network for Accounts<P> {
         Accounts::begin_login(self, id, method).await
     }
 
+    fn logs_in_again(&self, id: &str, account: &str) {
+        Accounts::logs_in_again(self, id, account);
+    }
+
     async fn submit(&self, _id: &str, _input: LoginInput) -> Result<AuthStep> {
         Err(Error::new("This login asks for no code here"))
     }
@@ -151,10 +155,7 @@ impl<P: Protocol> Network for Accounts<P> {
             ) && sent
                 && message.outgoing,
             can_delete_for_self: features.delete.is_some() && !(own_only && sent),
-            // Sent again on any network (crates/share).
-            can_forward: sent,
             can_reply: sent,
-            can_save: false,
             can_translate: false,
             can_pin: false,
             reactions: if sent {

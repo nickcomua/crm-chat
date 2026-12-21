@@ -165,6 +165,26 @@ impl Client {
         Ok(sent)
     }
 
+    /// Whether Telegram forwards a message itself: not out of a protected or
+    /// secret chat, nor what destroys itself.
+    pub async fn forwards_itself(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+    ) -> Result<bool, String> {
+        let client_id = self.ready_client(id)?;
+        let enums::MessageProperties::MessageProperties(properties) =
+            functions::get_message_properties(
+                chat_tdlib_id(id, chat_id)?,
+                message_id(message)?,
+                client_id,
+            )
+            .await
+            .map_err(public_error)?;
+        Ok(properties.can_be_forwarded)
+    }
+
     /// Adds or removes this account's emoji reaction on a message.
     pub async fn react(
         &self,
@@ -240,9 +260,7 @@ impl Client {
             can_edit: properties.can_be_edited,
             can_delete_for_all: properties.can_be_deleted_for_all_users,
             can_delete_for_self: properties.can_be_deleted_only_for_self,
-            can_forward: properties.can_be_forwarded,
             can_reply: properties.can_be_replied,
-            can_save: properties.can_be_saved,
             can_translate: translatable || properties.can_be_copied,
             can_pin: properties.can_be_pinned,
             reactions,
@@ -519,9 +537,7 @@ mod tests {
             can_edit: true,
             can_delete_for_all: false,
             can_delete_for_self: true,
-            can_forward: true,
             can_reply: true,
-            can_save: true,
             can_translate: false,
             can_pin: true,
             reactions: vec!["👍".into()],
@@ -529,8 +545,8 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&actions).unwrap(),
             serde_json::json!({"canEdit": true, "canDeleteForAll": false,
-                "canDeleteForSelf": true, "canForward": true, "canReply": true,
-                "canSave": true, "canTranslate": false, "canPin": true,
+                "canDeleteForSelf": true, "canReply": true,
+                "canTranslate": false, "canPin": true,
                 "reactions": ["👍"]})
         );
     }

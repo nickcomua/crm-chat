@@ -304,6 +304,10 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                 crate::AuthStep::Window {
                     id: "a1".to_owned(),
                 },
+                crate::AuthStep::Emoji {
+                    id: "a1".to_owned(),
+                    emoji: "🦊".to_owned(),
+                },
             ]),
         ),
         (
@@ -448,9 +452,7 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                 can_edit: true,
                 can_delete_for_all: false,
                 can_delete_for_self: true,
-                can_forward: true,
                 can_reply: true,
-                can_save: false,
                 can_translate: true,
                 can_pin: false,
                 reactions: vec!["👍".to_owned()],

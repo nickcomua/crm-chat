@@ -25,11 +25,19 @@ Feature: Messages and stickers go from one network to another
     And B receives "look at this" on the other network
 
   @needs:forward
-  Scenario: A chat that does not allow forwarding offers none
+  Scenario: A message of a chat that does not allow forwarding goes on all the same
     Given the chat with B does not allow forwarding
     And A is online
-    And B sends "stays here"
-    Then the menu of "stays here" has no Forward
+    And B sends "copied out"
+    When A forwards "copied out" to B on the other network
+    Then B receives "copied out" on the other network
+
+  @needs:forward @needs:secretMedia
+  Scenario: A view-once photo goes on as an ordinary one
+    Given A is online
+    And B sends a view-once photo
+    When A forwards B's last view-once photo to B on the other network
+    Then B receives the same photo on the other network within 30 seconds
 
   @needs:stickers
   Scenario: A saved sticker outlives a restart and goes to the other network

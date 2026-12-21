@@ -41,6 +41,16 @@ pub(crate) const GOOGLE_CHAT: LoginPage = LoginPage {
     sites: &["google.com", "youtube.com"],
 };
 
+/// Google Messages' login: Google's account pages, as Google Chat's, up to a
+/// page of messages.google.com. The emoji to pick on the phone comes after
+/// it, in the app.
+pub(crate) const GOOGLE_MESSAGES: LoginPage = LoginPage {
+    label: "googlemessages-login-",
+    title: "Log in to Google Messages",
+    page: crm_chat_gmessages::LOGIN_PAGE,
+    sites: &["google.com", "youtube.com"],
+};
+
 /// LinkedIn's login: its own pages, and the puzzle its checks put in them
 /// (Arkose Labs), which the person solves.
 pub(crate) const LINKEDIN: LoginPage = LoginPage {
@@ -60,13 +70,14 @@ pub(crate) const X: LoginPage = LoginPage {
 };
 
 /// The networks whose login window this module opens.
-pub(crate) const PAGES: [&LoginPage; 4] = [&DISCORD, &GOOGLE_CHAT, &LINKEDIN, &X];
+pub(crate) const PAGES: [&LoginPage; 5] = [&DISCORD, &GOOGLE_CHAT, &GOOGLE_MESSAGES, &LINKEDIN, &X];
 
 /// This module's window of a network, if it opens one.
 pub(crate) fn page(network: NetworkName) -> Option<&'static LoginPage> {
     match network {
         NetworkName::Discord => Some(&DISCORD),
         NetworkName::GoogleChat => Some(&GOOGLE_CHAT),
+        NetworkName::GoogleMessages => Some(&GOOGLE_MESSAGES),
         NetworkName::LinkedIn => Some(&LINKEDIN),
         NetworkName::X => Some(&X),
         _ => None,
@@ -148,7 +159,14 @@ pub(crate) async fn begin(
     let step = network.begin_login(id, method).await?;
     if window && matches!(step, AuthStep::Window { .. }) {
         let page = page(name).ok_or_else(|| Error::new("this network has no login window"))?;
-        page.open(app, id, None).map_err(Error::new)?;
+        // The mock network has a page of its own, on its control port: a
+        // test finishes that login there, and no real page opens.
+        if network
+            .login_page()
+            .is_some_and(|named| named.url == page.page)
+        {
+            page.open(app, id, None).map_err(Error::new)?;
+        }
     }
     Ok(step)
 }
@@ -311,6 +329,23 @@ mod tests {
         }
         assert!(!GOOGLE_CHAT.allows(&url("https://google.com.example.org/")));
         assert!(!GOOGLE_CHAT.allows(&url("http://accounts.google.com/")));
+    }
+
+    #[test]
+    fn google_messages_window_is_the_one_it_names_and_shows_google_only() {
+        let accounts = crm_chat_gmessages::accounts(std::env::temp_dir());
+        let named = Network::login_page(&accounts).expect("a login page");
+        assert_eq!(named.url, GOOGLE_MESSAGES.page);
+        assert!(GOOGLE_MESSAGES.allows(&url(&named.url)));
+        for site in &named.cookie_sites {
+            assert!(GOOGLE_MESSAGES.allows(&url(&format!("https://{site}/"))));
+        }
+        assert!(!GOOGLE_MESSAGES.allows(&url("https://google.com.example.org/")));
+        assert!(!GOOGLE_MESSAGES.allows(&url("http://accounts.google.com/")));
+        // Google is told what kind of browser this is, and decides.
+        assert!(!GOOGLE_MESSAGES.asks_for_desktop_site());
+        assert!(LINKEDIN.asks_for_desktop_site());
+        assert!(!GOOGLE_CHAT.owns("googlemessages-login-a"));
     }
 
     #[test]

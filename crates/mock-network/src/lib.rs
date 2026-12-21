@@ -62,7 +62,11 @@
 //!   (when the world has one), and a window: `login_page` is the control
 //!   port's `/login`, whose link goes to `/logged-in` and sets the cookie
 //!   `mock_session`; `finish_window` is done once the URL is there or the
-//!   cookie is handed over.
+//!   cookie is handed over. `/world/login_page_done` (`emoji`) says the
+//!   person is through that page, without opening it: the login is in, or
+//!   goes on with that emoji to pick on the phone (`""`: the phone has not
+//!   answered yet), which `/world/tap_emoji` (`right`, true unless given)
+//!   does.
 //! - Ghost mode: no read marks, played or opened marks, typing or online
 //!   status leave A's device; reads count here only.
 //! - Media: see [`samples`]. Files over 1 MiB report `Progress` events
@@ -187,7 +191,7 @@ pub const PROTOCOL: &str = "\
 crm-chat mock network: control port (test only)
 POST /world/<op> or /peer/<b|elsewhere|c>/<op> with a JSON body; answers {\"ok\": ...} or {\"error\": ...}.
 chat: \"direct\" | {\"group\": t} | {\"channel\": t} | \"notes\" | {\"topic\": {\"forum\": f, \"topic\": t}} | {\"comments\": {\"channel\": c, \"post\": p}}
-world: reset settings state seed_history protect clock offline lose_network network_back require_action action_done push pushes file sample link membership login approve_qr end_session notices capabilities save shutdown
+world: reset settings state seed_history protect clock offline lose_network network_back require_action action_done push pushes file sample link membership login approve_qr login_page_done tap_emoji end_session notices capabilities save shutdown
 peer: send send_mentioning_a send_media send_album send_sticker send_poll send_location send_contact start_live move_live stop_live vote retract_vote close_poll forward reply edit delete react pin open_content read typing go_offline go_online push_to_a view chats change_chat approve_qr end_session
 login window: GET /login, GET /logged-in
 Full description: crates/mock-network/src/lib.rs and docs/plans/network-contract.md, \"The mock network\".

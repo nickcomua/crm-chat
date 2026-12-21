@@ -71,6 +71,7 @@ import * as Forward from './forward'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
 import * as Later from './later'
+import { readSnoozes } from './laterClient'
 import { LaterState, initialLater } from './laterState'
 import { LibraryState, initialLibrary } from './library'
 import * as Library from './libraryUpdates'
@@ -862,14 +863,20 @@ export const Restore = Command.make('Restore', {}, () =>
       ),
     )
     const accounts = restored.flat()
-    const faces = await Promise.all(
-      accounts.map(account => accountFaces(account.id)),
-    )
-    return { accounts, faces: faces.flat(), networks, unread, features }
+    const [faces, snoozes] = await Promise.all([
+      Promise.all(accounts.map(account => accountFaces(account.id))),
+      accounts.length === 0 ? [] : readSnoozes(),
+    ])
+    return {
+      accounts,
+      faces: faces.flat(),
+      networks,
+      unread,
+      features,
+      snoozes,
+    }
   }).pipe(
-    Effect.map(({ accounts, faces, networks, unread, features }) =>
-      Message.CompletedRestore({ accounts, faces, networks, unread, features }),
-    ),
+    Effect.map(restored => Message.CompletedRestore(restored)),
     Effect.catch(() =>
       Effect.succeed(Message.CompletedRestore({ accounts: [] })),
     ),
@@ -4478,7 +4485,7 @@ export const update = AppDef.update({
   ClickedDismissMenu: $ => $.evolve(closedMenus),
   CompletedRestore: (
     $,
-    { accounts, faces, networks, unread = [], features },
+    { accounts, faces, networks, unread = [], features, snoozes },
   ) => {
     const known = $.evolve({
       networks: current => networks ?? current,
@@ -4505,6 +4512,10 @@ export const update = AppDef.update({
             selectedAccountId: first.id,
             faces: current =>
               faces === undefined ? current : mergeFaces(current, faces),
+            later: current => ({
+              ...current,
+              snoozes: snoozes ?? current.snoozes,
+            }),
           })
           .pipe(next =>
             // Every account's chats share the list: each one's avatars.
@@ -4586,9 +4597,9 @@ export const update = AppDef.update({
         .run(Refresh.make({ id: account.id }))
         .pipe(step => registerPush(step, [account]))
     }
-    if (result._tag === 'Window') {
-      // Only a network's login view has a window; given up meanwhile, the
-      // account it began goes.
+    if (result._tag === 'Window' || result._tag === 'Emoji') {
+      // Only a network's login view has a window, or an emoji to pick on
+      // the phone; given up meanwhile, the account it began goes.
       if (model.login._tag !== 'Network') {
         return sourceId === '' ? $.run(Disconnect.make({ id: result.id })) : $
       }
@@ -4597,6 +4608,7 @@ export const update = AppDef.update({
           network: model.login.network,
           ...wayIn(model.login),
           id: result.id,
+          ...(result._tag === 'Emoji' ? { emoji: result.emoji } : {}),
         }),
         status: 'Ready',
         error: '',

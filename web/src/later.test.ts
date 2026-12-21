@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 // First, as in the app: later.ts and main.ts import each other.
 import './main'
 import { LiveEvent, type StoredFace } from './chatFace'
+import { TakeNotifiedChat } from './commands'
 import {
   ChangeLater,
   LoadLater,
@@ -25,6 +26,7 @@ import {
   MarkRead,
   Message,
   type Model,
+  Restore,
   backMessage,
   initialModel,
 } from './main'
@@ -206,6 +208,24 @@ test('a chat is snoozed from its menu until a new message, on any network', () =
       .given(model => UiStruct.evolve(model, { query: () => 'ann' }))
       .expect(HtmlLocator.role('listitem'))
       .toHaveText(/Ann/)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a snoozed chat is off the list from its first drawing after a start', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.resolve(
+      Restore,
+      Message.CompletedRestore({
+        accounts: base.accounts,
+        faces: base.faces,
+        snoozes: [snooze()],
+      }),
+    )
+    s.resolve(TakeNotifiedChat, quiet)
+    // The reminders are not read yet; the list is drawn already.
+    expect(s.model.later.readAt).toBe(0)
+    expect(s.model.later.snoozes).toEqual([snooze()])
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

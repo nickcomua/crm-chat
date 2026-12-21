@@ -47,6 +47,8 @@ class OpenArgs {
   lateinit var title: String
   lateinit var url: String
   lateinit var sites: List<String>
+  /** Whether to ask for the site's desktop pages, as a desktop browser. */
+  var desktopSite: Boolean = true
   /** `Set-Cookie` lines of the browser an account logs in again from. */
   var cookies: List<String> = emptyList()
 }
@@ -199,7 +201,7 @@ class LoginPlugin(activity: Activity) : Plugin(activity) {
       setSupportZoom(true)
       builtInZoomControls = true
       displayZoomControls = false
-      desktopSite(this)
+      if (args.desktopSite) desktopSite(this)
     }
 
     val site = TextView(dialog.context).apply {
@@ -328,7 +330,7 @@ class LoginPlugin(activity: Activity) : Plugin(activity) {
   }
 
   /**
-   * Asks for the sites' desktop pages, as Chrome's "Desktop site" does. The
+   * Asks for a site's desktop pages, as Chrome's "Desktop site" does. The
    * networks' clients speak the desktop site's protocols with the identity
    * the login had, and on a phone's Facebook sends the login to its mobile
    * site.

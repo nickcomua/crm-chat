@@ -29,6 +29,7 @@ import { accountOfChat } from './networks'
 import { trackOf } from './player'
 import { richText } from './richText'
 import { PlayRoundVideo, type RoundEvent } from './roundVideo'
+import { withLinks } from './textLinks'
 import { ViewerVideo, type ViewerVideoEvent } from './viewerVideo'
 import { ZoomPhoto } from './viewerZoom'
 
@@ -1130,7 +1131,7 @@ export const mediaBubble = (
               .children(
                 ...richText(
                   line.text,
-                  line.entities,
+                  withLinks(line.text, line.entities),
                   customEmojiShown(model),
                   h,
                 ),
@@ -1154,7 +1155,7 @@ export const mediaBubble = (
               .children(
                 ...richText(
                   line.text,
-                  line.entities,
+                  withLinks(line.text, line.entities),
                   customEmojiShown(model),
                   h,
                 ),
