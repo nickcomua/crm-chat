@@ -305,7 +305,10 @@ pub fn mrkdwn(out: &mut Text, text: &str, names: &dyn Names) {
         }
         if let Some(code) = rest.strip_prefix("```") {
             if let Some(end) = code.find("```") {
-                out.marked(plain(code[..end].trim_matches('\n')).as_str(), EntityKind::Pre);
+                out.marked(
+                    plain(code[..end].trim_matches('\n')).as_str(),
+                    EntityKind::Pre,
+                );
                 rest = &code[end + 3..];
                 before = '`';
                 continue;
@@ -504,7 +507,10 @@ mod tests {
         );
         // Unknown people and unfinished marks stay readable.
         assert_eq!(from_mrkdwn("<@U9> * a < b ` _x").0, "@someone * a < b ` _x");
-        assert_eq!(from_mrkdwn("<!here> <!date^1^{date}|today>").0, "@here today");
+        assert_eq!(
+            from_mrkdwn("<!here> <!date^1^{date}|today>").0,
+            "@here today"
+        );
     }
 
     #[test]

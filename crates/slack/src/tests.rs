@@ -114,7 +114,13 @@ impl Setup {
 
     async fn say(&self, chat: &str, words: &str, reply: Option<&str>) -> Message {
         self.network
-            .send_message("a", &format!("a:{chat}"), words, reply, &SendOptions::default())
+            .send_message(
+                "a",
+                &format!("a:{chat}"),
+                words,
+                reply,
+                &SendOptions::default(),
+            )
             .await
             .expect("sent")
     }
@@ -169,7 +175,9 @@ async fn the_wrong_keys_are_told_apart() {
     assert!(said.contains("App-Level Token is missing"), "{said}");
     let said = why(network.begin_login("a", keys(&["xoxp-other", APP])).await);
     assert!(said.contains("User OAuth Token"), "{said}");
-    let said = why(network.begin_login("a", keys(&[PERSON, "xapp-other"])).await);
+    let said = why(network
+        .begin_login("a", keys(&[PERSON, "xapp-other"]))
+        .await);
     assert!(said.contains("App-Level Token"), "{said}");
     setup.fake.refuse("apps.connections.open", "missing_scope");
     let said = why(network.begin_login("a", keys(&[PERSON, APP])).await);
@@ -177,7 +185,9 @@ async fn the_wrong_keys_are_told_apart() {
     assert!(network.begin_login("a", LoginMethod::Qr).await.is_err());
     // In any order, with spaces from the clipboard.
     let pasted = [format!(" {APP}\n"), format!("{PERSON} ")];
-    let step = network.begin_login("a", keys(&pasted.each_ref().map(String::as_str))).await;
+    let step = network
+        .begin_login("a", keys(&pasted.each_ref().map(String::as_str)))
+        .await;
     assert!(matches!(step, Ok(AuthStep::Authorized { .. })), "{step:?}");
 }
 
@@ -203,7 +213,10 @@ async fn the_chats_and_threads_come_and_the_login_is_kept() {
     let group = setup.row("G1", |row| row.title == "ann, bob").await;
     assert!(!group.muted);
     let rows = setup.network.chat_previews("a").await.unwrap();
-    assert!(rows.iter().all(|row| row.id != "a:D2"), "nothing said there yet");
+    assert!(
+        rows.iter().all(|row| row.id != "a:D2"),
+        "nothing said there yet"
+    );
 
     let all = setup.held("C1", |all| all.len() == 2).await;
     assert_eq!(all[0].sender.as_ref().unwrap().name, "Name of bob");
@@ -246,12 +259,17 @@ async fn a_long_absence_is_fetched_in_pages() {
     again.restore().await.unwrap();
     until("all of them", || async {
         let row = again.chat_previews("a").await.ok()?;
-        row.iter().any(|row| row.id == "a:D1" && row.unread == 251).then_some(())
+        row.iter()
+            .any(|row| row.id == "a:D1" && row.unread == 251)
+            .then_some(())
     })
     .await;
     let mut held = again.messages("a", "a:D1", None).await.unwrap();
     while held[0].id != ts(10) {
-        let older = again.messages("a", "a:D1", Some(&held[0].id)).await.unwrap();
+        let older = again
+            .messages("a", "a:D1", Some(&held[0].id))
+            .await
+            .unwrap();
         assert!(!older.is_empty());
         held.splice(0..0, older);
     }
@@ -324,10 +342,16 @@ async fn events_change_what_is_shown() {
         }));
     }
     let all = setup
-        .held("D1", |all| all[1].text == "hello" && all[1].reactions.len() == 2)
+        .held("D1", |all| {
+            all[1].text == "hello" && all[1].reactions.len() == 2
+        })
         .await;
     assert!(all[1].edited);
-    let shown: Vec<_> = all[1].reactions.iter().map(|one| one.emoji.as_str()).collect();
+    let shown: Vec<_> = all[1]
+        .reactions
+        .iter()
+        .map(|one| one.emoji.as_str())
+        .collect();
     assert_eq!(shown, ["🎉", ":garden-gnome:"]);
 
     fake.event(json!({
@@ -398,7 +422,11 @@ async fn files_go_both_ways() {
         }
 
         let data = BASE64.encode(b"%PDF mine");
-        let part = setup.network.upload_part("a", None, 0, &data).await.unwrap();
+        let part = setup
+            .network
+            .upload_part("a", None, 0, &data)
+            .await
+            .unwrap();
         let sent = upload("mine.pdf", part, "read this");
         let sent = setup.network.send_media("a", "a:D1", sent).await.unwrap();
         assert_eq!(sent.sending, None);
@@ -441,7 +469,11 @@ async fn reactions_reads_edits_and_deletes_reach_slack() {
     })
     .await;
     let marks = setup.fake.calls("conversations.mark");
-    assert_eq!((marks.len(), &marks[0]["ts"]), (1, &ts(12)), "one mark for both");
+    assert_eq!(
+        (marks.len(), &marks[0]["ts"]),
+        (1, &ts(12)),
+        "one mark for both"
+    );
 
     let edits = network.edits().expect("edits");
     edits
@@ -467,7 +499,9 @@ async fn reactions_reads_edits_and_deletes_reach_slack() {
 async fn slack_may_replace_the_connection_and_it_may_break() {
     let setup = Setup::online(with_ann().await).await;
     let before = setup.fake.calls("users.conversations").len();
-    setup.fake.say(json!({ "type": "disconnect", "reason": "refresh_requested" }));
+    setup
+        .fake
+        .say(json!({ "type": "disconnect", "reason": "refresh_requested" }));
     until("a new connection", || async {
         (setup.fake.sockets() == 2).then_some(())
     })
@@ -487,13 +521,18 @@ async fn sharing_the_app_with_another_device_is_told() {
     let fake = with_ann().await;
     fake.shared_with(1);
     let setup = Setup::online(fake).await;
-    assert!(setup.trouble().await.contains("one Slack app for each device"));
+    assert!(setup
+        .trouble()
+        .await
+        .contains("one Slack app for each device"));
 }
 
 #[tokio::test]
 async fn it_ends_as_slack_ends_it() {
     let setup = Setup::online(with_ann().await).await;
-    setup.fake.say(json!({ "type": "disconnect", "reason": "link_disabled" }));
+    setup
+        .fake
+        .say(json!({ "type": "disconnect", "reason": "link_disabled" }));
     assert!(setup.trouble().await.contains("Socket Mode"));
 
     let setup = Setup::online(with_ann().await).await;
@@ -529,7 +568,13 @@ fn the_apps_description_has_what_is_used() {
             &format!("message.{kind}"),
         );
     }
-    for scope in ["chat:write", "files:read", "files:write", "reactions:write", "users:read"] {
+    for scope in [
+        "chat:write",
+        "files:read",
+        "files:write",
+        "reactions:write",
+        "users:read",
+    ] {
         has(scopes, scope);
     }
     assert_eq!(manifest["settings"]["socket_mode_enabled"], true);

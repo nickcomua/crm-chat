@@ -31,11 +31,13 @@ crm-chat-gmessages = { path = "../crates/gmessages" }
 crm-chat-telegram = { path = "../crates/telegram" }
 crm-chat-instagram = { path = "../crates/instagram" }
 crm-chat-messenger = { path = "../crates/messenger" }
+crm-chat-linkedin = { path = "../crates/linkedin" }
 crm-chat-slack = { path = "../crates/slack" }
 # For the `agpl-signal` feature only.
 crm-chat-signal = { path = "../crates/signal", optional = true }
 crm-chat-tiktok = { path = "../crates/tiktok" }
 crm-chat-whatsapp = { path = "../crates/whatsapp" }
+crm-chat-x = { path = "../crates/x" }
 crm-chat-linkmedia = { path = "../crates/linkmedia" }
 crm-chat-network = { path = "../crates/network" }
 # The mock network, for the `mock-network` feature only.

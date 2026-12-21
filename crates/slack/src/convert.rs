@@ -75,7 +75,13 @@ fn group_name(name: &str, me: &str) -> Option<String> {
 }
 
 /// Puts a conversation of Slack's in its chat. `handle` is this person's.
-pub fn chat(row: &mut Chat, conversation: &Value, handle: &str, hub_name: Option<String>, new: bool) {
+pub fn chat(
+    row: &mut Chat,
+    conversation: &Value,
+    handle: &str,
+    hub_name: Option<String>,
+    new: bool,
+) {
     let direct = conversation["is_im"] == true;
     let group = conversation["is_mpim"] == true;
     let name = text_of(conversation, "name");
@@ -150,7 +156,10 @@ pub fn people(message: &Value) -> Vec<String> {
     let mut found = vec![text_of(message, "user").to_owned()];
     walk(&message["blocks"], &mut found);
     for part in text_of(message, "text").split("<@").skip(1) {
-        let id: String = part.chars().take_while(char::is_ascii_alphanumeric).collect();
+        let id: String = part
+            .chars()
+            .take_while(char::is_ascii_alphanumeric)
+            .collect();
         found.push(id);
     }
     found.retain(|id| !id.is_empty());
@@ -172,8 +181,10 @@ fn files(message: &Value) -> Vec<&Value> {
     let all = message["files"].as_array().map_or(&[][..], Vec::as_slice);
     all.iter()
         .filter(|file| {
-            !matches!(text_of(file, "mode"), "tombstone" | "hidden_by_limit" | "external")
-                && !text_of(file, "url_private").is_empty()
+            !matches!(
+                text_of(file, "mode"),
+                "tombstone" | "hidden_by_limit" | "external"
+            ) && !text_of(file, "url_private").is_empty()
         })
         .collect()
 }
@@ -190,7 +201,9 @@ pub fn words(message: &Value, names: &dyn Names) -> (String, Vec<Entity>) {
         out = Text::default();
         text::mrkdwn(&mut out, text_of(message, "text"), names);
     }
-    let cards = message["attachments"].as_array().map_or(&[][..], Vec::as_slice);
+    let cards = message["attachments"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
     for card in cards {
         // A link's preview, not something said.
         if !text_of(card, "from_url").is_empty() && card["is_share"] != true {
@@ -225,7 +238,11 @@ pub fn words(message: &Value, names: &dyn Names) -> (String, Vec<Entity>) {
             }
             "external" => {
                 out.line();
-                let link = format!("<{}|{}>", text_of(file, "url_private"), text_of(file, "title"));
+                let link = format!(
+                    "<{}|{}>",
+                    text_of(file, "url_private"),
+                    text_of(file, "title")
+                );
                 text::mrkdwn(&mut out, &link, names);
             }
             _ => {}
@@ -271,7 +288,9 @@ fn media(hub: &Hub, key: &str, file: &Value) -> Result<Media> {
         Some(url) => Some(hub.file(&format!("{key}/thumb"), "thumb.jpg", &address(url))?),
         None => None,
     };
-    let samples = file["audio_wave_samples"].as_array().map_or(&[][..], Vec::as_slice);
+    let samples = file["audio_wave_samples"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
     Ok(Media {
         kind,
         file: hub.file(key, &name, &address(text_of(file, "url_private")))?,
@@ -293,7 +312,9 @@ fn media(hub: &Hub, key: &str, file: &Value) -> Result<Media> {
 
 /// Slack names a few of those who reacted, and counts all.
 fn reactions(message: &Value, me: &str) -> Vec<Reaction> {
-    let all = message["reactions"].as_array().map_or(&[][..], Vec::as_slice);
+    let all = message["reactions"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
     all.iter()
         .flat_map(|given| {
             let users = given["users"].as_array().map_or(&[][..], Vec::as_slice);
@@ -383,14 +404,23 @@ mod tests {
             row
         };
         let channel = row(json!({ "name": "garden", "is_channel": true }), None);
-        assert_eq!((channel.title.as_str(), channel.group, channel.muted), ("#garden", true, true));
+        assert_eq!(
+            (channel.title.as_str(), channel.group, channel.muted),
+            ("#garden", true, true)
+        );
         let group = row(
             json!({ "name": "mpdm-ann-lee--me--bob-1", "is_mpim": true, "is_group": true }),
             None,
         );
-        assert_eq!((group.title.as_str(), group.group, group.muted), ("ann-lee, bob", true, false));
+        assert_eq!(
+            (group.title.as_str(), group.group, group.muted),
+            ("ann-lee, bob", true, false)
+        );
         let direct = row(json!({ "is_im": true, "user": "U1" }), Some("Ann Lee"));
-        assert_eq!((direct.title.as_str(), direct.group, direct.muted), ("Ann Lee", false, false));
+        assert_eq!(
+            (direct.title.as_str(), direct.group, direct.muted),
+            ("Ann Lee", false, false)
+        );
     }
 
     #[test]
@@ -418,5 +448,4 @@ mod tests {
         });
         assert_eq!(people(&message), ["U1", "U4", "U2", "U3"]);
     }
-
 }

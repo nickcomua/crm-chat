@@ -81,12 +81,14 @@ pub enum Network {
     GoogleMessages,
     GoogleChat,
     Slack,
+    LinkedIn,
+    X,
     TikTok,
 }
 
 impl Network {
     /// Every network, in the order the page lists them.
-    pub const ALL: [Network; 10] = [
+    pub const ALL: [Network; 12] = [
         Network::Telegram,
         Network::WhatsApp,
         Network::Instagram,
@@ -96,6 +98,8 @@ impl Network {
         Network::GoogleMessages,
         Network::GoogleChat,
         Network::Slack,
+        Network::LinkedIn,
+        Network::X,
         Network::TikTok,
     ];
 
@@ -112,6 +116,8 @@ impl Network {
             Network::GoogleMessages => "googlemessages",
             Network::GoogleChat => "googlechat",
             Network::Slack => "slack",
+            Network::LinkedIn => "linkedin",
+            Network::X => "x",
             Network::TikTok => "tiktok",
         }
     }
@@ -128,6 +134,8 @@ impl Network {
             Network::GoogleMessages => "Google Messages",
             Network::GoogleChat => "Google Chat",
             Network::Slack => "Slack",
+            Network::LinkedIn => "LinkedIn",
+            Network::X => "X",
             Network::TikTok => "TikTok",
         }
     }

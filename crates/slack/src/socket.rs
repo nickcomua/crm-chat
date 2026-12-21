@@ -123,7 +123,9 @@ mod tests {
             Heard::Off
         );
         assert_eq!(
-            heard(r#"{"envelope_id":"e1","type":"events_api","payload":{"event":{"type":"message"}}}"#),
+            heard(
+                r#"{"envelope_id":"e1","type":"events_api","payload":{"event":{"type":"message"}}}"#
+            ),
             Heard::Event {
                 envelope: "e1".into(),
                 event: json!({ "type": "message" }),

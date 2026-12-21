@@ -1,4 +1,7 @@
-# Signal, Google Messages and Google Chat
+# Signal, Google Messages, Google Chat, Slack, LinkedIn and X
+
+The first three come first; [Slack, LinkedIn and X](#slack-linkedin-and-x)
+have their own part below.
 
 Status (2026-12-21): built and tested offline only. **No account of any of
 the three has been used, and none of the services has been contacted.**
@@ -213,6 +216,210 @@ administrator has rules about it.
    account of your own.
 6. To undo: log out in the app, then check
    [your devices](https://myaccount.google.com/device-activity).
+
+## Slack, LinkedIn and X
+
+Status (2026-12-21): the same as above. Built and tested offline only, no
+account used, none of the services contacted, called experimental in the app.
+
+| | Slack | LinkedIn | X |
+|---|---|---|---|
+| Crate | `crates/slack` | `crates/linkedin` | `crates/x` |
+| Login | Two keys of an app the person makes in their workspace | LinkedIn's own page in our login window | X's own page in our login window |
+| Allowed by the network | **Yes**, this is Slack's official way | No | No |
+| Older messages | Yes, as far as the workspace keeps them | Yes | Yes |
+| Text, replies, reactions | Yes; a reply goes into the thread | Yes | Yes |
+| Photos, videos, files | Yes, to 1 GB | Yes, to 20 MB | Photos, GIFs and videos; no other files |
+| Voice messages | Yes, as audio files | Received only | Received only |
+| Edit | Yes | Yes, within LinkedIn's hour | Shown, not made |
+| Delete | Own messages, for everyone | Own messages, for everyone, within LinkedIn's hour | For this account only |
+| Read receipts | Slack has none | Yes | When X sends the chat anew (after a login) |
+| Typing | Slack does not tell apps | Both ways | Both ways, in the open chat |
+| Mute | On this device only | Yes | Shown, not made |
+| New messages arrive | At once (Socket Mode) | At once (one long answer) | At once in the open chat, else within 1–2 minutes |
+| Encrypted chats | – | – | **X Chat: listed, not readable** |
+
+None of them starts a chat with a new person, makes a group, or pushes while
+the app is closed.
+
+LinkedIn and X stop on their own when the network wants something of the
+person (a check, a locked account): the account then says "action required",
+sends nothing, and offers the network's own page and "Try again". The kit does
+this for any network whose client ends with `End::ActionRequired`
+(`crates/account-kit/src/guard.rs`; the waits are `crm_chat_network::pace`).
+Nothing in the app answers a captcha or a check.
+
+`crates/web-session` keeps a login taken over from a login window: cookies by
+a browser's rules, and requests as that browser (`crates/chrome-net`). Google
+Chat, LinkedIn and X use it.
+
+### Licences
+
+Every crate these three add is our own code. Slack's emoji names
+(`crates/slack/src/emoji.tsv`) come from a list under the MIT licence, kept
+beside it in `emoji.LICENSE`. No other new dependency was added. The mautrix
+bridges were read for how the protocols work and not copied; they are under
+the AGPL-3.0.
+
+## Slack
+
+**Sources.** Slack's own documentation (docs.slack.dev): the Web API, Socket
+Mode, app manifests, rate limits, rich text blocks.
+[mautrix-slack](https://github.com/mautrix/slack) (AGPL-3.0, commit a45f556)
+was looked at and not needed.
+
+**Why an app of one's own.** Slack's terms allow access through its API with an
+app. Taking the token out of Slack's web client is what other clients do; it
+breaks the terms, and workspaces are known to end such sessions. An app made
+for one workspace also keeps Slack's normal limits (50 and more history
+requests a minute); an app given out to many workspaces outside Slack's store
+gets one a minute.
+
+**Checked offline.** Against a service in `fake.rs`: wrong keys, the chat
+list, threads, replies whose question is not held, text, files both ways with
+Slack sharing them late, reactions, edits, deletes, read marks, a long absence
+fetched in pages, 429, a replaced and a broken connection, revoked keys, an
+app without Socket Mode, and an app shared with another device.
+
+**Unproven until a real account is used.** That the link on the login page
+fills in Slack's form, that the listed permissions are enough, how Slack
+renders our rich text, and which address Slack gives for previews.
+
+**Not there.** Typing and other people's read marks (Slack does not give them
+to apps), mute settings from Slack, chats read on another device are noticed
+within five minutes, custom emoji are shown as `:name:`, no scheduled
+messages, canvases, huddles or calls. A deleted message's files stay in the
+workspace's file list.
+
+**Risk to the account: very low.** This is the supported way. The two keys open
+everything the person can read in that workspace, so the account's directory
+must be kept as carefully as the login. A company's workspace may not allow
+apps, or its administrator is told of the new one: ask first where it is not
+your own workspace.
+
+**What the owner has to register: one app per workspace and per device.** With
+two devices on one app, Slack gives each only a part of the events; the app
+notices and says so.
+
+**First login.**
+
+1. In the app: Menu → Add account → Slack, then "Make the app on Slack's page".
+   A browser opens. Log in to the workspace there if asked.
+2. Choose the workspace, press Next, look over the list, press Create.
+3. Settings → Basic Information → App-Level Tokens → Generate Token and
+   Scopes. Any name; add the scope `connections:write`; Generate. Copy the token
+   that begins with `xapp-` into the first field.
+4. Settings → Install App → Install to Workspace → Allow. Copy the **User OAuth
+   Token**, which begins with `xoxp-`, into the second field. If it says
+   "Request to install", an administrator has to approve it first.
+5. Log in. The latest 30 chats arrive within half a minute, the others over
+   the next minutes. Channels begin muted, direct chats do not.
+6. Send "test" to yourself (your own name in the list).
+7. To undo: log out in the app, then
+   [api.slack.com/apps](https://api.slack.com/apps) → the app → Delete App.
+   Logging out alone does not end the keys at Slack.
+
+## LinkedIn
+
+**Sources.** Read for protocol knowledge, not copied:
+[mautrix-linkedin](https://github.com/mautrix/linkedin) (AGPL-3.0, commit
+af8c951): the addresses, the names of the queries, the fields of the answers.
+LinkedIn has no messaging API for people; its partner APIs are for companies.
+
+**Checked offline.** Against a service in `fake.rs`, which checks the cookies,
+the token and the web client's headers: the login window's stages, the chat
+list and its later changes, requests, history in pages, text, replies, files
+both ways, an address of a file that has run out, edits, deletes, reactions,
+read marks both ways, typing, an ended stream, a login LinkedIn doubts, a login
+it ends, and a check that stops the account, also in the middle of sending.
+
+**Unproven until a real account is used.** Everything on LinkedIn's side. Its
+queries are named by hashes that change when LinkedIn releases a new web
+client; those here are from the source above and may be old. If the chat list
+stays empty with "LinkedIn refused this (400…)", that is the likely reason.
+
+**Not there.** Sending voice messages (LinkedIn takes AAC only), who gave a
+reaction in a group (LinkedIn gives counts), archiving, InMail with a subject,
+calls. Junk and archived conversations are left out.
+
+**Risk to the account: high.** LinkedIn forbids other clients in its User
+Agreement and restricts accounts for it, sometimes for good, and more readily
+than Meta does. This client behaves like one open browser tab (one event
+stream, its heartbeat once a minute, history only for opened chats, pauses
+between pages), but nobody can promise that LinkedIn does not notice. **Use a
+spare account first. Do not use the owner's main profile until a spare one has
+been fine for some days.** A new empty account is itself suspicious to
+LinkedIn: one that is some months old is better.
+
+**First login.**
+
+1. With the spare account, log in on linkedin.com in an ordinary browser on the
+   same connection, and settle whatever it asks. Have a conversation there.
+2. In the app: Menu → Add account → LinkedIn. A window with LinkedIn's login
+   opens. Use the email and password; "Continue with Google" does not work in
+   this window.
+3. Answer LinkedIn's checks in the window (a code, a puzzle). It closes once
+   you are in.
+4. The chats arrive within half a minute. Send "test" to an account of your
+   own.
+5. If the account says "action required", press the button, do what LinkedIn's
+   page asks, then "Try again" once. If it comes back, log out and stop.
+6. To undo: log out in the app (this ends the login at LinkedIn), then check
+   Settings → Sign in & security → Where you're signed in.
+
+## X
+
+**Sources.** Read for protocol knowledge, not copied:
+[mautrix-twitter](https://github.com/mautrix/twitter) (AGPL-3.0, commit
+424ac03): the addresses, the fields, and which numbers in X Chat's events mean
+what. The token in `web.rs` is the one x.com carries in its page for everyone.
+
+**X has two kinds of messages.** The older ones go through its web API, and work
+here. The newer ones, **X Chat**, are encrypted between devices, with keys that
+X keeps behind the person's PIN, and signed. This app does not speak that: it
+lists those chats with who wrote last and when, shows "🔒 Encrypted message (X
+Chat). Read it in X", and refuses to send there. Words that X Chat carries
+unencrypted are shown. X has been moving accounts over: **if most of the
+owner's chats are in X Chat, this network is of little use so far**, and an
+account that has nothing else cannot log in here (the app says so). Speaking X
+Chat would be a piece of work of its own: the PIN, the keys, signatures and a
+second connection.
+
+**Checked offline.** Against a service in `fake.rs`: the login window's stages,
+an account with X Chat only, the chat list, requests and hidden ones, history
+in pages, going on after an absence, "too many requests", text, replies,
+pictures both ways, reactions, edits by others, deletes, read marks both ways,
+typing, encrypted chats, a locked account and an ended login.
+
+**Unproven until a real account is used.** Everything on X's side. In
+particular, X's page sends a proof of being a browser with its requests
+(`x-client-transaction-id`), made by a script from what it saw. This app does
+not make one up and sends none. X may refuse some requests without it, most
+likely reactions, typing and deletes, and the list of X Chat.
+
+**Not there.** X Chat (above), editing, muting, voice messages out, files other
+than pictures and videos, leaving or making groups.
+
+**Risk to the account: high.** X forbids automated access outside its paid API,
+and locks accounts it takes for automated. This client asks for news every one
+to two minutes and listens only to the chat that is open. **Use a spare account
+first.**
+
+**First login.**
+
+1. With the spare account, log in on x.com in an ordinary browser on the same
+   connection. Have a conversation there, and see whether it shows a lock or
+   asked for a PIN: then it is in X Chat.
+2. In the app: Menu → Add account → X. A window with X's login opens. Use the
+   username and password; "Continue with Google" does not work in this window.
+3. Answer X's checks in the window. It closes once you are in.
+4. If it says that X keeps the messages in X Chat only, stop here: that account
+   cannot be used yet.
+5. Send "test" to an account of your own, in a chat without a lock.
+6. If the account says "action required", go to X's page, do what it asks, then
+   "Try again" once. If it comes back, log out and stop.
+7. To undo: log out in the app (this ends the login at X), then check
+   Settings → Security → Apps and sessions → Sessions.
 
 ## After the first login
 

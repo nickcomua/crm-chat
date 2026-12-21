@@ -480,7 +480,8 @@ These decisions are settled. They bring `crates/network` in line with
    marks.
 3. **New vocabulary names.** Each comes from an accessor or a behaviour
    flag:
-   - `loginQr`, `loginCode`, `loginPassword` and `loginWindow` come from
+   - `loginQr`, `loginCode`, `loginPassword`, `loginWindow` and `loginKeys`
+     (keys the network's site gave the person: Slack) come from
      `Network::login_kinds() -> &[LoginKind]`. It is required, so every
      network declares how it logs in.
    - `nativePush` comes from `fcm_sender()` answering `Some`.

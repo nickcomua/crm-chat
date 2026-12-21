@@ -233,6 +233,14 @@ const loginViews: { readonly [N in OtherNetwork]?: LoginView } = {
   googlemessages: googleMessagesLogin,
   googlechat: windowLogin('Google'),
   slack: slackLogin,
+  linkedin: windowLogin(
+    'LinkedIn',
+    'Use your email or phone and password. Continuing with Google, Microsoft or Apple does not work here.',
+  ),
+  x: windowLogin(
+    'X',
+    'Use your email, phone or username and password. Continuing with Google or Apple does not work here.',
+  ),
   messenger: windowLogin('Facebook'),
   instagram: windowLogin('Instagram'),
   tiktok: windowLogin(

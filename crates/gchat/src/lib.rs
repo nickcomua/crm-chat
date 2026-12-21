@@ -13,7 +13,7 @@ mod convert;
 #[cfg(test)]
 mod fake;
 mod pblite;
-mod session;
+use crm_chat_web_session as session;
 #[cfg(test)]
 mod tests;
 mod web;

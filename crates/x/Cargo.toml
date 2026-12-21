@@ -1,0 +1,27 @@
+[package]
+name = "crm-chat-x"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "X's direct messages, as x.com's own web client reaches them, with a login made on X's page"
+
+[features]
+testing = ["crm-chat-account-kit/testing"]
+
+[dependencies]
+crm-chat-account-kit = { path = "../account-kit" }
+crm-chat-chrome-net = { path = "../chrome-net" }
+crm-chat-core = { path = "../core" }
+crm-chat-network = { path = "../network" }
+crm-chat-web-session = { path = "../web-session" }
+base64 = "0.23"
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "sync", "time"] }
+tracing = "0.1"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+crm-chat-account-kit = { path = "../account-kit", features = ["testing"] }
+crm-chat-network = { path = "../network", features = ["testing"] }
+tokio = { version = "1", features = ["io-util", "net", "rt-multi-thread"] }

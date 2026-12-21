@@ -1,5 +1,5 @@
-//! What a login leaves on this device, in `session.json`: Google's cookies
-//! and the browser they were given to.
+//! What a login leaves on this device, in `session.json`: the network's
+//! cookies and the browser they were given to.
 
 use std::path::Path;
 
@@ -86,9 +86,16 @@ impl Session {
     }
 
     pub fn has(&self, url: &Url, name: &str) -> bool {
+        self.get(url, name).is_some()
+    }
+
+    /// The value of a cookie that goes to `url`: some networks want one
+    /// back in a header (against forged requests).
+    pub fn get(&self, url: &Url, name: &str) -> Option<&str> {
         self.cookies
             .iter()
-            .any(|cookie| cookie.name == name && !cookie.value.is_empty() && goes_to(cookie, url))
+            .find(|cookie| cookie.name == name && !cookie.value.is_empty() && goes_to(cookie, url))
+            .map(|cookie| cookie.value.as_str())
     }
 
     fn set(&mut self, cookie: WindowCookie) {
@@ -269,7 +276,10 @@ mod tests {
     fn answers_renew_and_remove_cookies() {
         let chat = url("https://chat.google.com/u/0/api/x");
         let mut session = session(vec![cookie("SIDCC", ".google.com", "/")]);
-        session.take(&chat, "SIDCC=new; Domain=.google.com; Path=/; Secure; Max-Age=60");
+        session.take(
+            &chat,
+            "SIDCC=new; Domain=.google.com; Path=/; Secure; Max-Age=60",
+        );
         assert_eq!(session.header(&chat), "SIDCC=new");
         session.take(&chat, "OTHER=x; Domain=example.org");
         assert_eq!(session.header(&chat), "SIDCC=new");

@@ -241,7 +241,11 @@ impl Fake {
 
     pub fn refuse(&self, method: &str, code: &'static str) {
         let mut world = self.world();
-        world.refuse.entry(method.to_owned()).or_default().push(code);
+        world
+            .refuse
+            .entry(method.to_owned())
+            .or_default()
+            .push(code);
     }
 
     pub fn tire(&self, method: &str) {
@@ -303,7 +307,12 @@ impl Fake {
             self.world().files.insert(ask.path, ask.body);
             return answer(&mut stream, 200, "", b"OK").await;
         }
-        assert_eq!(bearer.as_deref(), Some("Bearer xoxp-1-test"), "{}", ask.path);
+        assert_eq!(
+            bearer.as_deref(),
+            Some("Bearer xoxp-1-test"),
+            "{}",
+            ask.path
+        );
         match self.file(&ask.path) {
             Some(bytes) => answer(&mut stream, 200, "", &bytes).await,
             None => answer(&mut stream, 404, "", b"").await,
@@ -355,7 +364,11 @@ impl Fake {
         with: &Fields,
         bearer: Option<&str>,
     ) -> Result<Value, &'static str> {
-        let token = if method == "apps.connections.open" { APP } else { PERSON };
+        let token = if method == "apps.connections.open" {
+            APP
+        } else {
+            PERSON
+        };
         let field = |key: &str| with.get(key).cloned().unwrap_or_default();
         {
             let mut world = self.world();
@@ -431,7 +444,10 @@ impl Fake {
             }
             "files.info" => {
                 let world = self.world();
-                let found = world.messages.iter().find(|(_, one)| one["files"][0]["id"] == field("file"));
+                let found = world
+                    .messages
+                    .iter()
+                    .find(|(_, one)| one["files"][0]["id"] == field("file"));
                 let (chat, message) = found.ok_or("file_not_found")?;
                 json!({ "file": { "shares": { "private": { chat: [{ "ts": message["ts"] }] } } } })
             }
@@ -476,7 +492,11 @@ impl Fake {
             at > oldest && at < latest && !reply
         });
         let more = all.len() > skip + limit;
-        let next = if more { (skip + limit).to_string() } else { String::new() };
+        let next = if more {
+            (skip + limit).to_string()
+        } else {
+            String::new()
+        };
         let page: Vec<Value> = all.into_iter().skip(skip).take(limit).collect();
         json!({
             "messages": page, "has_more": more,

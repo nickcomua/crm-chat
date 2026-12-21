@@ -38,7 +38,9 @@ impl Failed {
 /// Slack's errors a person may meet, in words.
 fn words(code: &str) -> String {
     let known = match code {
-        "missing_scope" => "Your Slack app lacks a permission. Make it again from the link at login",
+        "missing_scope" => {
+            "Your Slack app lacks a permission. Make it again from the link at login"
+        }
         "not_allowed_token_type" => "This is not the token Slack wants here. Check which is which",
         "restricted_action" | "restricted_action_read_only_channel" => {
             "The workspace does not let you write here"
@@ -53,11 +55,14 @@ fn words(code: &str) -> String {
         "file_uploads_disabled" | "file_uploads_except_images_disabled" | "blocked_file_type" => {
             "The workspace does not take such files"
         }
-        "too_many_reactions" | "too_many_emoji" => "The message has as many reactions as Slack allows",
-        "invalid_name" => "Slack has no such reaction",
-        "accesslimited" | "access_denied" | "enterprise_is_restricted" | "team_access_not_granted" => {
-            "The workspace's administrator does not allow this"
+        "too_many_reactions" | "too_many_emoji" => {
+            "The message has as many reactions as Slack allows"
         }
+        "invalid_name" => "Slack has no such reaction",
+        "accesslimited"
+        | "access_denied"
+        | "enterprise_is_restricted"
+        | "team_access_not_granted" => "The workspace's administrator does not allow this",
         _ => return format!("Slack answered with an error ({code})"),
     };
     known.to_owned()

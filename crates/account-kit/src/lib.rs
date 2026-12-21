@@ -8,8 +8,9 @@
 //! how to log in ([`Protocol::login`]), and a [`Client`] that stays
 //! connected, sends, and tells the [`Hub`] what happened.
 //!
-//! Signal (`crates/signal`), Google Messages (`crates/gmessages`) and Google
-//! Chat (`crates/gchat`) are built on it (`docs/plans/new-networks.md`).
+//! Signal (`crates/signal`), Google Messages (`crates/gmessages`), Google
+//! Chat (`crates/gchat`), Slack (`crates/slack`), LinkedIn
+//! (`crates/linkedin`) and X (`crates/x`) are built on it (`docs/plans/new-networks.md`).
 //!
 //! # On disk
 //!

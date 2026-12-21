@@ -1141,14 +1141,17 @@ dependencies = [
  "crm-chat-gchat",
  "crm-chat-gmessages",
  "crm-chat-instagram",
+ "crm-chat-linkedin",
  "crm-chat-linkmedia",
  "crm-chat-messenger",
  "crm-chat-mock-network",
  "crm-chat-network",
  "crm-chat-signal",
+ "crm-chat-slack",
  "crm-chat-telegram",
  "crm-chat-tiktok",
  "crm-chat-whatsapp",
+ "crm-chat-x",
  "jni 0.21.1",
  "serde",
  "serde_json",
@@ -1198,9 +1201,9 @@ dependencies = [
  "crm-chat-chrome-net",
  "crm-chat-core",
  "crm-chat-network",
+ "crm-chat-web-session",
  "futures",
  "prost",
- "serde",
  "serde_json",
  "tokio",
  "tracing",
@@ -1288,6 +1291,23 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "tokio",
+]
+
+[[package]]
+name = "crm-chat-linkedin"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "crm-chat-account-kit",
+ "crm-chat-chrome-net",
+ "crm-chat-core",
+ "crm-chat-network",
+ "crm-chat-web-session",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
 ]
 
 [[package]]
@@ -1395,6 +1415,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "crm-chat-slack"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "crm-chat-account-kit",
+ "crm-chat-chrome-net",
+ "crm-chat-core",
+ "crm-chat-network",
+ "futures-util",
+ "http",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite 0.28.0",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "crm-chat-telegram"
 version = "0.1.0"
 dependencies = [
@@ -1448,6 +1487,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "crm-chat-web-session"
+version = "0.1.0"
+dependencies = [
+ "crm-chat-account-kit",
+ "crm-chat-chrome-net",
+ "crm-chat-network",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "crm-chat-webpush"
 version = "0.1.0"
 dependencies = [
@@ -1486,6 +1539,23 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "whatsapp-rust",
+]
+
+[[package]]
+name = "crm-chat-x"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "crm-chat-account-kit",
+ "crm-chat-chrome-net",
+ "crm-chat-core",
+ "crm-chat-network",
+ "crm-chat-web-session",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
 ]
 
 [[package]]

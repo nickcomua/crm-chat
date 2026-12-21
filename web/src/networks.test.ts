@@ -30,6 +30,7 @@ import {
   networksOf,
   showsBadges,
   tabNetwork,
+  triesAgain,
 } from './networks'
 import { byOrder } from './overlays'
 import { RecordButton } from './recordButton'
@@ -628,7 +629,9 @@ describe('Add account', () => {
         .expect(HtmlLocator.role('img', { name: 'Signal login QR code' }))
         .toExist()
         .expect(HtmlLocator.role('region', { name: 'Signal login' }))
-        .toHaveText(/Experimental: not yet tested.*Linked devices.*only new ones/)
+        .toHaveText(
+          /Experimental: not yet tested.*Linked devices.*only new ones/,
+        )
       const messages = yield* HtmlScene.make(App, {})
       messages
         .given(at('googlemessages'))
@@ -640,6 +643,26 @@ describe('Add account', () => {
         .expect(HtmlLocator.role('status'))
         .toHaveText('Log in to Google in the window that opened.')
     }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('LinkedIn and X log in in a window, and can be tried again', () => {
+    for (const [network, name] of [
+      ['linkedin', 'LinkedIn'],
+      ['x', 'X'],
+    ] as const) {
+      expect(triesAgain(network)).toBe(true)
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(App, {})
+        s.given(
+          UiStruct.evolve(adding(true), {
+            networks: () => ['telegram', network] as const,
+            login: () => Login.Network({ network, id: 'new' }),
+          }),
+        )
+          .expect(HtmlLocator.role('region', { name: `${name} login` }))
+          .toHaveText(/Experimental: not yet tested.*Continuing with Google/)
+      }).pipe(Effect.scoped, Effect.runSync)
+    }
   })
 
   test('Slack begins its login once both keys are given', () => {

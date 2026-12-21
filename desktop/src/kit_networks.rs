@@ -10,11 +10,13 @@ use crm_chat_core::Network;
 use crate::dispatch::{Make, Registry};
 
 /// Every network here, also those this build leaves out.
-const KIT: [Network; 4] = [
+const KIT: [Network; 6] = [
     Network::Signal,
     Network::GoogleMessages,
     Network::GoogleChat,
     Network::Slack,
+    Network::LinkedIn,
+    Network::X,
 ];
 
 pub(crate) fn registrations() -> Vec<Make> {
@@ -27,6 +29,8 @@ pub(crate) fn registrations() -> Vec<Make> {
         },
         |data| std::sync::Arc::new(crm_chat_gchat::accounts(data.join("googlechat"))),
         |data| std::sync::Arc::new(crm_chat_slack::accounts(data.join("slack"))),
+        |data| std::sync::Arc::new(crm_chat_linkedin::accounts(data.join("linkedin"))),
+        |data| std::sync::Arc::new(crm_chat_x::accounts(data.join("x"))),
     ]
 }
 

@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use crm_chat_account_kit::model::{Chat, Message};
 use crm_chat_account_kit::{
-    async_trait, crowd, files, Accounts, Client, DeleteScope, End, Features, Hub, Identity, LoginDesk,
-    OutFile, Outgoing, Protocol, Sent,
+    async_trait, crowd, files, Accounts, Client, DeleteScope, End, Features, Hub, Identity,
+    LoginDesk, OutFile, Outgoing, Protocol, Sent,
 };
 use crm_chat_core::MediaKind;
 use crm_chat_network::{Error, LoginKind, LoginMethod, Result};
@@ -145,10 +145,15 @@ impl Protocol for Slack {
         };
         let (person, app) = sort(&keys.0)?;
         let api = Api::new(&self.base, &person, &app)?;
-        let who = api.call("auth.test", &[]).await.map_err(|failed| match failed {
-            Failed::LoggedOut => Error::new("Slack does not take this User OAuth Token (xoxp-)"),
-            failed => failed.into(),
-        })?;
+        let who = api
+            .call("auth.test", &[])
+            .await
+            .map_err(|failed| match failed {
+                Failed::LoggedOut => {
+                    Error::new("Slack does not take this User OAuth Token (xoxp-)")
+                }
+                failed => failed.into(),
+            })?;
         api.socket().await.map_err(|failed| match failed {
             Failed::LoggedOut => Error::new("Slack does not take this App-Level Token (xapp-)"),
             Failed::Slack(code) if code == "missing_scope" => {
@@ -254,7 +259,10 @@ fn seen_key(chat: &str) -> String {
 fn after(one: &str, other: &str) -> bool {
     let key = |ts: &str| {
         let (seconds, rest) = ts.split_once('.').unwrap_or((ts, "0"));
-        (seconds.parse().unwrap_or(0_u64), rest.parse().unwrap_or(0_u64))
+        (
+            seconds.parse().unwrap_or(0_u64),
+            rest.parse().unwrap_or(0_u64),
+        )
     };
     key(one) > key(other)
 }
@@ -399,7 +407,8 @@ impl Online {
         let picture = text_of(&user["profile"], "image_192");
         if !picture.is_empty() {
             let source = json!({ "url": picture });
-            self.hub.file(&format!("person/{id}"), "photo.jpg", &source)?;
+            self.hub
+                .file(&format!("person/{id}"), "photo.jpg", &source)?;
         }
         Ok(())
     }
@@ -503,7 +512,8 @@ impl Online {
             self.list(conversation)?;
         }
         let rows = self.hub.chats()?;
-        let here: HashMap<&str, &Value> = found.iter().map(|one| (text_of(one, "id"), one)).collect();
+        let here: HashMap<&str, &Value> =
+            found.iter().map(|one| (text_of(one, "id"), one)).collect();
         for row in rows.iter().filter(|row| whole && !row.left) {
             if !here.contains_key(row.id.as_str()) {
                 self.hub.chat(&row.id, |row| row.left = true)?;
@@ -547,7 +557,8 @@ impl Online {
             .call("conversations.info", &[("channel", chat)])
             .await?;
         let conversation = &answer["channel"];
-        self.meet([text_of(conversation, "user").to_owned()]).await?;
+        self.meet([text_of(conversation, "user").to_owned()])
+            .await?;
         self.list(conversation)?;
         Ok(())
     }
@@ -588,7 +599,8 @@ impl Online {
                     latest = Some(ts.to_owned());
                 }
             }
-            self.take_in(chat, messages, seen.as_deref(), THREADS).await?;
+            self.take_in(chat, messages, seen.as_deref(), THREADS)
+                .await?;
             match next {
                 // Only what was missed: older messages come when asked for.
                 Some(next) if seen.is_some() => cursor = next,
@@ -712,7 +724,10 @@ impl Online {
         match text_of(event, "type") {
             "message" => self.spoken(channel, event).await?,
             kind @ ("reaction_added" | "reaction_removed") => {
-                let (chat, ts) = (text_of(&event["item"], "channel"), text_of(&event["item"], "ts"));
+                let (chat, ts) = (
+                    text_of(&event["item"], "channel"),
+                    text_of(&event["item"], "ts"),
+                );
                 let who = text_of(event, "user");
                 self.meet([who.to_owned()]).await?;
                 let emoji = emoji::shown(text_of(event, "reaction"));
@@ -766,13 +781,17 @@ impl Online {
         self.meet_all_in(std::slice::from_ref(event)).await?;
         let ts = text_of(event, "ts");
         // A file this device sent, whose message it still waits for.
-        let late = event["files"].as_array().into_iter().flatten().find_map(|file| {
-            let id = text_of(file, "id");
-            lock(&self.uploads)
-                .get_mut(id)
-                .map(|place| *place = Some(ts.to_owned()))?;
-            Some(pending_id(id))
-        });
+        let late = event["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find_map(|file| {
+                let id = text_of(file, "id");
+                lock(&self.uploads)
+                    .get_mut(id)
+                    .map(|place| *place = Some(ts.to_owned()))?;
+                Some(pending_id(id))
+            });
         for (index, mut row) in convert::message(&self.hub, chat, event)?
             .into_iter()
             .enumerate()
@@ -854,7 +873,9 @@ impl Online {
         let answer = self.api.call("chat.postMessage", &with).await?;
         let ts = text_of(&answer, "ts");
         if ts.is_empty() {
-            return Err(Failed::Other("Slack did not confirm the message".to_owned()));
+            return Err(Failed::Other(
+                "Slack did not confirm the message".to_owned(),
+            ));
         }
         Ok(sent(ts, thread))
     }
@@ -908,8 +929,7 @@ impl Online {
     }
 
     async fn reaction(&self, message: &Message, emoji: &str, add: bool) -> Result<()> {
-        let name = emoji::name_of(emoji)
-            .ok_or_else(|| Error::new("Slack has no such reaction"))?;
+        let name = emoji::name_of(emoji).ok_or_else(|| Error::new("Slack has no such reaction"))?;
         let (method, done) = if add {
             ("reactions.add", "already_reacted")
         } else {
