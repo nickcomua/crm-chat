@@ -1169,7 +1169,7 @@ a forum's row) and `web/src/topicSchema.ts`.
   (`mouse` or `touch`) presses, moves and lifts step by step so a scenario can look
   at the page while it is held (touch through DevTools, so web and Android;
   WebDriver actions on the desktop, mouse only), `pinch` (two touch points),
-  `wheelAt` (with Ctrl: Playwright's keyboard, or WebDriver's key and wheel
+  `wheelAt` (with Ctrl: DevTools' keyboard, or WebDriver's key and wheel
   sources) and `dblclickAt`. `backfillRecords()` reads the client's
   `backfill/<chat>.json` records: from the Origin Private File System
   (web), the app's data directory (desktop), or with run-as (Android; null

@@ -4,10 +4,14 @@
 //
 // A worker is its own process, so the app's environment (the mock's port
 // and root, which the driver hands the app) is its own.
+import { spawn } from 'node:child_process'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
 
+import { chromeFromEnv } from '../driver.mjs'
 import { parseChat, parseMsg } from './sentence.mjs'
 import { bind } from './steps/index.mjs'
 import { Skip, World } from './world.mjs'
@@ -32,7 +36,7 @@ const need = name => {
 }
 
 const shellOptions = (shell, home) => {
-  if (shell === 'desktop') {
+  if (shell !== 'android') {
     return {
       home,
       app: need('CRM_CHAT_DESKTOP_APP'),
@@ -42,23 +46,63 @@ const shellOptions = (shell, home) => {
       identifier: 'app.crmchat.desktop',
     }
   }
-  if (shell === 'android') {
-    return {
-      adb: need('CRM_CHAT_ADB'),
-      package: process.env.CRM_CHAT_ANDROID_PACKAGE ?? '',
-      activity: 'app.crmchat.android.MainActivity',
-      playwrightCore: need('PLAYWRIGHT_CORE'),
-    }
+  return {
+    adb: need('CRM_CHAT_ADB'),
+    package: process.env.CRM_CHAT_ANDROID_PACKAGE ?? '',
+    activity: 'app.crmchat.android.MainActivity',
   }
-  return {}
+}
+
+// The media the browser shells' page records is made up, and allowed.
+const MEDIA = {
+  args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
+  permissions: ['microphone', 'camera'],
+}
+
+/**
+ * The browser in front of the mock's app, for the browser shells: the site
+ * served for this scenario alone, on a port of its own, so that nothing the
+ * page keeps is another scenario's.
+ */
+const browserFor = async (shell, profile) => {
+  if (!['web', 'web-phone', 'chrome-android'].includes(shell)) return { stop: () => undefined }
+  const port = await freePort()
+  const server = spawn(process.execPath, [fileURLToPath(new URL('../static-serve.mjs', import.meta.url)), need('CRM_CHAT_WEBSITE'), String(port), '/'], {
+    stdio: ['ignore', 'ignore', 'inherit'],
+  })
+  const url = `http://127.0.0.1:${port}/`
+  const deadline = Date.now() + 20_000
+  while (!(await fetch(url).then(reply => reply.ok, () => false))) {
+    if (Date.now() >= deadline) throw new Error('the site is not served')
+    await delay(50)
+  }
+  return {
+    browser:
+      shell === 'chrome-android'
+        ? { target: shell, options: { url, ...chromeFromEnv() } }
+        : { target: 'web', options: { url, profile: join(profile, 'browser'), executable: need('CHROMIUM'), phone: shell === 'web-phone', ...MEDIA } },
+    stop: () => server.kill('SIGKILL'),
+  }
+}
+
+/**
+ * The app's Model and its last messages and Commands, each with the one that
+ * caused it, from the inspector, and the page's console.
+ */
+const inspection = async page => {
+  if (!(await page.inspected())) return undefined
+  const entries = await page.inspect('list_entries', { limit: 150 })
+  return { model: await page.model(), entries, console: (await page.problems()).slice(-60) }
 }
 
 const LIMIT = Number(process.env.CRM_CHAT_UI_SCENARIO_LIMIT_S ?? 600) * 1000
 
 const runScenario = async (scenario, index) => {
   const profile = join(assignment.work, `w${assignment.worker}-${index}`)
+  const served = await browserFor(assignment.shell, profile)
   const world = new World({
-    shell: assignment.shell,
+    shell: served.browser === undefined ? assignment.shell : 'web',
+    browser: served.browser,
     profile,
     port: await freePort(),
     host: need('CRM_CHAT_MOCK_HOST'),
@@ -115,12 +159,18 @@ const runScenario = async (scenario, index) => {
           world.page.evaluate(() => document.body.outerHTML).then(html => writeFile(shot.replace(/\.png$/, '.html'), html)),
           new Promise(r => setTimeout(r, 5000)),
         ]).catch(() => undefined)
+        // And the app: its Model and what led to it (no inspector, no file).
+        await Promise.race([
+          inspection(world.page).then(told => told && writeFile(shot.replace(/\.png$/, '.app.json'), JSON.stringify(told, null, 1))),
+          new Promise(r => setTimeout(r, 5000)),
+        ]).catch(() => undefined)
       }
     }
   } finally {
     clearTimeout(timer)
     work.catch(() => undefined)
     await Promise.race([world.end(), new Promise(r => setTimeout(r, 20_000))])
+    served.stop()
     if (process.env.CRM_CHAT_UI_KEEP !== '1') await rm(profile, { recursive: true, force: true }).catch(() => undefined)
   }
   return { id: scenario.id, ...result, ms: Date.now() - started }

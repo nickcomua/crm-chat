@@ -35,6 +35,8 @@
   # the dependencies and the library. null: no such layer.
   libsSrc ? null,
   website,
+  # The page with the inspector in it, for the debuggable builds.
+  websiteInspect,
   android,
   # What the menu says this build is (web/src/build.ts), added to the APK
   # last as assets/crm-chat-build.txt so a new commit rebuilds nothing else.
@@ -78,7 +80,7 @@
   in
     builtins.elemAt parts 0 * 1000000 + builtins.elemAt parts 1 * 1000 + builtins.elemAt parts 2;
 
-  rustLibFor = abi: let
+  rustLibFor = site: abi: let
     inherit (abiInfo.${abi}) rustTarget;
     envTarget = builtins.replaceStrings ["-"] ["_"] rustTarget;
     clang = "${ndkBin}/${rustTarget}${toString android.minSdk}-clang";
@@ -169,7 +171,7 @@
         dontFixup = true;
         buildPhaseCargoCommand = ''
           mkdir -p web/dist
-          cp -a ${website}/. web/dist/
+          cp -a ${site}/. web/dist/
           cargo rustc --release $cargoExtraArgs --crate-type cdylib
         '';
         installPhaseCommand = ''
@@ -197,7 +199,8 @@
         '';
       }
     );
-  rustLibs = lib.genAttrs abis rustLibFor;
+  rustLibs = lib.genAttrs abis (rustLibFor website);
+  inspectLibs = lib.genAttrs abis (rustLibFor websiteInspect);
   # The Kotlin glue and Gradle snippets are the same for every ABI.
   glue = rustLibs.${lib.head abis};
 
@@ -207,6 +210,35 @@
   # app, with WebView debugging on (MainActivity.kt) for the scenarios.
   debugTask = "assembleUniversalDebug";
   csv = f: lib.concatMapStringsSep "," f abis;
+  # Runs in the build and in the mitm-cache update script, with the app's
+  # library per ABI.
+  preBuildWith = libs: ''
+    export HOME=$NIX_BUILD_TOP/home
+    export ANDROID_USER_HOME=$HOME/.android
+    mkdir -p $ANDROID_USER_HOME
+
+    generated=app/src/main/java/${packageDir}/generated
+    mkdir -p $generated
+    cp ${glue}/kotlin/* $generated/
+    ${lib.concatMapStrings (abi: ''
+        mkdir -p app/src/main/jniLibs/${abi}
+        cp ${libs.${abi}}/lib/lib${libName}.so ${tdlibAndroid}/${abi}/libtdjson.so \
+          app/src/main/jniLibs/${abi}/
+      '')
+      abis}
+    cp ${glue}/app/proguard-tauri.pro ${glue}/app/tauri.build.gradle.kts app/
+    cp -r ${glue}/tauri-android tauri-android
+    chmod -R u+w app tauri-android
+    cat > tauri.settings.gradle <<'EOF'
+    include ':tauri-android'
+    project(':tauri-android').projectDir = new File(settingsDir, 'tauri-android')
+    EOF
+    cat > app/tauri.properties <<'EOF'
+    tauri.android.versionName=${version}
+    tauri.android.versionCode=${toString versionCode}
+    EOF
+  '';
+
   # The APK as Gradle builds it, without the build's name.
   apk = stdenv.mkDerivation (finalAttrs: {
     pname = "crm-chat-android";
@@ -248,34 +280,7 @@
     # the declared configurations, for both APKs.
     gradleUpdateTask = "${releaseTask} ${debugTask}";
 
-    # Runs in the build and in the mitm-cache update script.
-    preBuild = ''
-      export HOME=$NIX_BUILD_TOP/home
-      export ANDROID_USER_HOME=$HOME/.android
-      mkdir -p $ANDROID_USER_HOME
-
-      generated=app/src/main/java/${packageDir}/generated
-      mkdir -p $generated
-      cp ${glue}/kotlin/* $generated/
-      ${lib.concatMapStrings (abi: ''
-          mkdir -p app/src/main/jniLibs/${abi}
-          cp ${rustLibs.${abi}}/lib/lib${libName}.so ${tdlibAndroid}/${abi}/libtdjson.so \
-            app/src/main/jniLibs/${abi}/
-        '')
-        abis}
-      cp ${glue}/app/proguard-tauri.pro ${glue}/app/tauri.build.gradle.kts app/
-      cp -r ${glue}/tauri-android tauri-android
-      chmod -R u+w app tauri-android
-      cat > tauri.settings.gradle <<'EOF'
-      include ':tauri-android'
-      project(':tauri-android').projectDir = new File(settingsDir, 'tauri-android')
-      EOF
-      cat > app/tauri.properties <<'EOF'
-      tauri.android.versionName=${version}
-      tauri.android.versionCode=${toString versionCode}
-      EOF
-    '';
-
+    preBuild = preBuildWith rustLibs;
     installPhase = ''
       runHook preInstall
       mkdir -p $out
@@ -289,6 +294,7 @@
       testIdentifier = "${identifier}.test";
       debuggable = finalAttrs.finalPackage.overrideAttrs {
         pname = "crm-chat-android-test";
+        preBuild = preBuildWith inspectLibs;
         gradleBuildTask = debugTask;
         installPhase = ''
           runHook preInstall
@@ -304,6 +310,7 @@
       # normal build back afterwards.
       inspectable = finalAttrs.finalPackage.overrideAttrs (old: {
         pname = "crm-chat-android-inspectable";
+        preBuild = preBuildWith inspectLibs;
         gradleFlags = old.gradleFlags ++ ["-PcrmChatInspectable"];
       });
     };

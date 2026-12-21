@@ -482,7 +482,19 @@ export const uiOnly = [
       'the first result',
     )
   }],
-  [/^A swipes (left on "([^"]*)"|right on the chat)$/u, skipOn(['desktop'], 'the desktop shell has no touch input')],
+  [/^A swipes (left on "([^"]*)"|right on the chat)$/u, async (w, a) => {
+    if (!w.page.touch) throw new Skip('no touch screen in this shell')
+    const text = a.text(1)
+    if (text !== '') {
+      const box = await w.bubbleLocator((await bubbleWhere(w, m => m.text === text)).id).locator('.tg-bubble').first().boundingBox()
+      const y = box.y + box.height / 2
+      await w.page.swipe(box.x + box.width - 10, y, box.x + box.width - 140, y)
+      return
+    }
+    const pane = await w.page.locator('.tg-open-chat').boundingBox()
+    const y = pane.y + pane.height / 2
+    await w.page.swipe(pane.x + pane.width * 0.15, y, pane.x + pane.width * 0.9, y)
+  }],
   [/^the profile is closed$/u, async w => eventually(DEFAULT, async () => (await w.page.getByRole('complementary', { name: 'Profile' }).count()) === 0, 'the profile is closed')],
   [/^A opens the profile of the chat with B$/u, async w => (await w.open(B_ROW), w.page.getByRole('button', { name: 'Chat info' }).click())],
   [/^A opens the profile of A's own notes and chooses the chat with B$/u, async w => {
@@ -1088,7 +1100,13 @@ export const uiOnly = [
     }
     if (worst.diff > 60) throw new Error(`at ${worst.angle}° the edge is ${worst.pixel} against the video's ${colour} (${worst.diff} off)`)
   }],
-  [/^A's last round video message plays in its circle$/u, pending('a sent round video playing')],
+  [/^A's last round video message plays in its circle$/u, async w => {
+    const round = w.page.locator('.tg-open-chat .tg-message .tg-media-round').last()
+    await round.waitFor({ timeout: 30_000 })
+    // It plays by itself, silent, or from a tap.
+    if ((await round.getAttribute('data-playing')) !== 'true') await round.click()
+    await eventually(DEFAULT, async () => Number(await round.getAttribute('data-time')) > 0.3, 'the sent round video plays')
+  }],
   [/^A's last voice message plays$/u, async w => {
     // Played from its bubble, it plays.
     const bubble = await bubbleOf(w, parseMsg("A's last voice message"))
@@ -1163,7 +1181,17 @@ export const uiOnly = [
   }],
   [/^the recording shows the microphone level$/u, async w => w.page.locator('.tg-recording-level').first().waitFor({ timeout: DEFAULT })],
   [/^the recording says "Release to cancel"$/u, async w => eventually(DEFAULT, async () => (await w.pageText()).includes('Release to cancel') ? true : { seen: await w.pageText() }, 'Release to cancel')],
-  [/^the bar counts the time, with Cancel$/u, async w => w.page.getByRole('status', { name: 'Recording voice message' }).waitFor({ timeout: DEFAULT })],
+  [/^the bar counts the time, with Cancel$/u, async w => {
+    const bar = w.page.getByRole('status', { name: /^Recording (voice|video) message$/ })
+    await bar.waitFor({ timeout: DEFAULT })
+    await w.page.getByRole('button', { name: 'Cancel', exact: true }).waitFor({ timeout: DEFAULT })
+    // Past a second, too: a shorter recording is taken for a tap, not sent.
+    await eventually(DEFAULT, async () => {
+      const text = (await bar.allTextContents()).join(' ')
+      const [, minutes, seconds] = /(\d+):(\d\d)/.exec(text) ?? []
+      return Number(minutes) * 60 + Number(seconds) >= 1 ? true : { seen: text }
+    }, 'the bar counts the time')
+  }],
   [/^A records for (\d+) seconds and taps Send$/u, async (w, a) => {
     // A recording held and locked by the step before goes on; else one starts.
     if ((await w.page.getByRole('button', { name: 'Send voice message' }).count()) === 0) {
@@ -1264,14 +1292,33 @@ const photoScale = w =>
   w.page.locator('img.tg-viewer-media').evaluate(img => img.getBoundingClientRect().width / img.offsetWidth)
 
 const zoom = async (w, direction, gesture) => {
-  if (gesture === 'a pinch' || gesture === 'a double tap') {
-    if (w.options.shell !== 'android') throw new Skip('touch gestures need a touch screen')
+  if ((gesture === 'a pinch' || gesture === 'a double tap') && !w.page.touch) {
+    throw new Skip('touch gestures need a touch screen')
   }
+  // The whole photo takes the preview's place once it has loaded.
+  await w.calm(300)
   const box = await w.page.locator('img.tg-viewer-media').boundingBox()
   const x = box.x + box.width / 2
   const y = box.y + box.height / 2
   if (gesture === 'a double click') {
     await w.page.dblclickAt(x, y)
+    return
+  }
+  if (gesture === 'a pinch') {
+    const [narrow, wide] = [60, Math.min(260, box.width * 0.8)]
+    await w.page.pinch(x, y, ...(direction === 'in' ? [narrow, wide] : [wide, narrow]))
+    return
+  }
+  if (gesture === 'a double tap') {
+    const finger = await w.page.pointer('touch')
+    try {
+      for (let tap = 0; tap < 2; tap += 1) {
+        await finger.down(x, y)
+        await finger.up()
+      }
+    } finally {
+      await finger.close()
+    }
     return
   }
   if (gesture === 'Ctrl and the wheel') {

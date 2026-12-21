@@ -29,6 +29,8 @@ export type RecordGesture =
 
 // A press longer than this records; a shorter one is a click.
 export const HOLD_MS = 250
+// A finger's click comes at most this long after it lifts.
+const TOUCH_CLICK_MS = 500
 // Dragged up this far while held, the recording locks.
 export const LOCK_PX = 80
 // Let go this far left of where it was pressed, the recording is cancelled.
@@ -128,12 +130,14 @@ export const RecordButton = Mount.makeStream(
         let pointer: number | undefined
         // A press came since the last click: that click is the pointer's.
         let pressed = false
+        let forget: ReturnType<typeof setTimeout> | undefined
         const down = (event: PointerEvent) => {
           if (event.button !== 0 || !event.isPrimary || pointer !== undefined) {
             return
           }
           pointer = event.pointerId
           pressed = true
+          clearTimeout(forget)
           // The button keeps the pointer, so its release is heard even
           // when it is let go elsewhere.
           try {
@@ -161,11 +165,16 @@ export const RecordButton = Mount.makeStream(
           }
           pointer = undefined
           stopTimer()
-          // The click that follows a release comes in the same task; once
-          // it has, the next click may be the keyboard's again.
-          setTimeout(() => {
-            pressed = false
-          }, 0)
+          // The click that follows a release comes in the same task, or a
+          // little later from a finger; once it has, the next click may be
+          // the keyboard's again.
+          clearTimeout(forget)
+          forget = setTimeout(
+            () => {
+              pressed = false
+            },
+            event.pointerType === 'touch' ? TOUCH_CLICK_MS : 0,
+          )
           tell(
             gestures.up(
               event.clientX,
@@ -209,6 +218,7 @@ export const RecordButton = Mount.makeStream(
           () =>
             Effect.sync(() => {
               stopTimer()
+              clearTimeout(forget)
               node.removeEventListener('pointerdown', down)
               node.removeEventListener('pointermove', move)
               node.removeEventListener('pointerup', up)

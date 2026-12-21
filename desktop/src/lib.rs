@@ -1297,6 +1297,15 @@ fn build_stamp() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     }
 }
 
+/// The app's configuration and page (`tauri.conf.json`).
+fn context() -> tauri::Context {
+    #[cfg_attr(not(feature = "mock-network"), expect(unused_mut))]
+    let mut context = tauri::generate_context!();
+    #[cfg(feature = "mock-network")]
+    mock::choose_page(&mut context);
+    context
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1442,7 +1451,7 @@ pub fn run() {
             telegram_set_sticker_pack_installed,
             telegram_send_sticker
         ])))
-        .build(tauri::generate_context!())
+        .build(context())
         .expect("error while building tauri application")
         .run(|_app, event| {
             // The networks' clients write what they still hold before the app

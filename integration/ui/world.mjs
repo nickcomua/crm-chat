@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { openShell } from '../driver.mjs'
+import { openBridged } from './bridge.mjs'
 import { Control, Host } from './mock.mjs'
 import { mockChat } from './sentence.mjs'
 
@@ -47,6 +48,9 @@ export const eventually = async (bound, probe, what) => {
     await delay(250)
   }
 }
+
+/** Commands that ask again and again, so one is always running (join.ts). */
+const POLLS = new Set(['LoadRequests'])
 
 /** A negative check: true within `bound`, then for the quiet period. */
 export const stays = async (bound, probe, what) => {
@@ -187,7 +191,9 @@ const readPageText = () => document.body.innerText
 export class World {
   /**
    * `options`: `{ shell: 'desktop' | 'web' | 'android', profile, port,
-   * host (the mock host binary), shellOptions (driver.openShell's) }`.
+   * host (the mock host binary), shellOptions (driver.openShell's), browser
+   * (for 'web': `{ target, options }`, the browser shell in front of the
+   * app that shellOptions start, bridge.mjs) }`.
    */
   constructor(options) {
     this.options = options
@@ -222,9 +228,6 @@ export class World {
   /** The shell, started (or started again) when it is not running. */
   async ensureShell() {
     if (this.shell !== undefined && this.running) return this.shell
-    if (this.options.shell === 'web') {
-      throw new Skip('the web shell cannot run the mock network yet (docs/plans/network-contract.md, "The UI half")')
-    }
     await this.host.stop()
     // The app gets the mock's port and world from its environment
     // (desktop/src/mock.rs); the driver hands the app its own environment.
@@ -239,7 +242,8 @@ export class World {
     for (let attempt = 1; ; attempt += 1) {
       try {
         if (this.shell === undefined) {
-          this.shell = await openShell(this.options.shell, this.options.shellOptions)
+          const { shell, shellOptions, browser } = this.options
+          this.shell = browser === undefined ? await openShell(shell, shellOptions) : await openBridged(browser.target, browser.options, shellOptions)
         } else {
           await this.shell.launch()
         }
@@ -290,7 +294,10 @@ export class World {
     return this.control.world(op, body)
   }
 
-  peer(who, op, body = {}) {
+  async peer(who, op, body = {}) {
+    // Others act after what A has just done has left A's page: a sentence
+    // says what happened, in order. Looking at their side waits for nothing.
+    if (op !== 'view' && this.running) await this.calm(0)
     return this.control.peer(who === 'b' ? this.b : who, op, body)
   }
 
@@ -399,7 +406,7 @@ export class World {
     const title = this.titleOf(chat)
     const index = async () => (await this.rows()).findIndex(row => row.title === title)
     if ((await index()) < 0) {
-      await delay(1000)
+      await this.calm(1000)
       if ((await index()) < 0) {
         if (await this.inArchive()) await this.leaveArchive()
         else await this.openArchive()
@@ -421,12 +428,34 @@ export class World {
     await this.page.locator('.chat-row').filter({ has: titled }).first().click()
   }
 
+  /**
+   * Waits until what was just done to the page is over and shown: the
+   * Commands the app issued for it, and the next frames. A page built
+   * without the inspector cannot say, and gets `ms`.
+   */
+  async calm(ms) {
+    this.inspected ??= await this.page.inspected()
+    if (!this.inspected) return delay(ms)
+    const deadline = Date.now() + 3_000
+    while ((await this.page.pending()).some(name => !POLLS.has(name)) && Date.now() < deadline) await delay(50)
+    await this.page.evaluate(
+      () =>
+        new Promise(resolve => {
+          setTimeout(resolve, 500)
+          requestAnimationFrame(() => requestAnimationFrame(resolve))
+        }),
+    )
+  }
+
   /** Back to the chat list. */
   async back() {
     for (let tries = 0; tries < 4 && (await this.openTitle()) !== undefined; tries += 1) {
       const back = this.page.getByRole('button', { name: 'Back', exact: true })
       if ((await back.count()) > 0 && (await back.first().isVisible())) {
-        await back.first().click()
+        // A chat that was left or deleted closes by itself meanwhile.
+        await back.first().click({ timeout: 2_000 }).catch(error => {
+          if (!/no element matches/.test(error.message)) throw error
+        })
       } else if (await this.page.evaluate(() => {
         const hidden = document.querySelector('.tg-open-chat header button[aria-label="Back"]')
         hidden?.click()
@@ -438,7 +467,7 @@ export class World {
       } else {
         await this.page.press('Escape')
       }
-      await delay(300)
+      await this.calm(300)
     }
     this.openChat = undefined
   }

@@ -55,6 +55,19 @@ pub(crate) fn registration() -> Option<Make> {
     })
 }
 
+/// Shows `CRM_CHAT_MOCK_PAGE` (a file of the page's) in place of the page,
+/// when set: the UI half's browser shells run the page in the browser, with
+/// this app behind it (`integration/ui/bridge.mjs`), so it must not run here
+/// too.
+pub(crate) fn choose_page(context: &mut tauri::Context) {
+    let Some(page) = std::env::var_os("CRM_CHAT_MOCK_PAGE") else {
+        return;
+    };
+    for window in &mut context.config_mut().app.windows {
+        window.url = tauri::WebviewUrl::App(page.clone().into());
+    }
+}
+
 /// What notifications are up (`notifier.rs`), for a test to check without
 /// the operating system's.
 #[tauri::command]
