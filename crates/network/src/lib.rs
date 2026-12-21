@@ -66,6 +66,7 @@ pub mod capabilities;
 pub mod error;
 pub mod login;
 pub mod notices;
+pub mod renewal;
 #[cfg(any(test, feature = "testing"))]
 pub mod peer;
 #[cfg(any(test, feature = "testing"))]

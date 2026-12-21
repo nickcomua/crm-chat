@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use std::time::Duration;
 
 use crm_chat_core as core;
+use crm_chat_network::renewal;
 use tokio::sync::{mpsc, Notify};
 use tokio::time::Instant;
 
@@ -168,7 +169,7 @@ pub fn refusal(error: &Error) -> Refusal {
             code => refused(&format!("TikTok refused it (code {code})"), false, false),
         },
         Error::LoggedOut => {
-            refused("TikTok logged this account out. Remove the account and log in again", false, true)
+            refused("TikTok logged this account out. Log in again under Accounts", false, true)
         }
         Error::Http(error) if error.is_connect() => refused("there is no connection to TikTok", true, false),
         Error::Http(_) => unknown("TikTok did not answer, so it may have arrived. Check before you press Retry"),
@@ -320,12 +321,27 @@ impl Live {
 
     pub fn account(&self) -> core::Account {
         let me = self.im().me().clone();
+        let user = me.user_id;
+        let handle = if me.unique_id.is_empty() { String::new() } else { format!("@{}", me.unique_id) };
         let me = Person { nickname: me.nickname, unique_id: me.unique_id, avatar: String::new() };
         core::Account {
             id: self.id.clone(),
             title: me.name().unwrap_or_else(|| "TikTok".into()),
             network: core::Network::TikTok,
             chats: self.with(|state, viewer| state.chats(viewer)),
+            user,
+            handle,
+            added: renewal::added(&self.dir),
+        }
+    }
+
+    /// The account as a login is weighed against it.
+    pub fn kept(&self) -> renewal::Kept {
+        renewal::Kept {
+            id: self.id.clone(),
+            user: self.im().me().user_id.clone(),
+            works: self.state() != core::Connection::LoggedOut,
+            added: renewal::added(&self.dir),
         }
     }
 

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, Result};
 use crate::properties::{HeartbeatSession, WebIdentity, FALLBACK_CLIENT_BUILD_NUMBER};
 
-const SESSION_FILE: &str = "session.json";
+pub(crate) const SESSION_FILE: &str = "session.json";
 /// Refresh cached `client_build_number` after 24 hours.
 pub const BUILD_NUMBER_TTL_SECS: u64 = 24 * 60 * 60;
 

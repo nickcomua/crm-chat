@@ -24,7 +24,7 @@ pub struct Session {
     pub identity: BrowserIdentity,
 }
 
-const FILE: &str = "session.json";
+pub(crate) const FILE: &str = "session.json";
 
 impl Session {
     /// A session from a browser's cookies. Fails without the cookies a

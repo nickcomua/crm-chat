@@ -23,7 +23,7 @@ use crm_chat_core::{
     NoticeGroup, Poll, PollOption, Presence, PushAddress, Reaction, Receipt, Reply, Schedule,
     Sender, Sending,
 };
-use crm_chat_network::{notices, Error, Result};
+use crm_chat_network::{notices, renewal, Error, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::format;
@@ -110,6 +110,9 @@ pub struct Setup {
     pub logged_out: bool,
     /// A's account id when logged in; `a` by default.
     pub account: Option<String>,
+    /// A is logged in twice, as apps before `renewal` allowed: a second,
+    /// older account `<account>-twice` of the same user.
+    pub twice: bool,
     /// The direct chats with B to seed: `plain`, `encrypted`; `[plain]` by
     /// default.
     pub dialogs: Vec<String>,
@@ -321,6 +324,9 @@ pub struct SessionData {
     /// are there at once, as in TDLib's files.
     #[serde(default)]
     pub downloaded: BTreeSet<i32>,
+    /// When it was added here (`Account::added`).
+    #[serde(default)]
+    pub added: i64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -684,13 +690,17 @@ impl State {
         self.seed_packs();
         if !setup.logged_out {
             let account = setup.account.clone().unwrap_or_else(|| A.into());
-            self.world.sessions.insert(
-                account.clone(),
-                SessionData {
-                    account,
-                    ..SessionData::default()
-                },
-            );
+            let twice = setup.twice.then(|| (format!("{account}-twice"), 1));
+            for (account, added) in [(account, 2)].into_iter().chain(twice) {
+                self.world.sessions.insert(
+                    account.clone(),
+                    SessionData {
+                        account,
+                        added,
+                        ..SessionData::default()
+                    },
+                );
+            }
         }
         self.rt.pushes.clear();
     }
@@ -2196,6 +2206,10 @@ impl State {
                     kind: p.kind,
                 })
                 .collect(),
+            // The mock's phone number for A.
+            user: A.into(),
+            handle: "+15550100".into(),
+            added: self.world.sessions.get(account).map_or(0, |s| s.added),
         }
     }
 
@@ -2279,16 +2293,30 @@ impl State {
         }
     }
 
-    /// The login is done: a session for `id`, open.
+    /// The login is done: a session for `id`, open. A already logged in
+    /// here has that account renewed instead, as the networks do
+    /// (`crm_chat_network::renewal`).
     pub fn finish_login(&mut self, id: &str) -> AuthStep {
         self.world.logins.remove(id);
-        self.world.sessions.insert(
-            id.to_owned(),
-            SessionData {
+        let kept = self.world.sessions.values().map(|session| renewal::Kept {
+            id: session.account.clone(),
+            user: A.into(),
+            works: !session.logged_out,
+            added: session.added,
+        });
+        let renewed = renewal::renews(kept, id, A);
+        let id = renewed.as_deref().unwrap_or(id);
+        let added = system_now();
+        let session = self
+            .world
+            .sessions
+            .entry(id.to_owned())
+            .or_insert_with(|| SessionData {
                 account: id.into(),
+                added,
                 ..SessionData::default()
-            },
-        );
+            });
+        session.logged_out = false;
         self.open_session(id);
         AuthStep::Authorized {
             account: self.account(id),

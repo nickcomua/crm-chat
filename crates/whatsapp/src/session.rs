@@ -23,6 +23,8 @@ use crate::{ids, live, qr, Error, Options};
 /// whatsapp-rust's session (keys, device, app state), in the account's
 /// directory.
 pub const SESSION_DB: &str = "session.db";
+/// What SQLite may keep beside a database, itself included.
+pub const DB_SUFFIXES: [&str; 4] = ["", "-wal", "-shm", "-journal"];
 /// This client's chats and messages.
 pub const MESSAGES_DB: &str = "messages.db";
 /// The current login QR code.
@@ -197,6 +199,18 @@ impl Acks {
 
 pub fn store_error(error: rusqlite::Error) -> Error {
     Error::Store(error.to_string())
+}
+
+/// Keeps in the closed account in `dir` whether WhatsApp ended its login.
+pub fn keep_logged_out(dir: &std::path::Path, logged_out: bool) -> Result<(), Error> {
+    Store::open(&dir.join(MESSAGES_DB))
+        .and_then(|store| {
+            store.write(|db| {
+                db.set_meta("linked", if logged_out { "" } else { "1" })?;
+                db.set_meta(LOGGED_OUT, if logged_out { "1" } else { "" })
+            })
+        })
+        .map_err(store_error)
 }
 
 fn wa_error(error: impl std::fmt::Display) -> Error {
@@ -427,7 +441,7 @@ impl Inner {
 
     /// Deletes the session database: the next start shows QR codes.
     pub fn forget_session(&self) -> Result<(), Error> {
-        for suffix in ["", "-wal", "-shm", "-journal"] {
+        for suffix in DB_SUFFIXES {
             let path = self.dir.join(format!("{SESSION_DB}{suffix}"));
             match std::fs::remove_file(&path) {
                 Ok(()) => {}

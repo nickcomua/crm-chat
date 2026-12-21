@@ -293,7 +293,7 @@ impl Client {
                 hint,
             }),
             Ok(Reached::LoggedIn) => match self.switch(id).await {
-                Ok(client_id) => self.authorized(id, client_id).await,
+                Ok((client_id, _)) => self.authorized(id, client_id).await,
                 Err(error) => {
                     self.drop_clone(id).await;
                     Err(error)
@@ -322,7 +322,7 @@ impl Client {
     }
 
     /// Closes a client until TDLib is done with its folder.
-    async fn shut(&self, key: &str) -> bool {
+    pub(crate) async fn shut(&self, key: &str) -> bool {
         let Some(client_id) = self.ids().get(key).copied() else {
             return true;
         };
@@ -335,22 +335,64 @@ impl Client {
         Ok(me.id)
     }
 
-    /// Puts the logged-in clone in the account's place; its client.
-    async fn switch(&self, id: &str) -> Result<i32, String> {
+    /// The application a client opened its folder as.
+    pub(crate) fn application(&self, client_id: i32) -> Result<(i32, String), String> {
+        let slots = self.shared.slots.lock().expect("slots");
+        slots
+            .get(&client_id)
+            .map(|slot| (slot.api_id, slot.api_hash.clone()))
+            .ok_or_else(|| "account is not open".to_owned())
+    }
+
+    /// Puts `login`, another session of the account's user that is logged in
+    /// here (`renewal.rs`), in the account's place, as a clone. Answers the
+    /// name of the folder the old session is in now. On an error the account
+    /// goes on with the session it had, and the new one waits as a clone
+    /// does.
+    pub(crate) async fn take_place(&self, id: &str, login: &str) -> Result<String, String> {
+        let _busy = self.start_cloning(id)?;
+        let now = self.application(self.ready_client(login)?)?;
         let key = clone_key(id);
-        let old = self.ready_client(id)?;
+        if !self.shut(&key).await || !self.shut(login).await {
+            return Err("The new session did not close.".into());
+        }
+        let (from, to) = (self.root.join(login), self.root.join(&key));
+        rt::blocking(move || {
+            // A clone given up earlier: this login is the one to use.
+            if to.exists() {
+                std::fs::remove_dir_all(&to)?;
+            }
+            std::fs::rename(from, to)
+        })
+        .await
+        .map_err(|_| "could not move the new session's folder".to_owned())?;
+        let taken = async {
+            let new = self.open_folder(&key, now.0, &now.1).await?;
+            self.wait_until(new, OPEN_TIMEOUT, |_, phase| *phase != Phase::Opening)
+                .await?;
+            self.switch(id).await
+        }
+        .await;
+        match taken {
+            Ok((_, aside)) => Ok(aside),
+            Err(error) => {
+                self.drop_clone(id).await;
+                Err(error)
+            }
+        }
+    }
+
+    /// Puts the logged-in clone in the account's place; its client, and the
+    /// name of the old session's folder now.
+    async fn switch(&self, id: &str) -> Result<(i32, String), String> {
+        let key = clone_key(id);
+        // Telegram may have ended the old session: who it was is known then.
+        let old = self.client_id(id)?;
         let new = self.ready_client(&key)?;
-        if self.user_id(old).await? != self.user_id(new).await? {
+        if self.me_id(old).await != self.user_id(new).await? {
             return Err("The new session is another account's.".into());
         }
-        let of = |client_id: i32| {
-            let slots = self.shared.slots.lock().expect("slots");
-            slots
-                .get(&client_id)
-                .map(|slot| (slot.api_id, slot.api_hash.clone()))
-                .ok_or("account is not open")
-        };
-        let (was, now) = (of(old)?, of(new)?);
+        let (was, now) = (self.application(old)?, self.application(new)?);
         // From here the account's commands and pushes wait or are refused
         // (`ensure`, `client_id`) until one of the sessions is open again.
         let _switching = Switching::start(self, id);
@@ -377,7 +419,10 @@ impl Client {
             result = match swapped {
                 Err(error) => Err(error),
                 Ok(aside) => match self.open_ready(id, &now).await {
-                    Ok(client_id) => return Ok(client_id),
+                    Ok(client_id) => {
+                        let aside = aside.file_name().unwrap_or_default();
+                        return Ok((client_id, aside.to_string_lossy().into_owned()));
+                    }
                     Err(error) => {
                         self.shut(id).await;
                         self.forget_registered(id);
@@ -457,7 +502,7 @@ impl Drop for Switching<'_> {
 // What follows runs under `rt::blocking`.
 
 /// Copies [`KEPT`] from the old session's folder to the new one's.
-fn carry_over(from: &Path, to: &Path) -> Result<(), String> {
+pub(crate) fn carry_over(from: &Path, to: &Path) -> Result<(), String> {
     let copy = || -> std::io::Result<()> {
         for name in KEPT {
             let (source, target) = (from.join(name), to.join(name));

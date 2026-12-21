@@ -139,19 +139,23 @@ mod web {
                     let phone = text(args, "phone")?;
                     client.begin_phone(&id, api_id(args)?, &hash, &phone).await
                 };
-                json(step?)
+                json(client.renew_login(&id, step).await?)
             }
-            "telegram_submit_code" => json(
-                client
-                    .submit_code(&text(args, "id")?, &text(args, "code")?)
-                    .await?,
-            ),
-            "telegram_submit_password" => json(
-                client
-                    .submit_password(&text(args, "id")?, &text(args, "password")?)
-                    .await?,
-            ),
-            "telegram_poll" => json(client.poll(&text(args, "id")?).await?),
+            "telegram_submit_code" => {
+                let id = text(args, "id")?;
+                let step = client.submit_code(&id, &text(args, "code")?).await;
+                json(client.renew_login(&id, step).await?)
+            }
+            "telegram_submit_password" => {
+                let id = text(args, "id")?;
+                let step = client.submit_password(&id, &text(args, "password")?).await;
+                json(client.renew_login(&id, step).await?)
+            }
+            "telegram_poll" => {
+                let id = text(args, "id")?;
+                let step = client.poll(&id).await;
+                json(client.renew_login(&id, step).await?)
+            }
             "telegram_load_account" => json(client.load_account(&text(args, "id")?).await?),
             "telegram_messages" => {
                 let before = args.get("before").and_then(Value::as_str);

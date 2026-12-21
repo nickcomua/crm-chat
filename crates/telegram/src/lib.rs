@@ -45,6 +45,7 @@ mod parts;
 mod polls;
 mod profile;
 mod push;
+mod renewal;
 mod rich;
 mod rt;
 mod schedule;
@@ -191,6 +192,9 @@ struct Shared {
     /// Those whose old session is closed and whose new one is not open yet:
     /// their folder is being replaced.
     switching: Mutex<std::collections::HashSet<String>>,
+    /// Logins that renewed an account here (`renewal.rs`), by the id each
+    /// had. Held while one does.
+    renewed: tokio::sync::Mutex<std::collections::HashMap<String, String>>,
     /// The app shows notifications: TDLib keeps them (`Client::enable_push`).
     push: AtomicBool,
 }
@@ -215,6 +219,7 @@ impl Shared {
             refused: Mutex::new(std::collections::HashMap::new()),
             cloning: Mutex::new(std::collections::HashSet::new()),
             switching: Mutex::new(std::collections::HashSet::new()),
+            renewed: tokio::sync::Mutex::new(std::collections::HashMap::new()),
             push: AtomicBool::new(false),
         }
     }
@@ -313,8 +318,9 @@ pub fn require_desktop_authorized(account: &Account) -> Result<(), String> {
         .get("account")
         .and_then(Value::as_object)
         .ok_or("Authorized is missing the account".to_owned())?;
-    // id, title, network and chats (crm_chat_core::Account).
-    if encoded.len() != 4 {
+    // id, title, network, chats, user, handle and added
+    // (crm_chat_core::Account).
+    if encoded.len() != 7 {
         return Err("Authorized account does not match the desktop shape".into());
     }
     if encoded.get("network").and_then(Value::as_str) != Some(Network::Telegram.as_str()) {
@@ -1754,14 +1760,21 @@ impl Client {
     async fn authorized(&self, id: &str, client_id: i32) -> Result<AuthStep, String> {
         match rt::timeout(Duration::from_secs(5), self.read_account(id, client_id)).await {
             Ok(Ok(account)) => Ok(AuthStep::Authorized { account }),
-            Ok(Err(_)) | Err(_) => Ok(AuthStep::Authorized {
-                account: Account {
-                    id: id.to_owned(),
-                    title: "Telegram account".to_owned(),
-                    network: Network::Telegram,
-                    chats: Vec::new(),
-                },
-            }),
+            Ok(Err(_)) | Err(_) => {
+                let added = renewal::added(&self.root.join(id)).await;
+                let me = self.shared.me.lock().expect("me");
+                Ok(AuthStep::Authorized {
+                    account: Account {
+                        id: id.to_owned(),
+                        title: "Telegram account".to_owned(),
+                        network: Network::Telegram,
+                        chats: Vec::new(),
+                        user: me.get(&client_id).map(i64::to_string).unwrap_or_default(),
+                        handle: String::new(),
+                        added,
+                    },
+                })
+            }
         }
     }
 
@@ -1810,6 +1823,9 @@ impl Client {
             title,
             network: Network::Telegram,
             chats: parsed,
+            user: me.id.to_string(),
+            handle: renewal::handle(me.usernames.as_ref(), &me.phone_number),
+            added: renewal::added(&self.root.join(id)).await,
         })
     }
 
@@ -2532,6 +2548,9 @@ mod tests {
                     kind: ChatKind::Channel,
                 },
             ],
+            user: "7".to_owned(),
+            handle: "@ada".to_owned(),
+            added: 1,
         };
         require_desktop_authorized(&account).unwrap();
         let value = serde_json::to_value(AuthStep::Authorized {

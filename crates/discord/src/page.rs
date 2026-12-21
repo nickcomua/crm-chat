@@ -30,10 +30,12 @@ use crm_chat_core::{
     LiveEvent, Media, MediaKind, Message, MessageActions, Network, Reaction, Receipt, Reply,
     Sender, TopicInfo, TopicPage, Upload,
 };
+use crm_chat_network::renewal;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, RwLock};
 
 use crate::model::{self as dmodel, guess_mime};
+use crate::session::SESSION_FILE;
 use crate::snowflake;
 use crate::{Client, PendingQrLogin, QrPollState, SessionStore, UploadMedia};
 
@@ -339,7 +341,7 @@ fn discord_connector() -> Connector {
 
 /// What an account Discord has logged out answers to anything but reading
 /// what is here.
-const LOGGED_OUT_ERROR: &str = "Discord logged this account out. Remove it and log in again.";
+const LOGGED_OUT_ERROR: &str = "Discord logged this account out. Log in again under Accounts.";
 
 /// The file in an account's folder that says Discord refused its login, so
 /// later starts do not try it again.
@@ -360,6 +362,8 @@ struct AccountRuntime {
     dir: PathBuf,
     /// The account's name as saved at login, shown until Discord answers.
     title: String,
+    /// Its `@username`, which tells two accounts of one name apart.
+    handle: String,
     client: std::sync::OnceLock<Arc<Client>>,
     self_user_id: String,
     inner: Mutex<AccountInner>,
@@ -393,6 +397,7 @@ impl AccountRuntime {
         Ok(Arc::new(Self {
             id,
             dir,
+            handle: format!("@{}", session.username),
             title: session
                 .display_name
                 .filter(|name| !name.is_empty())
@@ -521,6 +526,9 @@ impl AccountRuntime {
                     kind: map_chat_kind(c.kind),
                 })
                 .collect(),
+            user: self.self_user_id.clone(),
+            handle: self.handle.clone(),
+            added: renewal::added(&self.dir),
         }
     }
 
@@ -576,6 +584,18 @@ impl AccountRuntime {
             inner.closed = true;
         }
         self.notify.notify_waiters();
+    }
+
+    /// Ends the account's work, and waits a moment for what is under way:
+    /// its client may still write the session file.
+    async fn stopped(self: Arc<Self>) {
+        self.shutdown();
+        for _ in 0..100 {
+            if Arc::strong_count(&self) == 1 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     fn push_event(&self, event: LiveEvent) {
@@ -926,6 +946,9 @@ impl AccountRuntime {
             title: profile.display_name,
             network: Network::Discord,
             chats: core_chats,
+            user: self.self_user_id.clone(),
+            handle: format!("@{}", profile.username),
+            added: renewal::added(&self.dir),
         })
     }
 
@@ -1681,6 +1704,8 @@ pub struct Accounts {
     first_wait: Duration,
     accounts: RwLock<HashMap<String, Arc<AccountRuntime>>>,
     logins: RwLock<HashMap<String, (PendingQrLogin, tokio::time::Instant)>>,
+    /// Logins are taken in one at a time ([`Accounts::adopt`]).
+    adopting: tokio::sync::Mutex<()>,
 }
 
 /// Whether `id` can be an account id: it names the account's directory.
@@ -1720,6 +1745,7 @@ impl Accounts {
             first_wait,
             accounts: RwLock::new(HashMap::new()),
             logins: RwLock::new(HashMap::new()),
+            adopting: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -1866,7 +1892,13 @@ impl Accounts {
     }
 
     /// Saves a logged-in session as account `id` and connects it.
+    /// A login of a user already here renews that account instead
+    /// (`crm_chat_network::renewal`).
     async fn adopt(&self, id: &str, session: crate::Session) -> Result<AuthStep, String> {
+        let _one = self.adopting.lock().await;
+        if let Some(kept) = self.account_of(id, &session.user_id).await {
+            return self.renew(&kept, session).await;
+        }
         let dir = self.root.join(id);
         SessionStore::new(&dir)
             .save(&session)
@@ -1881,6 +1913,80 @@ impl Accounts {
         let account = rt.build_account().await?;
         self.accounts.write().await.insert(id.to_owned(), rt);
         Ok(AuthStep::Authorized { account })
+    }
+
+    /// The account of Discord's `user` that a login under `login` renews.
+    async fn account_of(&self, login: &str, user: &str) -> Option<String> {
+        let accounts = self.accounts.read().await;
+        let kept = accounts.values().map(|rt| renewal::Kept {
+            id: rt.id.clone(),
+            user: rt.self_user_id.clone(),
+            works: !rt.logged_out.load(Ordering::Relaxed),
+            added: renewal::added(&rt.dir),
+        });
+        renewal::renews(kept, login, user)
+    }
+
+    /// Puts a new login in the place of account `id`'s, which keeps its id
+    /// and everything in its folder. A login Discord refuses at once, or one
+    /// that cannot be saved, leaves the account with the session it had.
+    ///
+    /// The replaced session is not ended at Discord, as removing an account
+    /// here does not end it either: a login on Discord's page may share the
+    /// browser's cookies with it, and ending it takes a request with the old
+    /// token right after a new login, which looks like an account taken over.
+    /// Discord lists both under Devices, where the person can end the old.
+    async fn renew(&self, id: &str, session: crate::Session) -> Result<AuthStep, String> {
+        let dir = self.root.join(id);
+        if let Some(old) = self.accounts.write().await.remove(id) {
+            old.stopped().await;
+        }
+        let taken = async {
+            let before = renewal::Before::read(&dir, &[SESSION_FILE, LOGGED_OUT_FILE])
+                .map_err(|err| err.to_string())?;
+            let opened = async {
+                SessionStore::new(&dir)
+                    .save(&session)
+                    .await
+                    .map_err(|err| err.to_string())?;
+                let _ = tokio::fs::remove_file(dir.join(LOGGED_OUT_FILE)).await;
+                let rt = AccountRuntime::open(id.to_owned(), dir.clone()).await?;
+                if !rt.try_connect(&self.connect).await {
+                    rt.keep_connecting(Arc::clone(&self.connect), self.first_wait);
+                } else if rt.logged_out.load(Ordering::Relaxed) {
+                    rt.stopped().await;
+                    return Err("Discord refused this login.".to_owned());
+                }
+                Ok(rt)
+            }
+            .await;
+            if opened.is_err() {
+                before.put_back().map_err(|err| err.to_string())?;
+            }
+            opened
+        }
+        .await;
+        let (rt, error) = match taken {
+            Ok(rt) => (rt, None),
+            Err(error) => {
+                let rt = AccountRuntime::open(id.to_owned(), dir).await?;
+                rt.keep_connecting(Arc::clone(&self.connect), self.first_wait);
+                (rt, Some(error))
+            }
+        };
+        self.accounts
+            .write()
+            .await
+            .insert(id.to_owned(), Arc::clone(&rt));
+        match error {
+            Some(error) => Err(error),
+            None => Ok(AuthStep::Authorized {
+                account: match rt.build_account().await {
+                    Ok(account) => account,
+                    Err(_) => rt.offline_account(),
+                },
+            }),
+        }
     }
 
     /// A login on Discord's own page (`window_login.rs`): `None` while the
@@ -2734,6 +2840,93 @@ mod tests {
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
             assert_eq!(attempts.load(Ordering::SeqCst), 1);
+            let _ = tokio::fs::remove_dir_all(&root).await;
+        });
+    }
+
+    fn session_of(user: &str, token: &str) -> crate::Session {
+        crate::Session::new(
+            token.into(),
+            user.into(),
+            "tester".into(),
+            Some("Test Person".into()),
+            None,
+            1,
+        )
+    }
+
+    async fn token_in(root: &Path, id: &str) -> Option<String> {
+        SessionStore::new(root.join(id))
+            .load()
+            .await
+            .expect("readable")
+            .map(|session| session.token)
+    }
+
+    #[test]
+    fn a_login_of_the_same_user_renews_the_account_and_another_users_adds_one() {
+        block_on(async {
+            let root = saved_account("renews").await;
+            tokio::fs::write(root.join("dc-1").join(LOGGED_OUT_FILE), b"")
+                .await
+                .expect("marked");
+            let connect = fake_discord(
+                Arc::new(AtomicU64::new(0)),
+                Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            );
+            let st = Accounts::with_connector(root.clone(), None, connect, SOON);
+            let listed = st.restore().await.expect("listed");
+            assert_eq!(
+                (listed[0].user.as_str(), listed[0].handle.as_str()),
+                ("1", "@tester")
+            );
+            let old = st.accounts.read().await.get("dc-1").cloned().expect("kept");
+
+            let step = st.adopt("dc-2", session_of("1", "new")).await;
+            let Ok(AuthStep::Authorized { account }) = step else {
+                panic!("not let in: {step:?}");
+            };
+            assert_eq!(account.id, "dc-1");
+            assert_eq!(token_in(&root, "dc-1").await.as_deref(), Some("new"));
+            assert!(!root.join("dc-1").join(LOGGED_OUT_FILE).exists());
+            assert!(!root.join("dc-2").exists());
+            assert!(old.inner.lock().expect("lock").closed, "the old one ended");
+            assert_eq!(st.restore().await.expect("listed").len(), 1);
+
+            let step = st.adopt("dc-3", session_of("2", "other")).await;
+            assert!(matches!(step, Ok(AuthStep::Authorized { account }) if account.id == "dc-3"));
+            assert_eq!(st.restore().await.expect("listed").len(), 2);
+            st.close().await;
+            let _ = tokio::fs::remove_dir_all(&root).await;
+        });
+    }
+
+    #[test]
+    fn a_renewal_discord_refuses_leaves_the_account_its_session() {
+        block_on(async {
+            let root = saved_account("renewal-refused").await;
+            // Refuses only the new session.
+            let connect: Connector = Arc::new(|dir| {
+                Box::pin(async move {
+                    let session = SessionStore::new(&dir).load().await?.expect("saved");
+                    Err(if session.token == "new" {
+                        crate::Error::Unauthorized("401: Unauthorized".into())
+                    } else {
+                        crate::Error::Gateway("network unreachable".into())
+                    })
+                })
+            });
+            let st = Accounts::with_connector(root.clone(), None, connect, SOON);
+            st.restore().await.expect("listed");
+            assert!(st.adopt("dc-2", session_of("1", "new")).await.is_err());
+            assert_eq!(
+                token_in(&root, "dc-1").await.as_deref(),
+                Some("not-a-token")
+            );
+            let rt = st.accounts.read().await.get("dc-1").cloned().expect("kept");
+            until(&rt, Connection::WaitingForNetwork).await;
+            assert!(!root.join("dc-1").join(LOGGED_OUT_FILE).exists());
+            st.close().await;
             let _ = tokio::fs::remove_dir_all(&root).await;
         });
     }
