@@ -1,0 +1,326 @@
+/** The dialog, Commands and updates of `sendPreview.ts`. */
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import { Command, type Component } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+
+import { closeIcon, fileIcon, musicIcon } from './icons'
+import type { Model } from './main'
+import { Message } from './message'
+import type { SendItem } from './sendPreview'
+import { kindForFile } from './telegram'
+
+type Step = Component.Step<Model, Message, never>
+
+const itemKind = (file: File): SendItem['kind'] => {
+  const kind = kindForFile(file)
+  return kind === 'photo' || kind === 'animation'
+    ? 'picture'
+    : kind === 'video'
+      ? 'video'
+      : kind === 'audio'
+        ? 'music'
+        : 'file'
+}
+
+let keys = 0
+
+/** Makes the picked files' pictures, then opens the preview. */
+export const OpenSendPreview = Command.make(
+  'OpenSendPreview',
+  {
+    args: {
+      chatId: Schema.String,
+      files: Schema.Array(Schema.instanceOf(File)),
+    },
+  },
+  ({ chatId, files }) =>
+    Effect.sync(() =>
+      Message.OpenedSendPreview({
+        chatId,
+        items: files.map(file => {
+          keys += 1
+          const kind = itemKind(file)
+          return {
+            key: keys,
+            file,
+            kind,
+            url:
+              kind === 'picture' || kind === 'video'
+                ? URL.createObjectURL(file)
+                : '',
+          }
+        }),
+      }),
+    ),
+)
+
+/** Lets the pictures of a closed preview go. */
+export const DropPictures = Command.make(
+  'DropPictures',
+  { args: { urls: Schema.Array(Schema.String) } },
+  ({ urls }) =>
+    Effect.sync(() => {
+      urls.forEach(url => URL.revokeObjectURL(url))
+      return Message.CompletedQuietly()
+    }),
+)
+
+const urlsOf = (items: ReadonlyArray<SendItem>) =>
+  items.flatMap(item => (item.url === '' ? [] : [item.url]))
+
+const close = ($: Step, items: ReadonlyArray<SendItem>): Step => {
+  const urls = urlsOf(items)
+  const next = $.evolve({ sendPreview: Option.none() })
+  return urls.length === 0 ? next : next.run(DropPictures.make({ urls }))
+}
+
+/**
+ * The page's updates for the preview. `send` sends the files with a caption
+ * to the chat (main.ts, which has the composer's reply and the networks).
+ */
+export const sendPreviewUpdates = (
+  send: (
+    $: Step,
+    chatId: string,
+    files: ReadonlyArray<File>,
+    caption: string,
+  ) => Step,
+) => ({
+  // Files picked while the preview is open join it.
+  OpenedSendPreview: (
+    $: Step,
+    {
+      chatId,
+      items,
+    }: { readonly chatId: string; readonly items: ReadonlyArray<SendItem> },
+  ): Step => {
+    const open = Option.getOrUndefined($.model.sendPreview)
+    // Another chat was opened meanwhile: nothing is sent there by mistake.
+    if (!Option.contains($.model.maybeOpenChatId, chatId)) {
+      return close($, items)
+    }
+    return $.evolve({
+      sendPreview: Option.some({
+        chatId,
+        items: open?.chatId === chatId ? [...open.items, ...items] : items,
+        // The composer's text goes along as the caption, as in Telegram.
+        caption: open?.chatId === chatId ? open.caption : $.model.draft,
+      }),
+    })
+  },
+  UpdatedSendCaption: ($: Step, { value }: { readonly value: string }): Step =>
+    $.evolve({
+      sendPreview: open =>
+        Option.map(open, preview => ({ ...preview, caption: value })),
+    }),
+  ClickedRemoveSendItem: ($: Step, { key }: { readonly key: number }): Step =>
+    Option.match($.model.sendPreview, {
+      onNone: () => $,
+      onSome: preview => {
+        const left = preview.items.filter(item => item.key !== key)
+        const gone = urlsOf(preview.items.filter(item => item.key === key))
+        const next = $.evolve({
+          sendPreview:
+            left.length === 0
+              ? Option.none()
+              : Option.some({ ...preview, items: left }),
+        })
+        return gone.length === 0
+          ? next
+          : next.run(DropPictures.make({ urls: gone }))
+      },
+    }),
+  // What was typed as a caption stays in the composer.
+  ClosedSendPreview: ($: Step): Step =>
+    Option.match($.model.sendPreview, {
+      onNone: () => $,
+      onSome: preview =>
+        close(
+          Option.contains($.model.maybeOpenChatId, preview.chatId)
+            ? $.evolve({ draft: preview.caption })
+            : $,
+          preview.items,
+        ),
+    }),
+  ClickedSendFiles: ($: Step): Step =>
+    Option.match($.model.sendPreview, {
+      onNone: () => $,
+      onSome: preview =>
+        send(
+          close($, preview.items),
+          preview.chatId,
+          preview.items.map(item => item.file),
+          preview.caption.trim(),
+        ),
+    }),
+})
+
+/** What Android's Back closes: the preview. */
+export const sendPreviewBack = (model: Model): Option.Option<Message> =>
+  Option.map(model.sendPreview, () => Message.ClosedSendPreview())
+
+/** A file's size, short: "3.4 MB". */
+export const sizeLabel = (bytes: number): string =>
+  bytes < 1024
+    ? `${bytes} B`
+    : bytes < 1024 * 1024
+      ? `${Math.round(bytes / 1024)} KB`
+      : bytes < 1024 * 1024 * 1024
+        ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
+        : `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`
+
+/** What is being sent: "Send 3 photos", "Send a video", "Send 2 files". */
+export const sendHeading = (
+  items: ReadonlyArray<{ readonly kind: SendItem['kind'] }>,
+): string => {
+  const names = {
+    picture: ['a photo', 'photos'],
+    video: ['a video', 'videos'],
+    music: ['a song', 'songs'],
+    file: ['a file', 'files'],
+  } as const
+  const kinds = new Set(items.map(item => item.kind))
+  const kind = items[0] === undefined || kinds.size > 1 ? 'file' : items[0].kind
+  const [one, many] = names[kind]
+  // Photos and videos together are neither.
+  const mixed =
+    kinds.size === 2 && kinds.has('picture') && kinds.has('video')
+      ? 'photos and videos'
+      : many
+  return items.length === 1 ? `Send ${one}` : `Send ${items.length} ${mixed}`
+}
+
+const remove = (item: SendItem, h: Html.H<Message>, className: string) =>
+  h.button
+    .class(
+      `flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 p-0 ${className}`,
+    )
+    .attrs({ type: 'button', 'aria-label': `Remove ${item.file.name}` })
+    .on('click', Message.ClickedRemoveSendItem({ key: item.key }))
+    .children(closeIcon(h))
+
+const picture = (item: SendItem, alone: boolean, h: Html.H<Message>) =>
+  h.div
+    .key(String(item.key))
+    .class(
+      `tg-send-item relative overflow-hidden rounded-lg bg-black ${alone ? 'col-span-full flex max-h-[46dvh] justify-center' : 'aspect-square'}`,
+    )
+    .children(
+      item.kind === 'video'
+        ? h.video
+            .class(
+              alone ? 'max-h-[46dvh] max-w-full' : 'size-full object-cover',
+            )
+            .attrs({
+              src: item.url,
+              preload: 'metadata',
+              playsinline: '',
+              'aria-label': item.file.name,
+              ...(alone ? { controls: '' } : {}),
+            })
+            .prop('muted', !alone)
+        : h.img
+            .class(
+              alone
+                ? 'max-h-[46dvh] max-w-full object-contain'
+                : 'size-full object-cover',
+            )
+            .attrs({ src: item.url, alt: item.file.name }),
+      remove(
+        item,
+        h,
+        'absolute top-1 right-1 bg-black/55 text-white hover:bg-black/75',
+      ),
+    )
+
+const row = (item: SendItem, h: Html.H<Message>) =>
+  h.div
+    .key(String(item.key))
+    .class('tg-send-item col-span-full flex items-center gap-3 py-1')
+    .children(
+      h.span
+        .class(
+          'flex size-11 shrink-0 items-center justify-center rounded-full bg-tg-primary text-white',
+        )
+        .children(item.kind === 'music' ? musicIcon(h) : fileIcon(h)),
+      h.span
+        .class('flex min-w-0 flex-1 flex-col')
+        .children(
+          h.span
+            .class('truncate text-[15px] font-medium')
+            .children(item.file.name),
+          h.span
+            .class('text-[13px] text-tg-muted')
+            .children(sizeLabel(item.file.size)),
+        ),
+      remove(item, h, 'bg-transparent text-tg-muted hover:bg-tg-hover'),
+    )
+
+/** The dialog over the chat: the files, a caption, Cancel and Send. */
+export const sendPreviewDialog = (model: Model, h: Html.H<Message>) => {
+  const preview = Option.getOrUndefined(model.sendPreview)
+  if (
+    preview === undefined ||
+    !Option.contains(model.maybeOpenChatId, preview.chatId)
+  ) {
+    return null
+  }
+  const { items } = preview
+  const heading = sendHeading(items)
+  const pictures = items.filter(item => item.url !== '').length
+  return h.div
+    .class(
+      'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
+    )
+    .children(
+      h.div
+        .class(
+          'tg-send-preview animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+        )
+        .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': heading })
+        .children(
+          h.h2.class('m-0 mb-3 text-[18px] font-semibold').children(heading),
+          h.div
+            .class(
+              `grid min-h-0 gap-1 overflow-y-auto ${pictures === 2 ? 'grid-cols-2' : 'grid-cols-3'}`,
+            )
+            .children(
+              ...items.map(item =>
+                item.url === ''
+                  ? row(item, h)
+                  : picture(item, items.length === 1, h),
+              ),
+            ),
+          h.textarea
+            .class(
+              'mt-3 max-h-[7rem] min-h-[2.75rem] w-full shrink-0 resize-none rounded-lg border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary',
+            )
+            .attrs({
+              rows: '1',
+              placeholder: 'Caption',
+              'aria-label': 'Caption',
+            })
+            .value(preview.caption)
+            .on('input', ({ value }) => Message.UpdatedSendCaption({ value })),
+          h.div
+            .class('mt-3 flex shrink-0 justify-end gap-1')
+            .children(
+              h.button
+                .class(textButton)
+                .attrs({ type: 'button' })
+                .on('click', Message.ClosedSendPreview())
+                .children('Cancel'),
+              h.button
+                .class(textButton)
+                .attrs({ type: 'button' })
+                .on('click', Message.ClickedSendFiles())
+                .children('Send'),
+            ),
+        ),
+    )
+}
+
+const textButton =
+  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:opacity-50'

@@ -234,7 +234,10 @@ test('the message field keeps its node while bars come and go', () => {
       kind: 'reply',
       messageId: '1048576',
     })
-    s.mounted(EmojiField({ text: '', focus: 1 }), { kind: 'input', text: 'sure' })
+    s.mounted(EmojiField({ text: '', focus: 1 }), {
+      kind: 'input',
+      text: 'sure',
+    })
     s.click(HtmlLocator.role('button', { name: 'Send' }))
       // Sent, the field is empty: the record button is back.
       .expectMount(RecordButton({}))
@@ -846,7 +849,19 @@ test('photos picked together go as one album, with the reply', () => {
       UiStruct.evolve(openAnn, {
         reply: Option.some({ chatId: 'a:1', messageId: '1048576' }),
       }),
-    ).send(Message.ChoseAttachment({ files: [photo('a.jpg'), photo('b.jpg')] }))
+    )
+      .send(
+        Message.OpenedSendPreview({
+          chatId: 'a:1',
+          items: ['a.jpg', 'b.jpg'].map((name, key) => ({
+            key,
+            file: photo(name),
+            kind: 'picture' as const,
+            url: '',
+          })),
+        }),
+      )
+      .send(Message.ClickedSendFiles())
     const [args] = pendingArgs(s, 'SendAlbum')
     expect(args?.replyTo).toBe('1048576')
     expect(args?.files).toHaveLength(2)

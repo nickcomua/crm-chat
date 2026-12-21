@@ -4,6 +4,7 @@ import { UiSchema } from 'effect/ui'
 import { activityMessages } from './activity'
 import { attachMessages } from './attach'
 import { backupMessages } from './backupSchema'
+import { cameraMessages } from './camera'
 import {
   ChatLine,
   CustomEmoji,
@@ -24,6 +25,7 @@ import { messageInfoMessages } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
 import { pollMessages } from './poll'
 import { scheduleMessages } from './scheduled'
+import { sendPreviewMessages } from './sendPreview'
 import {
   Account,
   AuthResult,
@@ -57,6 +59,9 @@ const Files = Schema.Array(Schema.instanceOf(File))
 export const Message = UiSchema.TaggedEnum({
   // The composer's attach menu (attach.ts).
   ...attachMessages,
+  // The camera (camera.ts), and the files about to be sent (sendPreview.ts).
+  ...cameraMessages,
+  ...sendPreviewMessages,
   // Polls (poll.ts), and sending without sound or scheduled (scheduled.ts).
   ...pollMessages,
   // Links' play and download buttons (linkMedia.ts).

@@ -39,7 +39,7 @@ import { Network, ReportedFeatures } from './networks'
 import { Poll } from './poll'
 import { Schedule, type SendOptions, sendOptionsArg } from './sendOptions'
 import { wasmInvoke } from './telegramWasm'
-import { dropPart, readBase64, streamFile } from './upload'
+import { dropPart, inOrder, readBase64, streamFile } from './upload'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -1195,6 +1195,8 @@ export type Known = {
   readonly waveform?: ReadonlyArray<number> | undefined
   readonly side?: number | undefined
   readonly still?: Blob | undefined
+  /** Files picked together: they go out in this order, one after another. */
+  readonly batch?: string | undefined
 }
 
 /**
@@ -1253,6 +1255,8 @@ const upload = async (
   }
 }
 
+type Prepared = Awaited<ReturnType<typeof upload>>
+
 /** Sends a file as one of the eight media kinds, with an optional caption. */
 export const sendMedia = async (
   id: string,
@@ -1263,9 +1267,12 @@ export const sendMedia = async (
   replyTo?: string,
   known?: Known,
 ): Promise<TdMessage> => {
-  const prepared = await upload(id, kind, file, caption, replyTo, known)
   const start = performance.now()
-  const sent = await accountCall(id, 'send_media', { chatId, upload: prepared })
+  const sent = await inOrder(
+    known?.batch,
+    upload(id, kind, file, caption, replyTo, known),
+    prepared => accountCall(id, 'send_media', { chatId, upload: prepared }),
+  )
   diag(`send ${kind}: the client answered in ${since(start)} ms`)
   return messageOrFail(sent)
 }
@@ -1280,7 +1287,21 @@ export const sendAlbum = async (
   files: ReadonlyArray<File>,
   caption: string,
   replyTo?: string,
-): Promise<Array<TdMessage>> => {
+  batch?: string,
+): Promise<Array<TdMessage>> =>
+  messagesFrom(
+    await inOrder(batch, albumOf(id, files, caption, replyTo), uploads =>
+      accountCall(id, 'send_album', { chatId, uploads }),
+    ),
+  )
+
+/** An album's files as uploads; none are left behind when one fails. */
+const albumOf = async (
+  id: string,
+  files: ReadonlyArray<File>,
+  caption: string,
+  replyTo: string | undefined,
+): Promise<ReadonlyArray<Prepared>> => {
   const settled = await Promise.allSettled(
     files.map((file, index) =>
       upload(id, kindForFile(file), file, index === 0 ? caption : '', replyTo),
@@ -1297,7 +1318,7 @@ export const sendAlbum = async (
     )
     throw refused.reason
   }
-  return messagesFrom(await accountCall(id, 'send_album', { chatId, uploads }))
+  return uploads
 }
 
 // In the browser TDLib's files live in the Origin Private File System, which

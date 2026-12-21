@@ -47,6 +47,8 @@ import * as Attach from './attachMenu'
 import { PlayAudio } from './audioPlayer'
 import * as Backup from './backup'
 import { BackupDialog, BackupState } from './backupSchema'
+import { CameraState } from './camera'
+import * as Camera from './cameraView'
 import * as Clone from './cloneLogin'
 import { CloneDialog } from './cloneLoginSchema'
 import * as Commands from './commands'
@@ -90,6 +92,8 @@ import { type CustomShown, customEmojiIds, markdownOf } from './richText'
 import * as Scheduling from './schedule'
 import { ScheduleState, initialSchedule } from './scheduled'
 import { SendOptions } from './sendOptions'
+import { SendPreviewState, batchesOf } from './sendPreview'
+import * as SendPreview from './sendPreviewView'
 import * as SenderSearch from './senderSearch'
 import { chatShell, folderTabs, loadingShell } from './shellView'
 import {
@@ -174,6 +178,10 @@ export const Model = Schema.Struct({
   login: Login,
   // The composer's attach menu (attachMenu.ts).
   attachMenu: AttachMenuState,
+  // Taking a photo or video (cameraView.ts), and the files about to be sent
+  // with their caption (sendPreviewView.ts).
+  camera: CameraState,
+  sendPreview: SendPreviewState,
   // Polls: ticks before Vote, the new-poll dialog (pollView.ts).
   polls: PollState,
   // The Send button's menu, the schedule picker and a chat's scheduled
@@ -944,6 +952,8 @@ export const SendMedia = Command.make(
       waveform: Schema.optional(Schema.Array(Schema.Number)),
       side: Schema.optional(Schema.Number),
       still: Schema.optional(Schema.instanceOf(Blob)),
+      // Files picked together go out in their order (upload.ts).
+      batch: Schema.optional(Schema.String),
     },
   },
   ({
@@ -957,6 +967,7 @@ export const SendMedia = Command.make(
     waveform,
     side,
     still,
+    batch,
   }) =>
     Effect.tryPromise(() =>
       sendMedia(accountId, chatId, kind, file, caption, replyTo, {
@@ -964,6 +975,7 @@ export const SendMedia = Command.make(
         waveform,
         side,
         still,
+        batch,
       }),
     ).pipe(
       Effect.map(message =>
@@ -1753,9 +1765,6 @@ const retryReads = (
           unsent.filter(read => read.accountId !== accountId),
       }).run(...reads.map(read => MarkRead.make({ ...read, retry: true })))
 }
-// Telegram's albums hold at most ten photos and videos.
-const ALBUM_MAX = 10
-
 /** The message the composer answers in a chat, if any. */
 const replyFor = (model: Model, chatId: string): string | undefined =>
   Option.getOrUndefined(
@@ -1764,6 +1773,74 @@ const replyFor = (model: Model, chatId: string): string | undefined =>
       reply => reply.messageId,
     ),
   )
+
+let batches = 0
+
+/**
+ * Sends picked files to a chat in the order they were picked, each as its
+ * type says: photos and videos together as albums where the network has
+ * them (Telegram, Discord), else one after another. The caption, and the
+ * message answered, go with the first.
+ */
+const sendFiles = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  files: ReadonlyArray<File>,
+  caption: string,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  const replyTo = replyFor(model, chatId)
+  const accountId = model.selectedAccountId
+  batches += 1
+  const batch = String(batches)
+  const parts = batchesOf(files, {
+    albums: canHere(model, 'albums'),
+    visual: file => {
+      const kind = kindForFile(file)
+      return kind === 'photo' || kind === 'video'
+    },
+  })
+  return $.evolve({ draft: '', error: '', reply: Option.none() }).run(
+    ...parts.map((part, index) => {
+      const first = {
+        accountId,
+        chatId,
+        caption: index === 0 ? caption : '',
+        ...(index === 0 && replyTo !== undefined ? { replyTo } : {}),
+        ...(parts.length > 1 ? { batch } : {}),
+      }
+      const [file] = part.files
+      return part.album || file === undefined
+        ? Commands.SendAlbum.make({ ...first, files: part.files })
+        : SendMedia.make({ ...first, kind: kindForFile(file), file })
+    }),
+  )
+}
+
+/** Shows picked files with a caption before they go (sendPreviewView.ts). */
+const previewFiles = (
+  $: Component.Step<Model, Message, never>,
+  files: ReadonlyArray<File>,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  if (
+    files.length === 0 ||
+    model.fixturePreview ||
+    model.selectedAccountId === '' ||
+    Option.isNone(model.maybeOpenChatId)
+  ) {
+    return $
+  }
+  return $.evolve({
+    attachMenu: Option.none(),
+    camera: Option.none(),
+  }).run(
+    SendPreview.OpenSendPreview.make({
+      chatId: model.maybeOpenChatId.value,
+      files,
+    }),
+  )
+}
 
 /** Whether ghost mode is on for a chat: everywhere, or in that chat. */
 export const isGhost = (model: Model, chatId: string): boolean =>
@@ -3000,6 +3077,10 @@ export const update = AppDef.update({
   ...Join.joinHandlers({ openChat: openForwardTarget, loadFiles }),
   // The composer's attach menu (attachMenu.ts).
   ...Attach.attachUpdates,
+  // The camera, and the files about to be sent (cameraView.ts,
+  // sendPreviewView.ts).
+  ...Camera.cameraUpdates(previewFiles),
+  ...SendPreview.sendPreviewUpdates(sendFiles),
   // Polls (pollView.ts), the Send button's menu and scheduled messages
   // (schedule.ts).
   ...Polls.pollUpdates,
@@ -3926,61 +4007,8 @@ export const update = AppDef.update({
       ? $
       : $.run(SaveFile.make({ url, name }))
   },
-  // Each picked file is sent as its type says; the composer's text goes along
-  // as the first one's caption, as in Telegram.
-  ChoseAttachment: ($, { files }) => {
-    const { model } = $
-    if (
-      files.length === 0 ||
-      model.fixturePreview ||
-      model.selectedAccountId === '' ||
-      Option.isNone(model.maybeOpenChatId)
-    ) {
-      return $
-    }
-    const chatId = model.maybeOpenChatId.value
-    const caption = model.draft.trim()
-    const replyTo = replyFor(model, chatId)
-    const reply = replyTo === undefined ? {} : { replyTo }
-    const next = $.evolve({
-      attachMenu: Option.none(),
-      draft: '',
-      error: '',
-      reply: Option.none(),
-    })
-    // Two to ten photos and videos go as one album, as Telegram sends them.
-    const album = files.filter(file => {
-      const kind = kindForFile(file)
-      return kind === 'photo' || kind === 'video'
-    })
-    if (
-      album.length >= 2 &&
-      album.length === files.length &&
-      files.length <= ALBUM_MAX
-    ) {
-      return next.run(
-        Commands.SendAlbum.make({
-          accountId: model.selectedAccountId,
-          chatId,
-          files,
-          caption,
-          ...reply,
-        }),
-      )
-    }
-    return next.run(
-      ...files.map((file, index) =>
-        SendMedia.make({
-          accountId: model.selectedAccountId,
-          chatId,
-          kind: kindForFile(file),
-          file,
-          caption: index === 0 ? caption : '',
-          ...(index === 0 ? reply : {}),
-        }),
-      ),
-    )
-  },
+  // Picked files: shown with a caption first.
+  ChoseAttachment: ($, { files }) => previewFiles($, files),
   LoadedPresence: ($, { chatId, presence }) =>
     $.evolve({
       presence: current => ({ ...current, [chatId]: presence }),
@@ -5602,6 +5630,8 @@ export const update = AppDef.update({
 export const initialModel: Model = {
   login: Login.Editing(),
   attachMenu: Option.none(),
+  camera: Option.none(),
+  sendPreview: Option.none(),
   polls: initialPolls,
   linkMedia: initialLinkMedia,
   schedule: initialSchedule,
@@ -5863,6 +5893,12 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(model.recording)) {
     return Option.some(Message.ClickedCancelRecording())
   }
+  const overChat = Option.orElse(SendPreview.sendPreviewBack(model), () =>
+    Camera.cameraBack(model),
+  )
+  if (Option.isSome(overChat)) {
+    return overChat
+  }
   const attachBack = Attach.attachBack(model)
   if (Option.isSome(attachBack)) {
     return attachBack
@@ -5949,6 +5985,8 @@ export const view = (h: Html.H<Message>, model: Model) =>
             Backup.backupDialog(model, h),
             Clone.cloneDialog(model, h),
             Overlays.noticeToast(model, h),
+            Camera.cameraDialog(model, h),
+            SendPreview.sendPreviewDialog(model, h),
             Polls.pollDialog(model, h),
             Polls.stopPollDialog(model, h),
             Scheduling.sendMenu(model, h),

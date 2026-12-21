@@ -26,8 +26,9 @@ import type { Component, View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { ATTACH_KEYS, type AttachKey } from './attach'
+import { openCamera } from './cameraView'
 import type { Chat } from './generated/core'
-import { attachIcon, fileIcon, photoIcon } from './icons'
+import { attachIcon, cameraIcon, fileIcon, photoIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { canHere } from './networks'
@@ -59,7 +60,12 @@ const ENTRIES: Partial<Record<AttachKey, AttachEntry>> = {
     files: { accept: 'image/*,video/*' },
   },
 
-  // camera
+  // A photo or video taken on the spot (cameraView.ts).
+  camera: {
+    label: 'Camera',
+    icon: h => cameraIcon(h),
+    run: $ => openCamera($),
+  },
 
   file: {
     label: 'File',

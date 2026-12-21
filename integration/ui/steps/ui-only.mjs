@@ -8,12 +8,12 @@
 // coverage.mjs counts and lists those bindings, so "bound" never means
 // "passes without a check".
 import { createHash } from 'node:crypto'
-import { readFile, readdir } from 'node:fs/promises'
+import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { inflateSync } from 'node:zlib'
 
-import { holdAndLock } from '../../driver.mjs'
+import { attachFiles, holdAndLock } from '../../driver.mjs'
 import { parseKind, parseMsg, showMsg } from '../sentence.mjs'
 import { DEFAULT, Skip, eventually, stays } from '../world.mjs'
 import { bubbleOf, chatLayout, openProfileTab, sendKind } from './shared.mjs'
@@ -512,6 +512,26 @@ export const uiOnly = [
       return wanted.every(entry => text.includes(entry)) ? true : { seen: text }
     }, `the attach menu offers ${wanted.join(', ')}`)
   }],
+  [/^A picks 2 photos and types the caption "([^"]*)"$/u, async (w, a) => {
+    const sample = await w.world('sample', { kind: 'photo' })
+    const paths = ['first', 'second'].map(name => join(w.options.profile, `${name}-${sample.name}`))
+    for (const path of paths) await writeFile(path, Buffer.from(sample.data, 'base64'))
+    await attachFiles(w.page, paths, { send: false })
+    await w.page.locator('.tg-send-preview').getByLabel('Caption').fill(a.text(0))
+  }],
+  [/^the preview shows (\d+) photos? to send$/u, async (w, a) => {
+    const wanted = Number(a.text(0))
+    await eventually(DEFAULT, async () => {
+      const seen = await w.page.locator('.tg-send-preview .tg-send-item img').count()
+      return seen === wanted ? true : { seen }
+    }, `the preview shows ${wanted} photos`)
+  }],
+  [/^A removes the first photo from the preview$/u, async w => w.page.locator('.tg-send-preview').getByRole('button', { name: /^Remove first/ }).click()],
+  [/^A presses (Send|Cancel) in the preview$/u, async (w, a) => w.page.locator('.tg-send-preview').getByRole('button', { name: a.text(0), exact: true }).click()],
+  [/^A's sent photo shows with the text "([^"]*)"$/u, async (w, a) => eventually(DEFAULT, async () => {
+    const mine = (await w.thread()).messages.filter(m => m.mine)
+    return mine.length === 1 && mine[0].all.includes(a.text(0)) ? true : { seen: mine.map(m => m.all) }
+  }, 'one photo with its caption')],
   [/^the attach menu is closed$/u, async w => eventually(DEFAULT, async () => (await w.page.locator('.tg-attach-menu').count()) === 0, 'the attach menu is closed')],
   [/^A chooses (File|Photo or video) from the attach menu$/u, async (w, a) => {
     // The entry is a label around a hidden file input: a tap clicks the

@@ -31,6 +31,20 @@ Feature: How media shows in the thread
     When A chooses File from the attach menu
     Then the file picker opens, allowing several files
 
+  Scenario: Picked files wait with a caption until Send
+    When A picks 2 photos and types the caption "from the trip"
+    Then the preview shows 2 photos to send
+    When A removes the first photo from the preview
+    Then the preview shows 1 photo to send
+    When A presses Send in the preview
+    Then A's sent photo shows with the text "from the trip"
+
+  Scenario: Cancel in the preview sends nothing and keeps the caption
+    When A picks 2 photos and types the caption "not yet"
+    And A presses Cancel in the preview
+    Then nothing is sent
+    And the message field reads "not yet"
+
   Scenario: Escape closes the attach menu
     When A opens the attach menu
     And A presses Escape

@@ -134,6 +134,26 @@ export const videoMessageIcon = <Message>(h: Html.H<Message>) =>
   )
 
 /** The other camera: Telegram's flip while a round video records. */
+/** The attach menu's Camera. */
+export const cameraIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4 8.5A2 2 0 0 1 6 6.5h2l1.5-2h5l1.5 2h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM15.2 13a3.2 3.2 0 1 1-6.4 0 3.2 3.2 0 0 1 6.4 0z',
+  )
+
+export const videoIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M3.5 8a2 2 0 0 1 2-2H14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5.5a2 2 0 0 1-2-2zM16 10.5l4.5-2.5v8L16 13.5z',
+  )
+
+/** Music: a pair of joined notes. */
+export const musicIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M9 17.5V5.5l10-2v12M9 17.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM19 15.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z',
+  )
+
 export const switchCameraIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(
     h,

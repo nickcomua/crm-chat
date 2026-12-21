@@ -1780,10 +1780,6 @@ export const sendKind = async (w, kind, chat, megabytes) => {
   const file = await sampleFile(w, kind, megabytes)
   w.notes.sent = file
   await attachFiles(w.page, file.path)
-  // The page may ask how to send it (a preview with Send).
-  const send = w.page.getByRole('dialog').getByRole('button', { name: /^Send/ })
-  await delay(500)
-  if ((await send.count()) > 0) await send.first().click()
   w.actionDone = Date.now()
 }
 

@@ -6,17 +6,15 @@ const show = vi.fn()
 
 /** The page's screen: a finger or a mouse, wide or narrow. */
 const screen = (coarse: boolean, wide: boolean) =>
-  vi
-    .spyOn(window, 'matchMedia')
-    .mockImplementation(query =>
-      Object.assign(new EventTarget(), {
-        matches: query.includes('coarse') ? coarse : wide,
-        media: query,
-        onchange: null,
-        addListener: () => undefined,
-        removeListener: () => undefined,
-      }),
-    )
+  vi.spyOn(window, 'matchMedia').mockImplementation(query =>
+    Object.assign(new EventTarget(), {
+      matches: query.includes('coarse') ? coarse : wide,
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+    }),
+  )
 
 const field = () => {
   const node = document.createElement('div')
