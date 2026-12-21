@@ -1776,6 +1776,18 @@ export const holdAndLock = async (page, button) => {
  * directories. `web` adds Chromium `args` and `permissions`.
  * Resolves to { shell, label, close }.
  */
+/**
+ * Sends files through the composer's attach menu: the paper clip, then the
+ * menu's File, whose input takes them.
+ */
+export const attachFiles = async (page, files) => {
+  const input = page.locator('.tg-attach-menu input[data-attach="file"]')
+  if ((await input.count()) === 0) {
+    await page.locator('.tg-attach').click()
+  }
+  await input.setInputFiles(files)
+}
+
 export const shellFromEnv = async ({ profile, web = {} }) => {
   const target = process.env.CRM_CHAT_SHELL ?? 'web'
   if (target === 'desktop') {

@@ -2,6 +2,7 @@ import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
 import { activityMessages } from './activity'
+import { attachMessages } from './attach'
 import { backupMessages } from './backupSchema'
 import {
   ChatLine,
@@ -54,6 +55,8 @@ export type AudioTrack = typeof AudioTrack.Type
 const Files = Schema.Array(Schema.instanceOf(File))
 
 export const Message = UiSchema.TaggedEnum({
+  // The composer's attach menu (attach.ts).
+  ...attachMessages,
   // Polls (poll.ts), and sending without sound or scheduled (scheduled.ts).
   ...pollMessages,
   // Links' play and download buttons (linkMedia.ts).

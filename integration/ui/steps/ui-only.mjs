@@ -500,20 +500,32 @@ export const uiOnly = [
   }],
   [/^the composer shows it is replying to B$/u, async w => eventually(DEFAULT, async () => /Reply to B|Replying to B|\bB\b/.test(await w.page.locator('.tg-open-chat').textContent()), 'the reply bar')],
   [/^nothing is sent$/u, async w => stays(DEFAULT, async () => (await w.thread()).messages.every(m => !m.mine), 'nothing is sent')],
-  [/^A taps the paper clip$/u, async w => {
-    // The paper clip is a label around a hidden file input: a tap clicks
-    // the input, which opens the shell's file picker. The test notes that
-    // click and stops the native picker there (a modal no step could close).
-    await w.page.evaluate(() => {
-      globalThis.__picker = undefined
-      for (const input of document.querySelectorAll('.tg-attach input[type=file]')) {
-        input.addEventListener('click', event => {
-          globalThis.__picker = { multiple: input.multiple }
-          event.preventDefault()
-        }, { once: true })
-      }
-    })
+  [/^A opens the attach menu$/u, async w => {
     await w.page.locator('.tg-attach').click()
+    await w.page.locator('.tg-attach-menu').waitFor({ timeout: DEFAULT })
+  }],
+  [/^the attach menu offers "([^"]*)"$/u, async (w, a) => {
+    const wanted = a.text(0).split(',').map(entry => entry.trim())
+    await eventually(DEFAULT, async () => {
+      const text = (await w.page.locator('.tg-attach-menu').textContent()) ?? ''
+      return wanted.every(entry => text.includes(entry)) ? true : { seen: text }
+    }, `the attach menu offers ${wanted.join(', ')}`)
+  }],
+  [/^the attach menu is closed$/u, async w => eventually(DEFAULT, async () => (await w.page.locator('.tg-attach-menu').count()) === 0, 'the attach menu is closed')],
+  [/^A chooses (File|Photo or video) from the attach menu$/u, async (w, a) => {
+    // The entry is a label around a hidden file input: a tap clicks the
+    // input, which opens the shell's file picker. The test notes that click
+    // and stops the native picker there (a modal no step could close).
+    const key = a.text(0) === 'File' ? 'file' : 'photo'
+    await w.page.evaluate(wanted => {
+      globalThis.__picker = undefined
+      const input = document.querySelector(`.tg-attach-menu input[data-attach="${wanted}"]`)
+      input?.addEventListener('click', event => {
+        globalThis.__picker = { multiple: input.multiple }
+        event.preventDefault()
+      }, { once: true })
+    }, key)
+    await w.page.locator('.tg-attach-menu label').filter({ hasText: a.text(0) }).click()
   }],
   [/^the file picker opens, allowing several files$/u, async w => {
     await eventually(DEFAULT, async () => {
