@@ -12,8 +12,9 @@ import org.json.JSONObject
 
 /**
  * One contact out of the phone's own list, through the system's picker. It
- * lets the app read the one number that was tapped and nothing else, so the
- * app asks for no contacts permission. Made with the activity, as Android
+ * lets the app read the one number that was tapped and nothing else, so it
+ * needs no contacts permission (only Settings → Contacts asks for one:
+ * PhoneContacts.kt). Made with the activity, as Android
  * wants its result handlers. `picked` gets the contact as the page reads
  * it (`Contact` in web/src/places.ts), or `null`.
  */

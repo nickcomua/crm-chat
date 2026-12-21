@@ -26,6 +26,7 @@ import { avatar, file, listen, stillOf } from './mediaView'
 import { Message } from './message'
 import { accountOfChat, canInChat } from './networks'
 import { previewText } from './overlays'
+import { alsoOn } from './addressBookView'
 import { profilePerson } from './peopleView'
 import { emojiText, veiled } from './richText'
 import { SIDE_SCROLL } from './sideScroll'
@@ -523,6 +524,8 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
         // A private chat's person: what the account is to them, and
         // their buttons (peopleView.ts).
         chat.kind === 'Dialog' ? profilePerson(model, chat.id, h) : null,
+        // Their other accounts, once joined (addressBookView.ts).
+        alsoOn(model, chat.id, h),
         topic === undefined
           ? null
           : h.div

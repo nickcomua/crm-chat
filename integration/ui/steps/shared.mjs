@@ -15,6 +15,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { attachFiles, giveCamera, holdAndLock } from '../../driver.mjs'
 import { mockChat, parseChat, parseKind, parseMsg, showChat, showMsg } from '../sentence.mjs'
 import { DEFAULT, QUIET, Skip, eventually, short, stays } from '../world.mjs'
+import { contactsShared } from './contacts.mjs'
 import { places } from './places.mjs'
 
 // --- helpers ---------------------------------------------------------------
@@ -755,6 +756,7 @@ export const shared = [
     },
   ],
   ...places,
+  ...contactsShared,
   ['A closes the poll {text}', async (w, a) => pollAction(w, a.text(0), 'Stop poll', true)],
   [
     'A schedules {text} in {chat} for {n} minutes from now',

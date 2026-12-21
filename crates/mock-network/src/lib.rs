@@ -187,6 +187,7 @@
 //! `CRM_CHAT_MOCK_PORT`) on the same root, and `POST /world/shutdown` it
 //! before starting the shell again: one process owns the world at a time.
 
+mod contacts;
 mod control;
 pub mod format;
 mod network;

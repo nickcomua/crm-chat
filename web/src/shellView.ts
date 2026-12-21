@@ -48,6 +48,7 @@ import {
   timerIcon,
   trashIcon,
   upIcon,
+  userPlusIcon,
   usersIcon,
   videoMessageIcon,
   voiceIcon,
@@ -81,6 +82,8 @@ import {
   previewText,
   selectionHeader,
 } from './overlays'
+import { oneRowEach, rowFace, rowGhostReads, sameRow } from './addressBookState'
+import { mergedPeople, networkSwitch } from './addressBookView'
 import { groupAccounts } from './people'
 import { networkSearch } from './peopleView'
 import { sharingBar, sharingList } from './placesView'
@@ -174,18 +177,24 @@ const inFolder = (model: Model, chat: Chat, folder: string): boolean => {
   return folderFor(chat.kind) === folder
 }
 
-/** Chats in a folder with unread messages, not muted, as its tab counts. */
+/**
+ * Chats in a folder with unread messages, not muted, as its tab counts; a
+ * person joined across networks once, with "One row per person".
+ */
 const unreadIn = (model: Model, folder: string): number =>
-  listedChats(model).filter(chat => {
-    const face = faceFor(model.faces, chat.id)
-    return (
-      (face.unread > 0 || face.markedUnread === true) &&
-      !isSnoozed(model, chat.id) &&
-      face.muted !== true &&
-      inFolder(model, chat, folder) &&
-      (tabFolder(folder) !== undefined || face.archived !== true)
-    )
-  }).length
+  oneRowEach(
+    mergedPeople(model),
+    listedChats(model).filter(chat => {
+      const face = faceFor(model.faces, chat.id)
+      return (
+        (face.unread > 0 || face.markedUnread === true) &&
+        !isSnoozed(model, chat.id) &&
+        face.muted !== true &&
+        inFolder(model, chat, folder) &&
+        (tabFolder(folder) !== undefined || face.archived !== true)
+      )
+    }),
+  ).length
 
 const folderFor = (kind: Chat['kind']): 'Personal' | 'Groups' | 'Channels' =>
   kind === 'Group' ? 'Groups' : kind === 'Channel' ? 'Channels' : 'Personal'
@@ -285,25 +294,30 @@ const shownChats = (model: Model): ReadonlyArray<Chat> => {
   const needle = model.query.trim().toLowerCase()
   const folder = activeFolder(model)
   // Telegram's order: pinned first, then its sort key (newest activity).
-  // A search looks in both lists; otherwise one list shows.
-  return [
-    ...Array.filter(listedChats(model), chat =>
-      // In no list of Telegram's (order 0: left, or a channel only looked
-      // at from its link): no row, though it may be open.
-      faceFor(model.faces, chat.id).order === '0'
-        ? false
-        : needle === ''
-          ? model.archiveOpen
-            ? isArchived(model, chat.id)
-            : // Snoozed (later.ts): off the list for now; a search finds it.
-              !isSnoozed(model, chat.id) &&
-              // A Telegram folder holds what it holds, archived or not.
-              (tabFolder(folder) !== undefined
-                ? inFolder(model, chat, folder)
-                : !isArchived(model, chat.id) && inFolder(model, chat, folder))
-          : chat.title.toLowerCase().includes(needle),
-    ),
-  ].sort(byOrder(model))
+  // A search looks in both lists; otherwise one list shows. With "One row
+  // per person" a joined person's newest chat stands for their others.
+  return oneRowEach(
+    mergedPeople(model),
+    [
+      ...Array.filter(listedChats(model), chat =>
+        // In no list of Telegram's (order 0: left, or a channel only looked
+        // at from its link): no row, though it may be open.
+        faceFor(model.faces, chat.id).order === '0'
+          ? false
+          : needle === ''
+            ? model.archiveOpen
+              ? isArchived(model, chat.id)
+              : // Snoozed (later.ts): off the list for now; a search finds it.
+                !isSnoozed(model, chat.id) &&
+                // A Telegram folder holds what it holds, archived or not.
+                (tabFolder(folder) !== undefined
+                  ? inFolder(model, chat, folder)
+                  : !isArchived(model, chat.id) &&
+                    inFolder(model, chat, folder))
+            : chat.title.toLowerCase().includes(needle),
+      ),
+    ].sort(byOrder(model)),
+  )
 }
 
 // A forum's topic list, a topic or a post's comments too (topics.ts).
@@ -738,7 +752,13 @@ const withBadge = (
 }
 
 const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
-  const face = faceFor(model.faces, chat.id)
+  // A joined person's row: every chat's unread added up (addressBookState.ts).
+  const face = Option.getOrElse(
+    rowFace(mergedPeople(model), chat.id, id =>
+      model.faces.find(known => known.id === id),
+    ),
+    () => faceFor(model.faces, chat.id),
+  )
   const preview = face.preview === '' ? kindStatus[chat.kind] : face.preview
   // Like Telegram, an unsent draft replaces the preview, except in the open chat.
   const draft =
@@ -798,7 +818,15 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
                 .attrs({ role: 'img', 'aria-label': 'Marked unread' })
             : receipt(
                 // What was read here in ghost mode does not count.
-                Math.max(0, face.unread - (model.ghostReads[chat.id] ?? 0)),
+                Math.max(
+                  0,
+                  face.unread -
+                    rowGhostReads(
+                      mergedPeople(model),
+                      chat.id,
+                      model.ghostReads,
+                    ),
+                ),
                 face.receipt,
                 face.muted === true,
                 h,
@@ -1047,6 +1075,13 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                           Message.ClickedLaterList(),
                           h,
                         ),
+                        // Contacts and joined people (addressBookView.ts).
+                        menuButton(
+                          userPlusIcon(h),
+                          'Contacts',
+                          Message.ClickedContacts(),
+                          h,
+                        ),
                         groupAccounts(model).length > 0
                           ? menuButton(
                               usersIcon(h),
@@ -1222,8 +1257,14 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                   model.maybeOpenChatId,
                                   {
                                     onNone: () => false,
-                                    // A forum's topics and topics too.
-                                    onSome: id => baseChatId(id) === chat.id,
+                                    // A forum's topics and topics too, and
+                                    // a joined person's other chats.
+                                    onSome: id =>
+                                      sameRow(
+                                        mergedPeople(model),
+                                        chat.id,
+                                        baseChatId(id),
+                                      ),
                                   },
                                 )
                                 return (
@@ -1374,6 +1415,8 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                         ),
                                 ),
                               ),
+                            // A joined person's networks (peopleView.ts).
+                            networkSwitch(model, chat.id, h),
                             h.span
                               .class('flex shrink-0 items-center gap-0.5')
                               .children(

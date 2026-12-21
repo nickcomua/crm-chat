@@ -244,6 +244,10 @@ pub struct World {
     pub before_media: HashSet<String>,
     pub found: Option<Vec<(String, Message)>>,
     pub found_chats: Option<Vec<FoundChat>>,
+    /// A's contacts ("A has the contacts …"), and what the network found of
+    /// them once asked.
+    pub contacts: Vec<crm_chat_core::Contact>,
+    pub contact_matches: Option<Vec<crm_chat_core::ContactMatch>>,
     /// The people A last looked for on the network found.
     pub people_found: Option<Vec<crm_chat_core::Person>>,
     /// B as A's account last showed them (people scenarios).
@@ -397,6 +401,8 @@ impl World {
             before_media: HashSet::new(),
             found: None,
             found_chats: None,
+            contacts: Vec::new(),
+            contact_matches: None,
             people_found: None,
             b_person: None,
             made_groups: Vec::new(),

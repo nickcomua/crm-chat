@@ -118,7 +118,7 @@ The people worker kept the mock as one wide row; same meaning of yes / no / late
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | Mock | yes [M1] | yes [M2] | yes [M3] | yes [M4] | yes [M5] | yes (stories.rs) | yes (stories.rs) | yes (stories.rs) | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 
-## Mock (`crates/mock-network/src/people.rs`, `network.rs`)
+## Mock (`crates/mock-network/src/people.rs`, `contacts.rs`, `network.rs`)
 
 The mock is no network: its row is what the shared scenarios and the page
 check against, for every network that implements the same traits. Its
@@ -138,7 +138,24 @@ people are made up (A, B, C, "Dana Example", "Eli Example").
   someone found is made when A asks for it and stays out of the list until
   someone writes. The peer side relates through the control port
   (`/peer/<who>/relate`, `person`, `people_asking`).
-- [M5] By the digits of the number.
+- [M5] By the digits of the number (`contacts.rs`): anyone in the people
+  directory but A, one answer per person, as `People::person` gives them.
+
+## The same on every network (the app's own)
+
+- Contacts from a .vcf file on every shell (vCard 2.1, 3 and 4,
+  `crates/share/src/people/vcard.rs`), and on Android from the phone's
+  address book (READ_CONTACTS, asked for only on "Import phone contacts").
+- They stay on this device (`<data>/.people.json`; `/tdlib/.people.json`
+  in the browser). A network gets an account's contacts only once its
+  "Find contacts on …" switch is on; the switches start off.
+- Only numbers go to a network: `crm_chat_core::Contact` has no email, so
+  emails only help suggest the same person on this device.
+- One person across networks (suggestions by phone, email, then name and a
+  similar username; Join, Not the same, Split; "One row per person") is
+  the app's, in `crates/share/src/people` and the page's
+  `addressBook*.ts`.
+
 
 ## Telegram and WhatsApp, in the wide form
 

@@ -35,6 +35,8 @@ class MainActivity : TauriActivity() {
   private var page: WebView? = null
   private lateinit var picker: MediaPicker
   private val contactPick = ContactPick(this) { contact -> tellPage("crm:contact", contact) }
+  private val addressBook =
+    PhoneContacts(this) { detail -> tellPage("crm:phone-contacts", detail) }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // The test build (debug, app.crmchat.android.test) lets the integration
@@ -278,6 +280,7 @@ class MainActivity : TauriActivity() {
   override fun onDestroy() {
     // The page and its player go with the activity.
     if (isFinishing) {
+      addressBook.close()
       PlaybackService.onButton = null
       PlaybackService.close(this)
     }
@@ -388,6 +391,18 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun pickContact() {
       runOnUiThread { contactPick.open() }
+    }
+
+    /** "Import phone contacts": Android asks first (PhoneContacts.kt). */
+    @JavascriptInterface
+    fun importPhoneContacts() {
+      runOnUiThread { addressBook.ask() }
+    }
+
+    /** The address book again, if the app may still read it; never asks. */
+    @JavascriptInterface
+    fun phoneContacts() {
+      runOnUiThread { addressBook.refresh() }
     }
 
     /** The phone's "new contact" form, filled in. */

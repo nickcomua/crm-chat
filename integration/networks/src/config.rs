@@ -46,7 +46,8 @@
 //!              "broken_invite": "https://t.me/+AAAAAAAAAAAAAAAA" },
 //!   "login": { "phone": "+31…", "password": "…", "code_chat": "Telegram",
 //!              "window": "window-login.json", "password_phone": "+31…" },
-//!   "allow_logout": false
+//!   "allow_logout": false,
+//!   "phones": { "b": "+31…" }
 //! }
 //! ```
 //!
@@ -82,6 +83,8 @@
 //!   `TG_ID` and `TG_HASH` (secretspec). The `direct` chats are
 //!   `a:<B's user id>` and `b:<A's user id>` (a private chat's id is the
 //!   user's).
+//! - `phones.b`: B's phone number, for the contacts a network is asked
+//!   about (`matchContacts`).
 //! - `allow_logout`: the login scenarios log A out ("A logs out") and end
 //!   sessions; only set it for a session that may be lost.
 //! - `login.password_phone`: the number of an account with a two-step
@@ -129,6 +132,9 @@ pub struct Config {
     pub links: BTreeMap<String, serde_json::Value>,
     pub login: Login,
     pub allow_logout: bool,
+    /// The accounts' phone numbers by role (`b`), for "B's number"
+    /// (`scenarios/match-contacts.feature`).
+    pub phones: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

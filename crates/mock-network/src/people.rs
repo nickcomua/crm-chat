@@ -1,7 +1,7 @@
 //! People on the mock (`people`, `docs/plans/people.md`): finding B, C and
 //! a few made-up people, friend requests both ways, following, blocking,
-//! the private chat with anyone, and which of the person's contacts are
-//! on the network (`matchContacts`, by number).
+//! and the private chat with anyone. Which of the person's contacts are
+//! on the network (`matchContacts`) is in `contacts.rs`.
 //!
 //! The world keeps [`Relations`] between its users. A and B start as
 //! friends; C and the made-up people are strangers to A. A user is named
@@ -20,8 +20,8 @@
 use std::collections::BTreeSet;
 
 use async_trait::async_trait;
-use crm_chat_core::{ChatKind, ChatPreview, Contact, ContactMatch, Person, PersonAction, Relation};
-use crm_chat_network::{Error, MatchContacts, People, Result};
+use crm_chat_core::{ChatKind, ChatPreview, Person, PersonAction, Relation};
+use crm_chat_network::{Error, People, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -29,10 +29,10 @@ use crate::world::{keys, name_of, ChatData, State, Who, A, B, C};
 use crate::{MockNetwork, MockPeer};
 
 /// Someone the network finds: B, C and the made-up people.
-struct Someone {
-    user: &'static str,
+pub(crate) struct Someone {
+    pub(crate) user: &'static str,
     username: &'static str,
-    phone: &'static str,
+    pub(crate) phone: &'static str,
     bio: &'static str,
 }
 
@@ -40,7 +40,7 @@ struct Someone {
 /// until A opens one.
 const MADE_UP: [(&str, &str); 2] = [("d", "Dana Example"), ("e", "Eli Example")];
 
-const DIRECTORY: [Someone; 5] = [
+pub(crate) const DIRECTORY: [Someone; 5] = [
     Someone {
         user: A,
         username: "a_mock",
@@ -256,7 +256,7 @@ fn dialog_key(state: &State, x: &str, y: &str) -> Option<String> {
 }
 
 /// `to` as `who` sees them.
-fn person(state: &State, who: Who, to: &str) -> Person {
+pub(crate) fn person(state: &State, who: Who, to: &str) -> Person {
     let known = someone(to);
     let relations = &state.world.relations;
     let relation = relations.relation(who.user, to);
@@ -420,34 +420,6 @@ impl People for MockNetwork {
             state.chat_mut(&key)?.last_seq = seq;
             state.refresh(&key);
             Ok(state.preview(state.chat(&key)?, Who::device(id)))
-        })
-    }
-}
-
-/// The person's contacts found by number, the digits alike.
-#[async_trait]
-impl MatchContacts for MockNetwork {
-    async fn match_contacts(&self, id: &str, contacts: &[Contact]) -> Result<Vec<ContactMatch>> {
-        let digits = |text: &str| -> String { text.chars().filter(char::is_ascii_digit).collect() };
-        self.read(|state| {
-            Self::signed_in(state, id)?;
-            let mut found = Vec::new();
-            for contact in contacts {
-                for by in contact.phones.iter().cloned() {
-                    let wanted = digits(&by);
-                    let hit = DIRECTORY
-                        .iter()
-                        .find(|s| s.user != A && !wanted.is_empty() && digits(s.phone) == wanted);
-                    if let Some(hit) = hit {
-                        found.push(ContactMatch {
-                            by,
-                            person: person(state, Who::device(id), hit.user),
-                        });
-                        break;
-                    }
-                }
-            }
-            Ok(found)
         })
     }
 }

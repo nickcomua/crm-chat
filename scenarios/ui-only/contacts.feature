@@ -1,0 +1,30 @@
+Feature: Contacts on this device, and finding them on a network
+
+  Contacts come from a .vcf file (or the Android phone's address book,
+  which only the phone itself can show) and stay on this device. A network
+  is asked which of them it has only while its switch in Settings →
+  Contacts is on, which it is not at first. Joining one person across
+  networks needs accounts on two networks: web/src/addressBook.test.ts and
+  crates/share's tests cover it.
+
+  Background:
+    Given A has a chat with B
+    And A is online
+
+  Scenario: Imported contacts are listed, and no network is asked until its switch is on
+    When A imports the contacts "Ann Example" with the number "+1 555 0177" and "B's card" with the number "+1 555 0102"
+    Then the Contacts panel lists "Ann Example" and "B's card"
+    And the switch to find contacts on the network is off
+    And the contact "B's card" is not found on the network
+    When A lets the network look for its contacts
+    Then the contact "B's card" is found on the network as B
+    When A stops the network looking for its contacts
+    Then the contact "B's card" is not found on the network
+    When A forgets the imported contacts
+    Then the Contacts panel lists no contacts
+
+  Scenario: A contact found on the network opens the chat with B
+    Given A has the contacts "B's card" with B's number and "Nobody" with the number "+1 555 0199"
+    And A lets the network look for its contacts
+    When A opens the contact "B's card" on the network
+    Then the chat with B is open

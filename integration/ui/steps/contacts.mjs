@@ -1,0 +1,170 @@
+// The person's contacts in the UI half (web/src/addressBookView.ts): the shared
+// sentences of scenarios/match-contacts.feature (spread into shared.mjs's
+// bindings) and the UI-only ones of scenarios/ui-only/contacts.feature.
+// Contacts come in as a .vcf file through Settings → Contacts' own file
+// input, as a person picks one; the phone's address book is the Android
+// app's and is not driven here. B's number is the mock's (B_PHONE in
+// crates/mock-network).
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+
+import { DEFAULT, eventually, stays } from '../world.mjs'
+
+const B_PHONE = '+1 555 0102'
+const B_ROW = { kind: 'direct' }
+
+const vcf = cards =>
+  cards.map(([name, phone]) => `BEGIN:VCARD\r\nVERSION:3.0\r\nFN:${name}\r\nTEL;TYPE=CELL:${phone}\r\nEND:VCARD\r\n`).join('')
+
+/** Settings, open on its Contacts tab. */
+const contactsTab = async w => {
+  const settings = w.page.getByRole('dialog', { name: 'Settings', exact: true })
+  if ((await settings.count()) === 0) {
+    await closePanel(w)
+    await w.back()
+    await w.page.getByRole('button', { name: 'Menu', exact: true }).first().click()
+    await w.entry('Settings').click()
+  }
+  await settings.waitFor({ timeout: DEFAULT })
+  await settings.getByRole('tab', { name: 'Contacts', exact: true }).click()
+  await settings.getByRole('tabpanel', { name: 'Contacts' }).waitFor({ timeout: DEFAULT })
+  return settings
+}
+
+const closeSettings = async w => {
+  const settings = w.page.getByRole('dialog', { name: 'Settings', exact: true })
+  if ((await settings.count()) === 0) return
+  await settings.getByRole('button', { name: 'Close settings', exact: true }).click()
+  await settings.waitFor({ state: 'detached', timeout: DEFAULT })
+}
+
+const panelOf = w => w.page.getByRole('dialog', { name: 'Contacts', exact: true })
+
+const closePanel = async w => {
+  const panel = panelOf(w)
+  if ((await panel.count()) === 0) return
+  await panel.getByRole('button', { name: 'Close', exact: true }).click()
+  await panel.waitFor({ state: 'detached', timeout: DEFAULT })
+}
+
+/** The Contacts panel, from the main menu, read anew. */
+const openPanel = async w => {
+  await closeSettings(w)
+  await closePanel(w)
+  await w.back()
+  await w.page.getByRole('button', { name: 'Menu', exact: true }).first().click()
+  await w.entry('Contacts').click()
+  const panel = panelOf(w)
+  await panel.waitFor({ timeout: DEFAULT })
+  return panel
+}
+
+/** Picks a .vcf file of these cards in Settings → Contacts. */
+const importCards = async (w, cards) => {
+  const settings = await contactsTab(w)
+  const path = join(w.options.profile, `contacts-${Date.now()}.vcf`)
+  await writeFile(path, vcf(cards))
+  await settings.locator('input[type=file][aria-label="Import a .vcf file"]').setInputFiles([path])
+  await settings.getByRole('status').filter({ hasText: /contacts? added|No new contacts/ }).first().waitFor({ timeout: DEFAULT })
+  await closeSettings(w)
+}
+
+const matchingSwitch = settings => settings.getByRole('switch', { name: /^Find contacts on / }).first()
+
+const setMatching = async (w, on) => {
+  const settings = await contactsTab(w)
+  const toggle = matchingSwitch(settings)
+  await toggle.waitFor({ timeout: DEFAULT })
+  if (((await toggle.getAttribute('aria-checked')) === 'true') !== on) await toggle.click()
+  await eventually(DEFAULT, async () => (await toggle.getAttribute('aria-checked')) === String(on), `the switch is ${on ? 'on' : 'off'}`)
+  await closeSettings(w)
+}
+
+/** Whether the panel shows the contact as found on the network as B. */
+const foundAsB = async (w, name) => {
+  const card = panelOf(w).getByRole('listitem', { name: `Contact: ${name}`, exact: true })
+  if ((await card.count()) === 0) return { seen: `no contact ${name}` }
+  const labels = await card.getByRole('button').evaluateAll(buttons => buttons.map(b => b.getAttribute('aria-label') ?? ''))
+  const found = labels.filter(label => label.startsWith(`${name} is on `))
+  return { ok: found.some(label => label.endsWith(` as ${w.titleOf(B_ROW)}`)), found, seen: labels }
+}
+
+/** The sentences the network half shares. */
+export const contactsShared = [
+  [
+    "A has the contacts {text} with B's number and {text} with the number {text}",
+    async (w, a) =>
+      importCards(w, [
+        [a.text(0), B_PHONE],
+        [a.text(1), a.text(2)],
+      ]),
+  ],
+  ['A lets the network look for its contacts', async w => setMatching(w, true)],
+  [
+    'the contact {text} is found on the network as B',
+    async (w, a) => {
+      await openPanel(w)
+      await eventually(a.bound(), async () => foundAsB(w, a.text(0)), `${a.text(0)} is found as B`)
+    },
+  ],
+  [
+    'the contact {text} is not found on the network',
+    async (w, a) => {
+      await openPanel(w)
+      await stays(
+        a.bound(),
+        async () => {
+          const shown = await foundAsB(w, a.text(0))
+          return shown.found !== undefined && shown.found.length === 0 ? true : { seen: shown.found ?? shown.seen }
+        },
+        `${a.text(0)} is not found`,
+      )
+    },
+  ],
+]
+
+/** The UI-only sentences of scenarios/ui-only/contacts.feature. */
+export const contactSteps = [
+  [
+    /^A imports the contacts "([^"]*)" with the number "([^"]*)" and "([^"]*)" with the number "([^"]*)"$/u,
+    async (w, a) =>
+      importCards(w, [
+        [a.text(0), a.text(1)],
+        [a.text(2), a.text(3)],
+      ]),
+  ],
+  [
+    /^the Contacts panel lists "([^"]*)" and "([^"]*)"$/u,
+    async (w, a) => {
+      const panel = await openPanel(w)
+      for (const name of [a.text(0), a.text(1)]) {
+        await panel.getByRole('listitem', { name: `Contact: ${name}`, exact: true }).waitFor({ timeout: a.bound() })
+      }
+    },
+  ],
+  [
+    /^the Contacts panel lists no contacts$/u,
+    async (w, a) => {
+      const panel = await openPanel(w)
+      await stays(a.bound(), async () => (await panel.getByRole('listitem', { name: /^Contact: / }).count()) === 0, 'no contacts are listed')
+    },
+  ],
+  [/^A forgets the imported contacts$/u, async w => {
+    const settings = await contactsTab(w)
+    await settings.getByRole('button', { name: 'Forget imported files', exact: true }).click()
+    await eventually(DEFAULT, async () => (await settings.getByText('0 contacts on this device').count()) > 0, 'the contacts are forgotten')
+    await closeSettings(w)
+  }],
+  [/^the switch to find contacts on the network is off$/u, async (w, a) => {
+    const settings = await contactsTab(w)
+    await eventually(a.bound(), async () => (await matchingSwitch(settings).getAttribute('aria-checked')) === 'false', 'the switch is off')
+    await closeSettings(w)
+  }],
+  [/^A stops the network looking for its contacts$/u, async w => setMatching(w, false)],
+  [/^A opens the contact "([^"]*)" on the network$/u, async (w, a) => {
+    const panel = await openPanel(w)
+    const card = panel.getByRole('listitem', { name: `Contact: ${a.text(0)}`, exact: true })
+    await card.getByRole('button', { name: new RegExp(`^${a.text(0).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} is on `) }).first().click()
+    await panel.waitFor({ state: 'detached', timeout: DEFAULT })
+  }],
+]

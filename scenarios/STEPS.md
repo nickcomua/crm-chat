@@ -173,6 +173,8 @@ Given, where it waits for that state.
 | `A shares its live location {text} in {chat} for {n} minutes` | `LiveLocations` start | the attach menu's Location, Share live location, the time (not on Android: its service reads the phone's own position) |
 | `A's live location moves to {text}` / `A stops sharing its live location` | `LiveLocations` move / stop, for each of `live_shares` | the device's position changes / Stop in the bar over the chat |
 | `A sends the contact {text} with the number {text} to {chat}` | `Contacts` send | the attach menu's Contact, found by its number, Send |
+| `A has the contacts {text} with B's number and {text} with the number {text}` | the contacts kept for `MatchContacts` (B's number is `phones.b` in the configuration) | Settings, Contacts, Import a .vcf file with those two cards |
+| `A lets the network look for its contacts` | `MatchContacts` with A's contacts | Settings, Contacts, "Find contacts on …" on |
 | `A schedules {text} in {chat} for {n} minutes from now` | `Scheduling` schedule | Send's menu, Schedule message, the time |
 | `A moves the scheduled {text} one day later` | `Scheduling` reschedule (+1 day) | Scheduled messages, Reschedule |
 | `A sends the scheduled {text} now` | `Scheduling` send now | Scheduled messages, Send now |
@@ -426,6 +428,7 @@ muted scenarios use messages without mentions.
 | `the newest message the search finds is {text}` | the first result | the message the search jumps to |
 | `A sees B's location at {text}` / `place {text} at {text}` / `live location at {text}` / `A sees that B's live location ended` | as for B | the point under the map its card opens / "Sharing ended" on the card |
 | `A sees B's contact {text} with the number {text}` | as for B | the contact's card |
+| `the contact {text} is found on the network as B` / `is not found on the network` | the `MatchContacts` answer has that contact as B / does not have it | the Contacts panel's chip "… is on <Network> as B" / no chip |
 | `A shares no live location` | `live_shares` is empty | no bar over the chat or the list |
 | `the poll {text} shows {n} vote(s)` | the poll's total | "N votes" |
 | `the poll {text} shows {text} at {n}%` | the option's share | the option's percentage |
@@ -506,6 +509,7 @@ From the vocabulary:
 | `locations` | send a location or a named place | `Locations` |
 | `liveLocations` | share a location that moves, and stop it | `LiveLocations` |
 | `contacts` | send a contact | `Contacts` |
+| `matchContacts` | say which of A's address book contacts are on it, by their numbers | `MatchContacts` |
 | `scheduled` | schedule, reschedule, send now, delete, send when online | `Scheduling` |
 | `stickers` | sticker packs: send, add, remove | `Stickers` |
 | `stickerPacks` | packs anyone can find by name, add and remove (Telegram's; not a server's or an account's own stickers) | `Stickers::public_packs` |

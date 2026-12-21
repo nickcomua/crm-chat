@@ -27,6 +27,7 @@ import { linkMediaMessages } from './linkMedia'
 import { LoginMethod } from './login'
 import { messageInfoMessages } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
+import { addressBookMessages } from './addressBookState'
 import { peopleMessages } from './people'
 import { contactMessages, placesMessages } from './places'
 import { pollMessages } from './poll'
@@ -88,6 +89,8 @@ export const Message = UiSchema.TaggedEnum({
   // Locations and contacts (places.ts).
   ...placesMessages(ChatLine),
   ...contactMessages(StoredFace),
+  // Contacts and people joined across networks (addressBookView.ts).
+  ...addressBookMessages,
   // Links' play and download buttons (linkMedia.ts).
   ...linkMediaMessages,
   // Details, "Messages from" and Deleted messages (messageInfo.ts).
