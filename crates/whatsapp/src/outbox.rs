@@ -39,7 +39,14 @@ async fn flush(inner: &Arc<Inner>) -> Result<(), Error> {
         if !client.is_logged_in() {
             return Ok(());
         }
-        let waiting = inner.store.read(|db| db.pending()).map_err(store_error)?;
+        // What a restriction covers waits on, until its end.
+        let waiting: Vec<_> = inner
+            .store
+            .read(|db| db.pending())
+            .map_err(store_error)?
+            .into_iter()
+            .filter(|row| inner.may_send(Some(&row.chat)).is_ok())
+            .collect();
         if waiting.is_empty() {
             return Ok(());
         }
@@ -67,6 +74,9 @@ async fn send(inner: &Arc<Inner>, client: &Arc<Client>, row: MessageRow) -> Resu
             ..
         }) => {
             log::warn!("whatsapp: a waiting message was refused (error {code})");
+            if code == crate::limits::STRANGER_REFUSED {
+                let _ = inner.ask_time_lock(client).await;
+            }
             (Receipt::None, row.ts)
         }
         Some(Ack { at, .. }) => (Receipt::Sent, at.unwrap_or_else(view::now)),

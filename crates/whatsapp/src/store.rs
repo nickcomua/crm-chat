@@ -569,6 +569,16 @@ impl Db<'_> {
         ids.collect()
     }
 
+    /// Whether the other side wrote in a chat, or nothing of it is kept here.
+    pub fn answered(&self, chat: &str) -> rusqlite::Result<bool> {
+        self.0.query_row(
+            "SELECT NOT EXISTS (SELECT 1 FROM message WHERE chat = ?1) \
+             OR EXISTS (SELECT 1 FROM message WHERE chat = ?1 AND from_me = 0)",
+            [chat],
+            |row| row.get(0),
+        )
+    }
+
     /// This account's messages waiting to go out
     /// ([`Receipt::Pending`]), oldest first.
     pub fn pending(&self) -> rusqlite::Result<Vec<MessageRow>> {

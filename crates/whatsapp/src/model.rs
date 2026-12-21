@@ -302,6 +302,11 @@ pub enum Connection {
 pub enum Update {
     Login(LoginStep),
     Connection(Connection),
+    /// What the person has to know about the account now, a sentence; empty
+    /// once there is nothing.
+    Notice {
+        text: String,
+    },
     /// A new message: incoming, or sent from another of the account's
     /// devices.
     Message {

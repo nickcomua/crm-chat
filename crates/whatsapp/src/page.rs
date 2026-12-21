@@ -363,6 +363,7 @@ impl Live {
                 *lock(&self.connection) = state;
                 vec![core::LiveEvent::Connection { state }]
             }
+            Update::Notice { text } => vec![core::LiveEvent::Trouble { text, page: None }],
             Update::Message { message } => match self.message(&message) {
                 Ok(page) => vec![core::LiveEvent::Message {
                     chat_id: namespaced(id, &message.chat_id),
@@ -907,6 +908,10 @@ impl Accounts {
         if first {
             let state = *lock(&live.connection);
             let mut events = vec![core::LiveEvent::Connection { state }];
+            let text = live.whatsapp.notice();
+            if !text.is_empty() {
+                events.push(core::LiveEvent::Trouble { text, page: None });
+            }
             events.append(&mut lock(&live.events));
             return Ok(events);
         }

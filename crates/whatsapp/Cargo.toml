@@ -35,6 +35,8 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 log = "0.4"
+# The end of a restriction, in the person's time zone (MIT or Apache-2.0).
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 qrcode = { version = "0.15", default-features = false }
 png = "0.18"
 imagesize = "0.15"

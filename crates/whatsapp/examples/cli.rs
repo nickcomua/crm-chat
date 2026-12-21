@@ -329,6 +329,7 @@ fn print_update(update: &Update) {
         }
         Update::Login(LoginStep::Failed { error }) => println!("linking failed: {error}"),
         Update::Connection(connection) => println!("connection: {connection:?}"),
+        Update::Notice { text } => println!("notice: {text}"),
         Update::Message { message } => println!("[{}] {}", message.chat_id, message_line(message)),
         Update::Sent { message } => {
             println!("[{}] sent {}", message.chat_id, message_line(message))
