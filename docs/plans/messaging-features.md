@@ -121,8 +121,9 @@ set.
 - **React**: one reaction at a time, as for accounts without Premium; the
   chips under a message add or take back one's own. Reactions update live.
 - **Forward** and **Select**: selection mode picks messages with a tap; the
-  header offers Forward and Delete. The picker lists the account's chats;
-  forwarding opens the chat it went to. Forwarded messages say who from.
+  header offers Forward and Delete. The picker lists every account's chats, on
+  every network (`docs/plans/forward-and-stickers.md`). Forwarded messages say
+  who from.
 - **Copy text**, **Translate** (Telegram's `translateMessageText`, into the
   browser's language, shown under the original), **Save to device**, **Open
   full screen** (round video messages), **View sticker pack**.
@@ -392,7 +393,9 @@ chat's history downloaded once is read from the device after that.
 ## Stickers
 
 - The composer's emoji button opens a panel: emoji, and the account's
-  installed sticker packs with its recent stickers. A tap sends one.
+  installed sticker packs with its recent stickers. A tap sends one. The other
+  networks' stickers and the ones saved in the app are there too
+  (`docs/plans/forward-and-stickers.md`).
 - A sticker in a chat opens its pack, with "Add N stickers" or "Remove N
   stickers" (`changeStickerSet`).
 - Animated (TGS) stickers play: a TGS file is gzipped Lottie JSON, which the

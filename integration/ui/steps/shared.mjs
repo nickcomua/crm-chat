@@ -305,7 +305,7 @@ const rowAction = async (w, chat, name) => {
   await w.entry(name, w.page.getByRole('menu', { name: 'Chat actions' })).click()
 }
 
-const messageAction = async (w, msg, name) => {
+export const messageAction = async (w, msg, name) => {
   const bubble = await bubbleOf(w, msg)
   await w.messageMenu(bubble.id)
   await w.entry(name, w.page.getByRole('menu', { name: 'Message menu' })).click()

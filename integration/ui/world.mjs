@@ -89,6 +89,8 @@ const readRows = () => {
     const line = bottom?.children[0] === undefined ? '' : textOf(bottom.children[0]).trim()
     return {
       index,
+      // Said only when the accounts are on more than one network.
+      network: row.querySelector('.tg-network-badge')?.getAttribute('aria-label') ?? '',
       title: top?.children[0] === undefined ? '' : textOf(top.children[0]).trim(),
       meta: top?.children[1]?.textContent.trim() ?? '',
       line,
@@ -184,6 +186,19 @@ const readPageText = () => document.body.innerText
 
 // ---------------------------------------------------------------------------
 
+/** The networks' names as a chat's badge says them. */
+const NETWORK_NAMES = {
+  telegram: 'Telegram',
+  whatsapp: 'WhatsApp',
+  discord: 'Discord',
+  messenger: 'Messenger',
+  instagram: 'Instagram',
+  tiktok: 'TikTok',
+}
+
+/** The chat rows of one network, when the accounts are on several. */
+const rowsOf = network => `.chat-row:has(.tg-network-badge[aria-label="${NETWORK_NAMES[network]}"])`
+
 export class World {
   /**
    * `options`: `{ shell: 'desktop' | 'web' | 'android', profile, port,
@@ -192,6 +207,11 @@ export class World {
   constructor(options) {
     this.options = options
     this.control = new Control(options.port)
+    // The network the mock poses as, and the one a second mock beside it
+    // does, if a step asks for one (steps/sharing.mjs): its port is the next.
+    this.pose = process.env.CRM_CHAT_MOCK_AS || 'telegram'
+    this.also = undefined
+    this.second = new Control(options.port + 1)
     this.mockRoot = join(options.profile, 'mock')
     this.host = new Host(options.host, this.mockRoot, options.port)
     // The world's setup (`/world/reset`'s body), changed by setup steps
@@ -230,6 +250,7 @@ export class World {
     // (desktop/src/mock.rs); the driver hands the app its own environment.
     process.env.CRM_CHAT_MOCK_PORT = String(this.options.port)
     process.env.CRM_CHAT_MOCK_ROOT = this.mockRoot
+    process.env.CRM_CHAT_MOCK_ALSO = this.also ?? ''
     // Now and then (about one start in ten in the build sandbox) the app
     // closes WebKit's automation connection as it starts, which the driver
     // sees at once; more rarely its page never loads. The app is started
@@ -257,6 +278,7 @@ export class World {
     this.started = true
     // The mock's port is the app's now.
     await eventually(20_000, () => this.control.up(), 'the app opens the mock control port')
+    if (this.also !== undefined) await eventually(20_000, () => this.second.up(), "the app opens the second mock's control port")
     return this.shell
   }
 
@@ -327,9 +349,14 @@ export class World {
     }
   }
 
+  /** Whether a row is the first network's: B is on both, by one name. */
+  ours(row) {
+    return this.also === undefined || row.network === NETWORK_NAMES[this.pose]
+  }
+
   async row(chat) {
     const title = this.titleOf(chat)
-    return (await this.rows()).find(row => row.title === title)
+    return (await this.rows()).find(row => row.title === title && this.ours(row))
   }
 
   /** Waits for the chat list (no login page). */
@@ -397,7 +424,7 @@ export class World {
   async rowIndex(chat) {
     await this.back()
     const title = this.titleOf(chat)
-    const index = async () => (await this.rows()).findIndex(row => row.title === title)
+    const index = async () => (await this.rows()).findIndex(row => row.title === title && this.ours(row))
     if ((await index()) < 0) {
       await delay(1000)
       if ((await index()) < 0) {
@@ -418,7 +445,16 @@ export class World {
     await this.rowIndex(chat)
     const title = this.titleOf(chat).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     const titled = this.page.locator('.min-w-0.flex-1 > :first-child > :first-child').filter({ hasText: new RegExp(`^${title}$`, 'u') })
-    await this.page.locator('.chat-row').filter({ has: titled }).first().click()
+    const row = this.also === undefined ? '.chat-row' : rowsOf(this.pose)
+    await this.page.locator(row).filter({ has: titled }).first().click()
+  }
+
+  /** Opens the chat with B on the second network. */
+  async openAlso() {
+    await this.back()
+    const titled = this.page.locator('.min-w-0.flex-1 > :first-child > :first-child').filter({ hasText: /^B$/u })
+    await this.page.locator(rowsOf(this.also)).filter({ has: titled }).first().click()
+    await eventually(DEFAULT, async () => (await this.openTitle()) === 'B', 'B opens on the other network')
   }
 
   /** Back to the chat list. */
