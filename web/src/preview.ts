@@ -240,6 +240,25 @@ const previewModel = (screen: string): Model => {
       login: Login.Qr({ id: 'preview', image: previewQrImage }),
     })
   }
+  // Google Messages' login: Google's window, waiting for the phone, and the
+  // emoji to pick on it.
+  const googleMessages = {
+    'google-messages': undefined,
+    'google-messages-waiting': '',
+    'google-messages-emoji': '🦊',
+  }
+  if (Object.hasOwn(googleMessages, screen)) {
+    const emoji = googleMessages[screen as keyof typeof googleMessages]
+    return UiStruct.evolve(base, {
+      inApp: true,
+      networks: ['telegram', 'googlemessages'] as const,
+      login: Login.Network({
+        network: 'googlemessages',
+        id: 'preview',
+        ...(emoji === undefined ? {} : { emoji }),
+      }),
+    })
+  }
   if (screen === 'phone') {
     return UiStruct.evolve(base, {
       authEntry: 'Phone',
