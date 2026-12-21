@@ -476,6 +476,11 @@ trait, so on a real network B has them by hand; the mock seeds them
 | `A sees B's profile photos` | at least one, each a photo with a file | the viewer shows "1 of N" and the photo large |
 | `A sees B's posts` | at least one, each with media or words | the grid has the photo, the album of 3, the video and the text; the album opens "1 of 3" in the viewer |
 | `B receives the link of B's newest post in {chat}` | B has a message from A with the link there | the mock's record: A's message there with B's post's link |
+| `A adds a profile photo` | notes the ids of A's photos B sees, then `OwnPhotos::add_own_photo` with the sample JPEG (`samples/cover.jpg`) | the same note (the mock's `photos`), then Settings → Accounts → "Photos of …" → Add photo with the sample |
+| `A adds a photo to {chat}` | as above, of the group's photos, `add_chat_photo` | as above, the group's profile → Change photo → Add photo |
+| `A deletes A's new profile photo` / `A deletes the new photo of {chat}` | `delete_own_photo` / `delete_chat_photo` of the one the add answered with; it is gone from the answer | the dialog's "Delete current photo"; the dialog no longer has it |
+| `B sees A's new profile photo` / `B sees the new photo of {chat}` | B's `profile_photos` of A (`People::person_of_chat` of B's chat with A) / `chat_photos` has an id B did not see before the add | the mock's `photos` for B has one not there before |
+| `B no longer sees A's new profile photo` / `B no longer sees the new photo of {chat}` | B sees no id it did not see before the add | the same, through the mock |
 
 ## Capability tags
 

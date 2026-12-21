@@ -512,7 +512,7 @@ pub enum Size {
 /// What a sent music file's tags say, as the page reads them
 /// (web/src/songTags.ts), and its cover.
 pub const SONG: (&str, &str, i32) = ("Test song", "crm-chat", 3);
-const COVER: &[u8] = include_bytes!("../../samples/cover.jpg");
+pub const COVER: &[u8] = include_bytes!("../../samples/cover.jpg");
 
 /// A file as an upload: inline, or in parts through `upload_part`.
 pub async fn upload(

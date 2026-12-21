@@ -8,6 +8,7 @@ import { DEFAULT } from '../world.mjs'
 import { contactSteps } from './contacts.mjs'
 import { googleMessages } from './google-messages.mjs'
 import { laterSteps } from './later.mjs'
+import { ownPhotoSteps } from './own-photos.mjs'
 import { pasting } from './paste.mjs'
 import { shared } from './shared.mjs'
 import { sharing } from './sharing.mjs'
@@ -70,7 +71,7 @@ const make = (sentence, run, origin) => ({
 
 /** Every binding, shared first. */
 export const bindings = [
-  ...[...shared, ...stories].map(([sentence, run]) => make(sentence, run, 'shared')),
+  ...[...shared, ...stories, ...ownPhotoSteps].map(([sentence, run]) => make(sentence, run, 'shared')),
   ...[...uiOnly, ...laterSteps, ...contactSteps, ...sharing, ...googleMessages, ...pasting].map(([sentence, run]) => make(sentence, run, 'ui-only')),
 ]
 

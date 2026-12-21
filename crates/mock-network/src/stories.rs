@@ -128,7 +128,7 @@ impl State {
         media
     }
 
-    fn social_id(&mut self) -> u64 {
+    pub(crate) fn social_id(&mut self) -> u64 {
         self.world.social.next += 1;
         self.world.social.next
     }
@@ -279,7 +279,7 @@ impl State {
         }
     }
 
-    fn photo_page(&self, owner: &str) -> PhotoPage {
+    pub(crate) fn photo_page(&self, owner: &str) -> PhotoPage {
         let photos = self
             .world
             .social
@@ -571,6 +571,29 @@ pub(crate) fn peer_op(peer: &MockPeer, op: &str, body: &Value) -> Option<Result<
         "add_photo" => peer
             .network
             .write(|state| Ok(json!({ "id": state.add_photo(user) }))),
+        // The ids of the photos this peer sees: a user's (`user`) or a
+        // chat's, by its title (`title`).
+        "photos" => peer.network.read(|state| {
+            let owner = match (body["user"].as_str(), body["title"].as_str()) {
+                (Some(user), _) => user.to_owned(),
+                (None, Some(title)) => state
+                    .world
+                    .chats
+                    .iter()
+                    .find(|(_, chat)| chat.title == title)
+                    .map(|(key, _)| format!("chat:{key}"))
+                    .ok_or_else(|| bad(format!("No chat titled {title:?}")))?,
+                (None, None) => return Err(bad("photos takes a user or a title")),
+            };
+            let ids: Vec<&str> = state
+                .world
+                .social
+                .photos
+                .get(&owner)
+                .map(|photos| photos.iter().map(|p| p.id.as_str()).collect())
+                .unwrap_or_default();
+            Ok(json!(ids))
+        }),
         "story_views" => Ok(peer.network.read(|state| {
             let views: Vec<Value> = state
                 .world

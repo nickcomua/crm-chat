@@ -32,6 +32,7 @@ import {
   networkName,
   networksOf,
 } from './networks'
+import { ownPhotosOn } from './ownPhotos'
 import type { Account } from './telegram'
 
 type Step = Component.Step<Model, Message, never>
@@ -203,6 +204,14 @@ const accountRow = (model: Model, account: Account, h: Html.H<Message>) => {
                 h.span.class('min-w-0').children(text),
               ),
           ),
+        // Its own profile photos: set, added and deleted (ownPhotos.ts).
+        removes || !ownPhotosOn(model, account)
+          ? null
+          : h.button
+              .class(`${actionClass} shrink-0 text-tg-primary`)
+              .attrs({ type: 'button', 'aria-label': `Photos of ${named}` })
+              .on('click', Message.ClickedOwnPhotos({ accountId: account.id }))
+              .children('Photos'),
         h.button
           .class(`${actionClass} shrink-0 text-tg-danger`)
           .attrs({
