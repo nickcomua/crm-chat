@@ -239,10 +239,7 @@ pub fn complete_conversation(conversation: &mut wire::Conversation) {
 /// the first.
 pub fn message(hub: &Hub, chat: Option<&Chat>, text: &wire::Text) -> Result<Vec<Message>> {
     let state = state(text.status.as_ref().map_or(0, |status| status.status));
-    let outgoing = match state {
-        State::Incoming | State::NotFetched => false,
-        _ => true,
-    };
+    let outgoing = !matches!(state, State::Incoming | State::NotFetched);
     let mut words = text_of(text);
     if state == State::NotFetched && words.is_empty() && text.parts.iter().all(|p| p.file.is_none())
     {

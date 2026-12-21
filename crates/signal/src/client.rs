@@ -393,6 +393,8 @@ struct Worker {
 }
 
 impl Worker {
+    // The size of the library's own error.
+    #[allow(clippy::result_large_err)]
     async fn manager(&self) -> Result<SignalManager, SignalError> {
         if let Some(manager) = self.manager.borrow().as_ref() {
             return Ok(manager.clone());
