@@ -136,9 +136,9 @@ test('contacts are found by name or number, and save as a vCard', () => {
 
 test('a message carries its place and contacts into the thread', () => {
   const base = { id: '9', outgoing: false, date: 1000 }
-  const located = lineFrom({ ...base, text: '📍 Location', location: place })
+  const located = lineFrom({ ...base, text: '', location: place })
   expect(located.location).toEqual(place)
-  const shared = lineFrom({ ...base, text: '👤 Ada', contacts: [ada] })
+  const shared = lineFrom({ ...base, text: '', contacts: [ada] })
   expect(shared.contacts).toEqual([ada])
   expect(showable(located) && showable(shared)).toBe(true)
 })

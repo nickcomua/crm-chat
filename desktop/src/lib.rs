@@ -26,6 +26,8 @@ mod push;
 mod tiktok;
 mod tiktok_login;
 mod trait_login;
+#[cfg(target_os = "linux")]
+mod webgl;
 mod whatsapp;
 
 /// A command's work as a heap future.
@@ -1299,7 +1301,11 @@ pub fn run() {
         .plugin(login_window::plugin())
         // The networks on the trait may be called from the window
         // (dispatch.rs).
-        .setup(|app| Ok(dispatch::allow(app.handle())?))
+        .setup(|app| {
+            #[cfg(target_os = "linux")]
+            webgl::guard(app);
+            Ok(dispatch::allow(app.handle())?)
+        })
         .register_asynchronous_uri_scheme_protocol(files::SCHEME, |context, request, responder| {
             let app = context.app_handle().clone();
             tauri::async_runtime::spawn(async move {
