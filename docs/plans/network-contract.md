@@ -879,12 +879,10 @@ rest of the first run's 83 were fixed in the app, the mock or the steps
 message, ghost mode's read, the player, the viewer's video controls, the
 round video's edge and full screen, and others), or the steps were bound.
 
-- **WebKitGTK media under load (`flaky:`):** a voice message switched or
-  paused just after it starts can deadlock GStreamer (the oggdemux thread
-  waits on the main thread in `handleStreamCollectionMessage` while the
-  main thread's decodebin3 state change waits on that thread's pad lock),
-  freezing the web process: the player's Previous and Next, One thing
-  plays, and now and then Sending a video.
+- **WebKitGTK media (fixed in the page):** a video or voice message closed,
+  switched or stopped while its file was just opening froze the web process.
+  `web/src/mediaOpening.ts` and `silent` in `web/src/webKitGtk.ts` avoid it
+  (`messaging-features.md`), and no scenario is a known gap any more.
 
 The computer the desktop app is tested on has no camera: the steps give its
 page a made-up one (`giveCamera` in `integration/driver.mjs`), except where
