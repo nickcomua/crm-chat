@@ -412,6 +412,22 @@ pub enum Send {
     WhenOnline,
 }
 
+/// B's chat with sound on. Telegram's silence is read from B's notification,
+/// and a chat muted at B (by itself, or with all of B's private chats) makes
+/// none.
+async fn unmute_at_b(w: &World, chat: &ChatRef) -> Result<()> {
+    let other = &w.b_other;
+    let Some(mute) = other.network.mute() else {
+        return Ok(());
+    };
+    let id = w.b_chat(chat).await?;
+    let rows = other.network.chat_previews(&other.id).await?;
+    if rows.iter().any(|row| row.id == id && row.muted) {
+        mute.set_muted(&other.id, &id, false).await?;
+    }
+    Ok(())
+}
+
 pub async fn sends(w: &mut World, a: Args, how: Send) -> Result<()> {
     let text = a.text(0).to_owned();
     let chat_ref = a.chat(1)?;
@@ -429,6 +445,9 @@ pub async fn sends(w: &mut World, a: Args, how: Send) -> Result<()> {
             }
         }
     };
+    if matches!(how, Send::Silent) {
+        unmute_at_b(w, &chat_ref).await?;
+    }
     send_text(w, &chat_ref, &text, None, &options).await?;
     if matches!(how, Send::Plain) && w.online {
         // What comes next is ordered after it: wait until the network has

@@ -713,6 +713,7 @@ pub async fn poll(
         .unwrap_or(0);
     for chat_id in dirty {
         if let Ok(enums::Chat::Chat(chat)) = functions::get_chat(chat_id, client_id).await {
+            let chat = crate::mute::with_default(chat, me, client_id).await;
             if let Some(preview) = chat_preview(account, chat, me) {
                 events.push(LiveEvent::Preview { preview });
             }

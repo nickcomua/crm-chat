@@ -38,6 +38,7 @@ mod link_preview;
 pub mod linked;
 mod live;
 mod media;
+mod mute;
 pub mod network;
 mod origin;
 mod outbox;
@@ -1449,6 +1450,7 @@ impl Client {
                 if let Ok(enums::Chat::Chat(chat)) =
                     functions::get_chat(td_chat_id, client_id).await
                 {
+                    let chat = mute::with_default(chat, me, client_id).await;
                     previews.extend(chat_preview(id, chat, me));
                 }
             }

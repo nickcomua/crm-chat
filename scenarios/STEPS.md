@@ -133,7 +133,7 @@ Given, where it waits for that state.
 | `A reads {chat} before its history loads` | `mark_read(A, chat, ids)` with the ids of the messages the client kept from before the restart, before any `messages` call | open {chat} at once after the restart, before the mock answers its history |
 | `A sends {text} to {chat}` | `send_message(A, chat, text)` | type in the message field and send |
 | `A sends {n} numbered messages {text} to {chat}` | `send_message` per message, in order | the same, typed |
-| `A sends {text} to {chat} without sound` | `send_message` with `SendOptions` silent (`sends_silently`) | Send's menu, Send without sound |
+| `A sends {text} to {chat} without sound` | B's chat is unmuted if it is muted, then `send_message` with `SendOptions` silent (`sends_silently`) | Send's menu, Send without sound |
 | `A sends {text} to {chat} when B comes online` | `Scheduling`, when online | Send's menu, Send when online |
 | `A sends a {kind} to {chat}` | `upload_part` then `send_media(A, chat, upload)` with the run's sample file of that kind | the paper clip's menu, File, with the sample file (a voice message: the recorded file) |
 | `A sends a {kind} of {n} MB to {chat}` | as above with a generated file of that size | as above |
