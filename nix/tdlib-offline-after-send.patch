@@ -1,0 +1,72 @@
+--- a/td/telegram/MessagesManager.cpp
++++ b/td/telegram/MessagesManager.cpp
+@@ -28026,6 +28026,8 @@
+ 
+   being_sent_messages_.erase(it);
+ 
++  td_->online_manager_->on_message_sent();
++
+   // must be called before delete_message
+   update_reply_to_message_id(dialog_id, old_message_id, new_message_id, true, "on_send_message_success");
+ 
+--- a/td/telegram/OnlineManager.cpp
++++ b/td/telegram/OnlineManager.cpp
+@@ -127,6 +127,12 @@
+ 
+ void OnlineManager::set_is_online(bool is_online) {
+   if (is_online == is_online_) {
++    // crm-chat: offline is told again even when it was set already. The server
++    // may still show the account online, from a message sent while offline or
++    // from a run that ended without a word (docs/plans/tdlib-online.md).
++    if (!is_online && td_->auth_manager_ != nullptr) {
++      send_offline();
++    }
+     return;
+   }
+ 
+@@ -136,6 +142,25 @@
+   }
+ }
+ 
++// crm-chat: the server shows a user online for 5 minutes after each message
++// they send, whatever status the client set. A client that is offline says so
++// again once the message is sent.
++void OnlineManager::on_message_sent() {
++  if (!is_online_) {
++    send_offline();
++  }
++}
++
++void OnlineManager::send_offline() {
++  if (G()->close_flag() || !td_->auth_manager_->is_authorized() || td_->auth_manager_->is_bot()) {
++    return;
++  }
++  if (!update_status_query_.empty()) {
++    cancel_query(update_status_query_);
++  }
++  update_status_query_ = td_->create_handler<UpdateStatusQuery>()->send(true);
++}
++
+ void OnlineManager::set_is_bot_online(bool is_bot_online) {
+   ping_server_timeout_.set_callback(std::move(on_ping_server_timeout_callback));
+   ping_server_timeout_.set_callback_data(static_cast<void *>(this));
+--- a/td/telegram/OnlineManager.h
++++ b/td/telegram/OnlineManager.h
+@@ -31,6 +31,8 @@
+ 
+   void set_is_online(bool is_online);
+ 
++  void on_message_sent();
++
+   void set_is_bot_online(bool is_bot_online);
+ 
+  private:
+@@ -46,6 +48,8 @@
+ 
+   void on_ping_server_timeout();
+ 
++  void send_offline();
++
+   Td *td_;
+   ActorShared<> parent_;
+ 

@@ -20,6 +20,8 @@ stdenv.mkDerivation {
   # Android ABIs, the wasm libraries and their archive) gets the same patch.
   # TDLib connects only to Telegram's data centers: no simple-config fetches,
   # no DNS-over-HTTPS, no system DNS (docs/plans/tdlib-network.md).
+  # And it says "offline" again after a message sent while offline, which
+  # ghost mode needs (docs/plans/tdlib-online.md).
   src = applyPatches {
     name = "tdlib-1.8.71-source";
     src = fetchFromGitHub {
@@ -28,7 +30,10 @@ stdenv.mkDerivation {
       rev = "f10611ee1f03f91ddae8185483a1ccfd3d664668";
       hash = "sha256-pxeRye4LBvpkaRALHEgHPxgeYwzKnUnLqWx4Iv7Ip1g=";
     };
-    patches = [./tdlib-telegram-only-network.patch];
+    patches = [
+      ./tdlib-telegram-only-network.patch
+      ./tdlib-offline-after-send.patch
+    ];
   };
 
   nativeBuildInputs = [

@@ -456,7 +456,9 @@ Settings (the menu's Settings, kept in `localStorage` on the device):
   choosing a sticker), as Telegram's apps do; in ghost mode for a chat
   nothing is sent there, not even the cancel of a report made before it
   went on ("Typing status").
-  Sending a message still shows the account online: Telegram requires it.
+  Sending a message shows the account online for a moment: Telegram's
+  servers do that by themselves, for five minutes, and the client says
+  offline again as soon as the message is sent (`docs/plans/tdlib-online.md`).
 - Ghost mode also covers what is played: a voice or round video message,
   in the thread or full screen, is not reported. The 🔥 Open pill of a
   self-destructing message (which tells Telegram and starts its timer) says
