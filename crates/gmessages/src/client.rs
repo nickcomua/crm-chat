@@ -69,6 +69,7 @@ static FEATURES: Features = Features {
     archive: true,
     read_receipts: true,
     delivery_receipts: true,
+    ..Features::NONE
 };
 
 /// The accounts (paired phones), each in a directory of `root`.

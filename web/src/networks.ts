@@ -132,6 +132,20 @@ export const FEATURES = [
   'ghost',
   // Message requests: a stranger's chats apart from the list.
   'requests',
+  // Delete chat (and Leave group, with groupAdmin).
+  'deleteChat',
+  // New group with chosen people, and leaving one.
+  'groupAdmin',
+  // Finding people, friend and follow requests, and a chat with anyone.
+  'people',
+  // Which of the person's contacts are on the network.
+  'matchContacts',
+  // Profile photos, large.
+  'profilePhotos',
+  // Stories, always seen unseen.
+  'stories',
+  // The posts on someone's profile.
+  'posts',
   // Sending a refused message again.
   'resend',
 ] as const
@@ -158,8 +172,19 @@ export type ReportedFeatures = typeof ReportedFeatures.Type
  * lands.
  */
 const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
-  // Telegram has no message requests.
-  telegram: every.filter(feature => feature !== 'requests'),
+  // Telegram has no message requests. The last five come with its part of
+  // docs/plans/people.md.
+  telegram: every.filter(
+    feature =>
+      ![
+        'requests',
+        'people',
+        'matchContacts',
+        'profilePhotos',
+        'stories',
+        'posts',
+      ].includes(feature),
+  ),
   // WhatsApp: voice messages (Opus in Ogg, as the page records them),
   // "Message yourself" as Saved Messages, muting, pinning, archiving and
   // marking chats unread, its sticker lists. Next: polls, autoDelete (disappearing

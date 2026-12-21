@@ -72,6 +72,7 @@ static FEATURES: Features = Features {
     archive: false,
     read_receipts: false,
     delivery_receipts: false,
+    ..Features::NONE
 };
 
 /// The accounts, each in a directory of `root`.

@@ -105,7 +105,7 @@ impl Hub {
     }
 
     fn emit_preview(&self, state: &mut State, chat: &Chat) -> Result<()> {
-        if chat.left || chat.quiet {
+        if !chat.listed() {
             return Ok(());
         }
         let preview = self.preview(state, chat)?;
@@ -329,6 +329,28 @@ impl Hub {
         self.refresh(&mut state, chat)
     }
 
+    /// The chat was deleted, here or on another device: its messages go, and
+    /// its row until something new is said there.
+    pub fn forget_chat(&self, chat: &str) -> Result<()> {
+        self.state().store.clear_chat(chat)?;
+        self.chat(chat, |row| {
+            row.quiet = true;
+            row.request = false;
+            row.marked_unread = false;
+            row.pinned = false;
+            row.unread = 0;
+            row.date = 0;
+            row.draft.clear();
+        })
+    }
+
+    /// A message as the page shows it, without keeping it: for profile
+    /// photos, stories and posts, which are in no chat. Its files come from
+    /// [`Hub::file`] as any message's.
+    pub fn showing(&self, message: &Message) -> Result<core::Message> {
+        self.shown(&self.state(), message)
+    }
+
     /// Changes a message's reactions.
     pub fn reactions(
         &self,
@@ -501,10 +523,10 @@ impl Hub {
             order: (at / 1000).max(1).to_string(),
             muted: chat.muted,
             folders: Vec::new(),
-            marked_unread: false,
+            marked_unread: chat.marked_unread,
             read_outbox: ReadMark::until(chat.read_out / 1000),
             auto_delete: 0,
-            can_delete_for_all: false,
+            can_delete_for_all: chat.delete_both,
             forum: false,
             thread: None,
             scheduled: false,
@@ -623,6 +645,13 @@ impl Batch<'_> {
             return Ok(());
         }
         state.store.put_chat(&chat)?;
+        // One that is no longer in the list: a row with no place in it.
+        if before.is_some_and(|before| before.listed()) && !chat.listed() {
+            let mut preview = self.hub.preview(&state, &chat)?;
+            "0".clone_into(&mut preview.order);
+            self.hub.emit(&mut state, LiveEvent::Preview { preview });
+            return Ok(());
+        }
         self.hub.emit_preview(&mut state, &chat)
     }
 

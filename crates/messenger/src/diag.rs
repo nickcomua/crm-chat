@@ -59,7 +59,7 @@ impl Error {
         let (kind, text) = match self {
             // Never the page's address, which may say whose it is.
             Self::Checkpoint(_) => return "checkpoint".to_owned(),
-            Self::Status { .. } => return self.to_string(),
+            Self::Status { .. } | Self::Refused(_) => return self.to_string(),
             Self::Session(text) => ("session", text),
             Self::LoggedOut(text) => ("logged out", text),
             Self::Http(text) => ("http", text),
@@ -78,9 +78,11 @@ impl Error {
     /// Facebook itself said this, rather than nobody or this device.
     pub(crate) fn answered(&self) -> bool {
         match self {
-            Self::LoggedOut(_) | Self::Protocol(_) | Self::Status { .. } | Self::Checkpoint(_) => {
-                true
-            }
+            Self::LoggedOut(_)
+            | Self::Protocol(_)
+            | Self::Status { .. }
+            | Self::Checkpoint(_)
+            | Self::Refused(_) => true,
             Self::Session(_) | Self::Http(_) | Self::Io(_) => false,
         }
     }
@@ -88,6 +90,7 @@ impl Error {
     /// Why Messenger did not open, for the person.
     pub(crate) fn for_person(&self) -> String {
         let what = match self {
+            Self::Refused(why) => return (*why).to_owned(),
             Self::Session(_) | Self::LoggedOut(_) => "Facebook did not accept the login",
             Self::Http(_) => "Messenger could not be reached",
             Self::Status { .. } => "Messenger answered with an error",

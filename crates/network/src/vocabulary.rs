@@ -13,7 +13,7 @@
 //! |---|---|---|
 //! | `edit` | [`Edits`](crate::Edits) | |
 //! | `delete` | [`Deletes`](crate::Deletes) | |
-//! | `deleteChat` | [`DeleteChats`](crate::DeleteChats) | |
+//! | `deleteChat` | [`DeleteChats`](crate::DeleteChats) | yes |
 //! | `forward` | [`Forwards`](crate::Forwards) | |
 //! | `resend` | [`Resend`](crate::Resend) | |
 //! | `albums` | [`Albums`](crate::Albums) | |
@@ -40,7 +40,7 @@
 //! | `forums` | [`Forums`](crate::Forums) | |
 //! | `comments` | [`Comments`](crate::Comments) | |
 //! | `join` | [`Joining`](crate::Joining) | |
-//! | `groupAdmin` | [`GroupAdmin`](crate::GroupAdmin) | |
+//! | `groupAdmin` | [`GroupAdmin`](crate::GroupAdmin) | yes |
 //! | `profile` | [`Profiles`](crate::Profiles) | |
 //! | `savedMessages` | [`SavedMessages`](crate::SavedMessages) | yes |
 //! | `savedTopics` | [`SavedTopics`](crate::SavedTopics) | |
@@ -54,6 +54,11 @@
 //! | `listened` | [`Listened`](crate::Listened) | |
 //! | `approveLogin` | [`ApproveLogin`](crate::ApproveLogin) | |
 //! | `cloneLogin` | [`CloneLogin`](crate::CloneLogin) | |
+//! | `people` | [`People`](crate::People) | yes |
+//! | `matchContacts` | [`MatchContacts`](crate::MatchContacts) | yes |
+//! | `profilePhotos` | [`ProfilePhotos`](crate::ProfilePhotos) | yes |
+//! | `stories` | [`Stories`](crate::Stories) | yes |
+//! | `posts` | [`Posts`](crate::Posts) | yes |
 //! | `silent` | [`Network::sends_silently`] | yes |
 //! | `ghost` | [`Network::ghost`] | yes |
 //! | `voice` | `MediaKind::Voice` in [`Network::sendable`] | yes |
@@ -141,6 +146,11 @@ pub const SECRET_MEDIA: &str = "secretMedia";
 pub const LISTENED: &str = "listened";
 pub const APPROVE_LOGIN: &str = "approveLogin";
 pub const CLONE_LOGIN: &str = "cloneLogin";
+pub const PEOPLE: &str = "people";
+pub const MATCH_CONTACTS: &str = "matchContacts";
+pub const PROFILE_PHOTOS: &str = "profilePhotos";
+pub const STORIES: &str = "stories";
+pub const POSTS: &str = "posts";
 pub const SILENT: &str = "silent";
 pub const GHOST: &str = "ghost";
 pub const VOICE: &str = "voice";
@@ -184,7 +194,7 @@ pub const TEST_ONLY: [&str; 4] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 65] = [
+pub const ALL: [&str; 70] = [
     EDIT,
     DELETE,
     DELETE_CHAT,
@@ -228,6 +238,11 @@ pub const ALL: [&str; 65] = [
     LISTENED,
     APPROVE_LOGIN,
     CLONE_LOGIN,
+    PEOPLE,
+    MATCH_CONTACTS,
+    PROFILE_PHOTOS,
+    STORIES,
+    POSTS,
     SILENT,
     GHOST,
     VOICE,
@@ -254,7 +269,7 @@ pub const ALL: [&str; 65] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 20] = [
+pub const PAGE_FEATURES: [&str; 27] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -274,6 +289,13 @@ pub const PAGE_FEATURES: [&str; 20] = [
     FIRST_MESSAGE,
     GHOST,
     REQUESTS,
+    DELETE_CHAT,
+    GROUP_ADMIN,
+    PEOPLE,
+    MATCH_CONTACTS,
+    PROFILE_PHOTOS,
+    STORIES,
+    POSTS,
     RESEND,
 ];
 
@@ -286,7 +308,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 65] = [
+        let pairs: [(&'static str, bool); 70] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (DELETE_CHAT, network.delete_chats().is_some()),
@@ -313,7 +335,9 @@ impl Capabilities {
             (STICKERS, network.stickers().is_some()),
             (
                 STICKER_PACKS,
-                network.stickers().is_some_and(|stickers| stickers.public_packs()),
+                network
+                    .stickers()
+                    .is_some_and(|stickers| stickers.public_packs()),
             ),
             (CUSTOM_EMOJI, network.custom_emojis().is_some()),
             (FORUMS, network.forums().is_some()),
@@ -333,6 +357,11 @@ impl Capabilities {
             (LISTENED, network.listened().is_some()),
             (APPROVE_LOGIN, network.approve_login().is_some()),
             (CLONE_LOGIN, network.clone_logins().is_some()),
+            (PEOPLE, network.people().is_some()),
+            (MATCH_CONTACTS, network.match_contact().is_some()),
+            (PROFILE_PHOTOS, network.photos_of().is_some()),
+            (STORIES, network.story_feed().is_some()),
+            (POSTS, network.posts_of().is_some()),
             (SILENT, network.sends_silently()),
             (GHOST, network.ghost()),
             (VOICE, sendable.contains(&MediaKind::Voice)),

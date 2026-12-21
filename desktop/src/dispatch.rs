@@ -968,6 +968,124 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
                 .message_requests(&a.id()?)
                 .await?,
         ),
+        "answer_request" => json(
+            has(n.requests(), v::REQUESTS)?
+                .answer_request(&a.id()?, &a.chat()?, a.req("accept")?)
+                .await?,
+        ),
+        "find_people" => json(
+            has(n.people(), v::PEOPLE)?
+                .find_people(&a.id()?, &a.req::<String>("query")?)
+                .await?,
+        ),
+        "person" => json(
+            has(n.people(), v::PEOPLE)?
+                .person(&a.id()?, &a.req::<String>("user")?)
+                .await?,
+        ),
+        "person_of_chat" => json(
+            has(n.people(), v::PEOPLE)?
+                .person_of_chat(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "relate" => json(
+            has(n.people(), v::PEOPLE)?
+                .relate(
+                    &a.id()?,
+                    &a.req::<String>("user")?,
+                    a.req("action")?,
+                    &a.opt::<String>("note")?.unwrap_or_default(),
+                )
+                .await?,
+        ),
+        "people_asking" => json(has(n.people(), v::PEOPLE)?.people_asking(&a.id()?).await?),
+        "person_chat" => json(
+            has(n.people(), v::PEOPLE)?
+                .person_chat(&a.id()?, &a.req::<String>("user")?)
+                .await?,
+        ),
+        "match_contacts" => json(
+            has(n.match_contact(), v::MATCH_CONTACTS)?
+                .match_contacts(&a.id()?, &a.req::<Vec<Contact>>("contacts")?)
+                .await?,
+        ),
+        "profile_photos" => json(
+            has(n.photos_of(), v::PROFILE_PHOTOS)?
+                .profile_photos(
+                    &a.id()?,
+                    &a.req::<String>("user")?,
+                    a.opt::<String>("from")?.as_deref(),
+                )
+                .await?,
+        ),
+        "chat_photos" => json(
+            has(n.photos_of(), v::PROFILE_PHOTOS)?
+                .chat_photos(&a.id()?, &a.chat()?, a.opt::<String>("from")?.as_deref())
+                .await?,
+        ),
+        "story_authors" => json(
+            has(n.story_feed(), v::STORIES)?
+                .story_authors(&a.id()?)
+                .await?,
+        ),
+        "stories" => json(
+            has(n.story_feed(), v::STORIES)?
+                .stories(&a.id()?, &a.req::<String>("user")?)
+                .await?,
+        ),
+        "reply_to_story" => json(
+            has(n.story_feed(), v::STORIES)?
+                .reply_to_story(
+                    &a.id()?,
+                    &a.req::<String>("user")?,
+                    &a.req::<String>("story")?,
+                    &a.req::<String>("text")?,
+                )
+                .await?,
+        ),
+        "react_to_story" => json(
+            has(n.story_feed(), v::STORIES)?
+                .react_to_story(
+                    &a.id()?,
+                    &a.req::<String>("user")?,
+                    &a.req::<String>("story")?,
+                    &a.req::<String>("emoji")?,
+                )
+                .await?,
+        ),
+        "posts" => json(
+            has(n.posts_of(), v::POSTS)?
+                .posts(
+                    &a.id()?,
+                    &a.req::<String>("user")?,
+                    a.opt::<String>("from")?.as_deref(),
+                )
+                .await?,
+        ),
+        "own_user_id" => json(
+            has(n.group_admin(), v::GROUP_ADMIN)?
+                .own_user_id(&a.id()?)
+                .await?,
+        ),
+        "create_group" => json(
+            has(n.group_admin(), v::GROUP_ADMIN)?
+                .create_group(
+                    &a.id()?,
+                    &a.req::<String>("title")?,
+                    &a.req::<Vec<String>>("members")?,
+                )
+                .await?,
+        ),
+        "leave_group" => json(
+            has(n.group_admin(), v::GROUP_ADMIN)?
+                .leave_group(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "delete_group" => json(
+            has(n.group_admin(), v::GROUP_ADMIN)?
+                .delete_group(&a.id()?, &a.chat()?)
+                .await?,
+        ),
         _ => Err(Error::new(format!("no such network command: {command}"))),
     }
 }

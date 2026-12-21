@@ -70,12 +70,13 @@ pub mod markup;
 pub mod notices;
 pub mod pace;
 mod parts;
+pub mod paste;
 #[cfg(any(test, feature = "testing"))]
 pub mod peer;
+pub mod people;
 pub mod renewal;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
-pub mod paste;
 pub mod vocabulary;
 
 pub use capabilities::*;
@@ -84,6 +85,7 @@ pub use login::{
     BrowserIdentity, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, WindowCookie, WindowLogin,
 };
 pub use markup::Markup;
+pub use people::*;
 pub use vocabulary::Capabilities;
 
 /// `Send + Sync` on native targets, nothing on the Telegram browser build
@@ -683,6 +685,26 @@ pub trait Network: MaybeSendSync {
         None
     }
     fn requests(&self) -> Option<&dyn Requests> {
+        None
+    }
+    /// [`People`] (`people`).
+    fn people(&self) -> Option<&dyn People> {
+        None
+    }
+    /// [`MatchContacts`] (`matchContacts`).
+    fn match_contact(&self) -> Option<&dyn MatchContacts> {
+        None
+    }
+    /// [`ProfilePhotos`] (`profilePhotos`).
+    fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
+        None
+    }
+    /// [`Stories`] (`stories`).
+    fn story_feed(&self) -> Option<&dyn Stories> {
+        None
+    }
+    /// [`Posts`] (`posts`).
+    fn posts_of(&self) -> Option<&dyn Posts> {
         None
     }
 }

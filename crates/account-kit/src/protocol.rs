@@ -3,10 +3,15 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crm_chat_core::{Activity, MediaKind, Network};
+use crm_chat_core::{
+    Activity, ChatProfile, Contact, ContactMatch, MediaKind, Network, Person, PersonAction,
+    PhotoPage, PostPage, Story, StoryAuthor,
+};
 pub use crm_chat_network::async_trait;
 use crm_chat_network::paste::Wanted;
-use crm_chat_network::{Error, LoginKind, LoginMethod, LoginPage, Result, WindowLogin};
+use crm_chat_network::{
+    vocabulary as v, Error, LoginKind, LoginMethod, LoginPage, Result, WindowLogin,
+};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
@@ -37,6 +42,51 @@ pub struct Features {
     pub archive: bool,
     pub read_receipts: bool,
     pub delivery_receipts: bool,
+    /// Chats can be pinned to the top of the list.
+    pub pin: bool,
+    /// A chat can be marked unread.
+    pub mark_unread: bool,
+    /// A whole chat can be deleted ([`Chat::delete_both`](crate::model::Chat)
+    /// says where for both sides).
+    pub delete_chat: bool,
+    /// Strangers' chats wait to be accepted ([`Chat::request`](crate::model::Chat)).
+    pub requests: bool,
+    /// Groups can be made and left.
+    pub groups: bool,
+    /// People can be found, befriended and written to.
+    pub people: bool,
+    /// The network finds the person's contacts by number or address.
+    pub match_contacts: bool,
+    /// Profile photos can be seen large.
+    pub photos: bool,
+    pub stories: bool,
+    pub posts: bool,
+}
+
+impl Features {
+    /// Text both ways, and nothing else: what a network starts from.
+    pub const NONE: Self = Self {
+        login: &[],
+        sendable: &[],
+        upload_limit: None,
+        edit: false,
+        delete: None,
+        typing: false,
+        mute: false,
+        archive: false,
+        read_receipts: false,
+        delivery_receipts: false,
+        pin: false,
+        mark_unread: false,
+        delete_chat: false,
+        requests: false,
+        groups: false,
+        people: false,
+        match_contacts: false,
+        photos: false,
+        stories: false,
+        posts: false,
+    };
 }
 
 /// Who logged in.
@@ -249,6 +299,120 @@ pub trait Client: Send + Sync {
     async fn set_archived(&self, chat: &str, archived: bool) -> Result<()> {
         let _ = (chat, archived);
         Err(Error::new("Chats cannot be archived here"))
+    }
+
+    async fn set_pinned(&self, chat: &str, pinned: bool) -> Result<()> {
+        let _ = (chat, pinned);
+        Err(Error::unsupported(v::PIN_CHATS))
+    }
+
+    async fn set_marked_unread(&self, chat: &str, unread: bool) -> Result<()> {
+        let _ = (chat, unread);
+        Err(Error::unsupported(v::MARK_UNREAD))
+    }
+
+    /// Deletes the chat here, or for `everyone` in it. What this device
+    /// keeps of it goes afterwards ([`Hub::forget_chat`]).
+    async fn delete_chat(&self, chat: &str, everyone: bool) -> Result<()> {
+        let _ = (chat, everyone);
+        Err(Error::unsupported(v::DELETE_CHAT))
+    }
+
+    /// Lets a stranger's chat in, or turns it down.
+    async fn answer_request(&self, chat: &str, accept: bool) -> Result<()> {
+        let _ = (chat, accept);
+        Err(Error::unsupported(v::REQUESTS))
+    }
+
+    /// Answers the new group's chat.
+    async fn create_group(&self, title: &str, members: &[String]) -> Result<String> {
+        let _ = (title, members);
+        Err(Error::unsupported(v::GROUP_ADMIN))
+    }
+
+    async fn leave_group(&self, chat: &str) -> Result<()> {
+        let _ = chat;
+        Err(Error::unsupported(v::GROUP_ADMIN))
+    }
+
+    async fn profile(&self, chat: &str) -> Result<ChatProfile> {
+        let _ = chat;
+        Ok(ChatProfile::default())
+    }
+
+    // People (`crm_chat_network::people` says what each is for). Chats are
+    // the client's own ids, also in `Person::chat_id`; photos, stories and
+    // posts carry messages made with [`Hub::showing`].
+
+    async fn find_people(&self, query: &str) -> Result<Vec<Person>> {
+        let _ = query;
+        Err(Error::unsupported(v::PEOPLE))
+    }
+
+    async fn person(&self, user: &str) -> Result<Person> {
+        let _ = user;
+        Err(Error::unsupported(v::PEOPLE))
+    }
+
+    /// Who a private chat is with.
+    async fn user_of_chat(&self, chat: &str) -> Result<Option<String>> {
+        let _ = chat;
+        Ok(None)
+    }
+
+    async fn relate(&self, user: &str, action: PersonAction, note: &str) -> Result<Person> {
+        let _ = (user, action, note);
+        Err(Error::unsupported(v::PEOPLE))
+    }
+
+    async fn people_asking(&self) -> Result<Vec<Person>> {
+        Ok(Vec::new())
+    }
+
+    /// The chat with someone, which the hub has when this answers.
+    async fn person_chat(&self, user: &str) -> Result<String> {
+        let _ = user;
+        Err(Error::unsupported(v::PEOPLE))
+    }
+
+    async fn match_contacts(&self, contacts: &[Contact]) -> Result<Vec<ContactMatch>> {
+        let _ = contacts;
+        Err(Error::unsupported(v::MATCH_CONTACTS))
+    }
+
+    async fn profile_photos(&self, user: &str, from: Option<&str>) -> Result<PhotoPage> {
+        let _ = (user, from);
+        Err(Error::unsupported(v::PROFILE_PHOTOS))
+    }
+
+    async fn chat_photos(&self, chat: &str, from: Option<&str>) -> Result<PhotoPage> {
+        let _ = (chat, from);
+        Ok(PhotoPage::default())
+    }
+
+    async fn story_authors(&self) -> Result<Vec<StoryAuthor>> {
+        Err(Error::unsupported(v::STORIES))
+    }
+
+    async fn stories(&self, user: &str) -> Result<Vec<Story>> {
+        let _ = user;
+        Err(Error::unsupported(v::STORIES))
+    }
+
+    /// Answers the message as sent.
+    async fn reply_to_story(&self, user: &str, story: &str, text: &str) -> Result<Message> {
+        let _ = (user, story, text);
+        Err(Error::unsupported(v::STORIES))
+    }
+
+    async fn react_to_story(&self, user: &str, story: &str, emoji: &str) -> Result<()> {
+        let _ = (user, story, emoji);
+        Err(Error::unsupported(v::STORIES))
+    }
+
+    async fn posts(&self, user: &str, from: Option<&str>) -> Result<PostPage> {
+        let _ = (user, from);
+        Err(Error::unsupported(v::POSTS))
     }
 
     /// Fetches messages older than `before` (the newest when `None`) into

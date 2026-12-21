@@ -32,6 +32,7 @@ mod guard;
 mod hub;
 pub mod model;
 mod network;
+mod people;
 mod protocol;
 mod renewal;
 mod store;

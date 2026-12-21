@@ -12,14 +12,16 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use crm_chat_core::{
     Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, Chat, ChatKind,
-    ChatPreview, ChatProfile, CommentThread, Connection, Contact, CustomEmoji, ForumTopic, Forward,
-    ForwardTarget, FoundChat, FoundMessage, Joined, LinkTarget, LiveEvent, LivePoint, LiveShare,
-    MediaKind, Membership, Message, MessageDetails, NewLocation, NewPoll, Presence, PushAddress,
-    Receipt, Reply, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage,
-    StickerItem, StickerPack, TopicInfo, TopicPage, Translation, Upload,
+    ChatPreview, ChatProfile, CommentThread, Connection, Contact, ContactMatch, CustomEmoji,
+    ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, Joined, LinkTarget, LiveEvent,
+    LivePoint, LiveShare, MediaKind, Membership, Message, MessageDetails, NewLocation, NewPoll,
+    Person, PersonAction, PhotoPage, PostPage, Presence, PushAddress, Receipt, Reply, SavedTopic,
+    Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack,
+    Story, StoryAuthor, TopicInfo, TopicPage, Translation, Upload,
 };
 
 use crate::capabilities::*;
+use crate::people::*;
 use crate::{Error, LoginInput, LoginKind, LoginMethod, Network, Result};
 
 /// A chat row with a title, a line and an unread count.
@@ -345,6 +347,21 @@ impl Network for Everything {
         Some(2 * 1000 * 1000 * 1000)
     }
     fn requests(&self) -> Option<&dyn Requests> {
+        Some(self)
+    }
+    fn people(&self) -> Option<&dyn People> {
+        Some(self)
+    }
+    fn match_contact(&self) -> Option<&dyn MatchContacts> {
+        Some(self)
+    }
+    fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
+        Some(self)
+    }
+    fn story_feed(&self) -> Option<&dyn Stories> {
+        Some(self)
+    }
+    fn posts_of(&self) -> Option<&dyn Posts> {
         Some(self)
     }
     async fn restore(&self) -> Result<Vec<Account>> {
@@ -1008,6 +1025,68 @@ impl Listened for Everything {
 #[async_trait]
 impl Requests for Everything {
     async fn message_requests(&self, _: &str) -> Result<Vec<ChatPreview>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl People for Everything {
+    async fn find_people(&self, _: &str, _: &str) -> Result<Vec<Person>> {
+        Err(no())
+    }
+    async fn person(&self, _: &str, _: &str) -> Result<Person> {
+        Err(no())
+    }
+    async fn person_of_chat(&self, _: &str, _: &str) -> Result<Option<Person>> {
+        Err(no())
+    }
+    async fn relate(&self, _: &str, _: &str, _: PersonAction, _: &str) -> Result<Person> {
+        Err(no())
+    }
+    async fn people_asking(&self, _: &str) -> Result<Vec<Person>> {
+        Err(no())
+    }
+    async fn person_chat(&self, _: &str, _: &str) -> Result<ChatPreview> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl MatchContacts for Everything {
+    async fn match_contacts(&self, _: &str, _: &[Contact]) -> Result<Vec<ContactMatch>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl ProfilePhotos for Everything {
+    async fn profile_photos(&self, _: &str, _: &str, _: Option<&str>) -> Result<PhotoPage> {
+        Err(no())
+    }
+    async fn chat_photos(&self, _: &str, _: &str, _: Option<&str>) -> Result<PhotoPage> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Stories for Everything {
+    async fn story_authors(&self, _: &str) -> Result<Vec<StoryAuthor>> {
+        Err(no())
+    }
+    async fn stories(&self, _: &str, _: &str) -> Result<Vec<Story>> {
+        Err(no())
+    }
+    async fn reply_to_story(&self, _: &str, _: &str, _: &str, _: &str) -> Result<Message> {
+        Err(no())
+    }
+    async fn react_to_story(&self, _: &str, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Posts for Everything {
+    async fn posts(&self, _: &str, _: &str, _: Option<&str>) -> Result<PostPage> {
         Err(no())
     }
 }

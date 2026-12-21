@@ -25,6 +25,14 @@ pub struct Chat {
     /// A contact nothing was said with yet: only a search finds it.
     #[serde(default)]
     pub quiet: bool,
+    /// A stranger's, not accepted yet: with the requests, not in the list.
+    #[serde(default)]
+    pub request: bool,
+    #[serde(default)]
+    pub marked_unread: bool,
+    /// Deleting it may delete it for the other side too.
+    #[serde(default)]
+    pub delete_both: bool,
     /// The last activity the network gave, when no message is held yet.
     #[serde(default)]
     pub date: i64,
@@ -59,6 +67,9 @@ impl Chat {
             pinned: false,
             left: false,
             quiet: false,
+            request: false,
+            marked_unread: false,
+            delete_both: false,
             date: 0,
             read_in: 0,
             unread: 0,
@@ -67,6 +78,11 @@ impl Chat {
             draft: String::new(),
             extra: serde_json::Value::Null,
         }
+    }
+
+    /// Whether the chat list has it.
+    pub fn listed(&self) -> bool {
+        !self.left && !self.quiet && !self.request
     }
 
     pub fn kind(&self) -> ChatKind {

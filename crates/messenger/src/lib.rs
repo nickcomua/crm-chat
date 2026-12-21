@@ -43,6 +43,10 @@ pub enum Error {
     /// Facebook answered with another status than a success.
     #[error("http: {what} answered HTTP {status}")]
     Status { what: &'static str, status: u16 },
+    /// Messenger did not do what the person asked for: why, in this crate's
+    /// own words.
+    #[error("{0}")]
+    Refused(&'static str),
     /// A response did not have the expected shape.
     #[error("protocol: {0}")]
     Protocol(String),
