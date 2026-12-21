@@ -235,13 +235,13 @@ export const uiOnly = [
     await w.entry('Accounts').waitFor({ timeout: DEFAULT })
     const text = await w.page.locator('[role=menu]').first().innerText()
     if (/Add account|Log out/.test(text)) throw new Error(`the menu still has accounts: ${text}`)
-    await w.page.keyboard.press('Escape')
+    await w.page.press('Escape')
   }],
   [/^Accounts lists A (\d+) times?, (connected|one of them "Added twice")$/u, async (w, a) => {
     const accounts = await accountsTab(w)
     const rows = accounts.locator('.tg-account')
     await eventually(DEFAULT, async () => {
-      const texts = await rows.allInnerTexts()
+      const texts = await rows.allTextContents()
       const twice = texts.filter(text => text.includes('Added twice')).length
       const connected = texts.filter(text => text.includes('Connected')).length
       const extra = a.text(1) === 'connected' ? 0 : 1
@@ -261,7 +261,7 @@ export const uiOnly = [
     await w.page.getByRole('button', { name: /^Telegram/ }).first().click()
   }],
   [/^a note says "(.+)"$/u, async (w, a) => eventually(DEFAULT, async () => {
-    const said = await w.page.getByRole('status').allInnerTexts()
+    const said = await w.page.getByRole('status').allTextContents()
     return said.includes(a.text(0)) ? true : { seen: said }
   }, 'the notice')],
   [/^the chat with B is in the list once$/u, async w => stays(DEFAULT, async () => {
