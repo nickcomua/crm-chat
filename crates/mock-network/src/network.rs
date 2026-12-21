@@ -793,6 +793,7 @@ impl Network for MockNetwork {
     async fn updates(&self, id: &str, first: bool) -> Result<Vec<LiveEvent>> {
         let started = Instant::now();
         let mut first = first;
+        let mut asked_of = None;
         loop {
             let notified = self.inner.changed.notified();
             tokio::pin!(notified);
@@ -809,7 +810,9 @@ impl Network for MockNetwork {
                 let Some(rt) = state.rt.sessions.get_mut(id) else {
                     return Ok(Vec::new());
                 };
-                if !rt.open {
+                // A poll from before a renewal was asked of the old session: it
+                // must not take what the new one has to say.
+                if !rt.open || *asked_of.get_or_insert(rt.opened_at) != rt.opened_at {
                     return Ok(Vec::new());
                 }
                 let mut out = Vec::new();

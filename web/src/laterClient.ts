@@ -52,6 +52,10 @@ export const readLater = (): Promise<{
     return { later: decodeLater(await invoke('later')), due }
   })
 
+/** What is snoozed, for the chat list's first drawing; [] when unread. */
+export const readSnoozes = (): Promise<Later['snoozes']> =>
+  inTurn(async () => decodeLater(await invoke('later')).snoozes).catch(() => [])
+
 export const changeLater = (change: LaterChange): Promise<Later> =>
   inTurn(async () => {
     const later = decodeLater(await invoke('later_change', { change }))
