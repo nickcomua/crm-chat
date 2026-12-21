@@ -257,6 +257,10 @@ pub struct WireRelationship {
     pub id: String,
     #[serde(rename = "type", default)]
     pub kind: u8,
+    /// Who it is, where Discord sends them along; read leniently, as a
+    /// shape not known here must not lose the rest.
+    #[serde(default)]
+    pub user: serde_json::Value,
 }
 
 impl WireRelationship {

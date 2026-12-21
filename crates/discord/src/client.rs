@@ -513,6 +513,176 @@ impl Client {
         self.rest.trigger_typing(target_id).await
     }
 
+    // Chats and people.
+
+    /// Mutes a DM or group DM for good, or unmutes it.
+    pub async fn set_muted(&self, channel_id: &str, muted: bool) -> Result<()> {
+        self.rest.set_channel_muted(channel_id, muted).await?;
+        let mut state = self.state.write().await;
+        if muted {
+            state.muted_targets.insert(channel_id.to_owned());
+        } else {
+            state.muted_targets.remove(channel_id);
+        }
+        if let Some(chat) = state.dialogs_and_groups.get_mut(channel_id) {
+            chat.muted = muted;
+        }
+        Ok(())
+    }
+
+    /// "Close DM": it leaves the list, its history stays at Discord, and a
+    /// new message brings it back. A group DM is left.
+    pub async fn close_chat(&self, channel_id: &str) -> Result<()> {
+        self.rest.leave_group_dm(channel_id).await?;
+        self.state
+            .write()
+            .await
+            .dialogs_and_groups
+            .remove(channel_id);
+        Ok(())
+    }
+
+    /// "Mark Unread" on the newest message: the read mark goes to the
+    /// millisecond before it, as Discord's own client puts it.
+    pub async fn mark_unread(&self, channel_id: &str) -> Result<()> {
+        let newest = self
+            .state
+            .read()
+            .await
+            .dialogs_and_groups
+            .get(channel_id)
+            .and_then(|chat| chat.last_message_id.clone())
+            .ok_or_else(|| Error::Protocol("there is no message to mark unread".to_owned()))?;
+        let before = snowflake::parse_id(&newest)?.saturating_sub(1 << 22);
+        let before = before.to_string();
+        self.rest.ack_by_hand(channel_id, &before).await?;
+        let mut state = self.state.write().await;
+        let read = state.read_states.entry(channel_id.to_owned()).or_default();
+        read.last_read_message_id = Some(before);
+        Ok(())
+    }
+
+    /// What the account is to someone: Discord's relationship type, 0 for
+    /// none.
+    pub async fn relationship(&self, user_id: &str) -> u8 {
+        let state = self.state.read().await;
+        state.relationships.get(user_id).copied().unwrap_or(0)
+    }
+
+    /// Everyone the account has a relationship with, and its type.
+    pub async fn relationships(&self) -> Vec<(String, u8)> {
+        let state = self.state.read().await;
+        let mut all: Vec<(String, u8)> = state
+            .relationships
+            .iter()
+            .map(|(id, kind)| (id.clone(), *kind))
+            .collect();
+        all.sort();
+        all
+    }
+
+    /// A user as Discord last named them here.
+    pub async fn known_user(&self, user_id: &str) -> Option<crate::model::Sender> {
+        self.state.read().await.users.get(user_id).cloned()
+    }
+
+    /// The people of the DMs and the account's relationships whose name
+    /// has `query` in it.
+    pub async fn known_users(&self, query: &str) -> Vec<crate::model::Sender> {
+        let words = query.trim().trim_start_matches('@').to_lowercase();
+        let state = self.state.read().await;
+        let self_id = state
+            .account
+            .as_ref()
+            .map(|a| a.id.clone())
+            .unwrap_or_default();
+        let mut ids: Vec<&String> = state.relationships.keys().collect();
+        for chat in state.dialogs_and_groups.values() {
+            if chat.kind == crate::model::ChatKind::Dialog {
+                ids.extend(&chat.recipient_ids);
+            }
+        }
+        let mut found: Vec<crate::model::Sender> = Vec::new();
+        for id in ids {
+            let Some(user) = state.users.get(id) else {
+                continue;
+            };
+            let named = user.name.to_lowercase().contains(&words)
+                || user.username.to_lowercase().contains(&words);
+            if *id != self_id && named && !found.iter().any(|one| one.id == user.id) {
+                found.push(user.clone());
+            }
+        }
+        found.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        found
+    }
+
+    /// Someone's profile, as Discord's popout fetches it; their name and
+    /// picture are kept.
+    pub async fn user_profile(&self, user_id: &str) -> Result<serde_json::Value> {
+        let profile = self.rest.user_profile(user_id).await?;
+        self.state.write().await.learn_user(&profile["user"]);
+        Ok(profile)
+    }
+
+    /// Asks to be friends (or accepts their asking), as the profile's
+    /// button does. Only on the person's tap.
+    pub async fn add_friend(&self, user_id: &str) -> Result<()> {
+        self.rest.put_relationship(user_id, None).await?;
+        let mut state = self.state.write().await;
+        let now = match state.relationships.get(user_id) {
+            Some(3) => 1,
+            _ => 4,
+        };
+        state.relationships.insert(user_id.to_owned(), now);
+        if now == 1 {
+            state.friends.insert(user_id.to_owned());
+        }
+        Ok(())
+    }
+
+    pub async fn block(&self, user_id: &str) -> Result<()> {
+        self.rest.put_relationship(user_id, Some(2)).await?;
+        let mut state = self.state.write().await;
+        state.relationships.insert(user_id.to_owned(), 2);
+        state.friends.remove(user_id);
+        Ok(())
+    }
+
+    /// Unfriends, takes a request back, turns one down, or unblocks.
+    pub async fn end_relationship(&self, user_id: &str) -> Result<()> {
+        self.rest.delete_relationship(user_id).await?;
+        let mut state = self.state.write().await;
+        state.relationships.remove(user_id);
+        state.friends.remove(user_id);
+        Ok(())
+    }
+
+    /// The DM with someone there is one with.
+    pub async fn dm_with(&self, user_id: &str) -> Option<String> {
+        let state = self.state.read().await;
+        state
+            .dialogs_and_groups
+            .values()
+            .find(|chat| {
+                chat.kind == crate::model::ChatKind::Dialog && chat.recipient_ids == [user_id]
+            })
+            .map(|chat| chat.id.clone())
+    }
+
+    /// The DM with someone, opened as Discord's "Message" button does; it
+    /// says nothing to them until something is sent.
+    pub async fn open_dm(&self, user_id: &str) -> Result<ChatPreview> {
+        let made = self.rest.create_group_dm(&[user_id.to_owned()]).await?;
+        let mut state = self.state.write().await;
+        state.merge_private_channels(std::slice::from_ref(&made));
+        state
+            .dialogs_and_groups
+            .get(&made.id)
+            .cloned()
+            .ok_or_else(|| Error::Protocol(format!("the DM {} did not open", made.id)))
+    }
+
     /// Subscribes to the live [`LiveEvent`] broadcast stream from Gateway v9.
     pub fn events(&self) -> Result<broadcast::Receiver<LiveEvent>> {
         let Some(gw) = &self.gateway else {

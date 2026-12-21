@@ -26,9 +26,10 @@ use std::time::Duration;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use crm_chat_core::{
-    Account, Activity, AuthStep, Chat, ChatActivity, ChatKind, ChatPreview, Connection, Forward,
-    ForwardOrigin, ForumTopic, LiveEvent, Media, MediaKind, Message, MessageActions, Network,
-    NewPoll, Poll, Reaction, Receipt, Reply, Sender, TopicInfo, TopicPage, Upload,
+    Account, Activity, AuthStep, Chat, ChatActivity, ChatKind, ChatPreview, Connection, ForumTopic,
+    Forward, ForwardOrigin, LiveEvent, Media, MediaKind, Message, MessageActions, Network, NewPoll,
+    Person, PersonAction, PhotoPage, Poll, Reaction, Receipt, Relation, Reply, Sender, TopicInfo,
+    TopicPage, Upload,
 };
 use crm_chat_network::pace::{self, wall_clock, Clock, Pacer};
 use crm_chat_network::renewal;
@@ -139,6 +140,8 @@ struct AccountInner {
     to_count: Vec<String>,
     /// How many more chats this run may count (`MAX_COUNTS`).
     counts_left: usize,
+    /// Chats marked unread by hand, until they are read.
+    marked: std::collections::HashSet<String>,
     /// The chat list as last seen (`CHATS_FILE`).
     kept_chats: Vec<dmodel::ChatPreview>,
     /// `unread` as last written to `UNREAD_FILE`.
@@ -166,6 +169,7 @@ impl AccountInner {
             counting: std::collections::HashSet::new(),
             to_count: Vec::new(),
             counts_left: MAX_COUNTS,
+            marked: std::collections::HashSet::new(),
             kept_chats: Vec::new(),
             kept_unread: HashMap::new(),
             closed: false,
@@ -1464,6 +1468,22 @@ fn valid_account_id(id: &str) -> Result<(), String> {
     }
 }
 
+/// What the account is to someone, and what it may do about them, from
+/// Discord's relationship type.
+fn relation_of(me: bool, kind: u8) -> (Relation, Vec<PersonAction>) {
+    use PersonAction::{Accept, Add, Block, Cancel, Decline, Remove, Unblock};
+    if me {
+        return (Relation::Me, Vec::new());
+    }
+    match kind {
+        1 => (Relation::Friend, vec![Remove, Block]),
+        2 => (Relation::Blocked, vec![Unblock]),
+        3 => (Relation::Asks, vec![Accept, Decline, Block]),
+        4 => (Relation::Asked, vec![Cancel, Block]),
+        _ => (Relation::None, vec![Add, Block]),
+    }
+}
+
 fn strip_account_prefix<'a>(account_id: &str, chat_id: &'a str) -> Result<&'a str, String> {
     let prefix = format!("{account_id}:");
     chat_id
@@ -1696,7 +1716,7 @@ fn convert_preview(
         order,
         muted: chat.muted,
         folders: Vec::new(),
-        marked_unread: false,
+        marked_unread: inner.marked.contains(&chat.id),
         read_outbox: String::new(),
         auto_delete: 0,
         can_delete_for_all: false,
@@ -2264,7 +2284,8 @@ impl Accounts {
                     .await
                     .map_err(|err| err.to_string())?;
                 let _ = tokio::fs::remove_file(dir.join(LOGGED_OUT_FILE)).await;
-                let rt = AccountRuntime::open(id.to_owned(), dir.clone(), self.clock.clone()).await?;
+                let rt =
+                    AccountRuntime::open(id.to_owned(), dir.clone(), self.clock.clone()).await?;
                 // What Discord wanted of the old login is not this one's.
                 rt.pacer.reset();
                 if !rt.try_connect(&self.connect).await {
@@ -2861,6 +2882,13 @@ impl Accounts {
             .filter_map(|mid| snowflake::parse_id(mid).ok().map(|n| (n, mid.as_str())))
             .max_by_key(|(n, _)| *n)
             .map(|(_, s)| s);
+        if let Ok(channel) = strip_account_prefix(id, chat_id) {
+            rt.inner
+                .lock()
+                .expect("discord account lock")
+                .marked
+                .remove(channel);
+        }
         let Some(newest_id) = newest else {
             return Ok(());
         };
@@ -2942,6 +2970,275 @@ impl Accounts {
             .set_pinned(&target.discord_target, message_id, pinned)
             .await
             .map_err(|err| err.to_string())
+    }
+
+    // Chats and people.
+
+    /// The DM or group DM a chat id names.
+    async fn private_channel(
+        &self,
+        rt: &Arc<AccountRuntime>,
+        id: &str,
+        chat_id: &str,
+    ) -> Result<(String, dmodel::ChatKind), String> {
+        let channel = strip_account_prefix(id, chat_id)?.to_owned();
+        let chats = rt.client()?.chats().await.map_err(|err| err.to_string())?;
+        let kind = chats
+            .iter()
+            .find(|chat| chat.id == channel)
+            .map(|chat| chat.kind)
+            .filter(|kind| *kind != dmodel::ChatKind::Forum)
+            .ok_or_else(|| "Only DMs and group DMs are muted, closed or marked here".to_owned())?;
+        Ok((channel, kind))
+    }
+
+    pub async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<(), String> {
+        let rt = self.active(id).await?;
+        let (channel, _) = self.private_channel(&rt, id, chat_id).await?;
+        rt.client()?
+            .set_muted(&channel, muted)
+            .await
+            .map_err(|err| err.to_string())
+    }
+
+    /// Closes a DM (Discord keeps its history, and a new message brings it
+    /// back), or leaves a group DM. Nothing is deleted for the others.
+    pub async fn delete_chat(&self, id: &str, chat_id: &str, revoke: bool) -> Result<(), String> {
+        if revoke {
+            return Err("Discord deletes no chat for the other side".to_owned());
+        }
+        let rt = self.active(id).await?;
+        let (channel, _) = self.private_channel(&rt, id, chat_id).await?;
+        rt.client()?
+            .close_chat(&channel)
+            .await
+            .map_err(|err| err.to_string())
+    }
+
+    /// "Mark Unread", or read up to the newest message.
+    pub async fn set_chat_read(&self, id: &str, chat_id: &str, read: bool) -> Result<(), String> {
+        let rt = self.active(id).await?;
+        let (channel, _) = self.private_channel(&rt, id, chat_id).await?;
+        let client = rt.client()?.clone();
+        if read {
+            let newest = client
+                .chats()
+                .await
+                .map_err(|err| err.to_string())?
+                .into_iter()
+                .find(|chat| chat.id == channel)
+                .and_then(|chat| chat.last_message_id);
+            match newest {
+                Some(newest) => self.mark_read(id, chat_id, &[newest]).await?,
+                None => {
+                    rt.inner
+                        .lock()
+                        .expect("discord account lock")
+                        .marked
+                        .remove(&channel);
+                }
+            }
+            return Ok(());
+        }
+        client
+            .mark_unread(&channel)
+            .await
+            .map_err(|err| err.to_string())?;
+        rt.inner
+            .lock()
+            .expect("discord account lock")
+            .marked
+            .insert(channel);
+        Ok(())
+    }
+
+    /// Someone as the page shows them, from what this account knows.
+    async fn person_of(
+        &self,
+        rt: &Arc<AccountRuntime>,
+        id: &str,
+        user: &dmodel::Sender,
+        bio: String,
+    ) -> Result<Person, String> {
+        let client = rt.client()?.clone();
+        let me = client.current_user_id().await;
+        let kind = client.relationship(&user.id).await;
+        let dm = client.dm_with(&user.id).await;
+        let (relation, actions) = relation_of(user.id == me, kind);
+        let photo = user.avatar_url.as_deref().map(|url| {
+            let mut inner = rt.inner.lock().expect("discord account lock");
+            inner.register_file(url, &format!("avatar_{}.png", user.id))
+        });
+        Ok(Person {
+            user: user.id.clone(),
+            name: user.name.clone(),
+            username: user.username.clone(),
+            bio,
+            photo,
+            link: format!("https://discord.com/users/{}", user.id),
+            relation,
+            actions,
+            chat_id: dm.map(|dm| format!("{id}:{dm}")),
+            ..Person::default()
+        })
+    }
+
+    /// Discord finds nobody by name for a client: these are the people of
+    /// the account's DMs, friends and requests.
+    pub async fn find_people(&self, id: &str, query: &str) -> Result<Vec<Person>, String> {
+        let rt = self.active(id).await?;
+        let found = rt.client()?.known_users(query).await;
+        let mut people = Vec::new();
+        for user in found.iter().take(50) {
+            people.push(self.person_of(&rt, id, user, String::new()).await?);
+        }
+        Ok(people)
+    }
+
+    /// Someone's profile, as Discord's popout loads it.
+    pub async fn person(&self, id: &str, user: &str) -> Result<Person, String> {
+        let rt = self.active(id).await?;
+        let client = rt.client()?.clone();
+        let profile = client
+            .user_profile(user)
+            .await
+            .map_err(|err| err.to_string())?;
+        let known = client
+            .known_user(user)
+            .await
+            .ok_or_else(|| "Discord did not say who this is".to_owned())?;
+        let bio = profile["user_profile"]["bio"]
+            .as_str()
+            .or_else(|| profile["user"]["bio"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+        self.person_of(&rt, id, &known, bio).await
+    }
+
+    pub async fn person_of_chat(&self, id: &str, chat_id: &str) -> Result<Option<Person>, String> {
+        let rt = self.active(id).await?;
+        let channel = strip_account_prefix(id, chat_id)?;
+        let chats = rt.client()?.chats().await.map_err(|err| err.to_string())?;
+        let with = chats
+            .iter()
+            .find(|chat| chat.id == channel && chat.kind == dmodel::ChatKind::Dialog)
+            .and_then(|chat| chat.recipient_ids.first().cloned());
+        match with {
+            Some(user) => self.person(id, &user).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Friend requests, blocks and the rest, each as Discord's own button
+    /// sends it, and only on the person's tap.
+    pub async fn relate(
+        &self,
+        id: &str,
+        user: &str,
+        action: PersonAction,
+    ) -> Result<Person, String> {
+        let rt = self.active(id).await?;
+        let client = rt.client()?.clone();
+        let done = match action {
+            PersonAction::Add | PersonAction::Accept => client.add_friend(user).await,
+            PersonAction::Block => client.block(user).await,
+            PersonAction::Cancel
+            | PersonAction::Decline
+            | PersonAction::Remove
+            | PersonAction::Unblock => client.end_relationship(user).await,
+            PersonAction::Follow | PersonAction::Unfollow => {
+                return Err("Nobody is followed on Discord".to_owned())
+            }
+        };
+        done.map_err(|err| err.to_string())?;
+        let known = client.known_user(user).await.unwrap_or(dmodel::Sender {
+            id: user.to_owned(),
+            name: "Someone on Discord".to_owned(),
+            username: String::new(),
+            avatar_url: None,
+        });
+        self.person_of(&rt, id, &known, String::new()).await
+    }
+
+    /// Friend requests both ways.
+    pub async fn people_asking(&self, id: &str) -> Result<Vec<Person>, String> {
+        let rt = self.active(id).await?;
+        let client = rt.client()?.clone();
+        let mut people = Vec::new();
+        for (user, kind) in client.relationships().await {
+            if !matches!(kind, 3 | 4) {
+                continue;
+            }
+            if let Some(known) = client.known_user(&user).await {
+                people.push(self.person_of(&rt, id, &known, String::new()).await?);
+            }
+        }
+        Ok(people)
+    }
+
+    /// The DM with someone, opened as the "Message" button does.
+    pub async fn person_chat(&self, id: &str, user: &str) -> Result<ChatPreview, String> {
+        let rt = self.active(id).await?;
+        let client = rt.client()?.clone();
+        let chat = match client.dm_with(user).await {
+            Some(dm) => client
+                .chats()
+                .await
+                .map_err(|err| err.to_string())?
+                .into_iter()
+                .find(|chat| chat.id == dm)
+                .ok_or_else(|| "The DM is not there any more".to_owned())?,
+            None => client.open_dm(user).await.map_err(|err| err.to_string())?,
+        };
+        let mut inner = rt.inner.lock().expect("discord account lock");
+        Ok(convert_preview(id, &chat, &mut inner))
+    }
+
+    /// The picture someone has now, large: Discord keeps no earlier ones.
+    pub async fn profile_photos(&self, id: &str, user: &str) -> Result<PhotoPage, String> {
+        let rt = self.active(id).await?;
+        let known = rt.client()?.known_user(user).await;
+        let Some(url) = known.and_then(|known| known.avatar_url) else {
+            return Ok(PhotoPage::default());
+        };
+        let url = match url.split_once("?size=") {
+            Some((base, _)) => format!("{base}?size=1024"),
+            None => url,
+        };
+        let mut inner = rt.inner.lock().expect("discord account lock");
+        let file = inner.register_file(&url, &format!("photo_{user}.png"));
+        Ok(PhotoPage {
+            photos: vec![Message {
+                id: format!("photo-{user}-{file}"),
+                sender: Some(Sender {
+                    id: format!("user:{user}"),
+                    name: String::new(),
+                }),
+                media: Some(Media {
+                    kind: MediaKind::Photo,
+                    file_id: file,
+                    thumb_file_id: None,
+                    mini: None,
+                    width: 1024,
+                    height: 1024,
+                    duration: 0,
+                    name: format!("photo_{user}.png"),
+                    mime: "image/png".to_owned(),
+                    size: 0,
+                    caption: String::new(),
+                    secret: false,
+                    spoiler: false,
+                    destruct: None,
+                    kept: false,
+                    waveform: Vec::new(),
+                    destroyed: false,
+                    set_id: None,
+                    listened: false,
+                }),
+                ..Message::default()
+            }],
+            next: None,
+        })
     }
 
     /// A file's bytes, base64 (up to 64 MiB).
@@ -3705,5 +4002,30 @@ mod tests {
         assert!(part_path(dir, "12345-0").is_some());
         assert!(part_path(dir, "../session.json").is_none());
         assert!(part_path(dir, "abc").is_none());
+    }
+}
+
+#[cfg(test)]
+mod relation_tests {
+    use super::*;
+
+    #[test]
+    fn each_relationship_offers_what_discords_buttons_do() {
+        use PersonAction::{Accept, Add, Block, Cancel, Decline, Remove, Unblock};
+        assert_eq!(relation_of(true, 1), (Relation::Me, vec![]));
+        assert_eq!(relation_of(false, 0), (Relation::None, vec![Add, Block]));
+        assert_eq!(
+            relation_of(false, 1),
+            (Relation::Friend, vec![Remove, Block])
+        );
+        assert_eq!(relation_of(false, 2), (Relation::Blocked, vec![Unblock]));
+        assert_eq!(
+            relation_of(false, 3),
+            (Relation::Asks, vec![Accept, Decline, Block])
+        );
+        assert_eq!(
+            relation_of(false, 4),
+            (Relation::Asked, vec![Cancel, Block])
+        );
     }
 }

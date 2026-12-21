@@ -205,8 +205,20 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // stickers.
   messenger: ['voice'],
   // Discord: voice messages (the page's Opus in Ogg, sent as Discord's
-  // voice message), and its servers' stickers. Next: mute, markUnread, pinChats.
-  discord: ['polls', 'albums', 'stickers', 'voice'],
+  // voice message), its servers' stickers, muting, closing a DM, marking
+  // unread, friends and profile photos. Next: pinChats.
+  discord: [
+    'polls',
+    'albums',
+    'stickers',
+    'mute',
+    'markUnread',
+    'voice',
+    'deleteChat',
+    'groupAdmin',
+    'people',
+    'profilePhotos',
+  ],
   // Signal: voice messages. Muting, pinning and archiving stay on the phone.
   signal: ['voice'],
   // Google Messages: SMS, MMS and RCS through the phone.

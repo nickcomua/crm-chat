@@ -36,6 +36,15 @@ use crate::voice;
 
 pub const API_BASE: &str = "https://discord.com/api/v9";
 
+/// Where in its app the web client says a change of a relationship was made.
+const PROFILE_CONTEXT: &str = "User Profile";
+
+/// The `X-Context-Properties` header: where in the app something was done.
+fn context(location: &str) -> String {
+    let said = serde_json::json!({ "location": location }).to_string();
+    base64::Engine::encode(&base64::engine::general_purpose::STANDARD, said)
+}
+
 #[derive(Debug, Default)]
 struct RateLimitState {
     route_to_bucket: HashMap<String, String>,
@@ -64,6 +73,8 @@ pub struct RestClient {
     /// What Discord wants the person to do first, once it said so (the
     /// Gateway, or an answer here). Nothing is asked for the account then.
     asks: watch::Sender<Option<String>>,
+    /// `API_BASE`; the tests have their own.
+    api_base: String,
 }
 
 /// Discord's code for "you need to verify your account in order to perform
@@ -95,6 +106,7 @@ impl RestClient {
             timezone: "UTC".to_owned(),
             store: None,
             asks: watch::Sender::new(None),
+            api_base: API_BASE.to_owned(),
         })
     }
 
@@ -118,6 +130,7 @@ impl RestClient {
             timezone,
             store: None,
             asks: watch::Sender::new(None),
+            api_base: API_BASE.to_owned(),
         })
     }
 
@@ -892,6 +905,114 @@ impl RestClient {
         .await
     }
 
+    /// Mutes or unmutes a DM or group DM, for good, as the web client's
+    /// "Mute Conversation" does (`PATCH /api/v9/users/@me/guilds/@me/settings`:
+    /// the DMs' settings are a guild's named `@me`).
+    pub async fn set_channel_muted(&self, channel_id: &str, muted: bool) -> Result<()> {
+        let channel = snowflake::parse_id(channel_id)?;
+        let mute = if muted {
+            serde_json::json!({
+                "muted": true,
+                "mute_config": { "selected_time_window": -1, "end_time": null },
+            })
+        } else {
+            serde_json::json!({ "muted": false })
+        };
+        let body = serde_json::json!({ "channel_overrides": { channel.to_string(): mute } });
+        self.request_empty(
+            Method::PATCH,
+            "PATCH /users/@me/guilds/@me/settings",
+            "/users/@me/guilds/%40me/settings",
+            Some(&body),
+            true,
+        )
+        .await
+    }
+
+    /// "Mark Unread": the read mark goes to `message_id`, by hand
+    /// (`POST /api/v9/channels/{id}/messages/{mid}/ack` with `manual`).
+    pub async fn ack_by_hand(&self, channel_id: &str, message_id: &str) -> Result<()> {
+        let channel = snowflake::parse_id(channel_id)?;
+        let mid = snowflake::parse_id(message_id)?;
+        let body = serde_json::json!({ "manual": true, "mention_count": 0 });
+        self.request_empty(
+            Method::POST,
+            &format!("POST /channels/{channel}/messages/:id/ack"),
+            &format!("/channels/{channel}/messages/{mid}/ack"),
+            Some(&body),
+            true,
+        )
+        .await
+    }
+
+    /// Someone's profile as the web client's popout asks for it
+    /// (`GET /api/v9/users/{id}/profile`).
+    pub async fn user_profile(&self, user_id: &str) -> Result<serde_json::Value> {
+        let user = snowflake::parse_id(user_id)?;
+        self.request_json(
+            Method::GET,
+            "GET /users/:id/profile",
+            &format!(
+                "/users/{user}/profile?type=popout&with_mutual_guilds=true\
+                 &with_mutual_friends=true&with_mutual_friends_count=false"
+            ),
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Asks to be friends, accepts someone's asking (an empty body), or
+    /// blocks them (`type` 2): `PUT /api/v9/users/@me/relationships/{id}`,
+    /// with where in the app it was done, as the web client says it.
+    pub async fn put_relationship(&self, user_id: &str, kind: Option<u8>) -> Result<()> {
+        let user = snowflake::parse_id(user_id)?;
+        let body = match kind {
+            Some(kind) => serde_json::json!({ "type": kind }),
+            None => serde_json::json!({}),
+        };
+        self.request_in(
+            Method::PUT,
+            "PUT /users/@me/relationships/:id",
+            &format!("/users/@me/relationships/{user}"),
+            &body,
+            PROFILE_CONTEXT,
+        )
+        .await
+    }
+
+    /// Unfriends, takes a request back, turns one down or unblocks
+    /// (`DELETE /api/v9/users/@me/relationships/{id}`).
+    pub async fn delete_relationship(&self, user_id: &str) -> Result<()> {
+        let user = snowflake::parse_id(user_id)?;
+        let _ = self
+            .send_with_ratelimit(
+                Method::DELETE,
+                "DELETE /users/@me/relationships/:id",
+                &format!("/users/@me/relationships/{user}"),
+                Option::<&()>::None,
+                true,
+                Some(&context(PROFILE_CONTEXT)),
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn request_in(
+        &self,
+        method: Method,
+        route_key: &str,
+        path: &str,
+        body: &serde_json::Value,
+        location: &str,
+    ) -> Result<()> {
+        let context = context(location);
+        let _ = self
+            .send_with_ratelimit(method, route_key, path, Some(body), true, Some(&context))
+            .await?;
+        Ok(())
+    }
+
     pub(crate) async fn request_json<B, T>(
         &self,
         method: Method,
@@ -905,7 +1026,7 @@ impl RestClient {
         T: DeserializeOwned,
     {
         let resp = self
-            .send_with_ratelimit(method, route_key, path, body, auth)
+            .send_with_ratelimit(method, route_key, path, body, auth, None)
             .await?;
         let text = resp.text().await?;
         serde_json::from_str(&text).map_err(|err| {
@@ -928,7 +1049,7 @@ impl RestClient {
         B: Serialize,
     {
         let _ = self
-            .send_with_ratelimit(method, route_key, path, body, auth)
+            .send_with_ratelimit(method, route_key, path, body, auth, None)
             .await?;
         Ok(())
     }
@@ -940,8 +1061,9 @@ impl RestClient {
         path: &str,
         body: Option<&B>,
         auth: bool,
+        context: Option<&str>,
     ) -> Result<Response> {
-        let url = format!("{API_BASE}{path}");
+        let url = format!("{}{path}", self.api_base);
         let mut reread = false;
 
         for attempt in 0..3u8 {
@@ -960,6 +1082,9 @@ impl RestClient {
             }
             if let Some(cookie) = cookie_header {
                 req = req.header(COOKIE, cookie);
+            }
+            if let Some(context) = context {
+                req = req.header("x-context-properties", context);
             }
             if let Some(payload) = body {
                 req = req.json(payload);
@@ -1410,5 +1535,151 @@ mod token_tests {
             props.browser_user_agent,
             headers["user-agent"].to_str().unwrap()
         );
+    }
+}
+
+/// The requests of chats and people as they leave, against a stand-in on
+/// this machine that answers each with `204`, or a profile.
+#[cfg(test)]
+mod people_tests {
+    use std::sync::{Arc, Mutex as StdMutex};
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    #[derive(Debug, Clone)]
+    struct Heard {
+        line: String,
+        context: Option<String>,
+        body: serde_json::Value,
+    }
+
+    async fn stand_in() -> (String, Arc<StdMutex<Vec<Heard>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+        let base = format!("http://{}/api/v9", listener.local_addr().expect("address"));
+        let heard: Arc<StdMutex<Vec<Heard>>> = Arc::default();
+        let keep = heard.clone();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let keep = keep.clone();
+                tokio::spawn(async move {
+                    let mut held = Vec::new();
+                    let end = loop {
+                        if let Some(end) = held.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break end;
+                        }
+                        let mut buf = [0u8; 4096];
+                        let n = stream.read(&mut buf).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        held.extend_from_slice(&buf[..n]);
+                    };
+                    let head = String::from_utf8_lossy(&held[..end]).to_string();
+                    let length: usize = head
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(": ")?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse().ok())?
+                        })
+                        .unwrap_or(0);
+                    let mut body = held[end + 4..].to_vec();
+                    while body.len() < length {
+                        let mut buf = [0u8; 4096];
+                        let n = stream.read(&mut buf).await.unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        body.extend_from_slice(&buf[..n]);
+                    }
+                    let line = head.lines().next().unwrap_or_default().to_owned();
+                    let context = head.lines().find_map(|line| {
+                        let (name, value) = line.split_once(": ")?;
+                        name.eq_ignore_ascii_case("x-context-properties")
+                            .then(|| value.to_owned())
+                    });
+                    let profile = line.contains("/profile");
+                    keep.lock().unwrap().push(Heard {
+                        line,
+                        context,
+                        body: serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null),
+                    });
+                    let answer = if profile {
+                        let body = r#"{"user":{"id":"20","username":"ann","global_name":"Ann","avatar":null,"discriminator":"0"},"user_profile":{"bio":"Grows tomatoes"}}"#;
+                        format!(
+                            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    } else {
+                        "HTTP/1.1 204 No Content\r\nconnection: close\r\n\r\n".to_owned()
+                    };
+                    let _ = stream.write_all(answer.as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+        (base, heard)
+    }
+
+    fn rest(base: &str) -> RestClient {
+        let session = Session::new("t".into(), "1".into(), "me".into(), None, None, 698_700);
+        let mut rest = RestClient::with_session(session).expect("rest");
+        rest.api_base = base.to_owned();
+        rest
+    }
+
+    fn location(context: Option<&str>) -> String {
+        let bytes = base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            context.expect("a context"),
+        )
+        .expect("base64");
+        let said: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+        said["location"].as_str().unwrap_or_default().to_owned()
+    }
+
+    #[tokio::test]
+    async fn chats_and_people_go_out_as_the_web_client_sends_them() {
+        let (base, heard) = stand_in().await;
+        let rest = rest(&base);
+        rest.set_channel_muted("100", true).await.expect("muted");
+        rest.set_channel_muted("100", false).await.expect("unmuted");
+        rest.ack_by_hand("100", "4194304000").await.expect("marked");
+        rest.put_relationship("20", None).await.expect("asked");
+        rest.put_relationship("20", Some(2)).await.expect("blocked");
+        rest.delete_relationship("20").await.expect("ended");
+        let profile = rest.user_profile("20").await.expect("profile");
+        assert_eq!(profile["user_profile"]["bio"], "Grows tomatoes");
+        rest.leave_group_dm("100").await.expect("closed");
+
+        let heard = heard.lock().unwrap().clone();
+        let lines: Vec<&str> = heard.iter().map(|one| one.line.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "PATCH /api/v9/users/@me/guilds/%40me/settings HTTP/1.1",
+                "PATCH /api/v9/users/@me/guilds/%40me/settings HTTP/1.1",
+                "POST /api/v9/channels/100/messages/4194304000/ack HTTP/1.1",
+                "PUT /api/v9/users/@me/relationships/20 HTTP/1.1",
+                "PUT /api/v9/users/@me/relationships/20 HTTP/1.1",
+                "DELETE /api/v9/users/@me/relationships/20 HTTP/1.1",
+                "GET /api/v9/users/20/profile?type=popout&with_mutual_guilds=true&with_mutual_friends=true&with_mutual_friends_count=false HTTP/1.1",
+                "DELETE /api/v9/channels/100?silent=false HTTP/1.1",
+            ]
+        );
+        let muted = &heard[0].body["channel_overrides"]["100"];
+        assert_eq!(muted["muted"], true);
+        assert_eq!(muted["mute_config"]["selected_time_window"], -1);
+        assert_eq!(heard[1].body["channel_overrides"]["100"]["muted"], false);
+        assert_eq!(heard[2].body["manual"], true);
+        assert_eq!(heard[3].body, serde_json::json!({}));
+        assert_eq!(heard[4].body, serde_json::json!({ "type": 2 }));
+        for one in &heard[3..6] {
+            assert_eq!(location(one.context.as_deref()), "User Profile");
+        }
+        assert!(heard[0].context.is_none());
     }
 }

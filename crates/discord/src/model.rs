@@ -497,31 +497,39 @@ pub fn message_from_wire(
         let is_voice = shot
             .flags
             .is_some_and(|flags| flags.contains(MessageFlags::IS_VOICE_MESSAGE));
-        media.extend(shot.attachments.iter().map(|att| media_from_wire(att, is_voice)));
+        media.extend(
+            shot.attachments
+                .iter()
+                .map(|att| media_from_wire(att, is_voice)),
+        );
         media.extend(shot.sticker_items.iter().map(crate::stickers::media));
         if text.is_empty() {
             text.clone_from(&shot.content);
         }
     }
 
-    let reply = wire.reference.as_ref().filter(|_| !forwarded).and_then(|reference| {
-        let ref_msg_id = reference.message_id?.get().to_string();
-        let ref_target_id = reference.channel_id.map(|c| c.get().to_string());
-        let (sender, text) = wire
-            .referenced_message
-            .as_ref()
-            .map(|rm| {
-                let s = sender_from_wire(&rm.author).name;
-                (s, rm.content.clone())
+    let reply = wire
+        .reference
+        .as_ref()
+        .filter(|_| !forwarded)
+        .and_then(|reference| {
+            let ref_msg_id = reference.message_id?.get().to_string();
+            let ref_target_id = reference.channel_id.map(|c| c.get().to_string());
+            let (sender, text) = wire
+                .referenced_message
+                .as_ref()
+                .map(|rm| {
+                    let s = sender_from_wire(&rm.author).name;
+                    (s, rm.content.clone())
+                })
+                .unwrap_or_default();
+            Some(Reply {
+                message_id: ref_msg_id,
+                target_id: ref_target_id,
+                sender,
+                text,
             })
-            .unwrap_or_default();
-        Some(Reply {
-            message_id: ref_msg_id,
-            target_id: ref_target_id,
-            sender,
-            text,
-        })
-    });
+        });
 
     let sender = sender_from_wire(&wire.author);
     let outgoing = sender.id == self_user_id;
@@ -595,11 +603,25 @@ pub struct ClientStateCache {
     pub muted_targets: HashSet<String>,
     /// The user ids of the account's friends.
     pub friends: HashSet<String>,
+    /// What the account is to others, by their user id: Discord's
+    /// relationship types (1 friend, 2 blocked, 3 asks, 4 asked).
+    pub relationships: HashMap<String, u8>,
     /// The servers' own stickers, of those that have any.
     pub stickers: Vec<ServerStickers>,
 }
 
 impl ClientStateCache {
+    /// Keeps the name and picture of a user Discord sent along.
+    pub fn learn_user(&mut self, user: &serde_json::Value) {
+        if user.is_null() {
+            return;
+        }
+        if let Ok(user) = serde_json::from_value::<WireUser>(user.clone()) {
+            self.users
+                .insert(user.id.get().to_string(), sender_from_wire(&user));
+        }
+    }
+
     /// Populates the state cache from a Gateway `READY` payload.
     pub fn apply_ready(&mut self, ready: &ReadyPayload) {
         let account = account_from_wire(&ready.user);
@@ -613,6 +635,14 @@ impl ClientStateCache {
                 .insert(user.id.get().to_string(), sender_from_wire(user));
         }
 
+        self.relationships = ready
+            .relationships
+            .iter()
+            .map(|relationship| (relationship.id.clone(), relationship.kind))
+            .collect();
+        for relationship in &ready.relationships {
+            self.learn_user(&relationship.user);
+        }
         self.friends = ready
             .relationships
             .iter()
