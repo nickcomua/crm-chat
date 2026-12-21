@@ -344,7 +344,13 @@ class MainActivity : TauriActivity() {
       runOnUiThread { LiveShareService.share(applicationContext, network, account) }
     }
 
-    /** One was stopped, or its account logged out. */
+    /** The account was logged out: its live locations are over. */
+    @JavascriptInterface
+    fun forgetShares(account: String) {
+      runOnUiThread { LiveShareService.forget(applicationContext, account) }
+    }
+
+    /** A live location was stopped. */
     @JavascriptInterface
     fun sharesChanged() {
       runOnUiThread { LiveShareService.changed(applicationContext) }

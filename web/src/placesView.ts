@@ -42,6 +42,7 @@ import {
 } from './places'
 import {
   SHARING_STOPPED_EVENT,
+  forgetSharesOf,
   liveShares,
   locateDevice,
   moveLiveLocation,
@@ -195,7 +196,10 @@ export const StopLive = Command.make(
     ),
 )
 
-/** Tells the Android app's sharing service: go on, or look again. */
+/**
+ * Tells the Android app's sharing service: go on, or look again; with no
+ * network, that the account was logged out.
+ */
 export const TellService = Command.make(
   'TellService',
   {
@@ -209,6 +213,8 @@ export const TellService = Command.make(
     Effect.sync(() => {
       if (sharing) {
         shareInBackground(network, accountId)
+      } else if (network === '') {
+        forgetSharesOf(accountId)
       } else {
         sharesChanged()
       }

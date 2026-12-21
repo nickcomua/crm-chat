@@ -38,11 +38,13 @@ import kotlin.math.roundToInt
 class LiveShareService : Service(), LocationListener {
   private val main = Handler(Looper.getMainLooper())
   private var lastMove = 0L
+  private var lastStart = 0
   private var ended = false
 
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    lastStart = startId
     if (!goForeground()) {
       end()
       return START_NOT_STICKY
@@ -52,8 +54,14 @@ class LiveShareService : Service(), LocationListener {
       ACTION_SHARE -> {
         val network = intent.getStringExtra(EXTRA_NETWORK).orEmpty()
         val account = intent.getStringExtra(EXTRA_ACCOUNT).orEmpty()
-        synchronized(sharing) { sharing.add(network to account) }
+        synchronized(sharing) { sharing[network to account] = seconds() + UNKNOWN_FOR_S }
         listen()
+        check()
+      }
+      ACTION_FORGET -> {
+        val account = intent.getStringExtra(EXTRA_ACCOUNT).orEmpty()
+        synchronized(sharing) { sharing.keys.removeAll { it.second == account } }
+        endWhenDone()
         check()
       }
       else -> check()
@@ -171,12 +179,19 @@ class LiveShareService : Service(), LocationListener {
    * those that share nothing now. With none left the service ends.
    */
   private fun each(ask: (String, String) -> Long) {
-    val accounts = synchronized(sharing) { sharing.toList() }
+    val accounts = synchronized(sharing) { sharing.keys.toList() }
     worker.execute {
       for (pair in accounts) {
         val until = ask(pair.first, pair.second)
-        if (until == 0L) {
-          synchronized(sharing) { sharing.remove(pair) }
+        synchronized(sharing) {
+          val known = sharing[pair]
+          when {
+            known == null -> Unit
+            until > 0L -> sharing[pair] = until
+            // Nothing shared, or the client cannot say (-1) past the time
+            // it last gave: never read the position longer than was asked.
+            until == 0L || seconds() > known -> sharing.remove(pair)
+          }
         }
       }
       main.post(::endWhenDone)
@@ -191,7 +206,7 @@ class LiveShareService : Service(), LocationListener {
 
   private fun stopAll() {
     val data = applicationInfo.dataDir
-    val accounts = synchronized(sharing) { sharing.toList() }
+    val accounts = synchronized(sharing) { sharing.keys.toList() }
     // The position is not read any more, whatever the networks answer.
     getSystemService(LocationManager::class.java)?.removeUpdates(this)
     worker.execute {
@@ -209,14 +224,20 @@ class LiveShareService : Service(), LocationListener {
   }
 
   private fun end() {
+    // Started again meanwhile: that start decides.
+    if (!stopSelfResult(lastStart)) {
+      return
+    }
     ended = true
+    running = false
+    getSystemService(LocationManager::class.java)?.removeUpdates(this)
     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-    stopSelf()
   }
 
   companion object {
     private const val ACTION_SHARE = "app.crmchat.android.SHARE_LOCATION"
     private const val ACTION_CHECK = "app.crmchat.android.CHECK_SHARES"
+    private const val ACTION_FORGET = "app.crmchat.android.FORGET_SHARES"
     private const val ACTION_STOP = "app.crmchat.android.STOP_SHARING"
     private const val EXTRA_NETWORK = "network"
     private const val EXTRA_ACCOUNT = "account"
@@ -226,9 +247,11 @@ class LiveShareService : Service(), LocationListener {
     private const val MOVE_EVERY_MS = 10_000L
     private const val MOVE_METRES = 5f
     private const val CHECK_EVERY_MS = 30_000L
+    // How long an account is kept whose client never said when it ends.
+    private const val UNKNOWN_FOR_S = 120L
 
-    /** Accounts that share, as network and account. */
-    private val sharing = LinkedHashSet<Pair<String, String>>()
+    /** Accounts that share, as network and account, and when that ends. */
+    private val sharing = LinkedHashMap<Pair<String, String>, Long>()
     private val worker = Executors.newSingleThreadExecutor()
 
     @Volatile private var running = false
@@ -255,7 +278,21 @@ class LiveShareService : Service(), LocationListener {
       )
     }
 
-    /** Something stopped or was logged out: look again, if it runs. */
+    private fun seconds() = System.currentTimeMillis() / 1000
+
+    /** The account was logged out: nothing of it is shared any more. */
+    fun forget(context: Context, account: String) {
+      if (running) {
+        start(
+          context,
+          Intent(context, LiveShareService::class.java)
+            .setAction(ACTION_FORGET)
+            .putExtra(EXTRA_ACCOUNT, account),
+        )
+      }
+    }
+
+    /** Something stopped: look again, if it runs. */
     fun changed(context: Context) {
       if (running) {
         start(context, Intent(context, LiveShareService::class.java).setAction(ACTION_CHECK))

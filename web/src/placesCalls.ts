@@ -145,6 +145,10 @@ export const locateDevice = (): Promise<LivePoint> =>
     )
   })
 
+/** The account was logged out: the app's service forgets it. */
+export const forgetSharesOf = (accountId: string) =>
+  androidCall('forgetShares', accountId)
+
 /** The app shares in the background itself, for this account. */
 export const shareInBackground = (network: string, accountId: string) =>
   androidCall('shareLocation', network, accountId)
