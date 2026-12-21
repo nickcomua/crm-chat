@@ -443,6 +443,8 @@ mod tests {
             deleted: false,
             service: false,
             unreadable: false,
+            location: None,
+            contacts: Vec::new(),
         }
     }
 
@@ -465,6 +467,8 @@ mod tests {
             history.react(&chat, "c", "9", Some("👍"));
             history.insert(Message {
                 unreadable: true,
+                location: None,
+                contacts: Vec::new(),
                 ..message("d", 40)
             });
             let restored = vec![
@@ -495,6 +499,8 @@ mod tests {
                 message("d", 40),
                 Message {
                     unreadable: true,
+                    location: None,
+                    contacts: Vec::new(),
                     ..message("b", 20)
                 },
                 Message {

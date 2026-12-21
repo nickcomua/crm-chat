@@ -569,6 +569,8 @@ impl Live {
         Ok(core::Message {
             id: message.id.clone(),
             text: message.text.clone(),
+            location: message.location.clone(),
+            contacts: message.contacts.clone(),
             outgoing: message.outgoing,
             date: seconds(message.timestamp_ms),
             media,
@@ -1683,6 +1685,8 @@ mod tests {
                 deleted: false,
                 service: false,
                 unreadable: false,
+                location: None,
+                contacts: Vec::new(),
             });
         root
     }
@@ -1967,6 +1971,8 @@ mod tests {
             deleted: false,
             service: false,
             unreadable: false,
+            location: None,
+            contacts: Vec::new(),
         }
     }
 
