@@ -98,8 +98,8 @@ fn samples(run: &Run) -> Result<Vec<Sample>> {
         (
             media(
                 Photo,
-                "photo.jpg",
-                made("crates/mock-network/samples/photo.jpg")?,
+                "photo.png",
+                made("desktop/icons/256x256.png")?,
                 "a caption",
                 0,
             ),
