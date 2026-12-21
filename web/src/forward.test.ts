@@ -4,7 +4,7 @@ import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import { UiStruct } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
-import { Story } from 'effect/ui/testing'
+import { Locator, Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import type { ChatLine, StoredFace } from './chatFace'
@@ -131,7 +131,10 @@ test('the picker lists every account’s chats but channels, and searches them',
       .click(HtmlLocator.role('button', { name: 'Pick Team' }))
       .expect(HtmlLocator.role('button', { name: 'Forward to 2 chats' }))
       .toExist()
-      .send(Message.UpdatedForwardQuery({ value: 'whatsapp' }))
+      .type(
+        HtmlLocator.role('searchbox', { name: 'Search chats to forward to' }),
+        'whatsapp',
+      )
       .expect(row('Team'))
       .toBeAbsent()
       .expect(dialog)
@@ -197,7 +200,7 @@ test('a forward that does not say whose it was is marked so, with nowhere to go'
         ],
       }),
     )
-      .expect(HtmlLocator.text('Forwarded'))
+      .expect(Locator.text('Forwarded', { exact: true }))
       .toExist()
       .expect(HtmlLocator.role('button', { name: /original message/ }))
       .toBeAbsent()

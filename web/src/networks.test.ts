@@ -101,8 +101,10 @@ describe('the network table', () => {
     expect(can('discord', 'voice')).toBe(true)
     for (const network of NETWORKS.filter(known => known !== 'telegram')) {
       expect(can(network, 'polls')).toBe(false)
-      // A server's stickers are Discord's packs.
-      expect(can(network, 'stickers')).toBe(network === 'discord')
+      // Their own lists: WhatsApp's favourites, Discord's servers'.
+      expect(can(network, 'stickers')).toBe(
+        network === 'discord' || network === 'whatsapp',
+      )
     }
   })
 
