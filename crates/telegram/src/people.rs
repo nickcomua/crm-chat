@@ -739,7 +739,7 @@ impl Client {
                     .collect()
             })
             .unwrap_or_default();
-        lists.sort_by(|a, b| (b.order, b.chat_id).cmp(&(a.order, a.chat_id)));
+        lists.sort_by_key(|list| std::cmp::Reverse((list.order, list.chat_id)));
         let mut authors = Vec::with_capacity(lists.len());
         for list in lists {
             let Ok(person) = self.poster(id, client_id, list.chat_id).await else {
@@ -893,6 +893,79 @@ impl Client {
                 .collect(),
             next,
         })
+    }
+}
+
+/// Test hooks for the live check (`integration/networks/examples/people_live.rs`):
+/// a story only one person may see, who saw it, and taking it down.
+#[cfg(all(feature = "testing", not(target_os = "emscripten")))]
+impl Client {
+    /// Posts `photo` as a story for 6 hours that only `viewer` (a user id)
+    /// may see, and returns its id.
+    pub async fn post_test_story(
+        &self,
+        id: &str,
+        photo: &std::path::Path,
+        viewer: i64,
+    ) -> Result<i32, String> {
+        let client_id = self.ready_client(id)?;
+        let (me, _) = self.me(id).await?;
+        let chat_id = self.poster_chat(client_id, Who::User(me)).await?;
+        let content = enums::InputStoryContent::Photo(types::InputStoryContentPhoto {
+            photo: enums::InputFile::Local(types::InputFileLocal {
+                path: photo.display().to_string(),
+            }),
+            added_sticker_file_ids: Vec::new(),
+        });
+        let privacy =
+            enums::StoryPrivacySettings::SelectedUsers(types::StoryPrivacySettingsSelectedUsers {
+                user_ids: vec![viewer],
+            });
+        let enums::Story::Story(story) = functions::post_story(
+            chat_id,
+            content,
+            None,
+            None,
+            None,
+            privacy,
+            Vec::new(),
+            6 * 3600,
+            None,
+            false,
+            true,
+            client_id,
+        )
+        .await
+        .map_err(public_error)?;
+        Ok(story.id)
+    }
+
+    /// How many have seen one of the account's own stories.
+    pub async fn test_story_viewers(&self, id: &str, story: i32) -> Result<i32, String> {
+        let client_id = self.ready_client(id)?;
+        let enums::StoryInteractions::StoryInteractions(found) = functions::get_story_interactions(
+            story,
+            String::new(),
+            false,
+            false,
+            false,
+            String::new(),
+            50,
+            client_id,
+        )
+        .await
+        .map_err(public_error)?;
+        Ok(found.total_count)
+    }
+
+    /// Takes one of the account's own stories down.
+    pub async fn delete_test_story(&self, id: &str, story: i32) -> Result<(), String> {
+        let client_id = self.ready_client(id)?;
+        let (me, _) = self.me(id).await?;
+        let chat_id = self.poster_chat(client_id, Who::User(me)).await?;
+        functions::delete_story(chat_id, story, client_id)
+            .await
+            .map_err(public_error)
     }
 }
 

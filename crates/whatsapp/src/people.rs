@@ -759,6 +759,67 @@ impl Accounts {
     }
 }
 
+/// Test hooks for the live check (`integration/networks/examples/people_live.rs`):
+/// a text status only one person may see, taking it down, and the status
+/// read receipts this process heard.
+#[cfg(feature = "testing")]
+pub(crate) static TEST_STATUS_READS: std::sync::Mutex<Vec<String>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(feature = "testing")]
+impl Accounts {
+    /// Posts `text` as a status that only `to` (`<number>@s.whatsapp.net`)
+    /// receives, and returns its message id.
+    pub async fn post_test_status(&self, id: &str, text: &str, to: &str) -> Result<String, String> {
+        let client = self.connected_client(id).await.ok_or("not connected")?;
+        let to: Jid = to
+            .parse()
+            .map_err(|_| "not a WhatsApp address".to_owned())?;
+        let sent = client
+            .status()
+            .send_text(
+                text,
+                0xFF1E_6E4F,
+                wa::message::extended_text_message::FontType::SYSTEM,
+                &[to],
+                whatsapp_rust::StatusSendOptions::default(),
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(sent.message_id.as_str().to_owned())
+    }
+
+    /// Takes a status [`Accounts::post_test_status`] posted down.
+    pub async fn revoke_test_status(
+        &self,
+        id: &str,
+        message: &str,
+        to: &str,
+    ) -> Result<(), String> {
+        let client = self.connected_client(id).await.ok_or("not connected")?;
+        let to: Jid = to
+            .parse()
+            .map_err(|_| "not a WhatsApp address".to_owned())?;
+        let message =
+            whatsapp_rust::prelude::MessageId::new(message).map_err(|error| error.to_string())?;
+        client
+            .status()
+            .revoke(message, &[to], whatsapp_rust::StatusSendOptions::default())
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    /// The status messages someone in this process was told were read
+    /// (or played).
+    pub fn test_status_reads(&self) -> Vec<String> {
+        TEST_STATUS_READS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
