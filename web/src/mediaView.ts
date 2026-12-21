@@ -386,13 +386,14 @@ const loopVideo = (src: string, fit: Fit, h: Html.H<Message>) =>
     .prop('muted', silent().muted)
     .prop('volume', silent().volume)
 
-/** A video's first frame, paused and muted: a video with no still yet
+/** A video's first frame, paused and silent: a video with no still yet
  *  (one still uploading, its file the page's own) shows this instead. */
 const videoFrame = (src: string, h: Html.H<Message>) =>
   h.video
     .class(FILL.cover)
     .attrs({ src, preload: 'auto', playsinline: '' })
-    .prop('muted', true)
+    .prop('muted', silent().muted)
+    .prop('volume', silent().volume)
 
 /** Photo, video and GIF: edge to edge in the bubble; a click opens the viewer. */
 const visual = (

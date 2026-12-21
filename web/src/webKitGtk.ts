@@ -2,8 +2,10 @@
  * What the Linux app's web view (WebKitGTK) does differently from the
  * browsers. A muted video or stream never moves on there: it says it plays,
  * its time stays 0 and a camera's preview never gets a picture. At volume 0
- * it plays. So what plays without sound is muted everywhere else, and
- * turned down there.
+ * it plays. And a muted video out of view has its player stopped, which
+ * freezes the whole page when the file is just opening (WebKitGTK 2.54.1).
+ * So what plays without sound, or only shows a frame, is muted everywhere
+ * else, and turned down there.
  */
 
 /** Whether a user agent is WebKitGTK's: Safari's on Linux. */
