@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use base64::Engine;
-use crm_chat_core::{Activity, MediaKind, NewPoll};
+use crm_chat_core::{Activity, Contact, LivePoint, MediaKind, NewLocation, NewPoll};
 use crm_chat_network::peer::{Conversation, Peer};
 use crm_chat_network::{DialogKind, Error, Network, Result};
 use serde::de::DeserializeOwned;
@@ -543,6 +543,24 @@ async fn peer_op_inner(peer: &MockPeer, op: &str, body: Value) -> Result<Value> 
         "send_poll" => {
             let poll: NewPoll = arg(&body, "poll")?;
             json!({ "id": peer.send_poll(&need_conversation(&chat)?, &poll).await? })
+        }
+        "send_location" => {
+            json!({ "id": peer.send_location(&chat, &arg::<NewLocation>(&body, "location")?)? })
+        }
+        "send_contact" => {
+            json!({ "id": peer.send_contact(&chat, &arg::<Contact>(&body, "contact")?)? })
+        }
+        "start_live" => {
+            let point: LivePoint = arg(&body, "point")?;
+            json!({ "id": peer.start_live(&chat, &point, arg(&body, "seconds")?)? })
+        }
+        "move_live" => {
+            peer.change_live(&chat, Some(&arg::<LivePoint>(&body, "point")?))?;
+            json!({})
+        }
+        "stop_live" => {
+            peer.change_live(&chat, None)?;
+            json!({})
         }
         "vote" => {
             let question: String = arg(&body, "question")?;

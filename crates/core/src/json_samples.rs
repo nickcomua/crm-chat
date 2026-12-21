@@ -109,6 +109,12 @@ fn sample_message() -> crate::Message {
         thread: Some("t5".to_owned()),
         comments: Some(4),
         poll: Some(sample_poll()),
+        location: Some(sample_location()),
+        contacts: vec![crate::Contact {
+            name: "Ann".to_owned(),
+            phones: vec!["+15550100".to_owned()],
+            user: "user:42".to_owned(),
+        }],
         scheduled: Some(crate::Schedule::At {
             date: 1_800_000_000,
         }),
@@ -130,6 +136,22 @@ fn sample_message() -> crate::Message {
             title: "Clip".to_owned(),
             author: String::new(),
             media: Vec::new(),
+        }),
+    }
+}
+
+fn sample_location() -> crate::Location {
+    crate::Location {
+        latitude: crate::Degrees(0.5),
+        longitude: crate::Degrees(-12.25),
+        accuracy: 30,
+        title: "Buoy".to_owned(),
+        address: "The sea".to_owned(),
+        live: Some(crate::LiveLocation {
+            until: 1_700_003_600,
+            updated: 1_700_000_060,
+            heading: 90,
+            stopped: true,
         }),
     }
 }
@@ -310,6 +332,11 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                     media: None,
                     poll: Some(sample_poll()),
                     link_preview: None,
+                },
+                crate::LiveEvent::Location {
+                    chat_id: "1".to_owned(),
+                    message_id: "2".to_owned(),
+                    location: sample_location(),
                 },
                 crate::LiveEvent::Deleted {
                     chat_id: "1".to_owned(),

@@ -535,6 +535,15 @@ pub trait Network: MaybeSendSync {
     fn polls(&self) -> Option<&dyn Polls> {
         None
     }
+    fn locations(&self) -> Option<&dyn Locations> {
+        None
+    }
+    fn live_locations(&self) -> Option<&dyn LiveLocations> {
+        None
+    }
+    fn contacts(&self) -> Option<&dyn Contacts> {
+        None
+    }
     fn scheduling(&self) -> Option<&dyn Scheduling> {
         None
     }
