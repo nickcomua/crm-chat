@@ -17,6 +17,7 @@ mod live;
 mod media;
 mod message;
 mod origin;
+mod people;
 mod places;
 mod polls;
 mod preview;
@@ -38,6 +39,9 @@ pub use live::{Connection, Folder, LiveEvent, Presence};
 pub use media::{Destruct, Media, MediaKind, Upload, UploadThumbnail};
 pub use message::{Forward, Message, Reaction, Reply, Sender, Sending};
 pub use origin::{ForwardOrigin, ForwardTarget};
+pub use people::{
+    ContactMatch, Person, PersonAction, PhotoPage, Post, PostPage, Relation, Story, StoryAuthor,
+};
 pub use places::{
     map_link, Contact, Degrees, LiveLocation, LivePoint, LiveShare, Location, NewLocation,
 };

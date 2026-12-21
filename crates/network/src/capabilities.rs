@@ -741,4 +741,12 @@ pub trait CloneLogin: MaybeSendSync {
 pub trait Requests: MaybeSendSync {
     /// The chats waiting among the account's message requests.
     async fn message_requests(&self, id: &str) -> Result<Vec<ChatPreview>>;
+
+    /// Accepts a request, and its chat joins the list, or turns it down:
+    /// the chat goes, and its sender is not told. By default accepting is
+    /// what answering does, and nothing can be turned down.
+    async fn answer_request(&self, id: &str, chat_id: &str, accept: bool) -> Result<()> {
+        let _ = (id, chat_id, accept);
+        Err(Error::unsupported("answerRequest"))
+    }
 }

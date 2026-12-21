@@ -6,8 +6,9 @@ use crm_chat_core::{
     MediaKind, Message, MessageActions, PushAddress, SendOptions, Sender, Upload,
 };
 use crm_chat_network::{
-    async_trait, Archive, Deletes, Edits, Error, Jump, LoginInput, LoginKind, LoginMethod,
-    LoginPage, Mute, Network, Resend, Result, Search, Typing, WindowLogin,
+    async_trait, Archive, DeleteChats, Deletes, Edits, Error, GroupAdmin, Jump, LoginInput,
+    LoginKind, LoginMethod, LoginPage, MarkUnread, MatchContacts, Mute, Network, People, PinChats,
+    Posts, ProfilePhotos, Profiles, Requests, Resend, Result, Search, Stories, Typing, WindowLogin,
 };
 
 use crate::accounts::{local, valid_id, Accounts};
@@ -247,6 +248,50 @@ impl<P: Protocol> Network for Accounts<P> {
 
     fn resending(&self) -> Option<&dyn Resend> {
         Some(self)
+    }
+
+    fn profiles(&self) -> Option<&dyn Profiles> {
+        Some(self)
+    }
+
+    fn pin_chats(&self) -> Option<&dyn PinChats> {
+        self.protocol.features().pin.then_some(self as _)
+    }
+
+    fn mark_unread(&self) -> Option<&dyn MarkUnread> {
+        self.protocol.features().mark_unread.then_some(self as _)
+    }
+
+    fn delete_chats(&self) -> Option<&dyn DeleteChats> {
+        self.protocol.features().delete_chat.then_some(self as _)
+    }
+
+    fn requests(&self) -> Option<&dyn Requests> {
+        self.protocol.features().requests.then_some(self as _)
+    }
+
+    fn group_admin(&self) -> Option<&dyn GroupAdmin> {
+        self.protocol.features().groups.then_some(self as _)
+    }
+
+    fn people(&self) -> Option<&dyn People> {
+        self.protocol.features().people.then_some(self as _)
+    }
+
+    fn match_contact(&self) -> Option<&dyn MatchContacts> {
+        self.protocol.features().match_contacts.then_some(self as _)
+    }
+
+    fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
+        self.protocol.features().photos.then_some(self as _)
+    }
+
+    fn story_feed(&self) -> Option<&dyn Stories> {
+        self.protocol.features().stories.then_some(self as _)
+    }
+
+    fn posts_of(&self) -> Option<&dyn Posts> {
+        self.protocol.features().posts.then_some(self as _)
     }
 
     fn search(&self) -> Option<&dyn Search> {

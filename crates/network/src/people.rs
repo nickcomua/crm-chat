@@ -1,0 +1,105 @@
+//! People: finding and befriending them, a chat with anyone, the person's
+//! contacts on a network, profile photos, stories and posts
+//! (`docs/plans/people.md`). Shared by every network as the other
+//! capabilities are.
+//!
+//! Every call here is one tap of the person's: a network loads nothing of
+//! this by itself, keeps to what one of its own clients would ask at that
+//! tap, and says a refusal or a wait in words.
+
+use async_trait::async_trait;
+use crm_chat_core::{
+    ChatPreview, Contact, ContactMatch, Message, Person, PersonAction, PhotoPage, PostPage, Story,
+    StoryAuthor,
+};
+
+use crate::{MaybeSendSync, Result};
+
+/// Finding people on the network, what this account is to them, and a chat
+/// with one (`people`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait People: MaybeSendSync {
+    /// People the network finds by a name, username, number or address; the
+    /// best first. Not this device's own chats: `search_chats` has those.
+    async fn find_people(&self, id: &str, query: &str) -> Result<Vec<Person>>;
+
+    /// Someone as they are now, by [`Person::user`].
+    async fn person(&self, id: &str, user: &str) -> Result<Person>;
+
+    /// Who a private chat is with; `None` for any other chat.
+    async fn person_of_chat(&self, id: &str, chat_id: &str) -> Result<Option<Person>>;
+
+    /// Does one of [`Person::actions`]; answers them as they are then.
+    /// `note` goes with a request where the network takes one.
+    async fn relate(
+        &self,
+        id: &str,
+        user: &str,
+        action: PersonAction,
+        note: &str,
+    ) -> Result<Person>;
+
+    /// Those who asked this account to be friends or to follow it, and
+    /// those it asked: `Asks` and `Asked`.
+    async fn people_asking(&self, id: &str) -> Result<Vec<Person>>;
+
+    /// The private chat with someone, made when there is none. Says nothing
+    /// to them: where a chat begins with its first message, the row is this
+    /// device's until then.
+    async fn person_chat(&self, id: &str, user: &str) -> Result<ChatPreview>;
+}
+
+/// Which of the person's contacts are on the network (`matchContacts`).
+/// Hands their numbers or addresses to the network, so the page asks only
+/// where the person switched it on.
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait MatchContacts: MaybeSendSync {
+    /// Asks as few times as the network allows; those not found are left
+    /// out.
+    async fn match_contacts(&self, id: &str, contacts: &[Contact]) -> Result<Vec<ContactMatch>>;
+}
+
+/// Someone's profile photos, large (`profilePhotos`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait ProfilePhotos: MaybeSendSync {
+    /// Newest first; only the current one where the network keeps no more.
+    async fn profile_photos(&self, id: &str, user: &str, from: Option<&str>) -> Result<PhotoPage>;
+
+    /// A group's or channel's photos.
+    async fn chat_photos(&self, id: &str, chat_id: &str, from: Option<&str>) -> Result<PhotoPage>;
+}
+
+/// Stories (`stories`). Always seen unseen: no call here, nor loading the
+/// media, may tell the author that this account looked. A network that
+/// cannot show one without telling leaves the story out.
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Stories: MaybeSendSync {
+    /// Everyone this account sees stories of, the newest first.
+    async fn story_authors(&self, id: &str) -> Result<Vec<StoryAuthor>>;
+
+    /// Someone's stories, oldest first; none when they have none.
+    async fn stories(&self, id: &str, user: &str) -> Result<Vec<Story>>;
+
+    /// Answers a story in the chat with its author; answers the message.
+    async fn reply_to_story(
+        &self,
+        id: &str,
+        user: &str,
+        story: &str,
+        text: &str,
+    ) -> Result<Message>;
+
+    /// Gives a story an emoji; "" takes it back.
+    async fn react_to_story(&self, id: &str, user: &str, story: &str, emoji: &str) -> Result<()>;
+}
+
+/// The posts on someone's profile (`posts`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Posts: MaybeSendSync {
+    async fn posts(&self, id: &str, user: &str, from: Option<&str>) -> Result<PostPage>;
+}

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use crm_chat_core::{Activity, MediaKind, Network};
+use crm_chat_core::{Activity, MediaKind, Network, Person, Story, StoryAuthor};
 use crm_chat_network::{Error, LoginKind, LoginMethod, LoginPage, Result, WindowLogin};
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -28,6 +28,14 @@ const FEATURES: Features = Features {
     archive: true,
     read_receipts: true,
     delivery_receipts: true,
+    pin: true,
+    mark_unread: true,
+    delete_chat: true,
+    requests: true,
+    groups: true,
+    people: true,
+    stories: true,
+    ..Features::NONE
 };
 
 /// Where the fake network sends the person.
@@ -233,6 +241,15 @@ impl Protocol for Fake {
             server: self.0.clone(),
             hub,
         }))
+    }
+}
+
+fn someone(user: &str) -> Person {
+    Person {
+        user: user.to_owned(),
+        name: user.to_uppercase(),
+        chat_id: Some(user.to_owned()),
+        ..Person::default()
     }
 }
 
@@ -511,6 +528,73 @@ impl Client for FakeClient {
 
     async fn logout(&self) -> Result<()> {
         Ok(())
+    }
+
+    async fn set_pinned(&self, _: &str, _: bool) -> Result<()> {
+        Ok(())
+    }
+
+    async fn set_marked_unread(&self, _: &str, _: bool) -> Result<()> {
+        Ok(())
+    }
+
+    async fn delete_chat(&self, _: &str, _: bool) -> Result<()> {
+        Ok(())
+    }
+
+    async fn answer_request(&self, _: &str, _: bool) -> Result<()> {
+        Ok(())
+    }
+
+    async fn create_group(&self, title: &str, _: &[String]) -> Result<String> {
+        Ok(format!("group-{title}"))
+    }
+
+    async fn leave_group(&self, _: &str) -> Result<()> {
+        Ok(())
+    }
+
+    async fn find_people(&self, query: &str) -> Result<Vec<Person>> {
+        Ok(vec![someone(query)])
+    }
+
+    async fn person(&self, user: &str) -> Result<Person> {
+        Ok(someone(user))
+    }
+
+    async fn user_of_chat(&self, chat: &str) -> Result<Option<String>> {
+        Ok(Some(chat.to_owned()))
+    }
+
+    async fn person_chat(&self, user: &str) -> Result<String> {
+        self.hub.chat(user, |row| row.title = user.to_uppercase())?;
+        Ok(user.to_owned())
+    }
+
+    async fn story_authors(&self) -> Result<Vec<StoryAuthor>> {
+        let author = |user, newest| StoryAuthor {
+            person: someone(user),
+            count: 1,
+            newest,
+        };
+        Ok(vec![author("b", 10), author("c", 20)])
+    }
+
+    async fn stories(&self, user: &str) -> Result<Vec<Story>> {
+        let message = Message {
+            id: "s1".into(),
+            at: 10_000,
+            sender: user.to_owned(),
+            text: "a day out".into(),
+            ..Message::default()
+        };
+        Ok(vec![Story {
+            message: self.hub.showing(&message)?,
+            until: 86_410,
+            can_reply: true,
+            can_react: false,
+            link: String::new(),
+        }])
     }
 }
 

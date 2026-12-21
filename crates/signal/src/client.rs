@@ -82,6 +82,7 @@ static FEATURES: Features = Features {
     archive: false,
     read_receipts: true,
     delivery_receipts: true,
+    ..Features::NONE
 };
 
 type SignalError = presage::Error<StoreError>;

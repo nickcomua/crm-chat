@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use crm_chat_account_kit::fake::{Server, ACTION_PAGE};
 use crm_chat_core::{
-    Activity, AuthStep, Connection, LiveEvent, MediaKind, Message, Receipt, SendOptions, Sending,
+    Activity, AuthStep, ChatPreview, Connection, LiveEvent, MediaKind, Message, Receipt,
+    SendOptions, Sending, SharedKind,
 };
 use crm_chat_network::peer::{AccountPeer, Conversation, Peer, PeerMedia};
 use crm_chat_network::{vocabulary, BrowserIdentity, LoginMethod, Network, WindowLogin};
@@ -575,4 +576,127 @@ async fn an_account_holds_still_while_the_network_wants_the_person() {
         events.iter().rev().find(|event| matches!(event, LiveEvent::Trouble { .. })),
         Some(LiveEvent::Trouble { text, page: None }) if text.is_empty()));
     again.close().await;
+}
+
+/// The live rows of a chat, until one is as `wanted`.
+async fn row_until(pair: &Pair, chat: &str, wanted: impl Fn(&ChatPreview) -> bool) {
+    for _ in 0..200 {
+        for event in pair.a.updates("a", false).await.expect("events") {
+            if matches!(&event, LiveEvent::Preview { preview } if preview.id == chat && wanted(preview))
+            {
+                return;
+            }
+        }
+    }
+    panic!("the row of {chat} did not change");
+}
+
+async fn listed(pair: &Pair, chat: &str) -> bool {
+    let rows = pair.a.chat_previews("a").await.expect("rows");
+    rows.iter().any(|row| row.id == chat)
+}
+
+#[tokio::test]
+async fn a_deleted_chat_goes_until_something_new_is_said() {
+    let pair = pair().await;
+    pair.b.send(&DIRECT, "old").await.expect("sent");
+    pair.until(|all| all.len() == 1).await;
+    let delete = pair.a.delete_chats().expect("deletes");
+    assert!(delete.delete_chat("a", "a:b", true).await.is_err());
+    assert!(listed(&pair, "a:b").await, "not for both here: untouched");
+    delete.delete_chat("a", "a:b", false).await.expect("gone");
+    row_until(&pair, "a:b", |row| row.order == "0").await;
+    assert!(!listed(&pair, "a:b").await);
+    pair.b.send(&DIRECT, "new").await.expect("sent");
+    let all = pair.until(|all| !all.is_empty()).await;
+    assert_eq!(
+        all.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+        ["new"]
+    );
+    assert!(listed(&pair, "a:b").await);
+}
+
+#[tokio::test]
+async fn a_chat_is_pinned_and_marked_unread() {
+    let pair = pair().await;
+    pair.b.send(&DIRECT, "hi").await.expect("sent");
+    pair.until(|all| all.len() == 1).await;
+    let pin = pair.a.pin_chats().expect("pins");
+    pin.set_pinned("a", "a:b", true, false)
+        .await
+        .expect("pinned");
+    row_until(&pair, "a:b", |row| row.pinned).await;
+    let mark = pair.a.mark_unread().expect("marks");
+    mark.set_chat_read("a", "a:b", true).await.expect("read");
+    mark.set_chat_read("a", "a:b", false).await.expect("marked");
+    row_until(&pair, "a:b", |row| row.marked_unread && row.unread == 0).await;
+}
+
+#[tokio::test]
+async fn people_are_found_and_written_to() {
+    let pair = pair().await;
+    let people = pair.a.people().expect("people");
+    assert!(people
+        .find_people("a", "  ")
+        .await
+        .expect("none")
+        .is_empty());
+    let found = people.find_people("a", "zoe").await.expect("found");
+    assert_eq!(found[0].chat_id.as_deref(), Some("a:zoe"));
+    let row = people.person_chat("a", "zoe").await.expect("a chat");
+    assert_eq!((row.id.as_str(), row.title.as_str()), ("a:zoe", "ZOE"));
+    let person = people.person_of_chat("a", "a:zoe").await.expect("asked");
+    assert_eq!(person.expect("someone").user, "zoe");
+}
+
+#[tokio::test]
+async fn a_group_is_made_and_left() {
+    let pair = pair().await;
+    let groups = pair.a.group_admin().expect("groups");
+    assert_eq!(groups.own_user_id("a").await.expect("me"), "a");
+    let made = groups.create_group("a", "trip", &["b".into()]).await;
+    let chat = made.expect("made");
+    assert_eq!(chat.title, "trip");
+    assert!(listed(&pair, &chat.id).await);
+    groups.leave_group("a", &chat.id).await.expect("left");
+    assert!(!listed(&pair, &chat.id).await);
+}
+
+#[tokio::test]
+async fn stories_are_shown_without_becoming_chats() {
+    let pair = pair().await;
+    let stories = pair.a.story_feed().expect("stories");
+    let authors = stories.story_authors("a").await.expect("authors");
+    let order: Vec<&str> = authors.iter().map(|a| a.person.user.as_str()).collect();
+    assert_eq!(order, ["c", "b"], "the newest first");
+    let story = &stories.stories("a", "c").await.expect("stories")[0];
+    assert_eq!(story.message.text, "a day out");
+    assert!(!listed(&pair, "a:c").await);
+}
+
+#[tokio::test]
+async fn a_profile_has_what_was_shared() {
+    let pair = pair().await;
+    for text in [
+        "see https://example.org/1",
+        "no link",
+        "https://example.org/2",
+    ] {
+        pair.b.send(&DIRECT, text).await.expect("sent");
+    }
+    pair.until(|all| all.len() == 3).await;
+    let profile = pair.a.profiles().expect("profiles");
+    let links = profile
+        .shared_media("a", "a:b", SharedKind::Links, None, None)
+        .await;
+    let links = links.expect("links").messages;
+    assert_eq!(links.len(), 2);
+    assert_eq!(links[0].text, "https://example.org/2", "the newest first");
+    let counts = profile
+        .shared_counts("a", "a:b", None)
+        .await
+        .expect("counts");
+    assert!(counts
+        .iter()
+        .any(|c| c.kind == SharedKind::Links && c.count == 2));
 }

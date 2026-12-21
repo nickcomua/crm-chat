@@ -4,7 +4,10 @@
 
 use std::sync::Arc;
 
-use crm_chat_core::Activity;
+use crm_chat_core::{
+    Activity, ChatProfile, Contact, ContactMatch, Person, PersonAction, PhotoPage, PostPage, Story,
+    StoryAuthor,
+};
 use crm_chat_network::pace::{paused_text, Pacer};
 use crm_chat_network::{Error, Result};
 
@@ -26,6 +29,8 @@ impl Guard {
     }
 }
 
+/// Every method of [`Client`]: one left out would answer as if the network
+/// did not have it.
 #[async_trait]
 impl Client for Guard {
     async fn run(&self) -> End {
@@ -62,6 +67,90 @@ impl Client for Guard {
 
     async fn set_archived(&self, chat: &str, archived: bool) -> Result<()> {
         self.client()?.set_archived(chat, archived).await
+    }
+
+    async fn set_pinned(&self, chat: &str, pinned: bool) -> Result<()> {
+        self.client()?.set_pinned(chat, pinned).await
+    }
+
+    async fn set_marked_unread(&self, chat: &str, unread: bool) -> Result<()> {
+        self.client()?.set_marked_unread(chat, unread).await
+    }
+
+    async fn delete_chat(&self, chat: &str, everyone: bool) -> Result<()> {
+        self.client()?.delete_chat(chat, everyone).await
+    }
+
+    async fn answer_request(&self, chat: &str, accept: bool) -> Result<()> {
+        self.client()?.answer_request(chat, accept).await
+    }
+
+    async fn create_group(&self, title: &str, members: &[String]) -> Result<String> {
+        self.client()?.create_group(title, members).await
+    }
+
+    async fn leave_group(&self, chat: &str) -> Result<()> {
+        self.client()?.leave_group(chat).await
+    }
+
+    async fn profile(&self, chat: &str) -> Result<ChatProfile> {
+        self.client()?.profile(chat).await
+    }
+
+    async fn find_people(&self, query: &str) -> Result<Vec<Person>> {
+        self.client()?.find_people(query).await
+    }
+
+    async fn person(&self, user: &str) -> Result<Person> {
+        self.client()?.person(user).await
+    }
+
+    async fn user_of_chat(&self, chat: &str) -> Result<Option<String>> {
+        self.client()?.user_of_chat(chat).await
+    }
+
+    async fn relate(&self, user: &str, action: PersonAction, note: &str) -> Result<Person> {
+        self.client()?.relate(user, action, note).await
+    }
+
+    async fn people_asking(&self) -> Result<Vec<Person>> {
+        self.client()?.people_asking().await
+    }
+
+    async fn person_chat(&self, user: &str) -> Result<String> {
+        self.client()?.person_chat(user).await
+    }
+
+    async fn match_contacts(&self, contacts: &[Contact]) -> Result<Vec<ContactMatch>> {
+        self.client()?.match_contacts(contacts).await
+    }
+
+    async fn profile_photos(&self, user: &str, from: Option<&str>) -> Result<PhotoPage> {
+        self.client()?.profile_photos(user, from).await
+    }
+
+    async fn chat_photos(&self, chat: &str, from: Option<&str>) -> Result<PhotoPage> {
+        self.client()?.chat_photos(chat, from).await
+    }
+
+    async fn story_authors(&self) -> Result<Vec<StoryAuthor>> {
+        self.client()?.story_authors().await
+    }
+
+    async fn stories(&self, user: &str) -> Result<Vec<Story>> {
+        self.client()?.stories(user).await
+    }
+
+    async fn reply_to_story(&self, user: &str, story: &str, text: &str) -> Result<Message> {
+        self.client()?.reply_to_story(user, story, text).await
+    }
+
+    async fn react_to_story(&self, user: &str, story: &str, emoji: &str) -> Result<()> {
+        self.client()?.react_to_story(user, story, emoji).await
+    }
+
+    async fn posts(&self, user: &str, from: Option<&str>) -> Result<PostPage> {
+        self.client()?.posts(user, from).await
     }
 
     async fn history(&self, chat: &str, before: Option<&Message>) -> Result<bool> {

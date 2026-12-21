@@ -275,7 +275,7 @@ impl<P: Protocol> Accounts<P> {
 
     fn account(&self, id: &str, live: &Live) -> Result<core::Account> {
         let mut rows: Vec<Chat> = live.hub.chats()?;
-        rows.retain(|chat| !chat.left && !chat.quiet);
+        rows.retain(crate::model::Chat::listed);
         rows.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| a.id.cmp(&b.id)));
         Ok(core::Account {
             id: id.to_owned(),
@@ -649,7 +649,7 @@ impl<P: Protocol> Accounts<P> {
         let state = live.hub.state();
         let mut rows = Vec::new();
         for chat in state.store.chats()? {
-            if !chat.left && (all || !chat.quiet) {
+            if chat.listed() || (all && !chat.left && !chat.request) {
                 rows.push(live.hub.preview(&state, &chat)?);
             }
         }

@@ -201,6 +201,24 @@ impl Store {
         Ok(deleted)
     }
 
+    /// Forgets every message of a chat but its id, which stays gone when
+    /// older history comes again.
+    pub fn clear_chat(&self, chat: &str) -> Result<()> {
+        self.db
+            .prepare_cached("UPDATE messages SET gone = 1, text = '', body = '' WHERE chat = ?1")
+            .and_then(|mut query| query.execute([chat]))
+            .map_err(sql)?;
+        Ok(())
+    }
+
+    /// Every message held of a chat, the newest first.
+    pub fn newest_first(&self, chat: &str) -> Result<Vec<Message>> {
+        self.list(
+            "SELECT body FROM messages WHERE chat = ?1 AND gone = 0 ORDER BY at DESC, id DESC",
+            [chat],
+        )
+    }
+
     /// At most `limit` messages older than `before` (all when `None`),
     /// oldest first.
     pub fn page(
