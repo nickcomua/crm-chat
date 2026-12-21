@@ -317,6 +317,15 @@ class MainActivity : TauriActivity() {
       Pushes.syncNative(applicationContext)
     }
 
+    /**
+     * The accounts that get no notifications (ids, by spaces): each is a
+     * user added twice, whose other account has them (duplicates.ts).
+     */
+    @JavascriptInterface
+    fun silenceAccounts(accounts: String) {
+      Pushes.silence(applicationContext, accounts.split(' ').filter { it.isNotEmpty() }.toSet())
+    }
+
     /** Streamer mode: hides the app from screenshots and screen capture. */
     @JavascriptInterface
     fun setSecure(secure: Boolean) {
