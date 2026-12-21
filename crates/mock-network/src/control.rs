@@ -528,6 +528,9 @@ async fn peer_op(
     body: Value,
 ) -> Option<Result<Value>> {
     let _ = network;
+    if let Some(answer) = crate::stories::peer_op(peer, op, &body) {
+        return Some(answer);
+    }
     Some(peer_op_inner(peer, op, body).await)
 }
 

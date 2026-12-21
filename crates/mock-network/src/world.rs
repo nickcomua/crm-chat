@@ -238,7 +238,13 @@ pub struct ChatData {
 }
 
 impl ChatData {
-    fn new(key: &str, kind: ChatKind, title: &str, members: &[&str], owner: &str) -> Self {
+    pub(crate) fn new(
+        key: &str,
+        kind: ChatKind,
+        title: &str,
+        members: &[&str],
+        owner: &str,
+    ) -> Self {
         Self {
             key: key.into(),
             kind,
@@ -388,6 +394,9 @@ pub struct World {
     /// with (0 before it is stored).
     #[serde(default)]
     pub emoji_animation: i32,
+    /// Profile photos, stories and posts (`crate::stories`).
+    #[serde(default)]
+    pub social: crate::stories::Social,
 }
 
 // ---------------------------------------------------------------------
@@ -618,6 +627,15 @@ fn bad(text: impl Into<String>) -> Error {
 
 /// A message id from the page.
 pub fn mid(id: &str) -> Result<u64> {
+    // A story is never marked read, played or opened: that would tell its
+    // author this account saw it (docs/plans/people.md). Fail loudly.
+    if id.starts_with("story:") {
+        let text = format!(
+            "Story {id} was handed to a message call: stories are seen unseen, nothing may mark one"
+        );
+        eprintln!("mock-network: {text}");
+        return Err(bad(text));
+    }
     id.parse()
         .map_err(|_| bad(format!("Not a message id: {id:?}")))
 }
@@ -732,6 +750,7 @@ impl State {
             channel.member(A).read = last;
         }
         self.seed_packs();
+        self.seed_social();
         if !setup.logged_out {
             let account = setup.account.clone().unwrap_or_else(|| A.into());
             let twice = setup.twice.then(|| (format!("{account}-twice"), 1));
