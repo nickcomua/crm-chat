@@ -1313,6 +1313,20 @@ export const shared = [
     },
   ],
   ['{msg} is gone from {chat}', async (w, a) => gone(w, parseMsg(a.text(0)), a.chat(1), a.bound())],
+  [
+    'A has {text} exactly once in {chat}',
+    async (w, a) => {
+      await w.open(a.chat(1))
+      await stays(
+        a.bound(),
+        async () => {
+          const copies = (await w.thread()).messages.filter(m => m.text === a.text(0))
+          return copies.length === 1 ? true : { seen: copies.map(m => [m.id, m.delivery ?? m.failed]) }
+        },
+        `A has ${a.text(0)} exactly once`,
+      )
+    },
+  ],
   ['{msg} is not in {chat}', async (w, a) => gone(w, parseMsg(a.text(0)), a.chat(1), a.bound())],
   [
     '{msg} stays in {chat}, marked deleted',

@@ -733,6 +733,17 @@ pub async fn keeps_earlier(w: &mut World, a: Args) -> Result<()> {
     })
 }
 
+pub async fn a_has_once(w: &mut World, a: Args) -> Result<()> {
+    let text = a.text(0).to_owned();
+    let chat = w.a_chat(&a.chat(1)?).await?;
+    holds!(a.bound(), {
+        let history = w.history(&chat).await?;
+        let count = history.iter().filter(|m| w.is(&m.text, &text)).count();
+        ensure!(count == 1, "A has {text:?} {count} times");
+        Ok(())
+    })
+}
+
 pub async fn gone(w: &mut World, a: Args) -> Result<()> {
     let mut message = a.msg(0)?;
     message.chat = Some(a.chat(1)?);

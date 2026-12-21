@@ -681,6 +681,7 @@ fn table() -> Vec<Binding> {
         bind!("{msg} now reads {text}, marked edited", checks::now_reads),
         bind!("{msg} keeps its earlier text {text}", checks::keeps_earlier),
         bind!("{msg} is gone from {chat}", checks::gone),
+        bind!("A has {text} exactly once in {chat}", checks::a_has_once),
         bind!("{msg} is not in {chat}", checks::gone),
         bind!(
             "{msg} stays in {chat}, marked deleted",

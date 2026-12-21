@@ -444,6 +444,16 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
                 }))
             })?
         }
+        // The network says no to A's next `times` sends.
+        "refuse_send" => {
+            let times: usize = arg_or(&body, "times", 1)?;
+            let error: String = arg_or(&body, "error", "The network said no".to_owned())?;
+            network.write(|state| {
+                state.rt.refusals = std::iter::repeat_n(error, times).collect();
+                Ok(())
+            })?;
+            json!({})
+        }
         "protect" => {
             let place = place(&body, "chat")?;
             let on: bool = arg_or(&body, "on", true)?;

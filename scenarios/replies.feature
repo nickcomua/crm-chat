@@ -17,6 +17,12 @@ Feature: Replies
     Then A sees "answer from B" from B in the chat with B
     And "answer from B" quotes "question from A"
 
+  Scenario: A replies to its own message, just sent
+    Given A sends "first thought" to the chat with B
+    When A replies to "first thought" with "second thought"
+    Then "second thought" quotes "first thought"
+    And B receives "second thought" as a reply to "first thought"
+
   @needs:delete
   Scenario: A reply to a deleted message still says it was a reply
     Given A sends "soon deleted" to the chat with B

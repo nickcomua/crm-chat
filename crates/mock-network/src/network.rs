@@ -23,8 +23,8 @@ use crm_chat_core::{
 use crm_chat_network::capabilities::*;
 use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
-    notices, DialogKind, Error, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, Network, Result,
-    WindowLogin,
+    notices, DialogKind, Error, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, Network,
+    Result, WindowLogin,
 };
 use tokio::sync::Notify;
 
@@ -100,6 +100,9 @@ const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// through a chat, so the page's progress popup can be seen.
 const HISTORY_TICK: Duration = Duration::from_millis(400);
 
+/// How long a send takes to reach the network and be answered.
+const ANSWERS_AFTER: Duration = Duration::from_millis(60);
+
 fn bad(text: impl Into<String>) -> Error {
     Error::new(text)
 }
@@ -156,7 +159,7 @@ impl MockNetwork {
     /// stands in for one.
     pub fn posing_as(root: PathBuf, network: crm_chat_core::Network) -> Self {
         let _ = std::fs::create_dir_all(&root);
-        let state = State::load(&root);
+        let state = State::load(&root, network);
         state.save();
         Self {
             inner: Arc::new(Inner {
@@ -224,7 +227,31 @@ impl MockNetwork {
                 }
             }
         }
+        // Sends the network answers in a moment.
+        let going = std::mem::take(&mut self.lock().rt.going);
+        if let (false, Ok(handle)) = (going.is_empty(), tokio::runtime::Handle::try_current()) {
+            let network = self.clone();
+            handle.spawn(async move {
+                tokio::time::sleep(ANSWERS_AFTER).await;
+                let _ = network.write(|state| {
+                    for (account, key, id) in going {
+                        state.finish_upload(&account, &key, id);
+                    }
+                    Ok(())
+                });
+            });
+        }
         self.inner.changed.notify_waiters();
+    }
+
+    /// A send from A's device: where the page hears of it before the answer
+    /// (`Sends::tells_first`), the answer waits a moment, so it does.
+    pub(crate) async fn send<T>(&self, change: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
+        let answer = self.write(change);
+        if crate::manners::Sends::of(self.inner.pose).tells_first() {
+            tokio::time::sleep(ANSWERS_AFTER).await;
+        }
+        answer
     }
 
     /// The control port's address once [`start_control`](Self::start_control) ran.
@@ -589,7 +616,7 @@ impl MockNetwork {
         );
         let unread = messages
             .iter()
-            .filter(|m| !m.outgoing && !m.deleted && m.id.parse::<u64>().unwrap_or(0) > mark)
+            .filter(|m| !m.outgoing && !m.deleted && mid(&m.id).unwrap_or(0) > mark)
             .count() as i32;
         ForumTopic {
             info: TopicInfo {
@@ -912,18 +939,16 @@ impl Network for MockNetwork {
     ) -> Result<Message> {
         let (key, thread) = self.chat(id, chat_id)?;
         let content = Self::content(text, reply_to, options)?;
-        self.write(|state| {
+        self.send(|state| {
             let message_id = state.post(Who::device(id), &key, thread, content)?;
             Self::message_in(state, id, &key, message_id)
         })
+        .await
     }
 
     async fn mark_read(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<()> {
         let (key, _) = self.chat(id, chat_id)?;
-        let upto = message_ids
-            .iter()
-            .filter_map(|m| m.parse::<u64>().ok())
-            .max();
+        let upto = message_ids.iter().filter_map(|m| mid(m).ok()).max();
         let Some(upto) = upto else {
             return Ok(());
         };
@@ -1052,17 +1077,19 @@ impl Network for MockNetwork {
 
     async fn send_media(&self, id: &str, chat_id: &str, upload: Upload) -> Result<Message> {
         let (key, thread) = self.chat(id, chat_id)?;
-        let (message, big) = self.write(|state| {
-            let mut content = Self::upload_content(state, &upload)?;
-            let file_id = content.media.as_ref().map_or(0, |m| m.file_id);
-            let big = Self::big(state, file_id);
-            // A big file goes up over time: the message stays sending,
-            // seen by nobody else, until its upload ends.
-            content.uploading = big.is_some();
-            let message_id = state.post(Who::device(id), &key, thread, content)?;
-            let message = Self::message_in(state, id, &key, message_id)?;
-            Ok((message, big.map(|total| (file_id, total, message_id))))
-        })?;
+        let (message, big) = self
+            .send(|state| {
+                let mut content = Self::upload_content(state, &upload)?;
+                let file_id = content.media.as_ref().map_or(0, |m| m.file_id);
+                let big = Self::big(state, file_id);
+                // A big file goes up over time: the message stays sending,
+                // seen by nobody else, until its upload ends.
+                content.uploading = big.is_some();
+                let message_id = state.post(Who::device(id), &key, thread, content)?;
+                let message = Self::message_in(state, id, &key, message_id)?;
+                Ok((message, big.map(|total| (file_id, total, message_id))))
+            })
+            .await?;
         if let Some((file_id, total, message_id)) = big {
             let network = self.clone();
             let account = id.to_owned();
@@ -1417,7 +1444,7 @@ impl Forwards for MockNetwork {
             .iter()
             .map(|m| mid(m))
             .collect::<Result<Vec<_>>>()?;
-        self.write(|state| {
+        self.send(|state| {
             let mut copies = Vec::new();
             for message_id in ids {
                 let content = forward_content(state, &from, message_id, &to, A)?;
@@ -1426,6 +1453,7 @@ impl Forwards for MockNetwork {
             }
             Ok(copies)
         })
+        .await
     }
 
     /// As Telegram: not out of a chat that protects its content, nor what
@@ -1503,8 +1531,19 @@ pub(crate) fn forward_content(
 
 #[async_trait]
 impl Resend for MockNetwork {
-    async fn resend(&self, id: &str, _chat_id: &str, _message_ids: &[String]) -> Result<()> {
-        self.network_changed(id).await
+    async fn resend(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<()> {
+        let (key, _) = self.chat(id, chat_id)?;
+        let again = self.write(|state| {
+            let mut again = false;
+            for message in message_ids {
+                again |= state.resend(id, &key, mid(message)?)?;
+            }
+            Ok(again)
+        })?;
+        if !again {
+            self.network_changed(id).await?;
+        }
+        Ok(())
     }
 }
 
@@ -1517,7 +1556,7 @@ impl Albums for MockNetwork {
         uploads: Vec<Upload>,
     ) -> Result<Vec<Message>> {
         let (key, thread) = self.chat(id, chat_id)?;
-        self.write(|state| {
+        self.send(|state| {
             state.world.seq += 1;
             let album = format!("album-{}", state.world.seq);
             let mut sent = Vec::new();
@@ -1529,6 +1568,7 @@ impl Albums for MockNetwork {
             }
             Ok(sent)
         })
+        .await
     }
 }
 
@@ -1764,7 +1804,7 @@ impl Jump for MockNetwork {
             let all = state.visible_messages(&key, thread.as_deref(), Who::device(id))?;
             let at = all
                 .iter()
-                .position(|m| m.id.parse::<u64>().unwrap_or(0) >= target)
+                .position(|m| mid(&m.id).unwrap_or(0) >= target)
                 .unwrap_or(all.len().saturating_sub(1));
             let start = at.saturating_sub(20);
             let end = (at + 21).min(all.len());
@@ -1780,7 +1820,7 @@ impl Jump for MockNetwork {
             Ok(state
                 .visible_messages(&key, thread.as_deref(), Who::device(id))?
                 .into_iter()
-                .filter(|m| m.id.parse::<u64>().unwrap_or(0) > after)
+                .filter(|m| mid(&m.id).unwrap_or(0) > after)
                 .take(page)
                 .collect())
         })
@@ -1798,10 +1838,11 @@ impl Polls for MockNetwork {
     ) -> Result<Message> {
         let (key, thread) = self.chat(id, chat_id)?;
         let content = poll_content(poll, options);
-        self.write(|state| {
+        self.send(|state| {
             let message_id = state.post(Who::device(id), &key, thread, content)?;
             Self::message_in(state, id, &key, message_id)
         })
+        .await
     }
 
     async fn vote(&self, id: &str, chat_id: &str, message: &str, option_ids: &[i32]) -> Result<()> {
@@ -2091,7 +2132,7 @@ impl Stickers for MockNetwork {
     ) -> Result<Message> {
         let (key, thread) = self.chat(id, chat_id)?;
         let reply_to = reply_to.map(mid).transpose()?;
-        self.write(|state| {
+        self.send(|state| {
             let mut content = sticker_content(state, &sticker);
             content.reply_to = reply_to;
             state
@@ -2102,6 +2143,7 @@ impl Stickers for MockNetwork {
             let message_id = state.post(Who::device(id), &key, thread, content)?;
             Self::message_in(state, id, &key, message_id)
         })
+        .await
     }
 }
 
@@ -2266,7 +2308,7 @@ impl Comments for MockNetwork {
                 count: comments.len() as i32,
                 unread: comments
                     .iter()
-                    .filter(|m| !m.outgoing && m.id.parse::<u64>().unwrap_or(0) > mark)
+                    .filter(|m| !m.outgoing && mid(&m.id).unwrap_or(0) > mark)
                     .count() as i32,
             })
         })
@@ -2334,7 +2376,7 @@ impl Joining for MockNetwork {
                 LinkTarget::Message {
                     chat: preview,
                     membership,
-                    message_id: post.to_string(),
+                    message_id: crate::manners::shown_id(state.pose, post),
                 }
             } else {
                 LinkTarget::Chat {

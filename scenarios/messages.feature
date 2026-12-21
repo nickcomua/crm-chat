@@ -15,6 +15,14 @@ Feature: Sending and receiving messages
     Then A sees "hello from A" from A in the chat with B
     And B receives "hello from A" within 10 seconds
     And B has "hello from A" exactly once
+    And A has "hello from A" exactly once in the chat with B
+
+  Scenario: A sent message is there once after a restart, marked sent
+    Given A sends "sent once" to the chat with B
+    And "sent once" is marked sent within 10 seconds
+    When A restarts the app
+    Then "sent once" is marked sent
+    And A has "sent once" exactly once in the chat with B
 
   Scenario: Several messages arrive in the order they were sent
     When B sends 3 numbered messages "order"

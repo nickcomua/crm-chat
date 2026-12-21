@@ -591,6 +591,18 @@ export const uiOnly = [
     await w.entry('Send without sound').waitFor({ timeout: DEFAULT })
     await w.entry('Schedule message').waitFor({ timeout: DEFAULT })
   }],
+  // Refused sends.
+  [/^the network refuses A's next message$/u, async w => w.world('refuse_send', { error: 'The network said no' })],
+  [/^"([^"]*)" is marked failed$/u, async (w, a) => eventually(DEFAULT, async () => {
+    const bubble = await bubbleWith(w, a.text(0))
+    return bubble?.failed === true && bubble.delivery !== 'Sending' ? true : { seen: bubble }
+  }, `${a.text(0)} is marked failed`)],
+  [/^A chooses (Retry|Delete) under "([^"]*)"$/u, async (w, a) => {
+    const bubble = await bubbleWith(w, a.text(1))
+    if (bubble === undefined) throw new Error(`no message ${a.text(1)}`)
+    const name = a.text(0) === 'Retry' ? 'Retry sending' : 'Delete unsent message'
+    await w.page.locator(`.tg-open-chat [data-message-id="${bubble.id}"]`).getByRole('button', { name, exact: true }).click()
+  }],
   [/^the message field has the focus$/u, async w => eventually(DEFAULT, () => fieldFocused(w), 'the field has the focus')],
   [/^the phone's keyboard is open$/u, skipOn(['web', 'desktop'], 'only a phone has a keyboard on screen')],
   [/^the message field is empty$/u, async w => eventually(DEFAULT, async () => (await fieldText(w))?.trim() === '', 'the field is empty')],
