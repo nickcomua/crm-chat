@@ -187,7 +187,10 @@ async fn a_pasted_session_logs_in_and_an_ended_one_does_not() {
     let setup = Setup::new(with_ann().await);
     let paste = async || {
         let keys = Keys(vec!["SID=sid; OSID=osid; other=3".into()]);
-        setup.network.begin_login("a", LoginMethod::Keys { keys }).await
+        setup
+            .network
+            .begin_login("a", LoginMethod::Keys { keys })
+            .await
     };
     let step = paste().await;
     assert!(matches!(step, Ok(AuthStep::Authorized { .. })), "{step:?}");
@@ -543,4 +546,52 @@ async fn ended_at_google_or_here_the_login_is_gone() {
     setup.network.logout("a").await.unwrap();
     assert!(!setup.fake.logged_in());
     assert!(setup.network.restore().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn people_are_described_and_a_chat_is_marked_unread() {
+    let fake = with_ann().await;
+    fake.have(chat("space-1", &[]));
+    fake.had(said("dm-1", "", "m1", "ann", 12, "hello"));
+    let setup = Setup::online(fake).await;
+    setup.held("dm-1", |all| all.len() == 1).await;
+    let network = &setup.network;
+
+    let people = network.people().expect("people");
+    let ann = people.person_of_chat("a", "a:dm-1").await.unwrap();
+    let ann = ann.expect("Ann");
+    assert_eq!((ann.user.as_str(), ann.name.as_str()), ("ann", "Ann"));
+    assert_eq!(ann.emails, ["ann@example.com"]);
+    assert_eq!(ann.chat_id.as_deref(), Some("a:dm-1"));
+    assert!(ann.actions.is_empty());
+    assert_eq!(people.person_chat("a", "ann").await.unwrap().id, "a:dm-1");
+    assert!(people.person_chat("a", "zed").await.is_err());
+    assert!(people.find_people("a", "ann").await.is_err());
+
+    let photos = network.photos_of().expect("photos");
+    let page = photos.profile_photos("a", "ann", None).await.unwrap();
+    assert_eq!(page.photos.len(), 1);
+
+    let marks = network.mark_unread().expect("markUnread");
+    marks.set_chat_read("a", "a:dm-1", false).await.unwrap();
+    let asked: Vec<wire::MarkRead> = setup.fake.asked("mark_group_readstate");
+    assert_eq!(asked.last().unwrap().read, 12_000_000 - 1);
+    assert!(
+        setup
+            .row("dm-1", |row| row.marked_unread)
+            .await
+            .marked_unread
+    );
+}
+
+#[test]
+fn pictures_are_asked_for_large() {
+    assert_eq!(
+        crate::client::larger("//lh3.example/a/b=s64", 1024),
+        "https://lh3.example/a/b=s1024"
+    );
+    assert_eq!(
+        crate::client::larger("https://x.example/p.png", 1024),
+        "https://x.example/p.png"
+    );
 }

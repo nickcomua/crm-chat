@@ -10,7 +10,7 @@ use crm_chat_account_kit::{
     async_trait, Accounts, Client, DeleteScope, End, Features, Hub, Identity, Outgoing, Protocol,
     Sent,
 };
-use crm_chat_core::{Activity, MediaKind};
+use crm_chat_core::{Activity, MediaKind, Person, PhotoPage, Relation};
 use crm_chat_network::paste::Wanted;
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use serde_json::{json, Value};
@@ -65,6 +65,14 @@ static FEATURES: Features = Features {
     archive: false,
     read_receipts: true,
     delivery_receipts: false,
+    // The read mark goes back to just before the newest message, as Google
+    // Chat's "Mark as unread" does.
+    mark_unread: true,
+    // Who people are, from Google's members list. Finding others and
+    // starting chats is not here yet (docs/plans/networks-features.md).
+    people: true,
+    // The picture someone has now: Google keeps no earlier ones here.
+    photos: true,
     ..Features::NONE
 };
 
@@ -119,6 +127,22 @@ async fn people(web: &Web, ids: &[String]) -> Result<Vec<wire::User>, Failed> {
     Ok(found)
 }
 
+/// A Google picture's address at a larger size: its `=s64` asks for 64
+/// pixels.
+pub(crate) fn larger(url: &str, size: u32) -> String {
+    let url = if url.starts_with("//") {
+        format!("https:{url}")
+    } else {
+        url.to_owned()
+    };
+    match url.rsplit_once('=') {
+        Some((base, sizing)) if sizing.starts_with('s') && !base.contains('?') => {
+            format!("{base}=s{size}")
+        }
+        _ => url,
+    }
+}
+
 fn name_of(user: &wire::User) -> &str {
     if user.name.is_empty() {
         &user.email
@@ -157,10 +181,24 @@ impl Protocol for GoogleChat {
             site,
             needed: &["SID"],
             also: &[
-                "HSID", "SSID", "APISID", "SAPISID", "SIDCC", "NID", "AEC",
-                "__Secure-1PSID", "__Secure-3PSID", "__Secure-1PAPISID", "__Secure-3PAPISID",
-                "__Secure-1PSIDTS", "__Secure-3PSIDTS", "__Secure-1PSIDCC", "__Secure-3PSIDCC",
-                "OSID", "__Secure-OSID", "COMPASS",
+                "HSID",
+                "SSID",
+                "APISID",
+                "SAPISID",
+                "SIDCC",
+                "NID",
+                "AEC",
+                "__Secure-1PSID",
+                "__Secure-3PSID",
+                "__Secure-1PAPISID",
+                "__Secure-3PAPISID",
+                "__Secure-1PSIDTS",
+                "__Secure-3PSIDTS",
+                "__Secure-1PSIDCC",
+                "__Secure-3PSIDCC",
+                "OSID",
+                "__Secure-OSID",
+                "COMPASS",
             ],
             host_only: &["OSID", "__Secure-OSID", "COMPASS"],
         })
@@ -420,6 +458,18 @@ impl Online {
             }
         }
         Ok(())
+    }
+
+    /// The direct message with someone, when there is one here.
+    fn direct_with(&self, user: &str) -> Result<Option<String>> {
+        let found = self.hub.chats()?.into_iter().find(|row| {
+            !row.group
+                && !row.left
+                && row.extra["with"]
+                    .as_array()
+                    .is_some_and(|with| with.len() == 1 && with[0] == user)
+        });
+        Ok(found.map(|row| row.id))
     }
 
     /// The picture Google named for a person, if it did.
@@ -902,6 +952,105 @@ impl Client for Online {
         };
         let _: wire::Done = self.web.api("set_typing_state", &request).await?;
         Ok(())
+    }
+
+    /// Google Chat's "Mark as unread": the read mark goes to just before
+    /// the newest message. A read mark ends it.
+    async fn set_marked_unread(&self, chat: &str, unread: bool) -> Result<()> {
+        if !unread {
+            return Ok(());
+        }
+        let newest = self
+            .hub
+            .last_message(chat)?
+            .ok_or_else(|| Error::new("There is no message to mark unread"))?;
+        let request = wire::MarkRead {
+            group: Some(group_of(chat)?),
+            read: convert::micros_of(&newest) - 1,
+            header: Header::web(),
+        };
+        let _: wire::Done = self.web.api("mark_group_readstate", &request).await?;
+        Ok(())
+    }
+
+    async fn find_people(&self, _: &str) -> Result<Vec<Person>> {
+        Err(Error::new(
+            "Finding people on Google Chat is not here yet: open a chat with them in Google Chat",
+        ))
+    }
+
+    async fn person(&self, user: &str) -> Result<Person> {
+        let found = people(&self.web, &[user.to_owned()]).await?;
+        let found = found
+            .into_iter()
+            .find(|one| one.id.as_ref().is_some_and(|id| id.id == user))
+            .ok_or_else(|| Error::new("Google does not say who this is"))?;
+        if !found.avatar.is_empty() {
+            let source = json!({ "url": found.avatar });
+            self.hub
+                .file(&format!("person/{user}"), "photo.jpg", &source)?;
+        }
+        Ok(Person {
+            user: user.to_owned(),
+            name: name_of(&found).to_owned(),
+            emails: if found.email.is_empty() {
+                Vec::new()
+            } else {
+                vec![found.email.clone()]
+            },
+            photo: self.photo_of(user)?,
+            relation: if user == self.hub.me() {
+                Relation::Me
+            } else {
+                Relation::None
+            },
+            chat_id: self.direct_with(user)?,
+            ..Person::default()
+        })
+    }
+
+    async fn user_of_chat(&self, chat: &str) -> Result<Option<String>> {
+        let row = self.hub.find_chat(chat)?.filter(|row| !row.group);
+        Ok(row.and_then(
+            |row| match row.extra["with"].as_array().map(Vec::as_slice) {
+                Some([with]) => with.as_str().map(str::to_owned),
+                _ => None,
+            },
+        ))
+    }
+
+    /// The direct message with someone there is one with.
+    async fn person_chat(&self, user: &str) -> Result<String> {
+        self.direct_with(user)?.ok_or_else(|| {
+            Error::new("Write to them first in Google Chat: this app starts no chats there yet")
+        })
+    }
+
+    /// The picture someone has now, large.
+    async fn profile_photos(&self, user: &str, from: Option<&str>) -> Result<PhotoPage> {
+        if from.is_some() {
+            return Ok(PhotoPage::default());
+        }
+        let found = people(&self.web, &[user.to_owned()]).await?;
+        let Some(avatar) = found
+            .into_iter()
+            .map(|one| one.avatar)
+            .find(|avatar| !avatar.is_empty())
+        else {
+            return Ok(PhotoPage::default());
+        };
+        let url = larger(&avatar, 1024);
+        let key = format!(
+            "photo/{user}/{}",
+            url.rsplit('/').next().unwrap_or_default()
+        );
+        let photo = self
+            .hub
+            .photo_of(user, &key, &json!({ "url": url }), (1024, 1024))?;
+        Ok(PhotoPage {
+            photos: vec![photo],
+            next: None,
+        })
     }
 
     async fn history(&self, chat: &str, _: Option<&Message>) -> Result<bool> {
