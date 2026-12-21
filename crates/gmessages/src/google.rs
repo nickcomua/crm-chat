@@ -28,7 +28,7 @@ use crate::crypto::{self, Keys};
 use crate::emoji;
 use crate::pblite::{self, at, Items};
 use crate::relay::{new_id, Failed, Hosts, Registration, Relay};
-use crate::session::{now, ByAccount, Session, COOKIES};
+use crate::session::{now, Session, COOKIES};
 use crate::ukey2::{self, Handshake};
 use crate::wire::{self, Action};
 
@@ -59,7 +59,7 @@ const WRONG: &str =
 const CANCELLED: &str = "The pairing was cancelled on the phone";
 const NOT_ME: &str = "On the phone, the pairing was turned down as somebody else's";
 const REPLACED: &str = "Another pairing was begun meanwhile. Log in again";
-const NO_STATEMENT: &str = "Your phone pairs only with Google's own web page (code 32), and this app does not pretend to be it. Try the older way, by QR code";
+const NO_STATEMENT: &str = "Your phone pairs only with Google's own web page (code 32), and this app does not pretend to be it. Google Messages cannot be used here with this phone now";
 const STRANGE: &str = "Your phone wants to pair in a way this app does not know yet";
 
 pub fn login_page() -> LoginPage {
@@ -93,7 +93,7 @@ pub fn is_logged_in(login: &WindowLogin, hosts: &Hosts) -> bool {
 pub fn relay(hosts: &Hosts, dir: &Path) -> Result<Relay> {
     let cookies = Cookies::load_from(dir, COOKIES)?;
     let browser = Browser::kept_in(cookies, Some((dir.to_owned(), COOKIES)))?;
-    Relay::with_google(hosts.clone(), Arc::new(browser))
+    Relay::new(hosts.clone(), Arc::new(browser))
 }
 
 /// Ends the window's login at Google, as "Sign out" there does.
@@ -295,7 +295,7 @@ pub async fn pair(
         .parse()
         .map_err(|_| Error::new("Not an address"))?;
     let browser = Arc::new(Browser::unsaved(cookies(login, &site))?);
-    let mut relay = Relay::with_google(hosts.clone(), Arc::clone(&browser))?;
+    let mut relay = Relay::new(hosts.clone(), Arc::clone(&browser))?;
     if relay.learn_version().await.accounts.len() > 1 {
         return Err(Error::new(SEVERAL));
     }
@@ -323,10 +323,7 @@ pub async fn pair(
         ..here.browser.clone()
     };
     session.browser = here.browser;
-    session.account = Some(ByAccount {
-        registration: phone.id.clone(),
-        ..ByAccount::default()
-    });
+    session.account.registration.clone_from(&phone.id);
 
     let (heard, answers) = mpsc::unbounded_channel();
     let open = Notify::new();
@@ -340,11 +337,8 @@ pub async fn pair(
     } else {
         done.phone.to_lowercase()
     };
-    session.account = Some(ByAccount {
-        attempt,
-        user: format!("{account}/{phone}"),
-        ..session.account.unwrap_or_default()
-    });
+    session.account.attempt = attempt;
+    session.account.user = format!("{account}/{phone}");
     browser.session().save_to(desk.dir(), COOKIES)?;
     session.save(desk.dir())?;
     // The phone notes the pairing first.

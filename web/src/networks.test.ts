@@ -759,20 +759,6 @@ describe('Add account', () => {
         .toExist()
         .expect(HtmlLocator.role('status'))
         .toHaveText('Open Google Messages on your phone and tap this emoji.')
-      // The older way is there, and says that it is going.
-      const older = yield* HtmlScene.make(App, {})
-      older
-        .given(at({ method: 'Qr', image: 'data:image/png;base64,AA' }))
-        .expect(
-          HtmlLocator.role('img', { name: 'Google Messages login QR code' }),
-        )
-        .toExist()
-        .expect(region)
-        .toHaveText(/Google is taking this way away/)
-        .expect(
-          HtmlLocator.role('button', { name: 'Log in with Google instead' }),
-        )
-        .toExist()
       // A wrong emoji: said, no longer shown, and tried again.
       const wrong = yield* HtmlScene.make(App, {})
       wrong
@@ -788,22 +774,22 @@ describe('Add account', () => {
       expect(s.model.login).toMatchObject({ emoji: '', again: 'gm-old' })
       s.send(step('🦊'))
       expect(s.model.login).toMatchObject({ emoji: '🦊', id: 'gm-new' })
-      // The older way takes its place, for the same person.
+      // Tried again, it is still the same person's.
       s.send(
-        Message.ClickedNetwork({ network: 'googlemessages', method: 'Qr' }),
+        Message.ClickedNetwork({ network: 'googlemessages', method: 'Window' }),
       )
       expect(s.model.login).toEqual(
         Login.Network({
           network: 'googlemessages',
-          method: 'Qr',
+          method: 'Window',
           again: 'gm-old',
         }),
       )
       s.resolve(Disconnect, Message.CompletedDisconnect()).resolve(
         BeginNetworkLogin,
-        Message.FailedAuthenticate({ error: 'No code', sourceId: '' }),
+        Message.FailedAuthenticate({ error: 'No window', sourceId: '' }),
       )
-      expect(s.model.error).toBe('No code')
+      expect(s.model.error).toBe('No window')
     }).pipe(Effect.scoped, Effect.runSync)
   })
 

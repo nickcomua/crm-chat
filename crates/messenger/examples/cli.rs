@@ -336,8 +336,13 @@ fn image_size(bytes: &[u8]) -> (u32, u32) {
 }
 
 async fn run(args: &Args) -> Result<(), String> {
-    let peer = option(&args.command, "--peer").ok_or("run --peer FACEBOOK_ID")?;
-    let chat = ChatId::encrypted_dialog(&peer);
+    // --chat: a chat that is not end-to-end encrypted, as `chats` lists it.
+    let key = option(&args.command, "--chat").and_then(|id| ChatId(id).thread_key());
+    let peer = match key {
+        Some(_) => String::new(),
+        None => option(&args.command, "--peer").ok_or("run --peer FACEBOOK_ID or --chat m:KEY")?,
+    };
+    let chat = key.map_or_else(|| ChatId::encrypted_dialog(&peer), ChatId::mailbox);
     let (client, mut events) =
         open(args, ReceiptPolicy::Only(HashSet::from([peer.clone()]))).await?;
     println!("ready: commands go to {chat} only");

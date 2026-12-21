@@ -7,14 +7,12 @@ use std::time::Duration;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use crm_chat_account_kit::Accounts;
-use crm_chat_core::{
-    AuthStep, Connection, LiveEvent, MediaKind, Message, Receipt, SendOptions, Upload,
-};
-use crm_chat_network::{LoginMethod, Network};
+use crm_chat_core::{Connection, LiveEvent, MediaKind, Message, Receipt, SendOptions, Upload};
+use crm_chat_network::Network;
 
 use crate::client::{GoogleMessages, Pace};
 use crate::crypto;
-use crate::fake::{person, text, with_ann, Fake};
+use crate::fake::{text, with_ann, Fake};
 use crate::wire::{self, Action};
 
 pub(crate) struct Setup {
@@ -76,29 +74,9 @@ impl Setup {
     /// Paired, with the chats fetched.
     async fn paired(fake: Fake) -> Self {
         let setup = Self::new(fake).await;
-        setup.pair().await;
+        setup.log_in("a").await;
         setup.ready().await;
         setup
-    }
-
-    pub async fn pair(&self) {
-        let AuthStep::Qr { link, .. } = self
-            .network
-            .begin_login("a", LoginMethod::Qr)
-            .await
-            .expect("a code")
-        else {
-            panic!("no code");
-        };
-        self.fake.scan(&link);
-        until("the pairing", || async {
-            matches!(
-                self.network.poll("a").await,
-                Ok(AuthStep::Authorized { .. })
-            )
-            .then_some(())
-        })
-        .await;
     }
 
     pub async fn ready(&self) {
@@ -461,10 +439,10 @@ async fn the_login_is_renewed_with_the_pairings_key() {
     fake.have(with_ann("7"));
     fake.short_tokens();
     let setup = Setup::paired(fake).await;
-    // One at registering, one at pairing, one renewed: the last is long.
-    assert_eq!(setup.fake.tokens_given(), 3);
+    // One at pairing, one renewed: the last is long.
+    assert_eq!(setup.fake.tokens_given(), 2);
     setup.say("7", "with the new token", None).await;
-    assert_eq!(setup.fake.tokens_given(), 3);
+    assert_eq!(setup.fake.tokens_given(), 2);
 }
 
 #[tokio::test]
@@ -520,26 +498,4 @@ async fn a_message_waits_for_a_sleeping_phone() {
     setup.said(|text| text.contains("does not answer")).await;
     setup.fake.sleep(false);
     setup.said(str::is_empty).await;
-}
-
-#[tokio::test]
-async fn removed_on_the_phone_or_logged_out_here_the_pairing_ends() {
-    let fake = Fake::start().await;
-    fake.have(with_ann("7"));
-    let setup = Setup::paired(fake).await;
-    setup.fake.unpair();
-    until("the end", || async {
-        (setup.network.connection("a").await.ok()? == Connection::LoggedOut).then_some(())
-    })
-    .await;
-
-    let fake = Fake::start().await;
-    fake.have(wire::Conversation {
-        people: vec![person("2", "Ann", "+15550101", false)],
-        ..with_ann("7")
-    });
-    let setup = Setup::paired(fake).await;
-    setup.network.logout("a").await.unwrap();
-    assert!(!setup.fake.paired());
-    assert!(setup.network.restore().await.unwrap().is_empty());
 }

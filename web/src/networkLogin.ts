@@ -122,17 +122,6 @@ const signalLogin: LoginView = (model, h) =>
         .on('click', Message.ClickedNetwork({ network: 'signal' }))
         .children('Try again')
 
-/** Google Messages by QR code, the older way: phones that still offer it. */
-const googleMessagesQr = codeLogin({
-  app: 'Google Messages',
-  steps: [
-    'Open Google Messages on your Android phone',
-    'Tap your picture, then Device pairing → QR code scanner',
-    'Point your phone at this screen to scan the code',
-  ],
-  note: 'Google is taking this way away: many phones no longer have the scanner. Texts go through your phone: it has to be on and connected.',
-})
-
 const primaryClass =
   'w-full rounded-xl bg-tg-primary px-4 py-[0.8rem] text-[15px] font-semibold uppercase tracking-[0.04em] text-tg-primary-text disabled:opacity-50'
 
@@ -327,23 +316,19 @@ const googleMessagesEmoji = (emoji: string, h: Html.H<Message>) => {
 /**
  * Google Messages: the person logs in to Google on its own page, in a
  * window, then picks on the phone the emoji shown here (crates/gmessages).
- * The QR code is the older way, for phones that still have the scanner.
  */
 const googleMessagesLogin: LoginView = (model, h) => {
   if (model.login._tag !== 'Network') {
     return null
   }
   const { login } = model
-  const byCode = login.method === 'Qr'
   const failed = model.error !== ''
   return h.div.class('flex w-full flex-col items-center gap-4').children(
-    byCode
-      ? googleMessagesQr(model, h)
-      : login.emoji === undefined
-        ? googleMessagesWindow(login, h)
-        : failed
-          ? null
-          : googleMessagesEmoji(login.emoji, h),
+    login.emoji === undefined
+      ? googleMessagesWindow(login, h)
+      : failed
+        ? null
+        : googleMessagesEmoji(login.emoji, h),
     failed
       ? h.button
           .class(primaryClass)
@@ -353,25 +338,11 @@ const googleMessagesLogin: LoginView = (model, h) => {
             'click',
             Message.ClickedNetwork({
               network: 'googlemessages',
-              method: byCode ? 'Qr' : 'Window',
+              method: 'Window',
             }),
           )
           .children('Try again')
       : null,
-    h.button
-      .class(linkClass)
-      .attrs({ type: 'button' })
-      .disabled(model.status === 'Busy')
-      .on(
-        'click',
-        Message.ClickedNetwork({
-          network: 'googlemessages',
-          method: byCode ? 'Window' : 'Qr',
-        }),
-      )
-      .children(
-        byCode ? 'Log in with Google instead' : 'Older way: use a QR code',
-      ),
   )
 }
 

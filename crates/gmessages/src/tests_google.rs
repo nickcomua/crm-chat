@@ -79,7 +79,7 @@ impl Setup {
         .await
     }
 
-    async fn log_in(&self, id: &str) -> Account {
+    pub async fn log_in(&self, id: &str) -> Account {
         self.window_done(id).await;
         let emoji = self.emoji(id).await;
         self.fake.tap(&emoji);
@@ -279,6 +279,7 @@ async fn a_login_given_up_tells_the_phone_and_leaves_nothing() {
     })
     .await;
     assert!(!setup.root.join("a").exists());
+    assert!(setup.network.restore().await.unwrap().is_empty());
     assert!(matches!(
         setup.network.poll("a").await,
         Ok(AuthStep::Window { .. })
@@ -343,7 +344,7 @@ async fn a_computer_removed_on_the_phone_is_logged_out() {
     let setup = Setup::new(Fake::start().await).await;
     setup.log_in("a").await;
     setup.ready().await;
-    setup.fake.unpair_account();
+    setup.fake.unpair();
     until("the end", || async {
         (setup.network.connection("a").await.ok()? == Connection::LoggedOut).then_some(())
     })
@@ -368,7 +369,7 @@ async fn logging_in_again_renews_the_account_and_keeps_its_chats() {
     let setup = Setup::new(fake).await;
     setup.log_in("a").await;
     setup.ready().await;
-    setup.fake.unpair_account();
+    setup.fake.unpair();
     until("the end", || async {
         (setup.network.connection("a").await.ok()? == Connection::LoggedOut).then_some(())
     })
@@ -378,39 +379,4 @@ async fn logging_in_again_renews_the_account_and_keeps_its_chats() {
     assert_eq!(account.chats.len(), 1);
     setup.ready().await;
     assert_eq!(setup.network.restore().await.unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn a_phone_paired_by_code_goes_on_and_can_be_renewed_by_account() {
-    let first = Fake::start().await;
-    first.have(with_ann("7"));
-    let setup = Setup::new(first).await;
-    setup.pair().await;
-    setup.ready().await;
-    // As a pairing from before there was another way: nothing of an account.
-    let saved = std::fs::read_to_string(setup.root.join("a").join(FILE)).unwrap();
-    assert!(!saved.contains("account"));
-    setup.network.close().await;
-
-    let google = Fake::start().await;
-    google.have(with_ann("7"));
-    let again = Setup {
-        network: network(&google, &setup.root),
-        fake: google,
-        root: setup.root.clone(),
-    };
-    assert_eq!(again.network.restore().await.unwrap()[0].user, "");
-    // Not said to be the same: an account of its own.
-    let account = again.log_in("b").await;
-    assert_eq!(account.id, "b");
-    again.network.logout("b").await.unwrap();
-    // Said so by the person: it takes the old one's place.
-    again.network.logs_in_again("c", "a");
-    let account = again.log_in("c").await;
-    assert_eq!(account.id, "a");
-    assert_eq!(account.user, "ann@example.org/phone-1");
-    assert!(!again.root.join("c").exists());
-    // Once is enough: from now on the account knows whose it is.
-    let account = again.log_in("d").await;
-    assert_eq!(account.id, "a");
 }

@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 
 use crate::crypto;
 use crate::pblite::{self, message};
-use crate::session::{now, Session, BY_ACCOUNT};
+use crate::session::{now, Session, NETWORK};
 use crate::wire;
 
 /// The key Messages for web carries in its page: it names that web app to
@@ -25,10 +25,6 @@ use crate::wire;
 pub(crate) const WEB_APP_KEY: &str = "AIzaSyCA4RsOZUFrm9whhtGosPlJLmVPnfSHKz8";
 pub(crate) const SITE: &str = "https://messages.google.com";
 const SERVICE: &str = "/$rpc/google.internal.communications.instantmessaging.v1.";
-/// The network a QR pairing is on.
-const PAIRED_BY_CODE: &str = "Bugle";
-/// Where the phone's camera is sent; the pairing follows the `#`.
-const CODE: &str = "https://support.google.com/messages/?p=web_computer#?c=";
 /// The web client's version when its page does not say.
 const VERSION: (i32, i32, i32) = (2026, 9, 2);
 const ANSWER_WAIT: Duration = Duration::from_secs(60);
@@ -94,9 +90,9 @@ pub struct Relay {
     user_agent: String,
     platform: Platform,
     version: wire::Version,
-    /// The browser a Google account logged in with, and its cookies: the
+    /// The browser the Google account logged in with, and its cookies: the
     /// relay's calls go out as it.
-    google: Option<Arc<Browser>>,
+    google: Arc<Browser>,
 }
 
 /// A phone, or another computer, the account has Google Messages on.
@@ -148,7 +144,8 @@ pub fn uuid_of(mut bytes: [u8; 16]) -> String {
 }
 
 impl Relay {
-    pub fn new(hosts: Hosts) -> Result<Self> {
+    /// As the browser the Google account logged in with.
+    pub fn new(hosts: Hosts, google: Arc<Browser>) -> Result<Self> {
         let platform = if cfg!(target_os = "windows") {
             Platform::Windows
         } else if cfg!(target_os = "macos") {
@@ -156,11 +153,11 @@ impl Relay {
         } else {
             Platform::Linux
         };
-        let user_agent = chrome_user_agent(CHROME_MAJOR, platform);
-        let http = crm_chat_chrome_net::client_builder(&user_agent)
+        let http = crm_chat_chrome_net::client_builder(&chrome_user_agent(CHROME_MAJOR, platform))
             .connect_timeout(Duration::from_secs(20))
             .build()
             .map_err(|error| Error::new(format!("No connection can be made: {error}")))?;
+        let user_agent = google.session().browser.user_agent.clone();
         let (year, month, day) = VERSION;
         Ok(Self {
             http,
@@ -168,22 +165,12 @@ impl Relay {
             user_agent,
             platform,
             version: version(year, month, day),
-            google: None,
+            google,
         })
     }
 
-    /// As the browser a Google account logged in with.
-    pub fn with_google(hosts: Hosts, browser: Arc<Browser>) -> Result<Self> {
-        let user_agent = browser.session().browser.user_agent.clone();
-        Ok(Self {
-            user_agent,
-            google: Some(browser),
-            ..Self::new(hosts)?
-        })
-    }
-
-    pub fn google(&self) -> Option<&Arc<Browser>> {
-        self.google.as_ref()
+    pub fn google(&self) -> &Arc<Browser> {
+        &self.google
     }
 
     /// Takes over the web client's current version, when its page gives it,
@@ -198,22 +185,12 @@ impl Relay {
 
     async fn config(&self) -> Option<Config> {
         let url = format!("{}/web/config", self.hosts.site);
-        let wait = Duration::from_secs(10);
-        let answer = if let Some(google) = &self.google {
-            let ask = Ask::get(url.parse().ok()?)
-                .header("accept", "*/*")
-                .header("referer", format!("{SITE}/"))
-                .header("x-goog-api-key", WEB_APP_KEY)
-                .wait(Some(wait));
-            google.send(ask).await.ok()?
-        } else {
-            self.headers(self.http.get(url), "same-origin")
-                .header("x-goog-api-key", WEB_APP_KEY)
-                .timeout(wait)
-                .send()
-                .await
-                .ok()?
-        };
+        let ask = Ask::get(url.parse().ok()?)
+            .header("accept", "*/*")
+            .header("referer", format!("{SITE}/"))
+            .header("x-goog-api-key", WEB_APP_KEY)
+            .wait(Some(Duration::from_secs(10)));
+        let answer = self.google.send(ask).await.ok()?;
         if !answer.status().is_success() {
             return None;
         }
@@ -230,30 +207,19 @@ impl Relay {
         })
     }
 
-    fn headers(&self, request: RequestBuilder, from: &str) -> RequestBuilder {
+    fn headers(&self, request: RequestBuilder) -> RequestBuilder {
         let mut request = request.header("user-agent", &self.user_agent);
         for (name, value) in client_hints(&self.user_agent, ChromeBrand::GoogleChrome) {
             request = request.header(name, value);
         }
-        request = request
+        request
             .header("accept", "*/*")
-            .header("sec-fetch-site", from)
+            .header("sec-fetch-site", "cross-site")
             .header("sec-fetch-mode", "cors")
             .header("sec-fetch-dest", "empty")
             .header("referer", format!("{SITE}/"))
-            .header("accept-language", "en-US,en;q=0.9");
-        if from == "cross-site" {
-            request = request.header("origin", SITE);
-        }
-        request
-    }
-
-    fn call(&self, url: String, kind: &str, body: Vec<u8>) -> RequestBuilder {
-        self.headers(self.http.post(url), "cross-site")
-            .header("content-type", kind)
-            .header("x-goog-api-key", WEB_APP_KEY)
-            .header("x-user-agent", "grpc-web-javascript/0.1")
-            .body(body)
+            .header("accept-language", "en-US,en;q=0.9")
+            .header("origin", SITE)
     }
 
     /// A call in Google's JSON form, as whoever is logged in; `wait` is for
@@ -265,18 +231,9 @@ impl Relay {
         wait: Option<Duration>,
     ) -> Result<Response, Failed> {
         const KIND: &str = "application/json+protobuf";
-        let Some(google) = &self.google else {
-            let mut request = self.call(url.to_owned(), KIND, body);
-            if let Some(wait) = wait {
-                request = request.timeout(wait);
-            }
-            return tokio::time::timeout(ANSWER_WAIT, request.send())
-                .await
-                .map_err(|_| Failed::Other("Google Messages does not answer".to_owned()))?
-                .map_err(unreachable);
-        };
         let url: url::Url = url.parse().map_err(unreachable)?;
-        let proof = google
+        let proof = self
+            .google
             .session()
             .get(&url, "SAPISID")
             .map(|secret| crypto::cookie_proof(secret, now() / 1000, SITE));
@@ -294,33 +251,16 @@ impl Relay {
         if let Some(proof) = proof {
             ask = ask.header("authorization", proof);
         }
-        google.send(ask).await.map_err(unreachable)
+        self.google.send(ask).await.map_err(unreachable)
     }
 
     async fn sound(&self, answer: Response) -> Result<Response, Failed> {
-        if self.google.is_none() || answer.status().is_success() {
-            return checked(answer).await;
+        if answer.status().is_success() {
+            return Ok(answer);
         }
         let status = answer.status();
         let body = answer.bytes().await.unwrap_or_default();
         Err(google_error(status, &body))
-    }
-
-    /// A call of `Pairing`, in protobuf.
-    async fn pairing<A: Message + Default>(
-        &self,
-        method: &str,
-        body: &impl Message,
-    ) -> Result<A, Failed> {
-        let url = format!("{}{SERVICE}Pairing/{method}", self.hosts.pairing);
-        let answer = self
-            .call(url, "application/x-protobuf", body.encode_to_vec())
-            .timeout(ANSWER_WAIT)
-            .send()
-            .await
-            .map_err(unreachable)?;
-        let body = checked(answer).await?.bytes().await.map_err(unreachable)?;
-        A::decode(&body[..]).map_err(unreachable)
     }
 
     /// A call in Google's JSON form. Tried again when the relay itself had
@@ -345,10 +285,10 @@ impl Relay {
         std::unreachable!("the loop answers");
     }
 
-    fn auth(&self, session: &Session, network: &str) -> wire::Auth {
+    fn auth(&self, session: &Session) -> wire::Auth {
         wire::Auth {
             request: new_id(),
-            network: network.to_owned(),
+            network: NETWORK.to_owned(),
             token: session.token.clone(),
             version: Some(self.version.clone()),
         }
@@ -366,13 +306,9 @@ impl Relay {
     }
 
     fn auth_json(&self, session: &Session, request: &str) -> Value {
-        let network = match session.network() {
-            "" => Value::Null,
-            network => json!(network),
-        };
         message([
             (1, json!(request)),
-            (3, network),
+            (3, json!(NETWORK)),
             (6, pblite::bytes(&session.token)),
             (7, self.version_json()),
         ])
@@ -398,64 +334,6 @@ impl Relay {
             system: system.to_owned(),
             device: 1,
         }
-    }
-
-    /// Introduces this app to the relay. The answer's first code is valid
-    /// for its `valid_for`.
-    pub async fn register(&self, session: &mut Session) -> Result<wire::Registered> {
-        let answer: wire::Registered = self
-            .pairing(
-                "RegisterPhoneRelay",
-                &wire::Register {
-                    auth: Some(wire::Auth {
-                        token: Vec::new(),
-                        ..self.auth(session, PAIRED_BY_CODE)
-                    }),
-                    browser: Some(self.describe()),
-                    keys: Some(wire::KeyData {
-                        renewal: Some(wire::PublicKey {
-                            kind: 2,
-                            key: session.renewal.public()?,
-                        }),
-                    }),
-                },
-            )
-            .await?;
-        let token = answer.token.clone().unwrap_or_default();
-        if token.token.is_empty() || answer.pairing.is_empty() {
-            return Err(Error::new("Google gave no pairing code. Try again"));
-        }
-        session.set_token(token.token, token.life);
-        Ok(answer)
-    }
-
-    pub async fn new_code(&self, session: &Session) -> Result<wire::NewCode> {
-        let body = wire::Register {
-            auth: Some(self.auth(session, PAIRED_BY_CODE)),
-            ..Default::default()
-        };
-        Ok(self.pairing("RefreshPhoneRelay", &body).await?)
-    }
-
-    /// The link a QR code of `pairing` holds: the phone gets the keys from
-    /// it, the relay never does.
-    pub fn link(session: &Session, pairing: Vec<u8>) -> String {
-        let code = wire::Code {
-            pairing,
-            aes: session.keys.aes.to_vec(),
-            hmac: session.keys.hmac.to_vec(),
-        };
-        format!("{CODE}{}", BASE64.encode(code.encode_to_vec()))
-    }
-
-    pub async fn unpair(&self, session: &Session) -> Result<(), Failed> {
-        let body = wire::Unpair {
-            auth: Some(self.auth(session, "")),
-            browser: Some(session.browser.wire()),
-        };
-        self.pairing::<wire::Empty>("RevokeRelayPairing", &body)
-            .await
-            .map(drop)
     }
 
     /// Renews the login, proving with the pairing's key whose it is.
@@ -488,14 +366,14 @@ impl Relay {
         });
         let auth = message([
             (1, json!(new_id())),
-            (3, json!(BY_ACCOUNT)),
+            (3, json!(NETWORK)),
             (7, self.version_json()),
         ]);
         let body = message([
             (1, auth),
             (2, message([(1, json!([3, device])), (36, key)])),
             (3, mode),
-            (4, json!(BY_ACCOUNT)),
+            (4, json!(NETWORK)),
         ]);
         let answer = self.json("Registration/SignInGaia", &body).await?;
         Ok(signed_in(&answer))
@@ -551,10 +429,8 @@ impl Relay {
         kind: i32,
         keep: Value,
     ) -> Result<(), Failed> {
-        let to = session.account.as_ref().map(|account| {
-            // Of several phones of one account, this one.
-            pblite::bytes(account.registration.as_bytes())
-        });
+        // Of several phones of one account, this one.
+        let to = pblite::bytes(session.account.registration.as_bytes());
         // The phone is known by its registration there, not by a network.
         let auth = message([
             (1, json!(request.id)),
@@ -574,7 +450,7 @@ impl Relay {
             ),
             (3, auth),
             (5, keep),
-            (9, json!(to.into_iter().collect::<Vec<_>>())),
+            (9, json!([to])),
         ]);
         self.json("Messaging/SendMessage", &body).await.map(drop)
     }
@@ -596,7 +472,7 @@ impl Relay {
     // Files.
 
     fn upload(&self, url: String, length: usize, mime: &str, command: &str) -> RequestBuilder {
-        self.headers(self.http.post(url), "cross-site")
+        self.headers(self.http.post(url))
             .header(
                 "content-type",
                 "application/x-www-form-urlencoded;charset=UTF-8",
@@ -615,7 +491,7 @@ impl Relay {
     ) -> Result<String, Failed> {
         let start = wire::StartUpload {
             kind: 1,
-            auth: Some(self.auth(session, session.network())),
+            auth: Some(self.auth(session)),
             phone: Some(session.phone.wire()),
         };
         let length = sealed.len();
@@ -660,13 +536,10 @@ impl Relay {
                 id: id.to_owned(),
                 encrypted: true,
             }),
-            auth: Some(self.auth(session, session.network())),
+            auth: Some(self.auth(session)),
         };
         let answer = self
-            .headers(
-                self.http.get(format!("{}/upload", self.hosts.pairing)),
-                "cross-site",
-            )
+            .headers(self.http.get(format!("{}/upload", self.hosts.pairing)))
             .header(
                 "x-goog-download-metadata",
                 BASE64.encode(wanted.encode_to_vec()),
@@ -853,16 +726,5 @@ mod tests {
     fn ids_are_random_uuids() {
         assert_eq!(uuid_of([0xff; 16]), "ffffffff-ffff-4fff-bfff-ffffffffffff");
         assert_ne!(new_id(), new_id());
-    }
-
-    #[test]
-    fn a_code_carries_the_pairing_and_the_keys() {
-        let session = Session::new();
-        let link = Relay::link(&session, vec![1, 2, 3]);
-        let code = BASE64.decode(link.strip_prefix(CODE).unwrap()).unwrap();
-        let code = wire::Code::decode(&code[..]).unwrap();
-        assert_eq!(code.pairing, [1, 2, 3]);
-        assert_eq!(code.aes, session.keys.aes);
-        assert_eq!(code.hmac, session.keys.hmac);
     }
 }
