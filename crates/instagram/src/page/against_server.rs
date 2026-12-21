@@ -568,3 +568,142 @@ async fn chat_actions_are_the_web_inboxs_mutations() {
     accounts.close().await;
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn people_stories_and_posts_are_the_web_clients_queries() {
+    use crate::api::*;
+    use core::{PersonAction as Do, Relation};
+    use serde_json::json;
+    let (root, server) = (root(), Instagram::with_chats(2).await);
+    logged_in(&root);
+    let accounts = accounts(&root, &server);
+    accounts.restore().await.unwrap();
+    ready(&accounts).await;
+    calls(&server);
+
+    // Found, followed and unfollowed; each change read back from the card.
+    let found = accounts.find_people("acc", "carol").await.unwrap();
+    assert_eq!(found.len(), 1);
+    let carol = &found[0];
+    assert_eq!(
+        (
+            carol.user.as_str(),
+            carol.name.as_str(),
+            carol.username.as_str()
+        ),
+        ("5000", "Carol", "carol_test")
+    );
+    assert_eq!(carol.link, "https://www.instagram.com/carol_test/");
+    assert_eq!(
+        (carol.relation, carol.actions.as_slice()),
+        (Relation::None, &[Do::Follow][..])
+    );
+    assert!(carol.photo.is_some() && carol.chat_id.is_none());
+    let followed = accounts.relate("acc", "5000", Do::Follow).await.unwrap();
+    assert_eq!(followed.relation, Relation::Following);
+    assert_eq!(followed.actions, [Do::Unfollow]);
+    let unfollowed = accounts.relate("acc", "5000", Do::Unfollow).await.unwrap();
+    assert_eq!(unfollowed.relation, Relation::None);
+    let made = calls(&server);
+    let names: Vec<&str> = made.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            TOPSEARCH.name,
+            FOLLOW.name,
+            HOVER_CARD.name,
+            UNFOLLOW.name,
+            HOVER_CARD.name
+        ]
+    );
+    assert_eq!(made[0].1["data"]["query"], "carol");
+    assert_eq!(made[0].1["data"]["search_surface"], "web_top_search");
+    assert_eq!(
+        made[1].1,
+        json!({"container_module": "profile", "nav_chain": "", "target_user_id": "5000"})
+    );
+
+    // Who asked to follow, and the answer.
+    let asking = accounts.people_asking("acc").await.unwrap();
+    assert_eq!(asking.len(), 1);
+    assert_eq!(asking[0].relation, Relation::Asks);
+    assert_eq!(asking[0].actions, [Do::Accept, Do::Decline, Do::Follow]);
+    accounts.relate("acc", "5001", Do::Accept).await.unwrap();
+    let made = calls(&server);
+    assert_eq!(made[0].0, FOLLOW_REQUESTS.name);
+    assert_eq!(
+        made[1],
+        call(APPROVE_FOLLOW, json!({"target_user_id": "5001"}))
+    );
+
+    // The current profile photo, large.
+    let photos = accounts.profile_photos("acc", "5000", None).await.unwrap();
+    assert_eq!(photos.photos.len(), 1);
+    assert_eq!(
+        photos.photos[0].media.as_ref().unwrap().kind,
+        core::MediaKind::Photo
+    );
+    assert!(accounts
+        .profile_photos("acc", "5000", Some("more"))
+        .await
+        .unwrap()
+        .photos
+        .is_empty());
+
+    // Stories: the tray, then Carol's, oldest first, a video with its
+    // picture; and no call that marks one seen.
+    let authors = accounts.story_authors("acc").await.unwrap();
+    assert_eq!(authors.len(), 1);
+    assert_eq!(
+        (authors[0].person.user.as_str(), authors[0].newest),
+        ("5000", 1_797_000_600)
+    );
+    let stories = accounts.stories("acc", "5000").await.unwrap();
+    let ids: Vec<&str> = stories.iter().map(|s| s.message.id.as_str()).collect();
+    assert_eq!(ids, ["800", "801"]);
+    assert_eq!(stories[0].until, 1_797_086_400);
+    assert_eq!(
+        stories[0].link,
+        "https://www.instagram.com/stories/carol_test/800/"
+    );
+    let video = stories[1].message.media.as_ref().unwrap();
+    assert_eq!((video.kind, video.duration), (core::MediaKind::Video, 5));
+    assert!(video.thumb_file_id.is_some());
+    assert!(!stories[0].can_reply && !stories[0].can_react);
+    assert!(accounts.stories("acc", "5001").await.unwrap().is_empty());
+
+    // Posts: an album as one message per part, the words with the first.
+    let page = accounts.posts("acc", "5000", None).await.unwrap();
+    assert_eq!(page.posts.len(), 2);
+    assert_eq!(page.next.as_deref(), Some("c1"));
+    let album = &page.posts[0];
+    assert_eq!(album.link, "https://www.instagram.com/p/C900/");
+    assert_eq!(album.messages.len(), 2);
+    assert_eq!(album.messages[0].text, "A day out");
+    assert_eq!(album.messages[0].album.as_deref(), Some("900"));
+    assert_eq!(
+        album.messages[1].media.as_ref().unwrap().kind,
+        core::MediaKind::Video
+    );
+    let rest = accounts.posts("acc", "5000", Some("c1")).await.unwrap();
+    assert!(rest.posts.is_empty() && rest.next.is_none());
+    let made = calls(&server);
+    assert!(
+        made.iter().all(|(name, _)| !name.contains("Seen")),
+        "{made:?}"
+    );
+    assert_eq!(made.last().unwrap().1["after"], "c1");
+    assert_eq!(made.last().unwrap().1["username"], "carol_test");
+
+    // A chat with someone: the dialog there is; none is made.
+    let chat = accounts.person_chat("acc", "51000").await.unwrap();
+    assert_eq!(chat.id, "acc:1000");
+    assert!(accounts.person_chat("acc", "5000").await.is_err());
+    let of_chat = accounts.person_of_chat("acc", "acc:1000").await;
+    assert_eq!(
+        of_chat.unwrap().unwrap().chat_id.as_deref(),
+        Some("acc:1000")
+    );
+    accounts.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}

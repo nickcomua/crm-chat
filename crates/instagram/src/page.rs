@@ -22,6 +22,7 @@
 
 mod keep;
 mod list;
+mod people;
 
 #[cfg(test)]
 mod against_server;
@@ -372,6 +373,9 @@ struct Live {
     /// The page messages that share a link, by message id: a link's
     /// downloaded media is answered with its message.
     shares: Mutex<HashMap<String, core::Message>>,
+    /// Usernames of the people this run has seen, by their user id: a
+    /// profile's posts are asked for by username.
+    usernames: Mutex<HashMap<String, String>>,
     /// The cursor of the page older than a chat's message, by `chat\nmessage`:
     /// the page names an older page by its oldest message alone.
     cursors: Mutex<HashMap<String, String>>,
@@ -760,6 +764,7 @@ impl Live {
             times: Mutex::new(HashMap::new()),
             parts: Mutex::new(HashMap::new()),
             shares: Mutex::new(HashMap::new()),
+            usernames: Mutex::new(HashMap::new()),
             cursors: Mutex::new(HashMap::new()),
             opened: Mutex::new(HashSet::new()),
             wanted: Mutex::new(list::Wanted::default()),

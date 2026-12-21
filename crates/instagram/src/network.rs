@@ -32,13 +32,14 @@ use std::path::PathBuf;
 
 use crm_chat_core::{
     Account, AuthStep, Chat, ChatPreview, Connection, LinkMedia, LiveEvent, MediaKind, Message,
-    NoticeGroup, PushAddress, SendOptions, Upload,
+    NoticeGroup, Person, PersonAction, PhotoPage, PostPage, PushAddress, SendOptions, Story,
+    StoryAuthor, Upload,
 };
 use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
     notices, DeleteChats, Deletes, Edits, Error, GroupAdmin, LinkDownloads, LinkSlot, LoginInput,
-    LoginKind, LoginMethod, LoginPage, MarkUnread, Mute, Network, PinChats, Requests, Result,
-    WindowLogin,
+    LoginKind, LoginMethod, LoginPage, MarkUnread, Mute, Network, People, PinChats, Posts,
+    ProfilePhotos, Requests, Result, Stories, WindowLogin,
 };
 
 use crate::page::{valid_id, Accounts, LinkTarget};
@@ -392,6 +393,22 @@ impl Network for Accounts {
     fn requests(&self) -> Option<&dyn Requests> {
         Some(self)
     }
+
+    fn people(&self) -> Option<&dyn People> {
+        Some(self)
+    }
+
+    fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
+        Some(self)
+    }
+
+    fn story_feed(&self) -> Option<&dyn Stories> {
+        Some(self)
+    }
+
+    fn posts_of(&self) -> Option<&dyn Posts> {
+        Some(self)
+    }
 }
 
 /// Members are named by their messaging (interop) id. Instagram has no
@@ -546,6 +563,90 @@ impl Requests for Accounts {
     }
 }
 
+/// Instagram's search box, profile cards and follows. Who asked to follow
+/// this account comes from the activity feed's follow requests; there is
+/// no list of whom it asked. Blocking is not offered.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl People for Accounts {
+    async fn find_people(&self, id: &str, query: &str) -> Result<Vec<Person>> {
+        Ok(Accounts::find_people(self, id, query).await?)
+    }
+
+    async fn person(&self, id: &str, user: &str) -> Result<Person> {
+        Ok(Accounts::person(self, id, user).await?)
+    }
+
+    async fn person_of_chat(&self, id: &str, chat_id: &str) -> Result<Option<Person>> {
+        Ok(Accounts::person_of_chat(self, id, chat_id).await?)
+    }
+
+    /// Instagram's follows take no note.
+    async fn relate(
+        &self,
+        id: &str,
+        user: &str,
+        action: PersonAction,
+        _note: &str,
+    ) -> Result<Person> {
+        Ok(Accounts::relate(self, id, user, action).await?)
+    }
+
+    async fn people_asking(&self, id: &str) -> Result<Vec<Person>> {
+        Ok(Accounts::people_asking(self, id).await?)
+    }
+
+    async fn person_chat(&self, id: &str, user: &str) -> Result<ChatPreview> {
+        Ok(Accounts::person_chat(self, id, user).await?)
+    }
+}
+
+/// Only the current photo: Instagram keeps no others.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl ProfilePhotos for Accounts {
+    async fn profile_photos(&self, id: &str, user: &str, from: Option<&str>) -> Result<PhotoPage> {
+        Ok(Accounts::profile_photos(self, id, user, from).await?)
+    }
+
+    /// Instagram's groups have no photo of their own here.
+    async fn chat_photos(&self, id: &str, chat_id: &str, _from: Option<&str>) -> Result<PhotoPage> {
+        crate::page::valid_id(id)?;
+        let _ = chat_id;
+        Ok(PhotoPage::default())
+    }
+}
+
+/// Seen unseen: the viewer's seen calls are never sent. Answering a story
+/// is not offered yet.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Stories for Accounts {
+    async fn story_authors(&self, id: &str) -> Result<Vec<StoryAuthor>> {
+        Ok(Accounts::story_authors(self, id).await?)
+    }
+
+    async fn stories(&self, id: &str, user: &str) -> Result<Vec<Story>> {
+        Ok(Accounts::stories(self, id, user).await?)
+    }
+
+    async fn reply_to_story(&self, _: &str, _: &str, _: &str, _: &str) -> Result<Message> {
+        Err(Error::unsupported("storyReply"))
+    }
+
+    async fn react_to_story(&self, _: &str, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(Error::unsupported("storyReaction"))
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Posts for Accounts {
+    async fn posts(&self, id: &str, user: &str, from: Option<&str>) -> Result<PostPage> {
+        Ok(Accounts::posts(self, id, user, from).await?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -604,7 +705,11 @@ mod tests {
                 "voice",
                 "requests",
                 "deleteChat",
-                "groupAdmin"
+                "groupAdmin",
+                "people",
+                "profilePhotos",
+                "stories",
+                "posts"
             ]
         );
         for name in [

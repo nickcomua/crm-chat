@@ -159,6 +159,8 @@ struct World {
     /// Until the page is asked for: with a fresh one it takes the login.
     page_mends_login: bool,
     asked: Vec<String>,
+    /// Whom this account follows, of the made-up people.
+    follows: std::collections::BTreeSet<String>,
     /// Message requests: threads of the `PENDING` folder.
     requests: Vec<Thread>,
     /// Every other query and mutation, with its variables.
@@ -260,6 +262,7 @@ impl Instagram {
                 asked: Vec::new(),
                 requests: Vec::new(),
                 calls: Vec::new(),
+                follows: std::collections::BTreeSet::new(),
             })),
             wake: broadcast::channel(256).0,
             port,
@@ -585,7 +588,7 @@ impl Instagram {
                 }
                 _ => {}
             }
-            json!({})
+            people_data(&mut world, &name, &variables)
         } else {
             let asked = variables.to_string();
             let thread = world
@@ -698,5 +701,120 @@ async fn request(stream: &mut TcpStream) -> (String, String) {
         if read == 0 {
             return (text, String::new());
         }
+    }
+}
+
+/// Made-up people: Carol (`5000`, public, with stories and posts) and Dan
+/// (`5001`, who asked to follow this account).
+fn made_up_user(pk: &str, follows: &std::collections::BTreeSet<String>) -> Value {
+    let (username, name) = match pk {
+        "5000" => ("carol_test", "Carol"),
+        "5001" => ("dan_test", "Dan"),
+        _ => ("someone", ""),
+    };
+    json!({"pk": pk, "id": pk, "username": username, "full_name": name,
+        "profile_pic_url": format!("https://cdn.example/{pk}.jpg?sig=1"),
+        "hd_profile_pic_url_info": {"url": format!("https://cdn.example/{pk}-hd.jpg?sig=1")},
+        "is_private": false,
+        "friendship_status": {"following": follows.contains(pk), "followed_by": false,
+            "outgoing_request": false, "incoming_request": pk == "5001",
+            "blocking": false}})
+}
+
+fn photo(pk: &str, at: i64) -> Value {
+    json!({"pk": pk, "id": format!("{pk}_5000"), "code": format!("C{pk}"), "media_type": 1,
+        "taken_at": at, "original_width": 1080, "original_height": 1350,
+        "image_versions2": {"candidates": [
+            {"url": format!("https://cdn.example/{pk}.jpg?sig=2"), "width": 1080, "height": 1350},
+            {"url": format!("https://cdn.example/{pk}-s.jpg?sig=2"), "width": 320, "height": 400}]}})
+}
+
+fn video(pk: &str, at: i64) -> Value {
+    let mut video = photo(pk, at);
+    video["media_type"] = json!(2);
+    video["video_duration"] = json!(4.6);
+    video["video_versions"] =
+        json!([{"type": 101, "url": format!("https://cdn.example/{pk}.mp4")}]);
+    video
+}
+
+/// What the people, stories and posts queries answer, and what follows do.
+fn people_data(world: &mut World, name: &str, variables: &Value) -> Value {
+    use crate::api;
+    let target = variables["target_user_id"].as_str().unwrap_or_default();
+    match name {
+        n if n == api::TOPSEARCH.name => {
+            let query = variables["data"]["query"].as_str().unwrap_or_default();
+            let users: Vec<Value> = ["5000", "5001"]
+                .iter()
+                .map(|pk| made_up_user(pk, &world.follows))
+                .filter(|user| user["username"].as_str().unwrap_or("").contains(query))
+                .map(|user| json!({"position": 0, "user": user}))
+                .collect();
+            json!({"xdt_api__v1__fbsearch__topsearch_connection": {"users": users,
+                "places": [], "hashtags": []}})
+        }
+        n if n == api::HOVER_CARD.name => {
+            let pk = variables["userID"].as_str().unwrap_or_default();
+            json!({"xig_user_by_igid_v2": {"id": pk,
+                "user_dict": made_up_user(pk, &world.follows)}})
+        }
+        n if n == api::FOLLOW.name => {
+            world.follows.insert(target.to_owned());
+            json!({"xdt_create_friendship": {"friendship_status": {"following": true}}})
+        }
+        n if n == api::UNFOLLOW.name => {
+            world.follows.remove(target);
+            json!({"xdt_destroy_friendship": {"friendship_status": {"following": false}}})
+        }
+        n if n == api::FOLLOW_REQUESTS.name => {
+            let mut dan = made_up_user("5001", &world.follows);
+            dan.as_object_mut()
+                .expect("a user")
+                .remove("friendship_status");
+            json!({"xdt_friendships_pending_users": {"users": {
+                "edges": [{"node": dan}], "page_info": {"has_next_page": false}}}})
+        }
+        n if n == api::STORY_TRAY.name => {
+            json!({"xdt_api__v1__feed__reels_tray": {"broadcasts": [], "tray": [
+                {"__typename": "XDTReelDict", "id": "5000", "reel_type": "user_reel",
+                 "latest_reel_media": 1_797_000_600, "seen": 0,
+                 "user": made_up_user("5000", &world.follows)}]}})
+        }
+        n if n == api::STORIES.name => {
+            let wanted = variables["reel_ids_arr"][0].as_str().unwrap_or_default();
+            let reels: Vec<Value> = (wanted == "5000")
+                .then(|| {
+                    let mut later = video("801", 1_797_000_600);
+                    later["expiring_at"] = json!(1_797_087_000);
+                    let mut first = photo("800", 1_797_000_000);
+                    first["expiring_at"] = json!(1_797_086_400);
+                    json!({"id": "5000", "reel_type": "user_reel",
+                        "user": {"pk": "5000", "id": "5000", "username": "carol_test"},
+                        "items": [later, first]})
+                })
+                .into_iter()
+                .collect();
+            json!({"xdt_api__v1__feed__reels_media": {"reels_media": reels,
+                "unviewable_authors_infos": []}})
+        }
+        n if n == api::PROFILE_POSTS.name => {
+            let first_page = variables["after"].is_null();
+            let edges: Vec<Value> = if first_page && variables["username"] == "carol_test" {
+                let mut album = photo("900", 1_796_000_000);
+                album["media_type"] = json!(8);
+                album["caption"] = json!({"text": "A day out", "pk": "1"});
+                album["carousel_media"] = json!([photo("901", 0), video("902", 0)]);
+                vec![
+                    json!({"node": album, "cursor": null}),
+                    json!({"node": photo("903", 1_795_000_000), "cursor": null}),
+                ]
+            } else {
+                Vec::new()
+            };
+            json!({"xdt_api__v1__feed__user_timeline_graphql_connection": {"edges": edges,
+                "page_info": {"has_next_page": first_page, "end_cursor": "c1"}}})
+        }
+        _ => json!({}),
     }
 }
