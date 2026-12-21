@@ -499,3 +499,41 @@ async fn a_message_waits_for_a_sleeping_phone() {
     setup.fake.sleep(false);
     setup.said(str::is_empty).await;
 }
+
+#[tokio::test]
+async fn who_a_conversation_is_with_is_blocked_and_it_is_deleted_on_the_phone() {
+    let fake = Fake::start().await;
+    fake.have(with_ann("7"));
+    let setup = Setup::paired(fake).await;
+    let people = setup.network.people().expect("people");
+    let ann = people
+        .person_of_chat("a", "a:7")
+        .await
+        .unwrap()
+        .expect("Ann");
+    assert_eq!((ann.user.as_str(), ann.name.as_str()), ("2", "Ann"));
+    assert_eq!(ann.phones, ["+15550101"]);
+    assert_eq!(ann.actions, [crm_chat_core::PersonAction::Block]);
+    assert_eq!(people.person_chat("a", "2").await.unwrap().id, "a:7");
+    assert!(people.find_people("a", "+1555").await.is_err());
+
+    let ann = people
+        .relate("a", "2", crm_chat_core::PersonAction::Block, "")
+        .await
+        .unwrap();
+    assert_eq!(ann.relation, crm_chat_core::Relation::Blocked);
+    let ann = people
+        .relate("a", "2", crm_chat_core::PersonAction::Unblock, "")
+        .await
+        .unwrap();
+    assert_eq!(ann.relation, crm_chat_core::Relation::None);
+    let asked: Vec<wire::UpdateConversation> = setup.fake.asked(Action::UpdateConversation);
+    let codes: Vec<i32> = asked.iter().map(|one| one.action).collect();
+    assert_eq!(codes, [7, 9]);
+
+    let deletes = setup.network.delete_chats().expect("deleteChat");
+    assert!(deletes.delete_chat("a", "a:7", true).await.is_err());
+    deletes.delete_chat("a", "a:7", false).await.unwrap();
+    let asked: Vec<wire::UpdateConversation> = setup.fake.asked(Action::UpdateConversation);
+    assert_eq!(asked[2].change.as_ref().unwrap().folder, Some(3));
+}

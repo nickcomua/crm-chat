@@ -94,6 +94,21 @@ pub fn chat(hub_chat: &mut Chat, conversation: &wire::Conversation) {
         "sim": sim.map(|sim| [sim.kind, sim.number]),
         "rcs": conversation.kind == 2,
     });
+    let others: Vec<&wire::Person> = conversation
+        .people
+        .iter()
+        .filter(|person| !person.is_me)
+        .collect();
+    if let (false, [other]) = (conversation.group, others.as_slice()) {
+        let id = other.id.clone().unwrap_or_default();
+        let number = if other.shown_number.is_empty() {
+            id.number
+        } else {
+            other.shown_number.clone()
+        };
+        hub_chat.extra["with"] = json!({ "id": id.id, "number": number, "name": name(other) });
+    }
+    hub_chat.extra["blocked"] = json!(folder == 6);
 }
 
 /// The person id this account writes under in a chat.

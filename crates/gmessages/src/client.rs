@@ -13,12 +13,12 @@ use crm_chat_account_kit::{
     async_trait, Accounts, Client, DeleteScope, End, Features, Hub, Identity, LoginDesk, OutFile,
     Outgoing, Protocol, Sent,
 };
-use crm_chat_core::{Activity, MediaKind};
+use crm_chat_core::{Activity, MediaKind, Person, PersonAction, Relation};
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::Browser;
 use futures::StreamExt;
 use prost::Message as _;
-use serde_json::Value;
+use serde_json::{json, Value};
 use tokio::sync::oneshot;
 
 use crate::convert::{self, State};
@@ -69,6 +69,12 @@ static FEATURES: Features = Features {
     archive: true,
     read_receipts: true,
     delivery_receipts: true,
+    // Into the phone's Deleted folder, as its own "Delete" does.
+    delete_chat: true,
+    // Who a conversation is with, and blocking them on the phone. Finding
+    // numbers and starting conversations is not here yet
+    // (docs/plans/networks-features.md).
+    people: true,
     ..Features::NONE
 };
 
@@ -972,6 +978,99 @@ impl Client for Phone {
         .await
     }
 
+    /// The phone's "Delete": the conversation goes to its Deleted folder,
+    /// for this phone only.
+    async fn delete_chat(&self, chat: &str, everyone: bool) -> Result<()> {
+        if everyone {
+            return Err(Error::new(
+                "A text conversation is deleted on your phone only",
+            ));
+        }
+        self.change(wire::UpdateConversation {
+            change: Some(wire::Change {
+                conversation: chat.to_owned(),
+                folder: Some(3),
+            }),
+            action: 0,
+            conversation: chat.to_owned(),
+        })
+        .await
+    }
+
+    async fn find_people(&self, _: &str) -> Result<Vec<Person>> {
+        Err(Error::new(
+            "Finding numbers is not here yet: start the conversation on your phone",
+        ))
+    }
+
+    async fn person(&self, user: &str) -> Result<Person> {
+        let row = self
+            .with(user)?
+            .ok_or_else(|| Error::new("There is no conversation with them here"))?;
+        let with = &row.extra["with"];
+        let text = |key: &str| with[key].as_str().unwrap_or_default().to_owned();
+        let blocked = row.extra["blocked"] == true;
+        let number = text("number");
+        Ok(Person {
+            user: user.to_owned(),
+            name: text("name"),
+            phones: if number.is_empty() {
+                Vec::new()
+            } else {
+                vec![number]
+            },
+            relation: if blocked {
+                Relation::Blocked
+            } else {
+                Relation::None
+            },
+            actions: vec![if blocked {
+                PersonAction::Unblock
+            } else {
+                PersonAction::Block
+            }],
+            chat_id: (!row.left).then_some(row.id),
+            ..Person::default()
+        })
+    }
+
+    async fn user_of_chat(&self, chat: &str) -> Result<Option<String>> {
+        let row = self.hub.find_chat(chat)?.filter(|row| !row.group);
+        Ok(row.and_then(|row| row.extra["with"]["id"].as_str().map(str::to_owned)))
+    }
+
+    /// Blocks the number on the phone, from its conversation, as the
+    /// conversation's own "Block" does; unblocking undoes it.
+    async fn relate(&self, user: &str, action: PersonAction, _: &str) -> Result<Person> {
+        let code = match action {
+            PersonAction::Block => 7,
+            PersonAction::Unblock => 9,
+            _ => return Err(Error::new("Only blocking is done about a number")),
+        };
+        let row = self
+            .with(user)?
+            .ok_or_else(|| Error::new("There is no conversation with them here"))?;
+        self.change(wire::UpdateConversation {
+            change: None,
+            action: code,
+            conversation: row.id.clone(),
+        })
+        .await?;
+        let blocked = action == PersonAction::Block;
+        self.hub.chat(&row.id, |row| {
+            row.extra["blocked"] = json!(blocked);
+            row.left = blocked;
+        })?;
+        self.person(user).await
+    }
+
+    async fn person_chat(&self, user: &str) -> Result<String> {
+        let row = self.with(user)?.filter(|row| !row.left);
+        row.map(|row| row.id).ok_or_else(|| {
+            Error::new("Write to them first from your phone: this app starts no conversations yet")
+        })
+    }
+
     async fn history(&self, chat: &str, before: Option<&Message>) -> Result<bool> {
         let since = match before {
             Some(_) => None,
@@ -1043,6 +1142,15 @@ impl Client for Phone {
 }
 
 impl Phone {
+    /// The one-to-one conversation with someone, also a blocked one.
+    fn with(&self, user: &str) -> Result<Option<crm_chat_account_kit::model::Chat>> {
+        Ok(self
+            .hub
+            .chats()?
+            .into_iter()
+            .find(|row| !row.group && row.extra["with"]["id"] == user))
+    }
+
     async fn change(&self, change: wire::UpdateConversation) -> Result<()> {
         self.awake().await?;
         let answer: wire::Success1 = self.ask(Action::UpdateConversation, &change).await?;
