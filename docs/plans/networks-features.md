@@ -12,14 +12,14 @@ telling the author, stories stay off.
 
 | Network | Capability | Status |
 |---|---|---|
-| Discord | deleteChat | yes: closes a DM or leaves a group DM, for this account only (Discord has no deleting for both) |
+| Discord | deleteChat | yes, checked live (DM closed and opened again): closes a DM or leaves a group DM, for this account only (Discord has no deleting for both) |
 | Discord | archive | no: Discord has no archive |
-| Discord | mute | yes: the DM's notification override, as the web client sets it |
+| Discord | mute | yes, checked live (muted, unmuted, seen from a fresh login): the DM's notification override, as the web client sets it |
 | Discord | pinChats | later: Discord's private-channel ordering is client-side only; would be this device's own |
-| Discord | markUnread | yes: a manual ack just before the newest message, as the web client's "Mark Unread" |
+| Discord | markUnread | yes, checked live: a manual ack just before the newest message, as the web client's "Mark Unread" |
 | Discord | requests | later: incoming friend requests are listed by `people_asking`; message requests (spam inbox) are not modelled yet |
 | Discord | groupAdmin | yes (was there): group DMs |
-| Discord | people | yes: find among friends and known users, profile, add friend / accept / decline / cancel / remove, block / unblock, open a DM. Friend requests are sent only on a tap, as the web client sends them (`PUT /users/@me/relationships/{id}` with its "User Profile" context) |
+| Discord | people | yes: find among friends and known users, profile, add friend / accept / decline / cancel / remove, block / unblock, open a DM. Friend requests are sent only on a tap, as the web client sends them (`PUT /users/@me/relationships/{id}` with its "User Profile" context). Checked live: the profile popout. Not checked live: friend requests and blocking (the spare accounts are already friends; unfriending them to test was not worth the account-flag risk) |
 | Discord | matchContacts | no: Discord's contact sync is phone-app only and a known account-flag trigger |
 | Discord | profilePhotos | yes: the current avatar at 1024 px (Discord keeps no older ones) |
 | Discord | stories | no: Discord has none |
