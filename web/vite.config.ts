@@ -175,7 +175,34 @@ export const appleEmoji = (): Plugin => {
   }
 }
 
-export default defineConfig({
+// `CRM_CHAT_DEVTOOLS=1 vite`: Effect UI's inspector overlay, and its MCP server
+// at http://127.0.0.1:4774/mcp, which reads the app's state and sends it
+// messages without a browser driver (web/README.md). A number above 1 is the
+// server's port instead. Off by default: it has no token, and the state holds
+// the open account's chats.
+async function devTools() {
+  const port = Number(process.env.CRM_CHAT_DEVTOOLS ?? 0)
+  if (!(port >= 1)) {
+    return []
+  }
+  const { DevToolsVite } = await import('@effect/ui-devtools/node')
+  const address = `127.0.0.1:${port > 1 ? port : 4774}`
+  const allow: Plugin = {
+    name: 'devtools-csp',
+    // index.html lets the page connect only to what the app needs.
+    transformIndexHtml: html =>
+      html.replace(
+        "connect-src 'self'",
+        `connect-src 'self' ws://${address} http://${address}`,
+      ),
+  }
+  return [
+    allow,
+    DevToolsVite.plugin({ dispatch: true, ...(port > 1 ? { port } : {}) }),
+  ]
+}
+
+export default defineConfig(async () => ({
   // `nix build .#website-pages` sets CRM_CHAT_BASE to the GitHub Pages path
   // (/crm-chat/). The desktop shell, `vite dev` and `vite preview` serve the
   // site at the root.
@@ -190,6 +217,7 @@ export default defineConfig({
     devPushWorkerPlugin(),
     appleEmoji(),
     tailwindcss(),
+    ...(await devTools()),
   ],
   optimizeDeps: {
     entries: ['src/entry.ts'],
@@ -215,4 +243,4 @@ export default defineConfig({
       },
     },
   },
-})
+}))
