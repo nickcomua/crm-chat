@@ -1,3 +1,5 @@
+// main.ts first: the page's modules import each other.
+import './main'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import { UiStruct } from 'effect/ui'
@@ -16,7 +18,6 @@ import {
   EditMessage,
   FirstMessage,
   FollowForward,
-  Forward,
   LoadAround,
   LoadChatProfile,
   LoadCustomEmoji,
@@ -43,6 +44,7 @@ import {
   StoreSettings,
 } from './commands'
 import { EmojiField } from './emojiField'
+import { ForwardAcross, WatchForward } from './forward'
 import { SwipeGestures } from './gestures'
 import { LoadMembership } from './join'
 import {
@@ -67,6 +69,7 @@ import {
 import { adjacentTrack } from './player'
 import { RecordButton } from './recordButton'
 import { PlayRoundVideo } from './roundVideo'
+import { LoadShelf } from './stickerShelf'
 import { ForwardTarget } from './telegram'
 import { albumLayout, rowsOf } from './threadView'
 import { RecordVideo } from './videoRecorder'
@@ -440,25 +443,29 @@ test('selected messages forward to the chat picked, which opens', () => {
       .resolve(ListSavedMessages, Message.ListedSavedMessages(savedChat))
       .send(Message.ChoseForwardChat({ chatId: 'a:2' }))
       .resolve(LoadHistory, Message.LoadedHistory({ id: 'a:2', lines: [] }))
-    expect(pendingArgs(s, 'Forward')).toEqual([
+    expect(pendingArgs(s, 'ForwardAcross')).toMatchObject([
       {
-        accountId: 'a',
-        fromChatId: 'a:1',
-        messageIds: ['1048576', '2097152'],
-        toChatId: 'a:2',
+        job: 'f1',
+        from: { accountId: 'a', chatId: 'a:1' },
+        to: { accountId: 'a', chatId: 'a:2' },
+        lines: [{ id: '1048576' }, { id: '2097152' }],
       },
     ])
     expect(Option.getOrUndefined(s.model.maybeOpenChatId)).toBe('a:2')
     expect(Option.isNone(s.model.selection)).toBe(true)
     s.resolve(
-      Forward,
-      Message.Forwarded({
-        chatId: 'a:2',
-        lines: [
+      ForwardAcross,
+      Message.FinishedForward({
+        job: 'f1',
+        sent: [
           line('3', 'Hello there', { mine: true, forward: { from: 'Ann' } }),
         ],
+        failed: [],
       }),
-    )
+    ).resolve(WatchForward, Message.GotForwardStage({ job: 'f1' }))
+    // It shows in the chat it opened: nothing more to say.
+    expect(s.model.forwards).toEqual([])
+    expect(s.model.notice).toBe('')
     expect(
       s.model.faces.find(item => item.id === 'a:2')?.lines[0]?.forward?.from,
     ).toBe('Ann')
@@ -871,6 +878,10 @@ test('the sticker panel loads the packs and sends a sticker', () => {
     s.given(openAnn)
       .send(Message.ClickedEmoji())
       .send(Message.ClickedComposerTab({ tab: 'Stickers' }))
+      .resolve(
+        LoadShelf,
+        Message.LoadedShelf({ shelf: { saved: [], recent: [] } }),
+      )
       .resolve(
         LoadStickers,
         Message.LoadedStickers({

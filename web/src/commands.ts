@@ -9,6 +9,7 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import { Command } from 'effect/ui'
 
+import { sendAnySticker } from './across'
 import { ForwardInfo, MediaKind, Reaction, SharedTab } from './chatFace'
 import { Message } from './message'
 import {
@@ -31,7 +32,6 @@ import {
   desktopFailure,
   editMessage,
   firstMessage,
-  forwardMessages,
   forwardTarget,
   kindForFile,
   lineFrom,
@@ -52,7 +52,6 @@ import {
   searchChats,
   searchMessages,
   sendAlbum,
-  sendSticker,
   setArchived,
   setAutoDelete,
   setChatRead,
@@ -330,34 +329,6 @@ export const Translate = Command.make(
       Effect.match({
         onSuccess: text => Message.Translated({ key, text }),
         onFailure: () => Message.Translated({ key, text: 'failed' }),
-      }),
-    ),
-)
-
-export const Forward = Command.make(
-  'Forward',
-  {
-    args: {
-      accountId: Schema.String,
-      fromChatId: Schema.String,
-      messageIds: Schema.Array(Schema.String),
-      toChatId: Schema.String,
-    },
-  },
-  ({ accountId, fromChatId, messageIds, toChatId }) =>
-    Effect.tryPromise(() =>
-      forwardMessages(accountId, fromChatId, messageIds, toChatId),
-    ).pipe(
-      Effect.match({
-        onSuccess: messages =>
-          Message.Forwarded({
-            chatId: toChatId,
-            lines: messages
-              .map(lineFrom)
-              .filter(showable)
-              .map(line => ({ ...line, sending: true })),
-          }),
-        onFailure: failure,
       }),
     ),
 )
@@ -765,7 +736,7 @@ export const SendSticker = Command.make(
   },
   ({ accountId, chatId, sticker, replyTo }) =>
     Effect.tryPromise(() =>
-      sendSticker(accountId, chatId, sticker, replyTo),
+      sendAnySticker(accountId, chatId, { accountId, sticker }, replyTo),
     ).pipe(
       Effect.match({
         onSuccess: message =>

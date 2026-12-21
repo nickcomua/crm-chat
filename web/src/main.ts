@@ -41,6 +41,12 @@ import {
 
 export { fileKey }
 import { encryptedChat } from './accountTrouble'
+import {
+  ForwardPicker,
+  ForwardRun,
+  ShelfState,
+  emptyShelfState,
+} from './across'
 import { ActivityState, noActivity, received } from './activity'
 import { AttachMenuState } from './attach'
 import * as Attach from './attachMenu'
@@ -55,6 +61,7 @@ import * as Deleted from './deleted'
 import { deletedPanel } from './deletedView'
 import * as Details from './details'
 import { diag } from './diag'
+import * as Forward from './forward'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
 import {
@@ -66,6 +73,7 @@ import {
 import * as LinkMedia from './linkMediaUpdates'
 import { Login, LoginMethod } from './login'
 import { loginScreen } from './loginView'
+import { isLottie } from './lottie'
 import { mediaViewer, viewerItems } from './mediaView'
 import { AudioTrack, Message, Secret } from './message'
 import {
@@ -92,6 +100,7 @@ import { ScheduleState, initialSchedule } from './scheduled'
 import { SendOptions } from './sendOptions'
 import * as SenderSearch from './senderSearch'
 import { chatShell, folderTabs, loadingShell } from './shellView'
+import * as Shelf from './stickerShelf'
 import {
   Account,
   MessageActions,
@@ -368,14 +377,11 @@ export const Model = Schema.Struct({
   selection: Schema.Option(
     Schema.Struct({ chatId: Schema.String, ids: Schema.Array(Schema.String) }),
   ),
-  // The chat picker for forwarding.
-  forward: Schema.Option(
-    Schema.Struct({
-      fromChatId: Schema.String,
-      messageIds: Schema.Array(Schema.String),
-      query: Schema.String,
-    }),
-  ),
+  // The chat picker for forwarding, the messages on their way to each chat
+  // picked, and how many such runs there have been (forward.ts).
+  forward: Schema.Option(ForwardPicker),
+  forwards: Schema.Array(ForwardRun),
+  forwardCount: Schema.Number,
   // The delete dialog: which messages, and whether for everyone.
   deleting: Schema.Option(
     Schema.Struct({
@@ -401,6 +407,8 @@ export const Model = Schema.Struct({
     recent: Schema.Array(StickerItem),
     tab: Schema.String,
   }),
+  // The app's own stickers, and the other accounts' (stickerShelf.ts).
+  shelf: ShelfState,
   // A sticker pack opened from a sticker; its stickers once loaded.
   pack: Schema.Option(
     Schema.Struct({
@@ -615,6 +623,17 @@ const selectAccount = (
       ...leftChat,
       audio: Option.none(),
       viewer: Option.none(),
+      // The panel's packs are the account's: another one's load anew.
+      ...(id === $.model.selectedAccountId
+        ? {}
+        : {
+            stickers: {
+              status: 'Idle' as const,
+              packs: [],
+              recent: [],
+              tab: 'recent',
+            },
+          }),
     }),
   )
 
@@ -1445,7 +1464,7 @@ export const autoFile = (media: Media): WantedFile | undefined => {
         : thumb
     case 'sticker':
       // Animated (Lottie) stickers show their still thumbnail.
-      return media.mime === 'application/x-tgsticker'
+      return isLottie(media.mime)
         ? thumb && { ...thumb, mime: 'image/webp' }
         : { fileId: media.fileId, mime: media.mime }
     case 'voice':
@@ -1526,7 +1545,7 @@ const lineFiles = (lines: ReadonlyArray<ChatLine>) =>
       : [
           autoFile(line.media),
           // An animated sticker plays from its TGS file once it is here.
-          line.media.mime === 'application/x-tgsticker'
+          isLottie(line.media.mime)
             ? { fileId: line.media.fileId, mime: line.media.mime }
             : undefined,
         ]),
@@ -2853,15 +2872,14 @@ const loggedOut = (
 /** An opened pack plays its stickers: their TGS files and their stills. */
 const packFiles = (stickers: ReadonlyArray<StickerItem>) =>
   stickers.flatMap(sticker =>
-    sticker.mime === 'application/x-tgsticker'
+    isLottie(sticker.mime)
       ? [stickerFile(sticker), { fileId: sticker.fileId, mime: sticker.mime }]
       : [stickerFile(sticker)],
   )
 
 /** The sticker file a panel or pack shows: a still for animated ones. */
 export const stickerFile = (sticker: StickerItem): WantedFile =>
-  sticker.mime === 'application/x-tgsticker' &&
-  sticker.thumbFileId !== undefined
+  isLottie(sticker.mime) && sticker.thumbFileId !== undefined
     ? { fileId: sticker.thumbFileId, mime: 'image/webp' }
     : { fileId: sticker.fileId, mime: sticker.mime }
 
@@ -2877,6 +2895,17 @@ const loadStickerPanel = (
     model.stickers.status === 'Loaded'
   ) {
     return $
+  }
+  // A network without stickers of its own still sends the others'.
+  if (!canHere(model, 'stickers')) {
+    return $.evolve({
+      stickers: {
+        status: 'Loaded' as const,
+        packs: [],
+        recent: [],
+        tab: 'recent',
+      },
+    })
   }
   return $.evolve({
     stickers: stickers => ({ ...stickers, status: 'Loading' as const }),
@@ -2894,7 +2923,7 @@ const showStickerTab = (
   }
   const pack = model.stickers.packs.find(known => known.id === tab)
   if (pack === undefined) {
-    return $
+    return Shelf.showOtherTab($, tab, { loadFiles, replyFor })
   }
   if (pack.stickers.length > 0) {
     return loadFiles($, model.selectedAccountId, pack.stickers.map(stickerFile))
@@ -4864,6 +4893,7 @@ export const update = AppDef.update({
         fromChatId: chatId,
         messageIds: messageIds.filter(isServerId),
         query: '',
+        picked: [],
       }),
     })
     // The picker offers Saved Messages, which the list lacks until
@@ -4879,41 +4909,10 @@ export const update = AppDef.update({
       ? next
       : next.run(ListSavedMessages.make({ accountId: model.selectedAccountId }))
   },
-  UpdatedForwardQuery: ($, { value }) =>
-    $.evolve({
-      forward: forward =>
-        Option.map(forward, current => ({ ...current, query: value })),
-    }),
-  // Forwarding opens the chat it went to, as Telegram does.
-  ChoseForwardChat: ($, { chatId }) => {
-    const { model } = $
-    if (Option.isNone(model.forward)) {
-      return $
-    }
-    const { fromChatId, messageIds } = model.forward.value
-    const next = openChatStep(
-      $.evolve({ forward: Option.none(), selection: Option.none() }),
-      chatId,
-    )
-    return model.fixturePreview ||
-      model.selectedAccountId === '' ||
-      messageIds.length === 0
-      ? next
-      : next.run(
-          Commands.Forward.make({
-            accountId: model.selectedAccountId,
-            fromChatId,
-            messageIds,
-            toChatId: chatId,
-          }),
-        )
-  },
-  ClosedForward: $ => $.evolve({ forward: Option.none() }),
-  Forwarded: ($, { chatId, lines }) =>
-    lines.reduce<Component.Step<Model, Message, never>>(
-      (step, line) => sentLine(step, chatId, line, undefined),
-      $,
-    ),
+  ...Forward.forwardHandlers({
+    openChat: openChatStep,
+    sentLine: (step, chatId, line) => sentLine(step, chatId, line, undefined),
+  }),
   SentAlbum: ($, { id, lines, localUrls }) =>
     lines.reduce<Component.Step<Model, Message, never>>(
       (step, line, index) =>
@@ -5199,7 +5198,7 @@ export const update = AppDef.update({
   },
   ClickedComposerTab: ($, { tab }) => {
     const next = $.evolve({ composerTool: tab })
-    return tab === 'Stickers' ? loadStickerPanel(next) : next
+    return tab === 'Stickers' ? loadStickerPanel(Shelf.openShelf(next)) : next
   },
   ClickedEmojiChoice: ($, { emoji }) => {
     const recentEmoji = [
@@ -5282,6 +5281,7 @@ export const update = AppDef.update({
       ? loadFiles(next, accountId, emoji.flatMap(customEmojiFiles))
       : next
   },
+  ...Shelf.shelfHandlers({ loadFiles, replyFor }),
   ClickedOpenPack: ($, { setId }) => {
     const { model } = $
     const known = model.stickers.packs.find(
@@ -5671,9 +5671,12 @@ export const initialModel: Model = {
   messageMenu: Option.none(),
   selection: Option.none(),
   forward: Option.none(),
+  forwards: [],
+  forwardCount: 0,
   deleting: Option.none(),
   chatMenu: Option.none(),
   stickers: { status: 'Idle', packs: [], recent: [], tab: 'recent' },
+  shelf: emptyShelfState,
   pack: Option.none(),
   translations: {},
   shownEarlier: [],
@@ -5932,7 +5935,8 @@ export const view = (h: Html.H<Message>, model: Model) =>
             Overlays.deleteDialog(model, h),
             Overlays.deleteChatDialog(model, h),
             Overlays.logOutDialog(model, h),
-            Overlays.forwardPicker(model, h),
+            Forward.forwardPicker(model, h),
+            Forward.forwardTray(model, h),
             Overlays.packDialog(model, h),
             Overlays.settingsDialog(model, h),
             Overlays.firstLoadDialog(model, h),

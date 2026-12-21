@@ -22,7 +22,7 @@ import {
   showInChatIcon,
 } from './icons'
 import { withLinkItems } from './linkMedia'
-import { PlayLottie } from './lottie'
+import { PlayLottie, isLottie } from './lottie'
 import { type Model, customEmojiShown } from './main'
 import { Message } from './message'
 import { accountOfChat } from './networks'
@@ -749,7 +749,7 @@ export const animatedSticker = (
   media: { readonly fileId: number; readonly mime: string },
   h: Html.H<Message>,
 ) => {
-  if (media.mime !== 'application/x-tgsticker') {
+  if (!isLottie(media.mime)) {
     return null
   }
   const src = loaded(model, media.fileId)

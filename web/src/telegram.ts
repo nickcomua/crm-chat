@@ -442,7 +442,7 @@ export const reschedule = async (
   })
 }
 
-const messagesFrom = (value: unknown): Array<TdMessage> =>
+export const messagesFrom = (value: unknown): Array<TdMessage> =>
   Array.isArray(value)
     ? value.flatMap(item => Option.toArray(decodeMessage(item)))
     : []
@@ -456,21 +456,6 @@ export const editMessage = async (
 ): Promise<TdMessage> =>
   messageOrFail(
     await accountCall(id, 'edit_message', { chatId, messageId, text }),
-  )
-
-/** Forwards messages to another chat of the account. */
-export const forwardMessages = async (
-  id: string,
-  fromChatId: string,
-  messageIds: ReadonlyArray<string>,
-  toChatId: string,
-): Promise<Array<TdMessage>> =>
-  messagesFrom(
-    await accountCall(id, 'forward_messages', {
-      fromChatId,
-      messageIds,
-      toChatId,
-    }),
   )
 
 /** Adds or removes this account's reaction on a message. */
@@ -940,6 +925,8 @@ export const StickerItem = Schema.Struct({
   fileId: Schema.Number,
   thumbFileId: Schema.optional(Schema.Number),
   emoji: Schema.String,
+  // What its network calls it, to search by.
+  name: Schema.optional(Schema.String),
   mime: Schema.String,
   width: Schema.Number,
   height: Schema.Number,
@@ -1002,23 +989,6 @@ export const setStickerPackInstalled = async (
 ): Promise<void> => {
   await accountCall(id, 'set_sticker_pack_installed', { setId, installed })
 }
-
-/** Sends a sticker, as a reply when `replyTo` is a message id. */
-export const sendSticker = async (
-  id: string,
-  chatId: string,
-  sticker: StickerItem,
-  replyTo?: string,
-): Promise<TdMessage> =>
-  messageOrFail(
-    await accountCall(
-      id,
-      'send_sticker',
-      replyTo === undefined
-        ? { chatId, sticker }
-        : { chatId, sticker, replyTo },
-    ),
-  )
 
 /** Width, height and duration the browser can read from a chosen file. */
 const measure = async (

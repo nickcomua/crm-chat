@@ -95,13 +95,14 @@ const telegramOnly = UiStruct.evolve(both, {
 const rows = HtmlLocator.role('listitem')
 
 describe('the network table', () => {
-  test('Telegram has every feature, Discord enables voice, the rest start with none', () => {
+  test('Telegram has every feature, Discord enables voice, the rest start without them', () => {
     expect(can('telegram', 'polls')).toBe(true)
     expect(can('telegram', 'ghost')).toBe(true)
     expect(can('discord', 'voice')).toBe(true)
     for (const network of NETWORKS.filter(known => known !== 'telegram')) {
       expect(can(network, 'polls')).toBe(false)
-      expect(can(network, 'stickers')).toBe(false)
+      // A server's stickers are Discord's packs.
+      expect(can(network, 'stickers')).toBe(network === 'discord')
     }
   })
 
