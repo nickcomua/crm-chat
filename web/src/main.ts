@@ -42,9 +42,13 @@ import {
 export { fileKey }
 import { encryptedChat } from './accountTrouble'
 import { ActivityState, noActivity, received } from './activity'
+import { AttachMenuState } from './attach'
+import * as Attach from './attachMenu'
 import { PlayAudio } from './audioPlayer'
 import * as Backup from './backup'
 import { BackupDialog, BackupState } from './backupSchema'
+import { CameraState } from './camera'
+import * as Camera from './cameraView'
 import * as Clone from './cloneLogin'
 import { CloneDialog } from './cloneLoginSchema'
 import * as Commands from './commands'
@@ -55,6 +59,9 @@ import * as Details from './details'
 import { diag } from './diag'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
+import { LibraryState, initialLibrary } from './library'
+import * as Library from './libraryUpdates'
+import { libraryDialog } from './libraryView'
 import {
   LinkMediaState,
   initialLinkMedia,
@@ -81,6 +88,7 @@ import {
   listsSlowly,
   networkName,
 } from './networks'
+import { NowPlaying } from './nowPlaying'
 import * as Overlays from './overlays'
 import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
 import { PollState, initialPolls } from './poll'
@@ -89,6 +97,8 @@ import { type CustomShown, customEmojiIds, markdownOf } from './richText'
 import * as Scheduling from './schedule'
 import { ScheduleState, initialSchedule } from './scheduled'
 import { SendOptions } from './sendOptions'
+import { SendPreviewState, batchesOf } from './sendPreview'
+import * as SendPreview from './sendPreviewView'
 import * as SenderSearch from './senderSearch'
 import { chatShell, folderTabs, loadingShell } from './shellView'
 import { LOGIN_KEYS, givesKeys, takesKeys } from './slackLogin'
@@ -172,6 +182,14 @@ type Player = typeof Player.Type
 
 export const Model = Schema.Struct({
   login: Login,
+  // The composer's attach menu (attachMenu.ts).
+  attachMenu: AttachMenuState,
+  // Taking a photo or video (cameraView.ts), and the files about to be sent
+  // with their caption (sendPreviewView.ts).
+  camera: CameraState,
+  sendPreview: SendPreviewState,
+  // The music library (library.ts).
+  library: LibraryState,
   // Polls: ticks before Vote, the new-poll dialog (pollView.ts).
   polls: PollState,
   // The Send button's menu, the schedule picker and a chat's scheduled
@@ -208,6 +226,9 @@ export const Model = Schema.Struct({
   // even when the page's draft looks unchanged (typed and sent before the
   // page drew the typing, it went from '' to '' again).
   draftTaken: Schema.Number,
+  // Times the composer was asked to take the focus: a message was chosen to
+  // answer or edit (composerFocus.ts).
+  composerFocus: Schema.Number,
   maybeOpenChatId: Schema.Option(Schema.String),
   menuOpen: Schema.Boolean,
   headerMenuOpen: Schema.Boolean,
@@ -614,10 +635,23 @@ const selectAccount = (
       maybeOpenChatId: Option.none(),
       ...closedMenus,
       ...leftChat,
-      audio: Option.none(),
+      // Another account's message stops; the library's song plays on.
+      audio: audio =>
+        Option.filter(audio, ({ track }) => Library.isSong(track)),
       viewer: Option.none(),
     }),
   )
+
+/** Opens a chat of any account, with that account selected. */
+const openAnyChat = (
+  $: Component.Step<Model, Message, never>,
+  id: string,
+): Component.Step<Model, Message, never> => {
+  const owner = accountOfChat($.model.accounts, id)
+  return owner === undefined || owner.id === $.model.selectedAccountId
+    ? openChatStep($, id)
+    : openChatStep(selectAccount($, owner.id), id)
+}
 
 /** What belongs to the open chat and goes when another one opens. */
 const leftChat = {
@@ -946,6 +980,8 @@ export const SendMedia = Command.make(
       waveform: Schema.optional(Schema.Array(Schema.Number)),
       side: Schema.optional(Schema.Number),
       still: Schema.optional(Schema.instanceOf(Blob)),
+      // Files picked together go out in their order (upload.ts).
+      batch: Schema.optional(Schema.String),
     },
   },
   ({
@@ -959,6 +995,7 @@ export const SendMedia = Command.make(
     waveform,
     side,
     still,
+    batch,
   }) =>
     Effect.tryPromise(() =>
       sendMedia(accountId, chatId, kind, file, caption, replyTo, {
@@ -966,6 +1003,7 @@ export const SendMedia = Command.make(
         waveform,
         side,
         still,
+        batch,
       }),
     ).pipe(
       Effect.map(message =>
@@ -1768,9 +1806,6 @@ const retryReads = (
           unsent.filter(read => read.accountId !== accountId),
       }).run(...reads.map(read => MarkRead.make({ ...read, retry: true })))
 }
-// Telegram's albums hold at most ten photos and videos.
-const ALBUM_MAX = 10
-
 /** The message the composer answers in a chat, if any. */
 const replyFor = (model: Model, chatId: string): string | undefined =>
   Option.getOrUndefined(
@@ -1779,6 +1814,104 @@ const replyFor = (model: Model, chatId: string): string | undefined =>
       reply => reply.messageId,
     ),
   )
+
+let batches = 0
+
+/**
+ * Sends picked files to a chat in the order they were picked, each as its
+ * type says: photos and videos together as albums where the network has
+ * them (Telegram, Discord), else one after another. The caption, and the
+ * message answered, go with the first.
+ */
+const sendFiles = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  files: ReadonlyArray<File>,
+  caption: string,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  const replyTo = replyFor(model, chatId)
+  const accountId = model.selectedAccountId
+  batches += 1
+  const batch = String(batches)
+  const parts = batchesOf(files, {
+    albums: canHere(model, 'albums'),
+    visual: file => {
+      const kind = kindForFile(file)
+      return kind === 'photo' || kind === 'video'
+    },
+  })
+  return $.evolve({ draft: '', error: '', reply: Option.none() }).run(
+    ...parts.map((part, index) => {
+      const first = {
+        accountId,
+        chatId,
+        caption: index === 0 ? caption : '',
+        ...(index === 0 && replyTo !== undefined ? { replyTo } : {}),
+        ...(parts.length > 1 ? { batch } : {}),
+      }
+      const [file] = part.files
+      return part.album || file === undefined
+        ? Commands.SendAlbum.make({ ...first, files: part.files })
+        : SendMedia.make({ ...first, kind: kindForFile(file), file })
+    }),
+  )
+}
+
+/** Shows picked files with a caption before they go (sendPreviewView.ts). */
+const previewFiles = (
+  $: Component.Step<Model, Message, never>,
+  files: ReadonlyArray<File>,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  if (
+    files.length === 0 ||
+    model.fixturePreview ||
+    model.selectedAccountId === '' ||
+    Option.isNone(model.maybeOpenChatId)
+  ) {
+    return $
+  }
+  return $.evolve({
+    attachMenu: Option.none(),
+    camera: Option.none(),
+    library: library => ({
+      ...library,
+      open: false,
+      sendTo: Option.none(),
+    }),
+  }).run(
+    SendPreview.OpenSendPreview.make({
+      chatId: model.maybeOpenChatId.value,
+      files,
+    }),
+  )
+}
+
+/** Where the player reads a track: a message's file, or the library's. */
+const audioSource = (model: Model, track: AudioTrack): string =>
+  Library.isSong(track)
+    ? model.library.source.id === track.messageId
+      ? model.library.source.url
+      : ''
+    : playableUrl(model.files[fileKey(model.selectedAccountId, track.fileId)])
+
+/** What the system's controls say of the player (nowPlaying.ts). */
+const nowPlayingArgs = (model: Model, { track, ...player }: Player) => {
+  const song = Library.playingSong(model)
+  const voice = track.kind !== 'audio'
+  return {
+    title: song?.title ?? (voice ? 'Voice message' : (track.title ?? 'Audio')),
+    artist: song?.artist ?? (voice ? (track.title ?? '') : ''),
+    cover: song?.cover ?? '',
+    playing: player.playing,
+    time: player.time,
+    duration: player.duration > 0 ? player.duration : track.duration,
+    rate: model.playbackRate,
+    previous: adjacentTrack(model, track, -1) !== undefined,
+    next: adjacentTrack(model, track, 1) !== undefined,
+  }
+}
 
 /** Whether ghost mode is on for a chat: everywhere, or in that chat. */
 export const isGhost = (model: Model, chatId: string): boolean =>
@@ -1873,14 +2006,35 @@ const startTrack = (
   track: AudioTrack,
   fraction: number,
 ): Component.Step<Model, Message, never> =>
-  retryFiles(
-    reportPlayed(
-      $.evolve({ audio: Option.some(newPlayer(track, fraction)) }),
-      track,
-    ),
-    $.model.selectedAccountId,
-    [{ fileId: track.fileId, mime: track.mime }],
-  )
+  Library.isSong(track)
+    ? Library.loadSong(
+        $.evolve({
+          audio: Option.some(newPlayer(track, fraction)),
+          roundVideo: Option.none(),
+        }),
+        track,
+      )
+    : retryFiles(
+        reportPlayed(
+          $.evolve({ audio: Option.some(newPlayer(track, fraction)) }),
+          track,
+        ),
+        $.model.selectedAccountId,
+        [{ fileId: track.fileId, mime: track.mime }],
+      )
+
+/** The track after (1) or before (-1) the one in the player. */
+const stepPlayer = (
+  $: Component.Step<Model, Message, never>,
+  step: number,
+): Component.Step<Model, Message, never> =>
+  Option.match($.model.audio, {
+    onNone: () => $,
+    onSome: current => {
+      const next = adjacentTrack($.model, current.track, step)
+      return next === undefined ? $ : startTrack($, next, 0)
+    },
+  })
 
 /** A message's line, in its thread or in its chat's open profile. */
 const lineOf = (
@@ -3019,6 +3173,19 @@ export const update = AppDef.update({
   // them (join.ts).
   ...activityHandlers,
   ...Join.joinHandlers({ openChat: openForwardTarget, loadFiles }),
+  // The composer's attach menu (attachMenu.ts).
+  ...Attach.attachUpdates,
+  // The camera, and the files about to be sent (cameraView.ts,
+  // sendPreviewView.ts).
+  ...Camera.cameraUpdates(previewFiles),
+  ...SendPreview.sendPreviewUpdates(sendFiles),
+  // The music library (libraryUpdates.ts).
+  ...Library.libraryUpdates({
+    openChat: openAnyChat,
+    preview: previewFiles,
+    play: startTrack,
+    lineOf,
+  }),
   // Polls (pollView.ts), the Send button's menu and scheduled messages
   // (schedule.ts).
   ...Polls.pollUpdates,
@@ -3282,12 +3449,7 @@ export const update = AppDef.update({
   },
   // Every account's chats share the list: one of another account's opens
   // with that account selected.
-  ClickedChat: ($, { id }) => {
-    const owner = accountOfChat($.model.accounts, id)
-    return owner === undefined || owner.id === $.model.selectedAccountId
-      ? openChatStep($, id)
-      : openChatStep(selectAccount($, owner.id), id)
-  },
+  ClickedChat: ($, { id }) => openAnyChat($, id),
   ClickedSavedMessages: $ => {
     const { model } = $
     const saved = Option.flatMap(
@@ -3686,10 +3848,16 @@ export const update = AppDef.update({
           return $
         }
         // A voice message plays on into the next, audio into the next
-        // audio file, as in Telegram.
-        const next = ended
-          ? adjacentTrack($.model, current.track, 1)
-          : undefined
+        // audio file, as in Telegram; the library's by its queue.
+        const next = !ended
+          ? undefined
+          : Library.isSong(current.track) && $.model.library.repeat === 'one'
+            ? current.track
+            : adjacentTrack($.model, current.track, 1)
+        if (next !== undefined && sameTrack(next, current.track)) {
+          // The one song again: its player is there already.
+          return $.evolve({ audio: Option.some(seekPlayer(current, 0)) })
+        }
         return next !== undefined
           ? startTrack($, next, 0)
           : $.evolve({
@@ -3725,25 +3893,51 @@ export const update = AppDef.update({
       playbackRate: PLAYBACK_RATES[(at + 1) % PLAYBACK_RATES.length] ?? 1,
     })
   },
-  ClickedPlayerStep: ($, { step }) =>
-    Option.match($.model.audio, {
-      onNone: () => $,
-      onSome: current => {
-        const next = adjacentTrack($.model, current.track, step)
-        return next === undefined ? $ : startTrack($, next, 0)
-      },
-    }),
+  ClickedPlayerStep: ($, { step }) => stepPlayer($, step),
+  // The notification's, the lock screen's or a headset's buttons.
+  PressedSystemMedia: ($, { action, to }) => {
+    const current = Option.getOrUndefined($.model.audio)
+    if (current === undefined) {
+      return $
+    }
+    switch (action) {
+      case 'play':
+      case 'pause':
+        return $.evolve({
+          audio: Option.some({ ...current, playing: action === 'play' }),
+        })
+      case 'previous':
+        return stepPlayer($, -1)
+      case 'next':
+        return stepPlayer($, 1)
+      case 'stop':
+        return $.evolve({ audio: Option.none() })
+      case 'seek': {
+        const length = current.duration || current.track.duration
+        return length > 0 && to !== undefined
+          ? $.evolve({
+              audio: Option.some({
+                ...seekPlayer(current, Math.min(1, Math.max(0, to / length))),
+                playing: current.playing,
+              }),
+            })
+          : $
+      }
+    }
+  },
   ClickedPlayerTitle: $ =>
     Option.match(currentPlayer($.model), {
       onNone: () => $,
       onSome: ({ track }) =>
-        jumpTo(
-          Option.contains($.model.maybeOpenChatId, track.chatId)
-            ? $
-            : openChatStep($.evolve({ query: '' }), track.chatId, false),
-          track.chatId,
-          track.messageId,
-        ),
+        Library.isSong(track)
+          ? Library.openLibrary($)
+          : jumpTo(
+              Option.contains($.model.maybeOpenChatId, track.chatId)
+                ? $
+                : openChatStep($.evolve({ query: '' }), track.chatId, false),
+              track.chatId,
+              track.messageId,
+            ),
     }),
   ClickedViewMedia: ($, { chatId, messageId }) =>
     viewMedia($.evolve(closedMenus), chatId, messageId),
@@ -3980,56 +4174,8 @@ export const update = AppDef.update({
       ? $
       : $.run(SaveFile.make({ url, name }))
   },
-  // Each picked file is sent as its type says; the composer's text goes along
-  // as the first one's caption, as in Telegram.
-  ChoseAttachment: ($, { files }) => {
-    const { model } = $
-    if (
-      files.length === 0 ||
-      model.fixturePreview ||
-      model.selectedAccountId === '' ||
-      Option.isNone(model.maybeOpenChatId)
-    ) {
-      return $
-    }
-    const chatId = model.maybeOpenChatId.value
-    const caption = model.draft.trim()
-    const replyTo = replyFor(model, chatId)
-    const reply = replyTo === undefined ? {} : { replyTo }
-    const next = $.evolve({ draft: '', error: '', reply: Option.none() })
-    // Two to ten photos and videos go as one album, as Telegram sends them.
-    const album = files.filter(file => {
-      const kind = kindForFile(file)
-      return kind === 'photo' || kind === 'video'
-    })
-    if (
-      album.length >= 2 &&
-      album.length === files.length &&
-      files.length <= ALBUM_MAX
-    ) {
-      return next.run(
-        Commands.SendAlbum.make({
-          accountId: model.selectedAccountId,
-          chatId,
-          files,
-          caption,
-          ...reply,
-        }),
-      )
-    }
-    return next.run(
-      ...files.map((file, index) =>
-        SendMedia.make({
-          accountId: model.selectedAccountId,
-          chatId,
-          kind: kindForFile(file),
-          file,
-          caption: index === 0 ? caption : '',
-          ...(index === 0 ? reply : {}),
-        }),
-      ),
-    )
-  },
+  // Picked files: shown with a caption first.
+  ChoseAttachment: ($, { files }) => previewFiles($, files),
   LoadedPresence: ($, { chatId, presence }) =>
     $.evolve({
       presence: current => ({ ...current, [chatId]: presence }),
@@ -4685,6 +4831,7 @@ export const update = AppDef.update({
       messageMenu: Option.none(),
       editing: Option.none(),
       reply: Option.some({ chatId, messageId }),
+      composerFocus: asked => asked + 1,
     }),
   // A swipe on a message in the open chat.
   SwipedReply: ($, { messageId }) =>
@@ -4696,6 +4843,7 @@ export const update = AppDef.update({
               messageMenu: Option.none(),
               editing: Option.none(),
               reply: Option.some({ chatId, messageId }),
+              composerFocus: asked => asked + 1,
             })
           : $,
     }),
@@ -4709,6 +4857,7 @@ export const update = AppDef.update({
           messageMenu: Option.none(),
           reply: Option.none(),
           editing: Option.some({ chatId, messageId }),
+          composerFocus: asked => asked + 1,
           // Its formatting as markdown, so the edit keeps it.
           draft: markdownOf(line.text, line.entities),
         })
@@ -5657,6 +5806,10 @@ export const update = AppDef.update({
 })
 export const initialModel: Model = {
   login: Login.Editing(),
+  attachMenu: Option.none(),
+  camera: Option.none(),
+  sendPreview: Option.none(),
+  library: initialLibrary,
   polls: initialPolls,
   linkMedia: initialLinkMedia,
   schedule: initialSchedule,
@@ -5679,6 +5832,7 @@ export const initialModel: Model = {
   query: '',
   draft: '',
   draftTaken: 0,
+  composerFocus: 0,
   maybeOpenChatId: Option.none(),
   menuOpen: false,
   headerMenuOpen: false,
@@ -5847,6 +6001,10 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(model.viewer)) {
     return Option.some(Message.ClosedViewer())
   }
+  const overAll = Library.libraryBack(model)
+  if (Option.isSome(overAll)) {
+    return overAll
+  }
   if (Option.isSome(model.profile)) {
     return Option.some(Message.ClosedProfile())
   }
@@ -5917,6 +6075,16 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   }
   if (Option.isSome(model.recording)) {
     return Option.some(Message.ClickedCancelRecording())
+  }
+  const overChat = Option.orElse(SendPreview.sendPreviewBack(model), () =>
+    Camera.cameraBack(model),
+  )
+  if (Option.isSome(overChat)) {
+    return overChat
+  }
+  const attachBack = Attach.attachBack(model)
+  if (Option.isSome(attachBack)) {
+    return attachBack
   }
   if (model.composerTool !== 'Closed') {
     return Option.some(Message.ClickedEmoji())
@@ -6000,6 +6168,9 @@ export const view = (h: Html.H<Message>, model: Model) =>
             Backup.backupDialog(model, h),
             Clone.cloneDialog(model, h),
             Overlays.noticeToast(model, h),
+            Camera.cameraDialog(model, h),
+            SendPreview.sendPreviewDialog(model, h),
+            libraryDialog(model, h),
             Polls.pollDialog(model, h),
             Polls.stopPollDialog(model, h),
             Scheduling.sendMenu(model, h),
@@ -6011,28 +6182,33 @@ export const view = (h: Html.H<Message>, model: Model) =>
         onNone: () => null,
         onSome: audio =>
           h.div
-            .key(`player:${audio.track.chatId}/${audio.track.messageId}`)
+            .key('player')
             .attr('hidden', '')
             .onMount(
-              PlayAudio({
-                src: playableUrl(
-                  model.files[
-                    fileKey(model.selectedAccountId, audio.track.fileId)
-                  ],
-                ),
-                playing: audio.playing,
-                seekAt: audio.seekAt,
-                seekNonce: audio.seekNonce,
-                rate: model.playbackRate,
-              }).pipe(
-                Mount.map(state =>
-                  Message.ReportedAudio({
-                    ...state,
-                    chatId: audio.track.chatId,
-                    messageId: audio.track.messageId,
-                  }),
-                ),
+              NowPlaying(nowPlayingArgs(model, audio)).pipe(
+                Mount.map(button => Message.PressedSystemMedia(button)),
               ),
+            )
+            .children(
+              h.div
+                .key(`player:${audio.track.chatId}/${audio.track.messageId}`)
+                .onMount(
+                  PlayAudio({
+                    src: audioSource(model, audio.track),
+                    playing: audio.playing,
+                    seekAt: audio.seekAt,
+                    seekNonce: audio.seekNonce,
+                    rate: model.playbackRate,
+                  }).pipe(
+                    Mount.map(state =>
+                      Message.ReportedAudio({
+                        ...state,
+                        chatId: audio.track.chatId,
+                        messageId: audio.track.messageId,
+                      }),
+                    ),
+                  ),
+                ),
             ),
       }),
     )

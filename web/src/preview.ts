@@ -465,6 +465,13 @@ const previewModel = (screen: string): Model => {
       autoDeleteOpen: true,
     })
   }
+  // The composer's attach menu (attachMenu.ts).
+  if (screen === 'attach') {
+    return UiStruct.evolve(shell(base), {
+      maybeOpenChatId: Option.some('ada'),
+      attachMenu: () => Option.some('ada'),
+    })
+  }
   if (screen === 'chats') {
     return shell(base)
   }

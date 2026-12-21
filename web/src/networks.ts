@@ -95,6 +95,8 @@ export const listsSlowly = (network: Network): boolean =>
 export const FEATURES = [
   // Create poll.
   'polls',
+  // Several photos and videos as one message.
+  'albums',
   // The composer's Stickers tab.
   'stickers',
   // Schedule message, and a chat's scheduled messages.
@@ -168,7 +170,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   messenger: ['voice'],
   // Discord: voice messages (the page's Opus in Ogg, sent as Discord's
   // voice message). Next: mute, markUnread, pinChats, stickers, polls.
-  discord: ['voice'],
+  discord: ['albums', 'voice'],
   // Signal: voice messages. Muting, pinning and archiving stay on the phone.
   signal: ['voice'],
   // Google Messages: SMS, MMS and RCS through the phone.

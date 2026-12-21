@@ -27,11 +27,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 
 class MainActivity : TauriActivity() {
   private var page: WebView? = null
+  private lateinit var picker: MediaPicker
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // The test build (debug, app.crmchat.android.test) lets the integration
@@ -42,6 +44,8 @@ class MainActivity : TauriActivity() {
     }
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    picker = MediaPicker(this)
+    PlaybackService.onButton = ::tellMediaButton
     // Android draws the app edge to edge (enforced from Android 15 at this
     // targetSdk), and the page has no safe-area layout. Keep the web view
     // clear of the status and navigation bars, the display cutout and the
@@ -135,7 +139,10 @@ class MainActivity : TauriActivity() {
     )
     // wry sets its WebViewClient after this hook, in the same main-thread
     // task: wrap it once that has run.
-    webView.post { guardRenderer(webView) }
+    webView.post {
+      guardRenderer(webView)
+      pickMedia(webView)
+    }
   }
 
   /**
@@ -153,6 +160,21 @@ class MainActivity : TauriActivity() {
     val client = webView.webViewClient
     if (client !is RenderGuard) {
       webView.webViewClient = RenderGuard(client, ::renderProcessGone)
+    }
+  }
+
+  /**
+   * The page's photo, video and camera inputs open Android's photo picker
+   * and camera ([MediaPicker]). Before Android 8.0 a WebView does not hand
+   * out its client, and wry's own file picker stays.
+   */
+  private fun pickMedia(webView: WebView) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+      return
+    }
+    val client = webView.webChromeClient
+    if (client != null && client !is PickerClient) {
+      webView.webChromeClient = PickerClient(client, picker)
     }
   }
 
@@ -228,6 +250,41 @@ class MainActivity : TauriActivity() {
     Pushes.sync(this)
     PushWork.refresh(this)
     super.onStop()
+  }
+
+  /**
+   * wry pauses the WebView with the activity, which would stop the page's
+   * player; while it plays, the page goes on (PlaybackService.kt keeps the
+   * app running for it).
+   */
+  override fun onPause() {
+    super.onPause()
+    if (PlaybackService.isPlaying) {
+      page?.onResume()
+    }
+  }
+
+  override fun onDestroy() {
+    // The page and its player go with the activity.
+    if (isFinishing) {
+      PlaybackService.onButton = null
+      PlaybackService.close(this)
+    }
+    super.onDestroy()
+  }
+
+  /** A media button (the notification, the lock screen, a headset). */
+  private fun tellMediaButton(action: String, to: Double?) {
+    val detail = JSONObject().put("action", action)
+    if (to != null) {
+      detail.put("to", to)
+    }
+    runOnUiThread {
+      page?.evaluateJavascript(
+        "document.dispatchEvent(new CustomEvent('crm:media', { detail: $detail }))",
+        null,
+      )
+    }
   }
 
   private fun tellPage(visible: Boolean) {
@@ -321,6 +378,30 @@ class MainActivity : TauriActivity() {
       Pushes.syncNative(applicationContext)
     }
 
+    /**
+     * Opens the keyboard on the page's focused field (web/src/composerFocus.ts):
+     * a message was chosen to answer or edit.
+     */
+    @JavascriptInterface
+    fun showKeyboard() {
+      runOnUiThread { showKeyboard(KEYBOARD_TRIES) }
+    }
+
+    /**
+     * What the page's player plays, for Android's media controls
+     * (web/src/nowPlaying.ts, PlaybackService.kt).
+     */
+    @JavascriptInterface
+    fun nowPlaying(playing: String) {
+      runOnUiThread { PlaybackService.update(applicationContext, playing) }
+    }
+
+    /** The page's player closed. */
+    @JavascriptInterface
+    fun nothingPlaying() {
+      runOnUiThread { PlaybackService.close(applicationContext) }
+    }
+
     /** Streamer mode: hides the app from screenshots and screen capture. */
     @JavascriptInterface
     fun setSecure(secure: Boolean) {
@@ -332,6 +413,26 @@ class MainActivity : TauriActivity() {
         }
       }
     }
+  }
+
+  /**
+   * The WebView opens the keyboard only for a focus Chromium counts as part
+   * of a tap, and the system ignores a request made before the page's field
+   * has reached the WebView's input connection (the renderer is another
+   * process). So: ask, look a moment later, and ask again a few times.
+   */
+  private fun showKeyboard(tries: Int) {
+    val view = page ?: return
+    if (tries <= 0 || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+      return
+    }
+    val insets = ViewCompat.getRootWindowInsets(view)
+    if (insets?.isVisible(WindowInsetsCompat.Type.ime()) == true) {
+      return
+    }
+    view.requestFocus()
+    WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.ime())
+    view.postDelayed({ showKeyboard(tries - 1) }, KEYBOARD_RETRY_MS)
   }
 
   /** Where `path` went in Downloads, or "" when it could not go. */
@@ -441,6 +542,9 @@ class MainActivity : TauriActivity() {
     // At most this many reloads of the page within the window. The times
     // outlive the activity, which each reload makes anew.
     private const val MAX_RESTARTS = 3
+
+    private const val KEYBOARD_TRIES = 5
+    private const val KEYBOARD_RETRY_MS = 120L
     private const val RESTART_WINDOW_MS = 60_000L
     private val restarts = ArrayDeque<Long>()
 

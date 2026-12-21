@@ -798,11 +798,12 @@ export const SendAlbum = Command.make(
       files: Schema.Array(Schema.instanceOf(File)),
       caption: Schema.String,
       replyTo: Schema.optional(Schema.String),
+      batch: Schema.optional(Schema.String),
     },
   },
-  ({ accountId, chatId, files, caption, replyTo }) =>
+  ({ accountId, chatId, files, caption, replyTo, batch }) =>
     Effect.tryPromise(() =>
-      sendAlbum(accountId, chatId, files, caption, replyTo),
+      sendAlbum(accountId, chatId, files, caption, replyTo, batch),
     ).pipe(
       Effect.match({
         onSuccess: messages =>

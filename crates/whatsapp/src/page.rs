@@ -1328,7 +1328,12 @@ impl Accounts {
                 },
                 // WhatsApp's audio has no caption: with one, it goes as a file.
                 core::MediaKind::Audio if upload.caption.is_empty() => {
-                    match live.whatsapp.send_audio(chat, &path, reply).await {
+                    let seconds = u32::try_from(upload.duration).unwrap_or(0);
+                    match live
+                        .whatsapp
+                        .send_audio(chat, &path, seconds, reply)
+                        .await
+                    {
                         Err(crate::Error::Unsupported(_)) => {
                             live.whatsapp
                                 .send_file(chat, &path, &upload.caption, reply)

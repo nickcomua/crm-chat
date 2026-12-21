@@ -2,7 +2,9 @@ import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
 import { activityMessages } from './activity'
+import { attachMessages } from './attach'
 import { backupMessages } from './backupSchema'
+import { cameraMessages } from './camera'
 import {
   ChatLine,
   CustomEmoji,
@@ -17,12 +19,14 @@ import {
 } from './chatFace'
 import { cloneMessages } from './cloneLoginSchema'
 import { joinMessages } from './joinLink'
+import { libraryMessages } from './library'
 import { linkMediaMessages } from './linkMedia'
 import { LoginMethod } from './login'
 import { messageInfoMessages } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
 import { pollMessages } from './poll'
 import { scheduleMessages } from './scheduled'
+import { sendPreviewMessages } from './sendPreview'
 import {
   Account,
   AuthResult,
@@ -54,6 +58,25 @@ export type AudioTrack = typeof AudioTrack.Type
 const Files = Schema.Array(Schema.instanceOf(File))
 
 export const Message = UiSchema.TaggedEnum({
+  // The composer's attach menu (attach.ts).
+  ...attachMessages,
+  // The camera (camera.ts), and the files about to be sent (sendPreview.ts).
+  ...cameraMessages,
+  ...sendPreviewMessages,
+  // The music library (library.ts), and the system's media buttons
+  // (nowPlaying.ts).
+  ...libraryMessages,
+  PressedSystemMedia: {
+    action: Schema.Literals([
+      'play',
+      'pause',
+      'previous',
+      'next',
+      'stop',
+      'seek',
+    ]),
+    to: Schema.optional(Schema.Number),
+  },
   // Polls (poll.ts), and sending without sound or scheduled (scheduled.ts).
   ...pollMessages,
   // Links' play and download buttons (linkMedia.ts).

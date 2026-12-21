@@ -1152,6 +1152,7 @@ dependencies = [
  "crm-chat-tiktok",
  "crm-chat-whatsapp",
  "crm-chat-x",
+ "gtk",
  "jni 0.21.1",
  "serde",
  "serde_json",

@@ -106,6 +106,20 @@ export const attachIcon = <Message>(h: Html.H<Message>) =>
     'M15.5 7.2 9.2 13.5a2.6 2.6 0 0 1-3.7-3.7l6.4-6.4a4 4 0 0 1 5.7 5.7l-6.6 6.6a5.4 5.4 0 0 1-7.6-7.6L10 1.5',
   )
 
+/** The attach menu's Photo or video: a picture with a hill and a sun. */
+export const photoIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4.5 17l4.5-5 4 4.5 2.5-2.5 4 4M15.5 8.7h.01',
+  )
+
+/** The attach menu's File: a sheet with a folded corner. */
+export const fileIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M13.5 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9zM13.5 3.5V9H19',
+  )
+
 export const voiceIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(
     h,
@@ -120,6 +134,54 @@ export const videoMessageIcon = <Message>(h: Html.H<Message>) =>
   )
 
 /** The other camera: Telegram's flip while a round video records. */
+/** The attach menu's Camera. */
+export const cameraIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4 8.5A2 2 0 0 1 6 6.5h2l1.5-2h5l1.5 2h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM15.2 13a3.2 3.2 0 1 1-6.4 0 3.2 3.2 0 0 1 6.4 0z',
+  )
+
+export const videoIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M3.5 8a2 2 0 0 1 2-2H14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5.5a2 2 0 0 1-2-2zM16 10.5l4.5-2.5v8L16 13.5z',
+  )
+
+/** Music: a pair of joined notes. */
+export const musicIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M9 17.5V5.5l10-2v12M9 17.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM19 15.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z',
+  )
+
+export const plusIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M12 5.5v13M5.5 12h13', 'size-4')
+
+export const linkIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1',
+  )
+
+export const shuffleIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4 7h2.5c1.5 0 2.8.7 3.7 2l3.6 6c.9 1.3 2.2 2 3.7 2H20M4 17h2.5c1.5 0 2.8-.7 3.7-2M13.8 9c.9-1.3 2.2-2 3.7-2H20M17.5 4.5 20 7l-2.5 2.5M17.5 14.5 20 17l-2.5 2.5',
+  )
+
+export const repeatIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4.5 12V10a3 3 0 0 1 3-3h12M17 4.5 19.5 7 17 9.5M19.5 12v2a3 3 0 0 1-3 3h-12M7 19.5 4.5 17 7 14.5',
+  )
+
+/** What plays next, and playlists: lines and a note. */
+export const queueIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4 6.5h16M4 11.5h9M4 16.5h6M20 10.5v7M20 17.5a2 2 0 1 1-4 0 2 2 0 0 1 4 0z',
+  )
+
 export const switchCameraIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(
     h,

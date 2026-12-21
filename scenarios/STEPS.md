@@ -135,7 +135,7 @@ Given, where it waits for that state.
 | `A sends {n} numbered messages {text} to {chat}` | `send_message` per message, in order | the same, typed |
 | `A sends {text} to {chat} without sound` | `send_message` with `SendOptions` silent (`sends_silently`) | Send's menu, Send without sound |
 | `A sends {text} to {chat} when B comes online` | `Scheduling`, when online | Send's menu, Send when online |
-| `A sends a {kind} to {chat}` | `upload_part` then `send_media(A, chat, upload)` with the run's sample file of that kind | the paper clip with the sample file (a voice message: the recorded file) |
+| `A sends a {kind} to {chat}` | `upload_part` then `send_media(A, chat, upload)` with the run's sample file of that kind | the paper clip's menu, File, with the sample file (a voice message: the recorded file) |
 | `A sends a {kind} of {n} MB to {chat}` | as above with a generated file of that size | as above |
 | `A sends a voice message of {n} seconds to {chat}` | as above with a voice sample of that length | as above |
 | `A sends a sticker from the pack {text} to {chat}` | `Stickers`: the pack's first sticker | the composer's Stickers tab, the pack's first sticker |
@@ -507,7 +507,7 @@ The UI-only scenarios (`scenarios/ui-only/`) reuse the setup, action and
 check sentences above where they fit, with their UI meaning. Their own
 sentences are presentation, bound only in the UI half, and name the page's
 controls by their accessible names (as `integration/features.mjs` does):
-the message field, Send, Send's menu, the paper clip, the record button,
+the message field, Send, Send's menu, the paper clip and its attach menu, the record button,
 the player bar (Seek, Previous, Next, speed, Close player), the media
 viewer (Close, Show in chat, Save, Video controls), the chat menu, the
 menu, Settings, the profile and its tabs, Details, Deleted messages, the

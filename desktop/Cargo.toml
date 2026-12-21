@@ -48,6 +48,10 @@ serde_json = "1"
 sha2 = "0.10"
 tokio = { version = "1", features = ["fs", "sync", "time"] }
 
+# The folder dialog of the music library (src/songs.rs); tauri's own GTK.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+
 # Android's push service calls the Telegram client from Kotlin (src/push.rs).
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

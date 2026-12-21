@@ -402,7 +402,7 @@ mod tests {
         );
         let capabilities = network.capabilities();
         // The page's row for Discord (`web/src/networks.ts`).
-        assert_eq!(capabilities.page_features(), ["voice"]);
+        assert_eq!(capabilities.page_features(), ["albums", "voice"]);
         for name in [
             "edit",
             "delete",

@@ -19,6 +19,7 @@ mod networks;
 mod notices;
 mod notifier;
 mod push;
+mod songs;
 mod tiktok;
 mod tiktok_login;
 mod trait_login;
@@ -1239,6 +1240,10 @@ pub fn run() {
             telegram_keep,
             linkmedia::link_media_sites,
             linkmedia::telegram_link_media,
+            songs::song_link_details,
+            songs::song_link_audio,
+            songs::song_folder,
+            songs::song_folder_file,
             telegram_open_secret,
             telegram_presence,
             telegram_saved_messages,

@@ -1387,7 +1387,7 @@ class DesktopShell extends Driver {
               await this.call('POST', `/element/${id}/value`, { text: value })
             }
           } else if (action === 'files') {
-            await this.call('POST', `/element/${id}/value`, { text: value })
+            await this.call('POST', `/element/${id}/value`, { text: Array.isArray(value) ? value.join("\n") : value })
           } else if (action === 'screenshot') {
             const png = await this.call('GET', `/element/${id}/screenshot`)
             await writeFile(value, Buffer.from(png, 'base64'))
@@ -1776,6 +1776,23 @@ export const holdAndLock = async (page, button) => {
  * directories. `web` adds Chromium `args` and `permissions`.
  * Resolves to { shell, label, close }.
  */
+/**
+ * Sends files through the composer's attach menu: the paper clip, then the
+ * menu's File, whose input takes them, and Send in the preview they show in
+ * (`send: false` leaves it open).
+ */
+export const attachFiles = async (page, files, { send = true } = {}) => {
+  const input = page.locator('.tg-attach-menu input[data-attach="file"]')
+  if ((await input.count()) === 0) {
+    await page.locator('.tg-attach').click()
+  }
+  await input.setInputFiles(files)
+  // They show with a caption first (web/src/sendPreviewView.ts).
+  if (send) {
+    await page.locator('.tg-send-preview').getByRole('button', { name: 'Send', exact: true }).click()
+  }
+}
+
 export const shellFromEnv = async ({ profile, web = {} }) => {
   const target = process.env.CRM_CHAT_SHELL ?? 'web'
   if (target === 'desktop') {

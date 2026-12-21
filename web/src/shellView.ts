@@ -6,6 +6,7 @@ import { VirtualList } from 'effect/ui/kit'
 
 import { accountTroubles, emptyListText } from './accountTrouble'
 import { activityLabel } from './activity'
+import { attachButton } from './attachMenu'
 import { buildLabel } from './build'
 import {
   Presence,
@@ -21,7 +22,6 @@ import type { Chat } from './generated/core'
 import { type SwipeEvent, SwipeGestures } from './gestures'
 import {
   archiveIcon,
-  attachIcon,
   backIcon,
   bellIcon,
   bellOffIcon,
@@ -35,6 +35,7 @@ import {
   logOutIcon,
   moonIcon,
   moreIcon,
+  musicIcon,
   networkIcon,
   phoneIcon,
   pinIcon,
@@ -1048,6 +1049,13 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                               h,
                             )
                           : null,
+                        // The music library (libraryView.ts).
+                        menuButton(
+                          musicIcon(h),
+                          'Music',
+                          Message.ClickedLibrary(),
+                          h,
+                        ),
                         menuButton(
                           settingsIcon(h),
                           'Settings',
@@ -1627,32 +1635,9 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                       `${composerClass} flex min-w-0 flex-1 items-center gap-0.5 px-1.5`,
                                     )
                                     .children(
-                                      // The paper clip opens the browser's own file
-                                      // picker: a label around a hidden file input.
-                                      h.label
-                                        .class(
-                                          `${iconButtonClass} tg-attach cursor-pointer`,
-                                        )
-                                        .attrs({
-                                          title:
-                                            'Attach photos, videos or files',
-                                        })
-                                        .children(
-                                          attachIcon(h),
-                                          h.input
-                                            .class('sr-only')
-                                            .attrs({
-                                              type: 'file',
-                                              multiple: '',
-                                              'aria-label': 'Attach',
-                                            })
-                                            .value('')
-                                            .on('change', ({ files }) =>
-                                              Message.ChoseAttachment({
-                                                files,
-                                              }),
-                                            ),
-                                        ),
+                                      // Photos, files, polls and the rest
+                                      // (attachMenu.ts).
+                                      attachButton(model, chat, h),
                                       // Editable rather than a text input,
                                       // so emoji show as Apple's images
                                       // while they are typed (emojiField.ts).
@@ -1675,6 +1660,9 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                             ...(model.draftTaken === 0
                                               ? {}
                                               : { taken: model.draftTaken }),
+                                            ...(model.composerFocus === 0
+                                              ? {}
+                                              : { focus: model.composerFocus }),
                                           }).pipe(
                                             Mount.map(event =>
                                               event.kind === 'send'
