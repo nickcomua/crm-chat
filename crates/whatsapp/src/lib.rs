@@ -26,12 +26,15 @@ pub mod network;
 mod ogg;
 mod outbox;
 pub mod page;
+mod places;
+mod polls;
+mod presence;
 mod progress;
 mod push;
 pub mod qr;
-mod transport;
 mod session;
 mod store;
+mod transport;
 mod view;
 
 use std::path::{Path, PathBuf};
@@ -591,11 +594,13 @@ impl WhatsApp {
     }
 
     /// Sends a music file (MP3, M4A, Ogg) as audio rather than a voice
-    /// message. WhatsApp's audio has no caption.
+    /// message, with its length when known (0 when not). WhatsApp's audio
+    /// has no caption, title or artist.
     pub async fn send_audio(
         &self,
         chat_id: &str,
         path: &Path,
+        seconds: u32,
         reply_to: Option<&str>,
     ) -> Result<Message, Error> {
         let name = path
@@ -614,6 +619,9 @@ impl WhatsApp {
             .await
             .map_err(|error| io_error(path, error))?;
         let mut options = AudioOptions::default().with_mimetype(mime).with_ptt(false);
+        if seconds > 0 {
+            options = options.with_duration_seconds(seconds);
+        }
         if let Some(context) = self.quote(chat_id, reply_to)? {
             options = options.with_context_info(Box::new(context));
         }
@@ -999,16 +1007,20 @@ impl WhatsApp {
     }
 
     /// Shows this account online to its contacts (as an app in the
-    /// foreground does), or not.
+    /// foreground does), or not. Kept, and said again on every connect: an
+    /// account not connected now says so once it is.
     pub async fn set_online(&self, online: bool) -> Result<(), Error> {
-        let client = self.ready_client().await?;
-        let presence = client.presence();
-        let sent = if online {
-            presence.set_available().await
-        } else {
-            presence.set_unavailable().await
-        };
-        sent.map_err(wa_error)
+        self.inner.presence.want(online);
+        let client = self.inner.client()?;
+        self.inner.tell_presence(&client).await
+    }
+
+    /// The app went to the background: the account does not show online,
+    /// whatever [`set_online`](Self::set_online) said, until it is back.
+    pub async fn set_hidden(&self, hidden: bool) -> Result<(), Error> {
+        self.inner.presence.hide(hidden);
+        let client = self.inner.client()?;
+        self.inner.tell_presence(&client).await
     }
 
     /// Tells a chat this account is typing, recording a voice message, or

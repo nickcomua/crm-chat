@@ -26,6 +26,7 @@ mod instagram;
 mod model;
 mod mp4mux;
 mod scan;
+mod song;
 mod tiktok;
 mod youtube;
 
@@ -38,6 +39,7 @@ pub use download::{Downloaded, Progress};
 pub use error::{Error, Result};
 pub use instagram::{InstagramAuth, InstagramSession};
 pub use model::{Author, HttpSource, Item, ItemKind, Kind, LinkMedia, Site, Source};
+pub use song::SongDetails;
 pub use mp4mux::merge as merge_fragmented_mp4;
 
 /// One site's extractor.
@@ -110,6 +112,17 @@ impl Client {
         } else {
             Err(Error::Unsupported(url.to_owned()))
         }
+    }
+
+    /// A music link's title, artist, length and cover, from its site's
+    /// public data (`song`). Fetches no music.
+    pub async fn song_details(&self, url: &str) -> Result<SongDetails> {
+        song::details(&self.http, url).await
+    }
+
+    /// The cover [`Client::song_details`] found, if there is one to show.
+    pub async fn song_cover(&self, details: &SongDetails) -> Option<Vec<u8>> {
+        song::cover(&self.http, details).await
     }
 
     /// Downloads one item (or a thumbnail) into `dir` as `item.file_name`,

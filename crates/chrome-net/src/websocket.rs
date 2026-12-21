@@ -41,6 +41,31 @@ pub struct Upgraded {
     pub headers: HeaderMap,
 }
 
+/// The headers' names as Chrome writes them in HTTP/1.1, in their order.
+/// Left alone, the client writes them in lower case, which Discord's edge
+/// answers with 403.
+fn chrome_spelling(headers: &HeaderMap) -> wreq::header::OrigHeaderMap {
+    let mut spelled = wreq::header::OrigHeaderMap::new();
+    for name in headers.keys() {
+        let written: String = match name.as_str() {
+            "sec-websocket-extensions" => "Sec-WebSocket-Extensions".into(),
+            "sec-websocket-key" => "Sec-WebSocket-Key".into(),
+            "sec-websocket-protocol" => "Sec-WebSocket-Protocol".into(),
+            "sec-websocket-version" => "Sec-WebSocket-Version".into(),
+            plain => plain
+                .split('-')
+                .map(|word| match word.split_at_checked(1) {
+                    Some((first, rest)) => first.to_ascii_uppercase() + rest,
+                    None => String::new(),
+                })
+                .collect::<Vec<_>>()
+                .join("-"),
+        };
+        spelled.insert(written);
+    }
+    spelled
+}
+
 /// Opens `url` (`wss://` or `ws://`) as a WebSocket through `client` and
 /// returns the upgraded stream. `headers` are the caller's (Origin,
 /// User-Agent, Cookie, subprotocols…); this adds the upgrade headers.
@@ -116,10 +141,12 @@ pub async fn upgrade(
         HeaderValue::from_str(&key).map_err(|_| UpgradeError::Handshake("key"))?,
     );
 
+    let spelled = chrome_spelling(&all);
     let response = client
         .get(&url)
         .version(Version::HTTP_11)
         .headers(all)
+        .orig_headers(spelled)
         .send()
         .await?;
     let status = response.status();

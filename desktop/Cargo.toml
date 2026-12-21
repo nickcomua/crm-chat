@@ -13,6 +13,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 # commands (`test_shown_notices`): the UI half of the scenarios. Test builds
 # only; a release build never enables it (src/mock.rs).
 mock-network = ["dep:crm-chat-mock-network"]
+# Signal, on its own AGPL-3.0 library. Off, and in no build that is given to
+# anyone, until the owner decides on the licence (docs/plans/new-networks.md).
+agpl-signal = ["dep:crm-chat-signal", "crm-chat-signal/agpl-signal"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -23,11 +26,18 @@ tauri = { version = "2", features = [] }
 base64 = "0.22"
 crm-chat-core = { path = "../crates/core" }
 crm-chat-discord = { path = "../crates/discord" }
+crm-chat-gchat = { path = "../crates/gchat" }
+crm-chat-gmessages = { path = "../crates/gmessages" }
 crm-chat-telegram = { path = "../crates/telegram" }
 crm-chat-instagram = { path = "../crates/instagram" }
 crm-chat-messenger = { path = "../crates/messenger" }
+crm-chat-linkedin = { path = "../crates/linkedin" }
+crm-chat-slack = { path = "../crates/slack" }
+# For the `agpl-signal` feature only.
+crm-chat-signal = { path = "../crates/signal", optional = true }
 crm-chat-tiktok = { path = "../crates/tiktok" }
 crm-chat-whatsapp = { path = "../crates/whatsapp" }
+crm-chat-x = { path = "../crates/x" }
 crm-chat-linkmedia = { path = "../crates/linkmedia" }
 crm-chat-network = { path = "../crates/network" }
 # The mock network, for the `mock-network` feature only.
@@ -38,6 +48,12 @@ serde_json = "1"
 sha2 = "0.10"
 tokio = { version = "1", features = ["fs", "sync", "time"] }
 
+# The folder dialog of the music library (src/songs.rs), tauri's own GTK; and
+# the page's WebGL setting (src/webgl.rs), the version Tauri uses.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+webkit2gtk = "2.0"
+
 # Android's push service calls the Telegram client from Kotlin (src/push.rs).
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
@@ -45,3 +61,5 @@ jni = "0.21"
 [dev-dependencies]
 # `Bare` and `Everything`, the trait's test networks, for the dispatcher's tests.
 crm-chat-network = { path = "../crates/network", features = ["testing"] }
+# For the live locations' rules (src/live_share.rs).
+crm-chat-mock-network = { path = "../crates/mock-network" }

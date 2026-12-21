@@ -185,6 +185,25 @@ page treats as its visibility. The account is offline while the app is
 away, and when the app is back after 10 s or more the page has TDLib reopen
 its connections ("Dead connections" in `messaging-features.md`).
 
+### Sharing a live location
+
+`LiveShareService.kt` is a foreground service of type `location`. The page
+starts it (`CrmAndroid.shareLocation`) after the person tapped a time in
+the location picker and allowed the location, never by itself. It holds a
+notification with Stop, moves the account's live locations through
+`desktop/src/live_share.rs`, and ends when the last one's time ends, when
+it is stopped here or on another device, and at logout. It asks for no
+"all the time" location permission: a foreground service started while the
+app is open may go on reading the position. It is not started again after a
+reboot or after Android kills it; the live location then stays where it
+last was until its time ends.
+
+### Contacts
+
+"From the phone…" opens the system's contact picker (`ContactPick.kt`),
+which hands over only the number that is tapped, so the app has no contacts
+permission. Save opens the system's own form, filled in.
+
 ## Touch
 
 A swipe right on the open chat goes back to the chat list, and a swipe left
@@ -276,8 +295,9 @@ decrypts both `aesgcm` so framed and `aes128gcm` (RFC 8291):
     `crates/instagram/src/push.rs`.
 
   WhatsApp, Messenger and Instagram are sent an address only when it
-  changed since they were last given one; none of them has a request to
-  take one back.
+  changed since they were last given one, and none is asked to forget it.
+  WhatsApp Web has a request for that (`<clear platform="web"/>` in
+  `urn:xmpp:whatsapp:push`); we do not send it.
 - A push goes to `PushWork.kt`, a foreground service while it works (the
   distributor raises the app to the foreground for a push, which allows
   starting one). It calls the Rust library through JNI (`TelegramPush.kt`,
@@ -349,6 +369,17 @@ slow send spent its time. Durations, ids, sizes and Telegram's error codes
 only, never contents. Read them with
 
     adb logcat -s RustStdoutStderr CrmChatPage | grep crm-chat:
+
+## Picking, the camera and playback
+
+- `MediaPicker.kt` answers the page's file inputs that take only photos and
+  videos with Android's photo picker (several, in the order picked; no
+  permission), and those with `capture` with the camera app, which writes to
+  a file of the app's (`FileProvider`). Everything else keeps wry's picker.
+- `PlaybackService.kt` shows what the page plays as a media notification and
+  keeps the app running for it (`docs/plans/music-library.md`).
+- The page asks for the keyboard when a message is chosen to answer or edit
+  (`showKeyboard` in `MainActivity.kt`).
 
 ## A dead renderer
 

@@ -83,10 +83,7 @@ enum Command {
     },
 
     /// Send a plain text message.
-    Send {
-        target_id: String,
-        text: String,
-    },
+    Send { target_id: String, text: String },
 
     /// Send a text reply to a message.
     Reply {
@@ -163,10 +160,7 @@ enum Command {
     },
 
     /// Download directly from a Discord CDN attachment URL (auto-refreshes if expired).
-    DownloadUrl {
-        url: String,
-        out: PathBuf,
-    },
+    DownloadUrl { url: String, out: PathBuf },
 
     /// Mark messages up to message_id as read (ack).
     Ack {
@@ -175,9 +169,7 @@ enum Command {
     },
 
     /// Send a typing indicator.
-    Typing {
-        target_id: String,
-    },
+    Typing { target_id: String },
 }
 
 fn default_session_dir(account: &str) -> PathBuf {
@@ -189,10 +181,7 @@ fn default_session_dir(account: &str) -> PathBuf {
                 .unwrap_or_else(|| PathBuf::from("."));
             home.join(".local").join("share")
         });
-    data_home
-        .join("crm-chat-dev")
-        .join("discord")
-        .join(account)
+    data_home.join("crm-chat-dev").join("discord").join(account)
 }
 
 #[tokio::main]
@@ -209,7 +198,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("client_build_number : {}", report.client_build_number);
             println!(
                 "experiments x-fp    : {}",
-                report.experiments_fingerprint.as_deref().unwrap_or("<none>")
+                report
+                    .experiments_fingerprint
+                    .as_deref()
+                    .unwrap_or("<none>")
             );
             println!("remote-auth QR URL  : {}", report.remote_auth_qr_url);
             println!("Probe succeeded.");
@@ -220,36 +212,37 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("Starting Discord QR Remote Auth v2...");
 
             let qr_path_display = qr_path.clone();
-            let account = Client::login_qr(&session_dir, Some(&qr_path), move |event| match event {
-                QrLoginEvent::Qr { url, .. } => {
-                    println!();
-                    println!("Scan this QR code with the Discord phone app:");
-                    println!("  QR PNG : {}", qr_path_display.display());
-                    println!("  QR URL : {url}");
-                    println!();
-                    if let Ok(art) = render_qr_terminal(&url) {
-                        println!("{art}");
+            let account =
+                Client::login_qr(&session_dir, Some(&qr_path), move |event| match event {
+                    QrLoginEvent::Qr { url, .. } => {
+                        println!();
+                        println!("Scan this QR code with the Discord phone app:");
+                        println!("  QR PNG : {}", qr_path_display.display());
+                        println!("  QR URL : {url}");
+                        println!();
+                        if let Ok(art) = render_qr_terminal(&url) {
+                            println!("{art}");
+                        }
+                        println!("Waiting for scan and confirmation on phone...");
+                        let _ = std::io::Write::flush(&mut std::io::stdout());
                     }
-                    println!("Waiting for scan and confirmation on phone...");
-                    let _ = std::io::Write::flush(&mut std::io::stdout());
-                }
-                QrLoginEvent::Scanned(user) => {
-                    println!(
-                        "QR scanned by {} (id={}). Tap 'Yes, log me in' on your phone.",
-                        user.username, user.user_id
-                    );
-                }
-                QrLoginEvent::Authorized(acc) => {
-                    println!(
-                        "Authorized as {} (@{}, id={}).",
-                        acc.display_name, acc.username, acc.id
-                    );
-                }
-                QrLoginEvent::Cancelled => {
-                    eprintln!("Login was cancelled on the mobile device.");
-                }
-            })
-            .await?;
+                    QrLoginEvent::Scanned(user) => {
+                        println!(
+                            "QR scanned by {} (id={}). Tap 'Yes, log me in' on your phone.",
+                            user.username, user.user_id
+                        );
+                    }
+                    QrLoginEvent::Authorized(acc) => {
+                        println!(
+                            "Authorized as {} (@{}, id={}).",
+                            acc.display_name, acc.username, acc.id
+                        );
+                    }
+                    QrLoginEvent::Cancelled => {
+                        eprintln!("Login was cancelled on the mobile device.");
+                    }
+                })
+                .await?;
 
             println!(
                 "Session saved in {} for {} (@{}).",
@@ -315,9 +308,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             limit,
         } => {
             let client = Client::open_rest(&session_dir).await?;
-            let page = client
-                .history(&target_id, before.as_deref(), limit)
-                .await?;
+            let page = client.history(&target_id, before.as_deref(), limit).await?;
             for msg in &page.messages {
                 let dir = if msg.outgoing { "->" } else { "<-" };
                 let edited = if msg.edited { " (edited)" } else { "" };
@@ -522,6 +513,7 @@ fn event_chat(event: &LiveEvent) -> Option<&str> {
         LiveEvent::Connection { .. } => None,
         LiveEvent::Message { chat_id, .. }
         | LiveEvent::Edited { chat_id, .. }
+        | LiveEvent::PollVote { chat_id, .. }
         | LiveEvent::Deleted { chat_id, .. }
         | LiveEvent::ReactionAdded { chat_id, .. }
         | LiveEvent::ReactionRemoved { chat_id, .. }
@@ -597,5 +589,12 @@ fn print_live_event(event: &LiveEvent) {
         } => println!(
             "[typing] chat={chat_id} topic={topic_id:?} user={user_name}({user_id})"
         ),
+        LiveEvent::PollVote {
+            chat_id,
+            message_id,
+            answer_id,
+            added,
+            ..
+        } => println!("[vote] chat={chat_id} id={message_id} answer={answer_id} added={added}"),
     }
 }

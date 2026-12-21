@@ -265,8 +265,8 @@ pub struct Params {
 }
 
 /// The gateway URL, as `DGWClient` builds it.
-pub fn url(params: &Params) -> Url {
-    let mut url = Url::parse(GATEWAY).expect("a fixed URL parses");
+pub fn url(gateway: &Url, params: &Params) -> Url {
+    let mut url = gateway.clone();
     {
         let mut query = url.query_pairs_mut();
         query
@@ -288,18 +288,65 @@ pub fn url(params: &Params) -> Url {
 
 /// One live session: a gateway socket with the sync stream open.
 pub struct Live {
-    socket: Socket,
+    socket: Link,
     params: Params,
     request_id: u64,
     seq: u16,
     subscribed: bool,
+    /// The newest change there was when the server took the subscription,
+    /// until this session has it.
+    behind: Option<i64>,
+}
+
+/// What a session runs over: the gateway, or a test's plain socket.
+enum Link {
+    Gateway(Socket),
+    #[cfg(test)]
+    Plain(crate::fake::Plain),
+}
+
+impl Link {
+    async fn connect(url: &Url, http: &Http) -> Result<Self, Error> {
+        #[cfg(test)]
+        if url.scheme() == "ws" {
+            return crate::fake::Plain::connect(url).await.map(Self::Plain);
+        }
+        Socket::connect(url, http).await.map(Self::Gateway)
+    }
+
+    async fn send(&mut self, frames: &[Frame]) -> Result<(), Error> {
+        match self {
+            Self::Gateway(socket) => socket.send(frames).await,
+            #[cfg(test)]
+            Self::Plain(socket) => socket.send(frames).await,
+        }
+    }
+
+    async fn receive(&mut self) -> Result<Option<Vec<Frame>>, Error> {
+        match self {
+            Self::Gateway(socket) => socket.receive().await,
+            #[cfg(test)]
+            Self::Plain(socket) => socket.receive().await,
+        }
+    }
+
+    async fn close(self) {
+        match self {
+            Self::Gateway(socket) => socket.close().await,
+            #[cfg(test)]
+            Self::Plain(socket) => drop(socket),
+        }
+    }
 }
 
 /// What the session read.
 #[derive(Debug)]
 pub enum Update {
-    /// The server accepted the subscription.
+    /// The server accepted the subscription, and there is nothing newer
+    /// than the point it started from.
     Subscribed,
+    /// What came between that point and the subscription is all here.
+    Caught,
     /// A change, as the delta query returns it.
     Mutation(serde_json::Value),
     /// The server lost our point: reload the inbox and start again.
@@ -309,8 +356,8 @@ pub enum Update {
 const STREAM: u16 = 0;
 
 impl Live {
-    pub async fn connect(http: &Http, params: Params) -> Result<Self, Error> {
-        let socket = Socket::connect(&url(&params), http).await?;
+    pub async fn connect(http: &Http, gateway: &Url, params: Params) -> Result<Self, Error> {
+        let socket = Link::connect(&url(gateway, &params), http).await?;
         let mut live = Self {
             socket,
             params,
@@ -318,6 +365,7 @@ impl Live {
             request_id: 4,
             seq: 0,
             subscribed: false,
+            behind: None,
         };
         let request = resume_request(
             &live.params.app_id,
@@ -415,10 +463,13 @@ impl Live {
         let mut updates = Vec::new();
         for operation in decode(response.payload.as_deref().unwrap_or(""))? {
             match operation {
-                Operation::Subscribed { .. } => {
+                Operation::Subscribed { latest, .. } => {
                     if !self.subscribed {
                         self.subscribed = true;
-                        updates.push(Update::Subscribed);
+                        self.behind = latest.filter(|latest| *latest > self.params.seq_id);
+                        if self.behind.is_none() {
+                            updates.push(Update::Subscribed);
+                        }
                     }
                 }
                 Operation::Resnapshot { .. } => updates.push(Update::Resnapshot),
@@ -439,6 +490,10 @@ impl Live {
                             self.params.seq_id = seq;
                         }
                         updates.push(Update::Mutation(mutation));
+                    }
+                    if self.behind.is_some_and(|at| self.params.seq_id >= at) {
+                        self.behind = None;
+                        updates.push(Update::Caught);
                     }
                 }
                 Operation::Failure(message) => {

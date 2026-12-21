@@ -12,7 +12,7 @@ mod android {
     use std::path::PathBuf;
 
     use jni::objects::{JClass, JString};
-    use jni::sys::{jint, jstring};
+    use jni::sys::{jboolean, jint, jstring};
     use jni::JNIEnv;
     use serde_json::json;
 
@@ -212,6 +212,18 @@ mod android {
             .and_then(|client| tauri::async_runtime::block_on(client.read_notice(&account, group)));
         let out = done(outcome);
         answer(&mut env, out)
+    }
+
+    /// The app came on screen, or left it. The page is told too, but a page
+    /// that is loading, frozen or dead does not hear it, and an account left
+    /// online keeps the person's phone from notifying.
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_shown<'local>(
+        _env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        shown: jboolean,
+    ) {
+        crate::whatsapp::set_hidden(shown == 0);
     }
 
     // The other networks: a push wakes the account, which catches up and is

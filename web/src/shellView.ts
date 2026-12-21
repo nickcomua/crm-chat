@@ -6,6 +6,7 @@ import { VirtualList } from 'effect/ui/kit'
 
 import { accountTroubles, emptyListText } from './accountTrouble'
 import { activityLabel } from './activity'
+import { attachButton } from './attachMenu'
 import { buildLabel } from './build'
 import {
   Presence,
@@ -21,7 +22,6 @@ import type { Chat } from './generated/core'
 import { type SwipeEvent, SwipeGestures } from './gestures'
 import {
   archiveIcon,
-  attachIcon,
   backIcon,
   bellIcon,
   bellOffIcon,
@@ -35,6 +35,7 @@ import {
   logOutIcon,
   moonIcon,
   moreIcon,
+  musicIcon,
   networkIcon,
   phoneIcon,
   pinIcon,
@@ -77,6 +78,7 @@ import {
   selectionHeader,
 } from './overlays'
 import { playerSlot } from './player'
+import { sharingBar, sharingList } from './placesView'
 import { canCreatePoll, pollIcon } from './pollView'
 import { profilePanel } from './profileView'
 import { RecordButton, type RecordGesture, recordHint } from './recordButton'
@@ -1048,6 +1050,13 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                               h,
                             )
                           : null,
+                        // The music library (libraryView.ts).
+                        menuButton(
+                          musicIcon(h),
+                          'Music',
+                          Message.ClickedLibrary(),
+                          h,
+                        ),
                         menuButton(
                           settingsIcon(h),
                           'Settings',
@@ -1123,6 +1132,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
             ),
           connectionStatus(model, h),
           accountTroubles(model, tabNetwork(activeFolder(model)), h),
+          sharingList(model, h),
           h.div
             .class(
               `flex gap-[0.4rem] overflow-x-auto px-3 pt-[0.15rem] pb-[0.55rem] ${SIDE_SCROLL}${model.archiveOpen ? ' hidden' : ''}`,
@@ -1199,6 +1209,10 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       itemSize: 72,
                       keys: items.map(chat => chat.id),
                       initialCount: 16,
+                    },
+                    onEmit: {
+                      Scrolled: ({ atEnd }) =>
+                        atEnd ? Message.ScrolledChatListEnd() : undefined,
                     },
                     view: virtualList =>
                       virtualList
@@ -1513,10 +1527,9 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                     // What Telegram deleted, kept here
                                     // (deletedView.ts).
                                     deletedMenuItem(chat.id, menuItemClass, h),
-                                    // Telegram takes polls in groups and
-                                    // Saved Messages (pollView.ts).
-                                    canCreatePoll(chat.kind) &&
-                                      canHere(model, 'polls')
+                                    // Where the network takes one
+                                    // (pollView.ts).
+                                    canCreatePoll(model, chat)
                                       ? h.button
                                           .key('create-poll')
                                           .class(menuItemClass)
@@ -1589,6 +1602,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                           .children('Loading older messages…')
                       : null,
                     slot('player', playerSlot(model, h)),
+                    slot('sharing', sharingBar(model, chat, h)),
                     slot('pinned', pinnedBar(model, chat, h)),
                     slot('search', chatSearchBar(model, chat, h)),
                     slot('thread', threadView(model, chat, face, h)),
@@ -1623,32 +1637,9 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                       `${composerClass} flex min-w-0 flex-1 items-center gap-0.5 px-1.5`,
                                     )
                                     .children(
-                                      // The paper clip opens the browser's own file
-                                      // picker: a label around a hidden file input.
-                                      h.label
-                                        .class(
-                                          `${iconButtonClass} tg-attach cursor-pointer`,
-                                        )
-                                        .attrs({
-                                          title:
-                                            'Attach photos, videos or files',
-                                        })
-                                        .children(
-                                          attachIcon(h),
-                                          h.input
-                                            .class('sr-only')
-                                            .attrs({
-                                              type: 'file',
-                                              multiple: '',
-                                              'aria-label': 'Attach',
-                                            })
-                                            .value('')
-                                            .on('change', ({ files }) =>
-                                              Message.ChoseAttachment({
-                                                files,
-                                              }),
-                                            ),
-                                        ),
+                                      // Photos, files, polls and the rest
+                                      // (attachMenu.ts).
+                                      attachButton(model, chat, h),
                                       // Editable rather than a text input,
                                       // so emoji show as Apple's images
                                       // while they are typed (emojiField.ts).
@@ -1671,6 +1662,9 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                             ...(model.draftTaken === 0
                                               ? {}
                                               : { taken: model.draftTaken }),
+                                            ...(model.composerFocus === 0
+                                              ? {}
+                                              : { focus: model.composerFocus }),
                                           }).pipe(
                                             Mount.map(event =>
                                               event.kind === 'send'

@@ -1,0 +1,189 @@
+//! What this device keeps of a chat and its messages, in the network's own
+//! ids. Times are Unix milliseconds. [`crate::Hub`] turns these into the
+//! page's model.
+
+use crm_chat_core::{ChatKind, Entity, MediaKind, Sending};
+use serde::{Deserialize, Serialize};
+
+/// A chat as kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chat {
+    pub id: String,
+    pub title: String,
+    pub group: bool,
+    #[serde(default)]
+    pub photo: Option<i32>,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default)]
+    pub pinned: bool,
+    /// The account is no longer in it: not listed.
+    #[serde(default)]
+    pub left: bool,
+    /// A contact nothing was said with yet: only a search finds it.
+    #[serde(default)]
+    pub quiet: bool,
+    /// The last activity the network gave, when no message is held yet.
+    #[serde(default)]
+    pub date: i64,
+    /// Up to when this account has read.
+    #[serde(default)]
+    pub read_in: i64,
+    /// The network's own count, for unread messages not held here.
+    #[serde(default)]
+    pub unread: i32,
+    /// Up to when the other side has read this account's messages.
+    #[serde(default)]
+    pub read_out: i64,
+    /// Up to when they reached the other side.
+    #[serde(default)]
+    pub delivered: i64,
+    #[serde(default)]
+    pub draft: String,
+    /// What the protocol keeps with the chat (its participants, …).
+    #[serde(default)]
+    pub extra: serde_json::Value,
+}
+
+impl Chat {
+    pub fn new(id: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            title: String::new(),
+            group: false,
+            photo: None,
+            muted: false,
+            archived: false,
+            pinned: false,
+            left: false,
+            quiet: false,
+            date: 0,
+            read_in: 0,
+            unread: 0,
+            read_out: 0,
+            delivered: 0,
+            draft: String::new(),
+            extra: serde_json::Value::Null,
+        }
+    }
+
+    pub fn kind(&self) -> ChatKind {
+        if self.group {
+            ChatKind::Group
+        } else {
+            ChatKind::Dialog
+        }
+    }
+}
+
+/// A message as kept.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Message {
+    pub id: String,
+    pub chat: String,
+    /// When it was sent.
+    pub at: i64,
+    pub outgoing: bool,
+    /// Who wrote it, in the network's id; their name is with the people.
+    #[serde(default)]
+    pub sender: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub entities: Vec<Entity>,
+    #[serde(default)]
+    pub media: Option<Media>,
+    #[serde(default)]
+    pub reply: Option<Reply>,
+    #[serde(default)]
+    pub edited: bool,
+    #[serde(default)]
+    pub reactions: Vec<Reaction>,
+    #[serde(default)]
+    pub sending: Option<Sending>,
+    /// What the protocol needs to act on it later (a thread id, …).
+    #[serde(default)]
+    pub extra: serde_json::Value,
+}
+
+/// The message a reply answers. `sender` and `text` are what the reply
+/// itself quotes, used while the original is not held.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reply {
+    pub id: String,
+    #[serde(default)]
+    pub sender: String,
+    #[serde(default)]
+    pub text: String,
+}
+
+/// One person's reaction.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reaction {
+    pub who: String,
+    pub emoji: String,
+    #[serde(default)]
+    pub mine: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Media {
+    pub kind: MediaKind,
+    /// The file's number, from [`crate::Hub::file`].
+    pub file: i32,
+    #[serde(default)]
+    pub thumb: Option<i32>,
+    /// A tiny JPEG, base64.
+    #[serde(default)]
+    pub mini: Option<String>,
+    #[serde(default)]
+    pub width: i32,
+    #[serde(default)]
+    pub height: i32,
+    #[serde(default)]
+    pub duration: i32,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub mime: String,
+    #[serde(default)]
+    pub size: i64,
+    #[serde(default)]
+    pub waveform: Vec<u8>,
+}
+
+/// What the chat list says for a message with no words.
+pub fn media_label(kind: MediaKind) -> &'static str {
+    match kind {
+        MediaKind::Photo => "Photo",
+        MediaKind::Video => "Video",
+        MediaKind::Animation => "GIF",
+        MediaKind::Sticker => "Sticker",
+        MediaKind::Voice => "Voice message",
+        MediaKind::VideoNote => "Video message",
+        MediaKind::Audio => "Audio",
+        MediaKind::Document => "File",
+    }
+}
+
+impl Message {
+    /// Its line in the chat list and in a quote.
+    pub fn summary(&self) -> String {
+        if !self.text.is_empty() {
+            return self.text.clone();
+        }
+        match &self.media {
+            Some(media) if media.kind == MediaKind::Document && !media.name.is_empty() => {
+                media.name.clone()
+            }
+            Some(media) => media_label(media.kind).to_owned(),
+            None => String::new(),
+        }
+    }
+
+    pub fn failed(&self) -> bool {
+        matches!(self.sending, Some(Sending::Failed { .. }))
+    }
+}

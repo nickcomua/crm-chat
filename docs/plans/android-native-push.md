@@ -1,7 +1,8 @@
 # Android: native (FCM) pushes
 
 Status: research and offline code of 2026-12-20, branch
-`t3/android-native-fcm-push`. Nothing here sent traffic to any network,
+`t3/android-native-fcm-push`. Except for "WhatsApp Web Push, tested",
+nothing here sent traffic to any network,
 to Google's FCM servers, or to any login. What is marked *inferred* was
 reasoned from code and docs, not read in them.
 
@@ -16,7 +17,8 @@ option in Settings.
 Where things stand:
 
 - Telegram: Web Push works live.
-- WhatsApp: Web Push is registered; nothing came in a live test.
+- WhatsApp: Web Push is registered and WhatsApp accepts it, but no push has
+  come in any test ("WhatsApp Web Push, tested", below).
 - Messenger: a cookie (web) login gets no pushes for end-to-end encrypted
   chats (`client-identity.md`, "Why no push came for encrypted chats").
 - Instagram: Web Push is implemented; not tested live.
@@ -393,8 +395,11 @@ Play Services 26.40.32, Android 17, Sunup 1.4.0 (the fork). Branch
    a test account, one message from the other, the probe listening. It was
    never tried.
 3. **WhatsApp:**
-   - First, why Web Push got nothing: is the IQ answered, is the
-     companion's address kept?
+   - Why Web Push got nothing: tried on 2026-12-21, see "WhatsApp Web Push,
+     tested". The IQ is answered; whether the address is kept cannot be
+     asked.
+   - Next, the control described there: a real WhatsApp Web, closed, on a
+     test account.
    - Then, if 1 works, one `gcm` registration on a test account and one
      message from B.
 4. **Telegram,** after 1 works:
@@ -410,6 +415,55 @@ Play Services 26.40.32, Android 17, Sunup 1.4.0 (the fork). Branch
    then one message in an encrypted chat.
 6. **Discord:** read the sender id from the APK, offline. Any registration
    waits for the owner.
+
+## WhatsApp Web Push, tested
+
+2026-12-21, test accounts only, with `push_check`
+(`crates/whatsapp/examples/push_check.rs`). Each time A registered a new
+address on Mozilla's push service, said `unavailable` and disconnected; then
+B sent. **No push came in any run.**
+
+| Step | What was different | Sent by B | Waited | Pushes |
+|---|---|---|---|---|
+| a | Presence set by hand, `unavailable` before the disconnect | text | 60 s | 0 |
+| b | Asked WhatsApp for its push `settings` | – | – | – |
+| c | Subscribed with WhatsApp's own server key, as its page does (2 runs) | text | 60 s | 0 |
+| c+ | Also `lg`, `lc` and `push_preferences="1"`, over Chrome's TLS | text | 60 s | 0 |
+| d | As c+ | text, voice, video | 600 s | 0 |
+
+- **Step b** answers only `webserverkey`, WhatsApp's public key for Web Push.
+  It does not say which address is kept, so it cannot show that ours is.
+- The registration is answered without an error every time.
+
+What WhatsApp Web's public JavaScript does, compared with us:
+
+- It subscribes with `webserverkey` as `applicationServerKey`. Our app does
+  not: `Pushes.kt` passes no key to UnifiedPush. That is where it would go,
+  if it proves needed. The key alone changed nothing here.
+- Its `config` has `platform`, `endpoint`, `auth`, `p256dh`, `lg` and `lc`.
+  Ours now has the same; `lg` and `lc` were missing.
+- `push_preferences` is sent only behind a server switch. Bit 1 is for
+  messages, bit 2 for calls with the tab closed. So message pushes may be on
+  only for some accounts. *Inferred.* We send it in the check only
+  (`CRM_CHAT_PUSH_PREFERENCES`).
+- `<clear platform="web"/>` takes an address back. We do not send it.
+
+What is left, none of it proven:
+
+1. **WhatsApp may send these accounts no Web Push at all,** whatever we
+   register. The control: log a real WhatsApp Web in on a test account, allow
+   its notifications, close the tab, and send from B. If nothing comes
+   there either, our side is not the cause. This decides the rest.
+2. **The phone may count.** WhatsApp may push to a companion only when the
+   phone is not active. Not tried.
+3. **The connect reason.** WhatsApp Web's worker connects after a push with the
+   reason `PUSH`, passive and pulling. whatsapp-rust 0.8 always says
+   `USER_ACTIVATED` (`wacore`, `store/device.rs`, where the client payload is
+   built). It cannot explain a first push that never came, but it is how a
+   woken app should connect. The change: let the caller choose
+   `connect_reason` (and `passive`/`pull`) for each connect, defaulting to
+   today's values.
+4. **FCM** (live check 3), only after 1.
 
 ## Sources
 

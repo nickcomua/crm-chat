@@ -17,7 +17,7 @@ use crate::model::{Activity, ChatKind, Receipt, Update};
 use crate::session::{store_error, Inner};
 use crate::store::{ChatRow, Db, MessageRow};
 use crate::view::{self, ME};
-use crate::Error;
+use crate::{polls, Error};
 
 /// Where one message came from, as the store keeps it.
 pub struct Incoming<'a> {
@@ -36,6 +36,8 @@ pub enum Effect {
     Inserted(MessageRow),
     /// The reactions of the message with this id changed.
     Reacted(String),
+    /// The votes of the poll with this id changed.
+    Voted(String),
     /// The message with this id got this text.
     Edited(String, String),
     /// Someone else deleted these messages for everyone: kept, marked
@@ -100,6 +102,15 @@ pub fn apply_content(
                 Effect::Nothing
             }
         }
+        Content::Vote { update } => polls::apply_vote(
+            db,
+            chat_id,
+            incoming.from_me,
+            incoming.sender,
+            incoming.ts,
+            update,
+        )?
+        .map_or(Effect::Nothing, Effect::Voted),
         Content::Revoke { key } => {
             let Some(target) = key.id.as_deref() else {
                 return Ok(Effect::Nothing);
@@ -497,6 +508,9 @@ fn on_message(
             let mut changed = false;
             match effect {
                 Effect::Inserted(row) => {
+                    if from_me && polls::creation(&inbound.message).is_some() {
+                        polls::remember_author(db, &chat_id, &row.id, &info.source.sender)?;
+                    }
                     updates.push(Update::Message {
                         message: Box::new(view::message(db, &row, kind)?),
                     });
@@ -521,6 +535,17 @@ fn on_message(
                     chat_id: chat_id.clone(),
                     message_id,
                 }),
+                Effect::Voted(message_id) => {
+                    let poll = match db.message(&chat_id, &message_id)? {
+                        Some(row) => view::message(db, &row, kind)?.poll,
+                        None => None,
+                    };
+                    updates.extend(poll.map(|poll| Update::Poll {
+                        chat_id: chat_id.clone(),
+                        message_id,
+                        poll: Box::new(poll),
+                    }));
+                }
                 Effect::Edited(message_id, text) => updates.push(Update::Edited {
                     chat_id: chat_id.clone(),
                     message_id,

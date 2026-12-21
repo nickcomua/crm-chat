@@ -78,7 +78,7 @@ pub struct ChatChange {
 /// B, "A elsewhere" or C: a user of the mock's world without a session.
 #[derive(Clone)]
 pub struct MockPeer {
-    network: MockNetwork,
+    pub(crate) network: MockNetwork,
     user: &'static str,
     name: String,
     dialog: DialogKind,
@@ -109,7 +109,7 @@ impl MockPeer {
         self.user
     }
 
-    fn who(&self) -> Who<'static> {
+    pub(crate) fn who(&self) -> Who<'static> {
         Who::user(self.user)
     }
 

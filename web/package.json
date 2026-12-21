@@ -17,6 +17,7 @@
     "effect": "4.2.0",
     "emoji-datasource-apple": "16.0.0",
     "lottie-web": "5.13.0",
+    "maplibre-gl": "6.23.0",
     "qrcode": "^1.5.4"
   },
   "devDependencies": {

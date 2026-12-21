@@ -19,9 +19,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crm_chat_core::{
     Account, Activity, AuthStep, BigEmoji, Chat, ChatActivity, ChatKind, ChatPreview, Connection,
-    Entity, Forward, ForwardOrigin, LinkMedia, LiveEvent, Media, MediaKind, Message, Notice,
-    NoticeGroup, Poll, PollOption, Presence, PushAddress, Reaction, Receipt, Reply, Schedule,
-    Sender, Sending,
+    Contact, Entity, Forward, ForwardOrigin, LinkMedia, LiveEvent, Location, Media, MediaKind,
+    Message, Notice, NoticeGroup, Poll, PollOption, Presence, PushAddress, Reaction, Receipt,
+    Reply, Schedule, Sender, Sending,
 };
 use crm_chat_network::{notices, Error, Result};
 use serde::{Deserialize, Serialize};
@@ -147,6 +147,9 @@ pub struct PollData {
     pub correct: Option<i32>,
     pub explanation: String,
     pub closed: bool,
+    /// Closes by itself at this time; 0 never.
+    #[serde(default)]
+    pub close_date: i32,
     /// Each voter's chosen options.
     pub votes: BTreeMap<String, Vec<i32>>,
 }
@@ -171,6 +174,10 @@ pub struct Msg {
     /// Each user's reactions.
     pub reactions: BTreeMap<String, BTreeSet<String>>,
     pub poll: Option<PollData>,
+    #[serde(default)]
+    pub location: Option<Location>,
+    #[serde(default)]
+    pub contacts: Vec<Contact>,
     pub scheduled: Option<Schedule>,
     pub silent: bool,
     /// Who played it (voice, round video).
@@ -376,6 +383,10 @@ pub struct SessionRt {
     pub dropped: bool,
     pub queue: VecDeque<LiveEvent>,
     pub last_conn: Option<Connection>,
+    /// What the network wants the person to do on its own site first.
+    pub action: Option<RequiredAction>,
+    /// The page has not heard of `action` (or its end) yet.
+    pub action_news: bool,
     /// `OnlineStatus::set_online`; `None` until asked.
     pub online: Option<bool>,
 }
@@ -388,9 +399,28 @@ impl Default for SessionRt {
             dropped: false,
             queue: VecDeque::new(),
             last_conn: None,
+            action: None,
+            action_news: false,
             online: None,
         }
     }
+}
+
+impl SessionRt {
+    /// Nothing goes in or out: the network is lost, or waits for the person.
+    pub fn cut(&self) -> bool {
+        self.dropped || self.action.is_some()
+    }
+}
+
+/// The network wants the person to do something on its own site before it
+/// serves the account again.
+#[derive(Debug, Clone)]
+pub struct RequiredAction {
+    pub text: String,
+    pub page: String,
+    /// The person did it; the app finds out when it looks.
+    pub done: bool,
 }
 
 /// A push the mock made: for its account, to its address.
@@ -529,6 +559,8 @@ pub struct Content {
     pub forward: Option<Forward>,
     pub album: Option<String>,
     pub poll: Option<PollData>,
+    pub location: Option<Location>,
+    pub contacts: Vec<Contact>,
     pub schedule: Option<Schedule>,
     pub silent: bool,
     pub saved_from: Option<String>,
@@ -826,13 +858,13 @@ impl State {
         self.rt
             .sessions
             .iter()
-            .any(|(account, rt)| rt.open && !rt.dropped && self.logged_in(account))
+            .any(|(account, rt)| rt.open && !rt.cut() && self.logged_in(account))
     }
 
     fn a_online(&self) -> bool {
         self.rt.sessions.iter().any(|(account, rt)| {
             rt.open
-                && !rt.dropped
+                && !rt.cut()
                 && rt.online != Some(false)
                 && self
                     .world
@@ -951,6 +983,12 @@ impl State {
         if let Some(poll) = &m.poll {
             return format!("📊 {}", poll.question);
         }
+        if let Some(location) = &m.location {
+            return location.line();
+        }
+        if let Some(contact) = m.contacts.first() {
+            return contact.line();
+        }
         match m.media.as_ref().map(|media| media.kind) {
             Some(MediaKind::Photo) => "Photo",
             Some(MediaKind::Video) => "Video",
@@ -1047,7 +1085,8 @@ impl State {
         rows
     }
 
-    fn view_poll(poll: &PollData, user: &str) -> Poll {
+    fn view_poll(poll: &PollData, user: &str, now: i32) -> Poll {
+        let closed = poll.closed || (poll.close_date > 0 && poll.close_date <= now);
         let total = poll.votes.len() as i32;
         let voted = poll.votes.contains_key(user);
         let mine = poll.votes.get(user).cloned().unwrap_or_default();
@@ -1069,7 +1108,7 @@ impl State {
                 }
             })
             .collect();
-        let shown = poll.quiz && (voted || poll.closed);
+        let shown = poll.quiz && (voted || closed);
         Poll {
             id: String::new(),
             question: poll.question.clone(),
@@ -1090,11 +1129,11 @@ impl State {
                 String::new()
             },
             explanation_entities: Vec::new(),
-            closed: poll.closed,
+            closed,
             revocable: !poll.quiz,
             hidden_results: false,
             restricted: String::new(),
-            close_date: 0,
+            close_date: poll.close_date,
         }
     }
 
@@ -1192,7 +1231,12 @@ impl State {
             pinned: m.pinned,
             thread: m.thread.clone(),
             comments,
-            poll: m.poll.as_ref().map(|p| Self::view_poll(p, who.user)),
+            poll: m
+                .poll
+                .as_ref()
+                .map(|p| Self::view_poll(p, who.user, self.now())),
+            location: m.location.clone(),
+            contacts: m.contacts.clone(),
             scheduled: m.scheduled,
             link_preview: None,
             link_media: m.link_media.clone(),
@@ -1466,7 +1510,7 @@ impl State {
         let pending = content.uploading
             || who
                 .account
-                .is_some_and(|account| self.rt.sessions.get(account).is_some_and(|rt| rt.dropped));
+                .is_some_and(|account| self.rt.sessions.get(account).is_some_and(|rt| rt.cut()));
         let chat = self.chat_mut(key)?;
         if !chat.members.contains(&user) {
             return Err(bad(format!("{} is not in this chat", name_of(&user))));
@@ -1491,7 +1535,15 @@ impl State {
             reply_to: content.reply_to,
             forward: content.forward,
             album: content.album,
-            poll: content.poll,
+            poll: content.poll.map(|mut poll| {
+                // Until it is posted, how long it runs.
+                if poll.close_date > 0 {
+                    poll.close_date = poll.close_date.saturating_add(now);
+                }
+                poll
+            }),
+            location: content.location,
+            contacts: content.contacts,
             scheduled: content.schedule,
             silent: content.silent,
             thread,
@@ -1627,6 +1679,9 @@ impl State {
 
     /// The pending messages of a session go out (its network is back).
     pub fn flush_pending(&mut self, account: &str) {
+        if self.rt.sessions.get(account).is_some_and(|rt| rt.cut()) {
+            return;
+        }
         let mut sent = Vec::new();
         for chat in self.world.chats.values_mut() {
             for m in chat.messages.iter_mut() {
@@ -1646,7 +1701,7 @@ impl State {
     /// (`LiveEvent::Sent`, then delivery), unless A's network is lost
     /// meanwhile; then it goes with the other pending sends when it is back.
     pub fn finish_upload(&mut self, account: &str, key: &str, id: u64) {
-        let dropped = self.rt.sessions.get(account).is_some_and(|rt| rt.dropped);
+        let dropped = self.rt.sessions.get(account).is_some_and(|rt| rt.cut());
         let Some(m) = self
             .world
             .chats
@@ -2243,6 +2298,8 @@ impl State {
         };
         Ok(if !rt.open {
             Connection::Connecting
+        } else if rt.action.is_some() {
+            Connection::ActionRequired
         } else if rt.dropped {
             Connection::WaitingForNetwork
         } else if rt.opened_at.elapsed() < connect {
@@ -2390,6 +2447,8 @@ impl State {
                     "reactions": m.reactions,
                     "votes": m.poll.as_ref().map(|p| p.votes.clone()),
                     "pollClosed": m.poll.as_ref().map(|p| p.closed),
+                    "location": m.location,
+                    "contacts": m.contacts,
                     "silent": m.silent,
                     "forwarded": m.forward.is_some(),
                     "replyTo": m.reply_to.map(|r| r.to_string()),

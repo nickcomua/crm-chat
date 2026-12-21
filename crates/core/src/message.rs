@@ -2,7 +2,10 @@
 
 use serde::Serialize;
 
-use crate::{BigEmoji, Entity, ForwardOrigin, LinkMedia, LinkPreview, Media, Poll, Schedule};
+use crate::{
+    BigEmoji, Contact, Entity, ForwardOrigin, LinkMedia, LinkPreview, Location, Media, Poll,
+    Schedule,
+};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct Message {
@@ -66,6 +69,13 @@ pub struct Message {
     /// A poll or quiz message's poll (`polls.rs`); `text` is its question.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll: Option<Poll>,
+    /// A location, venue or live location (`places.rs`); `text` is
+    /// at most its line for lists and notifications.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<Location>,
+    /// The contacts it shares (`places.rs`); `text` as above.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contacts: Vec<Contact>,
     /// A scheduled message: when it goes out (`schedule.rs`). Such a
     /// message is not in the chat's history.
     #[serde(default, skip_serializing_if = "Option::is_none")]

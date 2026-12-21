@@ -238,7 +238,14 @@ are given when it is built. Every account method takes `id` first.
   `submit(id, LoginInput {Code | Password})`, `poll(id)`, all answering
   `AuthStep`. Then `login_page() -> Option<LoginPage>` (default `None`) and
   `finish_window(id, WindowLogin) -> Option<AuthStep>` (default error).
-- State: `connection`, `network_changed` (default `Ok`).
+- State: `connection`, `network_changed` (default `Ok`), and `try_again(id)`
+  (default `Ok`): the person wants the account connected now, or did what
+  the network asked on its own site.
+  - `Connection::ActionRequired`: the network wants the person first (a
+    checkpoint, a consent page, a verification). The account is paused, not
+    logged out. `LiveEvent::Trouble {text, page}` says why and carries the
+    network's own page to open; an empty text takes it back. A network that
+    needs the state keeps its pauses with `crm_chat_network::pace`.
 - Chats: `chat_previews`, `messages(id, chat_id, before)` (oldest first),
   `updates(id, first)`.
 - Sending and reading: `send_message(id, chat_id, text, reply_to,
@@ -282,7 +289,10 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `auto_delete` | `AutoDelete` | **`autoDelete`** |
 | `search` | `Search` | `search` |
 | `jump` | `Jump` (`messages_around`, `messages_after`) | `jump` |
-| `polls` | `Polls` | **`polls`** |
+| `polls` | `Polls` (`quizzes` and `closes` say what they can: the names `quizzes`, `closePolls`) | **`polls`** |
+| `locations` | `Locations` (a point or a named place; without it the page's goes out as text with a map link) | **`locations`** |
+| `live_locations` | `LiveLocations` (`live_shares` lists what this device shares; whatever moves or stops them asks it each time) | **`liveLocations`** |
+| `contacts` | `Contacts` (the network's own list, `contact_chat`; without it a contact goes out as text) | **`contacts`** |
 | `scheduling` | `Scheduling` | **`scheduled`** |
 | `stickers` | `Stickers` | **`stickers`** |
 | `custom_emojis` | `CustomEmojis` | `customEmoji` |
@@ -473,7 +483,8 @@ These decisions are settled. They bring `crates/network` in line with
    marks.
 3. **New vocabulary names.** Each comes from an accessor or a behaviour
    flag:
-   - `loginQr`, `loginCode`, `loginPassword` and `loginWindow` come from
+   - `loginQr`, `loginCode`, `loginPassword`, `loginWindow` and `loginKeys`
+     (keys the network's site gave the person: Slack) come from
      `Network::login_kinds() -> &[LoginKind]`. It is required, so every
      network declares how it logs in.
    - `nativePush` comes from `fcm_sender()` answering `Some`.
@@ -571,7 +582,9 @@ account C (`third()`), all acting on one world. The crate documentation
 - Connection: `Connecting` for `connectMs` after `restore`, a login or the
   network coming back, then `Ready`; `WaitingForNetwork` while lost
   (`drop_connections` or `/world/lose_network`); `LoggedOut` once ended
-  elsewhere. Sends while lost are `Pending`, seen by nobody else, and go
+  elsewhere; `ActionRequired` from `/world/require_action` until the person
+  did it (`/world/action_done`) and the app looks (`try_again`). Sends
+  while lost or paused are `Pending`, seen by nobody else, and go
   out once (`LiveEvent::Sent`) when the network comes back
   (`network_changed`, `/world/network_back`).
 - Push: while A's session is closed and has an address, a new message in
@@ -603,7 +616,8 @@ A chat is `"direct"` (default), `{"group": title}`, `{"channel": title}`,
 
 - World: `reset`, `state`, `settings` (`pollMs`, `connectMs`, `qrSeconds`,
   `page`, `code`, `password`), `seed_history`, `clock` (`set`, `advance`),
-  `offline` (B or C), `lose_network`, `network_back`, `push`, `pushes`
+  `offline` (B or C), `lose_network`, `network_back`,
+  `require_action` (`text`, `page`), `action_done`, `push`, `pushes`
   (long-poll after a sequence number), `file` (path, size, SHA-256),
   `sample`, `link` (public, post, invite, broken), `membership`, `login`
   (QR links under way, the code), `approve_qr`, `end_session`, `notices`,

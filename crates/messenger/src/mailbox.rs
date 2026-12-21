@@ -24,7 +24,12 @@ use crate::types::{
 };
 use crate::Error;
 
-const GATEWAY: &str = "wss://gateway.facebook.com/ws/lightspeed";
+pub(crate) const GATEWAY: &str = "wss://gateway.facebook.com/ws/lightspeed";
+
+/// What the mailbox holds, kept while no gateway socket is open: the next
+/// one goes on from where it stands.
+#[derive(Clone, Default)]
+pub struct Shelf(Arc<Mutex<Inner>>);
 
 /// The mailbox of one account, live while its gateway socket is open.
 #[derive(Clone)]
@@ -54,6 +59,16 @@ struct Inner {
     /// whether the request resumed from a cursor.
     pending_syncs: HashMap<u64, (i64, bool)>,
     synced: BTreeSet<i64>,
+    /// The database synced on each stream not accepted yet.
+    streams: HashMap<u16, i64>,
+    /// The connection went on from the cursors of the last one, whose
+    /// newest message was this old (ms): what is newer came meanwhile.
+    resumed: Option<i64>,
+    /// The gateway refused the login on this connection.
+    refused: Option<String>,
+    /// How many connections in a row went on from the cursors and closed
+    /// before they stood.
+    closed_early: u32,
 }
 
 /// The web client's messages-range task: older messages of one thread.
@@ -85,17 +100,20 @@ pub struct Counts {
 }
 
 impl Mailbox {
-    /// Connects the gateway socket and syncs the mailbox from its start: what
-    /// the mailbox holds lives in memory only, so a cursor kept from the last
-    /// session would leave the chat list empty but for what changed since.
+    /// Connects the gateway socket and syncs the mailbox: from its start
+    /// with an empty `shelf` (it lives in memory only, so a new start of the
+    /// app has one), else from where the last connection left it. What came
+    /// between the two is then told as events.
     pub async fn start(
         http: &Http,
         page: &PageConfig,
+        gateway: &url::Url,
         device_id: &str,
+        shelf: &Shelf,
         events: mpsc::UnboundedSender<Event>,
     ) -> Result<Self, Error> {
         let params = DgwParams {
-            endpoint: url::Url::parse(GATEWAY).expect("a fixed URL parses"),
+            endpoint: gateway.clone(),
             app_id: page.app_id.clone(),
             user_id: page.user_id.clone(),
             auth_type: "1:0".to_owned(),
@@ -117,21 +135,13 @@ impl Mailbox {
             headers.push(("Cookie".to_owned(), cookie));
         }
         let (dgw, dgw_events) = Dgw::connect(&url, &headers).await?;
-        let inner = Arc::new(Mutex::new(Inner {
-            requests: Some(Requests::new(
-                page.app_id.clone(),
-                page.ls_version,
-                page.locale.clone(),
-            )),
-            me: page.user_id.parse().unwrap_or(0),
-            ..Inner::default()
-        }));
         let mailbox = Self {
             dgw,
-            inner,
+            inner: shelf.0.clone(),
             changed: Arc::new(Notify::new()),
         };
-        tokio::spawn(pump(mailbox.clone(), dgw_events, events));
+        mailbox.lock().connected(page);
+        let pumped = tokio::spawn(pump(mailbox.clone(), dgw_events, events));
         let half_open = Undo::new({
             let dgw = mailbox.dgw.clone();
             move || dgw.close()
@@ -147,11 +157,12 @@ impl Mailbox {
                 break;
             }
             if mailbox.dgw.is_closed() {
-                return Err(Error::Http(
-                    "the gateway closed before the mailbox synced".to_owned(),
-                ));
+                // What came right before it closed says why.
+                let _ = tokio::time::timeout(Duration::from_secs(1), pumped).await;
+                return Err(mailbox.lock().closed_early());
             }
             if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                mailbox.lock().cursors.clear();
                 return Err(Error::Http("the mailbox did not sync in 30 s".to_owned()));
             }
         }
@@ -168,6 +179,7 @@ impl Mailbox {
                 break;
             }
         }
+        mailbox.lock().closed_early = 0;
         half_open.done();
         Ok(mailbox)
     }
@@ -196,8 +208,37 @@ impl Mailbox {
             (request_id, bytes)
         };
         tracing::debug!(database, request_id, "lightspeed sync");
-        let stream = self.dgw.open(b"{}".to_vec());
+        let stream = {
+            let mut inner = self.lock();
+            let stream = self.dgw.open(b"{}".to_vec());
+            inner.streams.insert(stream, database);
+            stream
+        };
         self.dgw.send(stream, bytes);
+    }
+
+    /// The gateway took a stream, or not. A database going on from a cursor
+    /// then stands as it is; the server says no more while nothing changed.
+    /// One whose cursor is refused starts over.
+    fn opened(&self, stream: u16, taken: bool) {
+        let again = {
+            let mut inner = self.lock();
+            let Some(database) = inner.streams.remove(&stream) else {
+                return;
+            };
+            if inner.resumed.is_none() {
+                return;
+            }
+            if taken {
+                inner.synced.insert(database);
+                None
+            } else {
+                inner.cursors.remove(&database).map(|_| database)
+            }
+        };
+        if let Some(database) = again {
+            self.sync(database);
+        }
     }
 
     /// The chats the mailbox knows, newest first.
@@ -304,6 +345,35 @@ fn shown(thread: &Thread) -> bool {
 }
 
 impl Inner {
+    /// A new gateway socket is open for `page`.
+    fn connected(&mut self, page: &PageConfig) {
+        self.me = page.user_id.parse().unwrap_or(0);
+        self.requests.get_or_insert_with(|| {
+            Requests::new(page.app_id.clone(), page.ls_version, page.locale.clone())
+        });
+        self.pending_syncs.clear();
+        self.streams.clear();
+        self.synced.clear();
+        self.refused = None;
+        self.resumed = self.cursors.contains_key(&DB_MAILBOX).then(|| {
+            let newest = self.messages.values().filter_map(|m| m.keys().next_back());
+            newest.map(|(at, _)| *at).max().unwrap_or(0)
+        });
+    }
+
+    /// Why a connection that closed before the mailbox synced did so. One
+    /// that went on from the cursors and does it again starts over.
+    fn closed_early(&mut self) -> Error {
+        if let Some(reason) = self.refused.take() {
+            return Error::LoggedOut(reason);
+        }
+        self.closed_early += 1;
+        if self.closed_early > 1 {
+            self.cursors.clear();
+        }
+        Error::Http("the gateway closed before the mailbox synced".to_owned())
+    }
+
     fn name_of(&self, id: i64) -> Option<String> {
         self.contacts.get(&id).and_then(|c| c.name.clone())
     }
@@ -442,6 +512,8 @@ impl Inner {
             deleted: row.is_unsent,
             service: row.is_admin_message,
             unreadable: false,
+            location: None,
+            contacts: Vec::new(),
         }
     }
 
@@ -546,7 +618,8 @@ impl Inner {
                                 || m.offline_threading_id.as_deref() != Some(otid.as_str())
                         });
                     }
-                    if live && !known && message.timestamp_ms >= newest {
+                    let missed = self.resumed.is_none_or(|at| message.timestamp_ms > at);
+                    if live && !known && message.timestamp_ms >= newest && missed {
                         new_messages.push(message.message_id.clone());
                     }
                     thread.insert(key, message);
@@ -761,8 +834,11 @@ async fn pump(
                     let answered = response
                         .request_id
                         .and_then(|id| inner.pending_syncs.remove(&id));
-                    let listed = inner.synced.contains(&DB_MAILBOX);
-                    let out = inner.apply(rows, listed && answered.is_none(), listed);
+                    // The answer to a sync that went on is what came
+                    // meanwhile; to the first one, the list itself.
+                    let resumed = inner.resumed.is_some();
+                    let listed = resumed || inner.synced.contains(&DB_MAILBOX);
+                    let out = inner.apply(rows, listed && (resumed || answered.is_none()), listed);
                     if let Some((database, _)) = answered {
                         inner.synced.insert(database);
                     }
@@ -780,7 +856,10 @@ async fn pump(
                 }
             }
             DgwEvent::Opened { stream, params } => {
-                if params != br#"{"code":200}"# {
+                let taken = params == br#"{"code":200}"#;
+                mailbox.opened(stream, taken);
+                mailbox.changed.notify_waiters();
+                if !taken {
                     diag!("the gateway refused a stream");
                     tracing::warn!(
                         stream,
@@ -791,6 +870,9 @@ async fn pump(
             }
             DgwEvent::Ended { .. } => {}
             DgwEvent::Closed { reason, deauth } => {
+                if deauth {
+                    mailbox.lock().refused = Some(reason.clone());
+                }
                 let state = if deauth {
                     ConnectionState::LoggedOut { reason }
                 } else {
@@ -921,6 +1003,8 @@ mod tests {
             deleted: false,
             service: false,
             unreadable: false,
+            location: None,
+            contacts: Vec::new(),
         };
         let recent = crate::e2ee::history::Recent {
             chat: chat.id.clone(),

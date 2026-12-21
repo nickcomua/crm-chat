@@ -24,7 +24,7 @@ const DEFAULT_READY_TIMEOUT: Duration = Duration::from_secs(30);
 /// One logged-in Discord account connected via REST v9 and optionally Gateway v9.
 pub struct Client {
     store: SessionStore,
-    rest: RestClient,
+    pub(crate) rest: RestClient,
     state: Arc<RwLock<ClientStateCache>>,
     gateway: Option<GatewayHandle>,
 }
@@ -81,6 +81,12 @@ impl Client {
     /// waits for `READY` (populating Dialogs, Groups, Forums, Topics, and read states),
     /// and returns a live [`Client`].
     pub async fn open(session_dir: impl Into<PathBuf>) -> Result<Self> {
+        Self::open_at(gateway::DEFAULT_GATEWAY_URL, session_dir).await
+    }
+
+    /// [`open`](Self::open) with the Gateway at another address: a test's
+    /// own server.
+    pub(crate) async fn open_at(gateway: &str, session_dir: impl Into<PathBuf>) -> Result<Self> {
         let store = SessionStore::new(session_dir);
         let mut session = store.load().await?.ok_or_else(|| {
             Error::Unauthorized(format!(
@@ -94,7 +100,8 @@ impl Client {
         // The Gateway and REST share one session: a token READY rotates is
         // the one the next request sends.
         let state = Arc::new(RwLock::new(ClientStateCache::default()));
-        let gateway = gateway::spawn_gateway(
+        let gateway = gateway::spawn_gateway_at(
+            gateway,
             rest.clone(),
             store.clone(),
             Arc::clone(&state),
@@ -509,6 +516,20 @@ impl Client {
         Ok(gw.events.subscribe())
     }
 
+    /// What Discord wants the person to do before the account goes on, as it
+    /// says so. Nothing but the Gateway's own frames goes out meanwhile.
+    pub fn asks(&self) -> tokio::sync::watch::Receiver<Option<String>> {
+        self.rest.asks()
+    }
+
+    /// Asks Discord anew whether it still does: [`asks`](Self::asks) changes
+    /// when it answers.
+    pub fn look(&self) {
+        if let Some(gw) = &self.gateway {
+            let _ = gw.commands.send(GatewayCommand::Look);
+        }
+    }
+
     /// Returns the directory where this account's session is persisted.
     pub fn session_dir(&self) -> &Path {
         self.store.dir()
@@ -537,7 +558,7 @@ impl Client {
         }
     }
 
-    async fn self_user_id(&self) -> String {
+    pub(crate) async fn self_user_id(&self) -> String {
         if let Some(acc) = &self.state.read().await.account {
             return acc.id.clone();
         }
@@ -548,7 +569,7 @@ impl Client {
             .unwrap_or_default()
     }
 
-    async fn resolve_forum_id(&self, target_id: &str) -> Result<Option<String>> {
+    pub(crate) async fn resolve_forum_id(&self, target_id: &str) -> Result<Option<String>> {
         let (parsed_forum, raw_id) = snowflake::parse_target_id(target_id)?;
         if let Some(fid) = parsed_forum {
             return Ok(Some(fid.to_string()));

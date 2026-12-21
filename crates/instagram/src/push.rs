@@ -70,11 +70,12 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crm_chat_chrome_net::wreq;
 use crm_chat_core::{Notice, NoticeGroup, PushAddress, WebPushAddress};
 use serde::{Deserialize, Serialize};
-use crm_chat_chrome_net::wreq;
 use url::Url;
 
+use crate::meta::graphql::required_action;
 use crate::meta::http::{Body, Fetch};
 use crate::meta::page::{jazoest, PageConfig};
 use crate::model::{Chat, ChatKind};
@@ -251,8 +252,6 @@ fn parse_reply(status: u16, body: &str) -> Result<(), Error> {
         #[serde(default)]
         message: Option<String>,
         #[serde(default)]
-        checkpoint_url: Option<String>,
-        #[serde(default)]
         require_login: bool,
     }
     let body = body.trim_start().trim_start_matches("for (;;);");
@@ -262,10 +261,6 @@ fn parse_reply(status: u16, body: &str) -> Result<(), Error> {
         Some(reply) if reply.require_login => Err(Error::LoggedOut(format!(
             "push registration answered {status}: login required"
         ))),
-        Some(Reply {
-            checkpoint_url: Some(url),
-            ..
-        }) if !url.is_empty() => Err(Error::Checkpoint(url)),
         Some(reply) => Err(Error::Http(format!(
             "push registration answered {status}: {}",
             reply.message.unwrap_or(reply.status)
@@ -296,7 +291,10 @@ async fn register(client: &Client, address: &WebPushAddress) -> Result<(), Error
         .await;
     client.save_cookies()?;
     let reply = reply?;
-    parse_reply(reply.status, &reply.text())
+    client.heard(match required_action(&reply.url, &reply.body) {
+        Some(page) => Err(Error::Checkpoint(page)),
+        None => parse_reply(reply.status, &reply.text()),
+    })
 }
 
 impl crate::page::Accounts {
@@ -629,13 +627,6 @@ mod tests {
                 r#"{"message":"","require_login":true,"status":"fail"}"#
             ),
             Err(Error::LoggedOut(_))
-        ));
-        assert!(matches!(
-            parse_reply(
-                400,
-                r#"{"checkpoint_url":"https://www.instagram.com/challenge/x","status":"fail"}"#
-            ),
-            Err(Error::Checkpoint(_))
         ));
         assert!(matches!(
             parse_reply(200, "<html>"),

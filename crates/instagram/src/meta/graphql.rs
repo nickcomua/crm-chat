@@ -8,9 +8,9 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crm_chat_chrome_net::wreq;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use crm_chat_chrome_net::wreq;
 use url::Url;
 
 use super::http::{Body, Fetch, Http};
@@ -86,6 +86,20 @@ impl PageRequests {
 
     pub fn page(&self) -> &PageConfig {
         &self.page
+    }
+
+    /// How many requests this page made, so a page kept over a restart
+    /// counts on (`going_on`).
+    pub fn made(&self) -> u64 {
+        self.counter.load(Ordering::SeqCst)
+    }
+
+    /// The page as an earlier run left it: its web session and its request
+    /// counter.
+    pub fn going_on(mut self, session: String, made: u64) -> Self {
+        self.session = session;
+        self.counter = AtomicU64::new(made);
+        self
     }
 
     /// The page load's web session (`__s`, `WebSession.getId()`): what
@@ -169,14 +183,87 @@ struct Envelope<T> {
     #[serde(default, rename = "errorSummary")]
     error_summary: Option<String>,
     #[serde(default)]
-    checkpoint_url: Option<String>,
-    #[serde(default)]
     require_login: Option<bool>,
 }
 
 /// Meta prefixes some JSON with `for (;;);` against script inclusion.
 pub fn strip_guard(body: &[u8]) -> &[u8] {
     body.strip_prefix(b"for (;;);").unwrap_or(body)
+}
+
+/// Whether a page's path is one where Instagram wants the person to do
+/// something before anything else goes on: a check, a consent, an account
+/// that is suspended.
+pub fn wants_person(path: &str) -> bool {
+    path.contains("checkpoint")
+        || [
+            "/challenge",
+            "/auth_platform",
+            "/consent",
+            "/accounts/suspended",
+            "/accounts/disabled",
+            "/two_step_verification",
+        ]
+        .iter()
+        .any(|step| path.starts_with(step))
+}
+
+/// The page where the person has to do something first, if that is what an
+/// answer says: it was sent on to such a page, or names one. `ORIGIN`'s
+/// home when it says so without a page of Instagram's.
+pub fn required_action(url: &Url, body: &[u8]) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Said {
+        #[serde(default)]
+        message: serde_json::Value,
+        #[serde(default)]
+        checkpoint_url: serde_json::Value,
+        #[serde(default)]
+        challenge: serde_json::Value,
+        #[serde(default)]
+        errors: serde_json::Value,
+    }
+    let home = Url::parse(crate::ORIGIN).expect("ORIGIN is a URL");
+    if wants_person(url.path()) {
+        let mut page = home;
+        page.set_path(url.path());
+        page.set_query(url.query());
+        return Some(page.into());
+    }
+    let said: Said = serde_json::from_slice(strip_guard(body)).ok()?;
+    let named = [&said.checkpoint_url, &said.challenge["url"]]
+        .into_iter()
+        .filter_map(serde_json::Value::as_str)
+        .find(|page| !page.is_empty());
+    // `feedback_required`: activity Instagram found suspicious.
+    let asks = |message: &str| {
+        [
+            "checkpoint_required",
+            "challenge_required",
+            "consent_required",
+            "feedback_required",
+        ]
+        .contains(&message)
+    };
+    let errors = said.errors.as_array().into_iter().flatten();
+    let asked = errors
+        .map(|error| &error["message"])
+        .chain([&said.message])
+        .filter_map(serde_json::Value::as_str)
+        .any(asks);
+    if named.is_none() && !asked {
+        return None;
+    }
+    let page = named
+        .and_then(|page| home.join(page).ok())
+        .filter(|page| {
+            page.scheme() == "https"
+                && page
+                    .host_str()
+                    .is_some_and(|host| host == "instagram.com" || host.ends_with(".instagram.com"))
+        })
+        .unwrap_or(home);
+    Some(page.into())
 }
 
 /// Turns a GraphQL response body into its `data`, or the error it
@@ -186,9 +273,6 @@ pub fn decode<T: DeserializeOwned>(name: &str, body: &[u8]) -> Result<T, Error> 
         let text = String::from_utf8_lossy(&body[..body.len().min(300)]).into_owned();
         Error::Protocol(format!("{name}: unexpected answer ({e}): {text}"))
     })?;
-    if let Some(url) = envelope.checkpoint_url {
-        return Err(Error::Checkpoint(url));
-    }
     if envelope.require_login == Some(true) || envelope.error == Some(1_357_001) {
         return Err(Error::LoggedOut(format!(
             "{name}: {}",
@@ -260,6 +344,9 @@ pub async fn call<V: Serialize, R: DeserializeOwned>(
             Some(Body::Form(form)),
         )
         .await?;
+    if let Some(page) = required_action(&response.url, &response.body) {
+        return Err(Error::Checkpoint(page));
+    }
     match response.status {
         200 => decode(operation.name, &response.body),
         401 | 403 => {
@@ -271,11 +358,10 @@ pub async fn call<V: Serialize, R: DeserializeOwned>(
                 )))
             })
         }
-        status => Err(Error::Http(format!(
-            "{}: {status}: {}",
-            operation.name,
-            String::from_utf8_lossy(&response.body[..response.body.len().min(300)])
-        ))),
+        status => Err(Error::Status {
+            what: operation.name.to_owned(),
+            status,
+        }),
     }
 }
 
@@ -317,9 +403,54 @@ mod tests {
             ),
             Err(Error::LoggedOut(_))
         ));
-        assert!(matches!(
-            decode::<Sent>("Send", br#"{"message":"checkpoint_required","checkpoint_url":"https://www.instagram.com/challenge/x/"}"#),
-            Err(Error::Checkpoint(_))
-        ));
+    }
+
+    #[test]
+    fn what_instagram_asks_of_the_person_is_told_from_errors() {
+        let query = "https://www.instagram.com/graphql/query";
+        let said =
+            |url: &str, body: &str| required_action(&Url::parse(url).unwrap(), body.as_bytes());
+        let home = "https://www.instagram.com/";
+        for (body, page) in [
+            (
+                r#"{"message":"checkpoint_required","checkpoint_url":"https://www.instagram.com/challenge/x/"}"#,
+                "https://www.instagram.com/challenge/x/",
+            ),
+            (
+                r#"{"message":"challenge_required","challenge":{"url":"/challenge/y/"}}"#,
+                "https://www.instagram.com/challenge/y/",
+            ),
+            (r#"{"message":"feedback_required","spam":true}"#, home),
+            (
+                r#"{"data":null,"errors":[{"message":"consent_required"}]}"#,
+                home,
+            ),
+            // Another site's page is not opened as Instagram's.
+            (
+                r#"{"checkpoint_url":"https://instagram.com.evil.example/"}"#,
+                home,
+            ),
+            (r#"{"checkpoint_url":"javascript:alert(1)"}"#, home),
+        ] {
+            assert_eq!(said(query, body).as_deref(), Some(page), "{body}");
+        }
+        for body in [
+            r#"{"data":{"x":1},"message":{"a":1}}"#,
+            r#"{"errors":[{"message":"A server error"}]}"#,
+            "<html>checkpoint</html>",
+            "",
+        ] {
+            assert_eq!(said(query, body), None, "{body}");
+        }
+        // Sent on to such a page.
+        for path in [
+            "challenge/?next=/",
+            "accounts/suspended/",
+            "consent/?flow=x",
+        ] {
+            let url = format!("{home}{path}");
+            assert_eq!(said(&url, "<html>"), Some(url));
+        }
+        assert_eq!(said(&format!("{home}direct/inbox/"), "<html>"), None);
     }
 }

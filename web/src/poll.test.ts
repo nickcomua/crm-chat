@@ -14,10 +14,12 @@ import {
   barWidth,
   canVote,
   draftProblem,
+  durationLabel,
   newDraft,
   newPollOf,
   optionResult,
   pollKind,
+  pollRules,
   removedOption,
   showsResults,
   toggledSetting,
@@ -182,9 +184,9 @@ test('a vote taken back leaves the counts without it', () => {
 })
 
 test('the new-poll dialog keeps an empty option to type into, up to ten', () => {
-  expect(typedOption(['', ''], 1, 'b')).toEqual(['', 'b', ''])
+  expect(typedOption(['', ''], 1, 'b', 10)).toEqual(['', 'b', ''])
   const nine = Array.from({ length: 9 }, (_, at) => String(at))
-  expect(typedOption([...nine, ''], 9, 'x')).toHaveLength(10)
+  expect(typedOption([...nine, ''], 9, 'x', 10)).toHaveLength(10)
   const draft = { ...newDraft('a:2'), options: ['a', 'b', 'c'], correct: 2 }
   expect(removedOption(draft, 0)).toEqual({ options: ['b', 'c'], correct: 1 })
   expect(removedOption(draft, 2)).toEqual({ options: ['a', 'b'], correct: -1 })
@@ -223,9 +225,34 @@ test('the new-poll dialog says what Telegram would refuse', () => {
     anonymous: true,
     multiple: false,
     quiz: true,
+    duration: 0,
     correct: 1,
     explanation: 'why',
   })
+})
+
+test('a poll keeps to what its network allows', () => {
+  const ready = { question: 'Q', options: ['a', 'b'] }
+  // WhatsApp and Discord show who voted; Discord's polls always end.
+  const whatsapp = { ...newDraft('a:2', 'whatsapp'), ...ready }
+  expect(newPollOf(whatsapp)).toMatchObject({ anonymous: false, duration: 0 })
+  const discord = { ...newDraft('a:2', 'discord'), ...ready }
+  expect(newPollOf(discord)).toMatchObject({
+    anonymous: false,
+    duration: 86_400,
+  })
+  const long = { options: ['a', 'b'.repeat(56)] }
+  expect(draftProblem({ ...whatsapp, ...long })).toBe('')
+  expect(draftProblem({ ...discord, ...long })).toBe(
+    'An option is longer than 55 characters',
+  )
+  expect(pollRules('whatsapp').options).toBe(12)
+  expect([0, 3600, 14_400, 86_400].map(durationLabel)).toEqual([
+    'No end',
+    '1 hour',
+    '4 hours',
+    '1 day',
+  ])
 })
 
 test('a message from the client carries its poll into the thread line', () => {
@@ -377,6 +404,7 @@ test('Create poll sends the dialog as a poll, and a refusal brings it back', () 
         anonymous: false,
         multiple: false,
         quiz: false,
+        duration: 0,
       },
     ])
     s.resolve(SendPoll, Message.FailedPoll({ error: 'POLL_ANSWERS_INVALID' }))

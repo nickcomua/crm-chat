@@ -202,6 +202,63 @@ mod web {
                     )
                     .await?,
             ),
+            // Locations and contacts (places.rs).
+            "telegram_send_location" => json(
+                client
+                    .send_location(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &decoded(args, "location")?,
+                        &decoded(args, "options").unwrap_or_default(),
+                    )
+                    .await?,
+            ),
+            "telegram_start_live_location" => json(
+                client
+                    .start_live_location(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &decoded(args, "point")?,
+                        decoded(args, "seconds")?,
+                    )
+                    .await?,
+            ),
+            "telegram_move_live_location" => json(
+                client
+                    .move_live_location(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "messageId")?,
+                        &decoded(args, "point")?,
+                    )
+                    .await?,
+            ),
+            "telegram_stop_live_location" => json(
+                client
+                    .stop_live_location(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "messageId")?,
+                    )
+                    .await?,
+            ),
+            "telegram_live_shares" => json(client.live_shares(&text(args, "id")?).await?),
+            "telegram_send_contact" => json(
+                client
+                    .send_contact(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &decoded(args, "contact")?,
+                        &decoded(args, "options").unwrap_or_default(),
+                    )
+                    .await?,
+            ),
+            "telegram_contacts" => json(client.contacts(&text(args, "id")?).await?),
+            "telegram_contact_chat" => json(
+                client
+                    .contact_chat(&text(args, "id")?, &decoded(args, "contact")?)
+                    .await?,
+            ),
             // Scheduled messages (schedule.rs).
             "telegram_scheduled_messages" => json(
                 client

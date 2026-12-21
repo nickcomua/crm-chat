@@ -6,26 +6,28 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crm_chat_chrome_net::wreq::{self, Method, Response, StatusCode};
 use http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, SET_COOKIE};
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
-use crm_chat_chrome_net::wreq::{self, Method, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use tokio::sync::Mutex;
+use tokio::sync::{watch, Mutex};
 use twilight_model::channel::Message as WireMessage;
 use twilight_model::user::User as WireUser;
 use url::Url;
 
 use crate::error::{Error, Result};
 use crate::model::UploadMedia;
-use crate::properties::{self, cross_site_headers, web_headers, ClientProperties, RequestContext, WebIdentity};
+use crate::properties::{
+    self, cross_site_headers, web_headers, ClientProperties, RequestContext, WebIdentity,
+};
 use crate::proto::gateway::WirePrivateChannel;
 use crate::proto::rest::{
     AckRequest, AckResponse, AllowedMentionsRequest, AttachmentUploadSlot,
     CreateAttachmentsRequest, CreateAttachmentsResponse, CreateMessageRequest,
-    CreatePrivateChannelRequest, DiscordErrorBody, RenameChannelRequest,
-    EditMessageRequest, ExperimentsResponse, MessageAttachmentRequest, MessageReferenceRequest,
-    RefreshUrlsRequest, RefreshUrlsResponse, RemoteAuthLoginRequest, RemoteAuthLoginResponse,
+    CreatePrivateChannelRequest, DiscordErrorBody, EditMessageRequest, ExperimentsResponse,
+    MessageAttachmentRequest, MessageReferenceRequest, RefreshUrlsRequest, RefreshUrlsResponse,
+    RemoteAuthLoginRequest, RemoteAuthLoginResponse, RenameChannelRequest,
 };
 use crate::session::{now_unix_secs, Session, SessionStore};
 use crate::snowflake;
@@ -59,6 +61,19 @@ pub struct RestClient {
     /// Where the session is kept: a 401 reads it again, in case another
     /// client of this account (a second process) took a rotated token.
     store: Option<SessionStore>,
+    /// What Discord wants the person to do first, once it said so (the
+    /// Gateway, or an answer here). Nothing is asked for the account then.
+    asks: watch::Sender<Option<String>>,
+}
+
+/// Discord's code for "you need to verify your account in order to perform
+/// this action".
+const VERIFY_FIRST: u64 = 40_002;
+
+/// Whether an answer says the account has to be verified first.
+fn wants_person(body: &str) -> bool {
+    serde_json::from_str::<DiscordErrorBody>(body)
+        .is_ok_and(|error| error.code == Some(VERIFY_FIRST))
 }
 
 impl RestClient {
@@ -79,6 +94,7 @@ impl RestClient {
             locale: "en-US".to_owned(),
             timezone: "UTC".to_owned(),
             store: None,
+            asks: watch::Sender::new(None),
         })
     }
 
@@ -101,6 +117,7 @@ impl RestClient {
             locale,
             timezone,
             store: None,
+            asks: watch::Sender::new(None),
         })
     }
 
@@ -125,6 +142,17 @@ impl RestClient {
     pub fn with_store(mut self, store: SessionStore) -> Self {
         self.store = Some(store);
         self
+    }
+
+    /// What Discord wants the person to do first, as it says so: told again
+    /// at every new connection.
+    pub fn asks(&self) -> watch::Receiver<Option<String>> {
+        self.asks.subscribe()
+    }
+
+    /// Discord says what it wants the person to do, or that it is nothing.
+    pub(crate) fn set_asks(&self, action: Option<String>) {
+        self.asks.send_replace(action);
     }
 
     /// Changes the session in place (the token READY rotated, the auth
@@ -197,7 +225,6 @@ impl RestClient {
             }
         }
         Ok(resp)
-
     }
 
     /// Exchanges a Remote Auth v2 `pending_login` ticket for an RSA-encrypted user token.
@@ -387,7 +414,11 @@ impl RestClient {
             None => None,
         };
         let allowed_mentions = message_reference.as_ref().map(|_| AllowedMentionsRequest {
-            parse: vec!["users".to_owned(), "roles".to_owned(), "everyone".to_owned()],
+            parse: vec![
+                "users".to_owned(),
+                "roles".to_owned(),
+                "everyone".to_owned(),
+            ],
             replied_user: Some(true),
         });
         let body = CreateMessageRequest {
@@ -398,6 +429,7 @@ impl RestClient {
             message_reference,
             attachments: Vec::new(),
             allowed_mentions,
+            poll: None,
         };
         self.request_json(
             Method::POST,
@@ -490,6 +522,7 @@ impl RestClient {
                 waveform: None,
             }],
             allowed_mentions: None,
+            poll: None,
         };
 
         self.request_json(
@@ -560,6 +593,7 @@ impl RestClient {
                 waveform: Some(encoded_waveform),
             }],
             allowed_mentions: None,
+            poll: None,
         };
 
         self.request_json(
@@ -595,11 +629,10 @@ impl RestClient {
             )
             .await?;
 
-        let target = slot_resp
-            .attachments
-            .into_iter()
-            .next()
-            .ok_or_else(|| Error::Media("Discord returned no attachment upload slot".to_owned()))?;
+        let target =
+            slot_resp.attachments.into_iter().next().ok_or_else(|| {
+                Error::Media("Discord returned no attachment upload slot".to_owned())
+            })?;
 
         let put_resp = self
             .raw_http
@@ -704,12 +737,7 @@ impl RestClient {
     /// Adds a reaction (`PUT /api/v9/channels/{id}/messages/{mid}/reactions/{emoji}/@me`).
     ///
     /// Pass either a Unicode emoji (e.g. `"🔥"`) or a custom guild emoji (`"name:id"`).
-    pub async fn add_reaction(
-        &self,
-        target_id: &str,
-        message_id: &str,
-        emoji: &str,
-    ) -> Result<()> {
+    pub async fn add_reaction(&self, target_id: &str, message_id: &str, emoji: &str) -> Result<()> {
         let (_, channel_id) = snowflake::parse_target_id(target_id)?;
         let mid = snowflake::parse_id(message_id)?;
         let encoded = encode_reaction_emoji(emoji);
@@ -788,6 +816,33 @@ impl RestClient {
         .await
     }
 
+    /// Sends a poll (`polls.rs`).
+    pub async fn send_poll(
+        &self,
+        target_id: &str,
+        poll: crate::polls::PollRequest,
+    ) -> Result<WireMessage> {
+        let (_, channel_id) = snowflake::parse_target_id(target_id)?;
+        let body = CreateMessageRequest {
+            content: None,
+            nonce: snowflake::generate_nonce(),
+            tts: false,
+            flags: None,
+            message_reference: None,
+            attachments: Vec::new(),
+            allowed_mentions: None,
+            poll: Some(poll),
+        };
+        self.request_json(
+            Method::POST,
+            &format!("POST /channels/{channel_id}/messages"),
+            &format!("/channels/{channel_id}/messages"),
+            Some(&body),
+            true,
+        )
+        .await
+    }
+
     /// Pins (`PUT`) or unpins (`DELETE`) a message
     /// (`/api/v9/channels/{id}/pins/{mid}`).
     pub async fn set_pinned(&self, target_id: &str, message_id: &str, pinned: bool) -> Result<()> {
@@ -817,7 +872,7 @@ impl RestClient {
         .await
     }
 
-    async fn request_json<B, T>(
+    pub(crate) async fn request_json<B, T>(
         &self,
         method: Method,
         route_key: &str,
@@ -829,7 +884,9 @@ impl RestClient {
         B: Serialize,
         T: DeserializeOwned,
     {
-        let resp = self.send_with_ratelimit(method, route_key, path, body, auth).await?;
+        let resp = self
+            .send_with_ratelimit(method, route_key, path, body, auth)
+            .await?;
         let text = resp.text().await?;
         serde_json::from_str(&text).map_err(|err| {
             Error::Protocol(format!(
@@ -839,7 +896,7 @@ impl RestClient {
         })
     }
 
-    async fn request_empty<B>(
+    pub(crate) async fn request_empty<B>(
         &self,
         method: Method,
         route_key: &str,
@@ -850,7 +907,9 @@ impl RestClient {
     where
         B: Serialize,
     {
-        let _ = self.send_with_ratelimit(method, route_key, path, body, auth).await?;
+        let _ = self
+            .send_with_ratelimit(method, route_key, path, body, auth)
+            .await?;
         Ok(())
     }
 
@@ -867,6 +926,11 @@ impl RestClient {
 
         for attempt in 0..3u8 {
             self.wait_for_bucket(route_key).await;
+            if auth {
+                if let Some(action) = self.asks.borrow().clone() {
+                    return Err(Error::ActionRequired(action));
+                }
+            }
 
             let (headers, auth_token, cookie_header) = self.build_request_headers(auth).await?;
             let sent_token = auth_token.clone();
@@ -901,6 +965,12 @@ impl RestClient {
                 .and_then(|v| v.to_str().ok())
                 .and_then(|s| s.parse::<f64>().ok());
             let body_text = resp.text().await.unwrap_or_default();
+
+            if auth && wants_person(&body_text) {
+                let action = "verify".to_owned();
+                self.set_asks(Some(action.clone()));
+                return Err(Error::ActionRequired(action));
+            }
 
             if status == StatusCode::TOO_MANY_REQUESTS {
                 let parsed = serde_json::from_str::<DiscordErrorBody>(&body_text).ok();
@@ -1134,8 +1204,7 @@ impl RestClient {
                 if remaining == Some(0) {
                     if let Some(secs) = reset_after {
                         let wait = Duration::from_secs_f64(secs.clamp(0.05, 60.0));
-                        rl.bucket_reset_at
-                            .insert(bucket_id, Instant::now() + wait);
+                        rl.bucket_reset_at.insert(bucket_id, Instant::now() + wait);
                     }
                 }
             }
@@ -1212,6 +1281,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_verification_asks_for_the_person() {
+        let verify = r#"{"code":40002,"message":"You need to verify your account"}"#;
+        assert!(wants_person(verify));
+        for other in [
+            r#"{"code":50001,"message":"Missing Access"}"#,
+            r#"{"captcha_key":["captcha-required"],"captcha_service":"hcaptcha"}"#,
+            "<html>40002</html>",
+        ] {
+            assert!(!wants_person(other), "{other}");
+        }
+    }
+
+    #[test]
     fn encodes_unicode_and_custom_reaction_emojis() {
         assert_eq!(encode_reaction_emoji("🔥"), "%F0%9F%94%A5");
         assert_eq!(encode_reaction_emoji("parrot:123456"), "parrot:123456");
@@ -1266,7 +1348,10 @@ mod token_tests {
         // Another client of the account saved the token READY gave it.
         store.save(&session("rotated")).await.expect("saved");
         assert!(rest.adopt_saved_token(Some("old")).await);
-        assert_eq!(rest.session_snapshot().await.expect("session").token, "rotated");
+        assert_eq!(
+            rest.session_snapshot().await.expect("session").token,
+            "rotated"
+        );
         // Another account's session is never taken.
         let mut other = session("theirs");
         other.user_id = "2".into();
@@ -1291,8 +1376,19 @@ mod token_tests {
             .unwrap(),
         )
         .unwrap();
-        let kept = rest.session_snapshot().await.unwrap().heartbeat_session.unwrap();
-        assert_eq!(props.client_heartbeat_session_id.as_deref(), Some(kept.uuid.as_str()));
-        assert_eq!(props.browser_user_agent, headers["user-agent"].to_str().unwrap());
+        let kept = rest
+            .session_snapshot()
+            .await
+            .unwrap()
+            .heartbeat_session
+            .unwrap();
+        assert_eq!(
+            props.client_heartbeat_session_id.as_deref(),
+            Some(kept.uuid.as_str())
+        );
+        assert_eq!(
+            props.browser_user_agent,
+            headers["user-agent"].to_str().unwrap()
+        );
     }
 }

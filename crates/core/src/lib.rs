@@ -14,6 +14,7 @@ mod live;
 mod media;
 mod message;
 mod origin;
+mod places;
 mod polls;
 mod preview;
 mod profile;
@@ -33,6 +34,9 @@ pub use live::{Connection, Folder, LiveEvent, Presence};
 pub use media::{Destruct, Media, MediaKind, Upload, UploadThumbnail};
 pub use message::{Forward, Message, Reaction, Reply, Sender, Sending};
 pub use origin::{ForwardOrigin, ForwardTarget};
+pub use places::{
+    map_link, Contact, Degrees, LiveLocation, LivePoint, LiveShare, Location, NewLocation,
+};
 pub use polls::{NewPoll, Poll, PollOption};
 pub use preview::{ChatPreview, ReadMark, Receipt};
 pub use profile::{ChatProfile, SavedTopic, SharedCount, SharedKind, SharedPage};
@@ -77,17 +81,29 @@ pub enum Network {
     Instagram,
     Messenger,
     Discord,
+    Signal,
+    GoogleMessages,
+    GoogleChat,
+    Slack,
+    LinkedIn,
+    X,
     TikTok,
 }
 
 impl Network {
     /// Every network, in the order the page lists them.
-    pub const ALL: [Network; 6] = [
+    pub const ALL: [Network; 12] = [
         Network::Telegram,
         Network::WhatsApp,
         Network::Instagram,
         Network::Messenger,
         Network::Discord,
+        Network::Signal,
+        Network::GoogleMessages,
+        Network::GoogleChat,
+        Network::Slack,
+        Network::LinkedIn,
+        Network::X,
         Network::TikTok,
     ];
 
@@ -100,7 +116,31 @@ impl Network {
             Network::Instagram => "instagram",
             Network::Messenger => "messenger",
             Network::Discord => "discord",
+            Network::Signal => "signal",
+            Network::GoogleMessages => "googlemessages",
+            Network::GoogleChat => "googlechat",
+            Network::Slack => "slack",
+            Network::LinkedIn => "linkedin",
+            Network::X => "x",
             Network::TikTok => "tiktok",
+        }
+    }
+
+    /// Its name for a person, as the page writes it (`networkName`).
+    pub const fn title(self) -> &'static str {
+        match self {
+            Network::Telegram => "Telegram",
+            Network::WhatsApp => "WhatsApp",
+            Network::Instagram => "Instagram",
+            Network::Messenger => "Messenger",
+            Network::Discord => "Discord",
+            Network::Signal => "Signal",
+            Network::GoogleMessages => "Google Messages",
+            Network::GoogleChat => "Google Chat",
+            Network::Slack => "Slack",
+            Network::LinkedIn => "LinkedIn",
+            Network::X => "X",
+            Network::TikTok => "TikTok",
         }
     }
 }
@@ -273,6 +313,7 @@ mod generated_types {
             include_str!("media.rs"),
             include_str!("message.rs"),
             include_str!("origin.rs"),
+            include_str!("places.rs"),
             include_str!("polls.rs"),
             include_str!("preview.rs"),
             include_str!("profile.rs"),

@@ -135,7 +135,7 @@ Given, where it waits for that state.
 | `A sends {n} numbered messages {text} to {chat}` | `send_message` per message, in order | the same, typed |
 | `A sends {text} to {chat} without sound` | `send_message` with `SendOptions` silent (`sends_silently`) | Send's menu, Send without sound |
 | `A sends {text} to {chat} when B comes online` | `Scheduling`, when online | Send's menu, Send when online |
-| `A sends a {kind} to {chat}` | `upload_part` then `send_media(A, chat, upload)` with the run's sample file of that kind | the paper clip with the sample file (a voice message: the recorded file) |
+| `A sends a {kind} to {chat}` | `upload_part` then `send_media(A, chat, upload)` with the run's sample file of that kind | the paper clip's menu, File, with the sample file (a voice message: the recorded file) |
 | `A sends a {kind} of {n} MB to {chat}` | as above with a generated file of that size | as above |
 | `A sends a voice message of {n} seconds to {chat}` | as above with a voice sample of that length | as above |
 | `A sends a sticker from the pack {text} to {chat}` | `Stickers`: the pack's first sticker | the composer's Stickers tab, the pack's first sticker |
@@ -169,6 +169,10 @@ Given, where it waits for that state.
 | `A takes back its vote in the poll {text}` | `Polls` retract | the poll's menu, Retract vote |
 | `A creates a multiple-answer poll {text} with the options {text} in {chat}` | `Polls` create (multiple answers) (options are the comma-separated list) | the chat menu's Create poll |
 | `A closes the poll {text}` | `Polls` stop | the poll's menu, Stop poll |
+| `A sends the location {text} to {chat}` / `A sends the place {text} at {text} to {chat}` | `Locations` ("latitude, longitude") | the attach menu's Location, My location (the test's position), the name, Send |
+| `A shares its live location {text} in {chat} for {n} minutes` | `LiveLocations` start | the attach menu's Location, Share live location, the time (not on Android: its service reads the phone's own position) |
+| `A's live location moves to {text}` / `A stops sharing its live location` | `LiveLocations` move / stop, for each of `live_shares` | the device's position changes / Stop in the bar over the chat |
+| `A sends the contact {text} with the number {text} to {chat}` | `Contacts` send | the attach menu's Contact, found by its number, Send |
 | `A schedules {text} in {chat} for {n} minutes from now` | `Scheduling` schedule | Send's menu, Schedule message, the time |
 | `A moves the scheduled {text} one day later` | `Scheduling` reschedule (+1 day) | Scheduled messages, Reschedule |
 | `A sends the scheduled {text} now` | `Scheduling` send now | Scheduled messages, Send now |
@@ -242,6 +246,9 @@ and A's typing and online status.
 | `B sends a sticker from the pack {text}` | `Peer::send_sticker` | the same |
 | `B sends a poll {text} with the options {text} in {chat}` | `Peer::send_poll` (public, single answer) | the same |
 | `B sends a quiz {text} with the options {text}, the right one {text}, explained {text}, in {chat}` | `Peer::send_quiz` | the same |
+| `B sends the location {text}` / `B sends the place {text} at {text}` | B's `Locations` | the mock delivers it |
+| `B shares its live location {text} for {n} minutes` / `B's live location moves to {text}` / `B stops sharing its live location` | B's `LiveLocations` | the same |
+| `B sends the contact {text} with the number {text}` | B's `Contacts` | the same |
 | `B posts {text} in the channel {text}` | `Peer::send` in the channel B owns (`Conversation::Channel`) | the same |
 | `B has {text} in its own notes` | `Peer::send` to B's own notes (`Conversation::Notes`) | the mock has it |
 | `B forwards {msg} to the chat with A` | `Peer::forward` | the same |
@@ -343,6 +350,8 @@ and A's typing and online status.
 | `B receives {text} marked forwarded` / `sent without sound` | the forward origin / `Message::silent` (Telegram: from the notification, waited for up to 45 s) | the same |
 | `B receives a {kind}` (`of {n} seconds`, `from the pack {text}`) / `with the bytes A sent` | the kind (length, pack) / the hash (a re-encoded photo: its size, as above) | the mock's upload |
 | `B receives the poll {text} with the options {text}` | the poll's question and options | the same |
+| `B sees A's location at {text}` / `place {text} at {text}` / `live location at {text}` / `B sees that A's live location ended` | the location in a message since the scenario began, to about 10 m | the mock's record |
+| `B sees A's contact {text} with the number {text}` | the contact in such a message | the mock's record |
 | `B sees {msg} edited to {text}` / `B no longer has {msg}` | `Peer::received` | the mock's record |
 | `B sees {text} as bold in {msg}` | the entity at B | the mock's record of the entities sent |
 | `B sees the reaction {emoji} from A on {msg}` / `B sees no reaction from A on {msg}` | the reactions at B | the mock's record |
@@ -408,6 +417,9 @@ muted scenarios use messages without mentions.
 | `the search finds {n} message(s)` | the result count | "1 of N" / no result |
 | `the search finds {text} in {chat}` | a `FoundMessage` with that text in that chat | the result row / the highlighted bubble |
 | `the newest message the search finds is {text}` | the first result | the message the search jumps to |
+| `A sees B's location at {text}` / `place {text} at {text}` / `live location at {text}` / `A sees that B's live location ended` | as for B | the point under the map its card opens / "Sharing ended" on the card |
+| `A sees B's contact {text} with the number {text}` | as for B | the contact's card |
+| `A shares no live location` | `live_shares` is empty | no bar over the chat or the list |
 | `the poll {text} shows {n} vote(s)` | the poll's total | "N votes" |
 | `the poll {text} shows {text} at {n}%` | the option's share | the option's percentage |
 | `the poll {text} has no vote from A` | no option chosen by A | the options to tap again |
@@ -454,7 +466,12 @@ From the vocabulary:
 | `markUnread` | mark a chat unread by hand | `MarkUnread` |
 | `autoDelete` | a chat timer that deletes new messages | `AutoDelete` |
 | `search` | search messages in a chat, across chats, by sender | `Search` |
-| `polls` | polls and quizzes: send, vote, retract, close | `Polls` |
+| `polls` | polls: send, vote, retract | `Polls` |
+| `quizzes` | quizzes: send, answer | `Polls::quizzes` |
+| `closePolls` | the author closes a poll before its time | `Polls::closes` |
+| `locations` | send a location or a named place | `Locations` |
+| `liveLocations` | share a location that moves, and stop it | `LiveLocations` |
+| `contacts` | send a contact | `Contacts` |
 | `scheduled` | schedule, reschedule, send now, delete, send when online | `Scheduling` |
 | `stickers` | sticker packs: send, add, remove | `Stickers` |
 | `customEmoji` | custom emoji from sticker packs in text | `CustomEmojis` |
@@ -508,7 +525,7 @@ The UI-only scenarios (`scenarios/ui-only/`) reuse the setup, action and
 check sentences above where they fit, with their UI meaning. Their own
 sentences are presentation, bound only in the UI half, and name the page's
 controls by their accessible names (as `integration/features.mjs` does):
-the message field, Send, Send's menu, the paper clip, the record button,
+the message field, Send, Send's menu, the paper clip and its attach menu, the record button,
 the player bar (Seek, Previous, Next, speed, Close player), the media
 viewer (Close, Show in chat, Save, Video controls), the chat menu, the
 menu, Settings, the profile and its tabs, Details, Deleted messages, the

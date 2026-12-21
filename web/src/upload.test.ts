@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 // Imported once, here: a cold import inside a test could take longer than
 // the test's 5 s when every file loads at once (the Nix check).
 import { sendAlbum } from './telegram'
-import { PIECE_BYTES, streamFile } from './upload'
+import { PIECE_BYTES, inOrder, streamFile } from './upload'
 
 const { wasmInvoke } = vi.hoisted(() => ({ wasmInvoke: vi.fn() }))
 
@@ -167,5 +167,44 @@ describe('sending streamed files', () => {
     ])
     expect(client.parts.get('part-1')).toBe('one')
     expect(client.parts.get('part-2')).toBe('two')
+  })
+})
+
+describe('files picked together', () => {
+  test('go out in the order they were picked, whichever is ready first', async () => {
+    const sent: Array<string> = []
+    const ready: Array<() => void> = []
+    const file = (name: string) =>
+      inOrder(
+        'order',
+        new Promise<string>(resolve => {
+          ready.push(() => resolve(name))
+        }),
+        prepared => {
+          sent.push(prepared)
+          return Promise.resolve(prepared)
+        },
+      )
+    const all = [file('a'), file('b'), file('c')]
+    ready[2]?.()
+    ready[1]?.()
+    await Promise.resolve()
+    expect(sent).toEqual([])
+    ready[0]?.()
+    await Promise.all(all)
+    expect(sent).toEqual(['a', 'b', 'c'])
+  })
+
+  test('one that fails holds up none after it', async () => {
+    const first = inOrder(
+      'failing',
+      Promise.reject<string>(new Error('unreadable')),
+      name => Promise.resolve(name),
+    )
+    const second = inOrder('failing', Promise.resolve('b'), name =>
+      Promise.resolve(name),
+    )
+    await expect(first).rejects.toThrow('unreadable')
+    await expect(second).resolves.toBe('b')
   })
 })

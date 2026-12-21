@@ -135,7 +135,7 @@ impl Network for Accounts {
         valid_id(id)?;
         match method {
             LoginMethod::Window => Ok(AuthStep::Window { id: id.to_owned() }),
-            LoginMethod::Qr | LoginMethod::Phone { .. } => {
+            LoginMethod::Qr | LoginMethod::Phone { .. } | LoginMethod::Keys { .. } => {
                 Err(Error::new("Messenger logs in on Facebook's own page only"))
             }
         }
@@ -293,6 +293,10 @@ impl Network for Accounts {
 
     async fn network_changed(&self, id: &str) -> Result<()> {
         Ok(Accounts::network_changed(self, id).await?)
+    }
+
+    async fn try_again(&self, id: &str) -> Result<()> {
+        Ok(Accounts::try_again(self, id).await?)
     }
 
     /// Closes the account's sockets from this side without a word to the
