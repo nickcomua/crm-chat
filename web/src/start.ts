@@ -1,0 +1,29 @@
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import { BrowserHost } from 'effect/ui/html'
+
+import { App, NOTIFIED_CHAT_EVENT } from './main'
+import { listenForNotifiedChats } from './push'
+import { sideScrollOnWheel } from './sideScroll'
+import { watchRemovedVideos } from './videoTeardown'
+
+/**
+ * Starts the page. `around` is what a test build puts around the app
+ * (entry.inspect.ts); the site and the apps people get have nothing there.
+ */
+export const start = (around: Layer.Layer<never> = Layer.empty): void => {
+  document.addEventListener('wheel', sideScrollOnWheel, { passive: false })
+  watchRemovedVideos(document.body)
+  // Before the page starts: a clicked notification's chat may be in the
+  // address the site opened with (push.ts).
+  listenForNotifiedChats(NOTIFIED_CHAT_EVENT)
+
+  const root = document.getElementById('root')
+  if (root !== null) {
+    BrowserHost.mount(App, {}, root).pipe(
+      Layer.provide(around),
+      Layer.launch,
+      Effect.runFork,
+    )
+  }
+}

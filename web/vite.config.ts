@@ -202,6 +202,32 @@ async function devTools() {
   ]
 }
 
+// `CRM_CHAT_INSPECTOR=1 vite build`: the page with Effect UI's inspector in it
+// (src/entry.inspect.ts), for the tests and the debuggable Android builds. Any
+// other build refuses the package, so no release can carry it.
+const inspector = (): Plugin => {
+  const wanted = process.env.CRM_CHAT_INSPECTOR === '1'
+  const entry = './src/entry.ts'
+  return {
+    name: 'inspector',
+    apply: 'build',
+    enforce: 'pre',
+    resolveId(id) {
+      if (!wanted && id.startsWith('@effect/ui-devtools')) {
+        this.error('the inspector is only for CRM_CHAT_INSPECTOR=1 builds')
+      }
+    },
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html) {
+        if (!wanted) return html
+        if (!html.includes(entry)) throw new Error(`index.html has no ${entry}`)
+        return html.replace(entry, './src/entry.inspect.ts')
+      },
+    },
+  }
+}
+
 export default defineConfig(async () => ({
   // `nix build .#website-pages` sets CRM_CHAT_BASE to the GitHub Pages path
   // (/crm-chat/). The desktop shell, `vite dev` and `vite preview` serve the
@@ -216,6 +242,7 @@ export default defineConfig(async () => ({
     devTdlibPlugin(),
     devPushWorkerPlugin(),
     appleEmoji(),
+    inspector(),
     tailwindcss(),
     ...(await devTools()),
   ],
