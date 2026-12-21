@@ -446,6 +446,9 @@ fn on_message(
     let info = &inbound.info;
     let own = inner.own();
     let chat_jid = ids::bare(&info.source.chat);
+    if chat_jid == Jid::status_broadcast() {
+        return crate::people::on_status(inner, inbound);
+    }
     let Some(kind) = ids::chat_kind(&chat_jid, &own.jids()) else {
         return Ok(());
     };

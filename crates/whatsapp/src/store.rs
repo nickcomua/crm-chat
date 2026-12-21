@@ -422,6 +422,30 @@ impl Db<'_> {
             .optional()
     }
 
+    /// A chat's messages from `ts` (Unix seconds) on, oldest first: the
+    /// status updates still up (`people.rs`).
+    pub fn messages_since(&self, chat: &str, ts: i64) -> rusqlite::Result<Vec<MessageRow>> {
+        let mut statement = self.0.prepare(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM message WHERE chat = ?1 AND ts >= ?2 \
+             ORDER BY ts, rowid"
+        ))?;
+        let rows = statement.query_map(params![chat, ts], message_row)?;
+        rows.collect()
+    }
+
+    /// Drops a chat's messages older than `ts`; answers how many went.
+    pub fn forget_before(&self, chat: &str, ts: i64) -> rusqlite::Result<usize> {
+        self.0.execute(
+            "DELETE FROM reaction WHERE chat = ?1 AND message IN \
+             (SELECT id FROM message WHERE chat = ?1 AND ts < ?2)",
+            params![chat, ts],
+        )?;
+        self.0.execute(
+            "DELETE FROM message WHERE chat = ?1 AND ts < ?2",
+            params![chat, ts],
+        )
+    }
+
     /// Up to `limit` messages older than `before` (or the newest ones),
     /// newest first. Messages of the same second are in the order they
     /// were stored (their row id): WhatsApp's ids are random, and several

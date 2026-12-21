@@ -29,14 +29,16 @@
 use std::time::Duration;
 
 use crm_chat_core::{
-    Account, Activity, AuthStep, Chat, ChatPreview, Connection, Contact, Forward, ForwardTarget,
-    LiveEvent, MediaKind, Message, MessageActions, NewLocation, NewPoll, NoticeGroup, Presence,
-    PushAddress, SendOptions, StickerItem, StickerPack, StickerSpec, Upload,
+    Account, Activity, AuthStep, Chat, ChatPreview, Connection, Contact, ContactMatch, Forward,
+    ForwardTarget, LiveEvent, MediaKind, Message, MessageActions, NewLocation, NewPoll,
+    NoticeGroup, Person, PersonAction, PhotoPage, Presence, PushAddress, SendOptions, StickerItem,
+    StickerPack, StickerSpec, Story, StoryAuthor, Upload,
 };
 use crm_chat_network::{
-    Archive, Contacts, DeletedMessages, Deletes, Edits, Error, Forwards, GroupAdmin, Locations,
-    LoginInput, LoginKind, LoginMethod, MarkUnread, Markup, Mute, Network, OnlineStatus, PinChats,
-    Polls, Result, SavedMessages, Stickers, Typing,
+    Archive, Contacts, DeleteChats, DeletedMessages, Deletes, Edits, Error, Forwards, GroupAdmin,
+    Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, Markup, MatchContacts, Mute,
+    Network, OnlineStatus, People, PinChats, Polls, ProfilePhotos, Result, SavedMessages, Stickers,
+    Stories, Typing,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -75,9 +77,9 @@ impl Network for Accounts {
     async fn begin_login(&self, id: &str, method: LoginMethod) -> Result<AuthStep> {
         match method {
             LoginMethod::Qr => Ok(Accounts::begin_login(self, id).await?),
-            LoginMethod::Phone { .. } | LoginMethod::Window | LoginMethod::Keys { .. } => Err(Error::new(
-                "WhatsApp links a device with a QR code scanned on the phone",
-            )),
+            LoginMethod::Phone { .. } | LoginMethod::Window | LoginMethod::Keys { .. } => Err(
+                Error::new("WhatsApp links a device with a QR code scanned on the phone"),
+            ),
         }
     }
 
@@ -341,6 +343,128 @@ impl Network for Accounts {
 
     fn mark_unread(&self) -> Option<&dyn MarkUnread> {
         Some(self)
+    }
+
+    fn delete_chats(&self) -> Option<&dyn DeleteChats> {
+        Some(self)
+    }
+
+    fn people(&self) -> Option<&dyn People> {
+        Some(self)
+    }
+
+    fn match_contact(&self) -> Option<&dyn MatchContacts> {
+        Some(self)
+    }
+
+    fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
+        Some(self)
+    }
+
+    fn story_feed(&self) -> Option<&dyn Stories> {
+        Some(self)
+    }
+}
+
+/// "Delete chat" deletes it on every device of this account (a group is
+/// left first); WhatsApp deletes no whole chat for the other side.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl DeleteChats for Accounts {
+    async fn delete_chat(&self, id: &str, chat_id: &str, _revoke: bool) -> Result<()> {
+        Ok(Accounts::delete_chat(self, id, chat_id).await?)
+    }
+}
+
+/// People are their JIDs. WhatsApp finds them by number; it has no friend
+/// requests or following, and a linked device adds no contacts: blocking
+/// is what there is to do (`people.rs`).
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl People for Accounts {
+    async fn find_people(&self, id: &str, query: &str) -> Result<Vec<Person>> {
+        Ok(Accounts::find_people(self, id, query).await?)
+    }
+
+    async fn person(&self, id: &str, user: &str) -> Result<Person> {
+        Ok(Accounts::person(self, id, user).await?)
+    }
+
+    async fn person_of_chat(&self, id: &str, chat_id: &str) -> Result<Option<Person>> {
+        Ok(Accounts::person_of_chat(self, id, chat_id).await?)
+    }
+
+    async fn relate(
+        &self,
+        id: &str,
+        user: &str,
+        action: PersonAction,
+        _note: &str,
+    ) -> Result<Person> {
+        Ok(Accounts::relate(self, id, user, action).await?)
+    }
+
+    async fn people_asking(&self, _id: &str) -> Result<Vec<Person>> {
+        Ok(Vec::new())
+    }
+
+    async fn person_chat(&self, id: &str, user: &str) -> Result<ChatPreview> {
+        Ok(Accounts::person_chat(self, id, user).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl MatchContacts for Accounts {
+    async fn match_contacts(&self, id: &str, contacts: &[Contact]) -> Result<Vec<ContactMatch>> {
+        Ok(Accounts::match_contacts(self, id, contacts).await?)
+    }
+}
+
+/// WhatsApp keeps only the current picture.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl ProfilePhotos for Accounts {
+    async fn profile_photos(&self, id: &str, user: &str, from: Option<&str>) -> Result<PhotoPage> {
+        Ok(Accounts::profile_photos(self, id, user, from).await?)
+    }
+
+    async fn chat_photos(&self, id: &str, chat_id: &str, from: Option<&str>) -> Result<PhotoPage> {
+        Ok(Accounts::chat_photos(self, id, chat_id, from).await?)
+    }
+}
+
+/// Status updates, seen without a read receipt; replies quote them in the
+/// dialog. Status likes are not sent from here.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Stories for Accounts {
+    async fn story_authors(&self, id: &str) -> Result<Vec<StoryAuthor>> {
+        Ok(Accounts::story_authors(self, id).await?)
+    }
+
+    async fn stories(&self, id: &str, user: &str) -> Result<Vec<Story>> {
+        Ok(Accounts::stories(self, id, user).await?)
+    }
+
+    async fn reply_to_story(
+        &self,
+        id: &str,
+        user: &str,
+        story: &str,
+        text: &str,
+    ) -> Result<Message> {
+        Ok(Accounts::reply_to_story(self, id, user, story, text).await?)
+    }
+
+    async fn react_to_story(
+        &self,
+        _id: &str,
+        _user: &str,
+        _story: &str,
+        _emoji: &str,
+    ) -> Result<()> {
+        Err(Error::unsupported("storyReactions"))
     }
 }
 
@@ -689,7 +813,13 @@ mod tests {
                 "mute",
                 "markUnread",
                 "savedMessages",
-                "voice"
+                "voice",
+                "deleteChat",
+                "groupAdmin",
+                "people",
+                "matchContacts",
+                "profilePhotos",
+                "stories"
             ]
         );
         for name in [

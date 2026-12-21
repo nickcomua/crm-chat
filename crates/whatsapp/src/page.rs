@@ -44,7 +44,7 @@ pub(crate) const MAX_UPLOAD_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_PIECE_BYTES: usize = 8 * 1024 * 1024;
 /// Where an account keeps its downloaded media, and the pieces of files the
 /// page streams before sending them.
-const FILES: &str = "files";
+pub(crate) const FILES: &str = "files";
 const PARTS: &str = "crm-chat-parts";
 /// How long a lost network stays lost before it comes back (a test hook).
 #[cfg(feature = "testing")]
@@ -102,12 +102,12 @@ fn valid_id(id: &str) -> Result<(), String> {
     }
 }
 
-fn namespaced(account: &str, chat: &str) -> String {
+pub(crate) fn namespaced(account: &str, chat: &str) -> String {
     format!("{account}:{chat}")
 }
 
 /// A page chat id's WhatsApp part, when it is this account's.
-fn local<'a>(account: &str, chat_id: &'a str) -> Result<&'a str, String> {
+pub(crate) fn local<'a>(account: &str, chat_id: &'a str) -> Result<&'a str, String> {
     chat_id
         .strip_prefix(account)
         .and_then(|rest| rest.strip_prefix(':'))
@@ -172,7 +172,7 @@ fn receipt(receipt: model::Receipt) -> core::Receipt {
 }
 
 /// A chat-list row.
-fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
+pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
     // The sort key: newest activity first. Pinned chats come first by
     // their own flag.
     let order = chat.date.max(0).to_string();
@@ -271,7 +271,7 @@ impl Live {
     }
 
     /// A message as the page draws it, its media numbered.
-    fn message(&self, message: &model::Message) -> Result<core::Message, String> {
+    pub(crate) fn message(&self, message: &model::Message) -> Result<core::Message, String> {
         let media = match &message.media {
             Some(media) => {
                 let file_id = self
@@ -610,7 +610,7 @@ impl Accounts {
         client.is_logged_in().then_some(client)
     }
 
-    async fn live(&self, id: &str) -> Result<Arc<Live>, String> {
+    pub(crate) async fn live(&self, id: &str) -> Result<Arc<Live>, String> {
         valid_id(id)?;
         self.open
             .lock()
@@ -1413,6 +1413,9 @@ impl Accounts {
             .read(|db| db.file(i64::from(file_id)))
             .map_err(|error| error.to_string())?
             .ok_or("FILE_NOT_FOUND")?;
+        if let Some(key) = chat.strip_prefix(crate::people::PHOTO) {
+            return self.picture_path(id, key, &message).await;
+        }
         // The page shows how far it is, under the file's id.
         let reporting = live.clone();
         let progress = move |done: u64, total: u64| {
