@@ -30,6 +30,8 @@
   --color-tg-bubble-out: var(--tg-bubble-out);
   --color-tg-bubble-text: var(--tg-bubble-text);
   --color-tg-bubble-meta: var(--tg-bubble-meta);
+  --color-tg-link: var(--tg-link);
+  --color-tg-link-out: var(--tg-link-out);
   --color-tg-link-bg: var(--tg-link-bg);
   --color-tg-badge-muted: var(--tg-badge-muted);
   --color-tg-pill: var(--tg-pill);
@@ -62,6 +64,8 @@
   --tg-bubble-out: #eeffde;
   --tg-bubble-text: #222222;
   --tg-bubble-meta: #6d9a72;
+  --tg-link: #1a73d9;
+  --tg-link-out: #1a6fc4;
   --tg-link-bg: #f1f7fe;
   --tg-badge-muted: #c4c9cc;
   --tg-pill: rgba(36, 60, 30, 0.32);
@@ -87,6 +91,8 @@
   --tg-bubble-out: #8774e1;
   --tg-bubble-text: #ffffff;
   --tg-bubble-meta: rgba(255, 255, 255, 0.55);
+  --tg-link: #6ab3f3;
+  --tg-link-out: #d3ebff;
   --tg-link-bg: #2c2c2c;
   --tg-badge-muted: #5e6166;
   --tg-pill: rgba(0, 0, 0, 0.45);

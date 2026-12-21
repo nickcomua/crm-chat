@@ -546,6 +546,53 @@ const previewModel = (screen: string): Model => {
       ),
     })
   }
+  // "Remind me" and "Snooze": `?screen=remind`, `?screen=snooze`.
+  if (screen === 'remind' || screen === 'snooze') {
+    const model = shell(base)
+    return UiStruct.evolve(model, {
+      maybeOpenChatId: Option.some('ada'),
+      later: later => ({
+        ...later,
+        picker: Option.some({
+          kind: screen === 'remind' ? ('Remind' as const) : ('Snooze' as const),
+          chatId: 'ada',
+          date: '2026-12-21',
+          time: '16:00',
+          error: '',
+        }),
+      }),
+    })
+  }
+  // Links nobody marked, as every network but Telegram sends them.
+  if (screen === 'links') {
+    return UiStruct.evolve(shell(base), {
+      maybeOpenChatId: Option.some('ada'),
+      faces: faces =>
+        faces.map(face =>
+          face.id === 'ada'
+            ? {
+                ...face,
+                lines: [
+                  {
+                    id: 'l1',
+                    text: 'Look: https://example.com/a/very/long/path?with=a&query=string and instagram.com/p/abc',
+                    mine: false,
+                    time: '12:00',
+                    date: 1_766_300_000,
+                  },
+                  {
+                    id: 'l2',
+                    text: 'Mine: www.example.com, or write to me@example.com',
+                    mine: true,
+                    time: '12:00',
+                    date: 1_766_300_000,
+                  },
+                ],
+              }
+            : face,
+        ),
+    })
+  }
   if (screen === 'menu') {
     return UiStruct.evolve(shell(base), {
       menuOpen: true,
