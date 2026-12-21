@@ -22,12 +22,12 @@ use crate::model::{
 };
 use crate::properties::{accept_language, WebIdentity};
 use crate::proto::gateway::{
-    capabilities, opcode, AuthSessionChangeEvent, ClientState, GuildSubscription,
+    capabilities, opcode, required_action, AuthSessionChangeEvent, ClientState, GuildSubscription,
     GuildSubscriptionsBulkPayload, HelloPayload, IdentifyPayload, IdentifyPresence,
-    IdentifyProperties, IncomingGatewayFrame, MessageAckEvent, Qos, QosHeartbeatPayload,
-    MessageDeleteBulkEvent, MessageDeleteEvent, MessageUpdateEvent, OutgoingGatewayFrame,
-    ReactionUpdateEvent, ReadyPayload, ResumePayload, TypingStartEvent, WireGuildChannel,
-    WirePrivateChannel, RequiredActionEvent, required_action,
+    IdentifyProperties, IncomingGatewayFrame, MessageAckEvent, MessageDeleteBulkEvent,
+    MessageDeleteEvent, MessageUpdateEvent, OutgoingGatewayFrame, Qos, QosHeartbeatPayload,
+    ReactionUpdateEvent, ReadyPayload, RequiredActionEvent, ResumePayload, TypingStartEvent,
+    WireGuildChannel, WirePrivateChannel, WireRelationship,
 };
 use crate::rest::RestClient;
 use crate::session::SessionStore;
@@ -120,7 +120,11 @@ impl ZlibStreamDecoder {
             let before_out = self.decompress.total_out();
             let status = self
                 .decompress
-                .decompress(&self.buffer[consumed..], &mut scratch, FlushDecompress::Sync)
+                .decompress(
+                    &self.buffer[consumed..],
+                    &mut scratch,
+                    FlushDecompress::Sync,
+                )
                 .map_err(|err| Error::Gateway(format!("zlib-stream decompress error: {err}")))?;
             let read_now = (self.decompress.total_in() - before_in) as usize;
             let wrote_now = (self.decompress.total_out() - before_out) as usize;
@@ -165,7 +169,16 @@ pub(crate) async fn spawn_gateway_at(
 
     let task_events = event_tx.clone();
     let task = tokio::spawn(async move {
-        run_gateway_loop(&base, rest, store, state, cmd_rx, task_events, Some(ready_tx)).await;
+        run_gateway_loop(
+            &base,
+            rest,
+            store,
+            state,
+            cmd_rx,
+            task_events,
+            Some(ready_tx),
+        )
+        .await;
     });
 
     let handle = GatewayHandle {
@@ -208,6 +221,13 @@ async fn until_a_look(
     }
 }
 
+/// How long to wait before connecting again: `backoff_secs` and up to as
+/// much again, by `spread` (0 to 1), so that a client is not back at a round
+/// second and many do not come back together after an outage.
+fn reconnect_wait(backoff_secs: u64, spread: f64) -> Duration {
+    Duration::from_secs(backoff_secs).mul_f64(1.0 + spread)
+}
+
 async fn run_gateway_loop(
     base: &str,
     rest: RestClient,
@@ -231,10 +251,7 @@ async fn run_gateway_loop(
             },
         });
 
-        let base_url = resume_url
-            .as_deref()
-            .unwrap_or(base)
-            .trim_end_matches('/');
+        let base_url = resume_url.as_deref().unwrap_or(base).trim_end_matches('/');
         let full_url = format!("{base_url}/{GATEWAY_QUERY}");
 
         let identity = rest.identity().await;
@@ -262,7 +279,7 @@ async fn run_gateway_loop(
                     }
                     continue;
                 }
-                tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
+                tokio::time::sleep(reconnect_wait(backoff_secs, rand::random())).await;
                 backoff_secs = (backoff_secs * 2).min(30);
                 continue;
             }
@@ -321,7 +338,7 @@ async fn run_gateway_loop(
                     seq = None;
                     resume_url = None;
                 }
-                tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
+                tokio::time::sleep(reconnect_wait(backoff_secs, rand::random())).await;
                 backoff_secs = (backoff_secs * 2).min(30);
             }
         }
@@ -330,7 +347,9 @@ async fn run_gateway_loop(
 
 enum ConnectionOutcome {
     Shutdown,
-    Reconnect { can_resume: bool },
+    Reconnect {
+        can_resume: bool,
+    },
     /// Connects anew at once ([`GatewayCommand::Look`]).
     Look,
     Fatal(Error),
@@ -602,7 +621,10 @@ async fn handle_dispatch(
                 // old one at once, for REST too, and is saved before anything
                 // else can use the old one: the web client does the same
                 // (`UPDATE_TOKEN`).
-                if let Some(updated) = rest.update_session(|session| apply_ready(session, &ready)).await {
+                if let Some(updated) = rest
+                    .update_session(|session| apply_ready(session, &ready))
+                    .await
+                {
                     let _ = store.save(&updated).await;
                 }
 
@@ -630,6 +652,19 @@ async fn handle_dispatch(
         "USER_REQUIRED_ACTION_UPDATE" => {
             if let Ok(update) = serde_json::from_value::<RequiredActionEvent>(data) {
                 rest.set_asks(required_action(&update.required_action));
+            }
+        }
+        "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => {
+            if let Ok(relationship) = serde_json::from_value::<WireRelationship>(data) {
+                // An update need not repeat the type: only a named one counts.
+                if relationship.is_friend() {
+                    state.write().await.friends.insert(relationship.id);
+                }
+            }
+        }
+        "RELATIONSHIP_REMOVE" => {
+            if let Ok(relationship) = serde_json::from_value::<WireRelationship>(data) {
+                state.write().await.friends.remove(&relationship.id);
             }
         }
         "AUTH_SESSION_CHANGE" => {
@@ -900,10 +935,7 @@ async fn connect_gateway_ws(
     Ok(ws)
 }
 
-async fn send_ws_json<T: serde::Serialize>(
-    ws: &mut tls::WsStream,
-    value: &T,
-) -> Result<()> {
+async fn send_ws_json<T: serde::Serialize>(ws: &mut tls::WsStream, value: &T) -> Result<()> {
     let text = serde_json::to_string(value)
         .map_err(|err| Error::Gateway(format!("encode gateway frame: {err}")))?;
     ws.send(WsMessage::Text(text.into()))
@@ -977,6 +1009,13 @@ mod identity_tests {
         Session::new(token.into(), "1".into(), "me".into(), None, None, 698_700)
     }
 
+    #[test]
+    fn reconnect_waits_are_spread() {
+        assert_eq!(reconnect_wait(1, 0.0), Duration::from_secs(1));
+        assert_eq!(reconnect_wait(30, 0.5), Duration::from_secs(45));
+        assert!(reconnect_wait(30, 0.999) < Duration::from_secs(60));
+    }
+
     fn ready(token: Option<&str>) -> ReadyPayload {
         let mut raw = serde_json::json!({
             "v": 9,
@@ -996,7 +1035,10 @@ mod identity_tests {
         let rest = RestClient::with_session(session("t")).expect("rest");
         let identify = identify_payload(&rest).await.expect("identify");
         let json = serde_json::to_value(&identify).expect("json");
-        assert_eq!(json["client_state"], serde_json::json!({"guild_versions": {}}));
+        assert_eq!(
+            json["client_state"],
+            serde_json::json!({"guild_versions": {}})
+        );
         assert_eq!(json["compress"], false);
         assert_eq!(json["properties"]["is_fast_connect"], false);
         assert_eq!(json["properties"]["browser"], "Chrome");

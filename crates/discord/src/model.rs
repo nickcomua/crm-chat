@@ -9,9 +9,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
-use twilight_model::channel::message::{
-    EmojiReactionType, MessageFlags, Reaction as WireReaction,
-};
+use twilight_model::channel::message::{EmojiReactionType, MessageFlags, Reaction as WireReaction};
 use twilight_model::channel::{Attachment, AttachmentFlags, ChannelType, Message as WireMessage};
 use twilight_model::user::User as WireUser;
 
@@ -568,6 +566,8 @@ pub struct ClientStateCache {
     pub read_states: HashMap<String, CachedReadState>,
     pub muted_forums: HashSet<String>,
     pub muted_targets: HashSet<String>,
+    /// The user ids of the account's friends.
+    pub friends: HashSet<String>,
 }
 
 impl ClientStateCache {
@@ -583,6 +583,13 @@ impl ClientStateCache {
             self.users
                 .insert(user.id.get().to_string(), sender_from_wire(user));
         }
+
+        self.friends = ready
+            .relationships
+            .iter()
+            .filter(|relationship| relationship.is_friend())
+            .map(|relationship| relationship.id.clone())
+            .collect();
 
         self.read_states.clear();
         if let Some(read_state) = &ready.read_state {
@@ -700,7 +707,8 @@ impl ClientStateCache {
                 .filter(|s| !s.is_empty())
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| {
-                    let names: Vec<String> = recipient_ids.iter().map(|id| resolve_name(id)).collect();
+                    let names: Vec<String> =
+                        recipient_ids.iter().map(|id| resolve_name(id)).collect();
                     if names.is_empty() {
                         format!("Group {}", ch.id)
                     } else {
@@ -834,8 +842,7 @@ impl ClientStateCache {
 
     /// Updates cached unread/last-message state when a new message arrives.
     pub fn on_message(&mut self, msg: &Message) {
-        self.users
-            .insert(msg.sender.id.clone(), msg.sender.clone());
+        self.users.insert(msg.sender.id.clone(), msg.sender.clone());
 
         let target_id = msg.topic_id.as_deref().unwrap_or(&msg.chat_id);
         if msg.outgoing {
@@ -1218,7 +1225,10 @@ mod tests {
 
         let mut cache = ClientStateCache::default();
         cache.apply_ready(&ready);
-        assert_eq!(cache.resolve_route("202", None), ("200".into(), Some("202".into())));
+        assert_eq!(
+            cache.resolve_route("202", None),
+            ("200".into(), Some("202".into()))
+        );
         assert_eq!(cache.resolve_route("100", None), ("100".into(), None));
 
         // Incoming message in forum topic marks topic and forum unread.
@@ -1267,7 +1277,10 @@ mod tests {
             last_message_id: None,
         });
         assert_eq!(cache.forum_topics("200").len(), 2);
-        assert_eq!(cache.resolve_route("205", None), ("200".into(), Some("205".into())));
+        assert_eq!(
+            cache.resolve_route("205", None),
+            ("200".into(), Some("205".into()))
+        );
     }
 
     #[test]

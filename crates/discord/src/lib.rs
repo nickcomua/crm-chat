@@ -27,6 +27,7 @@ pub mod remote_auth;
 pub mod rest;
 pub mod session;
 pub mod snowflake;
+pub mod strangers;
 pub mod tls;
 pub mod voice;
 pub mod window_login;

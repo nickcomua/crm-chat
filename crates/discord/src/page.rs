@@ -445,6 +445,18 @@ impl AccountRuntime {
         self.opened()
     }
 
+    /// Refuses the first try at a first message to a stranger, saying why.
+    async fn ask_before_stranger(
+        &self,
+        client: &Client,
+        target: &ResolvedTarget,
+    ) -> Result<(), String> {
+        match client.stranger(&target.discord_target).await {
+            Some(stranger) => crate::strangers::ask_once(&self.dir, &stranger).await,
+            None => Ok(()),
+        }
+    }
+
     /// The connected client for what it knows already, which asks Discord
     /// for nothing.
     fn opened(&self) -> Result<&Arc<Client>, String> {
@@ -1806,6 +1818,7 @@ async fn send_single_upload(
     target: &ResolvedTarget,
     upload: Upload,
 ) -> Result<Message, String> {
+    rt.ask_before_stranger(rt.client()?, target).await?;
     let bytes = read_upload_bytes(&rt.dir, &upload).await?;
     let caption = (!upload.caption.trim().is_empty()).then_some(upload.caption.as_str());
     let sent = if upload.kind == MediaKind::Voice {
@@ -2353,6 +2366,7 @@ impl Accounts {
             return Err("message is empty".to_owned());
         }
         let client = rt.connected().await?;
+        rt.ask_before_stranger(&client, &target).await?;
         let sent = match reply_to {
             Some(reply_id) if !reply_id.is_empty() => client
                 .reply_text(&target.discord_target, reply_id, trimmed)

@@ -229,6 +229,9 @@ pub struct ReadyPayload {
     /// DMs (`type: 1`) and group DMs (`type: 3`).
     #[serde(default)]
     pub private_channels: Vec<WirePrivateChannel>,
+    /// Friends, requests and blocks.
+    #[serde(default)]
+    pub relationships: Vec<WireRelationship>,
     /// Servers (mapped to Forums in our domain model).
     #[serde(default)]
     pub guilds: Vec<ReadyGuild>,
@@ -245,6 +248,22 @@ pub struct ReadyPayload {
     /// ([`required_action`]).
     #[serde(default)]
     pub required_action: serde_json::Value,
+}
+
+/// A relationship in `READY`, `RELATIONSHIP_ADD` and `RELATIONSHIP_REMOVE`.
+/// Its id is the other person's.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WireRelationship {
+    pub id: String,
+    #[serde(rename = "type", default)]
+    pub kind: u8,
+}
+
+impl WireRelationship {
+    /// `FRIEND`: accepted by both.
+    pub fn is_friend(&self) -> bool {
+        self.kind == 1
+    }
 }
 
 /// `USER_REQUIRED_ACTION_UPDATE`: null once nothing is required any more.
