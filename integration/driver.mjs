@@ -1261,8 +1261,15 @@ class ChromeShell extends WebShell {
     }
     // Chrome in front, as it was: this opens no page.
     await this.adb('shell', 'am', 'start', '-W', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', '-p', app)
+    // Chrome adds its process id when the plain name is taken, also by a
+    // dead browser's socket, which takes connections and never answers.
     const deadline = Date.now() + 20_000
-    while (!(await this.adb('shell', 'cat', '/proc/net/unix')).split('\n').some(line => line.endsWith(`@${socket}`))) {
+    let name
+    for (;;) {
+      const pid = (await this.adb('shell', 'pidof', app).catch(() => '')).trim().split(/\s+/)[0]
+      const open = (await this.adb('shell', 'cat', '/proc/net/unix')).split('\n').map(line => line.trim().split('@')[1])
+      name = [`${socket}_${pid}`, socket].find(one => open.includes(one))
+      if (name !== undefined) break
       if (Date.now() >= deadline) throw new Error(`${app} opened no DevTools socket (USB debugging lets it)`)
       await delay(250)
     }
@@ -1271,9 +1278,13 @@ class ChromeShell extends WebShell {
       await this.adb('reverse', `tcp:${port}`, `tcp:${port}`)
       this.forwards.push(['reverse', '--remove', `tcp:${port}`])
     }
-    const here = (await this.adb('forward', 'tcp:0', `localabstract:${socket}`)).trim()
+    const here = (await this.adb('forward', 'tcp:0', `localabstract:${name}`)).trim()
     this.forwards.push(['forward', '--remove', `tcp:${here}`])
-    const { webSocketDebuggerUrl } = await fetch(`http://127.0.0.1:${here}/json/version`).then(reply => reply.json())
+    const { webSocketDebuggerUrl } = await fetch(`http://127.0.0.1:${here}/json/version`, { signal: AbortSignal.timeout(15_000) })
+      .then(reply => reply.json())
+      .catch(error => {
+        throw new Error(`${app} does not answer on ${name}: ${error.message}`)
+      })
     this.connection = await connectSocket(webSocketDebuggerUrl)
     await this.launch()
   }
