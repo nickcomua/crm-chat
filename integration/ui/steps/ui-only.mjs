@@ -906,7 +906,13 @@ export const uiOnly = [
     }
     if (worst.diff > 60) throw new Error(`at ${worst.angle}° the edge is ${worst.pixel} against the video's ${colour} (${worst.diff} off)`)
   }],
-  [/^A's last round video message plays in its circle$/u, pending('a sent round video playing')],
+  [/^A's last round video message plays in its circle$/u, async w => {
+    const round = w.page.locator('.tg-open-chat .tg-message .tg-media-round').last()
+    await round.waitFor({ timeout: 30_000 })
+    // It plays by itself, silent, or from a tap.
+    if ((await round.getAttribute('data-playing')) !== 'true') await round.click()
+    await eventually(DEFAULT, async () => Number(await round.getAttribute('data-time')) > 0.3, 'the sent round video plays')
+  }],
   [/^A's last voice message plays$/u, async w => {
     // Played from its bubble, it plays.
     const bubble = await bubbleOf(w, parseMsg("A's last voice message"))
@@ -981,7 +987,17 @@ export const uiOnly = [
   }],
   [/^the recording shows the microphone level$/u, async w => w.page.locator('.tg-recording-level').first().waitFor({ timeout: DEFAULT })],
   [/^the recording says "Release to cancel"$/u, async w => eventually(DEFAULT, async () => (await w.pageText()).includes('Release to cancel') ? true : { seen: await w.pageText() }, 'Release to cancel')],
-  [/^the bar counts the time, with Cancel$/u, async w => w.page.getByRole('status', { name: 'Recording voice message' }).waitFor({ timeout: DEFAULT })],
+  [/^the bar counts the time, with Cancel$/u, async w => {
+    const bar = w.page.getByRole('status', { name: /^Recording (voice|video) message$/ })
+    await bar.waitFor({ timeout: DEFAULT })
+    await w.page.getByRole('button', { name: 'Cancel', exact: true }).waitFor({ timeout: DEFAULT })
+    // Past a second, too: a shorter recording is taken for a tap, not sent.
+    await eventually(DEFAULT, async () => {
+      const text = (await bar.allTextContents()).join(' ')
+      const [, minutes, seconds] = /(\d+):(\d\d)/.exec(text) ?? []
+      return Number(minutes) * 60 + Number(seconds) >= 1 ? true : { seen: text }
+    }, 'the bar counts the time')
+  }],
   [/^A records for (\d+) seconds and taps Send$/u, async (w, a) => {
     // A recording held and locked by the step before goes on; else one starts.
     if ((await w.page.getByRole('button', { name: 'Send voice message' }).count()) === 0) {

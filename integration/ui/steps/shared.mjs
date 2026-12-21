@@ -303,6 +303,7 @@ const switchIn = async (w, label, on) => {
 const rowAction = async (w, chat, name) => {
   await w.rowMenu(chat)
   await w.entry(name, w.page.getByRole('menu', { name: 'Chat actions' })).click()
+  await w.calm(0)
 }
 
 const messageAction = async (w, msg, name) => {
@@ -810,6 +811,8 @@ export const shared = [
       await w.back()
       await w.page.getByRole('button', { name: /Message requests/ }).click()
       await w.page.getByRole('button', { name: 'Accept', exact: true }).first().click()
+      // The chat opens once it is accepted.
+      await w.calm(500)
     },
   ],
   [
@@ -933,7 +936,13 @@ export const shared = [
   ['A elsewhere sets the draft {text} in {chat}', async (w, a) => change(w, a.chat(1), { draft: a.text(0) })],
   // B: actions (Peer).
   ['B sends {text}', async (w, a) => w.peer('b', 'send', { chat: 'direct', text: a.text(0) })],
-  ['B sends {text} in {chat}', async (w, a) => w.peer('b', 'send', { chat: mockChat(a.chat(1)), text: a.text(0) })],
+  [
+    'B sends {text} in {chat}',
+    async (w, a) => {
+      await w.peer('b', 'send', { chat: mockChat(a.chat(1)), text: a.text(0) })
+      w.bSentIn = { ...w.bSentIn, [a.text(0)]: a.chat(1) }
+    },
+  ],
   ['B sends {n} numbered messages {text}', async (w, a) => numbered(w, 'direct', a.n(0), a.text(1))],
   ['B sends {n} numbered messages {text} in {chat}', async (w, a) => numbered(w, mockChat(a.chat(2)), a.n(0), a.text(1))],
   [
@@ -973,15 +982,15 @@ export const shared = [
     'B has {text} in its own notes',
     async (w, a) => {
       await w.peer('b', 'send', { chat: 'notes', text: a.text(0) })
-      w.inBNotes = [...(w.inBNotes ?? []), a.text(0)]
+      w.bSentIn = { ...w.bSentIn, [a.text(0)]: { kind: 'notes' } }
     },
   ],
   [
     'B forwards {msg} to the chat with A',
     async (w, a) => {
       const msg = parseMsg(a.text(0))
-      // A message B keeps in its notes is forwarded from there.
-      const from = msg.chat ?? ((w.inBNotes ?? []).includes(msg.text) ? { kind: 'notes' } : { kind: 'direct' })
+      // From where B sent it: a group, or its own notes.
+      const from = msg.chat ?? w.bSentIn?.[msg.text] ?? { kind: 'direct' }
       await w.peer('b', 'forward', { from: mockChat(from), text: msg.text, to: 'direct' })
     },
   ],

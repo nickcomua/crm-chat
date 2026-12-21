@@ -513,18 +513,13 @@ class Driver {
     return this.inspect('get_state', { instance: 0, path: ['model', ...path] })
   }
 
-  /** The newest entry of the app's log, to wait or look from. */
-  async mark() {
-    return (await this.inspect('list_entries', { limit: 1 })).rows[0]?.seq ?? 0
-  }
-
   /**
-   * Waits until the Commands the app issued after `since` (a mark) have
-   * ended; what the page hears from the network all the time is a
-   * Subscription, no Command. Resolves to whether they did within `timeout`.
+   * The names of the Commands the app is running now. What the page hears
+   * from the network all the time is a Subscription, no Command.
    */
-  async settled(since = 0, timeout = 5_000) {
-    return (await this.inspect('wait', { since, timeout })).settled
+  async pending() {
+    const { rows } = await this.inspect('list_entries', { filter: 'commands', limit: 500 })
+    return rows.filter(row => row.tag === 'CommandStarted' && row.label.endsWith(' running')).map(row => row.label.slice(0, -' running'.length))
   }
 }
 

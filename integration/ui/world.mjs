@@ -49,6 +49,9 @@ export const eventually = async (bound, probe, what) => {
   }
 }
 
+/** Commands that ask again and again, so one is always running (join.ts). */
+const POLLS = new Set(['LoadRequests'])
+
 /** A negative check: true within `bound`, then for the quiet period. */
 export const stays = async (bound, probe, what) => {
   await eventually(bound, probe, what)
@@ -291,7 +294,10 @@ export class World {
     return this.control.world(op, body)
   }
 
-  peer(who, op, body = {}) {
+  async peer(who, op, body = {}) {
+    // Others act after what A has just done has left A's page: a sentence
+    // says what happened, in order. Looking at their side waits for nothing.
+    if (op !== 'view' && this.running) await this.calm(0)
     return this.control.peer(who === 'b' ? this.b : who, op, body)
   }
 
@@ -430,7 +436,8 @@ export class World {
   async calm(ms) {
     this.inspected ??= await this.page.inspected()
     if (!this.inspected) return delay(ms)
-    await this.page.settled(0, 3_000)
+    const deadline = Date.now() + 3_000
+    while ((await this.page.pending()).some(name => !POLLS.has(name)) && Date.now() < deadline) await delay(50)
     await this.page.evaluate(
       () =>
         new Promise(resolve => {
