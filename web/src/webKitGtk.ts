@@ -1,0 +1,44 @@
+/*
+ * What the Linux app's web view (WebKitGTK) does differently from the
+ * browsers. A muted video or stream never moves on there: it says it plays,
+ * its time stays 0 and a camera's preview never gets a picture. At volume 0
+ * it plays. So what plays without sound is muted everywhere else, and
+ * turned down there.
+ */
+
+/** Whether a user agent is WebKitGTK's: Safari's on Linux. */
+export const isWebKitGtk = (userAgent: string): boolean =>
+  /AppleWebKit/.test(userAgent) &&
+  /Safari/.test(userAgent) &&
+  /(X11|Linux)/.test(userAgent) &&
+  !/(Chrome|Chromium|Android)/.test(userAgent)
+
+/** Whether this page runs in WebKitGTK. */
+export const onWebKitGtk = (): boolean =>
+  typeof navigator !== 'undefined' && isWebKitGtk(navigator.userAgent)
+
+/** A media element's sound. */
+type Sound = Pick<HTMLMediaElement, 'muted' | 'volume'>
+
+/** The properties of a media element that plays without sound. */
+export const silent = (
+  webKitGtk = onWebKitGtk(),
+): { readonly muted: boolean; readonly volume: number } =>
+  webKitGtk ? { muted: false, volume: 0 } : { muted: true, volume: 1 }
+
+/** Whether a media element makes no sound. */
+export const isSilent = (media: Sound): boolean =>
+  media.muted || media.volume === 0
+
+/** Turns a media element's sound off or on. */
+export const setSilent = (
+  media: Sound,
+  off: boolean,
+  webKitGtk = onWebKitGtk(),
+): void => {
+  const { muted, volume } = off
+    ? silent(webKitGtk)
+    : { muted: false, volume: 1 }
+  media.muted = muted
+  media.volume = volume
+}

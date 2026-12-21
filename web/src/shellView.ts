@@ -99,6 +99,7 @@ import {
 import { rowPreview, topicListPane } from './topicsView'
 import { RecordVideo, VIDEO_NOTE_LIMIT_S } from './videoRecorder'
 import { type RecordEvent, RecordVoice } from './voiceRecorder'
+import { silent } from './webKitGtk'
 
 const kindFolders = ['All', 'Personal', 'Groups', 'Channels'] as const
 
@@ -569,7 +570,8 @@ const roundRecorder = (model: Model, h: Html.H<Message>) => {
                 `size-full object-cover ${recording.front ? '-scale-x-100' : ''}`,
               )
               .attrs({ playsinline: '', autoplay: '' })
-              .prop('muted', true),
+              .prop('muted', silent().muted)
+              .prop('volume', silent().volume),
             h.svg
               .attrs({
                 class:

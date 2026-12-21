@@ -5,6 +5,7 @@ import * as Stream from 'effect/Stream'
 import { Mount } from 'effect/ui'
 
 import { diag, since } from './diag'
+import { onWebKitGtk, setSilent } from './webKitGtk'
 
 /*
  * Round video messages, recorded as Telegram's apps make them: a square
@@ -40,20 +41,38 @@ export const videoNoteFormat = (
 ): string | undefined => FORMATS.find(type => supported(type))
 
 /**
- * WebKitGTK (the desktop app's web view): its MediaRecorder says it writes
- * MPEG-4, but recording took the web process down (in GStreamer, as its
- * video playback does), so round videos are not recorded there.
+ * The microphone's tracks as this page can record them. WebKitGTK (the
+ * Linux app) writes an empty file for a microphone's own track as AAC, and
+ * a whole one for the same sound through Web Audio. `close` ends that, not
+ * the microphone.
  */
-export const isWebKitGtk = (userAgent: string): boolean =>
-  /AppleWebKit/.test(userAgent) &&
-  /Safari/.test(userAgent) &&
-  /(X11|Linux)/.test(userAgent) &&
-  !/(Chrome|Chromium|Android)/.test(userAgent)
+export const recordableSound = (
+  tracks: ReadonlyArray<MediaStreamTrack>,
+  webKitGtk = onWebKitGtk(),
+): {
+  readonly tracks: ReadonlyArray<MediaStreamTrack>
+  readonly close: () => void
+} => {
+  if (!webKitGtk || tracks.length === 0) {
+    return { tracks, close: () => undefined }
+  }
+  const context = new AudioContext()
+  context.resume().catch(() => undefined)
+  const through = context.createMediaStreamDestination()
+  context.createMediaStreamSource(new MediaStream([...tracks])).connect(through)
+  return {
+    tracks: through.stream.getAudioTracks(),
+    close: () => {
+      if (context.state !== 'closed') {
+        context.close().catch(() => undefined)
+      }
+    },
+  }
+}
 
 /** Whether this page can record round video messages at all. */
 export const canRecordVideoNotes = (): boolean =>
   typeof navigator !== 'undefined' &&
-  !isWebKitGtk(navigator.userAgent) &&
   typeof navigator.mediaDevices?.getUserMedia === 'function' &&
   typeof HTMLCanvasElement !== 'undefined' &&
   typeof HTMLCanvasElement.prototype.captureStream === 'function' &&
@@ -126,6 +145,7 @@ export const RecordVideo = Mount.makeStream(
       Effect.fnUntraced(function* (queue) {
         let camera: MediaStream | undefined
         let recorder: MediaRecorder | undefined
+        let closeSound: (() => void) | undefined
         let frame: number | undefined
         let startedAt: number | undefined
         let still: Blob | undefined
@@ -151,6 +171,7 @@ export const RecordVideo = Mount.makeStream(
           for (const track of camera?.getTracks() ?? []) {
             track.stop()
           }
+          closeSound?.()
           const shown = preview()
           if (shown !== null) {
             shown.srcObject = null
@@ -275,7 +296,7 @@ export const RecordVideo = Mount.makeStream(
             if (shown === null) {
               throw new Error('no preview')
             }
-            shown.muted = true
+            setSilent(shown, true)
             shown.srcObject = camera
             await shown.play().catch(() => undefined)
             if (shown.videoWidth === 0) {
@@ -311,9 +332,11 @@ export const RecordVideo = Mount.makeStream(
                 }),
               )
               .catch(() => undefined)
+            const sound = recordableSound(camera.getAudioTracks())
+            closeSound = sound.close
             const output = new MediaStream([
               ...canvas.captureStream(30).getVideoTracks(),
-              ...camera.getAudioTracks(),
+              ...sound.tracks,
             ])
             const made = new MediaRecorder(output, {
               mimeType: format,

@@ -37,6 +37,7 @@ import {
   stickerPack,
   stickerPacks,
 } from './telegram'
+import { silent } from './webKitGtk'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -507,7 +508,8 @@ const picture = (
     ? h.video
         .class('block size-full object-contain')
         .attrs({ src: url, autoplay: '', loop: '', playsinline: '' })
-        .prop('muted', true)
+        .prop('muted', silent().muted)
+        .prop('volume', silent().volume)
     : h.img
         .class('block size-full object-contain')
         .attrs({ src: url, alt: drawn.label, draggable: 'false' })

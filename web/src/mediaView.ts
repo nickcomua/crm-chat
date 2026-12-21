@@ -31,6 +31,7 @@ import { richText } from './richText'
 import { PlayRoundVideo, type RoundEvent } from './roundVideo'
 import { ViewerVideo, type ViewerVideoEvent } from './viewerVideo'
 import { ZoomPhoto } from './viewerZoom'
+import { silent } from './webKitGtk'
 
 /** A downloaded file's object URL; undefined while loading or missing. */
 const loaded = (
@@ -372,7 +373,8 @@ const loopVideo = (src: string, fit: Fit, h: Html.H<Message>) =>
     .class(FILL[fit])
     .attrs({ src, autoplay: '', loop: '', playsinline: '' })
     // The property, not the attribute, is what lets autoplay start.
-    .prop('muted', true)
+    .prop('muted', silent().muted)
+    .prop('volume', silent().volume)
 
 /** A video's first frame, paused and muted: a video with no still yet
  *  (one still uploading, its file the page's own) shows this instead. */
@@ -1262,7 +1264,8 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
                 .key(`viewer:${messageId}`)
                 .class(`${VIEWER_MEDIA} object-contain`)
                 .attrs({ src: full, autoplay: '', loop: '', playsinline: '' })
-                .prop('muted', true)
+                .prop('muted', silent().muted)
+                .prop('volume', silent().volume)
             : // The viewer's own player: its timeline moves the picture
               // while it is dragged, as Telegram's does (a WebView's native
               // one shows the frame only once the handle is let go).

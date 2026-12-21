@@ -4,6 +4,8 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Mount } from 'effect/ui'
 
+import { isSilent, setSilent } from './webKitGtk'
+
 /**
  * What the viewer's video tells the page, each only when it changes: it
  * started playing (so the page pauses voice and round video messages: one
@@ -368,12 +370,11 @@ export const attachViewerVideo = (
       )
     }
     big.classList.toggle(FADED, !(idle && paused))
-    if (video.muted !== lastMuted) {
-      lastMuted = video.muted
-      mute.setAttribute('aria-label', video.muted ? 'Unmute' : 'Mute')
-      mute.replaceChildren(
-        icon(doc, video.muted ? MUTED_PATH : SOUND_PATH, false),
-      )
+    const silenced = isSilent(video)
+    if (silenced !== lastMuted) {
+      lastMuted = silenced
+      mute.setAttribute('aria-label', silenced ? 'Unmute' : 'Mute')
+      mute.replaceChildren(icon(doc, silenced ? MUTED_PATH : SOUND_PATH, false))
     }
   }
 
@@ -661,7 +662,7 @@ export const attachViewerVideo = (
   playButton.addEventListener('click', toggle)
   speed.addEventListener('click', () => applyRate(nextRate(video.playbackRate)))
   mute.addEventListener('click', () => {
-    video.muted = !video.muted
+    setSilent(video, !isSilent(video))
     render()
   })
   bar.addEventListener('pointerenter', onOverControls)

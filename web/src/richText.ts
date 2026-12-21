@@ -10,6 +10,7 @@ import type { Entity } from './chatFace'
 import { pieces } from './emoji'
 import { PlayLottie } from './lottie'
 import { Message } from './message'
+import { silent } from './webKitGtk'
 
 /** A custom emoji's file, once it is here: its object URL and type. */
 export type CustomShown = { readonly src: string; readonly mime: string }
@@ -70,7 +71,8 @@ export const customEmojiView = (
         playsinline: '',
         'aria-label': emoji,
       })
-      .prop('muted', true)
+      .prop('muted', silent().muted)
+      .prop('volume', silent().volume)
   }
   return h.img
     .class(`tg-custom-emoji ${size}`)

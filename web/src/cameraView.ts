@@ -12,7 +12,8 @@ import { durationLabel } from './chatFace'
 import { cameraIcon, switchCameraIcon, videoIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
-import { isWebKitGtk, videoNoteFormat } from './videoRecorder'
+import { recordableSound, videoNoteFormat } from './videoRecorder'
+import { setSilent, silent } from './webKitGtk'
 
 type Step = Component.Step<Model, Message, never>
 type Open = Option.Option.Value<typeof CameraState.Type>
@@ -40,10 +41,8 @@ export const cameraFailure = (error: unknown): string => {
         : 'Could not open the camera.'
 }
 
-/** Whether this page records videos: not the desktop app's web view, whose
- *  recorder takes the page down with it (videoRecorder.ts). */
-const canRecord = (): boolean =>
-  !isWebKitGtk(navigator.userAgent) && videoNoteFormat() !== undefined
+/** Whether this page records videos. */
+const canRecord = (): boolean => videoNoteFormat() !== undefined
 
 const fileName = (kind: string, extension: string): string => {
   const now = new Date()
@@ -70,6 +69,7 @@ export const Webcam = Mount.makeStream(
       Effect.fnUntraced(function* (queue) {
         let camera: MediaStream | undefined
         let recorder: MediaRecorder | undefined
+        let closeSound: (() => void) | undefined
         let startedAt = 0
         let closed = false
         // Counts the openings: only the newest one's camera is kept.
@@ -90,6 +90,7 @@ export const Webcam = Mount.makeStream(
               recorder.onstop = null
               recorder.stop()
             }
+            closeSound?.()
             off(camera)
           }),
         )
@@ -120,7 +121,7 @@ export const Webcam = Mount.makeStream(
           camera = opened
           const shown = node.querySelector('video')
           if (shown !== null) {
-            shown.muted = true
+            setSilent(shown, true)
             shown.srcObject = opened
             await shown.play().catch(() => undefined)
           }
@@ -166,7 +167,13 @@ export const Webcam = Mount.makeStream(
             return
           }
           const chunks: Array<Blob> = []
-          const made = new MediaRecorder(camera, {
+          const sound = recordableSound(camera.getAudioTracks())
+          closeSound = sound.close
+          const output = new MediaStream([
+            ...camera.getVideoTracks(),
+            ...sound.tracks,
+          ])
+          const made = new MediaRecorder(output, {
             mimeType: format,
             videoBitsPerSecond: 4_000_000,
           })
@@ -175,15 +182,19 @@ export const Webcam = Mount.makeStream(
               chunks.push(event.data)
             }
           }
-          made.onstop = () =>
-            chunks.length === 0
-              ? send({ kind: 'failed', error: 'Could not record a video.' })
-              : send({
-                  kind: 'took',
-                  file: new File(chunks, fileName('VID', 'mp4'), {
-                    type: 'video/mp4',
-                  }),
-                })
+          made.onstop = () => {
+            sound.close()
+            send(
+              chunks.length === 0
+                ? { kind: 'failed', error: 'Could not record a video.' }
+                : {
+                    kind: 'took',
+                    file: new File(chunks, fileName('VID', 'mp4'), {
+                      type: 'video/mp4',
+                    }),
+                  },
+            )
+          }
           made.start(1_000)
           recorder = made
           startedAt = performance.now()
@@ -320,7 +331,8 @@ const webcam = (camera: Open, h: Html.H<Message>) =>
         // As a mirror shows it; what is sent is not mirrored.
         .class(`max-h-[60dvh] w-full ${camera.front ? '-scale-x-100' : ''}`)
         .attrs({ playsinline: '', autoplay: '', 'aria-label': 'Camera' })
-        .prop('muted', true),
+        .prop('muted', silent().muted)
+        .prop('volume', silent().volume),
       camera.error === ''
         ? null
         : h.p
