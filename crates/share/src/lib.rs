@@ -1,0 +1,103 @@
+//! What the app does across networks, on the network trait alone: sending a
+//! message again in any chat ([`forward`]), and stickers of one network on
+//! another ([`stickers`]). The desktop and Android shells and the browser
+//! build run the same commands ([`run`]); a [`Hub`] hands over the networks.
+
+mod carry;
+mod files;
+pub mod forward;
+mod song;
+pub mod stickers;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use crm_chat_core::Network as Name;
+use crm_chat_network::{Error, Network, Result};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// The shell's networks, and where the app keeps its own files.
+pub trait Hub: crm_chat_network::MaybeSendSync {
+    fn network(&self, name: &str) -> Result<Arc<dyn Network>>;
+
+    /// The folder of the kept stickers.
+    fn stickers(&self) -> Result<PathBuf>;
+}
+
+/// An account of a network.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct At {
+    pub network: String,
+    pub account: String,
+    /// The chat, where one is meant.
+    #[serde(default)]
+    pub chat: String,
+}
+
+/// The commands, by name: the same in every shell.
+pub const COMMANDS: &[&str] = &[
+    "forward_across",
+    "forward_stage",
+    "sticker_shelf",
+    "sticker_save",
+    "sticker_remove",
+    "sticker_file",
+    "sticker_send",
+];
+
+/// Runs one of [`COMMANDS`] with the page's arguments; answers its JSON.
+/// `now` is the time in milliseconds.
+pub async fn run(hub: &dyn Hub, command: &str, args: Value, now: i64) -> Result<Value> {
+    match command {
+        "forward_across" => json(forward::across(hub, read(args)?).await?),
+        "forward_stage" => json(forward::stage(&read::<Job>(args)?.job)),
+        "sticker_shelf" => json(stickers::shelf(hub).await?),
+        "sticker_save" => json(stickers::save(hub, read(args)?, now).await?),
+        "sticker_remove" => json(stickers::remove(hub, read::<Key>(args)?.key).await?),
+        "sticker_file" => json(stickers::file(hub, read::<Key>(args)?.key).await?),
+        "sticker_send" => json(stickers::send(hub, read(args)?, now).await?),
+        _ => Err(Error::unsupported(command)),
+    }
+}
+
+#[derive(Deserialize)]
+struct Job {
+    job: String,
+}
+
+#[derive(Deserialize)]
+struct Key {
+    key: String,
+}
+
+fn read<T: DeserializeOwned>(args: Value) -> Result<T> {
+    serde_json::from_value(args).map_err(|error| Error::new(format!("wrong arguments: {error}")))
+}
+
+fn json(value: impl Serialize) -> Result<Value> {
+    serde_json::to_value(value).map_err(|error| Error::new(error.to_string()))
+}
+
+/// The network's name as people write it.
+pub(crate) fn title(name: Name) -> &'static str {
+    name.title()
+}
+
+/// Runs work on files or pictures where it may take its time: a thread of
+/// its own, or in the browser the stack its file system can suspend.
+#[cfg(not(target_os = "emscripten"))]
+pub(crate) async fn aside<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| Error::new("The file could not be read."))?
+}
+
+#[cfg(target_os = "emscripten")]
+pub(crate) async fn aside<T: 'static>(work: impl FnOnce() -> Result<T> + 'static) -> Result<T> {
+    crm_chat_telegram::blocking(work).await
+}

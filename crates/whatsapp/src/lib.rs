@@ -35,6 +35,7 @@ mod push;
 pub mod qr;
 mod renewal;
 mod session;
+mod stickers;
 mod store;
 mod transport;
 mod view;
@@ -1131,8 +1132,16 @@ impl WhatsApp {
         progress: impl Fn(u64, u64) + Send + 'static,
     ) -> Result<PathBuf, Error> {
         let client = self.ready_client().await?;
-        let row = self.message_row(chat_id, message_id)?;
-        let message = codec::message_decode(&row.body).map_err(wa_error)?;
+        let body = if chat_id == stickers::CHAT {
+            self.inner
+                .store
+                .read(|db| db.sticker(message_id))
+                .map_err(store_error)?
+                .ok_or(Error::NoMedia)?
+        } else {
+            self.message_row(chat_id, message_id)?.body
+        };
+        let message = codec::message_decode(&body).map_err(wa_error)?;
         let base = message.get_base_message();
         let media = content::media_of(&message).ok_or(Error::NoMedia)?;
         let downloadable: &dyn Downloadable = if let Some(image) = base.image_message.as_option() {

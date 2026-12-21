@@ -116,7 +116,7 @@ pub struct Reply {
 /// `chat:<id>` until `enrich` puts the name in `from`. The rest is where a
 /// tap on "Forwarded from" goes (`origin.rs`); ids are TDLib's, "" when
 /// Telegram does not say.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Forward {
     pub from: String,

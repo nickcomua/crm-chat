@@ -104,6 +104,32 @@ pub async fn append(
     }
 }
 
+/// A copy of a file on this device as a new part: what is sent again from
+/// another chat (crates/share).
+pub async fn copy(account: &Path, from: PathBuf) -> Result<String, String> {
+    let name = fresh_name();
+    let file = path(account, &name).ok_or(INVALID)?;
+    let copied = blocking(move || -> std::io::Result<bool> {
+        if std::fs::metadata(&from)?.len() > MAX_UPLOAD_BYTES {
+            return Ok(false);
+        }
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(&from, &file)?;
+        Ok(true)
+    })
+    .await;
+    match copied {
+        Ok(true) => Ok(name),
+        Ok(false) => Err("FILE_TOO_LARGE".into()),
+        Err(_) => {
+            remove(account, &name).await;
+            Err(INVALID.into())
+        }
+    }
+}
+
 /// Moves a part to `to`, the upload's own file, and returns its size. An
 /// empty part is not moved: there is nothing to send. Runs inside a
 /// [`blocking`] task (see `media::stage`).
@@ -145,6 +171,12 @@ impl Client {
         self.ready_client(id)?;
         let bytes = base64_decode(data).ok_or(INVALID)?;
         append(&self.root.join(id), part, offset, bytes).await
+    }
+
+    /// A file on this device as a part.
+    pub async fn upload_copy(&self, id: &str, path: &Path) -> Result<String, String> {
+        self.ready_client(id)?;
+        copy(&self.root.join(id), path.to_owned()).await
     }
 
     /// Removes a part the page gave up on (it could not read the file, or

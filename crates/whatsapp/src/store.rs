@@ -92,6 +92,13 @@ CREATE TABLE IF NOT EXISTS file (
     message TEXT NOT NULL,
     UNIQUE (chat, message)
 );
+CREATE TABLE IF NOT EXISTS sticker (
+    hash TEXT PRIMARY KEY,
+    ts INTEGER NOT NULL,
+    favorite INTEGER NOT NULL DEFAULT 0,
+    received INTEGER NOT NULL DEFAULT 0,
+    body BLOB NOT NULL
+);
 "#;
 
 /// One chat as stored.
@@ -843,6 +850,65 @@ impl Db<'_> {
             .optional()
     }
 
+    // --- Stickers (`stickers.rs`) ---
+
+    /// Keeps a sticker, its file named by `hash`; `favorite` is left as it
+    /// was when `None`.
+    pub fn put_sticker(
+        &self,
+        hash: &str,
+        ts: i64,
+        favorite: Option<bool>,
+        received: bool,
+        body: &[u8],
+    ) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT INTO sticker (hash, ts, favorite, received, body) \
+             VALUES (?1, ?2, coalesce(?3, 0), ?4, ?5) \
+             ON CONFLICT (hash) DO UPDATE SET ts = max(ts, ?2), \
+                 favorite = coalesce(?3, favorite), received = max(received, ?4), \
+                 body = CASE WHEN ?4 THEN ?5 ELSE body END",
+            params![hash, ts, favorite, received, body],
+        )?;
+        Ok(())
+    }
+
+    /// The newest favourite, or else received, stickers: their hashes and
+    /// `wa::Message`s.
+    pub fn stickers(&self, favorite: bool, limit: i64) -> rusqlite::Result<Vec<(String, Vec<u8>)>> {
+        let column = if favorite { "favorite" } else { "received" };
+        self.0
+            .prepare(&format!(
+                "SELECT hash, body FROM sticker WHERE {column} = 1 ORDER BY ts DESC LIMIT ?1"
+            ))?
+            .query_map([limit], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
+    }
+
+    pub fn sticker(&self, hash: &str) -> rusqlite::Result<Option<Vec<u8>>> {
+        self.0
+            .query_row("SELECT body FROM sticker WHERE hash = ?1", [hash], |row| {
+                row.get(0)
+            })
+            .optional()
+    }
+
+    /// Every message stored after row `after`: its row, time and content.
+    pub fn bodies_after(
+        &self,
+        after: i64,
+        limit: i64,
+    ) -> rusqlite::Result<Vec<(i64, i64, Vec<u8>)>> {
+        self.0
+            .prepare(
+                "SELECT rowid, ts, body FROM message WHERE rowid > ?1 ORDER BY rowid LIMIT ?2",
+            )?
+            .query_map([after, limit], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?
+            .collect()
+    }
+
     // --- This store's own facts ---
 
     pub fn meta(&self, key: &str) -> rusqlite::Result<Option<String>> {
@@ -868,7 +934,7 @@ impl Db<'_> {
         self.0.execute_batch(
             "DELETE FROM reaction; DELETE FROM vote; DELETE FROM message; DELETE FROM chat; \
              DELETE FROM name; DELETE FROM alias; DELETE FROM meta; DELETE FROM draft; \
-             DELETE FROM file;",
+             DELETE FROM file; DELETE FROM sticker;",
         )
     }
 }

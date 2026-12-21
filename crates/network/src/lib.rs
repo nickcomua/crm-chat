@@ -53,18 +53,20 @@
 //! A failed call answers an [`Error`]: the text the page shows, serialised
 //! as the bare string. See [`error`] for why it is a type of its own.
 
+use std::path::Path;
 use std::time::Duration;
 
 pub use async_trait::async_trait;
 use crm_chat_core::{
     Account, AuthStep, ChatPreview, Connection, LiveEvent, MediaKind, Message, MessageActions,
-    NoticeGroup, PushAddress, SendOptions, Upload,
+    NoticeGroup, PushAddress, SendOptions, StickerSpec, Upload,
 };
 
 pub mod browser;
 pub mod capabilities;
 pub mod error;
 pub mod login;
+pub mod markup;
 pub mod notices;
 pub mod pace;
 pub mod renewal;
@@ -72,6 +74,7 @@ pub mod renewal;
 pub mod peer;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+mod parts;
 pub mod vocabulary;
 
 pub use capabilities::*;
@@ -79,6 +82,7 @@ pub use error::{Error, Result};
 pub use login::{
     BrowserIdentity, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, WindowCookie, WindowLogin,
 };
+pub use markup::Markup;
 pub use vocabulary::Capabilities;
 
 /// `Send + Sync` on native targets, nothing on the Telegram browser build
@@ -278,7 +282,8 @@ pub trait Network: MaybeSendSync {
             can_edit: self.edits().is_some(),
             can_delete_for_all: self.deletes().is_some(),
             can_delete_for_self: self.deletes().is_some(),
-            can_forward: self.forwards().is_some(),
+            // Without a forward of its own, the shell sends it again.
+            can_forward: true,
             can_reply: true,
             can_save: self.secret_media().is_some(),
             can_translate: self.translation().is_some(),
@@ -305,6 +310,13 @@ pub trait Network: MaybeSendSync {
         data: &str,
     ) -> Result<String>;
 
+    /// Makes an upload's part of a file on this device, for `Upload::part`:
+    /// what the shell sends again from another chat or network never passes
+    /// through the page.
+    async fn upload_file(&self, id: &str, path: &Path) -> Result<String> {
+        parts::from_file(self, id, path).await
+    }
+
     /// Forgets an upload's part.
     async fn upload_abort(&self, id: &str, part: &str) -> Result<()>;
 
@@ -316,6 +328,21 @@ pub trait Network: MaybeSendSync {
     /// `roundVideo`).
     fn sendable(&self) -> &'static [MediaKind] {
         SENDABLE
+    }
+
+    /// Whether a file of this kind, type and size goes out as that kind. A
+    /// shell with such a file sends it as another kind when not, and says
+    /// why when none will do.
+    fn takes(&self, kind: MediaKind, mime: &str, size: u64) -> bool {
+        let _ = mime;
+        self.sendable().contains(&kind) && self.upload_limit().is_none_or(|most| size <= most)
+    }
+
+    /// What the network takes as a sticker (`MediaKind::Sticker` in
+    /// [`send_media`](Self::send_media), the emoji in the caption); `None`
+    /// where stickers go as pictures.
+    fn sticker_spec(&self) -> Option<StickerSpec> {
+        None
     }
 
     // Push and notifications (decision 6).
@@ -462,6 +489,13 @@ pub trait Network: MaybeSendSync {
     /// (`formatting`).
     fn formatting(&self) -> bool {
         false
+    }
+
+    /// The marks for formatting in the texts it sends. A network whose
+    /// messages come without [`Entity`](crm_chat_core::Entity)s has the
+    /// same marks in the texts it receives.
+    fn markup(&self) -> Markup {
+        Markup::Plain
     }
 
     /// A chat's draft is kept with the network, so the account's other

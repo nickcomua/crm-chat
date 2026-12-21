@@ -29,6 +29,7 @@ mod networks;
 mod notices;
 mod notifier;
 mod push;
+mod share;
 mod songs;
 mod tiktok;
 mod tiktok_login;
@@ -46,7 +47,7 @@ mod whatsapp;
 /// overflowed it at startup. Boxed, a command's own future holds only its
 /// arguments and a pointer; the work is built when the task first runs, on
 /// the async runtime.
-fn on_heap<'a, F: Future + Send + 'a>(
+pub(crate) fn on_heap<'a, F: Future + Send + 'a>(
     work: F,
 ) -> Pin<Box<dyn Future<Output = F::Output> + Send + 'a>> {
     Box::pin(work)
@@ -1210,6 +1211,15 @@ async fn telegram_recent_stickers(
 }
 
 #[tauri::command]
+async fn telegram_search_stickers(
+    app: tauri::AppHandle,
+    id: String,
+    query: String,
+) -> Result<Vec<crm_chat_telegram::StickerItem>, String> {
+    on_heap(async move { client(&app)?.search_stickers(&id, &query).await }).await
+}
+
+#[tauri::command]
 async fn telegram_set_sticker_pack_installed(
     app: tauri::AppHandle,
     id: String,
@@ -1489,6 +1499,8 @@ pub fn run() {
             telegram_sticker_packs,
             telegram_sticker_pack,
             telegram_recent_stickers,
+            telegram_search_stickers,
+            share::across,
             telegram_set_sticker_pack_installed,
             telegram_send_sticker
         ])))

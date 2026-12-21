@@ -2,6 +2,7 @@ import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
 import { accountMessages } from './accountManagerSchema'
+import { acrossMessages } from './across'
 import { activityMessages } from './activity'
 import { attachMessages } from './attach'
 import { backupMessages } from './backupSchema'
@@ -97,6 +98,8 @@ export const Message = UiSchema.TaggedEnum({
   // Typing status (typing.ts), and joining chats and links to them (join.ts).
   ...activityMessages,
   ...joinMessages,
+  // Sending messages on to any network, and the app's stickers (across.ts).
+  ...acrossMessages,
   // Restoring Messenger's encrypted chats from their backup (backup.ts).
   ...backupMessages,
   // A new session for native notifications (cloneLogin.ts).
@@ -400,7 +403,6 @@ export const Message = UiSchema.TaggedEnum({
   UpdatedForwardQuery: { value: Schema.String },
   ChoseForwardChat: { chatId: Schema.String },
   ClosedForward: {},
-  Forwarded: { chatId: Schema.String, lines: Schema.Array(ChatLine) },
   // Saving a file: to Downloads in the Android app.
   SavedToDevice: { where: Schema.String },
   ClickedSaveMedia: { chatId: Schema.String, messageId: Schema.String },

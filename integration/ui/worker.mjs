@@ -19,15 +19,23 @@ import { Skip, World } from './world.mjs'
 const [assignmentPath] = process.argv.slice(2)
 const assignment = JSON.parse(await readFile(assignmentPath, 'utf8'))
 
-const freePort = () =>
+const freeAt = wanted =>
   new Promise((resolve, reject) => {
     const probe = createServer()
     probe.once('error', reject)
-    probe.listen(0, '127.0.0.1', () => {
+    probe.listen(wanted, '127.0.0.1', () => {
       const { port } = probe.address()
       probe.close(() => resolve(port))
     })
   })
+
+/** A free port whose next one is free too: a second mock's (`World.also`). */
+const freePort = async () => {
+  for (;;) {
+    const port = await freeAt(0)
+    if (port < 65535 && (await freeAt(port + 1).then(() => true, () => false))) return port
+  }
+}
 
 const need = name => {
   const value = process.env[name] ?? ''

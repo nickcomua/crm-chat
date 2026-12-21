@@ -1108,7 +1108,8 @@ mod tests {
             .message_actions("b", "b:1", "1")
             .await
             .expect("actions");
-        assert!(!bare.can_edit && !bare.can_forward && bare.can_reply);
+        // Without a forward of its own, the shell sends a message again.
+        assert!(!bare.can_edit && bare.can_forward && bare.can_reply);
         let all = Everything::default()
             .message_actions("b", "b:1", "1")
             .await

@@ -271,6 +271,10 @@ impl Network for Accounts {
         Ok(Accounts::send_media(self, id, chat_id, upload).await?)
     }
 
+    fn upload_limit(&self) -> Option<u64> {
+        Some(crate::page::MAX_UPLOAD_BYTES)
+    }
+
     fn sendable(&self) -> &'static [MediaKind] {
         &[
             MediaKind::Photo,

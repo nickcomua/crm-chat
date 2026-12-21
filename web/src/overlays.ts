@@ -26,6 +26,7 @@ import {
   archiveIcon,
   bellIcon,
   bellOffIcon,
+  bookmarkIcon,
   closeIcon,
   copyIcon,
   downIcon,
@@ -52,10 +53,16 @@ import {
 import { desktopSection, isSnoozed } from './later'
 import { musicLinkOf } from './library'
 import { isMusic } from './libraryUpdates'
+import { isLottie } from './lottie'
 import { type Model, isServerId, lineIn } from './main'
-import { animatedSticker, avatar } from './mediaView'
+import { animatedSticker } from './mediaView'
 import { Message } from './message'
-import { accountOfChat, canHere, canInChat } from './networks'
+import {
+  accountOfChat,
+  canInChat,
+  selectedNetwork,
+  takesStickers,
+} from './networks'
 import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
 import { emojiText, veiled } from './richText'
 import {
@@ -65,6 +72,7 @@ import {
   senderOf,
 } from './senderSearch'
 import { SIDE_SCROLL } from './sideScroll'
+import { stickerPanel } from './stickerShelf'
 import type { StickerItem } from './telegram'
 
 const menuClass =
@@ -76,13 +84,13 @@ const menuItemClass =
 const backdropClass =
   'fixed inset-0 z-90 cursor-default border-0 bg-transparent'
 
-const dialogBackdrop =
+export const dialogBackdrop =
   'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
 
-const dialogClass =
+export const dialogClass =
   'animate-menu-in w-full max-w-[24rem] rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]'
 
-const primaryButton =
+export const primaryButton =
   'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 
 const item = (
@@ -288,6 +296,14 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
               stickerIcon(h),
               'View sticker pack',
               Message.ClickedOpenPack({ setId: line.media.setId }),
+              h,
+            )
+          : null,
+        line.media?.kind === 'sticker'
+          ? item(
+              bookmarkIcon(h),
+              'Save sticker',
+              Message.ClickedSaveSticker({ chatId, messageId }),
               h,
             )
           : null,
@@ -565,99 +581,6 @@ const byOrder = (model: Model) => {
 
 export { byOrder }
 
-/** Picks the chat messages are forwarded to. */
-export const forwardPicker = (model: Model, h: Html.H<Message>) => {
-  if (Option.isNone(model.forward)) {
-    return null
-  }
-  const { query, messageIds } = model.forward.value
-  const needle = query.trim().toLowerCase()
-  const chats = [
-    ...(model.accounts.find(account => account.id === model.selectedAccountId)
-      ?.chats ?? []),
-  ]
-    .filter(
-      chat =>
-        chat.kind !== 'Channel' &&
-        (needle === '' || chat.title.toLowerCase().includes(needle)),
-    )
-    .sort(byOrder(model))
-    // Saved Messages first, as in Telegram's picker.
-    .sort((a, b) => Number(b.kind === 'Saved') - Number(a.kind === 'Saved'))
-  return h.div.class(dialogBackdrop).children(
-    h.div
-      .class(`${dialogClass} flex max-h-[min(36rem,85dvh)] flex-col p-0`)
-      .attrs({
-        role: 'dialog',
-        'aria-modal': 'true',
-        'aria-label': 'Forward to',
-      })
-      .children(
-        h.div
-          .class('flex items-center gap-2 border-b border-tg-border px-3 py-2')
-          .children(
-            h.button
-              .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-              )
-              .attrs({ type: 'button', 'aria-label': 'Close' })
-              .on('click', Message.ClosedForward())
-              .children(closeIcon(h)),
-            h.div
-              .class('flex-1 text-[16px] font-semibold')
-              .children(
-                messageIds.length > 1
-                  ? `Forward ${messageIds.length} messages to…`
-                  : 'Forward to…',
-              ),
-          ),
-        h.input
-          .class(
-            'mx-3 my-2 rounded-full border-2 border-transparent bg-tg-hover px-4 py-[0.4rem] text-[15px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary pointer-coarse:text-[16px]',
-          )
-          .attrs({
-            type: 'search',
-            placeholder: 'Search',
-            'aria-label': 'Search chats to forward to',
-          })
-          .value(query)
-          .on('input', ({ value }) => Message.UpdatedForwardQuery({ value })),
-        h.ul
-          .class('m-0 min-h-0 flex-1 list-none overflow-y-auto p-0 px-1.5 pb-2')
-          .children(
-            ...(chats.length === 0
-              ? [
-                  h.li
-                    .class('px-3 py-6 text-center text-[14px] text-tg-muted')
-                    .children('No chats'),
-                ]
-              : chats.map(chat =>
-                  h.li.key(chat.id).children(
-                    h.button
-                      .class(
-                        'flex w-full cursor-pointer items-center gap-3 rounded-xl border-0 bg-transparent px-2.5 py-2 text-left text-tg-text hover:bg-tg-hover',
-                      )
-                      .attrs({
-                        type: 'button',
-                        'aria-label': `Forward to ${chat.title}`,
-                      })
-                      .on(
-                        'click',
-                        Message.ChoseForwardChat({ chatId: chat.id }),
-                      )
-                      .children(
-                        avatar(model, chat, 'size-10 text-sm', h),
-                        h.span
-                          .class('truncate text-[15px] font-medium')
-                          .children(chat.title),
-                      ),
-                  ),
-                )),
-          ),
-      ),
-  )
-}
-
 /** A chat row's menu: pin, archive, mute, mark read, snooze, remind me. */
 export const chatMenu = (model: Model, h: Html.H<Message>) => {
   if (Option.isNone(model.chatMenu)) {
@@ -744,7 +667,7 @@ const stickerImage = (
   sticker: StickerItem,
   h: Html.H<Message>,
 ) => {
-  const animated = sticker.mime === 'application/x-tgsticker'
+  const animated = isLottie(sticker.mime)
   const fileId =
     animated && sticker.thumbFileId !== undefined
       ? sticker.thumbFileId
@@ -794,7 +717,7 @@ const stickerGrid = (
       ),
     )
 
-const tabClass = (active: boolean) =>
+export const tabClass = (active: boolean) =>
   `cursor-pointer rounded-full border-0 px-3 py-1 text-[14px] font-medium ${
     active
       ? 'bg-tg-primary text-tg-primary-text'
@@ -869,10 +792,6 @@ export const composerPanel = (model: Model, h: Html.H<Message>) => {
   if (model.composerTool === 'Closed') {
     return null
   }
-  const { stickers } = model
-  const pack = stickers.packs.find(known => known.id === stickers.tab)
-  const shown =
-    stickers.tab === 'recent' ? stickers.recent : (pack?.stickers ?? [])
   return h.div
     .class(
       'mx-auto mb-2 flex h-[min(18rem,40dvh)] w-[calc(100%-1.5rem)] max-w-[calc(var(--tg-column)+1rem)] flex-col overflow-hidden rounded-xl bg-tg-panel shadow-[0_1px_3px_rgba(0,0,0,0.18)] md:w-[calc(100%-2rem)]',
@@ -897,8 +816,8 @@ export const composerPanel = (model: Model, h: Html.H<Message>) => {
             })
             .on('click', Message.ClickedComposerTab({ tab: 'Emoji' }))
             .children('Emoji'),
-          // Stickers where the chat's network has them (networks.ts).
-          canHere(model, 'stickers')
+          // Stickers go anywhere pictures do (stickerShelf.ts).
+          takesStickers(selectedNetwork(model))
             ? h.button
                 .class(tabClass(model.composerTool === 'Stickers'))
                 .attrs({
@@ -913,75 +832,7 @@ export const composerPanel = (model: Model, h: Html.H<Message>) => {
         ),
       model.composerTool === 'Emoji'
         ? emojiPicker(model, h)
-        : h.div.class('flex min-h-0 flex-1 flex-col').children(
-            stickers.status === 'Loaded'
-              ? h.div
-                  .class(
-                    `flex shrink-0 gap-1 overflow-x-auto border-b border-tg-border px-2 py-1 ${SIDE_SCROLL}`,
-                  )
-                  .attrs({ role: 'tablist', 'aria-label': 'Sticker packs' })
-                  .children(
-                    h.button
-                      .class(`${tabClass(stickers.tab === 'recent')} shrink-0`)
-                      .attrs({
-                        type: 'button',
-                        role: 'tab',
-                        'aria-label': 'Recent stickers',
-                      })
-                      .on('click', Message.ClickedStickerTab({ tab: 'recent' }))
-                      .children('🕓'),
-                    ...stickers.packs.map(known =>
-                      h.button
-                        .key(known.id)
-                        .class(
-                          `${stickers.tab === known.id ? 'bg-tg-hover' : 'bg-transparent'} size-9 shrink-0 cursor-pointer rounded-lg border-0 p-0.5`,
-                        )
-                        .attrs({
-                          type: 'button',
-                          role: 'tab',
-                          'aria-label': known.title,
-                          title: known.title,
-                        })
-                        .on(
-                          'click',
-                          Message.ClickedStickerTab({ tab: known.id }),
-                        )
-                        .children(
-                          known.cover === undefined
-                            ? known.title.slice(0, 1)
-                            : stickerImage(model, known.cover, h),
-                        ),
-                    ),
-                  )
-              : null,
-            h.div
-              .class('min-h-0 flex-1 overflow-y-auto')
-              .children(
-                stickers.status === 'Loading' || stickers.status === 'Idle'
-                  ? h.p
-                      .class('m-0 p-4 text-center text-[14px] text-tg-muted')
-                      .attr('role', 'status')
-                      .children('Loading stickers…')
-                  : stickers.status === 'Failed'
-                    ? h.p
-                        .class('m-0 p-4 text-center text-[14px] text-tg-muted')
-                        .attr('role', 'alert')
-                        .children('Could not load stickers')
-                    : shown.length === 0
-                      ? h.p
-                          .class(
-                            'm-0 p-4 text-center text-[14px] text-tg-muted',
-                          )
-                          .children(
-                            stickers.tab === 'recent'
-                              ? stickers.packs.length === 0
-                                ? 'No stickers yet. Tap a sticker in a chat to add its pack.'
-                                : 'No recent stickers'
-                              : 'Loading stickers…',
-                          )
-                      : stickerGrid(model, shown, h),
-              ),
-          ),
+        : stickerPanel(model, h),
     )
 }
 

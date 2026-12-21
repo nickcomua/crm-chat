@@ -444,6 +444,12 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
                 }))
             })?
         }
+        "protect" => {
+            let place = place(&body, "chat")?;
+            let on: bool = arg_or(&body, "on", true)?;
+            network.peer_b().protect(&place, on)?;
+            json!({})
+        }
         "membership" => {
             let place = place(&body, "chat")?;
             let user: String = arg_or(&body, "user", A.to_owned())?;

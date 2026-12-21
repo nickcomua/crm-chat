@@ -17,6 +17,9 @@
 //!   several files at once ([`Albums`], one message each), and group DMs
 //!   made, left and ended ([`GroupAdmin`]), and polls ([`Polls`]). Voice messages
 //!   are sendable.
+//! - The servers' own stickers ([`Stickers`](crm_chat_network::Stickers)),
+//!   and Discord's forward ([`Forwards`](crm_chat_network::Forwards)):
+//!   `stickers.rs`.
 //! - Not here, though the page asked the old commands for them (which
 //!   answered nothing): online status (the gateway's presences are not read
 //!   yet) and played marks (Discord has none).
@@ -209,6 +212,22 @@ impl Network for Accounts {
             MediaKind::Document,
             MediaKind::Voice,
         ]
+    }
+
+    fn upload_limit(&self) -> Option<u64> {
+        Some(crate::page::MAX_UPLOAD_BYTES)
+    }
+
+    fn markup(&self) -> crm_chat_network::Markup {
+        crm_chat_network::Markup::Discord
+    }
+
+    fn stickers(&self) -> Option<&dyn crm_chat_network::Stickers> {
+        Some(self)
+    }
+
+    fn forwards(&self) -> Option<&dyn crm_chat_network::Forwards> {
+        Some(self)
     }
 
     /// Discord has no push service for this client: nothing is kept.
@@ -444,7 +463,7 @@ mod tests {
         // The page's row for Discord (`web/src/networks.ts`).
         assert_eq!(
             capabilities.page_features(),
-            ["polls", "albums", "voice"]
+            ["polls", "albums", "stickers", "voice"]
         );
         for name in [
             "edit",
@@ -456,6 +475,7 @@ mod tests {
             "loginQr",
             "loginWindow",
             "groups",
+            "forward",
         ] {
             assert!(capabilities.has(name), "{name}");
         }
@@ -464,7 +484,6 @@ mod tests {
             "readReceipts",
             "presence",
             "listened",
-            "forward",
             "ghost",
             "silent",
             "largeFiles",

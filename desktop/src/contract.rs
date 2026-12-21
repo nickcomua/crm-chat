@@ -108,6 +108,7 @@ pub const COMMANDS: &[&str] = &[
     "sticker_pack",
     "sticker_pack_named",
     "recent_stickers",
+    "search_stickers",
     "set_sticker_pack_installed",
     "send_sticker",
     "custom_emoji",

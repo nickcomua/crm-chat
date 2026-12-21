@@ -79,7 +79,7 @@ const UNLISTED: Duration = Duration::from_secs(600);
 /// How often a changed chat list is written while the account runs.
 const SAVE_EVERY: Duration = Duration::from_secs(30);
 const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
-const MAX_UPLOAD_BYTES: u64 = 100 * 1024 * 1024;
+pub(crate) const MAX_UPLOAD_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_PIECE_BYTES: usize = 8 * 1024 * 1024;
 /// Samples of a voice message's waveform the page draws.
 const WAVEFORM_SAMPLES: usize = 100;

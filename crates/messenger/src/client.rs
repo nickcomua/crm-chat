@@ -547,7 +547,12 @@ impl Client {
         reply_to: Option<&str>,
     ) -> Result<Message, Error> {
         let peer = Self::peer(chat)?;
-        let media_type = match upload.kind {
+        // A GIF file is a picture to Messenger, and moves there.
+        let kind = match upload.kind {
+            MediaKind::Animation if upload.mime == "image/gif" => MediaKind::Photo,
+            kind => kind,
+        };
+        let media_type = match kind {
             MediaKind::Photo => MediaType::Image,
             MediaKind::Video | MediaKind::Animation => MediaType::Video,
             MediaKind::Voice | MediaKind::Audio => MediaType::Audio,
@@ -561,7 +566,7 @@ impl Client {
         )
         .await?;
         let uploaded = UploadedMedia {
-            kind: upload.kind,
+            kind,
             direct_path: encrypted.direct_path.clone(),
             encrypted,
             object_id,
@@ -572,7 +577,7 @@ impl Client {
             height: upload.height,
             seconds: upload.seconds,
             key_timestamp: crate::meta::cookies::unix_now(),
-            caption: if takes_caption(upload.kind) {
+            caption: if takes_caption(kind) {
                 upload.caption.to_owned()
             } else {
                 String::new()

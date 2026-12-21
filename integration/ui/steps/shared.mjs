@@ -307,7 +307,7 @@ const rowAction = async (w, chat, name) => {
   await w.calm(0)
 }
 
-const messageAction = async (w, msg, name) => {
+export const messageAction = async (w, msg, name) => {
   const bubble = await bubbleOf(w, msg)
   await w.messageMenu(bubble.id)
   await w.entry(name, w.page.getByRole('menu', { name: 'Message menu' })).click()
@@ -992,7 +992,7 @@ export const shared = [
     async (w, a) => {
       const msg = parseMsg(a.text(0))
       // From where B sent it: a group, or its own notes.
-      const from = msg.chat ?? w.bSentIn?.[msg.text] ?? { kind: 'direct' }
+      const from = msg.chat ?? w.bSentIn?.[msg.text] ?? w.lastChat ?? { kind: 'direct' }
       await w.peer('b', 'forward', { from: mockChat(from), text: msg.text, to: 'direct' })
     },
   ],

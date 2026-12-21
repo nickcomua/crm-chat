@@ -29,13 +29,14 @@
 use std::time::Duration;
 
 use crm_chat_core::{
-    Account, Activity, AuthStep, Chat, ChatPreview, Connection, Contact, LiveEvent, MediaKind,
-    Message, NewLocation, NewPoll, NoticeGroup, Presence, PushAddress, SendOptions, Upload,
+    Account, Activity, AuthStep, Chat, ChatPreview, Connection, Contact, Forward, ForwardTarget,
+    LiveEvent, MediaKind, Message, MessageActions, NewLocation, NewPoll, NoticeGroup, Presence,
+    PushAddress, SendOptions, StickerItem, StickerPack, StickerSpec, Upload,
 };
 use crm_chat_network::{
-    Archive, Contacts, DeletedMessages, Deletes, Edits, Error, GroupAdmin, Locations, LoginInput,
-    LoginKind, LoginMethod, MarkUnread, Mute, Network, OnlineStatus, PinChats, Polls, Result,
-    SavedMessages, Typing,
+    Archive, Contacts, DeletedMessages, Deletes, Edits, Error, Forwards, GroupAdmin, Locations,
+    LoginInput, LoginKind, LoginMethod, MarkUnread, Markup, Mute, Network, OnlineStatus, PinChats,
+    Polls, Result, SavedMessages, Stickers, Typing,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -180,7 +181,55 @@ impl Network for Accounts {
             MediaKind::Audio,
             MediaKind::Document,
             MediaKind::Voice,
+            MediaKind::Sticker,
         ]
+    }
+
+    /// WhatsApp takes photos up to 16 MB and videos and music up to 64 MB
+    /// as such; larger ones go as files. A voice message is Opus, and what
+    /// plays as a video or GIF is a video file (a `.gif` does not move).
+    fn takes(&self, kind: MediaKind, mime: &str, size: u64) -> bool {
+        const MB: u64 = 1024 * 1024;
+        let most = match kind {
+            MediaKind::Photo => 16 * MB,
+            MediaKind::Video | MediaKind::Animation | MediaKind::Audio => 64 * MB,
+            _ => MAX_UPLOAD_BYTES,
+        };
+        let voice = mime.is_empty() || mime.contains("ogg") || mime.contains("opus");
+        let video = !matches!(mime, "image/gif" | "video/webm" | "video/x-matroska");
+        let plays = match kind {
+            MediaKind::Voice => voice,
+            MediaKind::Video | MediaKind::Animation | MediaKind::VideoNote => video,
+            _ => true,
+        };
+        self.sendable().contains(&kind) && size <= most && plays
+    }
+
+    fn sticker_spec(&self) -> Option<StickerSpec> {
+        Some(StickerSpec::WHATSAPP)
+    }
+
+    fn markup(&self) -> Markup {
+        Markup::WhatsApp
+    }
+
+    async fn message_actions(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<MessageActions> {
+        Ok(MessageActions {
+            can_edit: true,
+            can_delete_for_all: true,
+            can_delete_for_self: true,
+            can_forward: self.forwardable(id, chat_id, message_id).await?,
+            can_reply: true,
+            can_save: false,
+            can_translate: false,
+            can_pin: false,
+            reactions: Vec::new(),
+        })
     }
 
     async fn set_push_address(&self, id: &str, address: Option<PushAddress>) -> Result<()> {
@@ -241,6 +290,14 @@ impl Network for Accounts {
     }
 
     fn deletes(&self) -> Option<&dyn Deletes> {
+        Some(self)
+    }
+
+    fn forwards(&self) -> Option<&dyn Forwards> {
+        Some(self)
+    }
+
+    fn stickers(&self) -> Option<&dyn Stickers> {
         Some(self)
     }
 
@@ -398,6 +455,93 @@ impl Deletes for Accounts {
     }
 }
 
+/// Marked "Forwarded", without who wrote it: WhatsApp does not say.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Forwards for Accounts {
+    async fn forward_messages(
+        &self,
+        id: &str,
+        from_chat_id: &str,
+        message_ids: &[String],
+        to_chat_id: &str,
+    ) -> Result<Vec<Message>> {
+        Ok(Accounts::forward_messages(self, id, from_chat_id, message_ids, to_chat_id).await?)
+    }
+
+    fn names_origin(&self) -> bool {
+        false
+    }
+
+    async fn forward_target(&self, _id: &str, _forward: &Forward) -> Result<ForwardTarget> {
+        Ok(ForwardTarget::Notice {
+            reason: "WhatsApp does not say where a message was forwarded from".to_owned(),
+        })
+    }
+}
+
+/// Two lists in place of packs, which WhatsApp does not give a linked
+/// device: the favourites, and the stickers this account was sent.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Stickers for Accounts {
+    async fn sticker_packs(&self, id: &str) -> Result<Vec<StickerPack>> {
+        let mut packs = Vec::new();
+        for favorite in [true, false] {
+            let pack = self.sticker_list(id, favorite).await?;
+            if pack.count > 0 {
+                packs.push(StickerPack {
+                    stickers: Vec::new(),
+                    ..pack
+                });
+            }
+        }
+        Ok(packs)
+    }
+
+    async fn sticker_pack(&self, id: &str, set: &str) -> Result<StickerPack> {
+        let favorite = set == crate::stickers::FAVORITES.0;
+        if !favorite && set != crate::stickers::RECEIVED.0 {
+            return Err(Error::new("no such stickers"));
+        }
+        Ok(self.sticker_list(id, favorite).await?)
+    }
+
+    fn public_packs(&self) -> bool {
+        false
+    }
+
+    async fn sticker_pack_named(&self, _id: &str, _name: &str) -> Result<StickerPack> {
+        Err(Error::unsupported("sticker packs"))
+    }
+
+    async fn recent_stickers(&self, _id: &str) -> Result<Vec<StickerItem>> {
+        Ok(Vec::new())
+    }
+
+    async fn set_sticker_pack_installed(
+        &self,
+        _id: &str,
+        _set: &str,
+        _installed: bool,
+    ) -> Result<()> {
+        Err(Error::unsupported("sticker packs"))
+    }
+
+    async fn send_sticker(
+        &self,
+        id: &str,
+        chat_id: &str,
+        sticker: StickerItem,
+        reply_to: Option<&str>,
+    ) -> Result<Message> {
+        let path = Accounts::file_path(self, id, sticker.file_id).await?;
+        Ok(self
+            .send_sticker_file(id, chat_id, path.as_ref(), reply_to)
+            .await?)
+    }
+}
+
 /// What others deleted for everyone stays here, marked deleted, until it
 /// is forgotten.
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
@@ -537,6 +681,7 @@ mod tests {
                 "polls",
                 "locations",
                 "contacts",
+                "stickers",
                 "archive",
                 "pinChats",
                 "mute",
@@ -554,6 +699,7 @@ mod tests {
             "largeFiles",
             "edit",
             "delete",
+            "forward",
             "kept",
             "typing",
             "recordingStatus",
@@ -561,7 +707,14 @@ mod tests {
         ] {
             assert!(capabilities.has(name), "{name}");
         }
-        for name in ["pushContent", "loginCode", "ghost", "silent", "draftSync"] {
+        for name in [
+            "pushContent",
+            "loginCode",
+            "ghost",
+            "silent",
+            "draftSync",
+            "stickerPacks",
+        ] {
             assert!(!capabilities.has(name), "{name}");
         }
     }

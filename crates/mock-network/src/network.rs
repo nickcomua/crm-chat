@@ -17,7 +17,7 @@ use crm_chat_core::{
     DetailsPeer, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, InviteInfo, Joined,
     LinkTarget, LiveEvent, Location, MediaKind, Membership, Message, MessageActions,
     MessageDetails, NewPoll, NoticeGroup, Presence, PushAddress, SavedTopic, Schedule, SendOptions,
-    Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, TopicInfo, TopicPage,
+    Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, StickerSpec, TopicInfo, TopicPage,
     Translation, Upload,
 };
 use crm_chat_network::capabilities::*;
@@ -58,8 +58,8 @@ pub const NAME: &str = "mock";
 /// The FCM sender the mock says it sends from.
 pub const MOCK_FCM_SENDER: &str = "mock";
 
-/// Media the mock sends: every kind but stickers (those go through
-/// `Stickers`).
+/// Media the mock sends. Stickers come last: posing as a network that
+/// takes none, it takes none either.
 const SENDABLE: &[MediaKind] = &[
     MediaKind::Photo,
     MediaKind::Video,
@@ -68,6 +68,7 @@ const SENDABLE: &[MediaKind] = &[
     MediaKind::VideoNote,
     MediaKind::Audio,
     MediaKind::Document,
+    MediaKind::Sticker,
 ];
 
 const LOGINS: &[LoginKind] = &[
@@ -122,6 +123,20 @@ impl MockNetwork {
                 shutdown: Notify::new(),
             }),
         }
+    }
+
+    /// A second mock beside another one, as another network: its world's
+    /// account is `account`, for the page tells accounts apart by their ids.
+    pub fn beside(root: PathBuf, network: crm_chat_core::Network, account: &str) -> Self {
+        let known = root.join("world.json").exists();
+        let mock = Self::posing_as(root, network);
+        if !known {
+            mock.reset(&crate::Setup {
+                account: Some(account.to_owned()),
+                ..crate::Setup::default()
+            });
+        }
+        mock
     }
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
@@ -449,6 +464,7 @@ impl MockNetwork {
             file_id,
             thumb_file_id: None,
             emoji,
+            name: format!("{} {}", pack.title, index + 1),
             mime: "image/png".into(),
             width: 128,
             height: 128,
@@ -909,7 +925,10 @@ impl Network for MockNetwork {
                 can_edit: mine && !sticker,
                 can_delete_for_all: mine || chat.kind == ChatKind::Dialog || chat.owner == A,
                 can_delete_for_self: true,
-                can_forward: true,
+                // TDLib's `can_be_forwarded`: not from a protected chat, nor
+                // what was sent to be seen once.
+                can_forward: !chat.protected
+                    && !m.media.as_ref().is_some_and(|media| media.secret),
                 can_reply: !reader,
                 // TDLib's `can_be_saved`: all but secret (view-once) media.
                 can_save: !m.media.as_ref().is_some_and(|media| media.secret),
@@ -1013,7 +1032,27 @@ impl Network for MockNetwork {
     }
 
     fn sendable(&self) -> &'static [MediaKind] {
-        SENDABLE
+        match self.sticker_spec() {
+            Some(_) => SENDABLE,
+            None => &SENDABLE[..SENDABLE.len() - 1],
+        }
+    }
+
+    fn sticker_spec(&self) -> Option<StickerSpec> {
+        match self.inner.pose {
+            crm_chat_core::Network::Telegram => Some(StickerSpec::TELEGRAM),
+            crm_chat_core::Network::WhatsApp => Some(StickerSpec::WHATSAPP),
+            _ => None,
+        }
+    }
+
+    fn markup(&self) -> crm_chat_network::Markup {
+        match self.inner.pose {
+            crm_chat_core::Network::Telegram => crm_chat_network::Markup::Telegram,
+            crm_chat_core::Network::WhatsApp => crm_chat_network::Markup::WhatsApp,
+            crm_chat_core::Network::Discord => crm_chat_network::Markup::Discord,
+            _ => crm_chat_network::Markup::Plain,
+        }
     }
 
     async fn set_push_address(&self, id: &str, address: Option<PushAddress>) -> Result<()> {
@@ -1164,17 +1203,19 @@ impl Network for MockNetwork {
     fn jump(&self) -> Option<&dyn Jump> {
         Some(self)
     }
+    // Posing as a network without its own polls, places or contacts, it has
+    // none.
     fn polls(&self) -> Option<&dyn Polls> {
-        Some(self)
+        (self.sticker_spec().is_some() || self.inner.pose == crm_chat_core::Network::Discord).then_some(self as _)
     }
     fn locations(&self) -> Option<&dyn Locations> {
-        Some(self)
+        self.sticker_spec().is_some().then_some(self as _)
     }
     fn live_locations(&self) -> Option<&dyn LiveLocations> {
         Some(self)
     }
     fn contacts(&self) -> Option<&dyn Contacts> {
-        Some(self)
+        self.sticker_spec().is_some().then_some(self as _)
     }
     fn scheduling(&self) -> Option<&dyn Scheduling> {
         Some(self)

@@ -275,6 +275,14 @@ const forwardedFrom = (line: ChatLine, h: Html.H<Message>) => {
   if (forward === undefined) {
     return null
   }
+  // Discord says that a message was forwarded, and not whose it was.
+  if (forward.from === '' && (forward.source ?? '') === '') {
+    return h.div
+      .class(
+        'tg-forwarded flex items-center gap-1 px-0.5 pb-1 text-[13.5px] leading-[1.2] text-tg-muted group-[.bubble-out]/bubble:text-tg-bubble-meta group-[.tg-bubble-visual]/bubble:px-[0.625rem] group-[.tg-bubble-visual]/bubble:pt-[0.375rem]',
+      )
+      .children(forwardIcon(h), 'Forwarded')
+  }
   const name = forward.from || 'a hidden user'
   return h.button
     .class(

@@ -306,7 +306,7 @@ and A's typing and online status.
 | `{msg} stays in {chat}, marked deleted` | in history with `deleted` (secret media: `media.destroyed`) | the bubble, marked deleted |
 | `{msg} shows the reaction {emoji} from A` / `from B` | `reactions` has it, chosen by that side | the reaction under the bubble (A's highlighted) |
 | `{msg} shows no reactions` | `reactions` empty | none shown |
-| `{msg} shows it was forwarded from B` | `forward` names B | the "Forwarded from" line |
+| `{msg} shows it was forwarded from B` | `forward` names B; where the network does not say whose it was (WhatsApp, Discord), only that it was forwarded | the "Forwarded from" line |
 | `{msg} shows {text} as bold` / `as a spoiler` | an `Entity` of that kind over that text | bold / veiled text |
 | `{msg} shows a translation containing {text}` | the translation's text contains it | the translation under the message |
 | `{msg} shows a custom emoji from the pack {text}` | an entity with a custom emoji of that pack | the emoji from its sticker |
@@ -474,6 +474,7 @@ From the vocabulary:
 | `contacts` | send a contact | `Contacts` |
 | `scheduled` | schedule, reschedule, send now, delete, send when online | `Scheduling` |
 | `stickers` | sticker packs: send, add, remove | `Stickers` |
+| `stickerPacks` | packs anyone can find by name, add and remove (Telegram's; not a server's or an account's own stickers) | `Stickers::public_packs` |
 | `customEmoji` | custom emoji from sticker packs in text | `CustomEmojis` |
 | `forums` | forums with topics as their own threads | `Forums` |
 | `comments` | comments under channel posts | `Comments` |

@@ -231,6 +231,9 @@ pub struct ChatData {
     pub discussion: Option<String>,
     /// The user for whom the chat is a message request, until accepted.
     pub request_for: Option<String>,
+    /// The chat keeps its content from being forwarded.
+    #[serde(default)]
+    pub protected: bool,
     pub last_seq: u64,
 }
 
@@ -256,6 +259,7 @@ impl ChatData {
             topics: BTreeMap::new(),
             discussion: None,
             request_for: None,
+            protected: false,
             last_seq: 0,
         }
     }

@@ -295,6 +295,13 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
             };
             change_chat(inner, &mute.jid, |chat| chat.muted_until = until)
         }
+        Event::FavoriteStickerUpdate(update) => inner
+            .store
+            .write(|db| {
+                let at = update.timestamp.as_secs();
+                crate::stickers::favorite(db, &update.filehash, at, &update.action)
+            })
+            .map_err(store_error),
         Event::ArchiveUpdate(archive) => {
             let archived = archive.action.archived.unwrap_or(false);
             change_chat(inner, &archive.jid, |chat| chat.archived = archived)

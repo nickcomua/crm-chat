@@ -574,6 +574,14 @@ impl Client {
             .unwrap_or_default()
     }
 
+    pub(crate) fn state(&self) -> &RwLock<ClientStateCache> {
+        &self.state
+    }
+
+    pub(crate) fn rest(&self) -> &RestClient {
+        &self.rest
+    }
+
     pub(crate) async fn resolve_forum_id(&self, target_id: &str) -> Result<Option<String>> {
         let (parsed_forum, raw_id) = snowflake::parse_target_id(target_id)?;
         if let Some(fid) = parsed_forum {

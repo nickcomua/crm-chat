@@ -323,6 +323,7 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `contacts` | `Contacts` (the network's own list, `contact_chat`; without it a contact goes out as text) | **`contacts`** |
 | `scheduling` | `Scheduling` | **`scheduled`** |
 | `stickers` | `Stickers` | **`stickers`** |
+| `stickers`, `public_packs` | `Stickers` | `stickerPacks` |
 | `custom_emojis` | `CustomEmojis` | `customEmoji` |
 | `forums` | `Forums` | `forums` |
 | `comments` | `Comments` | `comments` |
@@ -647,7 +648,8 @@ A chat is `"direct"` (default), `{"group": title}`, `{"channel": title}`,
   `offline` (B or C), `lose_network`, `network_back`,
   `require_action` (`text`, `page`), `action_done`, `push`, `pushes`
   (long-poll after a sequence number), `file` (path, size, SHA-256),
-  `sample`, `link` (public, post, invite, broken), `membership`, `login`
+  `sample`, `link` (public, post, invite, broken), `membership`,
+  `protect` (a chat whose messages may not be forwarded), `login`
   (QR links under way, the code), `approve_qr`, `end_session`, `notices`,
   `capabilities`, `save`, `shutdown`.
 - Peers: every `Peer` operation (`send`, `send_mentioning_a`,
@@ -771,6 +773,12 @@ Three ways were weighed:
    the network it poses as, so it cannot collide with that network once it
    is on the trait too. It exists only in a build with the
    `mock-network` feature (`.#desktop-mock`), never in a release.
+
+**A second mock.** `CRM_CHAT_MOCK_ALSO` (a network's name) adds a second mock
+beside the first, for what goes from one network to another. Its account is
+`also`, its world is in `also/` in the first one's root, and its control port
+is the next one after the first's. `scenarios/ui-only/sharing.feature` uses
+it (`World.also` in `integration/ui/world.mjs`).
 
 Posing as Telegram made two facts of Telegram's page the mock's:
 

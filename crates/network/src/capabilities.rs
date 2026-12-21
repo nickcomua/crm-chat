@@ -78,6 +78,12 @@ pub trait Forwards: MaybeSendSync {
 
     /// Where a forwarded message came from, to open it.
     async fn forward_target(&self, id: &str, forward: &Forward) -> Result<ForwardTarget>;
+
+    /// Whether a forwarded message says whose it was, and not only that it
+    /// was forwarded.
+    fn names_origin(&self) -> bool {
+        true
+    }
 }
 
 /// Sending again what the network refused (`resend`).
@@ -342,9 +348,37 @@ pub trait Stickers: MaybeSendSync {
 
     async fn sticker_pack_named(&self, id: &str, name: &str) -> Result<StickerPack>;
 
+    /// Whether there are packs anyone can find by name, add and remove
+    /// (`stickerPacks`), and not only the account's own lists.
+    fn public_packs(&self) -> bool {
+        true
+    }
+
     async fn recent_stickers(&self, id: &str) -> Result<Vec<StickerItem>>;
 
     async fn set_sticker_pack_installed(&self, id: &str, set: &str, installed: bool) -> Result<()>;
+
+    /// The account's stickers with this emoji, or whose name or pack's title
+    /// has these words. By default every pack is opened and read through.
+    async fn search_stickers(&self, id: &str, query: &str) -> Result<Vec<StickerItem>> {
+        let words = query.trim().to_lowercase();
+        let mut found: Vec<StickerItem> = Vec::new();
+        if words.is_empty() {
+            return Ok(found);
+        }
+        for pack in self.sticker_packs(id).await? {
+            let titled = pack.title.to_lowercase().contains(&words);
+            let stickers = self.sticker_pack(id, &pack.id).await?.stickers;
+            found.extend(stickers.into_iter().filter(|sticker| {
+                titled
+                    || sticker.emoji.contains(&words)
+                    || sticker.name.to_lowercase().contains(&words)
+            }));
+        }
+        let mut seen = std::collections::HashSet::new();
+        found.retain(|sticker| seen.insert(sticker.file_id));
+        Ok(found)
+    }
 
     async fn send_sticker(
         &self,

@@ -18,6 +18,8 @@ members = [
     "crates/linkedin",
     "crates/x",
     "crates/linkmedia",
+    "crates/stickers",
+    "crates/share",
     "crates/network",
     "crates/mock-network",
     "crates/webpush",

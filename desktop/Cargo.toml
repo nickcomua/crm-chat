@@ -40,6 +40,7 @@ crm-chat-whatsapp = { path = "../crates/whatsapp" }
 crm-chat-x = { path = "../crates/x" }
 crm-chat-linkmedia = { path = "../crates/linkmedia" }
 crm-chat-network = { path = "../crates/network" }
+crm-chat-share = { path = "../crates/share" }
 # The mock network, for the `mock-network` feature only.
 crm-chat-mock-network = { path = "../crates/mock-network", optional = true }
 url = "2"

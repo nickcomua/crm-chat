@@ -321,6 +321,9 @@ pub struct ReadyGuild {
     pub channels: Vec<WireGuildChannel>,
     #[serde(default)]
     pub threads: Vec<WireGuildChannel>,
+    /// Read one by one (`stickers::readable`).
+    #[serde(default)]
+    pub stickers: Vec<serde_json::Value>,
     #[serde(default)]
     pub unavailable: bool,
 }

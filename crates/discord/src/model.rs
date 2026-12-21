@@ -9,7 +9,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
-use twilight_model::channel::message::{EmojiReactionType, MessageFlags, Reaction as WireReaction};
+use twilight_model::channel::message::{
+    EmojiReactionType, MessageFlags, MessageReferenceType, Reaction as WireReaction,
+};
 use twilight_model::channel::{Attachment, AttachmentFlags, ChannelType, Message as WireMessage};
 use twilight_model::user::User as WireUser;
 
@@ -19,6 +21,7 @@ use crate::proto::gateway::{
 use crate::proto::remote_auth::ScannedUser;
 use crate::session::now_unix_secs;
 use crate::snowflake;
+use crate::stickers::ServerStickers;
 use crate::{polls, voice};
 
 /// The logged-in Discord account.
@@ -192,6 +195,8 @@ pub struct Message {
     pub media: Vec<Media>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reactions: Vec<Reaction>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forwarded: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll: Option<crm_chat_core::Poll>,
 }
@@ -480,25 +485,26 @@ pub fn message_from_wire(
         .map(|att| media_from_wire(att, is_voice))
         .collect();
 
-    for sticker in &wire.sticker_items {
-        let sid = sticker.id.get().to_string();
-        media.push(Media {
-            id: sid.clone(),
-            kind: MediaKind::Sticker,
-            url: format!("https://media.discordapp.net/stickers/{sid}.png?size=160"),
-            proxy_url: None,
-            filename: format!("{}.png", sticker.name),
-            mime: "image/png".to_owned(),
-            size: 0,
-            width: Some(160),
-            height: Some(160),
-            duration_secs: None,
-            waveform: Vec::new(),
-            spoiler: false,
-        });
+    media.extend(wire.sticker_items.iter().map(crate::stickers::media));
+
+    // A forward has its message in a snapshot, and is itself empty.
+    let forwarded = wire
+        .reference
+        .as_ref()
+        .is_some_and(|reference| reference.kind == MessageReferenceType::Forward);
+    let mut text = wire.content.clone();
+    if let Some(shot) = wire.message_snapshots.first().map(|shot| &shot.message) {
+        let is_voice = shot
+            .flags
+            .is_some_and(|flags| flags.contains(MessageFlags::IS_VOICE_MESSAGE));
+        media.extend(shot.attachments.iter().map(|att| media_from_wire(att, is_voice)));
+        media.extend(shot.sticker_items.iter().map(crate::stickers::media));
+        if text.is_empty() {
+            text.clone_from(&shot.content);
+        }
     }
 
-    let reply = wire.reference.as_ref().and_then(|reference| {
+    let reply = wire.reference.as_ref().filter(|_| !forwarded).and_then(|reference| {
         let ref_msg_id = reference.message_id?.get().to_string();
         let ref_target_id = reference.channel_id.map(|c| c.get().to_string());
         let (sender, text) = wire
@@ -524,7 +530,7 @@ pub fn message_from_wire(
         id: wire.id.get().to_string(),
         chat_id,
         topic_id,
-        text: wire.content.clone(),
+        text,
         outgoing,
         date: wire.timestamp.as_secs(),
         edited: wire.edited_timestamp.is_some(),
@@ -534,6 +540,7 @@ pub fn message_from_wire(
         reply,
         media,
         reactions: wire.reactions.iter().map(reaction_from_wire).collect(),
+        forwarded,
         poll: wire.poll.as_ref().map(|poll| {
             let id = wire.id.get().to_string();
             polls::poll_of(&id, poll, now_unix_secs() as i64)
@@ -588,6 +595,8 @@ pub struct ClientStateCache {
     pub muted_targets: HashSet<String>,
     /// The user ids of the account's friends.
     pub friends: HashSet<String>,
+    /// The servers' own stickers, of those that have any.
+    pub stickers: Vec<ServerStickers>,
 }
 
 impl ClientStateCache {
@@ -658,6 +667,7 @@ impl ClientStateCache {
 
         self.forums.clear();
         self.topic_to_forum.clear();
+        self.stickers.clear();
         for guild in &ready.guilds {
             if guild.unavailable {
                 continue;
@@ -666,6 +676,14 @@ impl ClientStateCache {
             for topic in &forum.topics {
                 self.topic_to_forum
                     .insert(topic.id.clone(), forum.id.clone());
+            }
+            let stickers = crate::stickers::readable(&guild.stickers);
+            if !stickers.is_empty() {
+                self.stickers.push(ServerStickers {
+                    server: guild.id.clone(),
+                    title: guild.display_name(),
+                    stickers,
+                });
             }
             self.forums.insert(forum.id.clone(), forum);
         }
@@ -1271,6 +1289,7 @@ mod tests {
             reply: None,
             media: Vec::new(),
             reactions: Vec::new(),
+            forwarded: false,
             poll: None,
         });
         assert!(cache.forum_topics("200")[0].unread);

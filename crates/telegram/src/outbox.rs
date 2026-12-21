@@ -104,7 +104,7 @@ pub async fn retry(entry: Entry, failed_id: i64, client_id: i32) -> Option<crate
         None,
         None,
         None,
-        media::content(&staged),
+        media::content(&staged, client_id).await,
         client_id,
     )
     .await

@@ -1,0 +1,28 @@
+[package]
+name = "crm-chat-stickers"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Stickers kept in the app, and converted to what each network takes"
+
+[dependencies]
+crm-chat-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+# Conversion runs in the desktop and Android apps alone. The browser build has
+# Telegram only, which takes its own stickers as they are.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+# TGS stickers are gzipped Lottie.
+flate2 = "1"
+# PNG (APNG) and GIF, and resizing.
+image = { version = "0.25", default-features = false, features = ["png", "gif"] }
+# ThorVG draws Lottie (its C interface): its Lottie loader alone, without scripts, files,
+# fonts or threads (MIT).
+thorvg-sys = { version = "0.4", default-features = false, features = ["vendored", "lottie"] }
+# libwebp (BSD), still and animated.
+webp-animation = { version = "0.10", features = ["static"] }
+
+[target.'cfg(not(target_family = "wasm"))'.build-dependencies]
+cc = "1"

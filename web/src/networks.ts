@@ -160,12 +160,13 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   telegram: every.filter(feature => feature !== 'requests'),
   // WhatsApp: voice messages (Opus in Ogg, as the page records them),
   // "Message yourself" as Saved Messages, muting, pinning, archiving and
-  // marking chats unread. Next: polls, stickers, autoDelete (disappearing
+  // marking chats unread, its sticker lists. Next: polls, autoDelete (disappearing
   // messages), ghost (read receipts).
   whatsapp: [
     'polls',
     'locations',
     'contacts',
+    'stickers',
     'voice',
     'savedMessages',
     'mute',
@@ -179,8 +180,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // stickers.
   messenger: ['voice'],
   // Discord: voice messages (the page's Opus in Ogg, sent as Discord's
-  // voice message). Next: mute, markUnread, pinChats, stickers, polls.
-  discord: ['polls', 'albums', 'voice'],
+  // voice message), and its servers' stickers. Next: mute, markUnread, pinChats.
+  discord: ['polls', 'albums', 'stickers', 'voice'],
   // Signal: voice messages. Muting, pinning and archiving stay on the phone.
   signal: ['voice'],
   // Google Messages: SMS, MMS and RCS through the phone.
@@ -200,6 +201,12 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // (crates/tiktok/src/page.rs). Next: those, then mute, pinChats, stickers.
   tiktok: [],
 }
+
+/**
+ * Whether a sticker can be sent there: as the network's own, or as a
+ * picture (crates/share). TikTok takes no files from here yet.
+ */
+export const takesStickers = (network: Network): boolean => network !== 'tiktok'
 
 /**
  * What a network has: the shell's report when it gives one, else the

@@ -1090,7 +1090,7 @@ impl Client {
             threads::topic_of(chat_id),
             reply,
             options,
-            media::content(&staged),
+            media::content(&staged, client_id).await,
             client_id,
         )
         .await;
@@ -1175,7 +1175,10 @@ impl Client {
         let sent = match failed {
             Some(error) => Err(error),
             None => {
-                let contents = staged.iter().map(media::content).collect::<Vec<_>>();
+                let mut contents = Vec::with_capacity(staged.len());
+                for one in &staged {
+                    contents.push(media::content(one, client_id).await);
+                }
                 functions::send_message_album(
                     td_chat_id,
                     threads::topic_of(chat_id),

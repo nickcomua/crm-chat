@@ -239,6 +239,15 @@ impl MockPeer {
         })
     }
 
+    /// Has the chat keep its content from being forwarded, or not any more.
+    pub fn protect(&self, place: &Place, on: bool) -> Result<()> {
+        self.network.write(|state| {
+            let (key, _) = self.resolve(state, place)?;
+            state.chat_mut(&key)?.protected = on;
+            Ok(())
+        })
+    }
+
     /// Sends several files as one album.
     pub fn send_album_specs(&self, place: &Place, specs: &[MediaSpec]) -> Result<Vec<String>> {
         self.network.write(|state| {
@@ -533,6 +542,7 @@ impl Peer for MockPeer {
                 file_id,
                 thumb_file_id: None,
                 emoji,
+                name: String::new(),
                 mime: "image/png".into(),
                 width: 128,
                 height: 128,

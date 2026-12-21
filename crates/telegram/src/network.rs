@@ -64,6 +64,7 @@ const SENDABLE: &[MediaKind] = &[
     MediaKind::VideoNote,
     MediaKind::Audio,
     MediaKind::Document,
+    MediaKind::Sticker,
 ];
 
 /// Telegram as a network: the client and the application's credentials.
@@ -358,12 +359,35 @@ impl Network for Telegram {
         Ok(self.client.upload_abort(id, part).await?)
     }
 
+    async fn upload_file(&self, id: &str, path: &std::path::Path) -> Result<String> {
+        Ok(self.client.upload_copy(id, path).await?)
+    }
+
     async fn send_media(&self, id: &str, chat_id: &str, upload: Upload) -> Result<Message> {
         Ok(self.client.send_media(id, chat_id, upload).await?)
     }
 
     fn sendable(&self) -> &'static [MediaKind] {
         SENDABLE
+    }
+
+    /// Photos up to 10 MB; larger ones go as files. A voice message is Opus
+    /// in Ogg, as Telegram's own are.
+    fn takes(&self, kind: MediaKind, mime: &str, size: u64) -> bool {
+        let photo = kind != MediaKind::Photo || size <= 10 * 1024 * 1024;
+        let voice = kind != MediaKind::Voice
+            || mime.is_empty()
+            || mime.contains("ogg")
+            || mime.contains("opus");
+        SENDABLE.contains(&kind) && size <= UPLOAD_LIMIT && photo && voice
+    }
+
+    fn sticker_spec(&self) -> Option<crm_chat_core::StickerSpec> {
+        Some(crm_chat_core::StickerSpec::TELEGRAM)
+    }
+
+    fn markup(&self) -> crm_chat_network::Markup {
+        crm_chat_network::Markup::Telegram
     }
 
     async fn set_push_address(&self, id: &str, address: Option<PushAddress>) -> Result<()> {
@@ -696,6 +720,7 @@ capability!(Stickers {
     fn recent_stickers(&self, id: &str) -> Vec<StickerItem>;
     fn set_sticker_pack_installed(&self, id: &str, set: &str, installed: bool) -> ();
     fn send_sticker(&self, id: &str, chat_id: &str, sticker: StickerItem, reply_to: Option<&str>) -> Message;
+    fn search_stickers(&self, id: &str, query: &str) -> Vec<StickerItem>;
 });
 
 capability!(CustomEmojis {

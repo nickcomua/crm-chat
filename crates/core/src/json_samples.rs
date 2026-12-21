@@ -610,6 +610,7 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                     file_id: 1,
                     thumb_file_id: Some(2),
                     emoji: "🐱".to_owned(),
+                    name: String::new(),
                     mime: "image/webp".to_owned(),
                     width: 512,
                     height: 512,
