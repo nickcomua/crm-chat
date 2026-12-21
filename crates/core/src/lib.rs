@@ -1,8 +1,9 @@
 //! The page model: what every network's client hands the page, as the page
 //! decodes it. Types only, but for `later.rs`: what the person put off on
-//! this device (reminders, snoozed chats), with its rules and its file. `crates/telegram` (and each network's crate)
-//! fills these from its own protocol; the shells pass them to the page as
-//! JSON, so a change to a field's name or shape is a change to the page.
+//! this device (reminders, snoozed chats), with its rules and its file.
+//! `crates/telegram` (and each network's crate) fills these from its own
+//! protocol; the shells pass them to the page as JSON, so a change to a
+//! field's name or shape is a change to the page.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

@@ -21,7 +21,7 @@ mod web {
     use std::panic::AssertUnwindSafe;
     use std::rc::Rc;
 
-    use crm_chat_telegram::Client;
+    use crm_chat_telegram::{Client, LaterChange, LaterFile};
     use serde::Serialize;
     use serde_json::Value;
     use wasm_bindgen::prelude::*;
@@ -125,6 +125,31 @@ mod web {
 
     fn json<T: Serialize>(value: T) -> Result<String, String> {
         serde_json::to_string(&value).map_err(|_| "REQUEST_FAILED".to_owned())
+    }
+
+    /// The browser's clock, in Unix seconds.
+    fn now() -> i64 {
+        (js_sys::Date::now() / 1000.0) as i64
+    }
+
+    /// Reminders and snoozed chats, in a file beside the accounts' databases.
+    /// The page sends these one at a time (web/src/laterClient.ts).
+    async fn later(command: &str, args: &Value) -> Result<String, String> {
+        let file = LaterFile::new(std::path::Path::new(DATABASE_ROOT));
+        let now = now();
+        match command {
+            "later" => json(crm_chat_telegram::blocking(move || file.read(now)).await?),
+            "later_change" => {
+                let change: LaterChange = decoded(args, "change")?;
+                json(crm_chat_telegram::blocking(move || file.change(change, now)).await?)
+            }
+            // The browser has no shell to notify: the page takes the due ones.
+            _ => json(
+                crm_chat_telegram::blocking(move || file.take_due(now))
+                    .await?
+                    .0,
+            ),
+        }
     }
 
     async fn run(command: &str, args: &Value) -> Result<String, String> {
@@ -664,6 +689,7 @@ mod web {
                         .await?,
                 )
             }
+            "later" | "later_change" | "later_due" => later(command, args).await,
             "telegram_chat_previews" => json(client.chat_previews(&text(args, "id")?).await?),
             "telegram_logout" => json(client.logout(&text(args, "id")?).await?),
             // The browser's Web Push subscription for the account, or none to

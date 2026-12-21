@@ -75,8 +75,8 @@ pub use typing::{Activity, ChatActivity};
 // The page model lives in crates/core; these keep `crm_chat_telegram::X`
 // naming every type the shells pass to the page.
 pub use crm_chat_core::{
-    Account, AuthStep, Chat, ChatKind, ChatPreview, Forward, Message, Network, Reaction, Receipt,
-    Reply, Sender, Sending,
+    Account, AuthStep, Chat, ChatKind, ChatPreview, Forward, Later, LaterChange, LaterFile,
+    Message, Network, Reaction, Receipt, Reminder, Reply, Sender, Sending,
 };
 
 /// Browser only: runs a queued task that may suspend on the file system. The
