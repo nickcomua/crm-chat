@@ -319,6 +319,8 @@
             ./desktop/tauri.conf.json
             ./desktop/capabilities
             ./desktop/icons
+            # Read by crm-chat-slack's tests.
+            ./web/src/slackManifest.json
           ];
         };
 
@@ -750,7 +752,7 @@
             inherit cargoVendorDir;
             doInstallCargoArtifacts = false;
             buildPhaseCargoCommand = ''
-              export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.zlib]}
+              export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.zlib pkgs.stdenv.cc.cc.lib]}
               cargo test -p crm-chat-core -p crm-chat-telegram --locked
               # Offline half of the desktop integration test. Credentials and
               # saved accounts stay in the integration-test app (network, BWS).
@@ -786,7 +788,7 @@
           }:$PATH
           export CRM_CHAT_TDLIB=${tdlib}
           export PKG_CONFIG_PATH=${tdlib}/lib/pkgconfig:${pkgs.zlib.dev}/lib/pkgconfig
-          export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.zlib]}
+          export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.zlib pkgs.stdenv.cc.cc.lib]}
           ${boringShellEnv}
           export CRM_CHAT_INVOCATION_DIR="$PWD"
           export CRM_CHAT_SECRETS=${./secretspec.toml}
@@ -810,7 +812,7 @@
           }:$PATH
           export CRM_CHAT_TDLIB=${tdlib}
           export PKG_CONFIG_PATH=${tdlib}/lib/pkgconfig:${pkgs.zlib.dev}/lib/pkgconfig
-          export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.zlib]}
+          export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.zlib pkgs.stdenv.cc.cc.lib]}
           ${boringShellEnv}
           cache=''${XDG_CACHE_HOME:-$HOME/.cache}/crm-chat
           export CRM_CHAT_SCENARIOS="''${CRM_CHAT_SCENARIOS:-$PWD/scenarios}"
@@ -851,7 +853,7 @@
             ]
           }:$PATH
           export PKG_CONFIG_PATH=${tdlib}/lib/pkgconfig:${pkgs.zlib.dev}/lib/pkgconfig
-          export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.zlib]}
+          export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.zlib pkgs.stdenv.cc.cc.lib]}
           ${boringShellEnv}
           cache=''${XDG_CACHE_HOME:-$HOME/.cache}/crm-chat
           cargo build --release --manifest-path "$PWD/integration/desktop/Cargo.toml" \
@@ -1051,7 +1053,7 @@
           }:$PATH
           export CRM_CHAT_TDLIB=${tdlib}
           export PKG_CONFIG_PATH=${tdlib}/lib/pkgconfig:${pkgs.zlib.dev}/lib/pkgconfig
-          export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.zlib]}
+          export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.zlib pkgs.stdenv.cc.cc.lib]}
           ${boringShellEnv}
           export CRM_CHAT_INVOCATION_DIR="$PWD"
           export CRM_CHAT_SECRETS=${./secretspec.toml}
@@ -1511,11 +1513,10 @@
     formatter = nixpkgs.lib.mapAttrs (_: v: v.formatter) perSystem;
     packages = nixpkgs.lib.mapAttrs (_: v: v.packages) perSystem;
     checks = nixpkgs.lib.mapAttrs (_: v: v.checks) perSystem;
-    devShells =
-      nixpkgs.lib.mapAttrs (system: v:
-        {inherit (v.devShells) default web;}
-        // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {inherit (v.devShells) android;})
-      perSystem;
+    devShells = nixpkgs.lib.mapAttrs (system: v:
+      {inherit (v.devShells) default web;}
+      // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {inherit (v.devShells) android;})
+    perSystem;
     apps = nixpkgs.lib.mapAttrs (_: v: v.apps) perSystem;
   };
 }
