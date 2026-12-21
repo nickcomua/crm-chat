@@ -49,6 +49,7 @@ let endpoints = 0
 let permission: NotificationPermission = 'default'
 let answer: NotificationPermission = 'granted'
 const shown: Array<string> = []
+let fromWorker: ((message: { data: unknown }) => void) | undefined
 
 const bytes = (values: ReadonlyArray<number>): ArrayBuffer =>
   new Uint8Array(values).buffer
@@ -125,7 +126,12 @@ beforeEach(() => {
     },
     getRegistration: (scope: string) =>
       Promise.resolve(registrations.get(scope)),
-    addEventListener: () => undefined,
+    addEventListener: (
+      _type: string,
+      listener: (message: { data: unknown }) => void,
+    ) => {
+      fromWorker = listener
+    },
     startMessages: () => undefined,
   })
 })
@@ -218,4 +224,16 @@ test('the site opened by a notification takes its chat from the address, once', 
   expect(location.search).toBe('')
   expect(takeNotifiedChat()).toBe('ann:7')
   expect(takeNotifiedChat()).toBeUndefined()
+})
+
+describe('a notification tapped while the site is open', () => {
+  test('reaches the document, where the app listens', () => {
+    const heard = vi.fn()
+    document.addEventListener('crm:test-notified', heard)
+    listenForNotifiedChats('crm:test-notified')
+    fromWorker?.({ data: { type: 'crm:notified-chat', chatId: 'ann:7' } })
+    document.removeEventListener('crm:test-notified', heard)
+    expect(heard).toHaveBeenCalledTimes(1)
+    expect(takeNotifiedChat()).toBe('ann:7')
+  })
 })

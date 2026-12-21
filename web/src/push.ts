@@ -250,7 +250,8 @@ export const listenForNotifiedChats = (event: string): void => {
   navigator.serviceWorker.addEventListener('message', message => {
     Option.map(decodeNotified(message.data), ({ chatId }) => {
       notifiedChat = chatId
-      window.dispatchEvent(new CustomEvent(event))
+      // Where the app listens (HtmlSubscription.onCustomEvent).
+      document.dispatchEvent(new CustomEvent(event))
     })
   })
   // Messages from a worker that controls no page wait for this.
