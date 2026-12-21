@@ -67,16 +67,6 @@ export const sharing = [
   ],
   ['B receives a {kind} on the other network', async (w, a) => otherBReceives(w, a.bound(), m => m.kind === parseKind(a.text(0)).media, `B receives a ${a.text(0)} on the other network`)],
   [
-    'the menu of {msg} has no Forward',
-    async (w, a) => {
-      const bubble = await bubbleOf(w, parseMsg(a.text(0)))
-      await w.messageMenu(bubble.id)
-      const entry = w.page.getByRole('menu', { name: 'Message menu' }).getByRole('menuitem', { name: 'Forward', exact: true })
-      if ((await entry.count()) > 0) throw new Error('the menu offers Forward')
-      await w.page.press('Escape')
-    },
-  ],
-  [
     'A saves the sticker {msg}',
     async (w, a) => {
       await messageAction(w, parseMsg(a.text(0)), 'Save sticker')

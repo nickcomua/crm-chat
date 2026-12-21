@@ -2732,9 +2732,7 @@ impl Accounts {
             can_edit: outgoing,
             can_delete_for_all: outgoing,
             can_delete_for_self: false,
-            can_forward: true,
             can_reply: true,
-            can_save: false,
             can_translate: false,
             can_pin: target.forum_topic.is_none(),
             reactions: ["👍", "❤️", "😂", "😮", "😢", "🔥", "🎉"]

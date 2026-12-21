@@ -151,10 +151,7 @@ impl<P: Protocol> Network for Accounts<P> {
             ) && sent
                 && message.outgoing,
             can_delete_for_self: features.delete.is_some() && !(own_only && sent),
-            // Sent again on any network (crates/share).
-            can_forward: sent,
             can_reply: sent,
-            can_save: false,
             can_translate: false,
             can_pin: false,
             reactions: if sent {

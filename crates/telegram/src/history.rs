@@ -24,7 +24,7 @@
 //! with their files (`clear_deleted`).
 //!
 //! Only messages from others: what this account edits or deletes itself it
-//! already knows. Secret chats and self-destructing media are left alone.
+//! already knows. Self-destructing media has its own copy (`kept.rs`).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -48,9 +48,6 @@ const SAVE_EVERY: Duration = Duration::from_secs(10);
 /// Where hard links are refused (the browser's file system), files up to
 /// this size are copied instead; larger ones are not kept.
 const COPY_LIMIT: u64 = 20 * 1024 * 1024;
-
-/// TDLib's secret chat ids lie in this range.
-const SECRET_CHATS: std::ops::RangeInclusive<i64> = -2_002_147_483_648..=-1_997_852_516_353;
 
 /// A remembered message, by chat and message id.
 type At = (i64, i64);
@@ -122,9 +119,8 @@ pub enum Change {
 }
 
 /// Whether a message is one this module keeps a copy of.
-fn keepable(chat_id: i64, message: &Message) -> bool {
+fn keepable(message: &Message) -> bool {
     !message.outgoing
-        && !SECRET_CHATS.contains(&chat_id)
         && message.sending.is_none()
         && !message.deleted
         && message
@@ -202,7 +198,7 @@ impl Seen {
     }
 
     pub fn remember(&mut self, client_id: i32, chat_id: i64, message: &Message) {
-        if !keepable(chat_id, message) {
+        if !keepable(message) {
             return;
         }
         let Ok(id) = message.id.parse::<i64>() else {
@@ -332,7 +328,7 @@ impl Seen {
                     continue;
                 };
                 let at = (chat_id, id);
-                if !buffer.messages.contains_key(&at) && keepable(chat_id, &message) {
+                if !buffer.messages.contains_key(&at) && keepable(&message) {
                     older.push((message.date, id, at, message));
                 }
             }
@@ -972,12 +968,13 @@ mod tests {
     }
 
     #[test]
-    fn own_messages_and_secret_chats_are_not_kept() {
+    fn own_messages_are_not_kept_and_secret_chats_are() {
         let mut seen = Seen::default();
         seen.remember(1, 7, &message("10", "mine", true));
         seen.remember(1, -2_000_000_000_001, &message("11", "secret", false));
         assert_eq!(seen.edited(1, 7, 10, "changed"), None);
-        assert!(seen.deleted(1, -2_000_000_000_001, &[11]).is_empty());
+        assert!(seen.restore(1, Vec::new()).is_empty());
+        assert_eq!(seen.deleted(1, -2_000_000_000_001, &[11]).len(), 1);
     }
 
     #[test]

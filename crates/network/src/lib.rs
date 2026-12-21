@@ -69,12 +69,12 @@ pub mod login;
 pub mod markup;
 pub mod notices;
 pub mod pace;
-pub mod renewal;
+mod parts;
 #[cfg(any(test, feature = "testing"))]
 pub mod peer;
+pub mod renewal;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
-mod parts;
 pub mod vocabulary;
 
 pub use capabilities::*;
@@ -282,10 +282,7 @@ pub trait Network: MaybeSendSync {
             can_edit: self.edits().is_some(),
             can_delete_for_all: self.deletes().is_some(),
             can_delete_for_self: self.deletes().is_some(),
-            // Without a forward of its own, the shell sends it again.
-            can_forward: true,
             can_reply: true,
-            can_save: self.secret_media().is_some(),
             can_translate: self.translation().is_some(),
             can_pin: self.message_pins().is_some(),
             reactions: Vec::new(),
