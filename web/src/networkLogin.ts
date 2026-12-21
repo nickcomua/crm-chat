@@ -14,6 +14,7 @@ import { networkIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { NETWORKS, type Network, isExperimental, networkName } from './networks'
+import { isPasting, pasteLink, pasteLogin } from './pasteLogin'
 import { slackLogin } from './slackLogin'
 
 type OtherNetwork = Exclude<Network, 'telegram'>
@@ -325,7 +326,8 @@ export const networkLogin = (
   network: OtherNetwork,
   h: Html.H<Message>,
 ) => {
-  const view = loginViews[network]
+  const pastes = model.login._tag === 'Network' && isPasting(model.login)
+  const view = pastes ? pasteLogin : loginViews[network]
   const note = unavailable(model, network)
   const hasQr =
     model.login._tag === 'Network' && model.login.image !== undefined
@@ -345,6 +347,7 @@ export const networkLogin = (
           .class(noteClass)
           .attr('role', 'status')
           .children(note ?? ''),
+    note === undefined && !pastes ? pasteLink(model, network, h) : null,
     h.button
       .class(linkClass)
       .attrs({ type: 'button' })

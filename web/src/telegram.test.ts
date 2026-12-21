@@ -710,6 +710,22 @@ describe('commands go to the account’s network', () => {
         method: { _tag: 'Keys', keys: ['xapp-1', 'xoxp-1'] },
       },
     })
+    // A pasted session, as a renewal.
+    await beginNetworkLogin(
+      'instagram',
+      'ig-2',
+      'Keys',
+      ['sessionid=1', 'Europe/Kyiv'],
+      'ig-1',
+    )
+    expect(calls.at(-1)).toEqual({
+      command: 'instagram_begin_login',
+      args: {
+        id: 'ig-2',
+        method: { _tag: 'Keys', keys: ['sessionid=1', 'Europe/Kyiv'] },
+        again: 'ig-1',
+      },
+    })
   })
 
   test('the browser has Telegram only', async () => {
