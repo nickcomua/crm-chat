@@ -381,6 +381,7 @@ impl Live {
                 *lock(&self.connection) = state;
                 vec![core::LiveEvent::Connection { state }]
             }
+            Update::Notice { text } => vec![core::LiveEvent::Trouble { text, page: None }],
             Update::Message { message } => match self.message(&message) {
                 Ok(page) => vec![core::LiveEvent::Message {
                     chat_id: namespaced(id, &message.chat_id),
@@ -961,6 +962,10 @@ impl Accounts {
         if first {
             let state = *lock(&live.connection);
             let mut events = vec![core::LiveEvent::Connection { state }];
+            let text = live.whatsapp.notice();
+            if !text.is_empty() {
+                events.push(core::LiveEvent::Trouble { text, page: None });
+            }
             events.append(&mut lock(&live.events));
             return Ok(events);
         }
@@ -1481,11 +1486,7 @@ impl Accounts {
                 // WhatsApp's audio has no caption: with one, it goes as a file.
                 core::MediaKind::Audio if upload.caption.is_empty() => {
                     let seconds = u32::try_from(upload.duration).unwrap_or(0);
-                    match live
-                        .whatsapp
-                        .send_audio(chat, &path, seconds, reply)
-                        .await
-                    {
+                    match live.whatsapp.send_audio(chat, &path, seconds, reply).await {
                         Err(crate::Error::Unsupported(_)) => {
                             live.whatsapp
                                 .send_file(chat, &path, &upload.caption, reply)

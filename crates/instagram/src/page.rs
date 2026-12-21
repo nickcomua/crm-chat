@@ -46,7 +46,7 @@ use crm_chat_network::pace::{self, Clock, Pacer};
 use crate::model::{self, Chat, ChatKind, Media, MediaKind, Message, Reaction, Share};
 use crate::resume::{Older, Position};
 use crate::store::write_private;
-use crate::{BrowserIdentity, Client, CookieJar, Error, Session, Upload, Viewer};
+use crate::{BrowserIdentity, Client, Cookie, CookieJar, Error, Session, Upload, Viewer};
 
 const POLL_WAIT: Duration = Duration::from_secs(25);
 /// How long a failed or dropped connection waits before it is opened
@@ -1703,6 +1703,15 @@ impl Accounts {
         self.run(&live, Some(connected));
         self.open.lock().await.insert(id.to_owned(), live);
         Ok(Some(core::AuthStep::Authorized { account }))
+    }
+
+    /// The browser account `id` logged in with, for the same person to log
+    /// in again from: their Instagram user id and its device cookies. `None` for
+    /// an account not kept here.
+    pub fn device(&self, id: &str) -> Result<Option<(String, Vec<Cookie>)>, String> {
+        valid_id(id)?;
+        let session = Session::load(&self.dir(id)).map_err(|error| error.to_string())?;
+        Ok(session.map(|session| (session.user_id.clone(), session.device_cookies())))
     }
 
     /// The account of Instagram's `user` that a login under `login` renews.

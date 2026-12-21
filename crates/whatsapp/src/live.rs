@@ -168,6 +168,7 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
             Ok(())
         }
         Event::Receipt(receipt) => {
+            inner.heard_from(&receipt.source, receipt.timestamp.as_secs());
             let state = match receipt.r#type {
                 // `inactive`: delivered to a device of theirs that is not in
                 // use (a linked device in the background); WhatsApp Web shows
@@ -442,6 +443,7 @@ fn on_message(
         return Ok(());
     };
     let from_me = info.source.is_from_me;
+    inner.heard_from(&info.source, info.timestamp.as_secs());
     let (updates, ask_title) = inner
         .store
         .write(|db| {

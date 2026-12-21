@@ -95,6 +95,8 @@ impl Own {
 struct Running {
     handle: BotHandle,
     pump: tokio::task::JoinHandle<()>,
+    /// Looks at the clock for the account's limits.
+    watch: tokio::task::JoinHandle<()>,
 }
 
 pub struct Inner {
@@ -128,6 +130,8 @@ pub struct Inner {
     presences: Mutex<HashMap<String, (bool, Option<i64>)>>,
     /// Whether this account itself shows online.
     pub(crate) presence: crate::presence::Presence,
+    /// What WhatsApp allows the account for the moment.
+    pub(crate) limits: crate::limits::Limits,
     /// Group subjects and channel names were fetched since the last start.
     titles_fetched: AtomicBool,
 }
@@ -274,6 +278,7 @@ impl Inner {
             watched: Mutex::new(HashSet::new()),
             presences: Mutex::new(HashMap::new()),
             presence: crate::presence::Presence::default(),
+            limits: crate::limits::Limits::default(),
         })
     }
 
@@ -400,6 +405,7 @@ impl Inner {
             return Ok(());
         }
         self.titles_fetched.store(false, Ordering::Relaxed);
+        self.load_limits()?;
         let path = self.dir.join(SESSION_DB);
         let path = path
             .to_str()
@@ -425,7 +431,11 @@ impl Inner {
             .unwrap_or_else(|poison| poison.into_inner()) = Some(client.clone());
         let handle = bot.spawn();
         let pump = tokio::spawn(pump(Arc::downgrade(self), client, receiver));
-        *running = Some(Running { handle, pump });
+        *running = Some(Running {
+            handle,
+            pump,
+            watch: tokio::spawn(crate::limits::watch(Arc::downgrade(self))),
+        });
         Ok(())
     }
 
@@ -437,6 +447,7 @@ impl Inner {
             .write()
             .unwrap_or_else(|poison| poison.into_inner()) = None;
         if let Some(running) = running {
+            running.watch.abort();
             let _report = running.handle.shutdown().await;
             running.pump.abort();
             // Nothing of the old connection is written once this returns.
@@ -525,7 +536,12 @@ impl Inner {
             | Event::StreamReplaced(_)
             | Event::TemporaryBan(_)
             | Event::ClientOutdated(_)
-            | Event::ConnectFailure(_) => self.on_connection(&event),
+            | Event::ConnectFailure(_) => self
+                .on_connection(&event)
+                .and(self.limits_disconnected(&event)),
+            Event::ReachoutTimelockUpdate(update) => {
+                self.on_time_lock(&update.state, crate::view::now())
+            }
             Event::SelfPushNameUpdated(name) => {
                 let mut own = self.own();
                 own.name = name.new_name.clone();
@@ -660,6 +676,10 @@ impl Inner {
         };
         self.remember_account(&own)?;
         self.set_own(own.clone());
+        // Another account's limits are gone; this one was linked with its
+        // phone.
+        self.load_limits()?;
+        self.saw_phone(crate::view::now())?;
         if let Some(account) = own.account() {
             self.emit(Update::Login(LoginStep::LoggedIn { account }));
         }
@@ -711,6 +731,7 @@ impl Inner {
         self.remember_account(&own)?;
         self.set_own(own);
         self.emit(Update::Connection(Connection::Ready));
+        self.limits_connected(crate::view::now())?;
         self.tell_presence_later(client);
         crate::push::on_connected(self, client);
         crate::outbox::flush_later(self);
@@ -746,6 +767,8 @@ impl Inner {
         .await
         .map_err(|error| Error::WhatsApp(error.to_string()))??;
         if let Some(applied) = applied {
+            // Only the phone sends these.
+            self.saw_phone(crate::view::now())?;
             for removed in applied.removed {
                 self.emit(Update::ChatRemoved { chat_id: removed });
             }
@@ -800,6 +823,7 @@ impl EventHandler for Forward {
             EventKind::HistorySync,
             EventKind::StreamReplaced,
             EventKind::TemporaryBan,
+            EventKind::ReachoutTimelockUpdate,
             EventKind::ServerAck,
             EventKind::ChatPresence,
             EventKind::Presence,

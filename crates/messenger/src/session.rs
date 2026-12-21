@@ -5,9 +5,12 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::meta::cookies::CookieJar;
+use crate::meta::cookies::{Cookie, CookieJar};
 use crate::meta::http::BrowserIdentity;
 use crate::Error;
+
+/// The cookies Facebook knows a browser by, whoever is logged in there.
+pub const DEVICE_COOKIES: &[&str] = &["datr"];
 
 /// The saved login of one Messenger account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +60,17 @@ impl Session {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(Error::Io(format!("{}: {e}", Self::path(dir).display()))),
         }
+    }
+
+    /// The cookies Facebook knows this device by (`DEVICE_COOKIES`), without
+    /// the login.
+    pub fn device_cookies(&self) -> Vec<Cookie> {
+        self.cookies
+            .cookies()
+            .iter()
+            .filter(|cookie| DEVICE_COOKIES.contains(&cookie.name.as_str()))
+            .cloned()
+            .collect()
     }
 
     /// Writes the session, readable by this user only.

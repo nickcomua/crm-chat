@@ -18,7 +18,11 @@ fn commands(listed: &[&'static str]) -> &'static [&'static str] {
         }
     }
     #[cfg(feature = "mock-network")]
-    all.push("test_shown_notices");
+    all.extend([
+        "test_shown_notices",
+        "test_shown_reminders",
+        "test_advance_clock",
+    ]);
     all.leak()
 }
 
@@ -83,6 +87,11 @@ fn main() {
             "telegram_join_by_invite",
             "telegram_set_online",
             "open_link",
+            "later",
+            "later_change",
+            "take_notified_chat",
+            "desktop_settings",
+            "set_desktop_settings",
             "telegram_open_content",
             "telegram_shared_media",
             "telegram_shared_counts",

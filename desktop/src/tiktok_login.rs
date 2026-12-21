@@ -154,7 +154,7 @@ fn logins<T>(work: impl FnOnce(&mut HashMap<String, Login>) -> T) -> T {
 pub(crate) fn begin(app: &tauri::AppHandle, id: &str) -> Result<AuthStep, String> {
     crm_chat_tiktok::page::valid_id(id)?;
     logins(|all| all.remove(id));
-    LoginWindow::open(app, &LOGIN, id)?;
+    LOGIN.open(app, id, None)?;
     Ok(AuthStep::Window { id: id.to_owned() })
 }
 

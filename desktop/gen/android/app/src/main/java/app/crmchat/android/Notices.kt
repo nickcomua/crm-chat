@@ -22,6 +22,7 @@ import org.json.JSONObject
 object Notices {
   const val CHANNEL = "messages"
   const val WORK_CHANNEL = "background"
+  private const val REMINDERS_CHANNEL = "reminders"
 
   /** At most this many messages in a notification (as desktop/src/notices.rs). */
   private const val SHOWN = 5
@@ -36,6 +37,9 @@ object Notices {
     val manager = context.getSystemService(NotificationManager::class.java)
     manager.createNotificationChannel(
       NotificationChannel(CHANNEL, "Messages", NotificationManager.IMPORTANCE_HIGH),
+    )
+    manager.createNotificationChannel(
+      NotificationChannel(REMINDERS_CHANNEL, "Reminders", NotificationManager.IMPORTANCE_HIGH),
     )
     manager.createNotificationChannel(
       NotificationChannel(WORK_CHANNEL, "Checking for messages", NotificationManager.IMPORTANCE_MIN),
@@ -210,6 +214,29 @@ object Notices {
       intent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
+  }
+
+  /**
+   * A reminder the person set (Reminders.kt). A tap opens what `opens`
+   * names, `reminder:<id>`, as a chat's notification opens its chat.
+   */
+  fun remind(context: Context, opens: String, title: String, line: String) {
+    channels(context)
+    val notification = NotificationCompat.Builder(context, REMINDERS_CHANNEL)
+      .setSmallIcon(R.drawable.ic_notification)
+      .setContentTitle(title)
+      .setContentText(line)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(line))
+      .setCategory(NotificationCompat.CATEGORY_REMINDER)
+      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setContentIntent(openChat(context, opens, opens.hashCode()))
+      .setAutoCancel(true)
+      .build()
+    try {
+      NotificationManagerCompat.from(context).notify(opens, 0, notification)
+    } catch (error: SecurityException) {
+      // Notifications are not allowed; the page lists it as due.
+    }
   }
 
   private fun key(account: String, group: Int) = "$account/$group"

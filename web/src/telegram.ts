@@ -2161,24 +2161,26 @@ export const pollAccount = async (id: string): Promise<AuthResult> =>
  * QR code or its login window); without it the shell begins the network's
  * first. `keys` are the way in where the network's site gives the person
  * keys for this app (Slack).
+ *
+ * `again` is the account whose person logs in again: Messenger and Instagram
+ * then open their page in the browser that account used, and take no other
+ * person's login from it.
  */
 export const beginNetworkLogin = async (
   network: Exclude<Network, 'telegram'>,
   id: string,
   method?: LoginMethod,
   keys?: ReadonlyArray<string>,
+  again?: string,
 ): Promise<AuthResult> => {
   accountNetworks.set(id, network)
   return decodeAuth(
-    await accountCall(
-      id,
-      'begin_login',
-      keys !== undefined
+    await accountCall(id, 'begin_login', {
+      ...(keys !== undefined
         ? { method: { _tag: 'Keys', keys } }
-        : method === undefined
-          ? {}
-          : { method: { _tag: method } },
-    ),
+        : method !== undefined && { method: { _tag: method } }),
+      ...(again !== undefined && { again }),
+    }),
   )
 }
 

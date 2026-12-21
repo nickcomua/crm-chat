@@ -127,6 +127,27 @@ test('Log in again shows for an account its network logged out, and begins its l
   )
 })
 
+test('Log in again says which account it is for, also when tried once more', () => {
+  const failed = Message.FailedAuthenticate({ error: 'offline', sourceId: '' })
+  story(signedIn(ann, insta), s => {
+    const begun = () =>
+      s.pending.map(({ command }) => [command.name, command.args])
+    const forInsta = { network: 'instagram', again: 'ig' }
+    s.send(Message.ClickedAccountLogin({ accountId: 'ig' }))
+    expect(begun()).toEqual([['BeginNetworkLogin', forInsta]])
+    s.resolve(BeginNetworkLogin, failed)
+    s.send(Message.ClickedNetwork({ network: 'instagram' }))
+    expect(begun()).toEqual([['BeginNetworkLogin', forInsta]])
+    s.resolve(BeginNetworkLogin, failed)
+    // Add account is for anybody.
+    s.send(Message.ClickedCancel())
+    s.send(Message.ClickedAddAccount())
+    s.send(Message.ClickedNetwork({ network: 'instagram' }))
+    expect(begun()).toEqual([['BeginNetworkLogin', { network: 'instagram' }]])
+    s.resolve(BeginNetworkLogin, failed)
+  })
+})
+
 test('logging out asks about the account of the row, not the open chat’s', () => {
   scene(signedIn(ann, work, phone), s =>
     s

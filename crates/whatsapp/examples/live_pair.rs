@@ -55,6 +55,7 @@ fn chat_of(update: &Update) -> Option<&str> {
         Update::Chat { chat } => Some(&chat.id),
         Update::Login(_)
         | Update::Connection(_)
+        | Update::Notice { .. }
         | Update::History { .. }
         | Update::Progress { .. } => None,
     }
@@ -163,6 +164,7 @@ fn describe(update: &Update) -> String {
         } => {
             format!("history chunk: {chats} chats, {messages} messages, progress {progress:?}")
         }
+        Update::Notice { text } => format!("notice: {text}"),
         Update::Progress {
             file_id,
             done,

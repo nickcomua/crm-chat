@@ -1,7 +1,9 @@
 //! The page model: what every network's client hands the page, as the page
-//! decodes it. Types only. `crates/telegram` (and each network's crate)
-//! fills these from its own protocol; the shells pass them to the page as
-//! JSON, so a change to a field's name or shape is a change to the page.
+//! decodes it. Types only, but for `later.rs`: what the person put off on
+//! this device (reminders, snoozed chats), with its rules and its file.
+//! `crates/telegram` (and each network's crate) fills these from its own
+//! protocol; the shells pass them to the page as JSON, so a change to a
+//! field's name or shape is a change to the page.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -9,6 +11,7 @@ use ts_rs::TS;
 mod actions;
 mod details;
 mod join;
+mod later;
 mod link_preview;
 mod live;
 mod media;
@@ -29,6 +32,7 @@ mod typing;
 pub use actions::{MessageActions, Translation};
 pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
 pub use join::{InviteInfo, Joined, LinkTarget, Membership};
+pub use later::{Later, LaterChange, LaterFile, Reminder, Snooze, LATER_FILE};
 pub use link_preview::{LinkMedia, LinkPreview};
 pub use live::{Connection, Folder, LiveEvent, Presence};
 pub use media::{Destruct, Media, MediaKind, Upload, UploadThumbnail};
@@ -319,6 +323,7 @@ mod generated_types {
             include_str!("actions.rs"),
             include_str!("details.rs"),
             include_str!("join.rs"),
+            include_str!("later.rs"),
             include_str!("link_preview.rs"),
             include_str!("live.rs"),
             include_str!("media.rs"),

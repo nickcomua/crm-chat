@@ -245,6 +245,11 @@ impl Client {
         })
     }
 
+    /// The stranger a DM is with ([`crate::strangers`]).
+    pub async fn stranger(&self, target_id: &str) -> Option<crate::strangers::Stranger> {
+        crate::strangers::stranger(&*self.state.read().await, target_id)
+    }
+
     /// Sends a text message to a Dialog, Group, or Forum Topic.
     pub async fn send_text(&self, target_id: &str, text: &str) -> Result<Message> {
         let forum_id = self.resolve_forum_id(target_id).await?;

@@ -53,6 +53,7 @@ import {
   voiceIcon,
 } from './icons'
 import { joinBar, joinable, requestsButton, requestsList } from './join'
+import { dueRow, isSnoozed } from './later'
 import type { Model } from './main'
 import { avatar } from './mediaView'
 import { Message } from './message'
@@ -79,8 +80,8 @@ import {
   previewText,
   selectionHeader,
 } from './overlays'
-import { playerSlot } from './player'
 import { sharingBar, sharingList } from './placesView'
+import { playerSlot } from './player'
 import { canCreatePoll, pollIcon } from './pollView'
 import { profilePanel } from './profileView'
 import { RecordButton, type RecordGesture, recordHint } from './recordButton'
@@ -174,6 +175,7 @@ const unreadIn = (model: Model, folder: string): number =>
     const face = faceFor(model.faces, chat.id)
     return (
       (face.unread > 0 || face.markedUnread === true) &&
+      !isSnoozed(model, chat.id) &&
       face.muted !== true &&
       inFolder(model, chat, folder) &&
       (tabFolder(folder) !== undefined || face.archived !== true)
@@ -288,10 +290,12 @@ const shownChats = (model: Model): ReadonlyArray<Chat> => {
         : needle === ''
           ? model.archiveOpen
             ? isArchived(model, chat.id)
-            : // A Telegram folder holds what it holds, archived or not.
-              tabFolder(folder) !== undefined
-              ? inFolder(model, chat, folder)
-              : !isArchived(model, chat.id) && inFolder(model, chat, folder)
+            : // Snoozed (later.ts): off the list for now; a search finds it.
+              !isSnoozed(model, chat.id) &&
+              // A Telegram folder holds what it holds, archived or not.
+              (tabFolder(folder) !== undefined
+                ? inFolder(model, chat, folder)
+                : !isArchived(model, chat.id) && inFolder(model, chat, folder))
           : chat.title.toLowerCase().includes(needle),
     ),
   ].sort(byOrder(model))
@@ -1022,6 +1026,12 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                           h,
                         ),
                         menuButton(
+                          timerIcon(h),
+                          'Reminders and snoozed',
+                          Message.ClickedLaterList(),
+                          h,
+                        ),
+                        menuButton(
                           usersIcon(h),
                           'Accounts',
                           Message.ClickedAccounts(),
@@ -1140,6 +1150,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                 .class('px-4 py-2 text-sm text-[#9a9aa8]')
                 .children('Loading chats…')
             : null,
+          model.archiveOpen ? null : dueRow(model, h),
           model.archiveOpen ? null : requestsButton(model, h),
           model.requests.open && !model.archiveOpen
             ? requestsList(model, h)

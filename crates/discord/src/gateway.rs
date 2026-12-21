@@ -23,12 +23,12 @@ use crate::model::{
 use crate::polls::PollVoteEvent;
 use crate::properties::{accept_language, WebIdentity};
 use crate::proto::gateway::{
-    capabilities, opcode, AuthSessionChangeEvent, ClientState, GuildSubscription,
+    capabilities, opcode, required_action, AuthSessionChangeEvent, ClientState, GuildSubscription,
     GuildSubscriptionsBulkPayload, HelloPayload, IdentifyPayload, IdentifyPresence,
     IdentifyProperties, IncomingGatewayFrame, MessageAckEvent, MessageDeleteBulkEvent,
     MessageDeleteEvent, MessageUpdateEvent, OutgoingGatewayFrame, Qos, QosHeartbeatPayload,
-    ReactionUpdateEvent, ReadyPayload, ResumePayload, TypingStartEvent, WireGuildChannel,
-    WirePrivateChannel, RequiredActionEvent, required_action,
+    ReactionUpdateEvent, ReadyPayload, RequiredActionEvent, ResumePayload, TypingStartEvent,
+    WireGuildChannel, WirePrivateChannel, WireRelationship,
 };
 use crate::rest::RestClient;
 use crate::session::SessionStore;
@@ -170,7 +170,16 @@ pub(crate) async fn spawn_gateway_at(
 
     let task_events = event_tx.clone();
     let task = tokio::spawn(async move {
-        run_gateway_loop(&base, rest, store, state, cmd_rx, task_events, Some(ready_tx)).await;
+        run_gateway_loop(
+            &base,
+            rest,
+            store,
+            state,
+            cmd_rx,
+            task_events,
+            Some(ready_tx),
+        )
+        .await;
     });
 
     let handle = GatewayHandle {
@@ -213,6 +222,13 @@ async fn until_a_look(
     }
 }
 
+/// How long to wait before connecting again: `backoff_secs` and up to as
+/// much again, by `spread` (0 to 1), so that a client is not back at a round
+/// second and many do not come back together after an outage.
+fn reconnect_wait(backoff_secs: u64, spread: f64) -> Duration {
+    Duration::from_secs(backoff_secs).mul_f64(1.0 + spread)
+}
+
 async fn run_gateway_loop(
     base: &str,
     rest: RestClient,
@@ -236,10 +252,7 @@ async fn run_gateway_loop(
             },
         });
 
-        let base_url = resume_url
-            .as_deref()
-            .unwrap_or(base)
-            .trim_end_matches('/');
+        let base_url = resume_url.as_deref().unwrap_or(base).trim_end_matches('/');
         let full_url = format!("{base_url}/{GATEWAY_QUERY}");
 
         let identity = rest.identity().await;
@@ -267,7 +280,7 @@ async fn run_gateway_loop(
                     }
                     continue;
                 }
-                tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
+                tokio::time::sleep(reconnect_wait(backoff_secs, rand::random())).await;
                 backoff_secs = (backoff_secs * 2).min(30);
                 continue;
             }
@@ -326,7 +339,7 @@ async fn run_gateway_loop(
                     seq = None;
                     resume_url = None;
                 }
-                tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
+                tokio::time::sleep(reconnect_wait(backoff_secs, rand::random())).await;
                 backoff_secs = (backoff_secs * 2).min(30);
             }
         }
@@ -335,7 +348,9 @@ async fn run_gateway_loop(
 
 enum ConnectionOutcome {
     Shutdown,
-    Reconnect { can_resume: bool },
+    Reconnect {
+        can_resume: bool,
+    },
     /// Connects anew at once ([`GatewayCommand::Look`]).
     Look,
     Fatal(Error),
@@ -638,6 +653,19 @@ async fn handle_dispatch(
         "USER_REQUIRED_ACTION_UPDATE" => {
             if let Ok(update) = serde_json::from_value::<RequiredActionEvent>(data) {
                 rest.set_asks(required_action(&update.required_action));
+            }
+        }
+        "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => {
+            if let Ok(relationship) = serde_json::from_value::<WireRelationship>(data) {
+                // An update need not repeat the type: only a named one counts.
+                if relationship.is_friend() {
+                    state.write().await.friends.insert(relationship.id);
+                }
+            }
+        }
+        "RELATIONSHIP_REMOVE" => {
+            if let Ok(relationship) = serde_json::from_value::<WireRelationship>(data) {
+                state.write().await.friends.remove(&relationship.id);
             }
         }
         "AUTH_SESSION_CHANGE" => {
@@ -996,6 +1024,13 @@ mod identity_tests {
 
     fn session(token: &str) -> Session {
         Session::new(token.into(), "1".into(), "me".into(), None, None, 698_700)
+    }
+
+    #[test]
+    fn reconnect_waits_are_spread() {
+        assert_eq!(reconnect_wait(1, 0.0), Duration::from_secs(1));
+        assert_eq!(reconnect_wait(30, 0.5), Duration::from_secs(45));
+        assert!(reconnect_wait(30, 0.999) < Duration::from_secs(60));
     }
 
     fn ready(token: Option<&str>) -> ReadyPayload {

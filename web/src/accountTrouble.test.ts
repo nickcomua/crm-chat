@@ -148,3 +148,12 @@ test('Messenger’s encrypted chats are told by their ids', () => {
   expect(encryptedChat(model, 'f:m:7')).toBeUndefined()
   expect(encryptedChat(model, 't:e:7')).toBeUndefined()
 })
+
+test('a ban for a while says its end, also for the selected account', () => {
+  const text = 'WhatsApp banned this account until 3 March, 10:00.'
+  const banned = UiStruct.evolve(model, {
+    connection: () => ({ t: 'Banned' as const, f: 'Ready' as const }),
+    trouble: () => ({ t: text }),
+  })
+  expect(troublesIn(banned, undefined)).toEqual([{ id: 't', text }])
+})

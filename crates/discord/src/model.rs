@@ -586,6 +586,8 @@ pub struct ClientStateCache {
     pub read_states: HashMap<String, CachedReadState>,
     pub muted_forums: HashSet<String>,
     pub muted_targets: HashSet<String>,
+    /// The user ids of the account's friends.
+    pub friends: HashSet<String>,
 }
 
 impl ClientStateCache {
@@ -601,6 +603,13 @@ impl ClientStateCache {
             self.users
                 .insert(user.id.get().to_string(), sender_from_wire(user));
         }
+
+        self.friends = ready
+            .relationships
+            .iter()
+            .filter(|relationship| relationship.is_friend())
+            .map(|relationship| relationship.id.clone())
+            .collect();
 
         self.read_states.clear();
         if let Some(read_state) = &ready.read_state {

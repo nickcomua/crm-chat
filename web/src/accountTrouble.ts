@@ -96,6 +96,11 @@ export const troublesIn = (
 ): ReadonlyArray<Trouble> =>
   accountsOf(model, network).flatMap(account => {
     const state = model.connection[account.id]
+    // A ban for a while: the network said until when.
+    const end = model.trouble[account.id] ?? ''
+    if (state === 'Banned' && end !== '') {
+      return [{ id: account.id, text: end }]
+    }
     if (connectionEnded(state)) {
       // The only account's is the connection's line.
       return shownAccounts(model).length === 1

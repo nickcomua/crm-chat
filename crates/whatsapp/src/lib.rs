@@ -20,6 +20,7 @@
 mod content;
 mod history;
 mod ids;
+mod limits;
 mod live;
 pub mod model;
 pub mod network;
@@ -81,6 +82,9 @@ pub enum Error {
     Store(String),
     #[error("io: {0}")]
     Io(String),
+    /// WhatsApp restricted the account for a while (`limits`): not sent.
+    #[error("{0}")]
+    Restricted(String),
     /// WhatsApp or the protocol library refused or failed.
     #[error("whatsapp: {0}")]
     WhatsApp(String),
@@ -146,6 +150,12 @@ impl WhatsApp {
         Ok(client)
     }
 
+    /// What the person has to know about the account now: a restriction and
+    /// its end, or a phone away for long. Empty for nothing.
+    pub fn notice(&self) -> String {
+        self.inner.limits.notice()
+    }
+
     /// The linked account, once known.
     pub fn account(&self) -> Option<Account> {
         self.inner.own().account()
@@ -207,6 +217,7 @@ impl WhatsApp {
     /// JIDs, `<number>@s.whatsapp.net`); the account is its admin. Kept
     /// and listed at once, as WhatsApp's own notice of it may come late.
     pub async fn create_group(&self, title: &str, members: &[String]) -> Result<Chat, Error> {
+        self.inner.may_send(None)?;
         let client = self.ready_client().await?;
         let mut participants = Vec::new();
         for member in members {
@@ -633,6 +644,7 @@ impl WhatsApp {
 
     /// Puts this account's reaction on a message; "" takes it back.
     pub async fn react(&self, chat_id: &str, message_id: &str, emoji: &str) -> Result<(), Error> {
+        self.inner.may_send(Some(chat_id))?;
         let client = self.ready_client().await?;
         let row = self.message_row(chat_id, message_id)?;
         let chat = parse_chat(chat_id)?;
@@ -680,6 +692,7 @@ impl WhatsApp {
     ) -> Result<Message, Error> {
         let client = self.ready_client().await?;
         let row = self.message_row(chat_id, message_id)?;
+        self.inner.may_send(Some(chat_id))?;
         if !row.from_me {
             return Err(Error::Unsupported(
                 "WhatsApp edits only this account's messages".into(),
@@ -736,6 +749,7 @@ impl WhatsApp {
         revoke: bool,
     ) -> Result<(), Error> {
         if revoke {
+            self.inner.may_send(Some(chat_id))?;
             let client = self.ready_client().await?;
             let chat = parse_chat(chat_id)?;
             for message_id in message_ids {
@@ -1204,6 +1218,7 @@ impl WhatsApp {
         data: Vec<u8>,
         media_type: MediaType,
     ) -> Result<(MessageId, whatsapp_rust::upload::UploadResponse), Error> {
+        self.inner.may_send(Some(chat_id))?;
         let client = self.ready_client().await?;
         let id = client.generate_message_id();
         let file_id = self
@@ -1259,6 +1274,7 @@ impl WhatsApp {
         let own = self.inner.own();
         let kind =
             ids::chat_kind(&jid, &own.jids()).ok_or_else(|| Error::NoChat(chat_id.to_owned()))?;
+        self.inner.may_send(Some(chat_id))?;
         // A first message to a person makes the dialog.
         self.inner
             .store
@@ -1289,6 +1305,11 @@ impl WhatsApp {
             .wait(sent.message_id.as_str(), ACK_WAIT)
             .await;
         if let Some(code) = ack.as_ref().and_then(|ack| ack.refused.as_ref()) {
+            if code == limits::STRANGER_REFUSED {
+                if let Some(restricted) = self.inner.ask_time_lock(&client).await {
+                    return Err(restricted);
+                }
+            }
             return Err(Error::WhatsApp(format!(
                 "WhatsApp refused the message (error {code})"
             )));

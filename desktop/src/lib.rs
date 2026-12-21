@@ -4,6 +4,10 @@ use std::pin::Pin;
 use crm_chat_core::{Contact, LivePoint, LiveShare, NewLocation};
 use tauri::Manager;
 
+#[cfg_attr(target_os = "android", allow(dead_code))]
+mod background;
+#[cfg(target_os = "linux")]
+mod bus;
 mod contract;
 mod discord;
 mod dispatch;
@@ -11,6 +15,7 @@ mod files;
 mod instagram;
 mod instagram_login;
 mod kit_networks;
+mod later;
 mod linkmedia;
 // The Android service's calls; its rules are tested everywhere.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -486,7 +491,10 @@ async fn save_to_downloads(
 }
 
 /// The file, when it is an account's of a network on the account kit.
-async fn kit_file(app: &tauri::AppHandle, wanted: &files::Wanted) -> Option<Result<String, String>> {
+async fn kit_file(
+    app: &tauri::AppHandle,
+    wanted: &files::Wanted,
+) -> Option<Result<String, String>> {
     let registry = dispatch::registry(app)?;
     kit_networks::file_path_if_owned(registry, &wanted.account, wanted.file_id).await
 }
@@ -1306,8 +1314,27 @@ fn context() -> tauri::Context {
     context
 }
 
+/// The app's data directory before there is an app to ask, as Tauri has it.
+#[cfg(target_os = "linux")]
+fn data_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".local/share"))
+        })
+        .map(|data| data.join("app.crmchat.desktop"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // One app per data directory: a second start shows the first one.
+    #[cfg(target_os = "linux")]
+    if let Some(data) = data_dir() {
+        if !tauri::async_runtime::block_on(bus::alone(&data)) {
+            return;
+        }
+    }
     tauri::Builder::default()
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("stay-local")
@@ -1337,9 +1364,18 @@ pub fn run() {
         // The networks on the trait may be called from the window
         // (dispatch.rs).
         .setup(|app| {
+            dispatch::allow(app.handle())?;
             #[cfg(target_os = "linux")]
-            webgl::guard(app);
-            Ok(dispatch::allow(app.handle())?)
+            {
+                webgl::guard(app);
+                bus::serve(app.handle());
+            }
+            #[cfg(desktop)]
+            {
+                background::start(app.handle());
+                tauri::async_runtime::spawn(later::watch(app.handle().clone()));
+            }
+            Ok(())
         })
         .register_asynchronous_uri_scheme_protocol(files::SCHEME, |context, request, responder| {
             let app = context.app_handle().clone();
@@ -1384,6 +1420,11 @@ pub fn run() {
             telegram_upload_part,
             telegram_upload_abort,
             telegram_keep,
+            later::later,
+            later::later_change,
+            later::take_notified_chat,
+            background::desktop_settings,
+            background::set_desktop_settings,
             linkmedia::link_media_sites,
             linkmedia::telegram_link_media,
             songs::song_link_details,
@@ -1454,6 +1495,18 @@ pub fn run() {
         .build(context())
         .expect("error while building tauri application")
         .run(|_app, event| {
+            // The main window closing may only hide it (background.rs).
+            #[cfg(desktop)]
+            if let tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::CloseRequested { api, .. },
+                ..
+            } = &event
+            {
+                if label == "main" && background::closing(_app) {
+                    api.prevent_close();
+                }
+            }
             // The networks' clients write what they still hold before the app
             // ends, so their sessions stay whole.
             if let tauri::RunEvent::Exit = event {

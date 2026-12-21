@@ -19,6 +19,13 @@ object TelegramPush {
   /** The FCM sender Telegram sends this app's pushes from, "" when none. */
   @JvmStatic external fun fcmSender(dataDir: String): String
 
+  /**
+   * The reminders to show now, each given once: `{"due": [{opens, title,
+   * line}], "next": seconds}`, `next` left out when none is set, or
+   * `{"error": ...}`.
+   */
+  @JvmStatic external fun dueReminders(dataDir: String): String
+
   /** The account's pushes go to an FCM token for `sender`; an empty token forgets it. "" or an error. */
   @JvmStatic external fun fcmToken(dataDir: String, account: String, token: String, sender: String): String
 

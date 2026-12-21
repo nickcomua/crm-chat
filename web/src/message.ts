@@ -20,6 +20,7 @@ import {
 } from './chatFace'
 import { cloneMessages } from './cloneLoginSchema'
 import { joinMessages } from './joinLink'
+import { laterMessages } from './laterState'
 import { libraryMessages } from './library'
 import { linkMediaMessages } from './linkMedia'
 import { LoginMethod } from './login'
@@ -89,6 +90,8 @@ export const Message = UiSchema.TaggedEnum({
   // Details, "Messages from" and Deleted messages (messageInfo.ts).
   ...messageInfoMessages,
   ...scheduleMessages,
+  // Reminders, snoozed chats, the desktop's settings (laterState.ts).
+  ...laterMessages,
   // Forum topics and channel posts' comments (topics.ts).
   ...topicMessages,
   // Typing status (typing.ts), and joining chats and links to them (join.ts).

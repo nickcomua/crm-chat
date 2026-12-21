@@ -1,10 +1,11 @@
 // The UI half's bindings: every sentence of the shared scenarios
 // (shared.mjs, the network half's sentences word for word) and of the
-// UI-only suite (ui-only.mjs). A step matches by its sentence, its
+// UI-only suite (ui-only.mjs, later.mjs). A step matches by its sentence, its
 // `within {s} seconds` ending taken off; it must match exactly one binding
 // (coverage.mjs checks that offline).
 import { compile, parseChat, parseKind, parseMsg, within } from '../sentence.mjs'
 import { DEFAULT } from '../world.mjs'
+import { laterSteps } from './later.mjs'
 import { shared } from './shared.mjs'
 import { uiOnly } from './ui-only.mjs'
 
@@ -65,7 +66,7 @@ const make = (sentence, run, origin) => ({
 /** Every binding, shared first. */
 export const bindings = [
   ...shared.map(([sentence, run]) => make(sentence, run, 'shared')),
-  ...uiOnly.map(([sentence, run]) => make(sentence, run, 'ui-only')),
+  ...[...uiOnly, ...laterSteps].map(([sentence, run]) => make(sentence, run, 'ui-only')),
 ]
 
 /** The bindings a step's text matches. */

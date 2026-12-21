@@ -324,6 +324,7 @@ pub fn remember_author(db: &Db<'_>, chat: &str, poll: &str, author: &Jid) -> rus
 
 impl WhatsApp {
     pub async fn send_poll(&self, chat_id: &str, poll: &NewPoll) -> Result<Message, Error> {
+        self.inner.may_send(Some(chat_id))?;
         let (question, options) = checked(poll)?;
         let client = self.ready_client().await?;
         let jid = parse_chat(chat_id)?;
@@ -371,6 +372,7 @@ impl WhatsApp {
 
     /// Votes for the options with these places; none takes the vote back.
     pub async fn vote(&self, chat_id: &str, poll: &str, choices: &[i32]) -> Result<(), Error> {
+        self.inner.may_send(Some(chat_id))?;
         let client = self.ready_client().await?;
         let row = self.message_row(chat_id, poll)?;
         let body = codec::message_decode(&row.body).map_err(wa_error)?;

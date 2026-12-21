@@ -33,9 +33,9 @@ use crate::diag::diag;
 use crate::kept::Kept;
 use crate::store::write_private;
 use crate::{
-    BrowserIdentity, Chat, ChatId, ChatKind, Client, ClientOptions, ConnectionState, CookieJar,
-    Error, Event, HistoryCursor, HistoryPage, Media, MediaKind, Message, ReceiptPolicy, Session,
-    Transport, Upload,
+    BrowserIdentity, Chat, ChatId, ChatKind, Client, ClientOptions, ConnectionState, Cookie,
+    CookieJar, Error, Event, HistoryCursor, HistoryPage, Media, MediaKind, Message, ReceiptPolicy,
+    Session, Transport, Upload,
 };
 
 const POLL_WAIT: Duration = Duration::from_secs(25);
@@ -1475,6 +1475,15 @@ impl Accounts {
         Ok(opened)
     }
 
+    /// The browser account `id` logged in with, for the same person to log
+    /// in again from: their Facebook user id and its device cookies. `None` for
+    /// an account not kept here.
+    pub fn device(&self, id: &str) -> Result<Option<(String, Vec<Cookie>)>, String> {
+        valid_id(id)?;
+        let session = Session::load(&self.dir(id)).map_err(|error| error.to_string())?;
+        Ok(session.map(|session| (session.user_id.clone(), session.device_cookies())))
+    }
+
     /// Where a login stands: the account once it is open.
     pub async fn poll(&self, id: &str) -> Result<Option<core::AuthStep>, String> {
         valid_id(id)?;
@@ -2066,7 +2075,10 @@ mod tests {
     }
 
     async fn login(accounts: &Accounts, id: &str, xs: &str) -> Result<core::Account, String> {
-        let jar = CookieJar::import(&format!("c_user=9; xs={xs}"), ".facebook.com");
+        let jar = CookieJar::import(
+            &format!("c_user=9; xs={xs}; datr={xs}-browser"),
+            ".facebook.com",
+        );
         let jar = jar.expect("a jar");
         let step = accounts.finish_login(id, jar, BrowserIdentity::default());
         match step.await?.expect("logged in") {
@@ -2096,6 +2108,12 @@ mod tests {
         let state = accounts.connection("a").await;
         assert_eq!(state, Ok(core::Connection::Ready));
         assert_eq!(texts(&accounts).await, ["kept"], "its history stays");
+        // The next login starts from this one's browser, for the same person.
+        let (user, cookies) = accounts.device("a").expect("readable").expect("kept");
+        assert_eq!(user, "9");
+        let cookies: Vec<_> = cookies.iter().map(|c| c.value.as_str()).collect();
+        assert_eq!(cookies, ["new-browser"]);
+        assert!(accounts.device("b").expect("readable").is_none());
         accounts.close().await;
         std::fs::remove_dir_all(root).expect("cleans up");
     }

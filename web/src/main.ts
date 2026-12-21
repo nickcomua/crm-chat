@@ -54,6 +54,7 @@ import * as Camera from './cameraView'
 import * as Clone from './cloneLogin'
 import { CloneDialog } from './cloneLoginSchema'
 import * as Commands from './commands'
+import * as Contacts from './contactsView'
 import { countryByIso, defaultCountryIso, dialFor } from './countries'
 import * as Deleted from './deleted'
 import { deletedPanel } from './deletedView'
@@ -62,6 +63,8 @@ import { diag } from './diag'
 import * as Duplicates from './duplicates'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
+import * as Later from './later'
+import { LaterState, initialLater } from './laterState'
 import { LibraryState, initialLibrary } from './library'
 import * as Library from './libraryUpdates'
 import { libraryDialog } from './libraryView'
@@ -95,10 +98,9 @@ import {
 } from './networks'
 import { NowPlaying } from './nowPlaying'
 import * as Overlays from './overlays'
-import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
-import * as Contacts from './contactsView'
 import { PlacesState, initialPlaces } from './places'
 import * as Places from './placesView'
+import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
 import { PollState, initialPolls } from './poll'
 import * as Polls from './pollView'
 import { type CustomShown, customEmojiIds, markdownOf } from './richText'
@@ -205,6 +207,8 @@ export const Model = Schema.Struct({
   // The Send button's menu, the schedule picker and a chat's scheduled
   // messages (schedule.ts).
   schedule: ScheduleState,
+  // Reminders and snoozed chats (later.ts).
+  later: LaterState,
   // Links' play and download buttons and their downloads (linkMedia.ts).
   linkMedia: LinkMediaState,
   phone: Secret,
@@ -774,16 +778,23 @@ export const BeginNetworkLogin = Command.make(
       network: Network,
       method: Schema.optional(LoginMethod),
       keys: Schema.optional(LoginKeys),
+      again: Schema.optional(Schema.String),
     },
   },
-  ({ network, method, keys }) =>
+  ({ network, method, keys, again }) =>
     Effect.gen(function* () {
       const random = yield* SecureRandom.SecureRandom
       const id = yield* random.uuidV4()
       return yield* Effect.tryPromise(() =>
         network === 'telegram'
           ? Promise.reject(new Error('Telegram has its own login'))
-          : beginNetworkLogin(network, id, method, keys?.map(Redacted.value)),
+          : beginNetworkLogin(
+              network,
+              id,
+              method,
+              keys?.map(Redacted.value),
+              again,
+            ),
       )
     }).pipe(
       Effect.provide(BrowserCrypto.layerSecureRandom),
@@ -2717,9 +2728,14 @@ const isNumberId = (id: string): boolean => /^\d+$/.test(id)
 const networkLoginId = (login: Login): string | undefined =>
   login._tag === 'Network' ? login.id : undefined
 
-/** The way in a network's login view began, kept as its steps come. */
-const wayIn = (login: Login & { readonly _tag: 'Network' }) =>
-  login.method === undefined ? {} : { method: login.method }
+/**
+ * The way in a network's login view began, and for whom, kept as its steps
+ * come.
+ */
+const wayIn = (login: Login & { readonly _tag: 'Network' }) => ({
+  ...(login.method === undefined ? {} : { method: login.method }),
+  ...(login.again === undefined ? {} : { again: login.again }),
+})
 
 /**
  * Whether `line` comes after `other` in its thread: by id where ids are
@@ -2739,6 +2755,25 @@ export const comesAfter = (
     isNumberId(other.id)
     ? Number(line.id) > Number(other.id)
     : (line.date ?? 0) > (other.date ?? 0)
+}
+
+/**
+ * Opens a chat of any account, at a message when one is named
+ * (reminders, later.ts).
+ */
+export const openMessage = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  messageId?: string,
+): Component.Step<Model, Message, never> => {
+  const owner = accountOfChat($.model.accounts, chatId)
+  const own =
+    owner === undefined || owner.id === $.model.selectedAccountId
+      ? $
+      : selectAccount($, owner.id)
+  return messageId === undefined
+    ? openChatStep(own, chatId)
+    : jumpTo(openChatStep(own, chatId, false), chatId, messageId)
 }
 
 /**
@@ -2895,13 +2930,21 @@ const openForwardTarget = (
     : jumpTo(openChatStep(listed, face.id, false), face.id, messageId)
 }
 
-/** Add account's network: Telegram's login, or the network's view. */
+/**
+ * Add account's network: Telegram's login, or the network's view. `again` is
+ * the account whose person logs in again.
+ */
 const chooseNetwork = (
   $: Component.Step<Model, Message, never>,
   {
     network,
     method,
-  }: { readonly network: Network; readonly method?: LoginMethod | undefined },
+    again,
+  }: {
+    readonly network: Network
+    readonly method?: LoginMethod | undefined
+    readonly again?: string | undefined
+  },
 ): Component.Step<Model, Message, never> => {
   const { model } = $
   const retrying =
@@ -2913,7 +2956,16 @@ const chooseNetwork = (
     return $
   }
   if (network !== 'telegram') {
-    const way = method === undefined ? {} : { method }
+    // Trying again is still for the same person.
+    const who =
+      again ??
+      (model.login._tag === 'Network' && retrying
+        ? model.login.again
+        : undefined)
+    const way = {
+      ...(method === undefined ? {} : { method }),
+      ...(who === undefined ? {} : { again: who }),
+    }
     const next = $.evolve({
       login: Login.Network({ network, ...way }),
       error: '',
@@ -3318,6 +3370,7 @@ export const update = AppDef.update({
       ),
   }),
   ...Scheduling.scheduleUpdates,
+  ...Later.laterUpdates,
   // Forum topics and channel posts' comments (topics.ts).
   ...Topics.topicUpdates(threadSteps),
   // Details, "Messages from" and Deleted messages (details.ts,
@@ -3478,11 +3531,12 @@ export const update = AppDef.update({
     ) {
       return $
     }
-    const { network, keys } = login
+    const { network, keys, again } = login
     return $.evolve({ status: 'Busy', error: '' }).run(
       BeginNetworkLogin.make({
         network,
         ...(keys === undefined ? {} : { keys }),
+        ...(again === undefined ? {} : { again }),
       }),
     )
   },
@@ -3555,7 +3609,7 @@ export const update = AppDef.update({
       ? $
       : chooseNetwork(
           $.evolve({ login: Login.Choosing(), settingsOpen: false }),
-          { network: account.network },
+          { network: account.network, again: account.id },
         )
   },
   // Not in the chat list until something is saved: add it at the top.
@@ -3786,22 +3840,25 @@ export const update = AppDef.update({
   // A forum topic or a post's comments open here take their events too;
   // then topic lists and comment counts follow (topics.ts).
   ReceivedLive: ($, { accountId, events }) =>
-    Topics.afterLive(
-      Topics.routeLive($.model, events).reduce<
-        Component.Step<Model, Message, never>
-      >((step, event) => {
-        const known = Polls.applyPollLive(
-          Scheduling.applyScheduleLive(
-            Places.applyPlacesLive(step, accountId, event),
+    Later.afterArrivals(
+      Topics.afterLive(
+        Topics.routeLive($.model, events).reduce<
+          Component.Step<Model, Message, never>
+        >((step, event) => {
+          const known = Polls.applyPollLive(
+            Scheduling.applyScheduleLive(
+              Places.applyPlacesLive(step, accountId, event),
+              event,
+            ),
             event,
-          ),
-          event,
-        )
-        return Scheduling.onlyScheduled(event)
-          ? known
-          : applyLive(known, accountId, event)
-      }, $),
-      accountId,
+          )
+          return Scheduling.onlyScheduled(event)
+            ? known
+            : applyLive(known, accountId, event)
+        }, $),
+        accountId,
+        events,
+      ),
       events,
     ),
   LoadedFile: ($, { key, url }) => {
@@ -4394,7 +4451,10 @@ export const update = AppDef.update({
     }).run(Commands.LogOut.make({ accountId }))
   },
   LoggedOut: ($, { accountId }) =>
-    loggedOut($.evolve({ loggingOut: Option.none() }), accountId),
+    loggedOut(
+      Later.forgetAccount($.evolve({ loggingOut: Option.none() }), accountId),
+      accountId,
+    ),
   FailedLogOut: ($, { error }) =>
     $.evolve({ loggingOut: Option.none(), notice: error }),
   ClickedDismissMenu: $ => $.evolve(closedMenus),
@@ -5945,6 +6005,7 @@ export const initialModel: Model = {
   places: initialPlaces,
   linkMedia: initialLinkMedia,
   schedule: initialSchedule,
+  later: initialLater,
   phone: Redacted.make(''),
   countryIso: defaultCountryIso,
   countryOpen: false,
@@ -6154,6 +6215,10 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(ownBack)) {
     return ownBack
   }
+  const laterBack = Later.laterBack(model)
+  if (Option.isSome(laterBack)) {
+    return laterBack
+  }
   if (Option.isSome(model.cloneDialog)) {
     return Clone.cloneBack(model)
   }
@@ -6322,6 +6387,8 @@ export const view = (h: Html.H<Message>, model: Model) =>
             Scheduling.sendMenu(model, h),
             Scheduling.scheduledList(model, h),
             Scheduling.schedulePicker(model, h),
+            Later.laterList(model, h),
+            Later.laterPicker(model, h),
           ]),
       // The player sits outside the thread, so playback survives scrolling.
       Option.match(model.audio, {
@@ -6694,6 +6761,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...networkChanges(model),
     ...backgroundDownloads(model),
     ...firstLoadPopup(model),
+    ...Later.laterSubscriptions(model),
     HtmlSubscription.onConnectivity(online =>
       Message.ChangedConnectivity({ online }),
     ),

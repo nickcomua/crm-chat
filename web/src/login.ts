@@ -29,13 +29,15 @@ export const Login = UiSchema.TaggedEnum({
   // begun, the new account's id and the QR code to scan, if the network
   // shows one (Messenger and Instagram open their own login page in a window).
   // `method` is the way in the person chose, where the network has more
-  // than one (Discord); none is the network's first.
+  // than one (Discord); none is the network's first. `again` is the account
+  // whose person logs in again.
   Network: {
     network: Network,
     method: Schema.optional(LoginMethod),
     id: Schema.optional(Schema.String),
     image: Schema.optional(Schema.String),
     keys: Schema.optional(LoginKeys),
+    again: Schema.optional(Schema.String),
   },
 })
 export type Login = typeof Login.Type

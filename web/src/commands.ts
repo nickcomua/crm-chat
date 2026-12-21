@@ -10,6 +10,7 @@ import * as Schema from 'effect/Schema'
 import { Command } from 'effect/ui'
 
 import { ForwardInfo, MediaKind, Reaction, SharedTab } from './chatFace'
+import { desktopNotified } from './laterClient'
 import { Message } from './message'
 import {
   PushUnavailable,
@@ -33,6 +34,7 @@ import {
   firstMessage,
   forwardMessages,
   forwardTarget,
+  inApp,
   kindForFile,
   lineFrom,
   loadAround,
@@ -921,27 +923,33 @@ export const SetPushMode = Command.make(
     }),
 )
 
+/** Opens what a notification names: a chat, or a reminder (`reminder:<id>`). */
+const openNotified = (id: string | undefined) =>
+  id === undefined || id === ''
+    ? Message.CompletedQuietly()
+    : id.startsWith('reminder:')
+      ? Message.ClickedReminder({ id: id.slice('reminder:'.length) })
+      : Message.ClickedChat({ id })
+
 /**
  * The chat a tapped notification opens. The Android app keeps it until the
  * page takes it (`takeChat` in MainActivity.kt), so a notification that
- * started the app opens its chat once the accounts are back.
+ * started the app opens its chat once the accounts are back. The desktop
+ * app keeps a clicked reminder's (desktop/src/later.rs).
  */
 export const TakeNotifiedChat = Command.make('TakeNotifiedChat', {}, () =>
-  Effect.sync(() => {
+  Effect.promise(async () => {
     const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
     if (typeof bridge !== 'object' || bridge === null) {
       // The browser: a clicked Web Push notification (push.ts).
-      const id = takeNotifiedChat()
-      return id === undefined
-        ? Message.CompletedQuietly()
-        : Message.ClickedChat({ id })
+      return openNotified(
+        inApp() ? await desktopNotified().catch(() => '') : takeNotifiedChat(),
+      )
     }
     const take: unknown = Reflect.get(bridge, 'takeChat')
     const id: unknown =
       typeof take === 'function' ? Reflect.apply(take, bridge, []) : ''
-    return typeof id === 'string' && id !== ''
-      ? Message.ClickedChat({ id })
-      : Message.CompletedQuietly()
+    return openNotified(typeof id === 'string' ? id : '')
   }),
 )
 

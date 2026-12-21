@@ -45,6 +45,8 @@ crm-chat-mock-network = { path = "../crates/mock-network", optional = true }
 url = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The expiry of a kept cookie, for a login window (MIT or Apache-2.0).
+time = { version = "0.3", default-features = false }
 sha2 = "0.10"
 tokio = { version = "1", features = ["fs", "sync", "time"] }
 
@@ -53,6 +55,11 @@ tokio = { version = "1", features = ["fs", "sync", "time"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
 webkit2gtk = "2.0"
+# The tray icon and the notifications, over the session's D-Bus. ksni says
+# when no tray would show the icon, and needs no C library.
+futures-util = { version = "0.3", default-features = false }
+ksni = "0.3"
+zbus = { version = "5", default-features = false, features = ["tokio"] }
 
 # Android's push service calls the Telegram client from Kotlin (src/push.rs).
 [target.'cfg(target_os = "android")'.dependencies]
