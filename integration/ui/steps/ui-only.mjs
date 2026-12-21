@@ -585,6 +585,7 @@ export const uiOnly = [
   [/^A types "([^"]*)" and presses Send$/u, async (w, a) => (await w.type(a.text(0)), w.page.getByRole('button', { name: 'Send', exact: true }).click())],
   [/^A types "([^"]*)" and taps Send$/u, async (w, a) => (await w.type(a.text(0)), w.page.getByRole('button', { name: 'Send', exact: true }).click())],
   [/^A types "([^"]*)" and presses Enter$/u, async (w, a) => (await w.type(a.text(0)), w.page.press('Enter'))],
+  [/^A presses Enter in the message field$/u, async w => (await w.page.locator('[role=textbox][aria-label=Message]').click(), await w.page.press('Enter'))],
   [/^A types "([^"]*)" into the message field$/u, async (w, a) => w.type(a.text(0))],
   [/^A types "([^"]*)" and opens Send's menu with a right click$/u, async (w, a) => (await w.type(a.text(0)), w.page.getByRole('button', { name: 'Send', exact: true }).rightClick())],
   [/^the menu offers Send without sound and Schedule message$/u, async w => {
@@ -593,6 +594,10 @@ export const uiOnly = [
   }],
   // Refused sends.
   [/^the network refuses A's next message$/u, async w => w.world('refuse_send', { error: 'The network said no' })],
+  [/^the network refuses A's next message at once$/u, async w => w.world('refuse_send', { error: 'The network said no', atOnce: true })],
+  [/^the network refuses A's next (edit|deletion|pin|reaction)$/u, async (w, a) =>
+    w.world('refuse', { what: { edit: 'edit', deletion: 'delete', pin: 'pin', reaction: 'react' }[a.text(0)], error: 'The network said no' })],
+  [/^the page says the network said no$/u, async w => eventually(DEFAULT, async () => (await w.pageText()).includes('The network said no'), 'the page says why')],
   [/^"([^"]*)" is marked failed$/u, async (w, a) => eventually(DEFAULT, async () => {
     const bubble = await bubbleWith(w, a.text(0))
     return bubble?.failed === true && bubble.delivery !== 'Sending' ? true : { seen: bubble }

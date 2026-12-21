@@ -638,6 +638,8 @@ account C (`third()`), all acting on one world. The crate documentation
 - Refusals: `/world/refuse_send` has the network say no to A's next
   sends: an error of the send with Messenger, Instagram and Discord, else a
   message marked failed (`SendFailed`), which `Resend` sends again.
+  `/world/refuse` does so to an edit, a deletion, a pin or a reaction,
+  which the page then puts back as it was.
 - Push: while A's session is closed and has an address, a new message in
   an unmuted chat makes a `message` push carrying that chat's
   notification; a read, edit or delete elsewhere makes an `update` push
@@ -668,7 +670,7 @@ A chat is `"direct"` (default), `{"group": title}`, `{"channel": title}`,
 - World: `reset`, `state`, `settings` (`pollMs`, `connectMs`, `qrSeconds`,
   `page`, `code`, `password`), `seed_history`, `clock` (`set`, `advance`),
   `offline` (B or C), `lose_network`, `network_back`,
-  `refuse_send` (`times`, `error`),
+  `refuse_send` (`times`, `error`, `atOnce`), `refuse` (`what`, `error`),
   `require_action` (`text`, `page`), `action_done`, `push`, `pushes`
   (long-poll after a sequence number), `file` (path, size, SHA-256),
   `sample`, `link` (public, post, invite, broken), `membership`,

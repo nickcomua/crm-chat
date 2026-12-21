@@ -1409,11 +1409,13 @@ async fn a_refused_send_fails_once_and_can_be_sent_again() {
 #[tokio::test]
 async fn where_a_refusal_is_the_sends_error_there_is_no_message() {
     use crm_chat_core::Network as N;
-    for pose in [N::Messenger, N::Instagram, N::Discord] {
+    // Telegram too can say no at once.
+    for pose in [N::Messenger, N::Instagram, N::Discord, N::Telegram] {
         let network = posed("said-no", pose).await;
         network
             .write(|state| {
                 state.rt.refusals = ["Not allowed".to_owned()].into();
+                state.rt.refuses_at_once = pose == N::Telegram;
                 Ok(())
             })
             .expect("set");
@@ -1446,4 +1448,43 @@ async fn a_refused_message_can_be_deleted() {
         .expect("deleted");
     let all = settled(&network, DIRECT).await;
     assert!(all.iter().all(|m| m.text != "no"));
+}
+
+#[tokio::test]
+async fn a_refused_change_changes_nothing() {
+    let network = online("refused-changes").await;
+    let options = SendOptions::default();
+    network
+        .send_message(A, DIRECT, "as it was", None, &options)
+        .await
+        .expect("sent");
+    let before = settled(&network, DIRECT).await;
+    let id = before.last().expect("one").id.clone();
+    network
+        .write(|state| {
+            for what in ["edit", "delete", "pin", "react"] {
+                state
+                    .rt
+                    .refused
+                    .push_back((what.into(), format!("no {what}")));
+            }
+            Ok(())
+        })
+        .expect("set");
+    let edits = network.edits().expect("edits");
+    let refused = edits.edit_message(A, DIRECT, &id, "changed").await;
+    assert_eq!(refused.expect_err("refused").to_string(), "no edit");
+    let ids = std::slice::from_ref(&id);
+    let deletes = network.deletes().expect("deletes");
+    assert!(deletes.delete_messages(A, DIRECT, ids, true).await.is_err());
+    let pins = network.message_pins().expect("pins");
+    assert!(pins.set_message_pinned(A, DIRECT, &id, true).await.is_err());
+    assert!(network.react(A, DIRECT, &id, "👍", true).await.is_err());
+    assert_eq!(settled(&network, DIRECT).await, before);
+    // Each once.
+    network.react(A, DIRECT, &id, "👍", true).await.expect("ok");
+    edits
+        .edit_message(A, DIRECT, &id, "changed")
+        .await
+        .expect("ok");
 }

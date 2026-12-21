@@ -10,7 +10,13 @@ import * as Schema from 'effect/Schema'
 import { Command } from 'effect/ui'
 
 import { sendAnySticker } from './across'
-import { ForwardInfo, MediaKind, Reaction, SharedTab } from './chatFace'
+import {
+  ChatLine,
+  ForwardInfo,
+  MediaKind,
+  Reaction,
+  SharedTab,
+} from './chatFace'
 import { desktopNotified } from './laterClient'
 import { Message } from './message'
 import {
@@ -245,16 +251,23 @@ export const EditMessage = Command.make(
       chatId: Schema.String,
       messageId: Schema.String,
       text: Schema.String,
+      // The message before, put back if the network refuses.
+      before: Schema.Array(ChatLine),
     },
   },
-  ({ accountId, chatId, messageId, text }) =>
+  ({ accountId, chatId, messageId, text, before }) =>
     Effect.tryPromise(() =>
       editMessage(accountId, chatId, messageId, text),
     ).pipe(
       Effect.match({
         onSuccess: message =>
           Message.EditedMessage({ chatId, line: lineFrom(message) }),
-        onFailure: failure,
+        onFailure: error =>
+          Message.FailedChange({
+            chatId,
+            before,
+            error: desktopFailure(error.cause),
+          }),
       }),
     ),
 )
@@ -267,15 +280,22 @@ export const DeleteChosen = Command.make(
       chatId: Schema.String,
       messageIds: Schema.Array(Schema.String),
       revoke: Schema.Boolean,
+      // The messages, put back if the network refuses.
+      before: Schema.Array(ChatLine),
     },
   },
-  ({ accountId, chatId, messageIds, revoke }) =>
+  ({ accountId, chatId, messageIds, revoke, before }) =>
     Effect.tryPromise(() =>
       deleteMessages(accountId, chatId, messageIds, revoke),
     ).pipe(
       Effect.match({
         onSuccess: () => Message.CompletedQuietly(),
-        onFailure: failure,
+        onFailure: error =>
+          Message.FailedChange({
+            chatId,
+            before,
+            error: desktopFailure(error.cause),
+          }),
       }),
     ),
 )
@@ -1044,7 +1064,13 @@ export const SetMessagePinned = Command.make(
     ).pipe(
       Effect.match({
         onSuccess: () => Message.CompletedQuietly(),
-        onFailure: failure,
+        onFailure: error =>
+          Message.FailedPinMessage({
+            chatId,
+            messageId,
+            pinned,
+            error: desktopFailure(error.cause),
+          }),
       }),
     ),
 )

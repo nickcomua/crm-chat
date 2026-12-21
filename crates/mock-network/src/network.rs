@@ -965,7 +965,10 @@ impl Network for MockNetwork {
     ) -> Result<()> {
         let (key, _) = self.chat(id, chat_id)?;
         let message_id = mid(message_id)?;
-        self.write(|state| state.react(Who::device(id), &key, message_id, emoji, add))
+        self.write(|state| {
+            state.refuse("react")?;
+            state.react(Who::device(id), &key, message_id, emoji, add)
+        })
     }
 
     async fn set_draft(&self, id: &str, chat_id: &str, text: &str) -> Result<()> {
@@ -1374,7 +1377,10 @@ impl Edits for MockNetwork {
     ) -> Result<Message> {
         let (key, _) = self.chat(id, chat_id)?;
         let message = mid(message)?;
-        self.write(|state| state.edit(Who::device(id), &key, message, text))
+        self.write(|state| {
+            state.refuse("edit")?;
+            state.edit(Who::device(id), &key, message, text)
+        })
     }
 }
 
@@ -1392,7 +1398,10 @@ impl Deletes for MockNetwork {
             .iter()
             .map(|m| mid(m))
             .collect::<Result<Vec<_>>>()?;
-        self.write(|state| state.delete(Who::device(id), &key, &ids, revoke))
+        self.write(|state| {
+            state.refuse("delete")?;
+            state.delete(Who::device(id), &key, &ids, revoke)
+        })
     }
 }
 
@@ -1625,7 +1634,10 @@ impl MessagePins for MockNetwork {
     ) -> Result<()> {
         let (key, _) = self.chat(id, chat_id)?;
         let message = mid(message)?;
-        self.write(|state| state.pin_message(Who::device(id), &key, message, pinned))
+        self.write(|state| {
+            state.refuse("pin")?;
+            state.pin_message(Who::device(id), &key, message, pinned)
+        })
     }
 }
 

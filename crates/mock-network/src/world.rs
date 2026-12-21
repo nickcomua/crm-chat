@@ -550,6 +550,11 @@ pub struct Runtime {
     pub going: Vec<(String, String, u64)>,
     /// The next sends from A's device the network refuses, and why.
     pub refusals: VecDeque<String>,
+    /// It says so at once, whichever network it is: an error of the send.
+    pub refuses_at_once: bool,
+    /// What else of A's device the network refuses next (`edit`, `delete`,
+    /// `pin`, `react`), and why.
+    pub refused: VecDeque<(String, String)>,
 }
 
 /// Who looks: a user, and for A the session (this device) if any.
@@ -1587,8 +1592,8 @@ impl State {
         if chat.kind == ChatKind::Channel && chat.owner != user && !comment {
             return Err(bad("You cannot write in this channel"));
         }
-        if later && sends.is_some_and(Sends::refuses_at_once) {
-            // Nothing else would have it wait: the network says no.
+        let at_once = self.rt.refuses_at_once || sends.is_some_and(Sends::refuses_at_once);
+        if later && at_once && !self.rt.refusals.is_empty() {
             let reason = self.rt.refusals.pop_front().unwrap_or_default();
             return Err(bad(reason));
         }
@@ -1693,6 +1698,16 @@ impl State {
                 })
             }),
             _ => {}
+        }
+    }
+
+    /// The network's no to the next `what` from A's device, if it was told
+    /// to say it (`/world/refuse`).
+    pub fn refuse(&mut self, what: &str) -> Result<()> {
+        let at = self.rt.refused.iter().position(|(name, _)| name == what);
+        match at.and_then(|at| self.rt.refused.remove(at)) {
+            Some((_, reason)) => Err(bad(reason)),
+            None => Ok(()),
         }
     }
 

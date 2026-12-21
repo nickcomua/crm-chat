@@ -448,8 +448,23 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
         "refuse_send" => {
             let times: usize = arg_or(&body, "times", 1)?;
             let error: String = arg_or(&body, "error", "The network said no".to_owned())?;
+            let at_once: bool = arg_or(&body, "atOnce", false)?;
             network.write(|state| {
+                state.rt.refuses_at_once = at_once;
                 state.rt.refusals = std::iter::repeat_n(error, times).collect();
+                Ok(())
+            })?;
+            json!({})
+        }
+        // The same for A's next edit, deletion, pin or reaction.
+        "refuse" => {
+            let what: String = arg(&body, "what")?;
+            if !["edit", "delete", "pin", "react"].contains(&what.as_str()) {
+                return Err(Error::new(format!("Cannot refuse {what:?}")));
+            }
+            let error: String = arg_or(&body, "error", "The network said no".to_owned())?;
+            network.write(|state| {
+                state.rt.refused.push_back((what, error));
                 Ok(())
             })?;
             json!({})

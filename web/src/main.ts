@@ -992,6 +992,7 @@ export const SendMessage = Command.make(
             id: chatId,
             text,
             error: desktopFailure(error.cause),
+            ...(replyTo === undefined ? {} : { replyTo }),
           }),
         ),
       ),
@@ -1390,6 +1391,7 @@ export const sendDraft = (
             chatId,
             messageId,
             text,
+            before: linesIn(model, chatId, [messageId]),
           }),
         )
   }
@@ -2874,6 +2876,30 @@ export const isServerId = (id: string, network: Network): boolean =>
   (network === 'telegram' && isNumberId(id)
     ? Number(id) % 1_048_576 === 0
     : !/^(?:local|outbox)-/.test(id))
+
+/** The loaded messages of a chat with these ids, in its order. */
+const linesIn = (
+  model: Model,
+  chatId: string,
+  messageIds: ReadonlyArray<string>,
+): Array<ChatLine> =>
+  (model.faces.find(face => face.id === chatId)?.lines ?? []).filter(
+    line => line.id !== undefined && messageIds.includes(line.id),
+  )
+
+/** `lines` with `line` as it was: in its place, or back where it stood. */
+const putBack = (
+  lines: ReadonlyArray<ChatLine>,
+  line: ChatLine,
+  network: Network,
+): Array<ChatLine> => {
+  if (lines.some(known => known.id === line.id)) {
+    return lines.map(known => (known.id === line.id ? line : known))
+  }
+  const after = lines.findIndex(known => comesAfter(known, line, network))
+  const at = after < 0 ? lines.length : after
+  return [...lines.slice(0, at), line, ...lines.slice(at)]
+}
 
 /** A loaded message in a chat. */
 export const lineIn = (
@@ -4480,14 +4506,41 @@ export const update = AppDef.update({
           ],
         }),
   // Put the text back so it is not lost, unless something new was typed.
-  FailedSend: ($, { id, text, error }) =>
-    $.evolve({
-      error,
-      draft: draft =>
-        draft === '' && Option.getOrUndefined($.model.maybeOpenChatId) === id
-          ? text
-          : draft,
-    }),
+  // What was written is never lost: it goes back in the field, above what
+  // was typed since, or in the draft of its chat when that is closed.
+  FailedSend: ($, { id, text, error, replyTo }) => {
+    const { model } = $
+    const failed = $.evolve({ error })
+    if (text === '') {
+      return failed
+    }
+    const above = (draft: string) =>
+      draft.trim() === '' ? text : `${text}\n${draft}`
+    const inField =
+      Option.contains(model.maybeOpenChatId, id) && Option.isNone(model.editing)
+    if (inField) {
+      return failed.evolve({
+        draft: above,
+        reply: reply =>
+          Option.isNone(reply) && replyTo !== undefined
+            ? Option.some({ chatId: id, messageId: replyTo })
+            : reply,
+      })
+    }
+    const draft = above(draftFor(model, id))
+    const kept = failed.evolve({
+      faces: faces =>
+        faces.map(face => (face.id === id ? { ...face, draft } : face)),
+    })
+    const owner = model.accounts.find(account =>
+      account.chats.some(chat => chat.id === id),
+    )
+    return model.fixturePreview || owner === undefined
+      ? kept
+      : kept.run(
+          SaveDraft.make({ accountId: owner.id, chatId: id, text: draft }),
+        )
+  },
   ClickedAutoDelete: $ => $.evolve({ autoDeleteOpen: open => !open }),
   // Shown at once and set in Telegram; the chat's next preview confirms it.
   ClickedAutoDeleteChoice: ($, { seconds }) => {
@@ -5264,6 +5317,7 @@ export const update = AppDef.update({
               isServerId(id, networkOfChat(model, chatId)),
             ),
             revoke: forAll,
+            before: linesIn(model, chatId, messageIds),
           }),
         )
   },
@@ -6075,6 +6129,39 @@ export const update = AppDef.update({
   ClickedTryAgain: ($, { accountId }) =>
     $.run(Commands.TryAgain.make({ accountId })),
   FailedAction: ($, { error }) => $.evolve({ error }),
+  FailedChange: ($, { chatId, before, error }) => {
+    const network = networkOfChat($.model, chatId)
+    return $.evolve({
+      error,
+      faces: faces =>
+        mapLines(faces, chatId, lines =>
+          before.reduce(
+            (all: ReadonlyArray<ChatLine>, line) => putBack(all, line, network),
+            lines,
+          ),
+        ),
+    })
+  },
+  FailedPinMessage: ($, { chatId, messageId, pinned, error }) => {
+    const { model } = $
+    const next = $.evolve({
+      error,
+      faces: faces =>
+        mapLines(faces, chatId, lines =>
+          lines.map(line =>
+            line.id === messageId ? { ...line, pinned: !pinned } : line,
+          ),
+        ),
+    })
+    return model.fixturePreview || model.selectedAccountId === ''
+      ? next
+      : next.run(
+          Commands.LoadPinned.make({
+            accountId: model.selectedAccountId,
+            chatId,
+          }),
+        )
+  },
   ClickedPinMessage: ($, { chatId, messageId, pinned }) => {
     const { model } = $
     const line = lineIn(model, chatId, messageId)
