@@ -216,7 +216,8 @@ export const uiOnly = [
       await w.chatList()
       await eventually(DEFAULT, async () => (await paused(w).textContent().catch(() => ''))?.includes(PAUSED) === true, 'the chat list says why')
       await paused(w).getByRole('button', { name: /^Open / }).waitFor({ timeout: DEFAULT })
-      await w.page.getByRole('status', { name: 'Connection' }).getByText('Paused', { exact: true }).waitFor({ timeout: DEFAULT })
+      const connection = w.page.getByRole('status', { name: 'Connection' })
+      await eventually(DEFAULT, async () => (await connection.textContent().catch(() => '')) === 'Paused', 'the connection line says Paused')
     },
   ],
   [/^the account stays paused$/u, async w => stays(3_000, async () => (await paused(w).count()) > 0, 'the account stays paused')],
