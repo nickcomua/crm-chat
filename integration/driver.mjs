@@ -2057,7 +2057,7 @@ export const chromeFromEnv = () => {
   const device = process.env.CRM_CHAT_CHROME_DEVICE ?? ''
   if (device === '') throw new Error('CRM_CHAT_CHROME_DEVICE must name the phone')
   return {
-    adb: need('CRM_CHAT_ADB'),
+    adb: process.env.CRM_CHAT_ADB ?? 'adb',
     device,
     app: process.env.CRM_CHAT_CHROME_APP ?? 'com.android.chrome',
     socket: process.env.CRM_CHAT_CHROME_SOCKET ?? 'chrome_devtools_remote',

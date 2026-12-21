@@ -326,7 +326,7 @@
                   preBuild = "";
                 }
               else websiteBuild;
-            inherit android buildStamp;
+            inherit websiteInspect android buildStamp;
           }
           // (
             if system == "x86_64-linux"
@@ -424,6 +424,14 @@
           '';
         };
         website = stampSite "crm-chat-website-stamped-0.1.0" websiteBuild;
+        # The page with Effect UI's inspector in it (web/src/entry.inspect.ts),
+        # for the mock's app and the debuggable Android builds. Nothing that
+        # is released has it: checks.inspector, and vite.config.ts itself.
+        websiteInspect = websiteBuild.overrideAttrs {
+          pname = "crm-chat-website-inspect";
+          preBuild = "";
+          CRM_CHAT_INSPECTOR = "1";
+        };
         # The same site for GitHub Pages, which serves it under /crm-chat/.
         # The check workflow deploys it from main.
         websitePages = stampSite "crm-chat-website-pages-stamped-0.1.0" (websiteBuild.overrideAttrs {
@@ -445,6 +453,7 @@
           src,
           features ? [],
           extraBins ? [],
+          site ? websiteBuild,
         }:
           craneLib.mkCargoDerivation (
             commonArgs
@@ -463,7 +472,7 @@
                 ];
               buildPhaseCargoCommand = ''
                 mkdir -p web/dist
-                cp -a ${websiteBuild}/. web/dist/
+                cp -a ${site}/. web/dist/
                 jq 'del(.build.beforeBuildCommand)' desktop/tauri.conf.json > desktop/tauri.conf.json.new
                 mv desktop/tauri.conf.json.new desktop/tauri.conf.json
                 cargo tauri build --no-bundle ${pkgs.lib.optionalString (features != []) "--features ${pkgs.lib.concatStringsSep "," features}"}
@@ -552,6 +561,7 @@
           src = srcWith "app-mock" (appDirs ++ [./crates/mock-network]) (appFiles ++ [./crates/mock-network/samples]);
           features = ["mock-network"];
           extraBins = ["crm-chat-mock-network"];
+          site = websiteInspect;
         });
 
         wasm32 = craneLib.mkCargoDerivation (
@@ -940,6 +950,7 @@
           fileset = pkgs.lib.fileset.unions [
             ./integration/driver.mjs
             ./integration/cdp.mjs
+            ./integration/static-serve.mjs
             ./integration/ui
             ./scenarios
             ./integration/networks/src/steps/mod.rs
@@ -955,14 +966,21 @@
           export CRM_CHAT_PULSEAUDIO=${pkgs.pulseaudio}/bin/pulseaudio
         '';
         # `nix run .#integration-test-ui`: CRM_CHAT_SHELL picks the shell
-        # (desktop by default; android with a device on adb, opt-in; web is
-        # not wired yet), CRM_CHAT_UI_ONLY some scenarios, CRM_CHAT_UI_JOBS
-        # how many run at once. Results and screenshots of failures go under
+        # (desktop by default; android with a device on adb, opt-in; web and
+        # web-phone, the site in Chromium with the mock's app behind it; and
+        # chrome-android, the same in Chrome on a phone), CRM_CHAT_UI_ONLY
+        # some scenarios, CRM_CHAT_UI_JOBS how many run at once. Results and screenshots of failures go under
         # CRM_CHAT_UI_WORK (default ~/.cache/crm-chat/ui).
         integrationTestUi = pkgs.writeShellScript "crm-chat-integration-test-ui" ''
           set -euo pipefail
           ${uiEnv}
           export CRM_CHAT_SHELL=''${CRM_CHAT_SHELL:-desktop}
+          export CRM_CHAT_WEBSITE=${websiteInspect}
+          case $CRM_CHAT_SHELL in
+            web | web-phone)
+              ${chromiumEnv}
+              ;;
+          esac
           export CRM_CHAT_UI_WORK=''${CRM_CHAT_UI_WORK:-''${XDG_CACHE_HOME:-$HOME/.cache}/crm-chat/ui}
           mkdir -p "$CRM_CHAT_UI_WORK"
           exec ${pkgs.nodejs}/bin/node ${uiRunner}/integration/ui/run.mjs ${uiRunner}
@@ -1320,6 +1338,22 @@
               cargoClippyExtraArgs = "--all-targets -- --deny warnings";
             }
           );
+          # The inspector reads the app's whole state and can send it any
+          # message: only the test and debuggable builds may have it.
+          inspector = pkgs.runCommand "crm-chat-inspector-test" {} ''
+            has() { grep -rqE 'crmChatInspector|effect_ui_|ui-devtools' "$1"; }
+            for site in ${websiteBuild} ${websitePages}; do
+              if has "$site"; then
+                echo "the inspector is in $site" >&2
+                exit 1
+              fi
+            done
+            if ! has ${websiteInspect}; then
+              echo "the inspector is not in the build that should have it" >&2
+              exit 1
+            fi
+            touch $out
+          '';
           typescript = websiteBuild.overrideAttrs {
             pname = "crm-chat-typescript";
             # Typecheck, lint, and vitest do not read the wasm binary. Drop the
@@ -1422,10 +1456,11 @@
     formatter = nixpkgs.lib.mapAttrs (_: v: v.formatter) perSystem;
     packages = nixpkgs.lib.mapAttrs (_: v: v.packages) perSystem;
     checks = nixpkgs.lib.mapAttrs (_: v: v.checks) perSystem;
-    devShells = nixpkgs.lib.mapAttrs (system: v:
-      {inherit (v.devShells) default web;}
-      // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {inherit (v.devShells) android;})
-    perSystem;
+    devShells =
+      nixpkgs.lib.mapAttrs (system: v:
+        {inherit (v.devShells) default web;}
+        // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {inherit (v.devShells) android;})
+      perSystem;
     apps = nixpkgs.lib.mapAttrs (_: v: v.apps) perSystem;
   };
 }
