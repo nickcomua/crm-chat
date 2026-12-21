@@ -635,6 +635,7 @@ capability!(DeleteChats {
 
 capability!(Forwards {
     fn forward_messages(&self, id: &str, from_chat_id: &str, message_ids: &[String], to_chat_id: &str) -> Vec<Message>;
+    fn forwards_itself(&self, id: &str, chat_id: &str, message_id: &str) -> bool;
     fn forward_target(&self, id: &str, forward: &Forward) -> ForwardTarget;
 });
 

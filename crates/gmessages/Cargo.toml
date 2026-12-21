@@ -3,7 +3,7 @@ name = "crm-chat-gmessages"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Google Messages: SMS, MMS and RCS through the person's Android phone, paired by QR code as Messages for web is"
+description = "Google Messages: SMS, MMS and RCS through the person's Android phone, paired through the Google account or by QR code, as Messages for web is"
 
 [features]
 testing = ["crm-chat-account-kit/testing"]
@@ -13,20 +13,24 @@ crm-chat-account-kit = { path = "../account-kit" }
 crm-chat-chrome-net = { path = "../chrome-net" }
 crm-chat-core = { path = "../core" }
 crm-chat-network = { path = "../network" }
+crm-chat-web-session = { path = "../web-session" }
 aes = "0.9"
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 base64 = "0.23"
 ctr = "0.10"
 futures = "0.3"
 getrandom = "0.3"
+hkdf = "0.13"
 hmac = "0.13"
-p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa", "pkcs8", "std"] }
 prost = "0.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha1 = "0.11"
 sha2 = "0.11"
-tokio = { version = "1", features = ["macros", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 tracing = "0.1"
+url = "2"
 
 [dev-dependencies]
 crm-chat-account-kit = { path = "../account-kit", features = ["testing"] }

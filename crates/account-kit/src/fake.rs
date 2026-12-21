@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use crm_chat_core::{Activity, MediaKind, Network};
-use crm_chat_network::{Error, LoginKind, LoginMethod, Result};
+use crm_chat_network::{Error, LoginKind, LoginMethod, LoginPage, Result, WindowLogin};
 use serde_json::json;
 use tokio::sync::mpsc;
 
@@ -62,6 +62,10 @@ struct World {
     history: Vec<Message>,
     refuse: bool,
     approved: bool,
+    /// The phone's answer to the emoji: the right one, or another.
+    tapped: Option<bool>,
+    /// Whether the network has a login window.
+    page: bool,
     asks: bool,
     /// How often a client connected.
     runs: usize,
@@ -76,7 +80,7 @@ impl Server {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Sends fail while on.
+    /// Sends and logins fail while on.
     pub fn refuse(&self, on: bool) {
         self.world().refuse = on;
     }
@@ -84,6 +88,16 @@ impl Server {
     /// The phone approves the login being shown.
     pub fn approve(&self) {
         self.world().approved = true;
+    }
+
+    /// The network has a login window, which goes on with an emoji.
+    pub fn with_window(&self) {
+        self.world().page = true;
+    }
+
+    /// The person taps an emoji on the phone: the right one, or another.
+    pub fn tap(&self, right: bool) {
+        self.world().tapped = Some(right);
     }
 
     pub fn drop_connection(&self, who: &str) {
@@ -167,11 +181,48 @@ impl Protocol for Fake {
     async fn login(&self, _method: LoginMethod, desk: LoginDesk) -> Result<Identity> {
         desk.qr("fake:scan-me");
         loop {
+            if self.0.world().refuse {
+                return Err(Error::new("Too many devices"));
+            }
             if self.0.world().approved {
                 return Ok(Identity {
                     title: "New".into(),
                     me: "new".into(),
                 });
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
+
+    fn login_page(&self) -> Option<LoginPage> {
+        self.0.world().page.then(|| LoginPage {
+            url: ACTION_PAGE.into(),
+            cookie_sites: Vec::new(),
+            storage: Vec::new(),
+        })
+    }
+
+    async fn finish_window(&self, _dir: &Path, _login: WindowLogin) -> Result<Option<Identity>> {
+        Ok(None)
+    }
+
+    fn window_is_done(&self, login: &WindowLogin) -> bool {
+        login.url != ACTION_PAGE
+    }
+
+    async fn after_window(&self, _login: WindowLogin, desk: LoginDesk) -> Result<Identity> {
+        files::write_json(desk.dir(), "session.json", &"half")?;
+        desk.emoji("🦊");
+        loop {
+            if let Some(right) = self.0.world().tapped.take() {
+                return if right {
+                    Ok(Identity {
+                        title: "New".into(),
+                        me: "new".into(),
+                    })
+                } else {
+                    Err(Error::new("Another emoji was tapped"))
+                };
             }
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }

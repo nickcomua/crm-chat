@@ -17,12 +17,13 @@ use crm_chat_core::{
     DetailsPeer, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, InviteInfo, Joined,
     LinkTarget, LiveEvent, Location, MediaKind, Membership, Message, MessageActions,
     MessageDetails, NewPoll, NoticeGroup, Presence, PushAddress, SavedTopic, Schedule, SendOptions,
-    Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, StickerSpec, TopicInfo, TopicPage,
-    Translation, Upload,
+    Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, StickerSpec, TopicInfo,
+    TopicPage, Translation, Upload,
 };
 use crm_chat_network::capabilities::*;
+use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
-    notices, DialogKind, Error, LoginInput, LoginKind, LoginMethod, LoginPage, Network, Result,
+    notices, DialogKind, Error, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, Network, Result,
     WindowLogin,
 };
 use tokio::sync::Notify;
@@ -76,6 +77,7 @@ const LOGINS: &[LoginKind] = &[
     LoginKind::Code,
     LoginKind::Password,
     LoginKind::Window,
+    LoginKind::Keys,
 ];
 
 const DIALOGS: &[DialogKind] = &[DialogKind::Plain, DialogKind::Encrypted];
@@ -96,6 +98,44 @@ const HISTORY_TICK: Duration = Duration::from_millis(400);
 
 fn bad(text: impl Into<String>) -> Error {
     Error::new(text)
+}
+
+impl MockNetwork {
+    /// A pasted session of A's: `mock_session` (`ended`: one the network
+    /// refuses) and `mock_user`, or for Discord a token whose first part is
+    /// the session. The other cookies are dropped, as a real network's are.
+    fn paste_login(&self, id: &str, keys: &Keys) -> Result<AuthStep> {
+        let pose = self.inner.pose;
+        let session = if pose == crm_chat_core::Network::Discord {
+            let (token, _) = paste::token(keys, "discord.com")
+                .ok_or_else(|| bad("This is not a Discord token."))?;
+            token.split('.').next().unwrap_or_default().to_owned()
+        } else {
+            let wanted = Wanted {
+                name: "The test network",
+                page: "https://mock.example/".into(),
+                site: "mock.example".into(),
+                needed: &["mock_session", "mock_user"],
+                also: &[],
+                host_only: &[],
+            };
+            let login = wanted.login(keys)?;
+            let session = login.cookies.iter().find(|c| c.name == "mock_session");
+            session.map(|c| c.value.clone()).unwrap_or_default()
+        };
+        if session == "ended" {
+            return Err(paste::refused("The test network"));
+        }
+        self.write(|state| {
+            Ok(match state.finish_login(id) {
+                AuthStep::Authorized { mut account } => {
+                    account.network = pose;
+                    AuthStep::Authorized { account }
+                }
+                other => other,
+            })
+        })
+    }
 }
 
 impl MockNetwork {
@@ -643,6 +683,9 @@ impl Network for MockNetwork {
     }
 
     async fn begin_login(&self, id: &str, method: LoginMethod) -> Result<AuthStep> {
+        if let LoginMethod::Keys { keys } = &method {
+            return self.paste_login(id, keys);
+        }
         self.write(|state| {
             Ok(match method {
                 LoginMethod::Qr => state.begin_login(id, "qr"),
@@ -901,8 +944,7 @@ impl Network for MockNetwork {
     /// What A may do to one message, as Telegram allows it: edit A's own
     /// (not a sticker or a poll), delete for everyone A's own or anything
     /// in a private chat or a chat A owns, reply and pin where A may write,
-    /// translate others' text, save view-once media; and Telegram's
-    /// default reactions.
+    /// translate others' text; and Telegram's default reactions.
     async fn message_actions(
         &self,
         id: &str,
@@ -928,13 +970,7 @@ impl Network for MockNetwork {
                 can_edit: mine && !sticker,
                 can_delete_for_all: mine || chat.kind == ChatKind::Dialog || chat.owner == A,
                 can_delete_for_self: true,
-                // TDLib's `can_be_forwarded`: not from a protected chat, nor
-                // what was sent to be seen once.
-                can_forward: !chat.protected
-                    && !m.media.as_ref().is_some_and(|media| media.secret),
                 can_reply: !reader,
-                // TDLib's `can_be_saved`: all but secret (view-once) media.
-                can_save: !m.media.as_ref().is_some_and(|media| media.secret),
                 can_translate: !mine && !m.text.is_empty(),
                 can_pin: !reader,
                 reactions: ["👍", "❤", "🔥", "🥰", "👏", "😁", "🤔", "😢"]
@@ -1216,7 +1252,8 @@ impl Network for MockNetwork {
     // Posing as a network without its own polls, places or contacts, it has
     // none.
     fn polls(&self) -> Option<&dyn Polls> {
-        (self.sticker_spec().is_some() || self.inner.pose == crm_chat_core::Network::Discord).then_some(self as _)
+        (self.sticker_spec().is_some() || self.inner.pose == crm_chat_core::Network::Discord)
+            .then_some(self as _)
     }
     fn locations(&self) -> Option<&dyn Locations> {
         self.sticker_spec().is_some().then_some(self as _)
@@ -1381,6 +1418,20 @@ impl Forwards for MockNetwork {
                 copies.push(Self::message_in(state, id, &to, new)?);
             }
             Ok(copies)
+        })
+    }
+
+    /// As Telegram: not out of a chat that protects its content, nor what
+    /// was sent to be seen once.
+    async fn forwards_itself(&self, id: &str, chat_id: &str, message_id: &str) -> Result<bool> {
+        let (key, _) = self.chat(id, chat_id)?;
+        let message = mid(message_id)?;
+        self.read(|state| {
+            let chat = state.chat(&key)?;
+            Ok(!chat.protected
+                && chat
+                    .msg(message)
+                    .is_some_and(|m| !m.media.as_ref().is_some_and(|media| media.secret)))
         })
     }
 

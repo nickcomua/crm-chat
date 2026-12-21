@@ -83,6 +83,7 @@ import {
   sharedItems,
 } from './linkMedia'
 import * as LinkMedia from './linkMediaUpdates'
+import { makeLivePolls } from './livePolls'
 import { Login, LoginKeys, LoginMethod } from './login'
 import { loginScreen } from './loginView'
 import { isLottie } from './lottie'
@@ -107,6 +108,7 @@ import {
 } from './networks'
 import { NowPlaying } from './nowPlaying'
 import * as Overlays from './overlays'
+import { hasPaste, isPasting } from './pasteLogin'
 import { PlacesState, initialPlaces } from './places'
 import * as Places from './placesView'
 import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
@@ -801,7 +803,13 @@ export const BeginNetworkLogin = Command.make(
               network,
               id,
               method,
-              keys?.map(Redacted.value),
+              // A pasted session goes with this device's time zone.
+              method === 'Keys' && keys !== undefined
+                ? [
+                    ...keys.map(Redacted.value),
+                    Intl.DateTimeFormat().resolvedOptions().timeZone,
+                  ]
+                : keys?.map(Redacted.value),
               again,
             ),
       )
@@ -2985,18 +2993,22 @@ const chooseNetwork = (
       login: Login.Network({ network, ...way }),
       error: '',
     })
-    // Slack's login begins once the person has given its keys.
+    // Slack's login begins once the person has given its keys, and a pasted
+    // session's once it is pasted; the window left for it closes.
+    const begun = networkLoginId(model.login)
     if (
       model.fixturePreview ||
       !canLogIn(model, network) ||
-      takesKeys(network)
+      takesKeys(network) ||
+      method === 'Keys'
     ) {
-      return next
+      return begun === undefined || model.fixturePreview
+        ? next
+        : next.run(Disconnect.make({ id: begun }))
     }
     const begin = next
       .evolve({ status: 'Busy' })
       .run(BeginNetworkLogin.make({ network, ...way }))
-    const begun = networkLoginId(model.login)
     return begun === undefined
       ? begin
       : begin.run(Disconnect.make({ id: begun }))
@@ -3536,7 +3548,16 @@ export const update = AppDef.update({
   ClickedNetwork: ($, chosen) => chooseNetwork($, chosen),
   UpdatedLoginKey: ($, { place, value }) => {
     const { login } = $.model
-    if (login._tag !== 'Network' || !takesKeys(login.network)) {
+    if (login._tag !== 'Network') {
+      return $
+    }
+    if (isPasting(login)) {
+      return $.evolve({
+        login: Login.Network({ ...login, keys: [value] }),
+        error: '',
+      })
+    }
+    if (!takesKeys(login.network)) {
       return $
     }
     const keys = Array.makeBy(LOGIN_KEYS, index =>
@@ -3552,14 +3573,23 @@ export const update = AppDef.update({
       model.status === 'Busy' ||
       login._tag !== 'Network' ||
       !canLogIn(model, login.network) ||
-      !givesKeys(login)
+      !(givesKeys(login) || hasPaste(login))
     ) {
       return $
     }
     const { network, keys, again } = login
-    return $.evolve({ status: 'Busy', error: '' }).run(
+    // What was pasted leaves the Model here; Slack's keys stay, to be put
+    // right.
+    const pasted = isPasting(login)
+    const { keys: _pasted, ...rest } = login
+    return $.evolve({
+      status: 'Busy',
+      error: '',
+      login: pasted ? Login.Network(rest) : login,
+    }).run(
       BeginNetworkLogin.make({
         network,
+        ...(pasted ? { method: 'Keys' as const } : {}),
         ...(keys === undefined ? {} : { keys }),
         ...(again === undefined ? {} : { again }),
       }),
@@ -4597,9 +4627,9 @@ export const update = AppDef.update({
         .run(Refresh.make({ id: account.id }))
         .pipe(step => registerPush(step, [account]))
     }
-    if (result._tag === 'Window') {
-      // Only a network's login view has a window; given up meanwhile, the
-      // account it began goes.
+    if (result._tag === 'Window' || result._tag === 'Emoji') {
+      // Only a network's login view has a window, or an emoji to pick on
+      // the phone; given up meanwhile, the account it began goes.
       if (model.login._tag !== 'Network') {
         return sourceId === '' ? $.run(Disconnect.make({ id: result.id })) : $
       }
@@ -4608,6 +4638,7 @@ export const update = AppDef.update({
           network: model.login.network,
           ...wayIn(model.login),
           id: result.id,
+          ...(result._tag === 'Emoji' ? { emoji: result.emoji } : {}),
         }),
         status: 'Ready',
         error: '',
@@ -6455,6 +6486,7 @@ const typingSubscription = (model: Model) =>
 // After a failed poll (the account logged out, TDLib restarting), wait this
 // long before polling again.
 const LIVE_RETRY = '3 seconds'
+const livePoll = makeLivePolls(liveUpdates)
 /**
  * One long poll per logged-in account. Each poll waits in Rust until
  * Telegram has news, so a new message shows up as soon as it arrives.
@@ -6471,10 +6503,10 @@ const liveSubscriptions = (model: Model) =>
           // The first poll answers at once with the connection state.
           let first = true
           return Stream.fromEffectRepeat(
-            Effect.tryPromise(() => {
+            Effect.tryPromise(signal => {
               const asked = first
               first = false
-              return liveUpdates(accountId, asked)
+              return livePoll(accountId, asked, signal)
             }).pipe(
               Effect.map(events => Message.ReceivedLive({ accountId, events })),
               Effect.catch(() =>

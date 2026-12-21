@@ -12,7 +12,7 @@ use crm_chat_core::{
     Activity, AuthStep, ChatPreview, Connection, LiveEvent, MediaKind, Message, Receipt,
     SendOptions, Upload,
 };
-use crm_chat_network::{BrowserIdentity, LoginMethod, Network, WindowCookie, WindowLogin};
+use crm_chat_network::{BrowserIdentity, Keys, LoginMethod, Network, WindowCookie, WindowLogin};
 
 use crate::client::GoogleChat;
 use crate::fake::{chat, group, said, Fake, ME};
@@ -180,6 +180,22 @@ async fn the_login_is_over_once_google_chat_opens() {
     assert_eq!(setup.network.finish_window("a", early).await, Ok(None));
     let page = setup.network.login_page().unwrap();
     assert!(page.url.starts_with("https://accounts.google.com/"));
+}
+
+#[tokio::test]
+async fn a_pasted_session_logs_in_and_an_ended_one_does_not() {
+    let setup = Setup::new(with_ann().await);
+    let paste = async || {
+        let keys = Keys(vec!["SID=sid; OSID=osid; other=3".into()]);
+        setup.network.begin_login("a", LoginMethod::Keys { keys }).await
+    };
+    let step = paste().await;
+    assert!(matches!(step, Ok(AuthStep::Authorized { .. })), "{step:?}");
+    setup.network.logout("a").await.unwrap();
+    setup.fake.end_login();
+    let refused = paste().await.unwrap_err().to_string();
+    assert!(refused.contains("did not accept this session"), "{refused}");
+    assert!(setup.network.restore().await.unwrap().is_empty());
 }
 
 #[tokio::test]

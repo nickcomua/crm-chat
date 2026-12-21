@@ -50,6 +50,7 @@ const messageOf = (line: ChatLine) => ({
   outgoing: line.mine,
   date: line.date ?? 0,
   ...(line.media === undefined ? {} : { media: line.media }),
+  ...(line.deleted === true ? { deleted: true } : {}),
   ...(line.sending === true ? { sending: { _tag: 'Pending' } } : {}),
   ...(line.album === undefined ? {} : { album: line.album }),
   ...(line.poll === undefined ? {} : { poll: line.poll }),

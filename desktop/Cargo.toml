@@ -55,7 +55,7 @@ tokio = { version = "1", features = ["fs", "io-util", "net", "sync", "time"] }
 # the page's WebGL setting (src/webgl.rs), the version Tauri uses.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
-webkit2gtk = "2.0"
+webkit2gtk = { version = "2.0", features = ["v2_38"] }
 # The tray icon and the notifications, over the session's D-Bus. ksni says
 # when no tray would show the icon, and needs no C library.
 futures-util = { version = "0.3", default-features = false }

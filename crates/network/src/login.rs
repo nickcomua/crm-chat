@@ -3,14 +3,18 @@
 //! [`Network::begin_login`](crate::Network::begin_login) starts a login
 //! with a [`LoginMethod`] and answers an
 //! [`AuthStep`](crm_chat_core::AuthStep): a QR link, a code wanted, a
-//! password wanted, a page to open in a window of its own, or done.
+//! password wanted, a page to open in a window of its own, an emoji to
+//! pick on the phone, or done.
 //! [`Network::submit`](crate::Network::submit) answers a code or password
 //! with a [`LoginInput`], and [`Network::poll`](crate::Network::poll) says
 //! where a QR or window login stands. A network whose login is its own web
 //! page (Messenger, Instagram, TikTok) answers `AuthStep::Window`; the shell
 //! opens [`LoginPage`] and hands what the window holds to
 //! [`Network::finish_window`](crate::Network::finish_window) as a
-//! [`WindowLogin`] until the network says the person is in.
+//! [`WindowLogin`] until the network says the person is in, or that it goes
+//! on without the window: Google Messages answers `AuthStep::Emoji` then,
+//! first with no emoji while the phone has not answered, and `poll` says
+//! the rest.
 
 use std::collections::BTreeMap;
 
@@ -29,7 +33,9 @@ pub enum LoginMethod {
     /// The network's own login page in a window of the shell (Messenger,
     /// Instagram, TikTok).
     Window,
-    /// Keys the network's own site gave the person for this app (Slack).
+    /// Keys the network's own site gave the person for this app (Slack); or a
+    /// login the person made in their own browser and pasted
+    /// ([`paste`](crate::paste)): its text, then this device's time zone.
     Keys { keys: Keys },
 }
 

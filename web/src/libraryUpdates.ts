@@ -490,7 +490,6 @@ const addedNotice = (message: Of<'AddedSongs'>): string => {
 /** Files or a message's music, as the page's messages say it. */
 export const isMusic = (media: Media | undefined): media is Media =>
   media !== undefined &&
-  media.secret !== true &&
   (media.kind === 'audio' ||
     (media.kind === 'document' &&
       musicType({ name: media.name, type: media.mime }) !== ''))

@@ -68,7 +68,8 @@ listed at the end).
    run on the mock, outside the shared list.
 5. **Login is one state machine in the core trait.** `begin_login(id,
    method)` and `submit(id, input)` answer an `AuthStep`: a QR link, a code
-   wanted, a password wanted, a web page to open, or done. The shell's
+   wanted, a password wanted, a web page to open, an emoji to pick on the
+   phone (Google Messages), or done. The shell's
    login window (Messenger, Instagram, TikTok) is only how it answers "open
    this page": `finish_window(id, cookies, identity)`. Telegram's API id
    and hash are given once when its network is built, so every login call
@@ -238,6 +239,12 @@ are given when it is built. Every account method takes `id` first.
   `submit(id, LoginInput {Code | Password})`, `poll(id)`, all answering
   `AuthStep`. Then `login_page() -> Option<LoginPage>` (default `None`) and
   `finish_window(id, WindowLogin) -> Option<AuthStep>` (default error).
+  A window login may go on without its window: `finish_window` then answers
+  `AuthStep::Emoji { id, emoji }` (`""` until the phone has answered), the
+  shell closes the window, and `poll` says the rest. `logs_in_again(id,
+  account)` (default nothing), before `begin_login`, says which account the
+  person logs in again for: a network that cannot tell the user of an old
+  session takes their word.
 - State: `connection`, `network_changed` (default `Ok`), and `try_again(id)`
   (default `Ok`): the person wants the account connected now, or did what
   the network asked on its own site.
@@ -287,8 +294,10 @@ rather than a new one (`crates/network/src/renewal.rs`):
 - The networks on the account kit share one renewal
   (`crates/account-kit/src/renewal.rs`); `Protocol::user` names the user.
   Slack's is the workspace and the person: an organisation's workspaces know
-  a person by one id. Google Messages does not say whose phone was paired,
-  so its accounts are never taken for one another.
+  a person by one id. Google Messages' is the Google account and the phone. A
+  login by QR code does not say whose phone was paired, so such accounts are
+  never taken for one another; "Log in again" on one of them renews it on
+  the person's word (`logs_in_again`).
 - Telegram's old login stays, and the new one is logged out, when the old one
   works and has secret chats (they live in that session only), or runs in the
   browser. `Client::renew_login` is called by the apps; the trait's Telegram
@@ -513,7 +522,8 @@ These decisions are settled. They bring `crates/network` in line with
 3. **New vocabulary names.** Each comes from an accessor or a behaviour
    flag:
    - `loginQr`, `loginCode`, `loginPassword`, `loginWindow` and `loginKeys`
-     (keys the network's site gave the person: Slack) come from
+     (keys the network's site gave the person: Slack; or a session the person
+     pasted, `paste-login.md`) come from
      `Network::login_kinds() -> &[LoginKind]`. It is required, so every
      network declares how it logs in.
    - `nativePush` comes from `fcm_sender()` answering `Some`.

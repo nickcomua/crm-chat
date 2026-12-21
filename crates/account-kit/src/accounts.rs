@@ -9,7 +9,7 @@ use crm_chat_core as core;
 use crm_chat_core::{AuthStep, Connection, LiveEvent, Sending, Upload};
 use crm_chat_network::pace::{self, Pacer};
 use crm_chat_network::renewal;
-use crm_chat_network::{Error, LoginMethod, Result, WindowLogin};
+use crm_chat_network::{paste, Error, LoginMethod, Result, WindowLogin};
 use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
 
@@ -18,7 +18,7 @@ use crate::guard::Guard;
 use crate::hub::Hub;
 use crate::model::{Chat, Media, Message, Reply};
 use crate::protocol::{
-    Client, DeleteScope, End, Identity, LoginDesk, OutFile, Outgoing, Protocol, Sent,
+    Client, DeleteScope, End, Identity, LoginDesk, OutFile, Outgoing, Protocol, Sent, Shown,
 };
 
 /// Marks a directory as an account: its [`Identity`].
@@ -61,8 +61,17 @@ pub(crate) struct Live {
 }
 
 struct Login {
-    link: watch::Receiver<Option<String>>,
+    shown: watch::Receiver<Option<Shown>>,
     task: JoinHandle<Result<Identity>>,
+}
+
+/// What the page shows of a login under way.
+fn step(id: &str, shown: Shown) -> AuthStep {
+    let id = id.to_owned();
+    match shown {
+        Shown::Qr(link) => AuthStep::Qr { id, link },
+        Shown::Emoji(emoji) => AuthStep::Emoji { id, emoji },
+    }
 }
 
 /// A network's accounts, each in a directory of `root`.
@@ -71,6 +80,11 @@ pub struct Accounts<P> {
     root: PathBuf,
     live: Mutex<HashMap<String, Arc<Live>>>,
     logins: Mutex<HashMap<String, Login>>,
+    /// Why each login that ended without an account did, until it is begun
+    /// again or given up: the page keeps asking.
+    failed: Mutex<HashMap<String, Error>>,
+    /// The accounts the person logs in again for, by the login's id.
+    again: Mutex<HashMap<String, String>>,
     /// The logins that renewed an account here, by the id each had.
     renewed: Mutex<HashMap<String, String>>,
     /// Opening, logging in and out happen one at a time.
@@ -183,6 +197,8 @@ impl<P: Protocol> Accounts<P> {
             root: root.into(),
             live: Mutex::default(),
             logins: Mutex::default(),
+            failed: Mutex::default(),
+            again: Mutex::default(),
             renewed: Mutex::default(),
             gate: tokio::sync::Mutex::default(),
         }
@@ -339,7 +355,28 @@ impl<P: Protocol> Accounts<P> {
                 id,
             })
         });
-        renewal::renews(kept, login, user)
+        renewal::renews(kept, login, user).or_else(|| self.again_for(login))
+    }
+
+    /// The account the person says the login `login` is for, where the
+    /// account does not know its user: their word is all there is.
+    fn again_for(&self, login: &str) -> Option<String> {
+        let id = lock(&self.again).get(login).cloned()?;
+        let dir = self.dir(&id).ok()?;
+        let identity = files::read_json::<Identity>(&dir, ACCOUNT_FILE).ok()??;
+        (id != login && self.protocol.user(&dir, &identity).is_empty()).then_some(id)
+    }
+
+    pub fn logs_in_again(&self, id: &str, account: &str) {
+        lock(&self.again).insert(id.to_owned(), account.to_owned());
+    }
+
+    /// Forgets the login `id`, and what is known of how it went.
+    fn give_up(&self, id: &str) {
+        if let Some(login) = lock(&self.logins).remove(id) {
+            login.task.abort();
+        }
+        lock(&self.failed).remove(id);
     }
 
     /// Puts the finished login `login` in the place of account `id`'s. One
@@ -422,9 +459,8 @@ impl<P: Protocol> Accounts<P> {
     pub async fn logout(&self, id: &str) -> Result<()> {
         let dir = self.dir(id)?;
         let _gate = self.gate.lock().await;
-        if let Some(login) = lock(&self.logins).remove(id) {
-            login.task.abort();
-        }
+        self.give_up(id);
+        lock(&self.again).remove(id);
         let live = lock(&self.live).remove(id);
         if let Some(live) = live {
             match tokio::time::timeout(LOGOUT_WAIT, live.client.logout()).await {
@@ -447,28 +483,33 @@ impl<P: Protocol> Accounts<P> {
         if self.live(id).is_ok() || dir.join(ACCOUNT_FILE).exists() {
             return Err(Error::new("This account is already logged in"));
         }
+        self.give_up(id);
+        lock(&self.renewed).remove(id);
+        // What an unfinished login left is of no use.
+        let _ = std::fs::remove_dir_all(&dir);
         if method == LoginMethod::Window {
             if self.protocol.login_page().is_none() {
                 return Err(Error::new("This network has no login window"));
             }
             return Ok(AuthStep::Window { id: id.to_owned() });
         }
-        if let Some(earlier) = lock(&self.logins).remove(id) {
-            earlier.task.abort();
+        if let (LoginMethod::Keys { keys }, Some(wanted)) = (&method, self.protocol.pasted()) {
+            let login = wanted.login(keys)?;
+            return self
+                .finish_window(id, login)
+                .await?
+                .ok_or_else(|| paste::refused(wanted.name));
         }
-        lock(&self.renewed).remove(id);
-        // What an unfinished login left is of no use.
-        let _ = std::fs::remove_dir_all(&dir);
         files::private_dir(&dir)?;
-        let (link, mut shown) = watch::channel(None);
-        let desk = LoginDesk { dir, link };
+        let (sender, mut shown) = watch::channel(None);
+        let desk = LoginDesk { dir, shown: sender };
         let protocol = Arc::clone(&self.protocol);
         // On its own, so it goes on between polls.
         let task = tokio::spawn(async move { protocol.login(method, desk).await });
         lock(&self.logins).insert(
             id.to_owned(),
             Login {
-                link: shown.clone(),
+                shown: shown.clone(),
                 task,
             },
         );
@@ -490,21 +531,20 @@ impl<P: Protocol> Accounts<P> {
         let done = {
             let mut logins = lock(&self.logins);
             let Some(login) = logins.get(id) else {
-                return if self.protocol.login_page().is_some() {
+                return if let Some(error) = lock(&self.failed).get(id) {
+                    Err(error.clone())
+                } else if self.protocol.login_page().is_some() {
                     Ok(AuthStep::Window { id: id.to_owned() })
                 } else {
                     Err(Error::new("This login has ended. Start it again"))
                 };
             };
             // A login that ended drops its desk just before its task is done.
-            let ended = login.task.is_finished() || login.link.has_changed().is_err();
+            let ended = login.task.is_finished() || login.shown.has_changed().is_err();
             if !ended {
-                let link = login.link.borrow().clone();
-                return match link {
-                    Some(link) => Ok(AuthStep::Qr {
-                        id: id.to_owned(),
-                        link,
-                    }),
+                let shown = login.shown.borrow().clone();
+                return match shown {
+                    Some(shown) => Ok(step(id, shown)),
                     None => Err(Error::new("The network did not answer. Try again")),
                 };
             }
@@ -516,8 +556,20 @@ impl<P: Protocol> Accounts<P> {
         let identity = login
             .task
             .await
-            .map_err(|_| Error::new("The login stopped. Start it again"))??;
-        self.finish(id, &identity).await
+            .unwrap_or_else(|_| Err(Error::new("The login stopped. Start it again")));
+        let finished = match identity {
+            Ok(identity) => self.finish(id, &identity).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = &finished {
+            lock(&self.failed).insert(id.to_owned(), error.clone());
+            // A session that came of nothing is not kept.
+            let dir = self.dir(id)?;
+            if !dir.join(ACCOUNT_FILE).exists() {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        }
+        finished
     }
 
     /// The session is saved: the account opens, or the one of the same user
@@ -530,6 +582,7 @@ impl<P: Protocol> Accounts<P> {
             Some(kept) => self.renew(id, kept).await?,
             None => self.start(id).await?,
         };
+        lock(&self.again).remove(id);
         let id = renewed.as_deref().unwrap_or(id);
         Ok(AuthStep::Authorized {
             account: self.account(id, &live)?,
@@ -545,6 +598,21 @@ impl<P: Protocol> Accounts<P> {
             return Ok(Some(AuthStep::Authorized {
                 account: self.account(id, &live)?,
             }));
+        }
+        if self.protocol.window_is_done(&login) {
+            // A second look at the same window changes nothing.
+            if let Some(login) = lock(&self.logins).get(id) {
+                let shown = login.shown.borrow().clone();
+                return Ok(shown.map(|shown| step(id, shown)));
+            }
+            files::private_dir(&dir)?;
+            let waiting = Shown::Emoji(String::new());
+            let (sender, shown) = watch::channel(Some(waiting.clone()));
+            let desk = LoginDesk { dir, shown: sender };
+            let protocol = Arc::clone(&self.protocol);
+            let task = tokio::spawn(async move { protocol.after_window(login, desk).await });
+            lock(&self.logins).insert(id.to_owned(), Login { shown, task });
+            return Ok(Some(step(id, waiting)));
         }
         match self.protocol.finish_window(&dir, login).await? {
             Some(identity) => self.finish(id, &identity).await.map(Some),

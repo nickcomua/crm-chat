@@ -12,6 +12,7 @@ use crm_chat_account_kit::{
     OutFile, Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{Activity, MediaKind};
+use crm_chat_network::paste::Wanted;
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::{now, Session};
 use serde_json::{json, Value};
@@ -57,7 +58,7 @@ const OPENED: &str = "page";
 const VERSION: &str = "version";
 
 static FEATURES: Features = Features {
-    login: &[LoginKind::Window],
+    login: &[LoginKind::Window, LoginKind::Keys],
     // LinkedIn takes a voice message only as AAC, which this app does not
     // record.
     sendable: &[
@@ -112,6 +113,18 @@ impl Protocol for LinkedIn {
             url: LOGIN_PAGE.to_owned(),
             cookie_sites: vec![COOKIE_SITE.to_owned()],
             storage: Vec::new(),
+        })
+    }
+
+    fn pasted(&self) -> Option<Wanted> {
+        let site = Url::parse(&self.site).ok()?.host_str()?.trim_start_matches("www.").to_owned();
+        Some(Wanted {
+            name: "LinkedIn",
+            page: format!("{}/feed/", self.site.trim_end_matches('/')),
+            site,
+            needed: &["li_at", "JSESSIONID"],
+            also: &["bcookie", "bscookie", "lidc", "liap", "li_rm", "li_mc", "lang", "timezone"],
+            host_only: &[],
         })
     }
 

@@ -60,7 +60,7 @@ const bubbleWhere = async (w, pick) => {
 }
 
 /** Settings, open on its Accounts tab. */
-const accountsTab = async w => {
+export const accountsTab = async w => {
   const settings = w.page.getByRole('dialog', { name: 'Settings', exact: true })
   if ((await settings.count()) === 0) {
     await w.back()

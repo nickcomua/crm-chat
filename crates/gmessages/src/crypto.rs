@@ -11,6 +11,7 @@ use hmac::{Hmac, Mac};
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use p256::pkcs8::EncodePublicKey;
+use sha1::{Digest, Sha1};
 use sha2::Sha256;
 
 type Ctr = ctr::Ctr128BE<aes::Aes256>;
@@ -138,6 +139,25 @@ pub fn open_file(sealed: &[u8], key: &[u8]) -> Result<Vec<u8>> {
     Ok(plain)
 }
 
+/// Opens what the phone sends with its consent to a pairing through a Google
+/// account, under the pairing's first key.
+pub fn open_consent(sealed: &[u8], key: &[u8; 32]) -> Option<Vec<u8>> {
+    let (nonce, text) = sealed.split_at_checked(NONCE)?;
+    let nonce: [u8; NONCE] = nonce.try_into().ok()?;
+    Aes256Gcm::new(key.into()).decrypt(&nonce.into(), text).ok()
+}
+
+/// How a page of `origin` proves to Google's API that it can read the
+/// login's cookie `secret`: the `Authorization` header of Google's web
+/// clients. `at` is in Unix seconds.
+pub fn cookie_proof(secret: &str, at: i64, origin: &str) -> String {
+    let hash: String = Sha1::digest(format!("{at} {secret} {origin}"))
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("SAPISIDHASH {at}_{hash}")
+}
+
 /// The key a pairing's login is renewed with.
 #[derive(Clone)]
 pub struct RenewalKey(SigningKey);
@@ -212,6 +232,15 @@ mod tests {
         assert!(open_file(&sealed[..2 + (1 << CHUNK_BITS)], &key).is_err());
         assert!(open_file(&sealed, &[0; 32]).is_err());
         assert!(open_file(&[1, 15, 0], &key).is_err());
+    }
+
+    /// The hash checked with `printf '1 secret https://messages.google.com' | sha1sum`.
+    #[test]
+    fn the_cookie_is_proved_without_being_said() {
+        assert_eq!(
+            cookie_proof("secret", 1, "https://messages.google.com"),
+            "SAPISIDHASH 1_b10b6cfecc4899e100152cf91407467930ab0756"
+        );
     }
 
     #[test]

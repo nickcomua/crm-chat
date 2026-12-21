@@ -342,13 +342,21 @@ pub struct SessionData {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LoginData {
-    /// `qr`, `code`, `password`, `window`.
+    /// `qr`, `code`, `password`, `window`, `emoji` (to pick on the phone,
+    /// after the window), `failed`.
     pub step: String,
     pub link: String,
     pub link_at: i64,
     pub links: u32,
     pub approved: bool,
+    /// The emoji of the step `emoji`; "" while the phone has not answered.
+    #[serde(default)]
+    pub emoji: String,
 }
+
+/// As Google Messages says it (crates/gmessages).
+const OTHER_EMOJI: &str =
+    "Another emoji was tapped on the phone. Log in again, and tap the one shown here";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct World {
@@ -2426,8 +2434,48 @@ impl State {
                 id: id.into(),
                 hint: String::new(),
             },
+            "emoji" => AuthStep::Emoji {
+                id: id.into(),
+                emoji: login.emoji,
+            },
+            "failed" => return Err(bad(OTHER_EMOJI)),
             _ => AuthStep::Window { id: id.into() },
         })
+    }
+
+    /// The person is through the login page of every login that shows one:
+    /// each is in, or goes on with `emoji` to pick on the phone.
+    pub fn login_page_done(&mut self, emoji: Option<&str>) -> Result<()> {
+        self.move_logins(&["window", "emoji"], |login| match emoji {
+            Some(emoji) => {
+                login.step = "emoji".into();
+                login.emoji = emoji.to_owned();
+            }
+            None => login.approved = true,
+        })
+    }
+
+    /// The person taps an emoji on the phone: the right one, or another.
+    pub fn tap_emoji(&mut self, right: bool) -> Result<()> {
+        self.move_logins(&["emoji"], |login| {
+            if right {
+                login.approved = true;
+            } else {
+                login.step = "failed".into();
+            }
+        })
+    }
+
+    fn move_logins(&mut self, at: &[&str], change: impl Fn(&mut LoginData)) -> Result<()> {
+        let mut any = false;
+        for login in self.world.logins.values_mut() {
+            if at.contains(&login.step.as_str()) {
+                change(login);
+                any = true;
+            }
+        }
+        any.then_some(())
+            .ok_or_else(|| bad(format!("No login is at {}", at.join(" or "))))
     }
 
     /// Approves a QR login: the one showing `link`, or any.

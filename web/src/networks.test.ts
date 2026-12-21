@@ -626,8 +626,8 @@ describe('Add account', () => {
     }).pipe(Effect.scoped, Effect.runSync)
   })
 
-  test('Signal and Google Messages log in by a code, Google Chat in a window', () => {
-    const at = (network: 'signal' | 'googlemessages' | 'googlechat') =>
+  test('Signal logs in by a code, Google Chat in a window', () => {
+    const at = (network: 'signal' | 'googlechat') =>
       UiStruct.evolve(adding(true), {
         networks: () => ['telegram', network] as const,
         login: () =>
@@ -648,16 +648,162 @@ describe('Add account', () => {
         .toHaveText(
           /Experimental: not yet tested.*Linked devices.*only new ones/,
         )
-      const messages = yield* HtmlScene.make(App, {})
-      messages
-        .given(at('googlemessages'))
-        .expect(HtmlLocator.role('region', { name: 'Google Messages login' }))
-        .toHaveText(/Device pairing.*it has to be on and connected/)
+      // Signal cannot scan the screen of the phone it is on.
+      const phone = yield* HtmlScene.make(App, {})
+      phone
+        .given(UiStruct.evolve(at('signal'), { androidApp: () => true }))
+        .expect(HtmlLocator.role('img', { name: 'Signal login QR code' }))
+        .toExist()
+        .expect(HtmlLocator.role('region', { name: 'Signal login' }))
+        .toHaveText(/Photograph this code.*takes no link or saved picture/)
+      const failed = yield* HtmlScene.make(App, {})
+      failed
+        .given(
+          UiStruct.evolve(at('signal'), { error: () => 'No more devices' }),
+        )
+        .expect(HtmlLocator.role('img', { name: 'Signal login QR code' }))
+        .toBeAbsent()
+        .click(HtmlLocator.role('button', { name: 'Try again' }))
+        .resolve(
+          BeginNetworkLogin,
+          Message.FailedAuthenticate({ error: 'Still none', sourceId: '' }),
+        )
+        .resolve(Disconnect, Message.CompletedDisconnect())
+        .expect(HtmlLocator.role('alert'))
+        .toHaveText(/Still none/)
       const chat = yield* HtmlScene.make(App, {})
       chat
         .given(at('googlechat'))
         .expect(HtmlLocator.role('status'))
         .toHaveText('Log in to Google in the window that opened.')
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('media to view once says so outside Telegram, with no timer to start', () => {
+    const signal: Account = {
+      id: 'sg',
+      title: 'Ann',
+      network: 'signal',
+      chats: [{ id: 'sg:1', title: 'Mira', kind: 'Dialog' }],
+    }
+    const media = {
+      kind: 'photo' as const,
+      fileId: 5,
+      width: 100,
+      height: 100,
+      duration: 0,
+      name: '',
+      mime: 'image/jpeg',
+      size: 10,
+      caption: '',
+      secret: true,
+      spoiler: false,
+    }
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(
+        UiStruct.evolve(both, {
+          accounts: () => [signal],
+          selectedAccountId: () => 'sg',
+          maybeOpenChatId: () => Option.some('sg:1'),
+          faces: () => [
+            {
+              ...face('sg:1', '', '1'),
+              lines: [{ id: 'm', text: '', mine: false, time: '12:00', media }],
+            },
+          ],
+        }),
+      )
+        .expect(HtmlLocator.role('region', { name: 'Open chat' }))
+        .toHaveText(/View once · kept here/)
+        .expect(HtmlLocator.role('button', { name: /view once/ }))
+        .toBeAbsent()
+        .expectMount(SwipeGestures({ back: true, reply: true }))
+        .expectMount(EmojiField({ text: '' }))
+        .expectMount(RecordButton({}))
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('Google Messages logs in with Google, then by an emoji on the phone', () => {
+    const region = HtmlLocator.role('region', { name: 'Google Messages login' })
+    const again = HtmlLocator.role('button', { name: 'Try again' })
+    const step = (emoji: string) =>
+      Message.SucceededAuthenticate({
+        result: { _tag: 'Emoji', id: 'gm-new', emoji },
+        sourceId: 'gm-new',
+      })
+    const at = (login: Partial<Login & { readonly _tag: 'Network' }>) =>
+      UiStruct.evolve(adding(true), {
+        networks: () => ['telegram', 'googlemessages'] as const,
+        login: () =>
+          Login.Network({ network: 'googlemessages', id: 'gm-new', ...login }),
+      })
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(at({}))
+        .expect(HtmlLocator.role('status'))
+        .toHaveText('Log in to Google in the window that opened.')
+        .expect(region)
+        .toHaveText(/Device pairing.*whole Google account.*may not be secure/)
+        .expect(again)
+        .toBeAbsent()
+      const waiting = yield* HtmlScene.make(App, {})
+      waiting
+        .given(at({ emoji: '' }))
+        .expect(HtmlLocator.role('status'))
+        .toHaveText(/Waiting for your phone/)
+      const shown = yield* HtmlScene.make(App, {})
+      shown
+        .given(at({ emoji: '🦊' }))
+        .expect(HtmlLocator.role('img', { name: '🦊' }))
+        .toExist()
+        .expect(HtmlLocator.role('status'))
+        .toHaveText('Open Google Messages on your phone and tap this emoji.')
+      // The older way is there, and says that it is going.
+      const older = yield* HtmlScene.make(App, {})
+      older
+        .given(at({ method: 'Qr', image: 'data:image/png;base64,AA' }))
+        .expect(
+          HtmlLocator.role('img', { name: 'Google Messages login QR code' }),
+        )
+        .toExist()
+        .expect(region)
+        .toHaveText(/Google is taking this way away/)
+        .expect(
+          HtmlLocator.role('button', { name: 'Log in with Google instead' }),
+        )
+        .toExist()
+      // A wrong emoji: said, no longer shown, and tried again.
+      const wrong = yield* HtmlScene.make(App, {})
+      wrong
+        .given(UiStruct.evolve(at({ emoji: '🦊' }), { error: () => 'Wrong' }))
+        .expect(HtmlLocator.role('img', { name: '🦊' }))
+        .toBeAbsent()
+        .expect(again)
+        .toExist()
+    }).pipe(Effect.scoped, Effect.runSync)
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(at({ again: 'gm-old' })).send(step(''))
+      expect(s.model.login).toMatchObject({ emoji: '', again: 'gm-old' })
+      s.send(step('🦊'))
+      expect(s.model.login).toMatchObject({ emoji: '🦊', id: 'gm-new' })
+      // The older way takes its place, for the same person.
+      s.send(
+        Message.ClickedNetwork({ network: 'googlemessages', method: 'Qr' }),
+      )
+      expect(s.model.login).toEqual(
+        Login.Network({
+          network: 'googlemessages',
+          method: 'Qr',
+          again: 'gm-old',
+        }),
+      )
+      s.resolve(Disconnect, Message.CompletedDisconnect()).resolve(
+        BeginNetworkLogin,
+        Message.FailedAuthenticate({ error: 'No code', sourceId: '' }),
+      )
+      expect(s.model.error).toBe('No code')
     }).pipe(Effect.scoped, Effect.runSync)
   })
 

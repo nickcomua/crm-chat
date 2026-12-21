@@ -145,8 +145,9 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
     (line.mine && (line.media === undefined || line.media.kind !== 'sticker'))
   const canDelete =
     loaded === undefined || loaded.canDeleteForAll || loaded.canDeleteForSelf
-  const canForward = loaded?.canForward ?? true
-  const canSave = line.media !== undefined && (loaded?.canSave ?? true)
+  // What was sent to the person is theirs: anything can be saved and
+  // forwarded, also what its network protects or shows once.
+  const canSave = line.media !== undefined
   const canTranslate =
     line.text !== '' && !line.mine && (loaded?.canTranslate ?? true)
   const sender = senderOf(model, chatId, line)
@@ -319,7 +320,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
               h,
             )
           : null,
-        canForward && line.deleted !== true
+        isServerId(messageId)
           ? item(
               forwardIcon(h),
               'Forward',

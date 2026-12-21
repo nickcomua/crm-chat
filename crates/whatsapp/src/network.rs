@@ -215,17 +215,15 @@ impl Network for Accounts {
 
     async fn message_actions(
         &self,
-        id: &str,
-        chat_id: &str,
-        message_id: &str,
+        _id: &str,
+        _chat_id: &str,
+        _message_id: &str,
     ) -> Result<MessageActions> {
         Ok(MessageActions {
             can_edit: true,
             can_delete_for_all: true,
             can_delete_for_self: true,
-            can_forward: self.forwardable(id, chat_id, message_id).await?,
             can_reply: true,
-            can_save: false,
             can_translate: false,
             can_pin: false,
             reactions: Vec::new(),
@@ -467,6 +465,10 @@ impl Forwards for Accounts {
         to_chat_id: &str,
     ) -> Result<Vec<Message>> {
         Ok(Accounts::forward_messages(self, id, from_chat_id, message_ids, to_chat_id).await?)
+    }
+
+    async fn forwards_itself(&self, id: &str, chat_id: &str, message_id: &str) -> Result<bool> {
+        Ok(self.forwardable(id, chat_id, message_id).await?)
     }
 
     fn names_origin(&self) -> bool {

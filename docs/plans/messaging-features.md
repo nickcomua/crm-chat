@@ -412,8 +412,8 @@ drops its copy. The client remembers the incoming messages it showed
 (`history.rs`, the newest 5,000 per account) and on an edit or delete saves
 what it had under the account's `history/` directory. Pages then show an
 edited message's earlier texts ("Edited · show the original") and a deleted
-message in its place, marked "deleted". Only messages from others; secret
-chats and self-destructing media are left alone.
+message in its place, marked "deleted". Only messages from others, in
+secret chats too; self-destructing media has its own copy (`kept.rs`).
 
 - **It outlasts a restart.** The remembered messages are kept on the
   device too, a file per chat under `history/seen/` (written at most every

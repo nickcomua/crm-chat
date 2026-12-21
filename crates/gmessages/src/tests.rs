@@ -17,10 +17,10 @@ use crate::crypto;
 use crate::fake::{person, text, with_ann, Fake};
 use crate::wire::{self, Action};
 
-struct Setup {
-    fake: Fake,
-    root: PathBuf,
-    network: Arc<dyn Network>,
+pub(crate) struct Setup {
+    pub fake: Fake,
+    pub root: PathBuf,
+    pub network: Arc<dyn Network>,
 }
 
 impl Drop for Setup {
@@ -29,7 +29,7 @@ impl Drop for Setup {
     }
 }
 
-fn network(fake: &Fake, root: &std::path::Path) -> Arc<dyn Network> {
+pub(crate) fn network(fake: &Fake, root: &std::path::Path) -> Arc<dyn Network> {
     let short = Duration::from_millis(20);
     Arc::new(Accounts::new(
         root,
@@ -40,13 +40,15 @@ fn network(fake: &Fake, root: &std::path::Path) -> Arc<dyn Network> {
                 acknowledge: short,
                 ping: Duration::from_millis(200),
                 answer: Duration::from_millis(500),
+                phone: Duration::from_millis(500),
+                pick: Duration::from_millis(1500),
             },
         },
     ))
 }
 
 /// Waits until `check` answers something.
-async fn until<T, F: std::future::Future<Output = Option<T>>>(
+pub(crate) async fn until<T, F: std::future::Future<Output = Option<T>>>(
     what: &str,
     mut check: impl FnMut() -> F,
 ) -> T {
@@ -60,7 +62,7 @@ async fn until<T, F: std::future::Future<Output = Option<T>>>(
 }
 
 impl Setup {
-    async fn new(fake: Fake) -> Self {
+    pub async fn new(fake: Fake) -> Self {
         let name = format!("gmessages-{}", crm_chat_account_kit::files::random_hex(8));
         let root = std::env::temp_dir().join(name);
         let network = network(&fake, &root);
@@ -79,7 +81,7 @@ impl Setup {
         setup
     }
 
-    async fn pair(&self) {
+    pub async fn pair(&self) {
         let AuthStep::Qr { link, .. } = self
             .network
             .begin_login("a", LoginMethod::Qr)
@@ -99,7 +101,7 @@ impl Setup {
         .await;
     }
 
-    async fn ready(&self) {
+    pub async fn ready(&self) {
         until("the connection", || async {
             (self.network.connection("a").await.ok()? == Connection::Ready).then_some(())
         })
@@ -113,7 +115,7 @@ impl Setup {
             .expect("messages")
     }
 
-    async fn held(&self, chat: &str, done: impl Fn(&[Message]) -> bool) -> Vec<Message> {
+    pub async fn held(&self, chat: &str, done: impl Fn(&[Message]) -> bool) -> Vec<Message> {
         until("the messages", || async {
             Some(self.messages(chat).await).filter(|all| done(all))
         })
@@ -132,7 +134,7 @@ impl Setup {
         .await;
     }
 
-    async fn say(&self, chat: &str, words: &str, reply: Option<&str>) -> Message {
+    pub async fn say(&self, chat: &str, words: &str, reply: Option<&str>) -> Message {
         self.network
             .send_message(
                 "a",

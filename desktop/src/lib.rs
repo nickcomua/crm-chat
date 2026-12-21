@@ -24,6 +24,8 @@ mod linkmedia;
 // The Android service's calls; its rules are tested everywhere.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod live_share;
+#[cfg(target_os = "linux")]
+mod login_browser;
 mod login_window;
 #[cfg(target_os = "linux")]
 mod media_server;
@@ -34,6 +36,7 @@ mod mock;
 mod networks;
 mod notices;
 mod notifier;
+mod paste_login;
 mod push;
 mod share;
 mod songs;
@@ -1402,7 +1405,7 @@ pub fn run() {
                     .chain(trait_login::PAGES)
                     {
                         if login.owns(webview.label()) {
-                            return login.allows(url);
+                            return login.loads(url);
                         }
                     }
                     let _ = webview;

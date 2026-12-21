@@ -4,7 +4,8 @@ The first three come first; [Slack, LinkedIn and X](#slack-linkedin-and-x)
 have their own part below.
 
 Status (2026-12-21): built and tested offline only. **No account of any of
-the three has been used, and none of the services has been contacted.**
+the three has been used, and nothing has been asked of the services**, but for
+Google's public Messages for web page and its script, read without an account.
 "Works" below means: against a fake of the service written for the tests,
 through the same contract the page uses. The app calls the three networks
 experimental ("Experimental: not yet tested with a real account") until a
@@ -14,7 +15,7 @@ real account has used them; the list is `EXPERIMENTAL` in
 | | Signal | Google Messages | Google Chat |
 |---|---|---|---|
 | Crate | `crates/signal` | `crates/gmessages` | `crates/gchat` |
-| Login | QR code, as a linked device | QR code, as Messages for web | Google's own page in our login window |
+| Login | QR code, as a linked device | Google's own page in our login window, then an emoji on the phone; a QR code as the older way | Google's own page in our login window |
 | In ordinary builds | **No** (licence, below) | Yes | Yes |
 | Older messages | No: only what comes after linking | Yes, from the phone | Yes, up to 1000 topics a chat |
 | Text, replies, reactions | Yes | Yes (replies in RCS chats only) | Yes; replies go into the thread in spaces with threads |
@@ -56,7 +57,8 @@ are all **AGPL-3.0-only** (checked in their manifests and licence files):
 This repository is public and has no licence. A program that contains these
 libraries may only be given to anyone, or offered to them over a network,
 under the AGPL, with its complete source. So Signal is behind the cargo
-feature `agpl-signal`, which is off and in no shipped build. The choices:
+feature `agpl-signal`, which is off and in no shipped build. The choices (the
+owner took the first on 2026-12-21, for a build of their own):
 
 1. **Leave it off.** Nothing changes; Signal can still be used in a build made
    on one's own machine for oneself.
@@ -74,13 +76,30 @@ in `Cargo.lock`, and our own `crates/signal`, written against their public
 interfaces. Their source is not in it. Cargo and Nix do download it with all
 the other dependencies even when the feature is off; it is not compiled.
 
-To build with Signal, for oneself (needs `protoc`, which the development shell
-has):
+### The personal build
 
 ```
-nix develop --accept-flake-config
-cargo tauri build --features agpl-signal     # in desktop/
+nix build .#android.personal --accept-flake-config     # crm-chat-unsigned.apk
+nix build .#desktop-personal --accept-flake-config     # bin/crm-chat-desktop
 ```
+
+The APK has the ordinary app's identifier: signed with the same key, it
+installs over the app and keeps its data and logins (`nix run .#android-install
+-- <the APK>` on x86_64). Installing an ordinary build over it later keeps the
+Signal account's files, unused, until a personal build is back. The menu's last
+line says "personal build, not to be given away".
+
+**Do not give this build to anyone**, not as a file, a release or a link, unless
+the whole app is put under the AGPL-3.0 first (choice 2). What keeps it apart:
+
+- Neither output is in `nix flake check` or in a CI, release or deploy job.
+- `checks.licence` fails if the released desktop app (and, on x86_64, the
+  released Android library) contains Signal's linking code.
+- `.github/attic-push.sh` leaves everything named "personal" out of the public
+  binary cache. **This holds for CI only**: do not push these paths by hand.
+
+In the development shell, for work on it: `cargo tauri build --features
+agpl-signal` in `desktop/`.
 
 ## Signal
 
@@ -101,6 +120,14 @@ names. There is no fake Signal server in the tests.
 as something separate (they are ordinary chats), history from the phone,
 and deletes made by a group's administrator.
 
+**TLS.** Signal's servers have certificates of Signal's own authority. The
+library carries it and trusts nothing else, so the phone's certificate store
+is not used. Link previews, the one thing that would use it, are not made.
+
+**View-once photos and videos** show like any others, with a mark, and can be
+opened again, saved and forwarded: what was sent to the person is theirs.
+Messages in a chat with a timer do go once the time is up, as on the phone.
+
 **A changed safety number** is trusted, with a note, as Signal's own apps do
 for a contact nobody has verified.
 
@@ -110,58 +137,157 @@ not support them, and can unlink the device. It keeps at most five linked
 devices, and removes one that has not been used for about a month. Never link
 twice in quick succession: linking is rate limited.
 
-**First login.**
+**Linking on the phone that has Signal.** The code has to be on another
+screen. Read in Signal for Android's source (main, 2026-12-21):
 
-1. Build with `agpl-signal` (above) and start the app.
-2. Menu → Add account → Signal.
-3. On the phone: Signal → Settings → Linked devices → Link a new device. Scan
-   the code. If Signal offers to transfer messages, choose not to: this app
-   does not take them.
-4. The chat list is empty at first. Contacts and groups arrive within a minute
+- The code's link (`sgnl://linkdevice?…`) opened on the phone only shows a
+  dialog that says to go to Linked devices and scan
+  ([DeviceProvisioningActivity](https://github.com/signalapp/Signal-Android/blob/main/app/src/main/java/org/thoughtcrime/securesms/DeviceProvisioningActivity.java)).
+  The link is dropped, on purpose: it protects people from being tricked into
+  linking a stranger's device. So the app offers no such button.
+- The scanner takes the camera's picture only, none from the gallery
+  ([LinkDeviceQrScanScreen](https://github.com/signalapp/Signal-Android/blob/main/app/src/main/java/org/thoughtcrime/securesms/linkdevice/LinkDeviceQrScanScreen.kt)).
+- A code lasts 90 seconds
+  ([the server's timeout](https://github.com/signalapp/Signal-Server/blob/main/service/src/main/java/org/whispersystems/textsecuregcm/WhisperServerService.java)).
+
+Copying the desktop app's session to the phone is no way round it: two copies
+of one linked device use up each other's keys, and messages are lost. The phone
+and the desktop app each link as a device of their own.
+
+What works is a photo of the code, taken with any second device and scanned
+from its screen. The Android app's login page says so.
+
+**First login, on the phone that has Signal.** Have a second device with a
+camera and a screen at hand: another phone, a tablet, a laptop.
+
+1. Install the personal build. In Signal, find Settings → Linked devices →
+   Link a new device once, so that it goes quickly later, and go back.
+2. In the app: Menu → Add account → Signal. Wait until the code changes to a
+   fresh one, or press Cancel and choose Signal again.
+3. Photograph the phone's screen with the second device, and show the photo
+   there large.
+4. On the phone, go to Signal → Link a new device, and scan the photo: within
+   90 seconds of the code's appearing. If Signal offers to transfer messages,
+   choose not to: this app does not take them.
+5. Go back to CRM Chat at once and leave it open. Android may pause an app in
+   the background, and it has to answer Signal to finish.
+6. If the login page says why it failed, read that before trying again. If the
+   code simply changed, the photo was too old: take a new one.
+
+**First login, on the desktop app.** Start `.#desktop-personal`, Menu → Add
+account → Signal, and scan the code with the phone.
+
+**After either:**
+
+1. The chat list is empty at first. Contacts and groups arrive within a minute
    or so; a chat is listed once something is said in it.
-5. Send "test" to Note to Self, and look for it on the phone. Then have someone
+2. Send "test" to Note to Self, and look for it on the phone. Then have someone
    who expects it write to you.
-6. To undo: the phone → Linked devices → CRM Chat → Unlink.
+3. To undo: log out in the app, which unlinks it at Signal; or on the phone →
+   Linked devices → CRM Chat → Unlink. The app then says that the account is
+   logged out, and "Log in again" links it anew and keeps its chats.
 
 ## Google Messages
 
 **Sources.** Read for protocol knowledge, not copied:
 [mautrix-gmessages](https://github.com/mautrix/gmessages) (AGPL-3.0, commit
-203ca86), including its `.proto` files. Our message definitions
-(`crates/gmessages/src/wire.rs`) are our own and hold only the fields used;
-field numbers are facts of the protocol. The API key in `relay.rs` is the one
-Messages for web carries in its page for everyone.
+203ca86, and 52217b0 for the login by Google account), including its `.proto`
+files; its [login page](https://docs.mau.fi/bridges/go/gmessages/authentication.html)
+for the cookies; and Google's own public page and script at
+messages.google.com/web (client `messagesweb.mw.en_US.gVRSlykjVlM.O`, read
+without an account). Our message definitions (`crates/gmessages/src/wire.rs`)
+are our own and hold only the fields used; field numbers are facts of the
+protocol. The API key in `relay.rs` is the one Messages for web carries in its
+page for everyone. The handshake with the phone is Google's
+[UKEY2](https://github.com/google/ukey2) (Apache-2.0, commit 428e5c5), written
+from its description in `ukey2.rs`. What the person sees is from
+[Google's help](https://support.google.com/messages/answer/7611075), which also
+says that the QR code is no longer available in the US.
+
+**The login.** The window opens Google's list of accounts, which goes on to a
+page of Messages for web that does not pair by itself. Once the login's cookies
+are there the window closes. The app then registers with the relay, asks which
+phones the account has, picks the one whose device pairing was turned on last,
+and does the handshake with it. Both sides work out the same emoji from the
+handshake's keys: the app shows it, the phone shows it among three, and the
+person taps it. The phone then names its keys, and everything after that goes
+as in a login by QR code, with Google's cookies on each request.
+
+**Two things Google's page sends are left out, on purpose.** They may be what
+stops this from working, and going further is the owner's decision:
+
+- With its last pairing message the page sends a statement that vouches for
+  being Google's client. We send none and make none up. A phone may refuse
+  the pairing for it (codes 32, 33 and 35); the app says so.
+- Google can ask for the result of a check that only runs in its page
+  (BotGuard, code 49), at the login or a renewal. We have none; the app says
+  so and stops.
+
+**The QR code stays as "Older way: use a QR code"** under the Google login. It
+costs nothing (the code is there, and accounts paired so go on working), and
+some phones still have the scanner.
 
 **Checked offline.** Against a relay and phone in `fake.rs`, which check the
 token, the encryption, the signature of a renewal and the acknowledgements:
-pairing, the chat list, history, text, replies, reactions, files both ways,
+pairing by QR code and by Google account (also the wrong emoji, a phone that
+does not answer, no phone, device pairing off, too late, cancelled here or
+there, several accounts in the window, every refusal above), logging in again, the chat list, history, text, replies, reactions, files both ways,
 receipts, typing, mute, archive, deletes, a phone that sleeps, a phone that
 unpairs, another browser taking over, restarts.
 
 **Unproven until a real account is used.** That Google accepts our requests at
 all, the version number we send, SIM selection on a phone with two SIMs, large
-MMS and RCS files, and how often Google expects a renewal.
+MMS and RCS files, and how often Google expects a renewal. Of the login by
+Google account, all of it: the fake phone is ours, and taking our handshake
+proves nothing about a real one. In particular:
 
-**Not there.** Pairing by Google account (only the QR code), editing, starting
-a chat with a number, group creation, push.
+- **The login window.** Google may refuse it ("This browser or app may not be
+  secure"). We do not disguise the window or work around that: Google
+  Messages then cannot be used through the Google account on that device.
+- Whether a phone pairs without the statement, and whether Google lets the
+  registration through without its check (above).
+- The emoji: that both sides work out the same one, and that the phone takes
+  the older list of emoji (revision 1) we ask for.
+- How long the cookies last. Google may renew them in the browser only, or
+  bind them to the device (Device Bound Session Credentials); then the account
+  asks to be logged in again after a while.
+- How several accounts in the window are recognised, and that the newest
+  pairing is the phone's to answer.
+- Signing out at Google when the account is removed here.
 
-**Risk to the account: low.** The phone keeps sending the messages itself, and
-pairing is an official feature. Google does not support other clients and can
-end the pairing. Messages cost what they cost on the phone. Only one paired
+**Not there.** Editing, starting a chat with a number, group creation, push,
+Google Fi's "sync to your Google Account", and several Google accounts in one
+login.
+
+**Risk to the account: it is the whole Google account.** With the login by
+Google account the session holds Google's login cookies (`google.json`, kept
+as Google Chat's are): whoever has the account's directory has the Google
+account, mail and all. Google does not support other clients, its terms
+forbid using its services by ways it does not document, and it may ask for a
+confirmation, end the login, or restrict the account. A login by QR code holds
+no cookies and opens the texts only. In both, the phone sends the messages
+itself, and pairing is an official feature. Messages cost what they cost on the phone. Only one paired
 browser gets updates at a time: an open messages.google.com and this app take
 over from each other.
 
 **First login.**
 
 1. The phone needs Google Messages as its SMS app, and a connection.
-2. Close messages.google.com where it is open.
-3. In the app: Menu → Add account → Google Messages.
-4. On the phone: Google Messages → your picture → Device pairing → QR code
-   scanner. Scan the code. It is renewed by itself while the page is open.
-5. The chats arrive within half a minute. Keep the phone's screen on for this
+2. On the phone: Google Messages → your picture → Device pairing, and choose
+   the Google account. Leave Google Messages open.
+3. Close messages.google.com where it is open.
+4. In the app: Menu → Accounts → Add account → Google Messages. A window with
+   Google's login opens.
+5. Log in there to the same Google account, and to no other. The window closes
+   by itself. If it says that the browser or app may not be secure, stop: do
+   not try repeatedly. Write the exact words down in this document.
+6. The app shows one emoji. Tap the same one on the phone. If the app shows an
+   error with a code instead, write that down here too.
+7. The chats arrive within half a minute. Keep the phone's screen on for this
    first time, in case its battery saver holds Messages back.
-6. Send a text to a number of your own, first in an RCS chat, then by SMS.
-7. To undo: the phone → Device pairing → the device → Unpair.
+8. Send a text to a number of your own, first in an RCS chat, then by SMS.
+9. To undo: the phone → Device pairing → the device → Unpair, then
+   myaccount.google.com → Security → Your devices, and sign out the login.
 
 If "Your phone does not answer" stays, open Google Messages on the phone.
 

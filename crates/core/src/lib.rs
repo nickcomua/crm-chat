@@ -170,7 +170,8 @@ pub struct Account {
 }
 
 /// Where a login stands: the network wants a code, a password or a scanned
-/// QR code, its own login page is open, or the account is in.
+/// QR code, its own login page is open, it wants an emoji picked on the
+/// phone, or the account is in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "_tag")]
 pub enum AuthStep {
@@ -190,6 +191,12 @@ pub enum AuthStep {
     /// The network's own login page is open in a window of its own.
     Window {
         id: String,
+    },
+    /// The network's app on the person's phone asks which emoji shows here
+    /// (Google Messages). "" while the phone has not answered yet.
+    Emoji {
+        id: String,
+        emoji: String,
     },
     Authorized {
         account: Account,

@@ -29,6 +29,7 @@ import { accountOfChat } from './networks'
 import { trackOf } from './player'
 import { richText } from './richText'
 import { PlayRoundVideo, type RoundEvent } from './roundVideo'
+import { withLinks } from './textLinks'
 import { ViewerVideo, type ViewerVideoEvent } from './viewerVideo'
 import { ZoomPhoto } from './viewerZoom'
 import { silent } from './webKitGtk'
@@ -276,6 +277,15 @@ const secretPill = (
     return h.span
       .class(`tg-destroyed ${SECRET} bg-[rgba(0,0,0,0.55)] text-white`)
       .children('🔥 Deleted in Telegram · kept here')
+  }
+  // Only Telegram has a timer to start. Elsewhere it says what it is.
+  if (
+    (accountOfChat(model.accounts, chatId)?.network ?? 'telegram') !==
+    'telegram'
+  ) {
+    return h.span
+      .class(`${SECRET} bg-[rgba(0,0,0,0.55)] text-white`)
+      .children('🔥 View once · kept here')
   }
   const left = secondsLeft(model, chatId, messageId)
   if (left !== undefined) {
@@ -1123,7 +1133,7 @@ export const mediaBubble = (
               .children(
                 ...richText(
                   line.text,
-                  line.entities,
+                  withLinks(line.text, line.entities),
                   customEmojiShown(model),
                   h,
                 ),
@@ -1147,7 +1157,7 @@ export const mediaBubble = (
               .children(
                 ...richText(
                   line.text,
-                  line.entities,
+                  withLinks(line.text, line.entities),
                   customEmojiShown(model),
                   h,
                 ),

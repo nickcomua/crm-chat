@@ -54,9 +54,14 @@ says what it takes and nothing here knows how it sends.
   Chat, Slack, LinkedIn, X) are sources and targets like the others. They
   have no forward of their own that this app uses, so all is sent again. X
   takes only photos, videos and GIFs. Their stickers go as pictures.
-- **What may not leave**: protected Telegram chats, view-once and
-  self-destructing media, secret chats. The menu has no Forward, and the
-  core refuses too. There is no way round it, by design.
+- **Nothing is held back.** What was sent to the person is theirs (the
+  owner's decision, 2026-12-21): messages of protected chats, view-once and
+  self-destructing media, secret chats and deleted messages kept here can all
+  be forwarded and saved. Where the network's own forward refuses
+  (`Forwards::forwards_itself`), the message is written again as a new one,
+  without "Forwarded from", also within one account. View-once media arrives
+  as ordinary media, and forwarding it does not open it, so its sender is not
+  told. Only a message still being sent, or still scheduled, waits.
 - **Failures** are kept per chat, in a tray that says why, with Retry for
   the messages that did not go.
 

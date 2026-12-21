@@ -76,6 +76,14 @@ pub trait Forwards: MaybeSendSync {
         to_chat_id: &str,
     ) -> Result<Vec<Message>>;
 
+    /// Whether the network itself forwards this message. One it refuses (its
+    /// chat protects its content, it was sent to be seen once) is still the
+    /// person's: the app sends it again as a new message (crates/share).
+    async fn forwards_itself(&self, id: &str, chat_id: &str, message_id: &str) -> Result<bool> {
+        let _ = (id, chat_id, message_id);
+        Ok(true)
+    }
+
     /// Where a forwarded message came from, to open it.
     async fn forward_target(&self, id: &str, forward: &Forward) -> Result<ForwardTarget>;
 

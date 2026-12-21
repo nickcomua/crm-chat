@@ -66,7 +66,7 @@ impl Network for Accounts {
     /// a window (email or phone and password; Discord's second step and
     /// captcha are its page's).
     fn login_kinds(&self) -> &'static [LoginKind] {
-        &[LoginKind::Qr, LoginKind::Window]
+        &[LoginKind::Qr, LoginKind::Window, LoginKind::Keys]
     }
 
     async fn begin_login(&self, id: &str, method: LoginMethod) -> Result<AuthStep> {
@@ -74,8 +74,9 @@ impl Network for Accounts {
         match method {
             LoginMethod::Qr => Ok(Accounts::begin_login(self, id).await?),
             LoginMethod::Window => Ok(AuthStep::Window { id: id.to_owned() }),
-            LoginMethod::Phone { .. } | LoginMethod::Keys { .. } => Err(Error::new(
-                "Discord logs in with a QR code or on Discord's own page",
+            LoginMethod::Keys { keys } => Ok(Accounts::paste_login(self, id, &keys).await?),
+            LoginMethod::Phone { .. } => Err(Error::new(
+                "Discord logs in with a QR code, on its own page, or with a pasted token",
             )),
         }
     }
@@ -454,7 +455,7 @@ mod tests {
         let (accounts, _) = accounts();
         let network: &dyn Network = &accounts;
         assert_eq!(network.network(), crm_chat_core::Network::Discord);
-        assert_eq!(network.login_kinds(), [LoginKind::Qr, LoginKind::Window]);
+        assert_eq!(network.login_kinds(), [LoginKind::Qr, LoginKind::Window, LoginKind::Keys]);
         assert_eq!(
             network.login_page().map(|page| page.url),
             Some("https://discord.com/login".to_owned())

@@ -9,7 +9,7 @@ use crm_chat_core::{
 };
 use crm_chat_network::peer::{Conversation, Peer};
 use crm_chat_network::{
-    vocabulary, BrowserIdentity, Contacts, LiveLocations, Locations, LoginInput, LoginMethod,
+    vocabulary, BrowserIdentity, Contacts, Keys, LiveLocations, Locations, LoginInput, LoginMethod,
     Network, WindowLogin,
 };
 use serde_json::{json, Value};
@@ -712,6 +712,39 @@ async fn a_poll_from_before_a_renewal_takes_nothing_of_the_new_session() {
     assert_eq!(old.await.expect("ran").expect("asked"), Vec::new());
 }
 
+/// After the login page, an emoji to pick on the phone, as Google Messages.
+#[tokio::test]
+async fn a_window_login_can_go_on_with_an_emoji() {
+    let network = online("emoji").await;
+    let through = |emoji: &str| network.write(|state| state.login_page_done(Some(emoji)));
+    let tap = |right: bool| network.write(|state| state.tap_emoji(right));
+    let shown = |step: AuthStep| match step {
+        AuthStep::Emoji { emoji, .. } => emoji,
+        other => panic!("{other:?}"),
+    };
+    assert!(tap(true).is_err(), "no login");
+    network
+        .begin_login("w", LoginMethod::Window)
+        .await
+        .expect("window");
+    for emoji in ["", "🦊"] {
+        through(emoji).expect("through the page");
+        assert_eq!(shown(network.poll("w").await.expect("a step")), emoji);
+    }
+    tap(false).expect("tapped");
+    assert!(network.poll("w").await.is_err());
+    network
+        .begin_login("w", LoginMethod::Window)
+        .await
+        .expect("again");
+    through("🦊").expect("through the page");
+    tap(true).expect("tapped");
+    assert!(matches!(
+        network.poll("w").await.expect("in"),
+        AuthStep::Authorized { .. }
+    ));
+}
+
 #[tokio::test]
 async fn a_world_can_start_with_a_logged_in_twice() {
     let network = mock("twice");
@@ -953,6 +986,36 @@ async fn a_push_to_an_fcm_token_is_recorded_for_it() {
         pushes.last().and_then(|push| push.endpoint.as_deref()),
         Some("fcm:tok")
     );
+}
+
+#[tokio::test]
+async fn a_pasted_session_logs_in_or_says_what_is_wrong() {
+    let network = mock("paste");
+    network.reset(&Setup {
+        logged_out: true,
+        ..Setup::default()
+    });
+    fast(&network);
+    let paste = async |id: &str, text: &str| {
+        let keys = Keys(vec![text.to_owned(), "Europe/Kyiv".into()]);
+        network.begin_login(id, LoginMethod::Keys { keys }).await
+    };
+    let missing = paste("p", r#"{"mock_session":"live"}"#).await;
+    let missing = missing.expect_err("no user").to_string();
+    assert!(missing.starts_with("Missing or expired: mock_user."), "{missing}");
+    let ended = paste("p", "mock_session=ended; mock_user=a").await;
+    let ended = ended.expect_err("refused").to_string();
+    assert!(ended.contains("did not accept this session"), "{ended}");
+    assert!(network.restore().await.expect("listed").is_empty());
+    for id in ["p", "again"] {
+        let step = paste(id, "mock_session=live; mock_user=a; other=1").await;
+        let Ok(AuthStep::Authorized { account }) = step else {
+            panic!("logged in");
+        };
+        // The second time the same account is renewed.
+        assert_eq!(account.id, "p");
+    }
+    assert_eq!(network.restore().await.expect("listed").len(), 1);
 }
 
 #[tokio::test]

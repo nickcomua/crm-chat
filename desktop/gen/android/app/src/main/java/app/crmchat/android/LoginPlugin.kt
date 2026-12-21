@@ -9,6 +9,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -47,6 +48,8 @@ class OpenArgs {
   lateinit var title: String
   lateinit var url: String
   lateinit var sites: List<String>
+  /** Whether to ask for the site's desktop pages, as a desktop browser. */
+  var desktopSite: Boolean = true
   /** `Set-Cookie` lines of the browser an account logs in again from. */
   var cookies: List<String> = emptyList()
 }
@@ -199,7 +202,7 @@ class LoginPlugin(activity: Activity) : Plugin(activity) {
       setSupportZoom(true)
       builtInZoomControls = true
       displayZoomControls = false
-      desktopSite(this)
+      if (args.desktopSite) desktopSite(this)
     }
 
     val site = TextView(dialog.context).apply {
@@ -207,15 +210,28 @@ class LoginPlugin(activity: Activity) : Plugin(activity) {
       alpha = 0.7f
       maxLines = 1
     }
-    webView.webChromeClient = WebChromeClient()
+    webView.webChromeClient = object : WebChromeClient() {
+      // Why a check of the page does not go on. True: logged here, not as it is.
+      override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+        if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) console(message)
+        return true
+      }
+    }
     webView.webViewClient = object : WebViewClient() {
-      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
-        !allows(request.url, args.sites)
+      // The window itself shows the network's sites only. A frame in its page may
+      // be another site's, as a captcha's is.
+      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        val loads =
+          if (request.isForMainFrame) allows(request.url, args.sites) else frames(request.url)
+        if (!loads) refused(request.url)
+        return !loads
+      }
 
       // A posted form does not ask shouldOverrideUrlLoading.
       override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
         val uri = Uri.parse(url)
         if (!allows(uri, args.sites)) {
+          refused(uri)
           view.stopLoading()
           return
         }
@@ -328,7 +344,7 @@ class LoginPlugin(activity: Activity) : Plugin(activity) {
   }
 
   /**
-   * Asks for the sites' desktop pages, as Chrome's "Desktop site" does. The
+   * Asks for a site's desktop pages, as Chrome's "Desktop site" does. The
    * networks' clients speak the desktop site's protocols with the identity
    * the login had, and on a phone's Facebook sends the login to its mobile
    * site.
@@ -361,9 +377,37 @@ class LoginPlugin(activity: Activity) : Plugin(activity) {
 
     /** Logs a request that failed: its site and the start of its path, nothing it carried. */
     fun failed(request: WebResourceRequest, why: String) {
-      val path = request.url.pathSegments.take(2).joinToString("/")
+      val path = request.url.pathSegments.take(2).joinToString("/").replace(SECRET, "[…]")
       Log.w("crm-chat", "login window: ${request.method} ${request.url.host}/$path: $why")
     }
+
+    /** Logs a page the window did not go to: its site only. */
+    fun refused(url: Uri) {
+      Log.w("crm-chat", "login window: did not go to ${url.host ?: url.scheme}")
+    }
+
+    /** Logs an error of the page: the site of its script, and its text without what may be secret. */
+    fun console(message: ConsoleMessage) {
+      val site = Uri.parse(message.sourceId() ?: "").host ?: "the page"
+      Log.w("crm-chat", "login window: console, $site: ${harmless(message.message() ?: "")}")
+    }
+
+    private val ADDRESS = Regex("""\b[a-z][a-z0-9+.-]*:[^\s"'<>]+""", RegexOption.IGNORE_CASE)
+    private val EMAIL = Regex("""\S+@\S+""")
+    private val SECRET = Regex("""[\w%+=~-]{16,}|\d{4,}""")
+
+    /** A page's text, short, without addresses but their site, e-mails, numbers and tokens. */
+    fun harmless(text: String): String =
+      text.take(2000)
+        .replace(ADDRESS) { found -> Uri.parse(found.value).host?.let { "[$it]" } ?: "[address]" }
+        .replace(Regex("""\?\S*"""), "?")
+        .replace(EMAIL, "[e-mail]")
+        .replace(SECRET, "[…]")
+        .replace(Regex("""\s+"""), " ")
+        .take(200)
+
+    /** Whether a frame may load `url`: a web page, or what a page writes itself; not an app's link. */
+    fun frames(url: Uri) = url.scheme in setOf("https", "about", "blob", "data")
 
     fun allows(url: Uri, sites: List<String>): Boolean {
       if (url.scheme == "about") {

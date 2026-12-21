@@ -1,5 +1,6 @@
 //! Messages sent to a chat of any account on any network: the network's own
-//! forward where both chats are one account's, else the messages again.
+//! forward where both chats are one account's and it allows it, else the
+//! messages again. Nothing is held back: what was sent to the person is theirs.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -116,33 +117,31 @@ pub async fn across(hub: &dyn Hub, request: Request) -> Result<Outcome> {
     };
     progress.at(0, "send", None);
     let mut outcome = Outcome::default();
+    // The network forwards within one account, but not what it protects.
+    let own = from.network == to.network && from.account == to.account;
+    let forwards = source.forwards().filter(|_| own);
     let mut free = Vec::new();
     for message in messages {
-        match allowed(source, &from, &message).await {
-            Ok(()) => free.push(message),
-            Err(error) => outcome.failed.push(Failure {
-                message: message.id,
-                error,
-            }),
+        if let Some(why) = carry::not_yet(&message) {
+            outcome.fail(std::slice::from_ref(&message), &Error::new(why));
+            continue;
         }
+        // One the network no longer has (deleted, kept here) goes again too.
+        let itself = match forwards {
+            Some(forwards) if !message.deleted => forwards
+                .forwards_itself(&from.account, &from.chat, &message.id)
+                .await
+                .unwrap_or(false),
+            _ => false,
+        };
+        free.push((message, itself));
     }
-    let own = from.network == to.network && from.account == to.account;
-    match source.forwards().filter(|_| own) {
-        Some(forwards) => {
-            for some in free.chunks(AT_ONCE) {
-                let ids: Vec<String> = some.iter().map(|message| message.id.clone()).collect();
-                match forwards
-                    .forward_messages(&from.account, &from.chat, &ids, &to.chat)
-                    .await
-                {
-                    Ok(sent) => outcome.sent.extend(sent),
-                    Err(error) => outcome.fail(some, &error),
-                }
-            }
-        }
-        None => {
-            let mut done = outcome.failed.len();
-            for some in together(&free) {
+    let mut done = outcome.failed.len();
+    for run in free.chunk_by(|(_, one), (_, next)| one == next) {
+        let itself = run[0].1;
+        let run: Vec<Message> = run.iter().map(|(message, _)| message.clone()).collect();
+        let Some(forwards) = forwards.filter(|_| itself) else {
+            for some in together(&run) {
                 again(
                     source,
                     &from,
@@ -156,26 +155,21 @@ pub async fn across(hub: &dyn Hub, request: Request) -> Result<Outcome> {
                 .await;
                 done += some.len();
             }
+            continue;
+        };
+        for some in run.chunks(AT_ONCE) {
+            let ids: Vec<String> = some.iter().map(|message| message.id.clone()).collect();
+            match forwards
+                .forward_messages(&from.account, &from.chat, &ids, &to.chat)
+                .await
+            {
+                Ok(sent) => outcome.sent.extend(sent),
+                Err(error) => outcome.fail(some, &error),
+            }
+            done += some.len();
         }
     }
     Ok(outcome)
-}
-
-/// Whether the message may leave its chat: not when it was sent to be seen
-/// once, nor from a chat that protects its content.
-async fn allowed(source: &dyn Network, from: &At, message: &Message) -> Result<()> {
-    if let Some(why) = carry::kept_back(message) {
-        return Err(Error::new(why));
-    }
-    let actions = source
-        .message_actions(&from.account, &from.chat, &message.id)
-        .await?;
-    if !actions.can_forward {
-        return Err(Error::new(
-            "This message is protected: its chat or sender does not allow forwarding.",
-        ));
-    }
-    Ok(())
 }
 
 /// The messages, those of one album together.

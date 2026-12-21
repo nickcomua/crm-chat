@@ -51,6 +51,12 @@
   # libclang, for btls-sys's bindings.
   llvmPackages,
   abis,
+  # For a build of one's own (flake.nix, `android.personal`): the app's extra
+  # cargo features, what they need to build, and a word for the names of
+  # everything built with them.
+  features ? [],
+  extraNativeBuildInputs ? [],
+  variant ? "",
   # The NDK's compilers and LLVM tools, and the SDK's aapt2. An aarch64 host
   # passes native stand-ins (nix/android-arm.nix).
   ndkBin ? "${android.ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin",
@@ -88,12 +94,13 @@
     clang = "${ndkBin}/${rustTarget}${toString android.minSdk}-clang";
     cargoArgs = {
       inherit src version;
-      pname = "crm-chat-android-lib-${abi}";
+      pname = "crm-chat-android-lib${variant}-${abi}";
+      nativeBuildInputs = extraNativeBuildInputs;
       strictDeps = true;
       doCheck = false;
       # custom-protocol: serve the embedded page, not the dev server's URL.
       # `cargo tauri build` turns it on for the desktop app.
-      cargoExtraArgs = "--locked -p crm-chat-desktop --lib --features tauri/custom-protocol";
+      cargoExtraArgs = "--locked -p crm-chat-desktop --lib --features ${lib.concatStringsSep "," (["tauri/custom-protocol"] ++ features)}";
       # Only the build is cached; `cargo check` would compile everything twice.
       cargoCheckCommand = "true";
       CARGO_BUILD_TARGET = rustTarget;
@@ -151,7 +158,7 @@
     # only crm-chat-desktop.
     libs = craneLib.mkCargoDerivation (cargoArgs
       // {
-        pname = "crm-chat-android-libs-${abi}";
+        pname = "crm-chat-android-libs${variant}-${abi}";
         src = libsSrc;
         cargoArtifacts = deps;
         cargoVendorDir = vendorDir;
@@ -245,7 +252,7 @@
 
   # The APK as Gradle builds it, without the build's name.
   apk = stdenv.mkDerivation (finalAttrs: {
-    pname = "crm-chat-android";
+    pname = "crm-chat-android${variant}";
     inherit version;
 
     src = lib.fileset.toSource {
@@ -297,7 +304,7 @@
       inherit rustLibs identifier;
       testIdentifier = "${identifier}.test";
       debuggable = finalAttrs.finalPackage.overrideAttrs {
-        pname = "crm-chat-android-test";
+        pname = "crm-chat-android-test${variant}";
         preBuild = preBuildWith inspectLibs;
         gradleBuildTask = debugTask;
         installPhase = ''
@@ -313,7 +320,7 @@
       # run-as` reads that data. Only for the owner's own phone; put the
       # normal build back afterwards.
       inspectable = finalAttrs.finalPackage.overrideAttrs (old: {
-        pname = "crm-chat-android-inspectable";
+        pname = "crm-chat-android-inspectable${variant}";
         preBuild = preBuildWith inspectLibs;
         gradleFlags = old.gradleFlags ++ ["-PcrmChatInspectable"];
       });
@@ -343,12 +350,12 @@
       TZ=UTC zip -X -q $out/${file} assets/crm-chat-build.txt
     '';
 in
-  stamp "crm-chat-android-${version}" apk "crm-chat-unsigned.apk" {
+  stamp "crm-chat-android${variant}-${version}" apk "crm-chat-unsigned.apk" {
     passthru = {
       inherit (apk) rustLibs identifier testIdentifier mitmCache;
       unstamped = apk;
-      debuggable = stamp "crm-chat-android-test-${version}" apk.debuggable "crm-chat-test.apk" {};
-      inspectable = stamp "crm-chat-android-inspectable-${version}" apk.inspectable "crm-chat-unsigned.apk" {};
+      debuggable = stamp "crm-chat-android-test${variant}-${version}" apk.debuggable "crm-chat-test.apk" {};
+      inspectable = stamp "crm-chat-android-inspectable${variant}-${version}" apk.inspectable "crm-chat-unsigned.apk" {};
     };
     inherit (apk) meta;
   }

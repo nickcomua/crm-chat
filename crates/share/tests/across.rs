@@ -247,35 +247,60 @@ async fn a_poll_is_asked_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn what_is_protected_stays_and_the_rest_goes() {
-    let hub = two("protected", Name::WhatsApp).await;
-    hub.b()
-        .send_text(&Place::Direct, "free", false)
-        .expect("sent");
+async fn what_is_seen_once_goes_as_any_other() {
+    let hub = two("seen-once", Name::WhatsApp).await;
     hub.sends(&MediaSpec {
         self_destruct: Some(5),
         ..of(MediaKind::Photo)
     });
     let here = hub.here().await;
     let answer = hub.forward(&here).await;
-    assert_eq!(answer["sent"].as_array().map(Vec::len), Some(1));
-    assert_eq!(answer["failed"][0]["message"], json!(here[1].id));
-    let why = answer["failed"][0]["error"].as_str().unwrap();
-    assert!(why.contains("seen once"), "{why}");
+    assert_eq!(answer["failed"], json!([]));
+    let there = hub.there().await;
+    let media = there[0].media.as_ref().expect("a photo");
+    // An ordinary photo there, which does not go away.
+    assert!(!media.secret && media.destruct.is_none());
 
-    // The network's word counts, not only what the page says.
-    let mut told = here[1].clone();
-    let media = told.media.as_mut().unwrap();
-    (media.secret, media.destruct) = (false, None);
-    let answer = hub.forward(&[told]).await;
-    assert_eq!(answer["sent"], json!([]));
+    // Within the account as well, where the network's own forward refuses.
+    let args = json!({
+        "from": { "network": "telegram", "account": "a", "chat": "a:b" },
+        "to": { "network": "telegram", "account": "a", "chat": "a:g" },
+        "messages": here,
+    });
+    let answer = run(&hub, "forward_across", args, 1).await.expect("ran");
+    assert_eq!(answer["failed"], json!([]));
+    assert!(answer["sent"][0].get("forward").is_none());
+}
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_protected_chats_messages_go_as_new_ones() {
+    let hub = two("protected-copy", Name::WhatsApp).await;
+    hub.b()
+        .send_text(&Place::Direct, "kept in", false)
+        .expect("sent");
+    hub.sends(&of(MediaKind::Photo));
     hub.b().protect(&Place::Direct, true).expect("protected");
-    let answer = hub.forward(&here[..1]).await;
-    assert_eq!(answer["sent"], json!([]));
-    let why = answer["failed"][0]["error"].as_str().unwrap();
-    assert!(why.contains("does not allow forwarding"), "{why}");
-    assert_eq!(hub.there().await.len(), 1);
+    let here = hub.here().await;
+
+    // To another network.
+    let answer = hub.forward(&here).await;
+    assert_eq!(answer["failed"], json!([]));
+    let there = hub.there().await;
+    assert_eq!(there[0].text, "kept in");
+    assert!(there[1].media.is_some());
+
+    // Within the account the network's own forward would refuse: no
+    // "Forwarded from" on it.
+    let args = json!({
+        "from": { "network": "telegram", "account": "a", "chat": "a:b" },
+        "to": { "network": "telegram", "account": "a", "chat": "a:g" },
+        "messages": here,
+    });
+    let answer = run(&hub, "forward_across", args, 1).await.expect("ran");
+    assert_eq!(answer["failed"], json!([]));
+    assert_eq!(answer["sent"][0]["text"], json!("kept in"));
+    assert!(answer["sent"][0].get("forward").is_none());
+    assert_eq!(answer["sent"].as_array().map(Vec::len), Some(2));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -10,10 +10,13 @@
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { emojiImage } from './emoji'
 import { networkIcon } from './icons'
+import type { Login } from './login'
 import type { Model } from './main'
 import { Message } from './message'
 import { NETWORKS, type Network, isExperimental, networkName } from './networks'
+import { isPasting, pasteLink, pasteLogin } from './pasteLogin'
 import { slackLogin } from './slackLogin'
 
 type OtherNetwork = Exclude<Network, 'telegram'>
@@ -80,25 +83,54 @@ const whatsappLogin = codeLogin({
 })
 
 /** Signal: linked as WhatsApp is. Only what is sent from then on comes here. */
-const signalLogin = codeLogin({
+const signalCode = codeLogin({
   app: 'Signal',
   steps: [
     'Open Signal on your phone',
     'Go to Settings → Linked devices → Link a new device',
     'Point your phone at this screen, and choose not to transfer messages',
   ],
-  note: 'Older messages stay on your phone: only new ones appear here.',
+  note: 'Older messages stay on your phone: only new ones appear here. A code lasts 90 seconds, then a new one comes by itself.',
 })
 
-/** Google Messages: this app becomes one of the phone's paired computers. */
-const googleMessagesLogin = codeLogin({
+/**
+ * The same in the Android app, most likely on the phone that has Signal.
+ * Signal takes the code from its camera only: the code's link, opened on the
+ * phone, just says to scan (its DeviceProvisioningActivity), and its scanner
+ * reads no saved picture. So the code has to get onto another screen.
+ */
+const signalCodeOnPhone = codeLogin({
+  app: 'Signal',
+  steps: [
+    'If Signal is on another phone, scan this code there: Settings → Linked devices → Link a new device',
+    'If it is on this phone, take a second device with a camera: a phone, a tablet or a laptop',
+    'Find Link a new device in Signal first, then come back here for a fresh code',
+    'Photograph this code with the second device, and scan that photo with Signal within 90 seconds',
+    'Choose not to transfer messages, and come straight back here',
+  ],
+  note: 'Signal cannot scan the screen it is on, and takes no link or saved picture. Older messages stay on your phone: only new ones appear here.',
+})
+
+/** Signal's code; once linking has failed, a way to begin again. */
+const signalLogin: LoginView = (model, h) =>
+  model.error === ''
+    ? (model.androidApp ? signalCodeOnPhone : signalCode)(model, h)
+    : h.button
+        .class(primaryClass)
+        .attrs({ type: 'button' })
+        .disabled(model.status === 'Busy')
+        .on('click', Message.ClickedNetwork({ network: 'signal' }))
+        .children('Try again')
+
+/** Google Messages by QR code, the older way: phones that still offer it. */
+const googleMessagesQr = codeLogin({
   app: 'Google Messages',
   steps: [
     'Open Google Messages on your Android phone',
     'Tap your picture, then Device pairing → QR code scanner',
     'Point your phone at this screen to scan the code',
   ],
-  note: 'Texts go through your phone: it has to be on and connected.',
+  note: 'Google is taking this way away: many phones no longer have the scanner. Texts go through your phone: it has to be on and connected.',
 })
 
 const primaryClass =
@@ -225,6 +257,124 @@ const discordLogin: LoginView = (model, h) => {
   )
 }
 
+/** Google Messages, before the emoji: what to set on the phone, and Google's page. */
+const googleMessagesWindow = (
+  login: Login & { readonly _tag: 'Network' },
+  h: Html.H<Message>,
+) =>
+  h.div.class('flex w-full flex-col items-center gap-4').children(
+    h.p
+      .class(noteClass)
+      .attr('role', 'status')
+      .children(
+        login.id === undefined
+          ? 'Opening Google’s login page…'
+          : 'Log in to Google in the window that opened.',
+      ),
+    h.ol
+      .class(
+        'm-0 flex w-full list-none flex-col gap-[0.55rem] p-0 text-[15px] leading-[1.35] text-tg-text [counter-reset:step]',
+      )
+      .children(
+        h.li
+          .class(stepClass)
+          .children(
+            'On your Android phone, open Google Messages, tap your picture, then Device pairing, and choose your Google account',
+          ),
+        h.li
+          .class(stepClass)
+          .children('Log in to that same account, and no other, in the window'),
+        h.li
+          .class(stepClass)
+          .children('Pick on your phone the emoji that appears here'),
+      ),
+    h.p
+      .class(noteClass)
+      .children(
+        'You give your password to Google only. This app keeps the login, which opens your whole Google account, on this device. If Google says that this browser or app may not be secure, it does not allow the login here.',
+      ),
+  )
+
+/** Google Messages: the emoji to pick on the phone, large. */
+const googleMessagesEmoji = (emoji: string, h: Html.H<Message>) => {
+  const image = emojiImage(emoji)
+  return h.div
+    .class('flex w-full flex-col items-center gap-4')
+    .attr('role', 'status')
+    .children(
+      ...(emoji === ''
+        ? [
+            h.p.class(noteClass).children('Waiting for your phone…'),
+            h.p
+              .class(noteClass)
+              .children(
+                'Keep it on and connected, and open Google Messages on it.',
+              ),
+          ]
+        : [
+            image === undefined
+              ? h.span.class('text-[7rem] leading-none').children(emoji)
+              : h.img.class('size-32').attrs({ src: image, alt: emoji }),
+            h.p
+              .class('text-center text-[17px] leading-6 text-tg-text')
+              .children(
+                'Open Google Messages on your phone and tap this emoji.',
+              ),
+          ]),
+    )
+}
+
+/**
+ * Google Messages: the person logs in to Google on its own page, in a
+ * window, then picks on the phone the emoji shown here (crates/gmessages).
+ * The QR code is the older way, for phones that still have the scanner.
+ */
+const googleMessagesLogin: LoginView = (model, h) => {
+  if (model.login._tag !== 'Network') {
+    return null
+  }
+  const { login } = model
+  const byCode = login.method === 'Qr'
+  const failed = model.error !== ''
+  return h.div.class('flex w-full flex-col items-center gap-4').children(
+    byCode
+      ? googleMessagesQr(model, h)
+      : login.emoji === undefined
+        ? googleMessagesWindow(login, h)
+        : failed
+          ? null
+          : googleMessagesEmoji(login.emoji, h),
+    failed
+      ? h.button
+          .class(primaryClass)
+          .attrs({ type: 'button' })
+          .disabled(model.status === 'Busy')
+          .on(
+            'click',
+            Message.ClickedNetwork({
+              network: 'googlemessages',
+              method: byCode ? 'Qr' : 'Window',
+            }),
+          )
+          .children('Try again')
+      : null,
+    h.button
+      .class(linkClass)
+      .attrs({ type: 'button' })
+      .disabled(model.status === 'Busy')
+      .on(
+        'click',
+        Message.ClickedNetwork({
+          network: 'googlemessages',
+          method: byCode ? 'Window' : 'Qr',
+        }),
+      )
+      .children(
+        byCode ? 'Log in with Google instead' : 'Older way: use a QR code',
+      ),
+  )
+}
+
 /** Each network's login, by its worker. */
 const loginViews: { readonly [N in OtherNetwork]?: LoginView } = {
   whatsapp: whatsappLogin,
@@ -325,7 +475,8 @@ export const networkLogin = (
   network: OtherNetwork,
   h: Html.H<Message>,
 ) => {
-  const view = loginViews[network]
+  const pastes = model.login._tag === 'Network' && isPasting(model.login)
+  const view = pastes ? pasteLogin : loginViews[network]
   const note = unavailable(model, network)
   const hasQr =
     model.login._tag === 'Network' && model.login.image !== undefined
@@ -345,6 +496,7 @@ export const networkLogin = (
           .class(noteClass)
           .attr('role', 'status')
           .children(note ?? ''),
+    note === undefined && !pastes ? pasteLink(model, network, h) : null,
     h.button
       .class(linkClass)
       .attrs({ type: 'button' })

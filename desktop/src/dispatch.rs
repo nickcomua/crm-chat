@@ -242,6 +242,7 @@ async fn window_login(
                 Some(method) => method,
                 None => default_method(network.login_kinds())?,
             };
+            said_again(&**network, &id, a)?;
             json(crate::trait_login::begin(app, network, &id, method).await?)
         }
         "poll" => json(crate::trait_login::poll(app, network, &id).await?),
@@ -316,6 +317,15 @@ fn default_method(kinds: &[LoginKind]) -> Result<LoginMethod> {
         .ok_or_else(|| Error::new("this network needs something typed to log in"))
 }
 
+/// Tells the network whom the login `id` is for, when the page says so
+/// (`again`, from "Log in again").
+fn said_again(network: &dyn Network, id: &str, a: &Args) -> Result<()> {
+    if let Some(account) = a.opt::<String>("again")? {
+        network.logs_in_again(id, &account);
+    }
+    Ok(())
+}
+
 /// Calls the trait for `command` (one of [`COMMANDS`] but `save_file`, which
 /// needs the shell) with the page's `args`; answers its JSON.
 pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Result<Value> {
@@ -336,6 +346,7 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
                 },
                 (None, None) => default_method(n.login_kinds())?,
             };
+            said_again(n, &a.id()?, a)?;
             json(n.begin_login(&a.id()?, method).await?)
         }
         "submit" => json(n.submit(&a.id()?, a.req::<LoginInput>("input")?).await?),

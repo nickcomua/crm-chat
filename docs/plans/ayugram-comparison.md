@@ -53,7 +53,7 @@ seen, saving attachments, and exporting the database.
 | All messages from one user in a chat | `AddUserMessagesAction` | Yes | "Messages from", and the search's member picker (`senderSearch.ts`). |
 | Repeat a message; delete your own messages in a group | `AddRepeatMessageAction` | No | |
 | Save messages as an image | `ayu/features/message_shot/` | No | |
-| Forward from protected chats | `ayu/features/forward/` | No | |
+| Forward from protected chats | `ayu/features/forward/` | Yes | `crates/share/src/forward.rs` |
 | Local Premium | `_localPremium` | No | |
 | No sponsored messages | `_disableAds` | Yes | We never ask for them. |
 | Fonts, bubble shapes, app icon | `ayu/ui/settings/settings_appearance.cpp` | No | Day and Night themes only. |

@@ -10,7 +10,7 @@ use crm_chat_chrome_net::wreq::{redirect, Client, Method, Response};
 use crm_chat_network::{Error, Result};
 use url::Url;
 
-use crate::session::{now, Session};
+use crate::session::{now, Session, FILE};
 
 const ANSWER_WAIT: Duration = Duration::from_secs(45);
 /// Changed cookies are written at most this often, in seconds.
@@ -72,13 +72,23 @@ impl Ask {
 pub struct Browser {
     http: Client,
     session: Mutex<Session>,
-    /// Where the session is saved.
-    dir: PathBuf,
+    /// Where the session is saved, if it is.
+    place: Option<(PathBuf, &'static str)>,
     saved: AtomicI64,
 }
 
 impl Browser {
     pub fn new(session: Session, dir: PathBuf) -> Result<Self> {
+        Self::kept_in(session, Some((dir, FILE)))
+    }
+
+    /// Of a login that is not through yet: its cookies are written nowhere.
+    pub fn unsaved(session: Session) -> Result<Self> {
+        Self::kept_in(session, None)
+    }
+
+    /// With its cookies in a file of another name ([`Session::load_from`]).
+    pub fn kept_in(session: Session, place: Option<(PathBuf, &'static str)>) -> Result<Self> {
         let http = crm_chat_chrome_net::client_builder(&session.browser.user_agent)
             // Where an answer leads says what the network wants; and each
             // step goes with the cookies of its own site.
@@ -89,7 +99,7 @@ impl Browser {
         Ok(Self {
             http,
             session: Mutex::new(session),
-            dir,
+            place,
             saved: AtomicI64::new(0),
         })
     }
@@ -102,8 +112,11 @@ impl Browser {
 
     /// Writes the cookies as they are now.
     pub fn save(&self) -> Result<()> {
+        let Some((dir, file)) = &self.place else {
+            return Ok(());
+        };
         let session = self.session().clone();
-        session.save(&self.dir)
+        session.save_to(dir, file)
     }
 
     /// Sends one request, and keeps the cookies the answer sets. No status

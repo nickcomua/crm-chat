@@ -102,6 +102,10 @@ A server sees the TLS ClientHello before any header, and on HTTP/2 the SETTINGS 
   - The runner aborted while exiting, after its results: TDLib's receiver thread against its static destructor. A run with the OpenSSL TDLib aborted in the same race.
 - **Discord, Messenger, Instagram, TikTok:** not run live. Unit tests only.
 
+### A pasted session
+
+A session the person pastes (`paste-login.md`) goes on as the browser its cURL copy names, and else as a login by QR code does: this app's own Chromium on Linux. The network can see that session move between browsers; that file has the risks.
+
 ### Gaps left
 
 1. **The extras of our patch are Chrome 159's and process-wide.** These are the ML-DSA signature algorithms and the trust anchor IDs. A session whose User-Agent names an older Chrome (157 and 158 are in use) gets them too. Those versions' hellos were not captured, so whether they sent the extras is not checked.

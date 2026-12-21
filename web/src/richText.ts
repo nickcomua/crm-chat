@@ -115,7 +115,10 @@ const runsOf = (text: string, entities: ReadonlyArray<Entity>): Array<Run> => {
 // Telegram's link colour: its accent, in an outgoing bubble that one's.
 const ACCENT = 'text-tg-primary group-[.bubble-out]/bubble:text-tg-bubble-meta'
 
-const LINK = `tg-link cursor-pointer underline-offset-2 hover:underline ${ACCENT}`
+// Blue in both themes, and underlined: on the night theme's purple bubble the
+// colour alone would not tell a link from the text.
+const LINK =
+  'tg-link cursor-pointer text-tg-link underline decoration-1 underline-offset-2 [overflow-wrap:anywhere] group-[.bubble-out]/bubble:text-tg-link-out'
 
 /** Where a link entity goes, or undefined for one that goes nowhere. */
 const hrefOf = (entity: Entity, text: string): string | undefined => {

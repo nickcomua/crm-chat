@@ -54,4 +54,6 @@ Object.defineProperty(globalThis, 'crmChatInspector', {
 // `overlay: false`): a button over a corner of the page would take clicks
 // meant for the app.
 const options = { panel: false, size: 2_000, webMcp: { dispatch: true } }
+// Only debug builds have this entry, so an experimental API is fine here.
+// oxlint-disable-next-line effecttsgo/experimental-api-usage
 start(DevTools.layer(options))

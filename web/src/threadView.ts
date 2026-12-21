@@ -23,6 +23,7 @@ import {
   faceFor,
   hasOlder,
 } from './chatFace'
+import { contactsView } from './contactsView'
 import { onlyEmoji } from './emoji'
 import type { Chat } from './generated/core'
 import {
@@ -39,11 +40,11 @@ import { type Model, customEmojiShown, isServerId, loadedFile } from './main'
 import { albumCell, mediaBubble, mediaLayout } from './mediaView'
 import { Message } from './message'
 import { selectedNetwork } from './networks'
-import type { Poll } from './poll'
-import { contactsView } from './contactsView'
 import { locationView } from './placesView'
+import type { Poll } from './poll'
 import { pollView } from './pollView'
 import { customEmojiView, emojiText, richText } from './richText'
+import { withLinks } from './textLinks'
 import { commentsBar } from './topicsView'
 
 /** One row of the thread: a message, or an album sent together. */
@@ -654,7 +655,12 @@ const textBubble = (
         : 'tg-text whitespace-pre-wrap',
     )
     .children(
-      ...richText(line.text, line.entities, customEmojiShown(model), h),
+      ...richText(
+        line.text,
+        withLinks(line.text, line.entities),
+        customEmojiShown(model),
+        h,
+      ),
     ),
   line.linkPreview?.aboveText === true
     ? null
@@ -730,7 +736,7 @@ const albumBubble = (
           .children(
             ...richText(
               caption.text,
-              caption.entities,
+              withLinks(caption.text, caption.entities),
               customEmojiShown(model),
               h,
             ),

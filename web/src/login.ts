@@ -4,11 +4,13 @@ import { UiSchema } from 'effect/ui'
 import { Network } from './networks'
 
 /**
- * How a network's login goes, where it has more than one way (Discord): a
+ * How a network's login goes, where it has more than one way (Discord,
+ * Google Messages): a
  * QR code its phone app scans, or its own login page in a window the shell
- * opens. The shell's `LoginMethod` (`<network>_begin_login`'s `method`).
+ * opens; or a session the person pastes (`Keys`, pasteLogin.ts). The shell's
+ * `LoginMethod` (`<network>_begin_login`'s `method`).
  */
-export const LoginMethod = Schema.Literals(['Qr', 'Window'])
+export const LoginMethod = Schema.Literals(['Qr', 'Window', 'Keys'])
 export type LoginMethod = typeof LoginMethod.Type
 
 /**
@@ -30,12 +32,14 @@ export const Login = UiSchema.TaggedEnum({
   // shows one (Messenger and Instagram open their own login page in a window).
   // `method` is the way in the person chose, where the network has more
   // than one (Discord); none is the network's first. `again` is the account
-  // whose person logs in again.
+  // whose person logs in again. `emoji` is the one to pick on the phone
+  // (Google Messages), '' until the phone has answered.
   Network: {
     network: Network,
     method: Schema.optional(LoginMethod),
     id: Schema.optional(Schema.String),
     image: Schema.optional(Schema.String),
+    emoji: Schema.optional(Schema.String),
     keys: Schema.optional(LoginKeys),
     again: Schema.optional(Schema.String),
   },

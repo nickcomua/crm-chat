@@ -224,7 +224,7 @@ impl WhatsApp {
         self.send_as(chat_id, message_with(sticker), Some(id)).await
     }
 
-    /// Whether a message may be forwarded: not what is seen once.
+    /// Whether WhatsApp itself forwards a message: not what is seen once.
     pub(crate) fn forwardable(&self, chat_id: &str, message_id: &str) -> Result<bool, Error> {
         let row = self.message_row(chat_id, message_id)?;
         let message = codec::message_decode(&row.body).map_err(wa_error)?;

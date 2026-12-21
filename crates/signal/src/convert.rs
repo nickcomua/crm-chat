@@ -269,25 +269,25 @@ fn data_facts(
     }
     let (mut text, entities) = styled(data.body(), &data.body_ranges, name);
     let mut files: Vec<Attached> = Vec::new();
-    if data.is_view_once() {
-        text = "A photo or video to view once: open it on your phone".to_owned();
-    } else {
-        files.extend(
-            data.attachments
-                .iter()
-                // A long text's rest, which presage has put in the text.
-                .filter(|pointer| !pointer.content_type().starts_with("text/x-signal-plain"))
-                .map(|pointer| Attached {
-                    kind: kind(pointer),
-                    pointer: pointer.clone(),
-                }),
-        );
-        if let Some(pointer) = data.sticker.as_ref().and_then(|s| s.data.as_ref()) {
-            files.push(Attached {
-                kind: MediaKind::Sticker,
+    files.extend(
+        data.attachments
+            .iter()
+            // A long text's rest, which presage has put in the text.
+            .filter(|pointer| !pointer.content_type().starts_with("text/x-signal-plain"))
+            .map(|pointer| Attached {
+                kind: kind(pointer),
                 pointer: pointer.clone(),
-            });
-        }
+            }),
+    );
+    if let Some(pointer) = data.sticker.as_ref().and_then(|s| s.data.as_ref()) {
+        files.push(Attached {
+            kind: MediaKind::Sticker,
+            pointer: pointer.clone(),
+        });
+    }
+    // One sent from the phone comes here without its file.
+    if data.is_view_once() && files.is_empty() && text.is_empty() {
+        text = "A photo or video to view once: it is on your phone only".to_owned();
     }
     if text.is_empty() && files.is_empty() {
         text = other(data);
@@ -319,6 +319,7 @@ fn data_facts(
             text,
             entities,
             reply,
+            once: data.is_view_once(),
             extra: timer.map_or(serde_json::Value::Null, |timer| json!({ "timer": timer })),
             ..Message::default()
         }),
@@ -775,15 +776,26 @@ mod tests {
             ..Default::default()
         };
         assert!(facts(&content(ANN, quiet)).is_empty());
-        let once = DataMessage {
-            is_view_once: Some(true),
-            attachments: vec![AttachmentPointer::default()],
-            ..Default::default()
+    }
+
+    #[test]
+    fn what_was_sent_to_view_once_is_kept_and_marked() {
+        let once = |attachments: Vec<AttachmentPointer>| {
+            let data = DataMessage {
+                is_view_once: Some(true),
+                attachments,
+                ..Default::default()
+            };
+            let Fact::Message { message, files, .. } = only(facts(&content(ANN, data))) else {
+                panic!("a message")
+            };
+            assert!(message.once);
+            (message.text, files.len())
         };
-        let Fact::Message { message, files, .. } = only(facts(&content(ANN, once))) else {
-            panic!("a message")
-        };
-        assert!(files.is_empty() && message.text.contains("phone"));
+        assert_eq!(once(vec![AttachmentPointer::default()]), (String::new(), 1));
+        // Sent from the phone: only that it was.
+        let (text, files) = once(Vec::new());
+        assert!(files == 0 && text.contains("on your phone only"));
     }
 
     #[test]
