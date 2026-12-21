@@ -82,7 +82,16 @@ mod tests {
             mock.start_live_location("a", "a:g", &at(1.0), 3600)
                 .await
                 .expect("started");
-            let shares = mock.live_shares("a").await.expect("listed");
+            // Listed once the network has them, a moment after.
+            let mut shares = Vec::new();
+            for _ in 0..100 {
+                shares = mock.live_shares("a").await.expect("listed");
+                if shares.len() == 2 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            assert_eq!(shares.len(), 2, "both are shared");
             let last = shares.iter().map(|s| i64::from(s.until)).max();
             let ends = until(&mock, "a", Some(&at(2.0))).await.expect("moved");
             assert_eq!(Some(ends), last, "the later one's end");
