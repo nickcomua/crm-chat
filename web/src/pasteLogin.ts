@@ -122,9 +122,7 @@ export const pasteLogin = (
     h.p
       .class('text-center text-[15px] font-medium leading-6 text-tg-text')
       .attr('role', 'note')
-      .children(
-        'This gives full access to your account. Paste only your own.',
-      ),
+      .children('This gives full access to your account. Paste only your own.'),
     h.form
       .class('flex w-full flex-col gap-3')
       .on('submit', Message.SubmittedLoginKeys(), { preventDefault: true })
