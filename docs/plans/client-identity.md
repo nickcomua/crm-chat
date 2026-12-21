@@ -437,6 +437,8 @@ Checked live on 2026-12-21 between the test accounts A and B (`push_check presen
 | Shown again | Online | B's present status, and typing |
 | Connection dropped while shown | Online again after about 6 s, by itself | Typing |
 
+WhatsApp needs a moment after `available` before it passes on the other side's status and typing: what B did within milliseconds of A showing was lost, 3 s later it came. The presence and typing scenarios wait for that, and pass on WhatsApp.
+
 ### Gaps, by detection impact
 
 1. **Behaviour.** This is what the evidence ties to bans: bulk or quick sends, messages to people who do not have the number, groups made or filled, and blocks or reports from recipients.

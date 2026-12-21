@@ -2,12 +2,13 @@
 Feature: Typing and recording status
   What one side is doing shows to the other while it lasts, and goes
   when it stops. A network may tell only an app on screen, from a moment
-  after it shows (WhatsApp does), so A has the chat open for a while.
+  after it shows (WhatsApp does), so both are there for a while first.
 
   Background:
     Given A has a chat with B
     And A is online
     And A has the chat with B open
+    And B comes online
     And 3 seconds pass
 
   Scenario: B typing shows here, and goes when B stops

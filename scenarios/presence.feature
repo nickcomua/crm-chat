@@ -17,6 +17,8 @@ Feature: Online status
     Then A sees B offline within 60 seconds
 
   Scenario: A online shows to B
+    Given B comes online
+    And 3 seconds pass
     When A has the chat with B open
     Then B sees A online within 15 seconds
     When A goes offline
