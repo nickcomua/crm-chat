@@ -106,6 +106,7 @@ import {
   folderTab,
   listsSlowly,
   networkName,
+  networkOfChat,
 } from './networks'
 import { NowPlaying } from './nowPlaying'
 import * as Overlays from './overlays'
@@ -1015,6 +1016,7 @@ export const SendMessage = Command.make(
             id: chatId,
             text,
             error: desktopFailure(error.cause),
+            ...(replyTo === undefined ? {} : { replyTo }),
           }),
         ),
       ),
@@ -1203,7 +1205,11 @@ export const ResendMessage = Command.make(
       Effect.match({
         onSuccess: () => Message.CompletedQuietly(),
         onFailure: error =>
-          Message.FailedOpenSecret({ error: desktopFailure(error.cause) }),
+          Message.FailedRetrySend({
+            chatId,
+            messageId,
+            error: desktopFailure(error.cause),
+          }),
       }),
     ),
 )
@@ -1409,6 +1415,7 @@ export const sendDraft = (
             chatId,
             messageId,
             text,
+            before: linesIn(model, chatId, [messageId]),
           }),
         )
   }
@@ -2159,7 +2166,7 @@ const reportPlayed = (
   if (
     line?.mine === true ||
     line?.media?.listened === true ||
-    !isServerId(track.messageId) ||
+    !isServerId(track.messageId, networkOfChat(model, track.chatId)) ||
     isGhost(model, track.chatId) ||
     model.fixturePreview ||
     model.selectedAccountId === ''
@@ -2336,6 +2343,107 @@ const replaceLine = (
   )
 // An ended countdown shows "Destroying…" this long before it stops ticking.
 const COUNTDOWN_LINGER_MS = 5_000
+/**
+ * A message this account sent is settled (sent, or refused) as `line`: it
+ * takes the place of the one on its way, `oldId`.
+ */
+const settled = (
+  model: Model,
+  faces: ReadonlyArray<StoredFace>,
+  chatId: string,
+  oldId: string,
+  line: ChatLine,
+): Array<StoredFace> =>
+  faces.map(face => {
+    if (face.id !== chatId) {
+      return face
+    }
+    const known = face.lines.some(item => item.id === oldId)
+    if (known) {
+      return {
+        ...face,
+        lines: face.lines.map(item => (item.id === oldId ? line : item)),
+      }
+    }
+    // The send's own answer can come after this, and is then dropped (its
+    // id is replaced), so an open or loaded thread takes the message here,
+    // as it would a new one: an empty chat too. A thread not loaded yet
+    // gets it with its history, and one scrolled back when it pages
+    // forward.
+    const unloaded =
+      face.lines.length === 0 &&
+      face.history !== 'Loaded' &&
+      !Option.contains(model.maybeOpenChatId, chatId)
+    return face.lines.some(item => item.id === line.id) ||
+      unloaded ||
+      face.newer !== undefined
+      ? face
+      : { ...face, lines: [...face.lines, line] }
+  })
+
+/**
+ * A message's temporary id gave way to `line`'s: a late answer to its send
+ * is known by the old one, and what was being done with the message (played,
+ * answered, edited, chosen, viewed) goes on.
+ */
+const tookNewId = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  oldId: string,
+  line: ChatLine,
+): Component.Step<Model, Message, never> => {
+  const { id } = line
+  const next = $.evolve({ replacedIds: ids => [...ids, oldId].slice(-200) })
+  if (id === undefined || id === oldId) {
+    return next
+  }
+  const player = (current: Option.Option<Player>) =>
+    Option.map(current, playing =>
+      playing.track.chatId === chatId && playing.track.messageId === oldId
+        ? { ...playing, track: { ...playing.track, messageId: id } }
+        : playing,
+    )
+  const named = <A extends { chatId: string; messageId: string }>(
+    current: Option.Option<A>,
+  ) =>
+    Option.map(current, item =>
+      item.chatId === chatId && item.messageId === oldId
+        ? { ...item, messageId: id }
+        : item,
+    )
+  const menu = Option.exists(
+    $.model.messageMenu,
+    open => open.chatId === chatId && open.messageId === oldId,
+  )
+  const moved = next.evolve({
+    audio: player,
+    roundVideo: player,
+    reply: named,
+    editing: named,
+    messageMenu: named,
+    viewer: named,
+    selection: selection =>
+      Option.map(selection, chosen =>
+        chosen.chatId === chatId
+          ? {
+              ...chosen,
+              ids: chosen.ids.map(item => (item === oldId ? id : item)),
+            }
+          : chosen,
+      ),
+  })
+  // Its menu, opened while it was on its way, has nothing to offer yet.
+  return menu && !$.model.fixturePreview && line.failed === undefined
+    ? moved.run(
+        Commands.LoadMessageActions.make({
+          accountId: $.model.selectedAccountId,
+          chatId,
+          messageId: id,
+        }),
+      )
+    : moved
+}
+
 /** Applies one real-time change to the faces and presence. */
 const applyLive = (
   $: Component.Step<Model, Message, never>,
@@ -2405,15 +2513,9 @@ const applyLive = (
     }
     case 'SendFailed': {
       const { chatId, oldId, line } = event
-      return $.evolve({
+      return tookNewId($, chatId, oldId, line).evolve({
         error: `Could not send a message: ${line.failed?.error ?? 'Telegram refused it'}.`,
-        faces: faces =>
-          mapLines(faces, chatId, lines => {
-            const index = lines.findIndex(known => known.id === oldId)
-            return index < 0
-              ? [...lines, line]
-              : lines.map((known, at) => (at === index ? line : known))
-          }),
+        faces: faces => settled($.model, faces, chatId, oldId, line),
       })
     }
     case 'Sent': {
@@ -2423,49 +2525,8 @@ const applyLive = (
         accountId === $.model.selectedAccountId
           ? loadLineAssets(step, accountId, [line])
           : step
-      // A player on the message follows it to its new id.
-      const follow = (player: Option.Option<Player>) =>
-        Option.map(player, current =>
-          current.track.chatId === chatId && current.track.messageId === oldId
-            ? {
-                ...current,
-                track: { ...current.track, messageId: line.id ?? oldId },
-              }
-            : current,
-        )
-      return withFile($).evolve({
-        audio: follow,
-        roundVideo: follow,
-        replacedIds: ids => [...ids, oldId].slice(-200),
-        faces: faces =>
-          faces.map(face => {
-            if (face.id !== chatId) {
-              return face
-            }
-            const index = face.lines.findIndex(known => known.id === oldId)
-            if (index >= 0) {
-              return {
-                ...face,
-                lines: face.lines.map((known, at) =>
-                  at === index ? line : known,
-                ),
-              }
-            }
-            // The send's own reply can come after this, and is then
-            // dropped (its id is replaced), so an open or loaded thread
-            // takes the message here, as it would a new one: an empty chat
-            // too. A thread not loaded yet gets it with its history, and
-            // one scrolled back when it pages forward.
-            const unloaded =
-              face.lines.length === 0 &&
-              face.history !== 'Loaded' &&
-              !Option.contains($.model.maybeOpenChatId, chatId)
-            return face.lines.some(known => known.id === line.id) ||
-              unloaded ||
-              face.newer !== undefined
-              ? face
-              : { ...face, lines: [...face.lines, line] }
-          }),
+      return tookNewId(withFile($), chatId, oldId, line).evolve({
+        faces: faces => settled($.model, faces, chatId, oldId, line),
       })
     }
     case 'Edited': {
@@ -2790,23 +2851,26 @@ const wayIn = (login: Login & { readonly _tag: 'Network' }) => ({
 })
 
 /**
- * Whether `line` comes after `other` in its thread: by id where ids are
- * numbers (Telegram), else by time (other networks' ids are their own
- * strings). Anything comes after nothing.
+ * Whether `line` comes after `other` in its thread: by id on Telegram, else
+ * by time. Other networks' ids say nothing of order, even where they are
+ * numbers (Messenger's encrypted chats have random ones); two messages of
+ * the same second count as in order. Anything comes after nothing.
  */
 export const comesAfter = (
   line: ChatLine,
   other: ChatLine | undefined,
+  network: Network,
 ): boolean => {
   if (other === undefined) {
     return true
   }
-  return line.id !== undefined &&
+  return network === 'telegram' &&
+    line.id !== undefined &&
     other.id !== undefined &&
     isNumberId(line.id) &&
     isNumberId(other.id)
     ? Number(line.id) > Number(other.id)
-    : (line.date ?? 0) > (other.date ?? 0)
+    : (line.date ?? 0) >= (other.date ?? 0)
 }
 
 /**
@@ -2830,16 +2894,42 @@ export const openMessage = (
 
 /**
  * The network's ids of messages it has; a message on its way has another.
- * Telegram's are numbers (multiples of 2^20) within a double's safe range;
- * other networks' are their own strings (WhatsApp's `3EB0…`, Discord's
- * snowflakes, digits past that range), which a message gets only once it is
- * sent.
+ * Telegram's are numbers (multiples of 2^20). Other networks' are their own
+ * strings (WhatsApp's `3EB0…`, Google Messages' small numbers); a message on
+ * its way there has one of this client's (crates/account-kit,
+ * crates/messenger).
  */
-export const isServerId = (id: string): boolean =>
-  /^\d+$/.test(id) && Number.isSafeInteger(Number(id))
+export const isServerId = (id: string, network: Network): boolean =>
+  // A downloaded link's item is this client's, not the network's.
+  id !== '' &&
+  linkOwner(id) === undefined &&
+  (network === 'telegram' && isNumberId(id)
     ? Number(id) % 1_048_576 === 0
-    : // A downloaded link's item is this client's, not the network's.
-      id !== '' && linkOwner(id) === undefined
+    : !/^(?:local|outbox)-/.test(id))
+
+/** The loaded messages of a chat with these ids, in its order. */
+const linesIn = (
+  model: Model,
+  chatId: string,
+  messageIds: ReadonlyArray<string>,
+): Array<ChatLine> =>
+  (model.faces.find(face => face.id === chatId)?.lines ?? []).filter(
+    line => line.id !== undefined && messageIds.includes(line.id),
+  )
+
+/** `lines` with `line` as it was: in its place, or back where it stood. */
+const putBack = (
+  lines: ReadonlyArray<ChatLine>,
+  line: ChatLine,
+  network: Network,
+): Array<ChatLine> => {
+  if (lines.some(known => known.id === line.id)) {
+    return lines.map(known => (known.id === line.id ? line : known))
+  }
+  const after = lines.findIndex(known => comesAfter(known, line, network))
+  const at = after < 0 ? lines.length : after
+  return [...lines.slice(0, at), line, ...lines.slice(at)]
+}
 
 /** A loaded message in a chat. */
 export const lineIn = (
@@ -3360,12 +3450,19 @@ const sentLine = (
       if (index < 0) {
         return [...current, { id, ...sent, lines: [line] }]
       }
+      // The network's own row may have come first: it knows better, of a
+      // newer message and of how far this one got.
+      const told = (face: StoredFace) =>
+        (face.date ?? 0) > (line.date ?? 0) ||
+        (face.date === line.date &&
+          face.preview === sent.preview &&
+          (face.receipt === 'delivered' || face.receipt === 'read'))
       return current.map(face =>
         face.id !== id
           ? face
           : {
               ...face,
-              ...sent,
+              ...(told(face) ? {} : sent),
               // The live update may have added it first: mark that one.
               lines:
                 line.id !== undefined &&
@@ -4022,6 +4119,21 @@ export const update = AppDef.update({
             messageId,
           }),
         ),
+  FailedRetrySend: ($, { chatId, messageId, error }) =>
+    $.evolve({
+      error,
+      faces: faces =>
+        mapLines(faces, chatId, lines =>
+          lines.map(line =>
+            line.id === messageId
+              ? {
+                  ...Struct.omit(line, ['sending']),
+                  failed: { error, retry: true },
+                }
+              : line,
+          ),
+        ),
+    }),
   ClickedDeleteFailed: ($, { chatId, messageId }) =>
     $.model.selectedAccountId === ''
       ? $
@@ -4434,14 +4546,41 @@ export const update = AppDef.update({
           ],
         }),
   // Put the text back so it is not lost, unless something new was typed.
-  FailedSend: ($, { id, text, error }) =>
-    $.evolve({
-      error,
-      draft: draft =>
-        draft === '' && Option.getOrUndefined($.model.maybeOpenChatId) === id
-          ? text
-          : draft,
-    }),
+  // What was written is never lost: it goes back in the field, above what
+  // was typed since, or in the draft of its chat when that is closed.
+  FailedSend: ($, { id, text, error, replyTo }) => {
+    const { model } = $
+    const failed = $.evolve({ error })
+    if (text === '') {
+      return failed
+    }
+    const above = (draft: string) =>
+      draft.trim() === '' ? text : `${text}\n${draft}`
+    const inField =
+      Option.contains(model.maybeOpenChatId, id) && Option.isNone(model.editing)
+    if (inField) {
+      return failed.evolve({
+        draft: above,
+        reply: reply =>
+          Option.isNone(reply) && replyTo !== undefined
+            ? Option.some({ chatId: id, messageId: replyTo })
+            : reply,
+      })
+    }
+    const draft = above(draftFor(model, id))
+    const kept = failed.evolve({
+      faces: faces =>
+        faces.map(face => (face.id === id ? { ...face, draft } : face)),
+    })
+    const owner = model.accounts.find(account =>
+      account.chats.some(chat => chat.id === id),
+    )
+    return model.fixturePreview || owner === undefined
+      ? kept
+      : kept.run(
+          SaveDraft.make({ accountId: owner.id, chatId: id, text: draft }),
+        )
+  },
   ClickedAutoDelete: $ => $.evolve({ autoDeleteOpen: open => !open }),
   // Shown at once and set in Telegram; the chat's next preview confirms it.
   ClickedAutoDeleteChoice: ($, { seconds }) => {
@@ -4771,6 +4910,7 @@ export const update = AppDef.update({
       avatarFiles(faces ?? []),
     ),
   LoadedHistory: ($, { id, lines, older, oldestId, complete, pinned }) => {
+    const network = networkOfChat($.model, id)
     const next = $.evolve({
       pinnedBar: bar =>
         older === true
@@ -4814,7 +4954,7 @@ export const update = AppDef.update({
               line =>
                 line.id !== undefined &&
                 !pageIds.has(line.id) &&
-                comesAfter(line, newest),
+                comesAfter(line, newest, network),
             )
             return {
               ...face,
@@ -4831,9 +4971,9 @@ export const update = AppDef.update({
           const moved =
             oldestId !== undefined &&
             face.oldestId !== undefined &&
-            (isNumberId(oldestId) && isNumberId(face.oldestId)
+            (network === 'telegram'
               ? Number(oldestId) < Number(face.oldestId)
-              : // Other networks' ids are not numbers: the page moved when
+              : // Other networks' ids carry no order: the page moved when
                 // it brought messages this thread does not have yet.
                 oldestId !== face.oldestId &&
                 lines.some(line => !known.has(line.id)))
@@ -5088,7 +5228,7 @@ export const update = AppDef.update({
     })
     return model.fixturePreview ||
       model.selectedAccountId === '' ||
-      !isServerId(messageId)
+      !isServerId(messageId, networkOfChat(model, chatId))
       ? next
       : next.run(
           Commands.LoadMessageActions.make({
@@ -5120,7 +5260,8 @@ export const update = AppDef.update({
     Option.match($.model.maybeOpenChatId, {
       onNone: () => $,
       onSome: chatId =>
-        isServerId(messageId) && Option.isNone($.model.selection)
+        isServerId(messageId, networkOfChat($.model, chatId)) &&
+        Option.isNone($.model.selection)
           ? $.evolve({
               messageMenu: Option.none(),
               editing: Option.none(),
@@ -5234,8 +5375,11 @@ export const update = AppDef.update({
           Commands.DeleteChosen.make({
             accountId: model.selectedAccountId,
             chatId,
-            messageIds: messageIds.filter(isServerId),
+            messageIds: messageIds.filter(id =>
+              isServerId(id, networkOfChat(model, chatId)),
+            ),
             revoke: forAll,
+            before: linesIn(model, chatId, messageIds),
           }),
         )
   },
@@ -5345,7 +5489,9 @@ export const update = AppDef.update({
       messageMenu: Option.none(),
       forward: Option.some({
         fromChatId: chatId,
-        messageIds: messageIds.filter(isServerId),
+        messageIds: messageIds.filter(id =>
+          isServerId(id, networkOfChat(model, chatId)),
+        ),
         query: '',
         picked: [],
       }),
@@ -6045,6 +6191,39 @@ export const update = AppDef.update({
   ClickedTryAgain: ($, { accountId }) =>
     $.run(Commands.TryAgain.make({ accountId })),
   FailedAction: ($, { error }) => $.evolve({ error }),
+  FailedChange: ($, { chatId, before, error }) => {
+    const network = networkOfChat($.model, chatId)
+    return $.evolve({
+      error,
+      faces: faces =>
+        mapLines(faces, chatId, lines =>
+          before.reduce(
+            (all: ReadonlyArray<ChatLine>, line) => putBack(all, line, network),
+            lines,
+          ),
+        ),
+    })
+  },
+  FailedPinMessage: ($, { chatId, messageId, pinned, error }) => {
+    const { model } = $
+    const next = $.evolve({
+      error,
+      faces: faces =>
+        mapLines(faces, chatId, lines =>
+          lines.map(line =>
+            line.id === messageId ? { ...line, pinned: !pinned } : line,
+          ),
+        ),
+    })
+    return model.fixturePreview || model.selectedAccountId === ''
+      ? next
+      : next.run(
+          Commands.LoadPinned.make({
+            accountId: model.selectedAccountId,
+            chatId,
+          }),
+        )
+  },
   ClickedPinMessage: ($, { chatId, messageId, pinned }) => {
     const { model } = $
     const line = lineIn(model, chatId, messageId)

@@ -19,8 +19,10 @@ import { Command, type Component, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import type { ChatLine, LiveEvent, StoredFace } from './chatFace'
+import type { Chat } from './generated/core'
 import { type Model, customEmojiShown, isServerId, lineIn } from './main'
 import { Message } from './message'
+import { canInChat, networkOfChat, selectedNetwork } from './networks'
 import {
   EXPLANATION_MAX,
   type Poll,
@@ -46,8 +48,6 @@ import {
   withPending,
   withoutVote,
 } from './poll'
-import type { Chat } from './generated/core'
-import { canInChat, selectedNetwork } from './networks'
 import { richText } from './richText'
 import { desktopFailure, lineFrom, sendPoll, stopPoll, vote } from './telegram'
 
@@ -321,7 +321,9 @@ export const pollUpdates = {
         $.evolve({
           headerMenuOpen: false,
           autoDeleteOpen: false,
-          polls: polls => ({ ...polls, draft: Option.some(newDraft(chatId, selectedNetwork($.model))),
+          polls: polls => ({
+            ...polls,
+            draft: Option.some(newDraft(chatId, selectedNetwork($.model))),
           }),
         }),
     }),
@@ -611,7 +613,9 @@ export const pollView = (
   const ticked = model.polls.ticked[pollKey(chatId, messageId)] ?? []
   // A poll still on its way, or a fixture's, cannot take votes yet.
   const sent =
-    model.fixturePreview || (isServerId(messageId) && line.sending !== true)
+    model.fixturePreview ||
+    (isServerId(messageId, networkOfChat(model, chatId)) &&
+      line.sending !== true)
   const open = canVote(poll) && sent
   const results = showsResults(poll)
   const answered = voted(poll) || poll.closed
@@ -854,44 +858,42 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
               ? 'You have added the most options.'
               : `You can add ${left} more option${left === 1 ? '' : 's'}.`,
           ),
-        h.div
-          .class('mt-3 flex flex-col')
-          .children(
-            ...rules.settings.map(setting =>
-              settingRow(
-                SETTING_LABEL[setting],
-                draft[setting],
-                setting === 'multiple' && draft.quiz,
-                Message.ToggledPollSetting({ setting }),
-                h,
-              ),
+        h.div.class('mt-3 flex flex-col').children(
+          ...rules.settings.map(setting =>
+            settingRow(
+              SETTING_LABEL[setting],
+              draft[setting],
+              setting === 'multiple' && draft.quiz,
+              Message.ToggledPollSetting({ setting }),
+              h,
             ),
-            rules.durations.length < 2
-              ? null
-              : h.label
-                  .key('duration')
-                  .class('flex items-center gap-3 px-1 py-2 text-[15px]')
-                  .children(
-                    h.span.class('min-w-0 flex-1').children('Ends after'),
-                    h.select
-                      .class(
-                        'rounded-lg border-2 border-tg-border bg-tg-panel px-2 py-1.5 text-[15px] text-tg-text outline-none focus:border-tg-primary',
-                      )
-                      .attr('aria-label', 'Ends after')
-                      .value(String(draft.duration))
-                      .on('change', ({ value }) =>
-                        Message.ChosePollDuration({ seconds: Number(value) }),
-                      )
-                      .children(
-                        ...rules.durations.map(seconds =>
-                          h.option
-                            .key(String(seconds))
-                            .attr('value', String(seconds))
-                            .children(durationLabel(seconds)),
-                        ),
-                      ),
-                  ),
           ),
+          rules.durations.length < 2
+            ? null
+            : h.label
+                .key('duration')
+                .class('flex items-center gap-3 px-1 py-2 text-[15px]')
+                .children(
+                  h.span.class('min-w-0 flex-1').children('Ends after'),
+                  h.select
+                    .class(
+                      'rounded-lg border-2 border-tg-border bg-tg-panel px-2 py-1.5 text-[15px] text-tg-text outline-none focus:border-tg-primary',
+                    )
+                    .attr('aria-label', 'Ends after')
+                    .value(String(draft.duration))
+                    .on('change', ({ value }) =>
+                      Message.ChosePollDuration({ seconds: Number(value) }),
+                    )
+                    .children(
+                      ...rules.durations.map(seconds =>
+                        h.option
+                          .key(String(seconds))
+                          .attr('value', String(seconds))
+                          .children(durationLabel(seconds)),
+                      ),
+                    ),
+                ),
+        ),
         draft.quiz
           ? h.div
               .key('quiz')

@@ -1,11 +1,11 @@
 //! The mock driven through the trait and `Peer`, as the scenarios do.
 
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crm_chat_core::{
     AuthStep, ChatKind, ChatPreview, Connection, Contact, Degrees, LiveEvent, LivePoint, MediaKind,
-    NewLocation, PushAddress, Receipt, SendOptions,
+    Message, NewLocation, PushAddress, Receipt, SendOptions, Sending,
 };
 use crm_chat_network::peer::{Conversation, Peer};
 use crm_chat_network::{
@@ -66,6 +66,19 @@ async fn row(network: &MockNetwork, chat_id: &str) -> ChatPreview {
         .unwrap_or_else(|| panic!("{chat_id} is listed"))
 }
 
+/// Waits until nothing A sent there is on its way, as a network takes a
+/// moment, and answers A's history.
+async fn settled(network: &MockNetwork, chat_id: &str) -> Vec<Message> {
+    for _ in 0..100 {
+        let messages = network.messages(A, chat_id, None).await.expect("history");
+        if messages.iter().all(|m| m.sending != Some(Sending::Pending)) {
+            return messages;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("a message is on its way for ever");
+}
+
 async fn read_chat(network: &MockNetwork, chat_id: &str) {
     let messages = network.messages(A, chat_id, None).await.expect("history");
     let ids: Vec<String> = messages.iter().map(|m| m.id.clone()).collect();
@@ -114,6 +127,7 @@ async fn unread_rises_with_each_message_and_clears_when_read_here() {
         .send_message(A, DIRECT, "mine", None, &SendOptions::default())
         .await
         .expect("sent");
+    settled(&network, DIRECT).await;
     b.react(&Conversation::Direct, "mine", "👍", true)
         .await
         .expect("reacted");
@@ -183,6 +197,9 @@ async fn receipts_go_sent_then_delivered_then_read() {
         .send_message(A, DIRECT, "tick 3", None, &SendOptions::default())
         .await
         .expect("sent");
+    assert_eq!(sent.sending, Some(Sending::Pending), "not with it yet");
+    let taken = settled(&network, DIRECT).await;
+    let sent = taken.last().expect("one");
     assert!(sent.sending.is_none(), "the network took it");
     assert_eq!(row(&network, DIRECT).await.receipt, Receipt::Sent);
     b.go_online().await.expect("online");
@@ -193,6 +210,7 @@ async fn receipts_go_sent_then_delivered_then_read() {
         .send_message(A, DIRECT, "batch", None, &SendOptions::default())
         .await
         .expect("sent");
+    settled(&network, DIRECT).await;
     b.read(&Conversation::Direct).await.expect("read");
     let preview = row(&network, DIRECT).await;
     assert_eq!(preview.receipt, Receipt::Read);
@@ -863,6 +881,7 @@ async fn the_control_port_drives_the_other_side() {
         .send_message(A, DIRECT, "**strong** words", None, &SendOptions::default())
         .await
         .expect("sent");
+    settled(&network, DIRECT).await;
     let (_, view) = call(port, "/peer/b/view", json!({ "chat": "direct" })).await;
     let messages = view["ok"]["messages"].as_array().expect("messages");
     let last = messages.last().expect("one");
@@ -1002,7 +1021,10 @@ async fn a_pasted_session_logs_in_or_says_what_is_wrong() {
     };
     let missing = paste("p", r#"{"mock_session":"live"}"#).await;
     let missing = missing.expect_err("no user").to_string();
-    assert!(missing.starts_with("Missing or expired: mock_user."), "{missing}");
+    assert!(
+        missing.starts_with("Missing or expired: mock_user."),
+        "{missing}"
+    );
     let ended = paste("p", "mock_session=ended; mock_user=a").await;
     let ended = ended.expect_err("refused").to_string();
     assert!(ended.contains("did not accept this session"), "{ended}");
@@ -1098,6 +1120,7 @@ async fn a_place_goes_both_ways_and_nowhere_is_refused() {
         .send_location(A, DIRECT, &well, &SendOptions::default())
         .await
         .expect("sent");
+    settled(&network, DIRECT).await;
     let at_b = network
         .peer_b()
         .received(&Conversation::Direct)
@@ -1145,6 +1168,7 @@ async fn a_live_location_moves_until_it_is_stopped_or_over() {
         .start_live_location(A, DIRECT, &at(1.0, 2.0), 900)
         .await
         .expect("started");
+    settled(&network, DIRECT).await;
     let shares = network.live_shares(A).await.expect("listed");
     assert_eq!(shares.len(), 1);
     let share = &shares[0];
@@ -1177,6 +1201,7 @@ async fn contacts_are_listed_sent_and_lead_to_their_chat() {
         .send_contact(A, DIRECT, &contacts[1], &SendOptions::default())
         .await
         .expect("sent");
+    settled(&network, DIRECT).await;
     let seen = network
         .peer_b()
         .received(&Conversation::Direct)
@@ -1218,4 +1243,248 @@ fn the_first_way_to_log_in_is_the_posed_networks() {
         assert_eq!(mock.login_kinds().first(), Some(&first), "{network:?}");
         let _ = std::fs::remove_dir_all(root);
     }
+}
+
+/// What a posed network's client does with a send: the answer, then what the
+/// page heard before it and after.
+struct Sent {
+    answer: crm_chat_network::Result<Message>,
+    before: Vec<LiveEvent>,
+    after: Vec<LiveEvent>,
+}
+
+/// The events of A's own messages; the chat list's are not looked at.
+async fn told(network: &MockNetwork) -> Vec<LiveEvent> {
+    network
+        .updates(A, false)
+        .await
+        .expect("events")
+        .into_iter()
+        .filter(|event| {
+            matches!(
+                event,
+                LiveEvent::Message { .. } | LiveEvent::Sent { .. } | LiveEvent::SendFailed { .. }
+            )
+        })
+        .collect()
+}
+
+async fn sent_as(network: &MockNetwork, text: &str) -> Sent {
+    let options = SendOptions::default();
+    let answer = network.send_message(A, DIRECT, text, None, &options).await;
+    let before = told(network).await;
+    settled(network, DIRECT).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let after = told(network).await;
+    Sent {
+        answer,
+        before,
+        after,
+    }
+}
+
+async fn posed(name: &str, pose: crm_chat_core::Network) -> MockNetwork {
+    let network = MockNetwork::posing_as(root(name), pose);
+    fast(&network);
+    network.restore().await.expect("restored");
+    let _ = network.updates(A, true).await.expect("first");
+    network
+}
+
+/// Old id and message of the one event, a `Sent` or a `SendFailed`.
+fn settles(events: &[LiveEvent]) -> (&str, &Message) {
+    match events {
+        [LiveEvent::Sent {
+            old_id, message, ..
+        }
+        | LiveEvent::SendFailed {
+            old_id, message, ..
+        }] => (old_id, message),
+        other => panic!("one event that settles it: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_send_goes_as_the_posed_networks_client_has_it() {
+    use crm_chat_core::Network as N;
+    for pose in [
+        N::Telegram,
+        N::TikTok,
+        N::WhatsApp,
+        N::Messenger,
+        N::Instagram,
+        N::Discord,
+        N::GoogleMessages,
+        N::Slack,
+    ] {
+        let network = posed("sends", pose).await;
+        let sent = sent_as(&network, "hello").await;
+        let answer = sent.answer.expect("sent");
+        let last = settled(&network, DIRECT).await.pop().expect("one");
+        assert_eq!((last.text.as_str(), &last.sending), ("hello", &None));
+        let waits = answer.sending == Some(Sending::Pending);
+        match pose {
+            N::Telegram | N::TikTok => {
+                assert!(waits && sent.before.is_empty(), "{pose:?}");
+                let (old, message) = settles(&sent.after);
+                assert_eq!((old, &message.id), (answer.id.as_str(), &last.id));
+                assert_ne!(answer.id, last.id, "{pose:?}: it gets another id");
+            }
+            N::WhatsApp => {
+                assert!(waits && sent.before.is_empty());
+                assert_eq!(settles(&sent.after).0, last.id);
+                assert_eq!(answer.id, last.id);
+            }
+            N::GoogleMessages => {
+                assert!(waits);
+                assert_ne!(settles(&sent.before).0, last.id);
+                assert_eq!(settles(&sent.after).0, last.id);
+                assert_eq!(answer.id, last.id);
+            }
+            _ => {
+                assert!(!waits && sent.after.is_empty(), "{pose:?}");
+                assert_eq!(answer.id, last.id, "{pose:?}");
+                match (pose, sent.before.as_slice()) {
+                    (N::Messenger, []) => {}
+                    (N::Discord, [LiveEvent::Message { message, .. }]) => {
+                        assert_eq!(message.id, last.id);
+                    }
+                    (N::Instagram, before) => assert_eq!(settles(before).0, last.id),
+                    (N::Slack, before) => assert!(settles(before).0.starts_with("local-")),
+                    (_, before) => panic!("{pose:?}: {before:?}"),
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_refused_send_fails_once_and_can_be_sent_again() {
+    use crm_chat_core::Network as N;
+    for pose in [N::Telegram, N::TikTok, N::Slack] {
+        let network = posed("refused", pose).await;
+        network
+            .write(|state| {
+                state.rt.refusals = ["Too long".to_owned()].into();
+                Ok(())
+            })
+            .expect("set");
+        let sent = sent_as(&network, "no").await;
+        let answer = sent.answer.expect("answered");
+        let events = [sent.before, sent.after].concat();
+        let (old, message) = settles(&events);
+        assert_eq!(old, answer.id, "{pose:?}: the one answered");
+        assert_eq!(
+            message.sending,
+            Some(Sending::Failed {
+                error: "Too long".into(),
+                retry: true
+            })
+        );
+        let failed = settled(&network, DIRECT).await.pop().expect("one");
+        assert_eq!(failed.id, message.id, "{pose:?}: history has it too");
+        let at_b = network.peer_b().received(&Conversation::Direct).await;
+        assert!(at_b.expect("seen").iter().all(|m| m.text != "no"));
+
+        network
+            .resending()
+            .expect("resends")
+            .resend(A, DIRECT, std::slice::from_ref(&failed.id))
+            .await
+            .expect("sent again");
+        let all = settled(&network, DIRECT).await;
+        let same: Vec<&Message> = all.iter().filter(|m| m.text == "no").collect();
+        assert_eq!(same.len(), 1, "{pose:?}: once");
+        assert!(same[0].sending.is_none() && same[0].id != failed.id);
+        let at_b = network.peer_b().received(&Conversation::Direct).await;
+        let got = at_b
+            .expect("seen")
+            .iter()
+            .filter(|m| m.text == "no")
+            .count();
+        assert_eq!(got, 1);
+    }
+}
+
+#[tokio::test]
+async fn where_a_refusal_is_the_sends_error_there_is_no_message() {
+    use crm_chat_core::Network as N;
+    // Telegram too can say no at once.
+    for pose in [N::Messenger, N::Instagram, N::Discord, N::Telegram] {
+        let network = posed("said-no", pose).await;
+        network
+            .write(|state| {
+                state.rt.refusals = ["Not allowed".to_owned()].into();
+                state.rt.refuses_at_once = pose == N::Telegram;
+                Ok(())
+            })
+            .expect("set");
+        let sent = sent_as(&network, "no").await;
+        assert_eq!(sent.answer.expect_err("refused").to_string(), "Not allowed");
+        assert!(sent.before.is_empty() && sent.after.is_empty(), "{pose:?}");
+        let all = settled(&network, DIRECT).await;
+        assert!(all.iter().all(|m| m.text != "no"));
+        // The next one goes.
+        sent_as(&network, "yes").await.answer.expect("sent");
+    }
+}
+
+#[tokio::test]
+async fn a_refused_message_can_be_deleted() {
+    let network = posed("refused-gone", crm_chat_core::Network::Telegram).await;
+    network
+        .write(|state| {
+            state.rt.refusals = ["Too long".to_owned()].into();
+            Ok(())
+        })
+        .expect("set");
+    let _ = sent_as(&network, "no").await;
+    let failed = settled(&network, DIRECT).await.pop().expect("one");
+    network
+        .deletes()
+        .expect("deletes")
+        .delete_messages(A, DIRECT, std::slice::from_ref(&failed.id), true)
+        .await
+        .expect("deleted");
+    let all = settled(&network, DIRECT).await;
+    assert!(all.iter().all(|m| m.text != "no"));
+}
+
+#[tokio::test]
+async fn a_refused_change_changes_nothing() {
+    let network = online("refused-changes").await;
+    let options = SendOptions::default();
+    network
+        .send_message(A, DIRECT, "as it was", None, &options)
+        .await
+        .expect("sent");
+    let before = settled(&network, DIRECT).await;
+    let id = before.last().expect("one").id.clone();
+    network
+        .write(|state| {
+            for what in ["edit", "delete", "pin", "react"] {
+                state
+                    .rt
+                    .refused
+                    .push_back((what.into(), format!("no {what}")));
+            }
+            Ok(())
+        })
+        .expect("set");
+    let edits = network.edits().expect("edits");
+    let refused = edits.edit_message(A, DIRECT, &id, "changed").await;
+    assert_eq!(refused.expect_err("refused").to_string(), "no edit");
+    let ids = std::slice::from_ref(&id);
+    let deletes = network.deletes().expect("deletes");
+    assert!(deletes.delete_messages(A, DIRECT, ids, true).await.is_err());
+    let pins = network.message_pins().expect("pins");
+    assert!(pins.set_message_pinned(A, DIRECT, &id, true).await.is_err());
+    assert!(network.react(A, DIRECT, &id, "👍", true).await.is_err());
+    assert_eq!(settled(&network, DIRECT).await, before);
+    // Each once.
+    network.react(A, DIRECT, &id, "👍", true).await.expect("ok");
+    edits
+        .edit_message(A, DIRECT, &id, "changed")
+        .await
+        .expect("ok");
 }

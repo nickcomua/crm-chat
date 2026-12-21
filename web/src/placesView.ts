@@ -17,7 +17,13 @@ import * as Queue from 'effect/Queue'
 import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import { Command, type Component, Mount, Subscription, type View } from 'effect/ui'
+import {
+  Command,
+  type Component,
+  Mount,
+  Subscription,
+  type View,
+} from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import type { ChatLine, LiveEvent } from './chatFace'
@@ -26,7 +32,7 @@ import type { Chat } from './generated/core'
 import { type Model, isServerId, lineIn } from './main'
 import { ShowMap } from './map'
 import { Message } from './message'
-import { accountOfChat, can, canInChat } from './networks'
+import { accountOfChat, can, canInChat, networkOfChat } from './networks'
 import {
   LIVE_TIMES,
   LivePoint,
@@ -380,10 +386,7 @@ export const placesUpdates = ({ sentLine }: PlacesSteps) => ({
           error: '',
         })).run(LocateDevice.make({ purpose: 'Live', seconds }))
   },
-  SharedLive: (
-    $: Step,
-    { accountId, chatId, line }: Of<'SharedLive'>,
-  ): Step =>
+  SharedLive: ($: Step, { accountId, chatId, line }: Of<'SharedLive'>): Step =>
     // The client lists it a moment after it is sent.
     sentLine($, chatId, line).run(LoadShares.make({ accountId, wait: 1_000 })),
   ClosedLocationPicker: closePicker,
@@ -415,10 +418,7 @@ export const placesUpdates = ({ sentLine }: PlacesSteps) => ({
         ...new Set(sharesNow($.model.places).map(share => share.accountId)),
       ].map(accountId => MoveLive.make({ accountId, point })),
     ),
-  LoadedShares: (
-    $: Step,
-    { accountId, shares }: Of<'LoadedShares'>,
-  ): Step => {
+  LoadedShares: ($: Step, { accountId, shares }: Of<'LoadedShares'>): Step => {
     const { model } = $
     const account = model.accounts.find(item => item.id === accountId)
     const before = model.places.shares[accountId] ?? []
@@ -454,8 +454,7 @@ export const placesUpdates = ({ sentLine }: PlacesSteps) => ({
           shares: {
             ...places.shares,
             [accountId]: (places.shares[accountId] ?? []).filter(
-              share =>
-                share.chatId !== chatId || share.messageId !== messageId,
+              share => share.chatId !== chatId || share.messageId !== messageId,
             ),
           },
         }),
@@ -472,10 +471,7 @@ export const placesUpdates = ({ sentLine }: PlacesSteps) => ({
       : next.run(StopLive.make({ accountId, chatId, messageId }))
   },
   // Still shared, then: the bar comes back with why.
-  FailedStopLive: (
-    $: Step,
-    { accountId, error }: Of<'FailedStopLive'>,
-  ): Step =>
+  FailedStopLive: ($: Step, { accountId, error }: Of<'FailedStopLive'>): Step =>
     $.evolve({ notice: `Could not stop sharing: ${error}` }).run(
       LoadShares.make({ accountId, wait: 0 }),
     ),
@@ -542,8 +538,7 @@ const CLOCK_EVERY = '15 seconds'
 const openLines = (model: Model): ReadonlyArray<ChatLine> =>
   Option.match(model.maybeOpenChatId, {
     onNone: () => [],
-    onSome: chatId =>
-      model.faces.find(face => face.id === chatId)?.lines ?? [],
+    onSome: chatId => model.faces.find(face => face.id === chatId)?.lines ?? [],
   })
 
 const now = () => Math.floor(Date.now() / 1000)
@@ -702,11 +697,7 @@ const drawnMap = (live: boolean, h: Html.H<Message>) =>
     )
 
 /** This account shares this live location from here, now. */
-const sharedHere = (
-  model: Model,
-  chatId: string,
-  messageId: string,
-): boolean =>
+const sharedHere = (model: Model, chatId: string, messageId: string): boolean =>
   sharesNow(model.places).some(
     share => share.chatId === chatId && share.messageId === messageId,
   )
@@ -1065,7 +1056,8 @@ export const locationMap = (model: Model, h: Html.H<Message>) => {
   if (line === undefined || place === undefined) {
     return null
   }
-  const sent = model.fixturePreview || isServerId(messageId)
+  const sent =
+    model.fixturePreview || isServerId(messageId, networkOfChat(model, chatId))
   return h.div.class(dialogBackdrop).children(
     h.div
       .class(dialogClass)

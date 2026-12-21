@@ -41,8 +41,13 @@
 //!   "Test pack"; `**bold**`, `__italic__`, `~~strike~~`, `||spoiler||` and
 //!   `` `code` `` are parsed into entities; `@a` mentions A.
 //! - A's chat ids are `<account>:<key>`, `~t<n>` for a forum topic,
-//!   `~c<post>` for a channel post's comments; message ids are numbers per
-//!   chat in the order the network took them.
+//!   `~c<post>` for a channel post's comments. The world numbers a chat's
+//!   messages in the order the network took them; the page sees ids that
+//!   look like the posed network's (`manners`): in order for Telegram only.
+//! - Sends go as with the posed network's client (`manners::Sends`): the
+//!   id may change once the network has the message, and what the page
+//!   hears of it may come before the answer, after it, or not at all.
+//!   `/world/refuse_send` has the network refuse the next ones.
 //! - Unread: messages from others above the read mark (the network's, or
 //!   this device's in ghost mode) that are not deleted. A's own messages
 //!   never count. `mark_read` takes the highest id given.
@@ -121,6 +126,8 @@
 //! | `sample` | `{kind}` | `{name, mime, size, sha256, duration, data}` (base64) |
 //! | `link` | `{chat, kind: "public"\|"post"\|"invite"\|"broken"}` | the URL |
 //! | `membership` | `{chat, user?: "a", member: bool}` | `{}` |
+//! | `refuse_send` | `{times?: 1, error?, atOnce?: false}` | `{}`: the network says no to A's next `times` sends; `atOnce`: as an error of the send, whichever network it is |
+//! | `refuse` | `{what: "edit"\|"delete"\|"pin"\|"react", error?}` | `{}`: the same for A's next edit, deletion, pin or reaction |
 //! | `protect` | `{chat, on?: true}` | `{}`: the chat's messages may not be forwarded |
 //! | `login` | | the logins under way (QR links), the code, the password |
 //! | `approve_qr` | `{link?}` | `{}` |
@@ -190,6 +197,7 @@
 mod contacts;
 mod control;
 pub mod format;
+mod manners;
 mod network;
 mod peer;
 pub mod people;
@@ -211,7 +219,7 @@ pub const PROTOCOL: &str = "\
 crm-chat mock network: control port (test only)
 POST /world/<op> or /peer/<b|elsewhere|c>/<op> with a JSON body; answers {\"ok\": ...} or {\"error\": ...}.
 chat: \"direct\" | {\"group\": t} | {\"channel\": t} | \"notes\" | {\"topic\": {\"forum\": f, \"topic\": t}} | {\"comments\": {\"channel\": c, \"post\": p}}
-world: reset settings state seed_history protect clock offline lose_network network_back require_action action_done push pushes file sample link membership login approve_qr login_page_done tap_emoji end_session notices capabilities save shutdown
+world: reset settings state seed_history protect clock offline lose_network network_back require_action action_done push pushes file sample link membership refuse_send refuse login approve_qr login_page_done tap_emoji end_session notices capabilities save shutdown
 peer: send send_mentioning_a send_media send_album send_sticker send_poll send_location send_contact start_live move_live stop_live vote retract_vote close_poll forward reply edit delete react pin open_content read typing go_offline go_online push_to_a view chats change_chat approve_qr end_session relate person people_asking post_story add_post add_photo story_views
 login window: GET /login, GET /logged-in
 Full description: crates/mock-network/src/lib.rs and docs/plans/network-contract.md, \"The mock network\".

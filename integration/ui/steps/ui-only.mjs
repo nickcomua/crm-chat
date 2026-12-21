@@ -164,6 +164,8 @@ const decodePng = bytes => {
 const recordButton = w => w.page.getByRole('button', { name: /^Record (voice|video) message$/ })
 
 const bubbleWith = (w, text) => bubbleWhere(w, m => m.text === text || m.all.includes(text))
+/** As bubbleWith, once the network has it: a message on its way has no menu or id to act on. */
+const sentWith = (w, text) => bubbleWhere(w, m => m.id != null && (m.text === text || m.all.includes(text)))
 
 const rowOfB = async w => {
   await w.back()
@@ -348,7 +350,7 @@ export const uiOnly = [
   [
     /^A selects "([^"]*)" and "([^"]*)"$/u,
     async (w, a) => {
-      const first = await bubbleWith(w, a.text(0))
+      const first = await sentWith(w, a.text(0))
       await w.messageMenu(first.id)
       await w.choose('Select')
       const second = await bubbleWith(w, a.text(1))
@@ -373,7 +375,7 @@ export const uiOnly = [
     /^A chooses (Edit|Reply) on "([^"]*)"$/u,
     async (w, a) => {
       const text = a.text(1).replace(/\*\*/g, '')
-      const bubble = await bubbleWith(w, text)
+      const bubble = await sentWith(w, text)
       if (bubble === undefined) {
         const seen = (await w.thread()).messages.slice(-4).map(m => ({ text: m.text, all: m.all, delivery: m.delivery }))
         throw new Error(`no bubble with "${text}" in the open chat; its newest show ${JSON.stringify(seen)}`)
@@ -486,7 +488,7 @@ export const uiOnly = [
     if (!w.page.touch) throw new Skip('no touch screen in this shell')
     const text = a.text(1)
     if (text !== '') {
-      const box = await w.bubbleLocator((await bubbleWhere(w, m => m.text === text)).id).locator('.tg-bubble').first().boundingBox()
+      const box = await w.bubbleLocator((await bubbleWhere(w, m => m.id != null && m.text === text)).id).locator('.tg-bubble').first().boundingBox()
       const y = box.y + box.height / 2
       await w.page.swipe(box.x + box.width - 10, y, box.x + box.width - 140, y)
       return
@@ -552,13 +554,13 @@ export const uiOnly = [
   [/^A opens its Forwarded from$/u, async w => w.page.locator('.tg-forwarded').last().click()],
   [/^A opens the Forwarded from of "([^"]*)" in A's own notes$/u, async (w, a) => {
     await w.open({ kind: 'notes' })
-    const bubble = await bubbleWith(w, a.text(0))
+    const bubble = await sentWith(w, a.text(0))
     await w.bubbleLocator(bubble.id).locator('.tg-forwarded').click()
   }],
   [/^A is told "([^"]*)"$/u, async (w, a) => eventually(DEFAULT, async () => (await w.pageText()).includes(a.text(0)), `A is told ${a.text(0)}`)],
   [/^A opens the Details of (.+)$/u, async (w, a) => {
     const msg = parseMsg(a.text(0))
-    const bubble = msg.text !== undefined ? await bubbleWith(w, msg.text) : await bubbleWhere(w, m => !m.mine && m.media.includes('photo'))
+    const bubble = msg.text !== undefined ? await sentWith(w, msg.text) : await bubbleWhere(w, m => m.id != null && !m.mine && m.media.includes('photo'))
     if (bubble === undefined) throw new Error(`no ${showMsg(msg)}`)
     await w.messageMenu(bubble.id)
     await w.choose('Details')
@@ -585,11 +587,27 @@ export const uiOnly = [
   [/^A types "([^"]*)" and presses Send$/u, async (w, a) => (await w.type(a.text(0)), w.page.getByRole('button', { name: 'Send', exact: true }).click())],
   [/^A types "([^"]*)" and taps Send$/u, async (w, a) => (await w.type(a.text(0)), w.page.getByRole('button', { name: 'Send', exact: true }).click())],
   [/^A types "([^"]*)" and presses Enter$/u, async (w, a) => (await w.type(a.text(0)), w.page.press('Enter'))],
+  [/^A presses Enter in the message field$/u, async w => (await w.page.locator('[role=textbox][aria-label=Message]').click(), await w.page.press('Enter'))],
   [/^A types "([^"]*)" into the message field$/u, async (w, a) => w.type(a.text(0))],
   [/^A types "([^"]*)" and opens Send's menu with a right click$/u, async (w, a) => (await w.type(a.text(0)), w.page.getByRole('button', { name: 'Send', exact: true }).rightClick())],
   [/^the menu offers Send without sound and Schedule message$/u, async w => {
     await w.entry('Send without sound').waitFor({ timeout: DEFAULT })
     await w.entry('Schedule message').waitFor({ timeout: DEFAULT })
+  }],
+  // Refused sends.
+  [/^the network refuses A's next message$/u, async w => w.world('refuse_send', { error: 'The network said no' })],
+  [/^the network refuses A's next message at once$/u, async w => w.world('refuse_send', { error: 'The network said no', atOnce: true })],
+  [/^the network refuses A's next (edit|deletion|pin|reaction)$/u, async (w, a) =>
+    w.world('refuse', { what: { edit: 'edit', deletion: 'delete', pin: 'pin', reaction: 'react' }[a.text(0)], error: 'The network said no' })],
+  [/^the page says the network said no$/u, async w => eventually(DEFAULT, async () => (await w.pageText()).includes('The network said no'), 'the page says why')],
+  [/^"([^"]*)" is marked failed$/u, async (w, a) => eventually(DEFAULT, async () => {
+    const bubble = await bubbleWith(w, a.text(0))
+    return bubble?.failed === true && bubble.delivery !== 'Sending' ? true : { seen: bubble }
+  }, `${a.text(0)} is marked failed`)],
+  [/^A chooses (Retry|Delete) under "([^"]*)"$/u, async (w, a) => {
+    // Unsent, it has no network id: found by its text.
+    const name = a.text(0) === 'Retry' ? 'Retry sending' : 'Delete unsent message'
+    await w.page.locator('.tg-open-chat .tg-message').filter({ hasText: a.text(1) }).last().getByRole('button', { name, exact: true }).click()
   }],
   [/^the message field has the focus$/u, async w => eventually(DEFAULT, () => fieldFocused(w), 'the field has the focus')],
   [/^the phone's keyboard is open$/u, skipOn(['web', 'desktop'], 'only a phone has a keyboard on screen')],
@@ -825,7 +843,7 @@ export const uiOnly = [
   [/^the channel shows "([^"]*)" with "1 comment" once A has commented$/u, async (w, a) => {
     // A comments on the post (its comments opened from the post, as
     // before), comes back, and the post counts that comment.
-    const post = await bubbleWith(w, a.text(0))
+    const post = await sentWith(w, a.text(0))
     if (post === undefined) throw new Error(`no post ${a.text(0)} in the open chat`)
     await w.bubbleLocator(post.id).getByRole('button', { name: /comment/i }).first().click()
     // The comments, not the channel, before A writes.

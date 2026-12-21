@@ -623,6 +623,20 @@ account C (`third()`), all acting on one world. The crate documentation
   while lost or paused are `Pending`, seen by nobody else, and go
   out once (`LiveEvent::Sent`) when the network comes back
   (`network_changed`, `/world/network_back`).
+- Sends (`src/manners.rs`): as the client of the network it poses as, so
+  the page cannot lean on one network's habits. Telegram and TikTok answer
+  `Pending` under a temporary id and `Sent` brings the network's, about
+  60 ms later; WhatsApp the same with one id; Messenger answers sent and
+  says nothing more; Discord and Instagram echo the message before the
+  answer; the `account-kit` networks tell `Sent` (from a `local-` id)
+  before the answer, and Google Messages then once more. Message ids have
+  the posed network's look: only Telegram's are in order. Another device of
+  A's, and B, see a message only once the network has it.
+- Refusals: `/world/refuse_send` has the network say no to A's next
+  sends: an error of the send with Messenger, Instagram and Discord, else a
+  message marked failed (`SendFailed`), which `Resend` sends again.
+  `/world/refuse` does so to an edit, a deletion, a pin or a reaction,
+  which the page then puts back as it was.
 - Push: while A's session is closed and has an address, a new message in
   an unmuted chat makes a `message` push carrying that chat's
   notification; a read, edit or delete elsewhere makes an `update` push
@@ -660,6 +674,7 @@ A chat is `"direct"` (default), `{"group": title}`, `{"channel": title}`,
 - World: `reset`, `state`, `settings` (`pollMs`, `connectMs`, `qrSeconds`,
   `page`, `code`, `password`), `seed_history`, `clock` (`set`, `advance`),
   `offline` (B or C), `lose_network`, `network_back`,
+  `refuse_send` (`times`, `error`, `atOnce`), `refuse` (`what`, `error`),
   `require_action` (`text`, `page`), `action_done`, `push`, `pushes`
   (long-poll after a sequence number), `file` (path, size, SHA-256),
   `sample`, `link` (public, post, invite, broken), `membership`,
@@ -875,20 +890,17 @@ Fixed while wiring it (they failed at first):
   `Url` entities, a camera-sized sample photo.
 
 What fails, by cause, after the scenario and sandbox fixes
-(`integration/ui/known-gaps.json` has each, with the step and the error; all
-`flaky:` since 2026-12-21, when round videos on Linux, big videos on Linux,
-a sent video's still and the album's count were fixed). The
+(`integration/ui/known-gaps.json` has each, with the step and the error;
+none since 2026-12-21). The
 rest of the first run's 83 were fixed in the app, the mock or the steps
 (message requests, the hidden forward, big-file progress, Go to first
 message, ghost mode's read, the player, the viewer's video controls, the
 round video's edge and full screen, and others), or the steps were bound.
 
-- **WebKitGTK media under load (`flaky:`):** a voice message switched or
-  paused just after it starts can deadlock GStreamer (the oggdemux thread
-  waits on the main thread in `handleStreamCollectionMessage` while the
-  main thread's decodebin3 state change waits on that thread's pad lock),
-  freezing the web process: the player's Previous and Next, One thing
-  plays, and now and then Sending a video.
+- **WebKitGTK media (fixed in the page):** a video or voice message closed,
+  switched or stopped while its file was just opening froze the web process.
+  `web/src/mediaOpening.ts` and `silent` in `web/src/webKitGtk.ts` avoid it
+  (`messaging-features.md`), and no scenario is a known gap any more.
 
 The computer the desktop app is tested on has no camera: the steps give its
 page a made-up one (`giveCamera` in `integration/driver.mjs`), except where

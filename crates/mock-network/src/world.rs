@@ -27,6 +27,7 @@ use crm_chat_network::{notices, renewal, Error, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::format;
+use crate::manners::{self, Sends};
 use crate::samples;
 
 /// User A, the account under test (its sessions are the shell's accounts).
@@ -195,11 +196,16 @@ pub struct Msg {
     /// Destroyed at this time once opened (view-once media).
     pub destroy_at: Option<i32>,
     pub thread: Option<String>,
-    /// Sent while A's network was lost: only A has it, marked sending.
+    /// Sent and not with the network yet: only A's device has it, marked
+    /// sending, under an id of its own (`manners::waiting_id`).
     pub pending: bool,
-    /// A big file still going up: pending until its upload ends.
+    /// Pending until its upload ends or the network answers, and not only
+    /// because A's network is lost.
     #[serde(default)]
     pub uploading: bool,
+    /// Why the network refused it: it stays pending, marked failed.
+    #[serde(default)]
+    pub failed: Option<String>,
     /// For a copy in someone's notes: the chat it was forwarded from.
     pub saved_from: Option<String>,
     pub pinned: bool,
@@ -208,12 +214,10 @@ pub struct Msg {
     pub expires: Option<i32>,
 }
 
-/// The gap between one message id of a chat and the next. Message ids are
-/// opaque to the page except for Telegram's, which the mock poses as by
-/// default: there a server message's id is a multiple of 2^20 (TDLib's
-/// shape) and any other id is a send still under way, with no menu and a
-/// clock for a mark. So the mock numbers messages 2^20, 2·2^20, …, which
-/// every network reads as just an id.
+/// The gap between one message id of a chat and the next, as TDLib's: a
+/// message the server has is a multiple of 2^20, and the ids between are
+/// for sends under way (`manners::waiting_id`). Other networks' ids are made
+/// from these (`manners::shown_id`).
 pub const ID_STEP: u64 = 1 << 20;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -560,6 +564,15 @@ pub struct Runtime {
     pub push_seq: u64,
     /// Pushes to hand to a local HTTP endpoint, after the lock is let go.
     pub deliveries: Vec<(String, String)>,
+    /// Sends the network answers a moment later: account, chat, message.
+    pub going: Vec<(String, String, u64)>,
+    /// The next sends from A's device the network refuses, and why.
+    pub refusals: VecDeque<String>,
+    /// It says so at once, whichever network it is: an error of the send.
+    pub refuses_at_once: bool,
+    /// What else of A's device the network refuses next (`edit`, `delete`,
+    /// `pin`, `react`), and why.
+    pub refused: VecDeque<(String, String)>,
 }
 
 /// Who looks: a user, and for A the session (this device) if any.
@@ -619,6 +632,8 @@ impl Content {
 
 /// The world and the process's own state, behind one lock.
 pub struct State {
+    /// The network the mock poses as.
+    pub pose: crm_chat_core::Network,
     pub root: PathBuf,
     pub world: World,
     pub rt: Runtime,
@@ -645,18 +660,18 @@ pub fn mid(id: &str) -> Result<u64> {
         eprintln!("mock-network: {text}");
         return Err(bad(text));
     }
-    id.parse()
-        .map_err(|_| bad(format!("Not a message id: {id:?}")))
+    manners::known_id(id)
 }
 
 impl State {
     /// The world kept under `root`, or a new one.
-    pub fn load(root: &Path) -> Self {
+    pub fn load(root: &Path, pose: crm_chat_core::Network) -> Self {
         let path = root.join("world.json");
         let world = std::fs::read(&path)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<World>(&bytes).ok());
         let mut state = Self {
+            pose,
             root: root.to_owned(),
             world: World::default(),
             rt: Runtime::default(),
@@ -972,7 +987,8 @@ impl State {
 
     /// Whether `who` sees the message in the chat, or in `thread`.
     pub fn visible(&self, chat: &ChatData, m: &Msg, who: Who, thread: Option<&str>) -> bool {
-        if m.scheduled.is_some() || (m.pending && m.from != who.user) {
+        // On its way from A's device: nobody else has it, A elsewhere neither.
+        if m.scheduled.is_some() || (m.pending && (m.from != who.user || who.account.is_none())) {
             return false;
         }
         if m.hidden_for.contains(who.user) {
@@ -1007,6 +1023,10 @@ impl State {
     }
 
     fn receipt_of(&self, chat: &ChatData, m: &Msg) -> Receipt {
+        // Not with the network: no tick (the page shows its own clock).
+        if m.pending {
+            return Receipt::None;
+        }
         let mut others = chat.others(&m.from).peekable();
         if others.peek().is_none() {
             return Receipt::Read;
@@ -1097,10 +1117,15 @@ impl State {
             muted: member.muted,
             folders: Vec::new(),
             marked_unread: member.marked_unread,
+            // Telegram's ids are in order; the others say up to when
+            // (`crm_chat_core::ReadMark`).
             read_outbox: if read_outbox == 0 {
                 String::new()
-            } else {
+            } else if self.pose == crm_chat_core::Network::Telegram {
                 read_outbox.to_string()
+            } else {
+                let read = chat.messages.iter().rev().find(|m| m.id <= read_outbox);
+                read.map_or_else(String::new, |m| format!("@{}", m.date))
             },
             auto_delete: chat.auto_delete,
             can_delete_for_all: chat.kind == ChatKind::Dialog || chat.owner == who.user,
@@ -1212,6 +1237,11 @@ impl State {
     /// The message as `who` sees it.
     pub fn view_message(&self, chat: &ChatData, m: &Msg, who: Who) -> Message {
         let outgoing = m.from == who.user;
+        // The other side's ids are the world's own.
+        let shown = |id: u64| match who.account {
+            Some(_) => manners::shown_id(self.pose, id),
+            None => id.to_string(),
+        };
         let media = m.media.clone().map(|mut media| {
             media.listened = if outgoing {
                 m.listened.iter().any(|u| u != &m.from) || m.opened.iter().any(|u| u != &m.from)
@@ -1230,7 +1260,7 @@ impl State {
             .reply_to
             .and_then(|id| chat.msg(id))
             .map(|original| Reply {
-                message_id: original.id.to_string(),
+                message_id: shown(original.id),
                 chat_id: String::new(),
                 sender: name_of(&original.from).into(),
                 text: if original.deleted {
@@ -1247,7 +1277,13 @@ impl State {
                 .count() as i32
         });
         Message {
-            id: m.id.to_string(),
+            id: if m.failed.is_some() {
+                manners::failed_id(self.pose, m.id)
+            } else if m.pending && !(m.uploading && self.told_id(m)) {
+                manners::waiting_id(self.pose, m.id)
+            } else {
+                shown(m.id)
+            },
             text: m.text.clone(),
             entities: m.entities.clone(),
             big_emoji: (self.world.emoji_animation != 0
@@ -1263,13 +1299,24 @@ impl State {
             outgoing,
             date: m.date,
             media,
-            sending: m.pending.then_some(Sending::Pending),
+            sending: match &m.failed {
+                Some(error) => Some(Sending::Failed {
+                    error: error.clone(),
+                    retry: Sends::of(self.pose).resends(),
+                }),
+                None => m.pending.then_some(Sending::Pending),
+            },
             sender: Some(Sender {
                 id: format!("user:{}", m.from),
                 name: name_of(&m.from).into(),
             }),
             reply,
-            forward: m.forward.clone(),
+            forward: m.forward.clone().map(|mut forward| {
+                if let Ok(id) = forward.message_id.parse() {
+                    forward.message_id = shown(id);
+                }
+                forward
+            }),
             album: m.album.clone(),
             silent: m.silent,
             edited: m.edited,
@@ -1323,7 +1370,7 @@ impl State {
         let end = match before {
             Some(before) => all
                 .iter()
-                .position(|m| m.id.parse::<u64>().unwrap_or(0) >= before)
+                .position(|m| mid(&m.id).unwrap_or(0) >= before)
                 .unwrap_or(all.len()),
             None => all.len(),
         };
@@ -1359,6 +1406,7 @@ impl State {
             .collect();
         for account in accounts {
             if let Some(event) = make(self, &account) {
+                let event = manners::dressed(self.pose, event);
                 if let Some(rt) = self.rt.sessions.get_mut(&account) {
                     rt.queue.push_back(event);
                 }
@@ -1559,10 +1607,17 @@ impl State {
             self.world.chats.insert(key.into(), chat);
         }
         let now = self.now();
-        let pending = content.uploading
-            || who
-                .account
-                .is_some_and(|account| self.rt.sessions.get(account).is_some_and(|rt| rt.cut()));
+        let sends = who.account.map(|_| Sends::of(self.pose));
+        let cut = who
+            .account
+            .is_some_and(|account| self.rt.sessions.get(account).is_some_and(|rt| rt.cut()));
+        // The network has yet to answer: an upload of its own ends itself.
+        let later = !cut
+            && !content.uploading
+            && content.schedule.is_none()
+            && (sends.is_some_and(Sends::later) || !self.rt.refusals.is_empty() && sends.is_some());
+        let uploading = content.uploading || later;
+        let pending = uploading || cut;
         let chat = self.chat_mut(key)?;
         if !chat.members.contains(&user) {
             return Err(bad(format!("{} is not in this chat", name_of(&user))));
@@ -1571,6 +1626,12 @@ impl State {
         if chat.kind == ChatKind::Channel && chat.owner != user && !comment {
             return Err(bad("You cannot write in this channel"));
         }
+        let at_once = self.rt.refuses_at_once || sends.is_some_and(Sends::refuses_at_once);
+        if later && at_once && !self.rt.refusals.is_empty() {
+            let reason = self.rt.refusals.pop_front().unwrap_or_default();
+            return Err(bad(reason));
+        }
+        let chat = self.chat_mut(key)?;
         if chat.request_for.as_deref() == Some(user.as_str()) {
             chat.request_for = None;
         }
@@ -1606,7 +1667,7 @@ impl State {
             silent: content.silent,
             thread,
             pending,
-            uploading: content.uploading,
+            uploading,
             saved_from: content.saved_from,
             expires,
             ..Msg::default()
@@ -1626,14 +1687,124 @@ impl State {
             }
             return Ok(id);
         }
+        let account = who.account.unwrap_or_default().to_owned();
         if !pending {
             // The answer says that it is sent: no `Sent` follows (the
             // contract of `Network::send_message`; Messenger does so).
             self.deliver(who, key, id);
+            self.tell_first(&account, key, id, sends);
+        } else if later && sends == Some(Sends::Told) {
+            // Refused: said before the answer, which is the failed message.
+            self.refresh(key);
+            self.finish_upload(&account, key, id);
         } else {
             self.refresh(key);
+            if later {
+                self.tell_first(&account, key, id, sends);
+                self.rt.going.push((account, key.to_owned(), id));
+            }
         }
         Ok(id)
+    }
+
+    /// Whether message `m`, on its way, has the network's id already
+    /// (`Sends::ToldThenLater`: the phone has it).
+    fn told_id(&self, m: &Msg) -> bool {
+        Sends::of(self.pose) == Sends::ToldThenLater && m.failed.is_none()
+    }
+
+    /// What the page hears of a send before its answer (`Sends`).
+    fn tell_first(&mut self, account: &str, key: &str, id: u64, sends: Option<Sends>) {
+        match sends {
+            Some(Sends::Told | Sends::ToldThenLater) => {
+                let old = manners::waiting_id(self.pose, id);
+                self.tell_sent(account, key, id, old);
+            }
+            Some(Sends::EchoedAsSent) => {
+                let same = manners::shown_id(self.pose, id);
+                self.tell_sent(account, key, id, same);
+            }
+            Some(Sends::EchoedAsNew) => self.tell_a(|state, acc| {
+                if acc != account {
+                    return None;
+                }
+                let chat = state.world.chats.get(key)?;
+                let m = chat.msg(id)?;
+                let viewer = Who::device(acc);
+                let thread = m.thread.as_deref().filter(|t| t.starts_with('c'));
+                Some(LiveEvent::Message {
+                    chat_id: Self::chat_id(viewer, key, thread),
+                    message: state.view_message(chat, m, viewer),
+                })
+            }),
+            _ => {}
+        }
+    }
+
+    /// The network's no to the next `what` from A's device, if it was told
+    /// to say it (`/world/refuse`).
+    pub fn refuse(&mut self, what: &str) -> Result<()> {
+        let at = self.rt.refused.iter().position(|(name, _)| name == what);
+        match at.and_then(|at| self.rt.refused.remove(at)) {
+            Some((_, reason)) => Err(bad(reason)),
+            None => Ok(()),
+        }
+    }
+
+    /// The message of A's own that waits, or failed, under the page's
+    /// `id`; any other id is what it is.
+    pub fn waiting(&self, key: &str, id: u64) -> u64 {
+        let own = id - id % ID_STEP;
+        let waits = |m: &Msg| m.pending && m.from == A;
+        match self.chat(key).ok().and_then(|chat| chat.msg(own)) {
+            Some(m) if id != own && waits(m) => own,
+            _ => id,
+        }
+    }
+
+    /// A message this device sent that the network refused is sent again;
+    /// `false` when it is none.
+    pub fn resend(&mut self, account: &str, key: &str, id: u64) -> Result<bool> {
+        let id = self.waiting(key, id);
+        let pose = self.pose;
+        let chat = self.chat_mut(key)?;
+        let next = chat.next_id;
+        let Some(m) = chat.messages.iter_mut().find(|m| m.id == id) else {
+            return Err(bad(format!("No message {id}")));
+        };
+        if m.failed.take().is_none() {
+            return Ok(false);
+        }
+        m.uploading = true;
+        if pose != crm_chat_core::Network::Telegram {
+            // Goes under the id it has, which `Sent` replaces.
+            self.rt.going.push((account.into(), key.into(), id));
+            return Ok(true);
+        }
+        // TDLib makes a new message of it and deletes the failed one.
+        let mut again = m.clone();
+        again.id = next;
+        chat.messages.retain(|m| m.id != id);
+        chat.messages.push(again);
+        chat.next_id += ID_STEP;
+        self.tell_a(|state, acc| {
+            let chat = state.world.chats.get(key)?;
+            let viewer = Who::device(acc);
+            let message = state.view_message(chat, chat.msg(next)?, viewer);
+            (acc == account).then(|| LiveEvent::Message {
+                chat_id: Self::chat_id(viewer, key, None),
+                message,
+            })
+        });
+        self.tell_a(|_, acc| {
+            (acc == account).then(|| LiveEvent::Deleted {
+                chat_id: Self::chat_id(Who::device(acc), key, None),
+                message_ids: vec![manners::failed_id(pose, id)],
+                kept: Vec::new(),
+            })
+        });
+        self.rt.going.push((account.into(), key.into(), next));
+        Ok(true)
     }
 
     /// A message the network took: delivery, events, pushes.
@@ -1742,15 +1913,16 @@ impl State {
         let mut sent = Vec::new();
         for chat in self.world.chats.values_mut() {
             for m in chat.messages.iter_mut() {
-                if m.pending && !m.uploading && m.from == A {
+                if m.pending && !m.uploading && m.failed.is_none() && m.from == A {
                     m.pending = false;
                     sent.push((chat.key.clone(), m.id));
                 }
             }
         }
         for (key, id) in sent {
-            self.tell_sent(account, &key, id);
-            self.deliver(Who::user(A), &key, id);
+            let old = manners::waiting_id(self.pose, id);
+            self.tell_sent(account, &key, id, old);
+            self.deliver(Who::device(account), &key, id);
         }
     }
 
@@ -1774,8 +1946,25 @@ impl State {
         if dropped {
             return;
         }
+        if let Some(reason) = self.rt.refusals.pop_front() {
+            m.failed = Some(reason);
+            if Sends::of(self.pose) == Sends::ToldThenLater {
+                // The same message anew, now failed (`account-kit`'s hub).
+                let same = manners::shown_id(self.pose, id);
+                self.tell_sent(account, key, id, same);
+            } else {
+                self.tell_failed(account, key, id);
+            }
+            self.refresh(key);
+            return;
+        }
         m.pending = false;
-        self.tell_sent(account, key, id);
+        let old = if self.pose == crm_chat_core::Network::GoogleMessages {
+            manners::shown_id(self.pose, id)
+        } else {
+            manners::waiting_id(self.pose, id)
+        };
+        self.tell_sent(account, key, id, old);
         self.deliver(Who::device(account), key, id);
     }
 
@@ -1799,9 +1988,9 @@ impl State {
     }
 
     /// Tells the session that sent message `id` that the network has it
-    /// (`LiveEvent::Sent`, the id unchanged), as follows a send answered
-    /// `Sending::Pending`, and only that.
-    fn tell_sent(&mut self, account: &str, key: &str, id: u64) {
+    /// (`LiveEvent::Sent`), as follows a send answered `Sending::Pending`
+    /// under `old`, or precedes the answer (`Sends`).
+    fn tell_sent(&mut self, account: &str, key: &str, id: u64, old: String) {
         self.tell_a(|state, acc| {
             if acc != account {
                 return None;
@@ -1812,7 +2001,26 @@ impl State {
             let thread = m.thread.as_deref().filter(|t| t.starts_with('c'));
             Some(LiveEvent::Sent {
                 chat_id: Self::chat_id(viewer, key, thread),
-                old_id: id.to_string(),
+                old_id: old.clone(),
+                message: state.view_message(chat, m, viewer),
+            })
+        });
+    }
+
+    /// Tells the session that the network refused message `id`
+    /// (`LiveEvent::SendFailed`).
+    fn tell_failed(&mut self, account: &str, key: &str, id: u64) {
+        self.tell_a(|state, acc| {
+            if acc != account {
+                return None;
+            }
+            let chat = state.world.chats.get(key)?;
+            let m = chat.msg(id)?;
+            let viewer = Who::device(acc);
+            let thread = m.thread.as_deref().filter(|t| t.starts_with('c'));
+            Some(LiveEvent::SendFailed {
+                chat_id: Self::chat_id(viewer, key, thread),
+                old_id: manners::waiting_id(state.pose, id),
                 message: state.view_message(chat, m, viewer),
             })
         });
@@ -1913,19 +2121,27 @@ impl State {
     pub fn delete(&mut self, who: Who, key: &str, ids: &[u64], revoke: bool) -> Result<()> {
         let mut gone = Vec::new();
         let mut kept = Vec::new();
+        let ids: Vec<u64> = ids.iter().map(|id| self.waiting(key, *id)).collect();
+        let pose = self.pose;
         {
             let user = who.user.to_owned();
             let chat = self.chat_mut(key)?;
-            for id in ids {
+            for id in &ids {
                 let index = chat
                     .messages
                     .iter()
                     .position(|m| m.id == *id)
                     .ok_or_else(|| bad(format!("No message {id}")))?;
                 let m = &mut chat.messages[index];
-                if m.scheduled.is_some() {
+                if m.scheduled.is_some() || m.pending {
+                    gone.push(if m.failed.is_some() {
+                        manners::failed_id(pose, *id)
+                    } else if m.pending {
+                        manners::waiting_id(pose, *id)
+                    } else {
+                        id.to_string()
+                    });
                     chat.messages.remove(index);
-                    gone.push(id.to_string());
                     continue;
                 }
                 if revoke {
@@ -2553,6 +2769,8 @@ impl State {
                     .collect();
                 serde_json::json!({
                     "id": m.id.to_string(),
+                    // The id A's page knows it by, as the posed network's.
+                    "pageId": manners::shown_id(self.pose, m.id),
                     "from": m.from,
                     "text": m.text,
                     "readBy": read_by,

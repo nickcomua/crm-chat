@@ -257,6 +257,12 @@ export const Message = UiSchema.TaggedEnum({
   ClickedOpenSecret: { chatId: Schema.String, messageId: Schema.String },
   // A message Telegram refused: send it again, or give it up.
   ClickedRetrySend: { chatId: Schema.String, messageId: Schema.String },
+  // The network could not be asked: the message is still not sent.
+  FailedRetrySend: {
+    chatId: Schema.String,
+    messageId: Schema.String,
+    error: Schema.String,
+  },
   ClickedDeleteFailed: { chatId: Schema.String, messageId: Schema.String },
   ClickedViewMedia: { chatId: Schema.String, messageId: Schema.String },
   ClickedPlayAudio: { track: AudioTrack },
@@ -318,7 +324,12 @@ export const Message = UiSchema.TaggedEnum({
     line: ChatLine,
     localUrl: Schema.optional(Schema.String),
   },
-  FailedSend: { id: Schema.String, text: Schema.String, error: Schema.String },
+  FailedSend: {
+    id: Schema.String,
+    text: Schema.String,
+    error: Schema.String,
+    replyTo: Schema.optional(Schema.String),
+  },
   // The thread scrolled: its first row shown, and whether its end is in view.
   ScrolledThread: {
     id: Schema.String,
@@ -545,6 +556,18 @@ export const Message = UiSchema.TaggedEnum({
   LoadedPinned: { chatId: Schema.String, line: Schema.optional(ChatLine) },
   // Telegram refused an action: why, for the error line.
   FailedAction: { error: Schema.String },
+  // An edit or a deletion the network refused: the messages as they were.
+  FailedChange: {
+    chatId: Schema.String,
+    before: Schema.Array(ChatLine),
+    error: Schema.String,
+  },
+  FailedPinMessage: {
+    chatId: Schema.String,
+    messageId: Schema.String,
+    pinned: Schema.Boolean,
+    error: Schema.String,
+  },
   // An album went out: its messages, and what was picked for each.
   SentAlbum: {
     id: Schema.String,

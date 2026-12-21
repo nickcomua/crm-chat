@@ -101,6 +101,17 @@ if (shell !== 'android') {
 // The page logs into the network the mock poses as the way that network
 // does: Telegram's page has no login window.
 if (pose === 'telegram') missing.set('loginWindow', "the page's Telegram login has no login window (the mock poses as Telegram)")
+// What a refused send becomes is the posed network's (crates/mock-network
+// manners.rs): an error of the send where its client says so at once, a
+// message marked failed elsewhere, which only some can send again.
+if (['messenger', 'instagram', 'discord'].includes(pose)) {
+  missing.set('failedSends', `${pose} refuses a send as an error of the send: no message is left marked failed`)
+} else {
+  has.add('failedSends')
+}
+if (['messenger', 'instagram', 'discord', 'googlemessages', 'whatsapp'].includes(pose)) {
+  missing.set('resend', `${pose} cannot send a refused message again`)
+}
 for (const name of missing.keys()) has.delete(name)
 
 // 3. The scenarios, with why each is skipped, if it is.

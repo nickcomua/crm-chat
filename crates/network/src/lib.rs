@@ -254,7 +254,10 @@ pub trait Network: MaybeSendSync {
     /// [`Scheduling`] ignores what it cannot do. Answers the message as
     /// sent: either still `Sending::Pending`, and then `LiveEvent::Sent` (or
     /// `SendFailed`) follows, or without `sending`, and then nothing does.
-    /// The same holds for every other call that sends.
+    /// Either event may bring another id than the answer's, and may come
+    /// before the answer, as may the message's own `LiveEvent::Message`: the
+    /// page shows it once whichever comes first. The same holds for every
+    /// other call that sends.
     async fn send_message(
         &self,
         id: &str,

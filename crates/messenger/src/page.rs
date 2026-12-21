@@ -407,7 +407,7 @@ fn queue(live: Arc<Live>, chat: ChatId, text: &str, reply_to: Option<&str>) -> c
                 chat_id,
                 old_id,
                 message: core::Message {
-                    sending: Some(core::Sending::Failed { error, retry: true }),
+                    sending: Some(core::Sending::Failed { error, retry: false }),
                     ..waiting.unwrap_or_default()
                 },
             },

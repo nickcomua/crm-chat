@@ -365,7 +365,7 @@ test('editing puts the text in the composer and saves it with Send', () => {
     s.send(Message.UpdatedDraft({ value: 'Second, fixed' })).send(
       Message.ClickedSend(),
     )
-    expect(pendingArgs(s, 'EditMessage')).toEqual([
+    expect(pendingArgs(s, 'EditMessage')).toMatchObject([
       {
         accountId: 'a',
         chatId: 'a:1',
@@ -394,11 +394,83 @@ test('deleting asks first, then deletes for everyone or only here', () => {
     )
     expect(Option.getOrUndefined(s.model.deleting)?.forAll).toBe(true)
     s.send(Message.ToggledDeleteForAll()).send(Message.ConfirmedDelete())
-    expect(pendingArgs(s, 'DeleteChosen')).toEqual([
+    expect(pendingArgs(s, 'DeleteChosen')).toMatchObject([
       { accountId: 'a', chatId: 'a:1', messageIds: ['2097152'], revoke: false },
     ])
     expect(s.model.faces.find(item => item.id === 'a:1')?.lines).toHaveLength(1)
     s.resolve(DeleteChosen, quiet)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a refused edit or deletion is taken back', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(openAnn)
+    const linesNow = () =>
+      s.model.faces.find(item => item.id === 'a:1')?.lines ?? []
+    const before = linesNow()
+    s.send(Message.ClickedEdit({ chatId: 'a:1', messageId: '2097152' }))
+      .send(Message.UpdatedDraft({ value: 'Too late' }))
+      .send(Message.ClickedSend())
+    const old = before.filter(item => item.id === '2097152')
+    expect(pendingArgs(s, 'EditMessage')).toMatchObject([{ before: old }])
+    s.resolve(
+      EditMessage,
+      Message.FailedChange({
+        chatId: 'a:1',
+        before: old,
+        error: 'Too old to edit',
+      }),
+    )
+    expect(linesNow()).toEqual(before)
+    expect(s.model.error).toBe('Too old to edit')
+
+    // The first and the last come back where they stood.
+    s.send(
+      Message.ClickedDelete({
+        chatId: 'a:1',
+        messageIds: before.map(item => item.id ?? ''),
+      }),
+    ).send(Message.ConfirmedDelete())
+    expect(linesNow()).toEqual([])
+    expect(pendingArgs(s, 'DeleteChosen')).toMatchObject([{ before }])
+    s.resolve(
+      DeleteChosen,
+      Message.FailedChange({
+        chatId: 'a:1',
+        before,
+        error: 'Not allowed',
+      }),
+    )
+    expect(linesNow()).toEqual(before)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a refused pin is taken back', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(openAnn)
+      .send(
+        Message.ClickedPinMessage({
+          chatId: 'a:1',
+          messageId: '1048576',
+          pinned: true,
+        }),
+      )
+      .resolve(
+        SetMessagePinned,
+        Message.FailedPinMessage({
+          chatId: 'a:1',
+          messageId: '1048576',
+          pinned: true,
+          error: 'Not allowed',
+        }),
+      )
+      .resolve(LoadPinned, Message.LoadedPinned({ chatId: 'a:1' }))
+    expect(s.model.pinnedBar['a:1']).toBeUndefined()
+    expect(
+      s.model.faces.find(item => item.id === 'a:1')?.lines[0]?.pinned,
+    ).toBe(false)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

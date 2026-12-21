@@ -130,10 +130,11 @@ impl Locations for MockNetwork {
     ) -> Result<Message> {
         let (key, thread) = self.chat(id, chat_id)?;
         let content = location_content(location, options)?;
-        self.write(|state| {
+        self.send(|state| {
             let message = state.post(Who::device(id), &key, thread, content)?;
             Self::message_in(state, id, &key, message)
         })
+        .await
     }
 }
 
@@ -147,11 +148,12 @@ impl LiveLocations for MockNetwork {
         seconds: i32,
     ) -> Result<Message> {
         let (key, thread) = self.chat(id, chat_id)?;
-        self.write(|state| {
+        self.send(|state| {
             let content = live_content(state, point, seconds)?;
             let message = state.post(Who::device(id), &key, thread, content)?;
             Self::message_in(state, id, &key, message)
         })
+        .await
     }
 
     async fn move_live_location(
@@ -181,12 +183,16 @@ impl LiveLocations for MockNetwork {
             let now = state.now();
             let mut shares = Vec::new();
             for (key, chat) in &state.world.chats {
-                for m in chat.messages.iter().filter(|m| m.from == A && !m.deleted) {
+                for m in chat
+                    .messages
+                    .iter()
+                    .filter(|m| m.from == A && !m.deleted && !m.pending)
+                {
                     let live = m.location.as_ref().and_then(|l| l.live.as_ref());
                     if let Some(live) = live.filter(|live| !live.stopped && live.until > now) {
                         shares.push(LiveShare {
                             chat_id: State::chat_id(Who::device(id), key, m.thread.as_deref()),
-                            message_id: m.id.to_string(),
+                            message_id: crate::manners::shown_id(state.pose, m.id),
                             until: live.until,
                         });
                     }
@@ -208,10 +214,11 @@ impl Contacts for MockNetwork {
     ) -> Result<Message> {
         let (key, thread) = self.chat(id, chat_id)?;
         let content = contact_content(contact, options)?;
-        self.write(|state| {
+        self.send(|state| {
             let message = state.post(Who::device(id), &key, thread, content)?;
             Self::message_in(state, id, &key, message)
         })
+        .await
     }
 
     async fn contacts(&self, id: &str) -> Result<Vec<Contact>> {

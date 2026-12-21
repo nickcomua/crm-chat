@@ -319,6 +319,7 @@ and A's typing and online status.
 | `{msg} shows {text} as bold` / `as a spoiler` | an `Entity` of that kind over that text | bold / veiled text |
 | `{msg} shows a translation containing {text}` | the translation's text contains it | the translation under the message |
 | `{msg} shows a custom emoji from the pack {text}` | an entity with a custom emoji of that pack | the emoji from its sticker |
+| `A has {text} exactly once in {chat}` | one message of `messages(A, chat)` reads it, and it stays one | one bubble, and it stays one |
 | `{msg} is not in {chat}` | not in `messages(A, chat)` | no bubble |
 | `{msg} counts {n} comment(s)` | `comments == n` | "N comments" under the post |
 | `A's own notes list the chat with B as a source` / `the notes saved from the chat with B include {text}` | `SavedTopics` list / its messages | the profile's Chats tab / its messages |

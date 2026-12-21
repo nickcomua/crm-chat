@@ -26,6 +26,9 @@ const nameOf = user => ({ a: 'A', b: 'B', c: 'C' })[user] ?? user
 /** The mock's record of a chat as A's network has it (A elsewhere's view). */
 const recordA = (w, chat) => w.view(chat, 'elsewhere')
 
+/** The id A's page shows a mock's message under: the posed network's. */
+const pageIdOf = mark => mark?.pageId ?? mark?.id
+
 /** A message's mark in the mock's record of `chat` (seen by `who`). */
 const markOf = async (w, msg, who = 'elsewhere', fallbackChat = undefined) => {
   const chat = msg.chat ?? fallbackChat ?? w.openChat ?? w.lastChat ?? { kind: 'direct' }
@@ -144,7 +147,15 @@ const bubbleNow = async (w, msg, fallbackChat = undefined) => {
     }
   }
   const { mark } = await markOf(w, msg, 'elsewhere', chat).catch(() => ({}))
-  const byId = mark === undefined ? undefined : thread.messages.find(m => m.id === mark.id)
+  const byId = mark === undefined ? undefined : thread.messages.find(m => m.id === pageIdOf(mark))
+  // A's own still on its way is on A's device alone, in no record the mock
+  // shows: the newest of A's bubbles of that kind.
+  const shown = { photo: 'photo', video: 'video', voice: 'voice', videoNote: 'round', sticker: 'sticker', animation: 'video' }[msg.kind?.media]
+  const onItsWay =
+    byId !== undefined || msg.last !== 'A'
+      ? undefined
+      : [...thread.messages].reverse().find(m => m.mine && m.id == null && m.media.length > 0 && (shown === undefined || m.media.includes(shown)))
+  if (byId === undefined && onItsWay !== undefined) return onItsWay
   if (byId === undefined) {
     throw new Error(`no bubble for ${showMsg(msg)} in ${showChat(chat)}; the thread shows ${short(thread.messages.map(m => m.text || m.media.join('+')))}`)
   }
@@ -166,8 +177,21 @@ export const chatLayout = w =>
   })
 
 /** The bubble of a message, once it shows (within the default bound). */
+/**
+ * The bubble to act on: once the network has the message (its id), as a
+ * person can do no more with one still on its way than look at it.
+ */
 export const bubbleOf = async (w, msg, fallbackChat = undefined) =>
-  (await eventually(DEFAULT, async () => ({ ok: true, bubble: await bubbleNow(w, msg, fallbackChat) }), `${showMsg(msg)} shows`)).bubble
+  (
+    await eventually(
+      DEFAULT,
+      async () => {
+        const bubble = await bubbleNow(w, msg, fallbackChat)
+        return bubble.id == null ? { seen: 'still on its way' } : { ok: true, bubble }
+      },
+      `${showMsg(msg)} shows, sent`,
+    )
+  ).bubble
 
 const withBubble = (w, msg, bound, test, what, fallbackChat) =>
   eventually(
@@ -1310,7 +1334,7 @@ export const shared = [
       // Ids are opaque (the mock's step by 2^20, as TDLib's): the thread
       // must be one unbroken run of the network's own messages, in order.
       const { ids, repeated } = await threadIds(w)
-      const record = (await recordA(w, a.chat(0))).marks.map(m => m.id)
+      const record = (await recordA(w, a.chat(0))).marks.map(pageIdOf)
       // One unbroken run of the network's messages: their places in its
       // record go from the oldest shown to the newest with none left out.
       const places = ids.map(id => record.indexOf(id))
@@ -1327,7 +1351,7 @@ export const shared = [
     async (w, a) => {
       const shown = (await threadIds(w)).ids
       const { marks } = await w.view(a.chat(1), 'b')
-      const theirs = marks.map(m => m.id).slice(-shown.length)
+      const theirs = marks.map(pageIdOf).slice(-shown.length)
       const same = shown.length === theirs.length && theirs.every(id => shown.includes(id))
       if (shown.length < a.n(0) * 30 || !same) {
         throw new Error(`the page shows ${shown.length} messages, ${same ? 'the same as' : 'not the same as'} the mock's`)
@@ -1338,7 +1362,7 @@ export const shared = [
     'A has the same first message of {chat} as B',
     async (w, a) => {
       const { marks } = await w.view(a.chat(0), 'b')
-      await eventually(a.bound(60_000), async () => (await w.thread()).messages.some(m => m.jumped && m.id === marks[0]?.id), 'the highlighted first bubble is the mock\'s first')
+      await eventually(a.bound(60_000), async () => (await w.thread()).messages.some(m => m.jumped && m.id === pageIdOf(marks[0])), 'the highlighted first bubble is the mock\'s first')
     },
   ],
   [
@@ -1394,6 +1418,20 @@ export const shared = [
     },
   ],
   ['{msg} is gone from {chat}', async (w, a) => gone(w, parseMsg(a.text(0)), a.chat(1), a.bound())],
+  [
+    'A has {text} exactly once in {chat}',
+    async (w, a) => {
+      await w.open(a.chat(1))
+      await stays(
+        a.bound(),
+        async () => {
+          const copies = (await w.thread()).messages.filter(m => m.text === a.text(0))
+          return copies.length === 1 ? true : { seen: copies.map(m => [m.id, m.delivery ?? m.failed]) }
+        },
+        `A has ${a.text(0)} exactly once`,
+      )
+    },
+  ],
   ['{msg} is not in {chat}', async (w, a) => gone(w, parseMsg(a.text(0)), a.chat(1), a.bound())],
   [
     '{msg} stays in {chat}, marked deleted',
@@ -1945,7 +1983,9 @@ const pollBubble = async (w, question) => {
       DEFAULT,
       async () => {
         const bubble = [...(await w.thread()).messages].reverse().find(m => m.all.includes(question))
-        return bubble === undefined ? { seen: `no poll ${question} in the open chat` } : { ok: true, bubble }
+        if (bubble === undefined) return { seen: `no poll ${question} in the open chat` }
+        // Acted on: once it is sent.
+        return bubble.id == null ? { seen: `the poll ${question} is on its way` } : { ok: true, bubble }
       },
       `the poll ${question} shows`,
     )

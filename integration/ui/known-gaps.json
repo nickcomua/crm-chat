@@ -1,9 +1,5 @@
 {
-  "desktop": {
-    "media.feature: Sending a video": "flaky: WebKitGTK's GStreamer now and then freezes the web process on the picked video (the deadlock the player's gaps describe); seen in a build sandbox run at \"A's last video is marked sent within 60 seconds\": fetch failed (the WebDriver call hung 300 s)",
-    "ui-only/player.feature: One thing plays at a time": "flaky: WebKitGTK's GStreamer deadlocks now and then when a voice message (ogg) is switched or paused just after it starts: the oggdemux streaming thread waits on the main thread in MediaPlayerPrivateGStreamer::handleStreamCollectionMessage (callOnMainThreadAndWait) while the main thread's decodebin3 state change waits on that thread's pad lock, so the web process freezes and the step ends in 'fetch failed' after 315 s; deferring the switch until the file has loaded and WEBKIT_GST_USE_PLAYBIN3=0 both still froze",
-    "ui-only/player.feature: The bar's Previous and Next move between voice messages": "flaky: WebKitGTK's GStreamer deadlocks now and then when a voice message (ogg) is switched or paused just after it starts: the oggdemux streaming thread waits on the main thread in MediaPlayerPrivateGStreamer::handleStreamCollectionMessage (callOnMainThreadAndWait) while the main thread's decodebin3 state change waits on that thread's pad lock, so the web process freezes and the step ends in 'fetch failed' after 315 s; deferring the switch until the file has loaded and WEBKIT_GST_USE_PLAYBIN3=0 both still froze"
-  },
+  "desktop": {},
   "web": {},
   "web-phone": {}
 }

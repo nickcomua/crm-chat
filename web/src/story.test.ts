@@ -462,6 +462,43 @@ test('a failed send puts the text back in the composer', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('a failed send does not lose the text to what was typed since, nor to another chat', () => {
+  Effect.gen(function* () {
+    const failed = Message.FailedSend({
+      id: 'first:1',
+      text: 'hello',
+      error: 'Not allowed',
+    })
+    const s = yield* Story.make(App, {})
+    s.given(signedIn)
+      .send(Message.ClickedChat({ id: 'first:1' }))
+      .resolve(LoadPresence, quiet)
+      .resolve(LoadHistory, Message.LoadedHistory({ id: 'first:1', lines: [] }))
+      .send(Message.UpdatedDraft({ value: 'hello' }))
+      .send(Message.ClickedSend())
+      .keepPending(SendMessage)
+      .send(Message.UpdatedDraft({ value: 'and more' }))
+      .resolve(SendMessage, failed)
+    expect(s.model.draft).toBe('hello\nand more')
+
+    const t = yield* Story.make(App, {})
+    t.given(signedIn)
+      .send(Message.ClickedChat({ id: 'first:1' }))
+      .resolve(LoadPresence, quiet)
+      .resolve(LoadHistory, Message.LoadedHistory({ id: 'first:1', lines: [] }))
+      .send(Message.UpdatedDraft({ value: 'hello' }))
+      .send(Message.ClickedSend())
+      .keepPending(SendMessage)
+      .send(Message.ClickedBack())
+      .resolve(SendMessage, failed)
+      .resolve(SaveDraft, Message.CompletedSaveDraft())
+    expect(t.model.draft).toBe('')
+    expect(t.model.faces.find(face => face.id === 'first:1')?.draft).toBe(
+      'hello',
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test("a sent message shows in an empty chat when Telegram's Sent comes before the send's reply", () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})

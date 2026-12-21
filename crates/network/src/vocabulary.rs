@@ -269,7 +269,7 @@ pub const ALL: [&str; 70] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 26] = [
+pub const PAGE_FEATURES: [&str; 27] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -296,6 +296,7 @@ pub const PAGE_FEATURES: [&str; 26] = [
     PROFILE_PHOTOS,
     STORIES,
     POSTS,
+    RESEND,
 ];
 
 /// The capabilities a network has, by name.
