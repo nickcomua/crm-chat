@@ -712,18 +712,19 @@ export const shared = [
       // to the top once it has asks for one.
       await eventually(DEFAULT, async () => (await threadRows(w)) > 0 || { seen: 'no rows' }, 'the newest page shows')
       for (let i = 0; i < a.n(1); i += 1) {
-        // A page has come when the thread holds more rows than before (the
-        // drawn rows, near the screen, are not all it holds). Scrolled to
-        // the top until it has, as a person keeps scrolling: the thread
-        // keeps its place as a page lands, which can take back a scroll
-        // made just before. Not scrolled once it has, which would ask for
-        // the page after.
-        const before = await threadRows(w)
+        // A page has come when the thread holds that many whole pages (the
+        // mock's page is 30; the drawn rows, near the screen, are not all it
+        // holds). Not counted by growth: two pages can land between two
+        // looks. Scrolled to the top until it has, as a person keeps
+        // scrolling: the thread keeps its place as a page lands, which can
+        // take back a scroll made just before. Not scrolled once it has,
+        // which would ask for the page after.
+        const wanted = (i + 2) * 30
         await eventually(
           DEFAULT,
           async () => {
             const rows = await threadRows(w)
-            if (rows > before) return true
+            if (rows >= wanted) return true
             await scrollThreadTop(w)
             return { seen: `${rows} rows` }
           },
