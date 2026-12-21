@@ -1023,6 +1023,31 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
                 .chat_photos(&a.id()?, &a.chat()?, a.opt::<String>("from")?.as_deref())
                 .await?,
         ),
+        "add_own_photo" => json(
+            has(n.own_photos(), v::OWN_PHOTOS)?
+                .add_own_photo(&a.id()?, a.req::<Upload>("upload")?)
+                .await?,
+        ),
+        "set_own_photo" => json(
+            has(n.own_photos(), v::OWN_PHOTOS)?
+                .set_own_photo(&a.id()?, &a.req::<String>("photo")?)
+                .await?,
+        ),
+        "delete_own_photo" => json(
+            has(n.own_photos(), v::OWN_PHOTOS)?
+                .delete_own_photo(&a.id()?, &a.req::<String>("photo")?)
+                .await?,
+        ),
+        "add_chat_photo" => json(
+            has(n.own_photos(), v::OWN_PHOTOS)?
+                .add_chat_photo(&a.id()?, &a.chat()?, a.req::<Upload>("upload")?)
+                .await?,
+        ),
+        "delete_chat_photo" => json(
+            has(n.own_photos(), v::OWN_PHOTOS)?
+                .delete_chat_photo(&a.id()?, &a.chat()?, &a.req::<String>("photo")?)
+                .await?,
+        ),
         "story_authors" => json(
             has(n.story_feed(), v::STORIES)?
                 .story_authors(&a.id()?)

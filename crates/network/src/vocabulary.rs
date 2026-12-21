@@ -57,6 +57,7 @@
 //! | `people` | [`People`](crate::People) | yes |
 //! | `matchContacts` | [`MatchContacts`](crate::MatchContacts) | yes |
 //! | `profilePhotos` | [`ProfilePhotos`](crate::ProfilePhotos) | yes |
+//! | `ownPhotos` | [`OwnPhotos`](crate::OwnPhotos) | yes |
 //! | `stories` | [`Stories`](crate::Stories) | yes |
 //! | `posts` | [`Posts`](crate::Posts) | yes |
 //! | `silent` | [`Network::sends_silently`] | yes |
@@ -149,6 +150,7 @@ pub const CLONE_LOGIN: &str = "cloneLogin";
 pub const PEOPLE: &str = "people";
 pub const MATCH_CONTACTS: &str = "matchContacts";
 pub const PROFILE_PHOTOS: &str = "profilePhotos";
+pub const OWN_PHOTOS: &str = "ownPhotos";
 pub const STORIES: &str = "stories";
 pub const POSTS: &str = "posts";
 pub const SILENT: &str = "silent";
@@ -194,7 +196,7 @@ pub const TEST_ONLY: [&str; 4] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 70] = [
+pub const ALL: [&str; 71] = [
     EDIT,
     DELETE,
     DELETE_CHAT,
@@ -241,6 +243,7 @@ pub const ALL: [&str; 70] = [
     PEOPLE,
     MATCH_CONTACTS,
     PROFILE_PHOTOS,
+    OWN_PHOTOS,
     STORIES,
     POSTS,
     SILENT,
@@ -294,6 +297,7 @@ pub const PAGE_FEATURES: [&str; 27] = [
     PEOPLE,
     MATCH_CONTACTS,
     PROFILE_PHOTOS,
+    OWN_PHOTOS,
     STORIES,
     POSTS,
     RESEND,
@@ -308,7 +312,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 70] = [
+        let pairs: [(&'static str, bool); 71] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (DELETE_CHAT, network.delete_chats().is_some()),
@@ -360,6 +364,7 @@ impl Capabilities {
             (PEOPLE, network.people().is_some()),
             (MATCH_CONTACTS, network.match_contact().is_some()),
             (PROFILE_PHOTOS, network.photos_of().is_some()),
+            (OWN_PHOTOS, network.own_photos().is_some()),
             (STORIES, network.story_feed().is_some()),
             (POSTS, network.posts_of().is_some()),
             (SILENT, network.sends_silently()),

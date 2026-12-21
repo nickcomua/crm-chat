@@ -142,6 +142,8 @@ export const FEATURES = [
   'matchContacts',
   // Profile photos, large.
   'profilePhotos',
+  // Setting, adding and deleting this account's own photos, and a group's.
+  'ownPhotos',
   // Stories, always seen unseen.
   'stories',
   // The posts on someone's profile.
@@ -178,7 +180,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // WhatsApp: voice messages (Opus in Ogg, as the page records them),
   // "Message yourself" as Saved Messages, muting, pinning, archiving and
   // marking chats unread, its sticker lists, deleting chats, groups, people by
-  // number, pictures and status updates (crates/whatsapp/src/people.rs).
+  // number, pictures (its own too) and status updates (crates/whatsapp/src/people.rs).
   // Next: autoDelete (disappearing messages), ghost (read receipts).
   whatsapp: [
     'polls',
@@ -196,6 +198,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'people',
     'matchContacts',
     'profilePhotos',
+    'ownPhotos',
     'stories',
   ],
   // Instagram: voice messages, pinning, muting, marking chats unread, message

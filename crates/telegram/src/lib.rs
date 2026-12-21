@@ -42,6 +42,7 @@ mod mute;
 pub mod network;
 mod origin;
 mod outbox;
+mod own_photos;
 mod parts;
 mod people;
 mod places;

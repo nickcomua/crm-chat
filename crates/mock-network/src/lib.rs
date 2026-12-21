@@ -199,6 +199,7 @@ mod control;
 pub mod format;
 mod manners;
 mod network;
+mod own_photos;
 mod peer;
 pub mod people;
 mod places;

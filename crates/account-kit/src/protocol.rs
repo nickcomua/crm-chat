@@ -59,6 +59,8 @@ pub struct Features {
     pub match_contacts: bool,
     /// Profile photos can be seen large.
     pub photos: bool,
+    /// The account's own photos, and a group's, can be set and deleted.
+    pub own_photos: bool,
     pub stories: bool,
     pub posts: bool,
 }
@@ -84,6 +86,7 @@ impl Features {
         people: false,
         match_contacts: false,
         photos: false,
+        own_photos: false,
         stories: false,
         posts: false,
     };
@@ -388,6 +391,35 @@ pub trait Client: Send + Sync {
     async fn chat_photos(&self, chat: &str, from: Option<&str>) -> Result<PhotoPage> {
         let _ = (chat, from);
         Ok(PhotoPage::default())
+    }
+
+    /// Adds a photo to the account's profile as its current one; answers
+    /// the profile's photos. Only with [`Features::own_photos`].
+    async fn add_own_photo(&self, photo: OutFile) -> Result<PhotoPage> {
+        let _ = photo;
+        Err(Error::unsupported(v::OWN_PHOTOS))
+    }
+
+    /// Makes an older photo of the profile current again.
+    async fn set_own_photo(&self, photo: &str) -> Result<PhotoPage> {
+        let _ = photo;
+        Err(Error::unsupported(v::OWN_PHOTOS))
+    }
+
+    async fn delete_own_photo(&self, photo: &str) -> Result<PhotoPage> {
+        let _ = photo;
+        Err(Error::unsupported(v::OWN_PHOTOS))
+    }
+
+    /// A group's photo; an error says when the account may not change it.
+    async fn add_chat_photo(&self, chat: &str, photo: OutFile) -> Result<PhotoPage> {
+        let _ = (chat, photo);
+        Err(Error::unsupported(v::OWN_PHOTOS))
+    }
+
+    async fn delete_chat_photo(&self, chat: &str, photo: &str) -> Result<PhotoPage> {
+        let _ = (chat, photo);
+        Err(Error::unsupported(v::OWN_PHOTOS))
     }
 
     async fn story_authors(&self) -> Result<Vec<StoryAuthor>> {

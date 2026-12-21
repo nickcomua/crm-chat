@@ -15,6 +15,8 @@
 //! - `match`: A matches B's number to B, without adding a contact.
 //! - `block`: A blocks B, sees B blocked, unblocks B, sees B unblocked.
 //! - `photos`: how many profile photos of B A sees.
+//! - `ownphoto`: B adds a made-up profile photo (`PEOPLE_PROFILE_PHOTO`, a
+//!   square JPEG), A sees and downloads it, B deletes it, A sees it gone.
 //! - `story` (Telegram): B posts a photo story only A may see, A loads it,
 //!   B's viewer count must stay 0; A replies and reacts, the reply is
 //!   deleted and the story taken down.
@@ -242,6 +244,76 @@ async fn photos_of(a: &Side, whose: &str) -> Result<()> {
     Ok(())
 }
 
+/// B's profile photo: B adds a made-up one, A sees it and downloads it, B
+/// deletes it again and A sees it gone.
+async fn own_photo(a: &Side, b: &Side) -> Result<()> {
+    let path = std::env::var_os("PEOPLE_PROFILE_PHOTO")
+        .context("PEOPLE_PROFILE_PHOTO: a square JPEG to use")?;
+    let bytes = std::fs::read(path)?;
+    let upload: crm_chat_core::Upload = serde_json::from_value(serde_json::json!({
+        "kind": "photo",
+        "name": "photo.jpg",
+        "data": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes),
+    }))?;
+    let own = b.network.own_photos().context("no ownPhotos")?;
+    let before = own_count(a).await?;
+    let added = own.add_own_photo(&b.id, upload).await?;
+    let mine = added
+        .photos
+        .first()
+        .context("B's page shows no photo")?
+        .id
+        .clone();
+    println!("ownphoto: B added one, B's page has {}", added.photos.len());
+    let result = async {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        let target = other(a).await?;
+        let photos = a.network.photos_of().context("no profilePhotos")?;
+        let page = photos.profile_photos(&a.id, &target.user, None).await?;
+        let file = match page.photos.first().and_then(|m| m.media.as_ref()) {
+            Some(media) => a.network.file_path(&a.id, media.file_id).await.ok(),
+            None => None,
+        };
+        let size = file
+            .as_deref()
+            .and_then(|file| std::fs::metadata(file).ok())
+            .map_or(0, |meta| meta.len());
+        println!(
+            "ownphoto: A sees {} (before {before}), the newest downloaded {} bytes",
+            page.photos.len(),
+            size
+        );
+        ensure!(page.photos.len() > before, "A does not see the new photo");
+        ensure!(size > 0, "A could not download it");
+        Ok(())
+    }
+    .await;
+    let deleted = own.delete_own_photo(&b.id, &mine).await;
+    println!(
+        "ownphoto: B deleted it {}, B's page has {}",
+        deleted.is_ok(),
+        deleted.as_ref().map_or(0, |page| page.photos.len())
+    );
+    tokio::time::sleep(PAUSE).await;
+    let after = own_count(a).await?;
+    println!("ownphoto: A sees {after} afterwards");
+    result?;
+    deleted?;
+    ensure!(after == before, "the photo is still there");
+    Ok(())
+}
+
+/// How many photos of B A sees.
+async fn own_count(a: &Side) -> Result<usize> {
+    let target = other(a).await?;
+    let photos = a.network.photos_of().context("no profilePhotos")?;
+    Ok(photos
+        .profile_photos(&a.id, &target.user, None)
+        .await?
+        .photos
+        .len())
+}
+
 /// Waits until A lists the story or status `wanted` of B.
 async fn a_sees(a: &Side, user: &str, wanted: &str) -> Result<bool> {
     let feed = a.network.story_feed().context("no stories")?;
@@ -392,6 +464,7 @@ async fn main() -> Result<()> {
             "match" => matched(&network, &a, &b).await,
             "block" => block(&a).await,
             "photos" => photos(&a, &b).await,
+            "ownphoto" => own_photo(&a, &b).await,
             "story" => story(&a, &b).await,
             "status" => status(&a, &b).await,
             other => Err(anyhow::anyhow!("no check called {other:?}")),

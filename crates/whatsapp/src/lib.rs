@@ -26,6 +26,7 @@ pub mod model;
 pub mod network;
 mod ogg;
 mod outbox;
+mod own_photos;
 pub mod page;
 pub mod people;
 mod places;

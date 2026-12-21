@@ -1323,6 +1323,10 @@ impl Network for MockNetwork {
     fn group_admin(&self) -> Option<&dyn GroupAdmin> {
         Some(self)
     }
+    /// `own_photos.rs`.
+    fn own_photos(&self) -> Option<&dyn crm_chat_network::OwnPhotos> {
+        Some(self)
+    }
     fn joining(&self) -> Option<&dyn Joining> {
         Some(self)
     }

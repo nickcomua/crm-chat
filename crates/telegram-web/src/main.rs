@@ -843,6 +843,39 @@ mod web {
                     )
                     .await?,
             ),
+            "telegram_add_own_photo" => json(
+                client
+                    .add_own_photo(&text(args, "id")?, decoded(args, "upload")?)
+                    .await?,
+            ),
+            "telegram_set_own_photo" => json(
+                client
+                    .set_own_photo(&text(args, "id")?, &text(args, "photo")?)
+                    .await?,
+            ),
+            "telegram_delete_own_photo" => json(
+                client
+                    .delete_own_photo(&text(args, "id")?, &text(args, "photo")?)
+                    .await?,
+            ),
+            "telegram_add_chat_photo" => json(
+                client
+                    .add_chat_photo(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        decoded(args, "upload")?,
+                    )
+                    .await?,
+            ),
+            "telegram_delete_chat_photo" => json(
+                client
+                    .delete_chat_photo(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "photo")?,
+                    )
+                    .await?,
+            ),
             "telegram_story_authors" => json(client.story_authors(&text(args, "id")?).await?),
             "telegram_stories" => json(
                 client
