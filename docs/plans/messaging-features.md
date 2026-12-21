@@ -519,6 +519,15 @@ A round video message records in a circle over the thread
   video is closed while its first data comes in (`letGo` in
   `mediaOpening.ts` waits for it). Stacks of both: the page's thread waits
   for GStreamer's, which waits for the page's.
+- **A muted video out of view in the Linux app.** WebKitGTK stops its player,
+  and freezes the page the same way when the file is just opening: a video
+  just sent, about every second time. So a video that only shows a frame is
+  turned down there too (`silent`), never muted.
+- **Switching voice messages in the Linux app.** The next one asked for while
+  the last is still opening waits until it is open (`changesOf` in
+  `mediaOpening.ts`). Switched at once, up to 110 ms after a start, the page
+  froze or its process crashed (PulseAudio's
+  `pa_threaded_mainloop_lock` assertion) in most runs of 200 switches.
 - **Big files in the Linux app.** WebKitGTK now and then does not open a big
   `blob:` video (6 of 48 tries at 48 MB, none of 40 small ones), and does
   when tried again, so `mediaOpening.ts` tries up to three times: for the

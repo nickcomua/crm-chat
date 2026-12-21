@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
-import { STUCK_AFTER_MS, letGo, opened, watchOpenings } from './mediaOpening'
+import {
+  STUCK_AFTER_MS,
+  changesOf,
+  letGo,
+  opened,
+  watchOpenings,
+} from './mediaOpening'
 
 const video = (src = 'blob:clip') => {
   const element = document.createElement('video')
@@ -95,4 +101,37 @@ test("the page's own videos are watched in WebKitGTK", () => {
   says('error')
   expect(load).toHaveBeenCalledOnce()
   element.remove()
+})
+
+test('a change while a file opens waits until it is open in WebKitGTK, and only the last is made', () => {
+  const made: Array<string> = []
+  const { element, state, says } = video()
+  const changing = changesOf(element, true)
+  changing.make(() => made.push('second'))
+  changing.make(() => made.push('third'))
+  expect(made).toEqual([])
+  expect(changing.waits()).toBe(true)
+  expect(element.volume).toBe(0)
+  state.readyState = 1
+  says('loadedmetadata')
+  says('loadedmetadata')
+  expect(made).toEqual(['third'])
+  expect(changing.waits()).toBe(false)
+  expect(element.volume).toBe(1)
+  // Open: at once.
+  changing.make(() => made.push('fourth'))
+  expect(made).toEqual(['third', 'fourth'])
+  // Stuck: after a while anyway.
+  state.readyState = 0
+  changing.make(() => made.push('fifth'))
+  vi.advanceTimersByTime(STUCK_AFTER_MS)
+  expect(made).toEqual(['third', 'fourth', 'fifth'])
+  // Done with: not at all.
+  changing.make(() => made.push('sixth'))
+  changing.drop()
+  vi.advanceTimersByTime(STUCK_AFTER_MS)
+  expect(made).toHaveLength(3)
+  // Another browser: at once.
+  changesOf(video().element, false).make(() => made.push('elsewhere'))
+  expect(made).toHaveLength(4)
 })
