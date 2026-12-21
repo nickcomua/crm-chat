@@ -2733,6 +2733,8 @@ impl State {
                     .collect();
                 serde_json::json!({
                     "id": m.id.to_string(),
+                    // The id A's page knows it by, as the posed network's.
+                    "pageId": manners::shown_id(self.pose, m.id),
                     "from": m.from,
                     "text": m.text,
                     "readBy": read_by,

@@ -135,7 +135,7 @@ const readThread = () => {
   const info = open.querySelector('header .tg-chat-info')
   const lines = info === null ? [] : [...(info.querySelector(':scope > div.min-w-0.flex-1')?.children ?? [])]
   // A message on its way, or refused, has no network id yet, and no
-  // `data-message-id`: its `id` is null.
+  // `data-message-id`: its `id` is missing.
   const messages = [...open.querySelectorAll('.tg-message')].map(m => {
     const text = m.querySelector('.tg-text')
     const media = []
@@ -534,6 +534,7 @@ export class World {
 
   /** A locator for the newest bubble with this message id. */
   bubbleLocator(id) {
+    if (id === null || id === undefined) throw new Error('a message still on its way has no bubble to act on')
     return this.page.locator(`.tg-message[data-message-id="${id}"]`)
   }
 
