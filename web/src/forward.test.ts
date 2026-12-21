@@ -8,8 +8,11 @@ import { Locator, Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import type { ChatLine, StoredFace } from './chatFace'
+import { EmojiField } from './emojiField'
 import { ForwardAcross, WatchForward } from './forward'
+import { SwipeGestures } from './gestures'
 import { App, Message, type Model, initialModel } from './main'
+import { RecordButton } from './recordButton'
 
 const line = (id: string, text: string): ChatLine => ({
   id,
@@ -200,6 +203,9 @@ test('a forward that does not say whose it was is marked so, with nowhere to go'
         ],
       }),
     )
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
       .expect(Locator.text('Forwarded', { exact: true }))
       .toExist()
       .expect(HtmlLocator.role('button', { name: /original message/ }))
