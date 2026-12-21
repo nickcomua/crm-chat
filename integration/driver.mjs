@@ -1655,7 +1655,12 @@ class DesktopShell extends Driver {
               const guard = event => {
                 const target = globalThis.__crmTarget
                 if (target === undefined) return
-                if (target.hit === undefined) target.hit = event.composedPath().includes(target.el)
+                const onIt = event.composedPath().includes(target.el)
+                if (target.hit === undefined) target.hit = onIt
+                // Let go elsewhere, the element having moved meanwhile: it
+                // has not had the click.
+                else if (event.type === 'click' && !onIt && target.moved()) target.hit = false
+                if (event.type === 'click') target.clicked = true
                 if (!target.hit) {
                   event.preventDefault()
                   event.stopImmediatePropagation()
@@ -1666,7 +1671,7 @@ class DesktopShell extends Driver {
               }
               globalThis.__crmGuard = guard
             }
-            globalThis.__crmTarget = { el: found.el, hit: undefined }
+            globalThis.__crmTarget = { el: found.el, hit: undefined, clicked: false, moved: () => found.el.isConnected && box() !== before }
             return { x, y }
           })()`,
         ),
@@ -1676,7 +1681,7 @@ class DesktopShell extends Driver {
       } finally {
         // Missed: the press landed elsewhere and was stopped.
         result.missed = await this.raw(
-          'const t = globalThis.__crmTarget; globalThis.__crmTarget = undefined; return t?.hit === false',
+          `const t = globalThis.__crmTarget; globalThis.__crmTarget = undefined; return t !== undefined && (t.hit === false || (${button === 0} && t.hit && !t.clicked && t.moved()))`,
         ).catch(() => false)
       }
       if (!result.missed) return
