@@ -205,7 +205,14 @@ of it has run on a phone (live check 1):
     token.
   - With the setting off, or no token, the account goes back to UnifiedPush.
 - **`FcmTokens.kt`:** Play Services' GCM registration (route (a)), without
-  the Firebase SDK. It returns null when Play Services does not answer.
+  the Firebase SDK, as the SDK's `cloudmessaging.Rpc` makes it: bind to
+  Play Services' `c2dm.intent.REGISTER` service, send a Message (`what` 1,
+  `arg1` the request id, `replyTo`) with `{pkg, oneWay: false, data: {sender,
+  subtype, scope, appid, gmsv, osv, app_ver, cliv}}`, read
+  `data.registration_id` or `data.error` from the answer. Play Services
+  12.0.0 and later no longer answer the older `startService` intent with a
+  `google.messenger` (it got no answer in 30 s). It returns null and logs
+  Play Services' error when there is no token.
 - **`FcmReceiver.kt`:** the `RECEIVE` intent, which only Play Services may
   send. It passes the push's data to `PushWork` (`fcm`), then to JNI
   `fcmPush`, which finds the account and has TDLib read the push.
@@ -265,6 +272,42 @@ once their verdicts allow it.
 | (c) Telegram's sender with Telegram's api_id (Android app) | To Telegram, that we are Telegram for Android's application, as its forks do | **The owner chose it, 2026-12-20.** Telegram asks each client to use its own api_id. Its sessions list now names that application for our Android sessions. |
 | Messenger and Instagram Android logins | To Meta, that we are its Android app | **Owner's decision.** It is a new login path and a new client identity, beyond what our clients present today (the web clients). |
 | Discord `gcm` device from a web session | A web client with an Android push device | **Owner's decision**, given the account already logged out. |
+
+## Live results on the owner's Pixel 9 Pro XL, 2026-12-21
+
+Play Services 26.40.32, Android 17, Sunup 1.4.0 (the fork). Branch
+`t3/android-push-device`.
+
+- **Play Services mints a token for Telegram's sender (760348033671) for
+  our package.** Only with an instance id of the older kind as `appid`
+  (11 characters, 8 bytes whose first four bits are 0111, as
+  FirebaseInstanceId made them) and `cliv` `fiid-21.1.0`. With a Firebase
+  installation id (22 characters) it answers `FIS_AUTH_ERROR`: it wants that
+  installation's auth token, which only the sender's own project gives.
+  Route (a) exists.
+- **Telegram refuses the token for the phone's account:**
+  `registerDevice` answers `APP_PUSH_APIKEY_MISSING`. The account logged in
+  under our own application (705358) before the Android app moved to
+  api_id 4. The session keeps the application it logged in with, and ours has
+  no FCM key with Telegram. So the switch to api_id 4 helps only an account
+  that logs in again in the Android app. That is a new login under
+  Telegram for Android's application, which waits for the owner. Until then
+  every Telegram account stays on UnifiedPush.
+- Before this branch, `set_push_address` saved an FCM token and answered
+  "taken" for an account that was not open yet. The refusal then came later
+  and only reached the log, which left the account with no push address at
+  all. Now an FCM token is registered first, opening the account if it
+  must, and saved only once Telegram takes it.
+- Whether Telegram's FCM reaches a token whose package is not
+  `org.telegram.messenger` is still open: no account took the token.
+- **UnifiedPush:** Sunup had been force-stopped in Settings (00:05:10)
+  and stayed stopped, so nothing was listening for pushes. A stopped app
+  gets no broadcasts until it is opened, not even the app's registrations.
+  Up to 23:03 the app had posted message notifications with the app
+  closed. After Sunup is opened, open crm-chat once: that registers every
+  account again (`Pushes.sync`).
+- `integration/networks/examples/send_one.rs` sends one message from a test
+  account for such a check (`telegram b send CHAT TEXT`).
 
 ## Live checks wanted (each needs the owner's approval)
 

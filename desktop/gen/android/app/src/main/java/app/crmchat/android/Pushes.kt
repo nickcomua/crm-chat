@@ -137,8 +137,9 @@ object Pushes {
         val error = TelegramPush.fcmToken(data, instance(name).account, token, sender)
         if (error.isEmpty()) {
           now.add(name)
+          Log.i(LOG_TAG, "crm-chat: Telegram account $name on FCM")
         } else {
-          Log.e(LOG_TAG, "crm-chat: Telegram did not take the FCM token: ${error.take(120)}")
+          Log.e(LOG_TAG, "crm-chat: Telegram did not take the FCM token for account $name: ${error.take(120)}")
         }
       }
     } else if (sender.isNotEmpty()) {

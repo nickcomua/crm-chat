@@ -261,6 +261,16 @@ impl Client {
             // it replaces an address that works.
             device_token(address, self.fcm_sender())?;
         }
+        if let Some(address @ PushAddress::Fcm { .. }) = &address {
+            // Telegram may refuse a token the account's session cannot use
+            // (APP_PUSH_APIKEY_MISSING: the session belongs to an
+            // application with no FCM key). So the token is registered
+            // first, opening the account if it is not, and saved only once
+            // taken: a refused one leaves the account's Web Push address,
+            // and the app keeps it on UnifiedPush.
+            let client_id = self.open_for_push(id).await?;
+            self.register_once(id, client_id, address.clone()).await?;
+        }
         let directory = self.root.join(id);
         let saved = address.clone();
         let before = rt::blocking(move || {

@@ -24,6 +24,7 @@ class PushReceiver : MessagingReceiver() {
       // On FCM: the address would replace the token.
       return
     }
+    Log.i(Pushes.LOG_TAG, "crm-chat: a push address from the distributor for ${Pushes.instance(instance).network}")
     val keys = endpoint.pubKeySet
     if (keys == null) {
       // The keys are the app's; without them no network can encrypt.
@@ -37,6 +38,10 @@ class PushReceiver : MessagingReceiver() {
     // A push the app cannot read (a distributor that drops the "aesgcm"
     // headers, or keys from before) still says the account has news: it
     // wakes the account, which catches up (an empty payload).
+    Log.i(
+      Pushes.LOG_TAG,
+      "crm-chat: a ${Pushes.instance(instance).network} push (${message.content.size} bytes, decrypted: ${message.decrypted})",
+    )
     if (!message.decrypted) {
       Log.i(Pushes.LOG_TAG, "crm-chat: a push not decrypted (${message.content.size} bytes); waking the account")
       PushWork.push(context, instance, "")
@@ -50,10 +55,11 @@ class PushReceiver : MessagingReceiver() {
   }
 
   override fun onRegistrationFailed(context: Context, reason: FailedReason, instance: String) {
-    Log.e(Pushes.LOG_TAG, "crm-chat: push registration failed: $reason")
+    Log.e(Pushes.LOG_TAG, "crm-chat: ${Pushes.instance(instance).network} push registration failed: $reason")
   }
 
   override fun onUnregistered(context: Context, instance: String) {
+    Log.i(Pushes.LOG_TAG, "crm-chat: the distributor dropped the ${Pushes.instance(instance).network} registration")
     if (instance in Pushes.nativeInstances(context)) {
       // Moved to FCM: forgetting the address would forget the token.
       return
