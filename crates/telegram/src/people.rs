@@ -900,8 +900,9 @@ impl Client {
 /// a story only one person may see, who saw it, and taking it down.
 #[cfg(all(feature = "testing", not(target_os = "emscripten")))]
 impl Client {
-    /// Posts `photo` as a story for 6 hours that only `viewer` (a user id)
-    /// may see, and returns its id.
+    /// Posts `photo` as a story that only `viewer` (a user id) may see, for
+    /// a day (the only period without Premium), and returns its id once
+    /// Telegram has it (`postStory` answers with a temporary one).
     pub async fn post_test_story(
         &self,
         id: &str,
@@ -911,6 +912,14 @@ impl Client {
         let client_id = self.ready_client(id)?;
         let (me, _) = self.me(id).await?;
         let chat_id = self.poster_chat(client_id, Who::User(me)).await?;
+        match functions::can_post_story(chat_id, client_id)
+            .await
+            .map_err(public_error)?
+        {
+            enums::CanPostStoryResult::Ok(_) => {}
+            other => return Err(format!("cannot post a story: {other:?}")),
+        }
+        let before = self.own_story_ids(client_id, chat_id).await?;
         let content = enums::InputStoryContent::Photo(types::InputStoryContentPhoto {
             photo: enums::InputFile::Local(types::InputFileLocal {
                 path: photo.display().to_string(),
@@ -929,7 +938,7 @@ impl Client {
             None,
             privacy,
             Vec::new(),
-            6 * 3600,
+            86_400,
             None,
             false,
             true,
@@ -937,7 +946,25 @@ impl Client {
         )
         .await
         .map_err(public_error)?;
-        Ok(story.id)
+        for _ in 0..60 {
+            let now = self.own_story_ids(client_id, chat_id).await?;
+            let new = now
+                .into_iter()
+                .filter(|id| *id != story.id && !before.contains(id));
+            if let Some(id) = new.max() {
+                return Ok(id);
+            }
+            rt::sleep(Duration::from_secs(1)).await;
+        }
+        Err(format!("story {} never reached Telegram", story.id))
+    }
+
+    async fn own_story_ids(&self, client_id: i32, chat_id: i64) -> Result<Vec<i32>, String> {
+        let enums::ChatActiveStories::ChatActiveStories(active) =
+            functions::get_chat_active_stories(chat_id, client_id)
+                .await
+                .map_err(public_error)?;
+        Ok(active.stories.iter().map(|story| story.story_id).collect())
     }
 
     /// How many have seen one of the account's own stories.

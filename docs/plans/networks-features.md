@@ -60,3 +60,19 @@ under the table say more where a cell cannot.
   so the poster's viewer list does not show this account. A reply quotes
   the status in the dialog with its poster. Reactions (status likes) are
   off: they are a protocol of their own.
+
+## Checked live (2026-12-21)
+
+`integration/networks/examples/people_live.rs`, between the spare test
+accounts A and B only, each check once:
+
+- Telegram: find (by username, B finds A; by name, A finds B), match (B's
+  number to B, no contact added), block and unblock (relation as before
+  afterwards), story (B posts a story only A may see; A lists and loads it;
+  B's viewer count stays 0; A's reply and reaction then count as one
+  interaction; the reply is deleted and the story taken down). Neither
+  account has a profile photo, so `profilePhotos` was seen only empty.
+- WhatsApp: find and match by B's number, block and unblock, status (B
+  posts a text status only A receives; A lists it; no read receipt reaches
+  B; A's reply quotes it and is deleted; the status is revoked). No
+  profile picture on either account either.

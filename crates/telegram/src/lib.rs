@@ -99,6 +99,8 @@ pub use rt::socket_activity;
 
 /// What a reply quotes when the message it answers was deleted for everyone.
 pub(crate) const DELETED_REPLY: &str = "Deleted message";
+/// What a reply quotes when it answers a story.
+pub(crate) const STORY_REPLY: &str = "Story";
 const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 const STEP_TIMEOUT: Duration = Duration::from_secs(60);
 /// What a command gets while a new session takes its account's place.
@@ -2170,6 +2172,13 @@ fn message_from_td(message: types::Message) -> Message {
                 text: DELETED_REPLY.to_owned(),
             })
         }
+        // An answer to a story: the story is no message to go to.
+        Some(enums::MessageReplyTo::Story(_)) => Some(Reply {
+            message_id: String::new(),
+            chat_id: String::new(),
+            sender: String::new(),
+            text: STORY_REPLY.to_owned(),
+        }),
         _ => None,
     };
     let forward = message.forward_info.as_ref().map(origin::forward_of);

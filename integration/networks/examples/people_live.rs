@@ -4,6 +4,7 @@
 //! ```text
 //! cargo run --example people_live -- telegram find,match,block,photos,story
 //! cargo run --example people_live -- whatsapp find,match,block,photos,status
+//! PEOPLE_STORY_PHOTO=<a 720x1280 jpeg> cargo run --example people_live -- telegram story
 //! ```
 //!
 //! Take the network's `live-<network>.lock` first; Telegram needs `TG_ID`
@@ -128,22 +129,42 @@ async fn b_number(network: &str, a: &Side, b: &Side) -> Result<String> {
         .context("B's account shows no number of its own")
 }
 
-async fn find(network: &str, a: &Side, b: &Side) -> Result<()> {
-    let people = a.network.people().context("no people")?;
-    let target = other(a).await?;
-    let query = if network == "telegram" {
-        let people_b = b.network.people().context("no people")?;
-        let me = people_b.person(&b.id, &target.user).await?;
-        ensure!(!me.username.is_empty(), "B has no username");
-        format!("@{}", me.username)
-    } else {
-        b_number(network, a, b).await?
-    };
-    let found = people.find_people(&a.id, &query).await?;
+/// `from` looks for `target` by `query`.
+async fn look_for(from: &Side, target: &Person, query: &str, how: &str) -> Result<()> {
+    let people = from.network.people().context("no people")?;
+    let found = people.find_people(&from.id, query).await?;
     let hit = found.iter().any(|person| person.user == target.user);
-    println!("find: {} found, B among them: {hit}", found.len());
-    ensure!(hit, "B was not found");
+    println!(
+        "find {how}: {} found, the one wanted among them: {hit}",
+        found.len()
+    );
+    ensure!(hit, "not found {how}");
     Ok(())
+}
+
+/// Telegram: by username where either has one (A finds B, else B finds
+/// A), and A finds B by name; WhatsApp: A finds B by number.
+async fn find(network: &str, a: &Side, b: &Side) -> Result<()> {
+    let target = other(a).await?;
+    if network != "telegram" {
+        return look_for(a, &target, &b_number(network, a, b).await?, "by number").await;
+    }
+    let me_a = {
+        let a_in_b = other(b).await?;
+        let people = a.network.people().context("no people")?;
+        (people.person(&a.id, &a_in_b.user).await?, a_in_b)
+    };
+    let people_b = b.network.people().context("no people")?;
+    let me_b = people_b.person(&b.id, &target.user).await?;
+    if !me_b.username.is_empty() {
+        look_for(a, &target, &format!("@{}", me_b.username), "by username").await?;
+    } else if !me_a.0.username.is_empty() {
+        look_for(b, &me_a.1, &format!("@{}", me_a.0.username), "by username").await?;
+    } else {
+        println!("find by username: neither has a username");
+    }
+    tokio::time::sleep(PAUSE).await;
+    look_for(a, &target, &target.name, "by name").await
 }
 
 async fn matched(network: &str, a: &Side, b: &Side) -> Result<()> {
@@ -199,7 +220,13 @@ async fn block(a: &Side) -> Result<()> {
     Ok(())
 }
 
-async fn photos(a: &Side) -> Result<()> {
+async fn photos(a: &Side, b: &Side) -> Result<()> {
+    photos_of(a, "B").await?;
+    tokio::time::sleep(PAUSE).await;
+    photos_of(b, "A").await
+}
+
+async fn photos_of(a: &Side, whose: &str) -> Result<()> {
     let target = other(a).await?;
     let photos = a.network.photos_of().context("no profilePhotos")?;
     let page = photos.profile_photos(&a.id, &target.user, None).await?;
@@ -208,7 +235,7 @@ async fn photos(a: &Side) -> Result<()> {
         None => false,
     };
     println!(
-        "photos: {} of B, more pages {}, the newest has a file {readable}",
+        "photos: {} of {whose}, more pages {}, the newest has a file {readable}",
         page.photos.len(),
         page.next.is_some()
     );
@@ -265,7 +292,11 @@ async fn story(a: &Side, b: &Side) -> Result<()> {
         .next()
         .and_then(|id| id.parse().ok())
         .context("A's user id")?;
-    let photo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../desktop/icons/256x256.png");
+    // A story wants a phone-shaped picture; the icon is the fallback.
+    let photo = std::env::var_os("PEOPLE_STORY_PHOTO").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../desktop/icons/256x256.png"),
+        std::path::PathBuf::from,
+    );
     let client = network_b.client();
     let posted = client
         .post_test_story(&b.id, &photo, a_id)
@@ -360,7 +391,7 @@ async fn main() -> Result<()> {
             "find" => find(&network, &a, &b).await,
             "match" => matched(&network, &a, &b).await,
             "block" => block(&a).await,
-            "photos" => photos(&a).await,
+            "photos" => photos(&a, &b).await,
             "story" => story(&a, &b).await,
             "status" => status(&a, &b).await,
             other => Err(anyhow::anyhow!("no check called {other:?}")),
