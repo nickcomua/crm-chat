@@ -74,6 +74,7 @@ import {
 import { SIDE_SCROLL } from './sideScroll'
 import { stickerPanel } from './stickerShelf'
 import type { StickerItem } from './telegram'
+import { silent } from './webKitGtk'
 
 const menuClass =
   'animate-menu-in rounded-xl bg-tg-menu py-1.5 text-tg-text shadow-[0_0.25rem_1rem_rgba(0,0,0,0.35)] backdrop-blur-[12px]'
@@ -687,7 +688,8 @@ const stickerImage = (
     ? h.video
         .class('block size-full object-contain')
         .attrs({ src: url, autoplay: '', loop: '', playsinline: '' })
-        .prop('muted', true)
+        .prop('muted', silent().muted)
+        .prop('volume', silent().volume)
     : h.img
         .class('block size-full object-contain')
         .attrs({ src: url, alt: sticker.emoji, draggable: 'false' })

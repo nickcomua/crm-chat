@@ -242,13 +242,13 @@ const previewModel = (screen: string): Model => {
   }
   // Google Messages' login: Google's window, waiting for the phone, and the
   // emoji to pick on it.
-  const googleMessages = {
+  const googleMessages: Readonly<Record<string, string | undefined>> = {
     'google-messages': undefined,
     'google-messages-waiting': '',
     'google-messages-emoji': '🦊',
   }
   if (Object.hasOwn(googleMessages, screen)) {
-    const emoji = googleMessages[screen as keyof typeof googleMessages]
+    const emoji = googleMessages[screen]
     return UiStruct.evolve(base, {
       inApp: true,
       networks: ['telegram', 'googlemessages'] as const,
