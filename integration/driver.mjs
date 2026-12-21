@@ -1335,7 +1335,9 @@ if (navigator.mediaDevices !== undefined) {
       const context = new AudioContext()
       await context.resume()
       const tone = context.createOscillator()
-      const out = context.createMediaStreamDestination()
+      // One channel, as a phone's microphone: Android's encoder takes no other
+      // number than the page asked for.
+      const out = new MediaStreamAudioDestinationNode(context, { channelCount: 1 })
       tone.connect(out)
       tone.start()
       tracks.push(...out.stream.getAudioTracks())

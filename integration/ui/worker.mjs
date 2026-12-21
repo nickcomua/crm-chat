@@ -87,12 +87,12 @@ const browserFor = async (shell, profile) => {
 
 /**
  * The app's Model and its last messages and Commands, each with the one that
- * caused it, from the inspector.
+ * caused it, from the inspector, and the page's console.
  */
 const inspection = async page => {
   if (!(await page.inspected())) return undefined
   const entries = await page.inspect('list_entries', { limit: 150 })
-  return { model: await page.model(), entries }
+  return { model: await page.model(), entries, console: (await page.problems()).slice(-60) }
 }
 
 const LIMIT = Number(process.env.CRM_CHAT_UI_SCENARIO_LIMIT_S ?? 600) * 1000
