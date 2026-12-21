@@ -46,6 +46,7 @@ fn registrations() -> Vec<Make> {
         |data| crate::tiktok::accounts_at(data.join("tiktok")),
         |data| crate::discord::accounts_at(data.join("discord")),
     ];
+    made.extend(crate::kit_networks::registrations());
     #[cfg(feature = "mock-network")]
     made.extend(crate::mock::registration());
     made

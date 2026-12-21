@@ -241,6 +241,7 @@
               cargo test --no-run -p crm-chat-integration-desktop --locked
               cargo build -p crm-chat-integration-desktop --locked
               cargo test --no-run -p crm-chat-network -p crm-chat-webpush -p crm-chat-chrome-net -p crm-chat-integration-networks --locked
+              cargo test --no-run -p crm-chat-account-kit -p crm-chat-gmessages -p crm-chat-gchat --features crm-chat-account-kit/testing --locked
             '';
           });
         # What the desktop app and the Android library compile: everything
@@ -255,6 +256,9 @@
           ./crates/messenger
           ./crates/network
           ./crates/tiktok
+          ./crates/account-kit
+          ./crates/gmessages
+          ./crates/gchat
           ./crates/linkmedia
           ./crates/chrome-net
           ./third_party/tdlib-rs
@@ -673,6 +677,9 @@
                 ./third_party/tdlib-rs
                 ./crates/network
                 ./crates/chrome-net
+                ./crates/account-kit
+                ./crates/gmessages
+                ./crates/gchat
                 ./crates/webpush
                 ./integration/networks
                 # The networks the network half runs (its registry).
@@ -704,6 +711,9 @@
               # The scenarios themselves run in integration-test-networks.
               # The TLS and HTTP/2 fingerprint against the Chromium capture.
               cargo test -p crm-chat-network -p crm-chat-webpush -p crm-chat-chrome-net -p crm-chat-integration-networks --locked
+              # The account kit and the networks on it, each against a fake of its
+              # service (Signal is not among them: docs/plans/new-networks.md).
+              cargo test -p crm-chat-account-kit -p crm-chat-gmessages -p crm-chat-gchat --features crm-chat-account-kit/testing --locked
             '';
             installPhaseCommand = ''
               mkdir -p $out
@@ -1081,6 +1091,8 @@
             pkgs.nodejs
             pkgs.secretspec
             pkgs.cargo-tauri
+            # protoc: only the Signal feature (`agpl-signal`) builds with it.
+            pkgs.protobuf
             pkgs.pkg-config
             pkgs.webkitgtk_4_1
             tdlib

@@ -32,13 +32,23 @@ pub(crate) const DISCORD: LoginPage = LoginPage {
     sites: &["discord.com", "hcaptcha.com", "challenges.cloudflare.com"],
 };
 
+/// Google Chat's login: Google's account pages and google.com's subdomains,
+/// and YouTube's, which the login passes through to set its cookies.
+pub(crate) const GOOGLE_CHAT: LoginPage = LoginPage {
+    label: "googlechat-login-",
+    title: "Log in to Google Chat",
+    page: crm_chat_gchat::LOGIN_PAGE,
+    sites: &["google.com", "youtube.com"],
+};
+
 /// The networks whose login window this module opens.
-pub(crate) const PAGES: [&LoginPage; 1] = [&DISCORD];
+pub(crate) const PAGES: [&LoginPage; 2] = [&DISCORD, &GOOGLE_CHAT];
 
 /// This module's window of a network, if it opens one.
 pub(crate) fn page(network: NetworkName) -> Option<&'static LoginPage> {
     match network {
         NetworkName::Discord => Some(&DISCORD),
+        NetworkName::GoogleChat => Some(&GOOGLE_CHAT),
         _ => None,
     }
 }
@@ -269,6 +279,18 @@ mod tests {
         for site in &named.cookie_sites {
             assert!(DISCORD.allows(&url(&format!("https://{site}/"))));
         }
+    }
+
+    #[test]
+    fn google_chats_window_is_the_one_it_names_and_shows_google_only() {
+        let accounts = crm_chat_gchat::accounts(std::env::temp_dir());
+        let named = Network::login_page(&accounts).expect("a login page");
+        assert_eq!(named.url, GOOGLE_CHAT.page);
+        for site in &named.cookie_sites {
+            assert!(GOOGLE_CHAT.allows(&url(&format!("https://{site}/"))));
+        }
+        assert!(!GOOGLE_CHAT.allows(&url("https://google.com.example.org/")));
+        assert!(!GOOGLE_CHAT.allows(&url("http://accounts.google.com/")));
     }
 
     #[test]

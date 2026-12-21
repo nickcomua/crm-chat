@@ -589,6 +589,58 @@ describe('Add account', () => {
     }).pipe(Effect.scoped, Effect.runSync)
   })
 
+  // Built without an account to try them on (docs/plans/new-networks.md).
+  test('an untried network is listed only where its client is, and says so', () => {
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(
+        UiStruct.evolve(adding(true), {
+          networks: () => ['telegram', 'googlemessages'] as const,
+          login: () => Login.Choosing(),
+        }),
+      )
+        .expect(HtmlLocator.role('button', { name: 'Google Messages' }))
+        .toHaveText(/Experimental: not yet tested with a real account/)
+        .expect(HtmlLocator.role('button', { name: 'Signal' }))
+        .toBeAbsent()
+        .expect(HtmlLocator.role('button', { name: 'Google Chat' }))
+        .toBeAbsent()
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('Signal and Google Messages log in by a code, Google Chat in a window', () => {
+    const at = (network: 'signal' | 'googlemessages' | 'googlechat') =>
+      UiStruct.evolve(adding(true), {
+        networks: () => ['telegram', network] as const,
+        login: () =>
+          Login.Network({
+            network,
+            id: 'new',
+            ...(network === 'googlechat'
+              ? {}
+              : { image: 'data:image/png;base64,AA' }),
+          }),
+      })
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(at('signal'))
+        .expect(HtmlLocator.role('img', { name: 'Signal login QR code' }))
+        .toExist()
+        .expect(HtmlLocator.role('region', { name: 'Signal login' }))
+        .toHaveText(/Experimental: not yet tested.*Linked devices.*only new ones/)
+      const messages = yield* HtmlScene.make(App, {})
+      messages
+        .given(at('googlemessages'))
+        .expect(HtmlLocator.role('region', { name: 'Google Messages login' }))
+        .toHaveText(/Device pairing.*it has to be on and connected/)
+      const chat = yield* HtmlScene.make(App, {})
+      chat
+        .given(at('googlechat'))
+        .expect(HtmlLocator.role('status'))
+        .toHaveText('Log in to Google in the window that opened.')
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
   test('Telegram goes to its login', () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(App, {})
