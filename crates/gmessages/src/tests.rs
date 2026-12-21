@@ -120,7 +120,7 @@ impl Setup {
             let events = self.network.updates("a", false).await.ok()?;
             events
                 .iter()
-                .any(|event| matches!(event, LiveEvent::Trouble { text } if wanted(text)))
+                .any(|event| matches!(event, LiveEvent::Trouble { text, .. } if wanted(text)))
                 .then_some(())
         })
         .await;

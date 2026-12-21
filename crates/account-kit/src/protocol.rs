@@ -147,6 +147,11 @@ pub enum End {
     LoggedOut,
     /// The network will not have this client; not tried again.
     Refused(String),
+    /// The network wants the person to do something on its own site first
+    /// (a check, a consent, a verification). The account sends nothing until
+    /// it has looked again (`crm_chat_network::pace`), or the person says it
+    /// is done. `page` is the network's page for it.
+    ActionRequired { page: String },
 }
 
 /// One account's client. Calls may come at any time, also while not

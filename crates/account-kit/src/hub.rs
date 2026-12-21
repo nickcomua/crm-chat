@@ -3,11 +3,12 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use crm_chat_core as core;
 use crm_chat_core::{Activity, ChatActivity, Connection, LiveEvent, ReadMark, Receipt, Sending};
+use crm_chat_network::pace::Pacer;
 use crm_chat_network::{Error, Result};
 use tokio::sync::Notify;
 
@@ -32,6 +33,8 @@ struct Inner {
     identity: Identity,
     state: Mutex<State>,
     notify: Notify,
+    /// Whether the network wants the person first; [`Hub::ready`] ends that.
+    pacer: OnceLock<Arc<Pacer>>,
 }
 
 /// One account's chats, as its client fills them in. Cheap to clone.
@@ -60,7 +63,12 @@ impl Hub {
                 closed: false,
             }),
             notify: Notify::new(),
+            pacer: OnceLock::new(),
         })))
+    }
+
+    pub(crate) fn watch_action(&self, pacer: Arc<Pacer>) {
+        let _ = self.0.pacer.set(pacer);
     }
 
     pub(crate) fn state(&self) -> MutexGuard<'_, State> {
@@ -105,6 +113,16 @@ impl Hub {
 
     /// Up to date: every chat and message the network had for us is in.
     pub fn ready(&self) {
+        let over = self.0.pacer.get().is_some_and(|pacer| {
+            pacer.change(|pace, now| {
+                let was = pace.action().is_some();
+                pace.go_on(now);
+                was
+            })
+        });
+        if over {
+            self.trouble("");
+        }
         self.set_connection(Connection::Ready);
     }
 
@@ -123,11 +141,17 @@ impl Hub {
 
     /// Something the person should know, as a sentence; "" once it is over.
     pub fn trouble(&self, text: &str) {
+        self.trouble_at(text, None);
+    }
+
+    /// [`Hub::trouble`] with the network's own page to go to for it.
+    pub(crate) fn trouble_at(&self, text: &str, page: Option<String>) {
         let mut state = self.state();
         self.emit(
             &mut state,
             LiveEvent::Trouble {
                 text: text.to_owned(),
+                page,
             },
         );
     }

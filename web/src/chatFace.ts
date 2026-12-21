@@ -287,6 +287,9 @@ export const Connection = Schema.Literals([
   'Connecting',
   'Updating',
   'Ready',
+  // The network wants the person to do something on its own site first; the
+  // account is paused until then, not logged out.
+  'ActionRequired',
   // The network ended this login: the account has to log in again.
   'LoggedOut',
   // The network ended the connection, not the login: it is not tried again
@@ -324,6 +327,8 @@ export const connectionLabel = (state: Connection | undefined): string => {
       return 'Connecting…'
     case 'Updating':
       return 'Updating…'
+    case 'ActionRequired':
+      return 'Paused'
     case 'LoggedOut':
       return 'Logged out. Remove the account and log in again.'
     case 'Replaced':
@@ -616,8 +621,9 @@ export const LiveEvent = UiSchema.TaggedEnum({
   Status: { chatId: Schema.String, presence: Presence },
   // Someone's activity in a chat: "typing…", or `Cancel` (activity.ts).
   Activity: ChatActivity.fields,
-  // Why the account's chats could not be loaded; '' once they were.
-  Trouble: { text: Schema.String },
+  // Why the account's chats could not be loaded; '' once they were. `page`:
+  // the network's own page where the person has to do something first.
+  Trouble: { text: Schema.String, page: Schema.optional(Schema.String) },
   // "Go to the first message": `loaded` of the chat's messages are on this
   // device, of about `total` (0: Telegram did not say); `wait` seconds
   // Telegram asked to wait, 0 when not waiting.

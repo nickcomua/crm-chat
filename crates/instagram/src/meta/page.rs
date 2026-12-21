@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use serde::de::DeserializeOwned;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::Error;
 
@@ -111,7 +111,7 @@ pub struct ConnectionClass {
 }
 
 /// What a request from this page carries: the page's tokens and build.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageConfig {
     pub lsd: String,
     /// The anti-forgery token (`fb_dtsg`); empty when logged out.

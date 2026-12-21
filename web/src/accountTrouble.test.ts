@@ -1,10 +1,14 @@
 import * as Effect from 'effect/Effect'
 import { UiStruct } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import { emptyListText, encryptedChat, troublesIn } from './accountTrouble'
+import { LiveEvent } from './chatFace'
+import { OpenLink, TryAgain } from './commands'
 import { App, type Model, initialModel } from './main'
+import { Message } from './message'
 
 const telegram = {
   id: 't',
@@ -52,6 +56,55 @@ test('an account that could not be loaded says why, selected or not', () => {
       undefined,
     ),
   ).toEqual([])
+})
+
+test('an account its network paused offers the page, and to look again', () => {
+  const page = 'https://www.facebook.com/checkpoint/1/'
+  const quiet = Message.CompletedQuietly()
+  const mine = UiStruct.evolve(model, { selectedAccountId: () => 'f' })
+  const told = (shown: Model, events: ReadonlyArray<LiveEvent>) =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(shown).send(Message.ReceivedLive({ accountId: 'f', events }))
+      return s.model
+    }).pipe(Effect.scoped, Effect.runSync)
+  const asked = told(mine, [
+    LiveEvent.Trouble({ text: 'Confirm it first.', page }),
+    LiveEvent.Connection({ state: 'ActionRequired' }),
+  ])
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(asked)
+      .expect(HtmlLocator.role('status', { name: 'Chats not loaded' }))
+      .toHaveText(/Confirm it first\./)
+      .expect(HtmlLocator.role('status', { name: 'Connection' }))
+      .toHaveText(/^Paused$/)
+      .click(HtmlLocator.role('button', { name: 'Open Messenger' }))
+      .expectExact(OpenLink)
+      .resolve(OpenLink, quiet)
+      .click(HtmlLocator.role('button', { name: 'I’ve done it' }))
+      .expectExact(TryAgain)
+      .resolve(TryAgain, quiet)
+  }).pipe(Effect.scoped, Effect.runSync)
+  // It is over: the page's address goes with the text.
+  const over = told(asked, [LiveEvent.Trouble({ text: '' })])
+  expect(over.actionPages).toEqual({})
+  expect(
+    troublesIn({ ...over, connection: { f: 'Ready' } }, undefined),
+  ).toEqual([])
+  // Offline, it still waits for the person.
+  const paused = UiStruct.evolve(model, {
+    connection: () => ({ f: 'ActionRequired' as const }),
+    browserOnline: () => false,
+  })
+  expect(troublesIn(paused, 'messenger')).toEqual([
+    {
+      id: 'f',
+      text: 'Messenger wants you to confirm something on its own site.',
+      again: 'I’ve done it',
+    },
+  ])
+  expect(troublesIn(failed, 'messenger')[0]?.again).toBe('Try again')
 })
 
 test('an account logged out behind the selected one is named', () => {

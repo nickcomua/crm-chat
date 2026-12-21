@@ -376,6 +376,10 @@ pub struct SessionRt {
     pub dropped: bool,
     pub queue: VecDeque<LiveEvent>,
     pub last_conn: Option<Connection>,
+    /// What the network wants the person to do on its own site first.
+    pub action: Option<RequiredAction>,
+    /// The page has not heard of `action` (or its end) yet.
+    pub action_news: bool,
     /// `OnlineStatus::set_online`; `None` until asked.
     pub online: Option<bool>,
 }
@@ -388,9 +392,28 @@ impl Default for SessionRt {
             dropped: false,
             queue: VecDeque::new(),
             last_conn: None,
+            action: None,
+            action_news: false,
             online: None,
         }
     }
+}
+
+impl SessionRt {
+    /// Nothing goes in or out: the network is lost, or waits for the person.
+    pub fn cut(&self) -> bool {
+        self.dropped || self.action.is_some()
+    }
+}
+
+/// The network wants the person to do something on its own site before it
+/// serves the account again.
+#[derive(Debug, Clone)]
+pub struct RequiredAction {
+    pub text: String,
+    pub page: String,
+    /// The person did it; the app finds out when it looks.
+    pub done: bool,
 }
 
 /// A push the mock made: for its account, to its address.
@@ -826,13 +849,13 @@ impl State {
         self.rt
             .sessions
             .iter()
-            .any(|(account, rt)| rt.open && !rt.dropped && self.logged_in(account))
+            .any(|(account, rt)| rt.open && !rt.cut() && self.logged_in(account))
     }
 
     fn a_online(&self) -> bool {
         self.rt.sessions.iter().any(|(account, rt)| {
             rt.open
-                && !rt.dropped
+                && !rt.cut()
                 && rt.online != Some(false)
                 && self
                     .world
@@ -1466,7 +1489,7 @@ impl State {
         let pending = content.uploading
             || who
                 .account
-                .is_some_and(|account| self.rt.sessions.get(account).is_some_and(|rt| rt.dropped));
+                .is_some_and(|account| self.rt.sessions.get(account).is_some_and(|rt| rt.cut()));
         let chat = self.chat_mut(key)?;
         if !chat.members.contains(&user) {
             return Err(bad(format!("{} is not in this chat", name_of(&user))));
@@ -1627,6 +1650,9 @@ impl State {
 
     /// The pending messages of a session go out (its network is back).
     pub fn flush_pending(&mut self, account: &str) {
+        if self.rt.sessions.get(account).is_some_and(|rt| rt.cut()) {
+            return;
+        }
         let mut sent = Vec::new();
         for chat in self.world.chats.values_mut() {
             for m in chat.messages.iter_mut() {
@@ -1646,7 +1672,7 @@ impl State {
     /// (`LiveEvent::Sent`, then delivery), unless A's network is lost
     /// meanwhile; then it goes with the other pending sends when it is back.
     pub fn finish_upload(&mut self, account: &str, key: &str, id: u64) {
-        let dropped = self.rt.sessions.get(account).is_some_and(|rt| rt.dropped);
+        let dropped = self.rt.sessions.get(account).is_some_and(|rt| rt.cut());
         let Some(m) = self
             .world
             .chats
@@ -2243,6 +2269,8 @@ impl State {
         };
         Ok(if !rt.open {
             Connection::Connecting
+        } else if rt.action.is_some() {
+            Connection::ActionRequired
         } else if rt.dropped {
             Connection::WaitingForNetwork
         } else if rt.opened_at.elapsed() < connect {

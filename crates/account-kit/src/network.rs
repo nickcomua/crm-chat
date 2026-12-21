@@ -72,6 +72,10 @@ impl<P: Protocol> Network for Accounts<P> {
         Accounts::network_changed(self, id).await
     }
 
+    async fn try_again(&self, id: &str) -> Result<()> {
+        Accounts::try_again(self, id).await
+    }
+
     async fn chat_previews(&self, id: &str) -> Result<Vec<ChatPreview>> {
         Accounts::chat_previews(self, id).await
     }

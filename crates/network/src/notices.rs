@@ -155,7 +155,8 @@ where
                 | Connection::Replaced
                 | Connection::Banned
                 | Connection::Outdated
-                | Connection::Refused,
+                | Connection::Refused
+                | Connection::ActionRequired,
             ) => return,
             _ => {}
         }

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crm_chat_account_kit::fake::Server;
+use crm_chat_account_kit::fake::{Server, ACTION_PAGE};
 use crm_chat_core::{
     Activity, AuthStep, Connection, LiveEvent, MediaKind, Message, Receipt, SendOptions, Sending,
 };
@@ -348,4 +348,53 @@ async fn capabilities_follow_the_features() {
         assert!(has.has(name), "{name}");
     }
     assert!(!has.has(vocabulary::POLLS) && !has.has(vocabulary::SCHEDULED));
+}
+
+/// The network wants the person on its own site first: the account holds
+/// still, over a restart too, until the person says it is done.
+#[tokio::test]
+async fn an_account_holds_still_while_the_network_wants_the_person() {
+    let pair = pair().await;
+    pair.server.ask_person("a", true);
+    let paused = |network: Arc<dyn Network>| async move {
+        for _ in 0..500 {
+            if network.connection("a").await.ok() == Some(Connection::ActionRequired) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("not paused");
+    };
+    paused(pair.a.clone()).await;
+    let events = pair.a.updates("a", true).await.unwrap();
+    assert!(events.iter().any(|event| matches!(
+        event, LiveEvent::Trouble { page: Some(page), .. } if page == ACTION_PAGE)));
+    let runs = pair.server.runs();
+    let failed = pair.send("meanwhile").await;
+    assert!(matches!(&failed.sending,
+        Some(Sending::Failed { error, retry: true }) if error.contains("paused")));
+    // A changed network is no reason to look.
+    pair.a.network_changed("a").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(pair.server.runs(), runs);
+    // Nor is a restart of the app.
+    pair.a.close().await;
+    let again: Arc<dyn Network> = Arc::new(pair.server.accounts(&pair.root.join("one")));
+    again.restore().await.unwrap();
+    paused(again.clone()).await;
+    assert_eq!(pair.server.runs(), runs);
+    // Said too early: it looks once, and holds still again.
+    again.try_again("a").await.unwrap();
+    while pair.server.runs() == runs {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    paused(again.clone()).await;
+    pair.server.ask_person("a", false);
+    again.try_again("a").await.unwrap();
+    ready(&*again, "a").await;
+    let events = again.updates("a", true).await.unwrap();
+    assert!(matches!(
+        events.iter().rev().find(|event| matches!(event, LiveEvent::Trouble { .. })),
+        Some(LiveEvent::Trouble { text, page: None }) if text.is_empty()));
+    again.close().await;
 }

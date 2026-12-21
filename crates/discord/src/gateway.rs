@@ -27,7 +27,7 @@ use crate::proto::gateway::{
     IdentifyProperties, IncomingGatewayFrame, MessageAckEvent, Qos, QosHeartbeatPayload,
     MessageDeleteBulkEvent, MessageDeleteEvent, MessageUpdateEvent, OutgoingGatewayFrame,
     ReactionUpdateEvent, ReadyPayload, ResumePayload, TypingStartEvent, WireGuildChannel,
-    WirePrivateChannel,
+    WirePrivateChannel, RequiredActionEvent, required_action,
 };
 use crate::rest::RestClient;
 use crate::session::SessionStore;
@@ -48,6 +48,9 @@ pub enum GatewayCommand {
     /// Drops the connection without a word, as a lost network does, and
     /// connects again (resuming), as after any other drop. For tests.
     DropConnection,
+    /// Asks Discord anew whether it still wants the person to do something:
+    /// a fresh connection, whose `READY` says.
+    Look,
     /// Cleanly closes the Gateway connection and stops the task.
     Shutdown,
 }
@@ -144,13 +147,25 @@ pub async fn spawn_gateway(
     state: Arc<RwLock<ClientStateCache>>,
     ready_timeout: Duration,
 ) -> Result<GatewayHandle> {
+    spawn_gateway_at(DEFAULT_GATEWAY_URL, rest, store, state, ready_timeout).await
+}
+
+/// [`spawn_gateway`] at another address: a test's own server.
+pub(crate) async fn spawn_gateway_at(
+    base: &str,
+    rest: RestClient,
+    store: SessionStore,
+    state: Arc<RwLock<ClientStateCache>>,
+    ready_timeout: Duration,
+) -> Result<GatewayHandle> {
+    let base = base.to_owned();
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let (event_tx, _) = broadcast::channel(512);
     let (ready_tx, ready_rx) = oneshot::channel::<Result<()>>();
 
     let task_events = event_tx.clone();
     let task = tokio::spawn(async move {
-        run_gateway_loop(rest, store, state, cmd_rx, task_events, Some(ready_tx)).await;
+        run_gateway_loop(&base, rest, store, state, cmd_rx, task_events, Some(ready_tx)).await;
     });
 
     let handle = GatewayHandle {
@@ -171,7 +186,30 @@ pub async fn spawn_gateway(
     }
 }
 
+/// While Discord wants the person first, a connection that is gone stays
+/// so until the app looks again. False: the client ended meanwhile.
+async fn until_a_look(
+    rest: &RestClient,
+    cmd_rx: &mut mpsc::UnboundedReceiver<GatewayCommand>,
+    event_tx: &broadcast::Sender<LiveEvent>,
+) -> bool {
+    if rest.asks().borrow().is_none() {
+        return true;
+    }
+    let _ = event_tx.send(LiveEvent::Connection {
+        state: ConnectionState::Disconnected,
+    });
+    loop {
+        match cmd_rx.recv().await {
+            Some(GatewayCommand::Look) => return true,
+            Some(GatewayCommand::Shutdown) | None => return false,
+            Some(_) => {}
+        }
+    }
+}
+
 async fn run_gateway_loop(
+    base: &str,
     rest: RestClient,
     store: SessionStore,
     state: Arc<RwLock<ClientStateCache>>,
@@ -195,7 +233,7 @@ async fn run_gateway_loop(
 
         let base_url = resume_url
             .as_deref()
-            .unwrap_or(DEFAULT_GATEWAY_URL)
+            .unwrap_or(base)
             .trim_end_matches('/');
         let full_url = format!("{base_url}/{GATEWAY_QUERY}");
 
@@ -218,6 +256,12 @@ async fn run_gateway_loop(
                 let _ = event_tx.send(LiveEvent::Connection {
                     state: ConnectionState::Disconnected,
                 });
+                if rest.asks().borrow().is_some() {
+                    if !until_a_look(&rest, &mut cmd_rx, &event_tx).await {
+                        return;
+                    }
+                    continue;
+                }
                 tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
                 backoff_secs = (backoff_secs * 2).min(30);
                 continue;
@@ -257,6 +301,20 @@ async fn run_gateway_loop(
                 let _ = event_tx.send(LiveEvent::Connection { state });
                 return;
             }
+            ConnectionOutcome::Look => {
+                // Only a new connection's READY says what is required.
+                session_id = None;
+                seq = None;
+                resume_url = None;
+            }
+            ConnectionOutcome::Reconnect { .. } if rest.asks().borrow().is_some() => {
+                if !until_a_look(&rest, &mut cmd_rx, &event_tx).await {
+                    return;
+                }
+                session_id = None;
+                seq = None;
+                resume_url = None;
+            }
             ConnectionOutcome::Reconnect { can_resume } => {
                 if !can_resume {
                     session_id = None;
@@ -273,6 +331,8 @@ async fn run_gateway_loop(
 enum ConnectionOutcome {
     Shutdown,
     Reconnect { can_resume: bool },
+    /// Connects anew at once ([`GatewayCommand::Look`]).
+    Look,
     Fatal(Error),
 }
 
@@ -320,6 +380,10 @@ async fn run_single_connection(
                     Some(GatewayCommand::Shutdown) | None => {
                         let _ = ws.close(None).await;
                         return ConnectionOutcome::Shutdown;
+                    }
+                    Some(GatewayCommand::Look) => {
+                        let _ = ws.close(None).await;
+                        return ConnectionOutcome::Look;
                     }
                     Some(GatewayCommand::DropConnection) => {
                         drop(ws);
@@ -546,6 +610,7 @@ async fn handle_dispatch(
                     let mut cache = state.write().await;
                     cache.apply_ready(&ready);
                 }
+                rest.set_asks(required_action(&ready.required_action));
 
                 let _ = event_tx.send(LiveEvent::Connection {
                     state: ConnectionState::Ready,
@@ -562,6 +627,11 @@ async fn handle_dispatch(
                 }
             }
         },
+        "USER_REQUIRED_ACTION_UPDATE" => {
+            if let Ok(update) = serde_json::from_value::<RequiredActionEvent>(data) {
+                rest.set_asks(required_action(&update.required_action));
+            }
+        }
         "AUTH_SESSION_CHANGE" => {
             if let Ok(change) = serde_json::from_value::<AuthSessionChangeEvent>(data) {
                 let updated = rest

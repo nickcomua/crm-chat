@@ -30,6 +30,9 @@ const FEATURES: Features = Features {
     delivery_receipts: true,
 };
 
+/// Where the fake network sends the person.
+pub const ACTION_PAGE: &str = "https://fake.example/checkpoint";
+
 /// What travels between two clients.
 #[derive(Debug, Clone)]
 enum Wire {
@@ -44,6 +47,8 @@ enum Wire {
     News,
     Drop,
     LogOut,
+    /// Something to do on the network's site first.
+    Ask,
 }
 
 #[derive(Default)]
@@ -57,6 +62,9 @@ struct World {
     history: Vec<Message>,
     refuse: bool,
     approved: bool,
+    asks: bool,
+    /// How often a client connected.
+    runs: usize,
 }
 
 /// The network both sides are on.
@@ -85,6 +93,18 @@ impl Server {
     /// The person ends this login from their phone.
     pub fn log_out(&self, who: &str) {
         self.tell(who, Wire::LogOut);
+    }
+
+    /// The network wants the person first, until `on` is false.
+    pub fn ask_person(&self, who: &str, on: bool) {
+        self.world().asks = on;
+        if on {
+            self.tell(who, Wire::Ask);
+        }
+    }
+
+    pub fn runs(&self) -> usize {
+        self.world().runs
     }
 
     fn tell(&self, who: &str, wire: Wire) {
@@ -240,7 +260,7 @@ impl FakeClient {
                 hub.typing(&chat, who, action);
                 Ok(())
             }
-            Wire::News | Wire::Drop | Wire::LogOut => Ok(()),
+            Wire::News | Wire::Drop | Wire::LogOut | Wire::Ask => Ok(()),
         }
     }
 }
@@ -250,6 +270,15 @@ impl Client for FakeClient {
     async fn run(&self) -> End {
         let hub = &self.hub;
         let (sender, mut receiver) = mpsc::unbounded_channel();
+        {
+            let mut world = self.server.world();
+            world.runs += 1;
+            if world.asks {
+                return End::ActionRequired {
+                    page: ACTION_PAGE.to_owned(),
+                };
+            }
+        }
         self.server
             .world()
             .online
@@ -277,6 +306,11 @@ impl Client for FakeClient {
             match wire {
                 Wire::Drop => return End::Lost("dropped".into()),
                 Wire::LogOut => return End::LoggedOut,
+                Wire::Ask => {
+                    return End::ActionRequired {
+                        page: ACTION_PAGE.to_owned(),
+                    }
+                }
                 _ => {
                     if let Err(error) = self.catch_up() {
                         return End::Lost(error.to_string());

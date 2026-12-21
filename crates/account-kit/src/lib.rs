@@ -26,6 +26,7 @@ mod accounts;
 #[cfg(any(test, feature = "testing"))]
 pub mod fake;
 pub mod files;
+mod guard;
 mod hub;
 pub mod model;
 mod network;

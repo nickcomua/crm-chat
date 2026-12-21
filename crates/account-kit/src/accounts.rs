@@ -7,11 +7,13 @@ use std::time::{Duration, Instant};
 
 use crm_chat_core as core;
 use crm_chat_core::{AuthStep, Connection, LiveEvent, Sending, Upload};
+use crm_chat_network::pace::{self, Pacer};
 use crm_chat_network::{Error, LoginMethod, Result, WindowLogin};
 use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
 
 use crate::files::{self, failed, BASE64};
+use crate::guard::Guard;
 use crate::hub::Hub;
 use crate::model::{Chat, Media, Message, Reply};
 use crate::protocol::{Client, DeleteScope, End, Identity, LoginDesk, OutFile, Outgoing, Protocol, Sent};
@@ -47,6 +49,7 @@ pub(crate) struct Live {
     pub hub: Hub,
     pub client: Arc<dyn Client>,
     kick: Arc<Notify>,
+    pacer: Arc<Pacer>,
     task: JoinHandle<()>,
     /// Chats whose newest messages were fetched on this connection.
     fresh: Arc<Mutex<HashSet<String>>>,
@@ -91,15 +94,39 @@ pub(crate) fn local<'a>(id: &str, chat_id: &'a str) -> Result<&'a str> {
         .ok_or_else(|| Error::new("Not a chat of this account"))
 }
 
+/// Holds an account still while its network wants the person first
+/// ([`End::ActionRequired`]), also over restarts of the app.
+async fn hold(hub: &Hub, kick: &Notify, pacer: &Pacer, network: &str) {
+    let Some(page) = pacer.look(|pace, _| Some(pace.action()?.page.clone())) else {
+        return;
+    };
+    hub.trouble_at(&pace::action_text(network), Some(page));
+    hub.set_connection(Connection::ActionRequired);
+    while let Some(wait) = pacer.look(pace::Pace::look_in) {
+        if wait.is_zero() {
+            return;
+        }
+        // A kick is a changed network, or the person's word, which has made
+        // the wait zero.
+        tokio::select! {
+            () = tokio::time::sleep(wait) => {}
+            () = kick.notified() => {}
+        }
+    }
+}
+
 /// Keeps an account connected until its login ends.
 async fn drive(
     client: Arc<dyn Client>,
     hub: Hub,
     kick: Arc<Notify>,
     fresh: Arc<Mutex<HashSet<String>>>,
+    pacer: Arc<Pacer>,
+    network: &'static str,
 ) {
     let mut tries = 0;
     loop {
+        hold(&hub, &kick, &pacer, network).await;
         hub.set_connection(Connection::Connecting);
         lock(&fresh).clear();
         let began = Instant::now();
@@ -121,8 +148,18 @@ async fn drive(
                 hub.set_connection(Connection::Refused);
                 return;
             }
+            Some(End::ActionRequired { page }) => {
+                pacer.change(|pace, now| pace.stop(now, &page));
+                tries = 0;
+                continue;
+            }
             Some(End::Lost(why)) => {
                 tracing::debug!("connection lost: {why}");
+                pacer.change(|pace, now| {
+                    if pace.action().is_some() {
+                        pace.look_failed(now);
+                    }
+                });
                 hub.set_connection(Connection::WaitingForNetwork);
             }
         }
@@ -185,16 +222,27 @@ impl<P: Protocol> Accounts<P> {
         let client = self.protocol.open(&dir, hub.clone()).await?;
         let kick = Arc::new(Notify::new());
         let fresh = Arc::default();
+        let pacer = Arc::new(Pacer::open(&dir, pace::wall_clock()));
+        hub.watch_action(Arc::clone(&pacer));
+        let network = self.protocol.network().title();
         let task = tokio::spawn(drive(
             client.clone(),
             hub.clone(),
             kick.clone(),
             Arc::clone(&fresh),
+            Arc::clone(&pacer),
+            network,
         ));
+        let client: Arc<dyn Client> = Arc::new(Guard {
+            client,
+            pacer: Arc::clone(&pacer),
+            network,
+        });
         let live = Arc::new(Live {
             hub,
             client,
             kick,
+            pacer,
             task,
             fresh,
             files: Mutex::default(),
@@ -390,6 +438,15 @@ impl<P: Protocol> Accounts<P> {
     /// Connects anew: the old connection may be dead without knowing it.
     pub async fn network_changed(&self, id: &str) -> Result<()> {
         self.live(id)?.kick.notify_one();
+        Ok(())
+    }
+
+    /// The person wants the account connected now, or did what the network
+    /// asked on its own site.
+    pub async fn try_again(&self, id: &str) -> Result<()> {
+        let live = self.live(id)?;
+        live.pacer.change(|pace, _| pace.person_asks());
+        live.kick.notify_one();
         Ok(())
     }
 

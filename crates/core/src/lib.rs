@@ -112,6 +112,21 @@ impl Network {
             Network::TikTok => "tiktok",
         }
     }
+
+    /// Its name for a person, as the page writes it (`networkName`).
+    pub const fn title(self) -> &'static str {
+        match self {
+            Network::Telegram => "Telegram",
+            Network::WhatsApp => "WhatsApp",
+            Network::Instagram => "Instagram",
+            Network::Messenger => "Messenger",
+            Network::Discord => "Discord",
+            Network::Signal => "Signal",
+            Network::GoogleMessages => "Google Messages",
+            Network::GoogleChat => "Google Chat",
+            Network::TikTok => "TikTok",
+        }
+    }
 }
 
 /// One person's login on one network, with its chats.

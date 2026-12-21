@@ -1200,6 +1200,10 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       keys: items.map(chat => chat.id),
                       initialCount: 16,
                     },
+                    onEmit: {
+                      Scrolled: ({ atEnd }) =>
+                        atEnd ? Message.ScrolledChatListEnd() : undefined,
+                    },
                     view: virtualList =>
                       virtualList
                         .viewport(
