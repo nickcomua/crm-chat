@@ -44,9 +44,9 @@ use crm_chat_network::{
     Albums, ApproveLogin, Archive, AutoDelete, Backfill, CloneLogin, Comments, Contacts,
     CustomEmojis, DeleteChats, DeletedMessages, Deletes, Details, Edits, Error, Forums, Forwards,
     GroupAdmin, Joining, Jump, Listened, LiveLocations, Locations, LoginInput, LoginKind,
-    LoginMethod, MarkUnread, MatchContacts, MessagePins, Mute, Network, OnlineStatus, People,
-    PinChats, Polls, Posts, ProfilePhotos, Profiles, Resend, Result, SavedMessages, SavedTopics,
-    Scheduling, Search, SecretMedia, Stickers, Stories, Translate, Typing,
+    LoginMethod, MarkUnread, MatchContacts, MessagePins, Mute, Network, OnlineStatus, OwnPhotos,
+    People, PinChats, Polls, Posts, ProfilePhotos, Profiles, Resend, Result, SavedMessages,
+    SavedTopics, Scheduling, Search, SecretMedia, Stickers, Stories, Translate, Typing,
 };
 
 use crate::Client;
@@ -617,6 +617,9 @@ impl Network for Telegram {
     fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
         Some(self)
     }
+    fn own_photos(&self) -> Option<&dyn OwnPhotos> {
+        Some(self)
+    }
     fn story_feed(&self) -> Option<&dyn Stories> {
         Some(self)
     }
@@ -762,6 +765,14 @@ capability!(MatchContacts {
 capability!(ProfilePhotos {
     fn profile_photos(&self, id: &str, user: &str, from: Option<&str>) -> PhotoPage;
     fn chat_photos(&self, id: &str, chat_id: &str, from: Option<&str>) -> PhotoPage;
+});
+
+capability!(OwnPhotos {
+    fn add_own_photo(&self, id: &str, photo: Upload) -> PhotoPage;
+    fn set_own_photo(&self, id: &str, photo: &str) -> PhotoPage;
+    fn delete_own_photo(&self, id: &str, photo: &str) -> PhotoPage;
+    fn add_chat_photo(&self, id: &str, chat_id: &str, photo: Upload) -> PhotoPage;
+    fn delete_chat_photo(&self, id: &str, chat_id: &str, photo: &str) -> PhotoPage;
 });
 
 capability!(Stories {

@@ -173,6 +173,7 @@
 mod control;
 pub mod format;
 mod network;
+mod own_photos;
 mod peer;
 mod places;
 pub mod samples;

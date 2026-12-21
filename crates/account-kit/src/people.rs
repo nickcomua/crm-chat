@@ -5,10 +5,11 @@
 use crm_chat_core::{
     Chat as PageChat, ChatPreview, ChatProfile, Contact, ContactMatch, MediaKind, Message, Person,
     PersonAction, PhotoPage, PostPage, SharedCount, SharedKind, SharedPage, Story, StoryAuthor,
+    Upload,
 };
 use crm_chat_network::{
-    async_trait, DeleteChats, Error, GroupAdmin, MarkUnread, MatchContacts, People, PinChats,
-    Posts, ProfilePhotos, Profiles, Requests, Result, Stories,
+    async_trait, DeleteChats, Error, GroupAdmin, MarkUnread, MatchContacts, OwnPhotos, People,
+    PinChats, Posts, ProfilePhotos, Profiles, Requests, Result, Stories,
 };
 
 use crate::accounts::{local, Accounts, Live};
@@ -296,6 +297,36 @@ impl<P: Protocol> ProfilePhotos for Accounts<P> {
     async fn chat_photos(&self, id: &str, chat_id: &str, from: Option<&str>) -> Result<PhotoPage> {
         let live = self.live(id)?;
         live.client.chat_photos(local(id, chat_id)?, from).await
+    }
+}
+
+#[async_trait]
+impl<P: Protocol> OwnPhotos for Accounts<P> {
+    async fn add_own_photo(&self, id: &str, photo: Upload) -> Result<PhotoPage> {
+        let live = self.live(id)?;
+        let file = self.out_file(&live, photo)?;
+        live.client.add_own_photo(file).await
+    }
+
+    async fn set_own_photo(&self, id: &str, photo: &str) -> Result<PhotoPage> {
+        self.live(id)?.client.set_own_photo(photo).await
+    }
+
+    async fn delete_own_photo(&self, id: &str, photo: &str) -> Result<PhotoPage> {
+        self.live(id)?.client.delete_own_photo(photo).await
+    }
+
+    async fn add_chat_photo(&self, id: &str, chat_id: &str, photo: Upload) -> Result<PhotoPage> {
+        let live = self.live(id)?;
+        let file = self.out_file(&live, photo)?;
+        live.client.add_chat_photo(local(id, chat_id)?, file).await
+    }
+
+    async fn delete_chat_photo(&self, id: &str, chat_id: &str, photo: &str) -> Result<PhotoPage> {
+        let live = self.live(id)?;
+        live.client
+            .delete_chat_photo(local(id, chat_id)?, photo)
+            .await
     }
 }
 

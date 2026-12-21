@@ -904,9 +904,21 @@ impl<P: Protocol> Accounts<P> {
         if !features.sendable.contains(&upload.kind) {
             return Err(Error::new("This kind of file cannot be sent here"));
         }
+        let caption = upload.caption.clone();
+        let reply_to = upload.reply_to.clone();
+        let file = self.out_file(&live, upload)?;
+        self.send(&live, chat, caption.trim(), reply_to.as_deref(), Some(file))
+            .await
+    }
+
+    /// An upload's file as a network takes it: its bytes from the part the
+    /// page streamed (gone afterwards) or the upload itself, within the
+    /// network's limit.
+    pub(crate) fn out_file(&self, live: &Live, upload: Upload) -> Result<OutFile> {
+        let features = self.protocol.features();
         let bytes = match &upload.part {
             Some(part) => {
-                let path = part_path(&live, part)?;
+                let path = part_path(live, part)?;
                 let bytes = std::fs::read(&path)
                     .map_err(|error| failed("The file could not be read", error))?;
                 let _ = std::fs::remove_file(&path);
@@ -940,14 +952,7 @@ impl<P: Protocol> Accounts<P> {
             waveform: unpack_waveform(&upload.waveform),
             thumb,
         };
-        self.send(
-            &live,
-            chat,
-            upload.caption.trim(),
-            upload.reply_to.as_deref(),
-            Some(file),
-        )
-        .await
+        Ok(file)
     }
 
     /// Sends failed messages again, from what was kept of them.

@@ -12,7 +12,7 @@ use crm_chat_network::pace::{paused_text, Pacer};
 use crm_chat_network::{Error, Result};
 
 use crate::model::Message;
-use crate::protocol::{async_trait, Client, End, Outgoing, Sent};
+use crate::protocol::{async_trait, Client, End, OutFile, Outgoing, Sent};
 
 pub(crate) struct Guard {
     pub client: Arc<dyn Client>,
@@ -131,6 +131,26 @@ impl Client for Guard {
 
     async fn chat_photos(&self, chat: &str, from: Option<&str>) -> Result<PhotoPage> {
         self.client()?.chat_photos(chat, from).await
+    }
+
+    async fn add_own_photo(&self, photo: OutFile) -> Result<PhotoPage> {
+        self.client()?.add_own_photo(photo).await
+    }
+
+    async fn set_own_photo(&self, photo: &str) -> Result<PhotoPage> {
+        self.client()?.set_own_photo(photo).await
+    }
+
+    async fn delete_own_photo(&self, photo: &str) -> Result<PhotoPage> {
+        self.client()?.delete_own_photo(photo).await
+    }
+
+    async fn add_chat_photo(&self, chat: &str, photo: OutFile) -> Result<PhotoPage> {
+        self.client()?.add_chat_photo(chat, photo).await
+    }
+
+    async fn delete_chat_photo(&self, chat: &str, photo: &str) -> Result<PhotoPage> {
+        self.client()?.delete_chat_photo(chat, photo).await
     }
 
     async fn story_authors(&self) -> Result<Vec<StoryAuthor>> {

@@ -696,6 +696,10 @@ pub trait Network: MaybeSendSync {
     fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
         None
     }
+    /// [`OwnPhotos`] (`ownPhotos`).
+    fn own_photos(&self) -> Option<&dyn OwnPhotos> {
+        None
+    }
     /// [`Stories`] (`stories`).
     fn story_feed(&self) -> Option<&dyn Stories> {
         None

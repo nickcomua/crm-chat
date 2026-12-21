@@ -119,7 +119,7 @@ fn base64_encode(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
-fn base64_decode(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn base64_decode(text: &str) -> Option<Vec<u8>> {
     base64::engine::general_purpose::STANDARD.decode(text).ok()
 }
 
@@ -564,7 +564,7 @@ fn fresh_part_name() -> String {
 }
 
 /// Part `name` of an account, when it is a name `fresh_part_name` makes.
-fn part_path(account: &Path, name: &str) -> Result<PathBuf, String> {
+pub(crate) fn part_path(account: &Path, name: &str) -> Result<PathBuf, String> {
     let valid = !name.is_empty()
         && name.len() <= 48
         && name

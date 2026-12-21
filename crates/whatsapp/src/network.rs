@@ -37,8 +37,8 @@ use crm_chat_core::{
 use crm_chat_network::{
     Archive, Contacts, DeleteChats, DeletedMessages, Deletes, Edits, Error, Forwards, GroupAdmin,
     Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, Markup, MatchContacts, Mute,
-    Network, OnlineStatus, People, PinChats, Polls, ProfilePhotos, Result, SavedMessages, Stickers,
-    Stories, Typing,
+    Network, OnlineStatus, OwnPhotos, People, PinChats, Polls, ProfilePhotos, Result,
+    SavedMessages, Stickers, Stories, Typing,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -360,6 +360,9 @@ impl Network for Accounts {
     fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
         Some(self)
     }
+    fn own_photos(&self) -> Option<&dyn OwnPhotos> {
+        Some(self)
+    }
 
     fn story_feed(&self) -> Option<&dyn Stories> {
         Some(self)
@@ -418,6 +421,27 @@ impl People for Accounts {
 impl MatchContacts for Accounts {
     async fn match_contacts(&self, id: &str, contacts: &[Contact]) -> Result<Vec<ContactMatch>> {
         Ok(Accounts::match_contacts(self, id, contacts).await?)
+    }
+}
+
+/// The account's own picture and a group's (`own_photos.rs`).
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl OwnPhotos for Accounts {
+    async fn add_own_photo(&self, id: &str, photo: Upload) -> Result<PhotoPage> {
+        Ok(Accounts::add_own_photo(self, id, photo).await?)
+    }
+    async fn set_own_photo(&self, id: &str, photo: &str) -> Result<PhotoPage> {
+        Ok(Accounts::set_own_photo(self, id, photo).await?)
+    }
+    async fn delete_own_photo(&self, id: &str, photo: &str) -> Result<PhotoPage> {
+        Ok(Accounts::delete_own_photo(self, id, photo).await?)
+    }
+    async fn add_chat_photo(&self, id: &str, chat_id: &str, photo: Upload) -> Result<PhotoPage> {
+        Ok(Accounts::add_chat_photo(self, id, chat_id, photo).await?)
+    }
+    async fn delete_chat_photo(&self, id: &str, chat_id: &str, photo: &str) -> Result<PhotoPage> {
+        Ok(Accounts::delete_chat_photo(self, id, chat_id, photo).await?)
     }
 }
 
@@ -819,6 +843,7 @@ mod tests {
                 "people",
                 "matchContacts",
                 "profilePhotos",
+                "ownPhotos",
                 "stories"
             ]
         );

@@ -358,6 +358,9 @@ impl Network for Everything {
     fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
         Some(self)
     }
+    fn own_photos(&self) -> Option<&dyn OwnPhotos> {
+        Some(self)
+    }
     fn story_feed(&self) -> Option<&dyn Stories> {
         Some(self)
     }
@@ -1064,6 +1067,25 @@ impl ProfilePhotos for Everything {
         Err(no())
     }
     async fn chat_photos(&self, _: &str, _: &str, _: Option<&str>) -> Result<PhotoPage> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl OwnPhotos for Everything {
+    async fn add_own_photo(&self, _: &str, _: Upload) -> Result<PhotoPage> {
+        Err(no())
+    }
+    async fn set_own_photo(&self, _: &str, _: &str) -> Result<PhotoPage> {
+        Err(no())
+    }
+    async fn delete_own_photo(&self, _: &str, _: &str) -> Result<PhotoPage> {
+        Err(no())
+    }
+    async fn add_chat_photo(&self, _: &str, _: &str, _: Upload) -> Result<PhotoPage> {
+        Err(no())
+    }
+    async fn delete_chat_photo(&self, _: &str, _: &str, _: &str) -> Result<PhotoPage> {
         Err(no())
     }
 }

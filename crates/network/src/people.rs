@@ -1,5 +1,6 @@
 //! People: finding and befriending them, a chat with anyone, the person's
-//! contacts on a network, profile photos, stories and posts
+//! contacts on a network, profile photos (theirs and this account's own),
+//! stories and posts
 //! (`docs/plans/people.md`). Shared by every network as the other
 //! capabilities are.
 //!
@@ -10,7 +11,7 @@
 use async_trait::async_trait;
 use crm_chat_core::{
     ChatPreview, Contact, ContactMatch, Message, Person, PersonAction, PhotoPage, PostPage, Story,
-    StoryAuthor,
+    StoryAuthor, Upload,
 };
 
 use crate::{MaybeSendSync, Result};
@@ -70,6 +71,35 @@ pub trait ProfilePhotos: MaybeSendSync {
 
     /// A group's or channel's photos.
     async fn chat_photos(&self, id: &str, chat_id: &str, from: Option<&str>) -> Result<PhotoPage>;
+}
+
+/// This account's own profile photos, and a group's or channel's where the
+/// account may change them (`ownPhotos`). A photo is a photo [`Upload`];
+/// `photo` names one of a [`PhotoPage`] by its message id. Each call answers
+/// the photos as they are afterwards. What the network or the chat does
+/// not allow (no rights in the chat, only one photo kept) answers an error
+/// saying so, and changes nothing.
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait OwnPhotos: MaybeSendSync {
+    /// Adds a photo to the profile as its current one; where the network
+    /// keeps one photo, it replaces it.
+    async fn add_own_photo(&self, id: &str, photo: Upload) -> Result<PhotoPage>;
+
+    /// Makes an older photo of the profile its current one again.
+    async fn set_own_photo(&self, id: &str, photo: &str) -> Result<PhotoPage>;
+
+    /// Deletes a photo of the profile; the one before it becomes current
+    /// where the network keeps more.
+    async fn delete_own_photo(&self, id: &str, photo: &str) -> Result<PhotoPage>;
+
+    /// Makes a photo a group's or channel's current one.
+    async fn add_chat_photo(&self, id: &str, chat_id: &str, photo: Upload) -> Result<PhotoPage>;
+
+    /// Deletes a group's or channel's photo; the current one leaves the
+    /// chat with none, or with the one before it where the network keeps
+    /// more.
+    async fn delete_chat_photo(&self, id: &str, chat_id: &str, photo: &str) -> Result<PhotoPage>;
 }
 
 /// Stories (`stories`). Always seen unseen: no call here, nor loading the

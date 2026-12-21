@@ -9,8 +9,8 @@ under the table say more where a cell cannot.
 
 | Network | deleteChat | groupAdmin | requests | people | matchContacts | profilePhotos | ownPhotos | stories | posts | archive | mute | pinChats | markUnread | typing | presence | edit | delete | forward | polls | profile | contacts | albums |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Telegram | yes | yes | no: Telegram has no message requests | yes [T1] | yes [T2] | yes | later: in the spec, not built yet [T5] | yes [T3] | yes [T4] | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| WhatsApp | yes [W1] | yes | no: WhatsApp shows a stranger's chat in the list | yes [W2] | yes [W3] | yes [W4] | later: in the spec, not built yet [W6] | yes [W5] | no: WhatsApp has no posts on a profile | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | later: a chat's profile and shared media from this device's copy | yes | later: WhatsApp's album message (`albumMessage`) is not sent yet; photos go one by one |
+| Telegram | yes | yes | no: Telegram has no message requests | yes [T1] | yes [T2] | yes | yes [T5] | yes [T3] | yes [T4] | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| WhatsApp | yes [W1] | yes | no: WhatsApp shows a stranger's chat in the list | yes [W2] | yes [W3] | yes [W4] | yes [W6] | yes [W5] | no: WhatsApp has no posts on a profile | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | later: a chat's profile and shared media from this device's copy | yes | later: WhatsApp's album message (`albumMessage`) is not sent yet; photos go one by one |
 
 ## Telegram (`crates/telegram/src/people.rs`)
 
@@ -39,7 +39,11 @@ under the table say more where a cell cannot.
 - [T5] `ownPhotos`: Telegram keeps several profile photos. `setProfilePhoto`
   adds one and makes it current (`deleteProfilePhoto` takes one away, by
   the id `getUserProfilePhotos` gives); a group's or channel's is
-  `setChatPhoto`, where the account may change it.
+  `setChatPhoto`, where the account may change it. An older one is made current
+  again with `inputChatPhotoPrevious`; a video or GIF becomes an animated
+  photo. A group's older photos are its "changed the photo" messages,
+  deleted as messages. Where the account may not change it, TDLib's error
+  is passed on (`crates/telegram/src/own_photos.rs`).
 - The desktop and Android shells answer these as `telegram_<command>`
   through Telegram's trait (`desktop/src/networks.rs`, `TELEGRAM_ON_TRAIT`);
   the browser's Telegram worker has a command for each
@@ -67,7 +71,9 @@ under the table say more where a cell cannot.
 - [W6] `ownPhotos`: WhatsApp keeps one picture. Setting it replaces it
   (`w:profile:picture`, a JPEG); removing it leaves none. A group's is the
   same query to the group, for its admins (whatsapp-rust 0.8,
-  `profile().set_profile_picture`, `groups()` set and remove).
+  `profile().set_profile_picture`, `groups()` set and remove). Only a JPEG is
+  taken (the page makes one); making an older picture current answers that
+  WhatsApp keeps one (`crates/whatsapp/src/own_photos.rs`).
 
 ## Checked live (2026-12-21)
 
