@@ -13,7 +13,7 @@ import type { Html } from 'effect/ui/html'
 import { networkIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
-import { NETWORKS, type Network, networkName } from './networks'
+import { NETWORKS, type Network, isExperimental, networkName } from './networks'
 
 type OtherNetwork = Exclude<Network, 'telegram'>
 
@@ -30,42 +30,75 @@ const markClass =
 const stepClass =
   'flex gap-3 [counter-increment:step] before:flex before:size-[1.4rem] before:shrink-0 before:items-center before:justify-center before:rounded-[999px] before:bg-[color-mix(in_srgb,var(--tg-primary)_16%,transparent)] before:text-[12px] before:font-semibold before:text-tg-primary before:content-[counter(step)]'
 
+/** Linking this app as one of the phone's devices, by a QR code the phone scans. */
+const codeLogin =
+  (way: {
+    readonly app: string
+    readonly steps: ReadonlyArray<string>
+    readonly note?: string
+  }): LoginView =>
+  (model, h) => {
+    const image = model.login._tag === 'Network' ? model.login.image : undefined
+    return h.div
+      .class('flex w-full flex-col items-center gap-4')
+      .children(
+        image === undefined
+          ? h.p
+              .class(noteClass)
+              .attr('role', 'status')
+              .children(`Getting a code from ${way.app}…`)
+          : h.img
+              .class('w-64 rounded-2xl bg-[#f4f8fb] p-3')
+              .attrs({ src: image, alt: `${way.app} login QR code` }),
+        h.p
+          .class(noteClass)
+          .children(`Scan with ${way.app} on your phone to link this app.`),
+        h.ol
+          .class(
+            'm-0 flex w-full list-none flex-col gap-[0.55rem] p-0 text-[15px] leading-[1.35] text-tg-text [counter-reset:step]',
+          )
+          .children(
+            way.steps.map(step => h.li.class(stepClass).children(step)),
+          ),
+        way.note === undefined ? null : h.p.class(noteClass).children(way.note),
+      )
+  }
+
 /**
  * WhatsApp: the account is linked as one of the phone's devices, by
  * scanning a QR code the app turns over every 20 seconds (main.ts polls it;
  * crates/whatsapp asks WhatsApp for new codes when they run out).
  */
-const whatsappLogin: LoginView = (model, h) => {
-  const image = model.login._tag === 'Network' ? model.login.image : undefined
-  return h.div
-    .class('flex w-full flex-col items-center gap-4')
-    .children(
-      image === undefined
-        ? h.p
-            .class(noteClass)
-            .attr('role', 'status')
-            .children('Getting a code from WhatsApp…')
-        : h.img
-            .class('w-64 rounded-2xl bg-[#f4f8fb] p-3')
-            .attrs({ src: image, alt: 'WhatsApp login QR code' }),
-      h.p
-        .class(noteClass)
-        .children('Scan with WhatsApp on your phone to link this app.'),
-      h.ol
-        .class(
-          'm-0 flex w-full list-none flex-col gap-[0.55rem] p-0 text-[15px] leading-[1.35] text-tg-text [counter-reset:step]',
-        )
-        .children(
-          h.li.class(stepClass).children('Open WhatsApp on your phone'),
-          h.li
-            .class(stepClass)
-            .children('Go to Settings → Linked devices → Link a device'),
-          h.li
-            .class(stepClass)
-            .children('Point your phone at this screen to scan the code'),
-        ),
-    )
-}
+const whatsappLogin = codeLogin({
+  app: 'WhatsApp',
+  steps: [
+    'Open WhatsApp on your phone',
+    'Go to Settings → Linked devices → Link a device',
+    'Point your phone at this screen to scan the code',
+  ],
+})
+
+/** Signal: linked as WhatsApp is. Only what is sent from then on comes here. */
+const signalLogin = codeLogin({
+  app: 'Signal',
+  steps: [
+    'Open Signal on your phone',
+    'Go to Settings → Linked devices → Link a new device',
+    'Point your phone at this screen, and choose not to transfer messages',
+  ],
+  note: 'Older messages stay on your phone: only new ones appear here.',
+})
+
+/** Google Messages: this app becomes one of the phone's paired computers. */
+const googleMessagesLogin = codeLogin({
+  app: 'Google Messages',
+  steps: [
+    'Open Google Messages on your Android phone',
+    'Tap your picture, then Device pairing → QR code scanner',
+    'Point your phone at this screen to scan the code',
+  ],
+  note: 'Texts go through your phone: it has to be on and connected.',
+})
 
 const primaryClass =
   'w-full rounded-xl bg-tg-primary px-4 py-[0.8rem] text-[15px] font-semibold uppercase tracking-[0.04em] text-tg-primary-text disabled:opacity-50'
@@ -195,6 +228,9 @@ const discordLogin: LoginView = (model, h) => {
 const loginViews: { readonly [N in OtherNetwork]?: LoginView } = {
   whatsapp: whatsappLogin,
   discord: discordLogin,
+  signal: signalLogin,
+  googlemessages: googleMessagesLogin,
+  googlechat: windowLogin('Google'),
   messenger: windowLogin('Facebook'),
   instagram: windowLogin('Instagram'),
   tiktok: windowLogin(
@@ -216,6 +252,13 @@ const unavailable = (model: Model, network: Network): string | undefined =>
         ? undefined
         : `The ${networkName[network]} login arrives with its client.`
 
+/** What Add account and the login say of a network nobody has tried yet. */
+const UNTRIED = 'Experimental: not yet tested with a real account'
+
+/** Whether Add account lists a network: an experimental one only where the shell has its client. */
+const listed = (model: Model, network: Network): boolean =>
+  !isExperimental(network) || (model.inApp && model.networks.includes(network))
+
 /** Whether the page can log in to a network here (and so begins it). */
 export const canLogIn = (model: Model, network: Network): boolean =>
   unavailable(model, network) === undefined
@@ -229,9 +272,13 @@ export const networkChooser = (model: Model, h: Html.H<Message>) =>
       .class('m-0 flex w-full list-none flex-col gap-1 p-0')
       .attr('aria-label', 'Networks')
       .children(
-        NETWORKS.map(network => {
+        NETWORKS.filter(network => listed(model, network)).map(network => {
           // In the browser only Telegram logs in; the list says so.
-          const note = model.inApp ? undefined : unavailable(model, network)
+          const note = isExperimental(network)
+            ? UNTRIED
+            : model.inApp
+              ? undefined
+              : unavailable(model, network)
           return h.li.key(network).children(
             h.button
               .class(
@@ -279,6 +326,9 @@ export const networkLogin = (
           .class(`${markClass} size-[6.5rem]`)
           .children(networkIcon(h, network, 'size-[3.25rem]')),
     h.h1.class(titleClass).children(networkName[network]),
+    isExperimental(network)
+      ? h.p.class('text-tg-muted text-center text-[14px]').children(UNTRIED)
+      : null,
     note === undefined && view !== undefined
       ? view(model, h)
       : h.p

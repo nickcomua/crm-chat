@@ -8,6 +8,7 @@ mod dispatch;
 mod files;
 mod instagram;
 mod instagram_login;
+mod kit_networks;
 mod linkmedia;
 mod login_window;
 mod messenger;
@@ -358,6 +359,12 @@ async fn save_to_downloads(
     Ok(files::shown(&saved))
 }
 
+/// The file, when it is an account's of a network on the account kit.
+async fn kit_file(app: &tauri::AppHandle, wanted: &files::Wanted) -> Option<Result<String, String>> {
+    let registry = dispatch::registry(app)?;
+    kit_networks::file_path_if_owned(registry, &wanted.account, wanted.file_id).await
+}
+
 /// A `tdfile:` request (files.rs): TDLib's copy of a file too big for the
 /// page's byte limit, downloaded first if needed, served a range at a time
 /// so a video plays without the page holding it.
@@ -372,6 +379,8 @@ async fn file_response(
         discord::file_path_if_owned(&wanted.account, wanted.file_id).await
     {
         discord_path
+    } else if let Some(path) = kit_file(&app, &wanted).await {
+        path
     } else if let Some(network) =
         dispatch::registry(&app).and_then(|registry| registry.get("telegram"))
     {
