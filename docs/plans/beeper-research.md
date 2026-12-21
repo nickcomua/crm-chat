@@ -141,7 +141,7 @@ Also in the code:
 ### WhatsApp (code)
 
 - **Presence:** Beeper sends "unavailable" after connecting, and "available" only while the person is looking at a chat. Its changelog has the bug this avoids: the phone's own WhatsApp stopped notifying while Beeper was in the background.
-- **Ours announces "available" on every connect.** `whatsapp-rust` does it unless `PresencePolicy::Manual` is set, and `crates/whatsapp/src/session.rs` does not set it. The library's own comment warns that this shows the account online and stops the phone's notifications. It also happens on a push wake-up, where no page is there to correct it, and it can break ghost mode until the page next sends its state.
+- **Ours announced "available" on every connect,** also on a push wake-up and in ghost mode, because `whatsapp-rust` does so unless `PresencePolicy::Manual` is set. **Fixed on 2026-12-21:** `client-identity.md`, "WhatsApp presence".
 - **Reconnect:** 2 s more after each failure. No retry when another client took the session or the version is too old. A temporary ban stops it.
 - **Limits:** a "reach-out timelock" is kept with its end time and shown. A phone offline for 12 days gets a warning, before WhatsApp unlinks devices at 14.
 - **Receipts:** with active receipts always on, senders see two ticks when only Beeper got the message. WhatsApp Web sends that only in the foreground. Keep to WhatsApp Web's way.
@@ -195,10 +195,12 @@ This corrects `android-native-push.md`, which reads as if that Google connection
 
 ### Recommendation for WhatsApp push
 
+**Tried on 2026-12-21:** steps 1 to 4 are done on test accounts, and Web Push stays silent. The results and what is left are in `android-native-push.md`, "WhatsApp Web Push, tested". Step 2 cannot show what WhatsApp stored: `settings` answers only with WhatsApp's public key. Before step 6, check whether a real WhatsApp Web gets pushes on a test account.
+
 Stay on Web Push and find out why it is silent before adding anything new. It fits what we claim to be, a web companion. Beeper lists both types for WhatsApp, but nothing I read shows its Web Push delivering for WhatsApp.
 
-1. **Set presence to manual** (`PresencePolicy::Manual`) and send "available" only when the app is visible. While an account is announced as online, WhatsApp may see no reason to push. That this caused the silence is unproven.
-2. **Ask WhatsApp what it stored.** The same namespace takes a `settings` query (`GetServerPushNotificationConfig` in whatsmeow). It should show whether the address was accepted and kept.
+1. **Set presence to manual** (`PresencePolicy::Manual`) and send "available" only when the app is visible. While an account is announced as online, WhatsApp may see no reason to push. It was not the cause of the silence: with it fixed, nothing came either.
+2. **Ask WhatsApp what it stored.** The same namespace takes a `settings` query (`GetServerPushNotificationConfig` in whatsmeow). It answers only with the server's public key.
 3. **Test again** on a test account, really disconnected, with Sunup running. On 2026-12-21 Sunup turned out to have been force-stopped on the owner's phone.
 4. **Try WhatsApp Web's public key.** A browser subscribes with it; we do not. Whether WhatsApp checks this is unknown, and the distributor must support it.
 5. **Connect on a push as Beeper does,** in the five steps above. `whatsapp-rust` 0.8 always sends "user activated", so the reason needs a change in that library.
@@ -232,7 +234,7 @@ Ours: `desktop/src` has no tray and nothing that keeps the app running once its 
 
 | # | What | Benefit | Effort | Risk | Changes in our plans |
 |---|---|---|---|---|---|
-| 1 | WhatsApp: manual presence, "available" only when the app is visible | The phone keeps notifying; the account is not shown online at each wake-up; ghost mode holds | Small | Lowers it | `client-identity.md`, WhatsApp: a new gap. `android-native-push.md`, live check 3: do this first. |
+| 1 (done) | WhatsApp: manual presence, "available" only when the app is visible | The phone keeps notifying; the account is not shown online at each wake-up; ghost mode holds | Small | Lowers it | `client-identity.md`, "WhatsApp presence" |
 | 2 | Instagram: read the first page on a reconnect, older chats once, slowly, with the position saved | Up to 10 list requests fewer per reconnect | Medium | Lowers it | `client-identity.md`, "Instagram's chat list at a connect": answers that open question. |
 | 3 | WhatsApp: the push steps above | Decides whether WhatsApp needs FCM at all | Small to medium; the connect reason needs a library change | Low | `android-native-push.md`, live check 3 |
 | 4 | Discord: stop on a required action or system message and send the person to Discord; ask before a first message to a stranger | Avoids making a warning worse | Medium | Lowers it | `client-identity.md`, Discord: new |
@@ -256,7 +258,7 @@ Ours: `desktop/src` has no tray and nothing that keeps the app running once its 
 ## What needs the owner
 
 - **The terms above:** whether to use the findings marked "package". The top three items of the list rest on public code and our own code, not on unpacking.
-- **WhatsApp live test:** one registration, one `settings` query and one message between test accounts.
+- **WhatsApp Web as a control:** a real WhatsApp Web login on a test account, to see whether WhatsApp sends it any push.
 - **The library change** for the connect reason: a fork of `whatsapp-rust`, or a request upstream.
 - **Android:** if the owner has Beeper installed from Google Play, its APK copied from the phone would settle the open questions. Its certificate would still need a second source.
 - **Desktop:** whether closing the window should hide the app or quit it by default.
@@ -268,5 +270,5 @@ Ours: `desktop/src` has no tray and nothing that keeps the app running once its 
 - The device name the app gives WhatsApp.
 - What Beeper's cloud uses for the settings in section 3.
 - How often Beeper's users are warned, logged out or banned. The public issues are single reports, not rates.
-- Why our WhatsApp Web Push got nothing. Only a live test can tell.
+- Why our WhatsApp Web Push got nothing. Live tests ruled out presence, the server key, the language fields, the message kind and a wait of 10 minutes.
 - Whether WhatsApp delivers to a Play Services token made for our package.

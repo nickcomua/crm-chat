@@ -10,9 +10,9 @@
 //!
 //! The address is kept in the account's directory (`push.json`), beside the
 //! one WhatsApp was last given, so that an account that connects later
-//! registers it, and a reconnect does not send it again. WhatsApp has no
-//! form for taking an address back (whatsmeow has none): forgetting one
-//! only stops this client from registering it.
+//! registers it, and a reconnect does not send it again. Forgetting one
+//! only stops this client from registering it: WhatsApp Web has a request
+//! that takes an address back (`clear`), which is not sent here.
 
 use std::path::Path;
 use std::sync::Arc;

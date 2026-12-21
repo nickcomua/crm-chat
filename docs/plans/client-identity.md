@@ -414,6 +414,29 @@ From `whatsapp-web/js/3.js`. The device's `UserAgent` comes from `getDeviceInfo`
 | `historySyncConfig` | about a dozen `support*` flags, some behind switches, and `storageQuotaMb` | whatsapp-rust's `default_history_sync_config`, the static flags without the storage quota |
 | WAM telemetry (`w:stats`) | sent | not sent |
 
+### WhatsApp presence
+
+WhatsApp Web says `available` while its page is in use and `unavailable` otherwise. whatsapp-rust says `available` on every connect by itself, unless told not to. We did not tell it, so the account showed online at every connect, also when a push woke the app with no page to correct it. WhatsApp also stops notifying the phone while a companion is `available`.
+
+Now (`crates/whatsapp/src/presence.rs`):
+
+- The one place that builds a client (`session.rs`, `bot`) sets `PresencePolicy::Manual`.
+- `available` is sent only while the page wants it (on screen, ghost mode off) and the app is not in the background. Everything else is `unavailable`, which is also what a connect says first.
+- WhatsApp forgets the status with the connection, so the wanted one is kept and said again after each connect. Before, the page said it only when it changed.
+- **Android** also tells WhatsApp directly when the app is shown or left (`MainActivity.kt`, `onStart` and `onStop`). A page that is loading, frozen or gone cannot.
+- **Desktop** needs nothing more: closing the window ends the app.
+- Delivery receipts follow from the status: whatsapp-rust marks them `inactive` while `unavailable`, as WhatsApp Web does. So a sender's second tick may wait until the phone has the message.
+
+Checked live on 2026-12-21 between the test accounts A and B (`push_check presence`), over the old transport and over Chrome's TLS:
+
+| A | What B sees | What A gets of B |
+|---|---|---|
+| Connects in the background | A never online | No typing |
+| Shown | Online at once | B's online status at once, and typing |
+| Hidden | Offline | No typing |
+| Shown again | Online | B's present status, and typing |
+| Connection dropped while shown | Online again after about 6 s, by itself | Typing |
+
 ### Gaps, by detection impact
 
 1. **Behaviour.** This is what the evidence ties to bans: bulk or quick sends, messages to people who do not have the number, groups made or filled, and blocks or reports from recipients.
@@ -426,7 +449,7 @@ From `whatsapp-web/js/3.js`. The device's `UserAgent` comes from `getDeviceInfo`
 
 ### Changes made
 
-None. The version is not stale: it is read from `sw.js` daily and is fatal if missing. The other mismatches need a change in whatsapp-rust or are unconfirmed. So there was no WhatsApp code change and no live run.
+Presence, above. In the identity table, none: the version is not stale (it is read from `sw.js` daily and is fatal if missing), and the other mismatches need a change in whatsapp-rust or are unconfirmed.
 
 ## Telegram
 
