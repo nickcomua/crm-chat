@@ -27,7 +27,7 @@ Feature: How media shows in the thread
 
   Scenario: The attach menu's File opens the file picker, several files allowed
     When A opens the attach menu
-    Then the attach menu offers "Photo or video, File"
+    Then the attach menu offers "Photo or video, File, Location, Contact"
     When A chooses File from the attach menu
     Then the file picker opens, allowing several files
 
