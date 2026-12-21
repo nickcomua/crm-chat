@@ -21,6 +21,7 @@ import { isSong, trackBeside } from './libraryUpdates'
 import { withLinkItems } from './linkMedia'
 import { type Model, isServerId } from './main'
 import { type AudioTrack, Message } from './message'
+import { networkOfChat } from './networks'
 import { emojiText } from './richText'
 
 /** The speeds the bar steps through, as Telegram's. */
@@ -74,7 +75,7 @@ export const adjacentTrack = (
     lines.filter(
       line =>
         line.id !== undefined &&
-        isServerId(line.id) &&
+        isServerId(line.id, networkOfChat(model, track.chatId)) &&
         line.media?.kind === kind,
     )
   // The thread's messages, oldest first; or, for a track played from the

@@ -455,14 +455,21 @@ const copies = (
         : []
     }
     case 'Sent':
-    case 'SendFailed':
+    case 'SendFailed': {
+      // The send's answer may still be to come, and is then dropped: the
+      // thread the message belongs to takes it from here.
+      const own =
+        event.line.thread === undefined
+          ? undefined
+          : `${event.chatId}${SEPARATOR}${event.line.thread}`
       return of(event.chatId)
-        .filter(face => has(face, event.oldId))
+        .filter(face => face.id === own || has(face, event.oldId))
         .map(face => ({
           ...event,
           chatId: face.id,
           line: inThread(event.line, suffixOf(face.id) ?? ''),
         }))
+    }
     case 'Edited':
     case 'WasEdited':
     case 'Reactions':

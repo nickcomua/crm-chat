@@ -249,6 +249,12 @@ export const Message = UiSchema.TaggedEnum({
   ClickedOpenSecret: { chatId: Schema.String, messageId: Schema.String },
   // A message Telegram refused: send it again, or give it up.
   ClickedRetrySend: { chatId: Schema.String, messageId: Schema.String },
+  // The network could not be asked: the message is still not sent.
+  FailedRetrySend: {
+    chatId: Schema.String,
+    messageId: Schema.String,
+    error: Schema.String,
+  },
   ClickedDeleteFailed: { chatId: Schema.String, messageId: Schema.String },
   ClickedViewMedia: { chatId: Schema.String, messageId: Schema.String },
   ClickedPlayAudio: { track: AudioTrack },

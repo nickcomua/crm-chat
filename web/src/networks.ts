@@ -132,6 +132,8 @@ export const FEATURES = [
   'ghost',
   // Message requests: a stranger's chats apart from the list.
   'requests',
+  // Sending a refused message again.
+  'resend',
 ] as const
 export const Feature = Schema.Literals(FEATURES)
 export type Feature = typeof Feature.Type
@@ -183,23 +185,23 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // voice message), and its servers' stickers. Next: mute, markUnread, pinChats.
   discord: ['polls', 'albums', 'stickers', 'voice'],
   // Signal: voice messages. Muting, pinning and archiving stay on the phone.
-  signal: ['voice'],
+  signal: ['voice', 'resend'],
   // Google Messages: SMS, MMS and RCS through the phone.
-  googlemessages: ['voice', 'mute', 'archive'],
+  googlemessages: ['voice', 'mute', 'archive', 'resend'],
   // Google Chat: text, files, reactions, edits and deletes.
-  googlechat: [],
+  googlechat: ['resend'],
   // Slack: files and voice messages; muting is this device's own.
-  slack: ['voice', 'mute'],
+  slack: ['voice', 'mute', 'resend'],
   // LinkedIn: text, files, reactions, edits, deletes, typing. It takes voice
   // messages in one format only, which the page does not record.
-  linkedin: ['mute'],
+  linkedin: ['mute', 'resend'],
   // X: text, photos, videos, reactions. Its encrypted chats (X Chat) are
   // listed, and to be read in X.
-  x: [],
+  x: ['resend'],
   // TikTok: text, replies and reactions. The client cannot send photos,
   // videos, files or voice messages yet: the shell says so
   // (crates/tiktok/src/page.rs). Next: those, then mute, pinChats, stickers.
-  tiktok: [],
+  tiktok: ['resend'],
 }
 
 /**
@@ -248,6 +250,10 @@ export const selectedNetwork = (model: Accounts): Network =>
   model.accounts.find(account => account.id === model.selectedAccountId)
     ?.network ?? 'telegram'
 
+/** A chat's network. */
+export const networkOfChat = (model: Accounts, chatId: string): Network =>
+  accountOfChat(model.accounts, chatId)?.network ?? selectedNetwork(model)
+
 /** Whether the selected account's network has one of the page's actions. */
 export const canHere = (model: Accounts, feature: Feature): boolean =>
   can(selectedNetwork(model), feature, model.reportedFeatures)
@@ -257,12 +263,7 @@ export const canInChat = (
   model: Accounts,
   chatId: string,
   feature: Feature,
-): boolean =>
-  can(
-    accountOfChat(model.accounts, chatId)?.network ?? selectedNetwork(model),
-    feature,
-    model.reportedFeatures,
-  )
+): boolean => can(networkOfChat(model, chatId), feature, model.reportedFeatures)
 
 /**
  * The account a chat belongs to. Chat ids are namespaced by their account

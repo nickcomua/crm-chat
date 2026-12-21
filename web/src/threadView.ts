@@ -39,7 +39,7 @@ import { linkPreviewCard } from './linkPreviewView'
 import { type Model, customEmojiShown, isServerId, loadedFile } from './main'
 import { albumCell, mediaBubble, mediaLayout } from './mediaView'
 import { Message } from './message'
-import { selectedNetwork } from './networks'
+import { canInChat, networkOfChat, selectedNetwork } from './networks'
 import { locationView } from './placesView'
 import type { Poll } from './poll'
 import { pollView } from './pollView'
@@ -201,7 +201,11 @@ const deliveryMark = (
   if (!line.mine || line.failed !== undefined || line.deleted === true) {
     return null
   }
-  if (line.sending === true || line.id === undefined || !isServerId(line.id)) {
+  if (
+    line.sending === true ||
+    line.id === undefined ||
+    !isServerId(line.id, networkOfChat(model, chatId))
+  ) {
     return h.span
       .class(
         'tg-delivery ml-1 inline-block size-[11px] animate-spin rounded-full border-[1.5px] border-current border-t-transparent align-[-1px]',
@@ -699,7 +703,8 @@ const albumBubble = (
           const cell = h.div.key(line.id ?? `${row}`).class('contents')
           // Each photo has its own menu: Save and Reply act on it.
           return (
-            line.id !== undefined && isServerId(line.id)
+            line.id !== undefined &&
+            isServerId(line.id, networkOfChat(model, chat.id))
               ? cell.on(
                   'contextmenu',
                   ({ x, y }) =>
@@ -793,7 +798,7 @@ const failedRow = (
           ? 'Not sent'
           : `Not sent: ${reason}.`,
       ),
-      line.failed?.retry === true
+      line.failed?.retry === true && canInChat(model, chatId, 'resend')
         ? h.button
             .class(failedActionClass)
             .attrs({ type: 'button', 'aria-label': 'Retry sending' })
@@ -904,7 +909,9 @@ const rowView = (
     // A channel post's comments bar, at the bubble's foot (topicsView.ts).
     .children(...content, commentsBar(model, chat, row.lines, h))
   // Sent messages have a menu and can be swiped to reply to.
-  const actionable = messageId !== undefined && isServerId(messageId)
+  const actionable =
+    messageId !== undefined &&
+    isServerId(messageId, networkOfChat(model, chat.id))
   const holder = h.div.class(
     `tg-message relative flex gap-2 pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] ${line.mine ? 'justify-end' : 'justify-start'}${line.failed === undefined ? '' : ' flex-col items-end'}${jumped ? ' tg-jumped animate-jump-highlight rounded-xl' : ''}${selection === undefined ? '' : ' cursor-pointer'}${line.deleted === true ? ' tg-deleted' : ''}`,
   )

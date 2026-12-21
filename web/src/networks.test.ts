@@ -1093,13 +1093,18 @@ describe('message ids that are not numbers', () => {
   })
 
   test('another network’s ids are its server’s', () => {
-    expect(isServerId('3EB0D6039928C032B141B5')).toBe(true)
-    expect(isServerId('1048576')).toBe(true)
+    expect(isServerId('3EB0D6039928C032B141B5', 'whatsapp')).toBe(true)
     // A Discord snowflake: digits past a double's safe range.
-    expect(isServerId('1500000000000000004')).toBe(true)
+    expect(isServerId('1500000000000000004', 'discord')).toBe(true)
+    // Google Messages: the phone's own row numbers.
+    expect(isServerId('4711', 'googlemessages')).toBe(true)
+    // One of this client's own, for a message on its way.
+    expect(isServerId('local-4711', 'googlemessages')).toBe(false)
+    expect(isServerId('outbox-1', 'messenger')).toBe(false)
+    expect(isServerId('1048576', 'telegram')).toBe(true)
     // Telegram's temporary id for a message on its way.
-    expect(isServerId('1048577')).toBe(false)
-    expect(isServerId('')).toBe(false)
+    expect(isServerId('1048577', 'telegram')).toBe(false)
+    expect(isServerId('', 'telegram')).toBe(false)
   })
 
   test('read ticks follow the time WhatsApp gives', () => {
@@ -1121,9 +1126,19 @@ describe('message ids that are not numbers', () => {
   })
 
   test('order in a thread is by time', () => {
-    expect(comesAfter(line('3EB0BB', 20), line('3EB0AA', 10))).toBe(true)
-    expect(comesAfter(line('3EB0AA', 10), line('3EB0BB', 20))).toBe(false)
-    expect(comesAfter(line('2097152', 1), line('1048576', 9))).toBe(true)
-    expect(comesAfter(line('3EB0AA', 10), undefined)).toBe(true)
+    expect(comesAfter(line('3EB0BB', 20), line('3EB0AA', 10), 'whatsapp')).toBe(
+      true,
+    )
+    expect(comesAfter(line('3EB0AA', 10), line('3EB0BB', 20), 'whatsapp')).toBe(
+      false,
+    )
+    expect(comesAfter(line('2097152', 1), line('1048576', 9), 'telegram')).toBe(
+      true,
+    )
+    // Messenger's numbers say nothing of order.
+    expect(
+      comesAfter(line('2097152', 1), line('1048576', 9), 'messenger'),
+    ).toBe(false)
+    expect(comesAfter(line('3EB0AA', 10), undefined, 'whatsapp')).toBe(true)
   })
 })

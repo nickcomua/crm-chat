@@ -60,6 +60,7 @@ import { Message } from './message'
 import {
   accountOfChat,
   canInChat,
+  networkOfChat,
   selectedNetwork,
   takesStickers,
 } from './networks'
@@ -167,7 +168,10 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
         'aria-label': 'Message menu',
         // Busy until Telegram says what the message allows.
         'aria-busy':
-          Option.isNone(actions) && isServerId(messageId) ? 'true' : 'false',
+          Option.isNone(actions) &&
+          isServerId(messageId, networkOfChat(model, chatId))
+            ? 'true'
+            : 'false',
       })
       .children(
         reactions.length === 0 || line.deleted === true
@@ -321,7 +325,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
               h,
             )
           : null,
-        isServerId(messageId)
+        isServerId(messageId, networkOfChat(model, chatId))
           ? item(
               forwardIcon(h),
               'Forward',
@@ -329,7 +333,8 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
               h,
             )
           : null,
-        isServerId(messageId) && line.deleted !== true
+        isServerId(messageId, networkOfChat(model, chatId)) &&
+          line.deleted !== true
           ? item(
               timerIcon(h),
               'Remind me',
