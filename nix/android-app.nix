@@ -298,6 +298,14 @@
           runHook postInstall
         '';
       };
+      # The app itself, same identifier, but debuggable: signed with the same
+      # key it installs over the app and keeps its data, and then `adb shell
+      # run-as` reads that data. Only for the owner's own phone; put the
+      # normal build back afterwards.
+      inspectable = finalAttrs.finalPackage.overrideAttrs (old: {
+        pname = "crm-chat-android-inspectable";
+        gradleFlags = old.gradleFlags ++ ["-PcrmChatInspectable"];
+      });
     };
 
     meta.sourceProvenance = with lib.sourceTypes; [
@@ -329,6 +337,7 @@ in
       inherit (apk) rustLibs identifier testIdentifier mitmCache;
       unstamped = apk;
       debuggable = stamp "crm-chat-android-test-${version}" apk.debuggable "crm-chat-test.apk" {};
+      inspectable = stamp "crm-chat-android-inspectable-${version}" apk.inspectable "crm-chat-unsigned.apk" {};
     };
     inherit (apk) meta;
   }
