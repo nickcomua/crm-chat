@@ -32,6 +32,10 @@ use crate::session::Inner;
 
 const ADDRESS_FILE: &str = "push.json";
 const NAMESPACE: &str = "urn:xmpp:whatsapp:push";
+/// The language and country the address is registered with, as WhatsApp Web
+/// sends the browser's: what whatsapp-rust says when it connects.
+const LANGUAGE: &str = "en";
+const COUNTRY: &str = "US";
 /// How long WhatsApp may take to answer the registration.
 const REGISTER_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -82,12 +86,20 @@ fn config_node(address: &WebPushAddress) -> Result<Node, String> {
         standard_base64(&address.auth).ok_or("the push address's auth key is not base64url")?;
     let p256dh =
         standard_base64(&address.p256dh).ok_or("the push address's p256dh key is not base64url")?;
-    Ok(NodeBuilder::new("config")
+    let config = NodeBuilder::new("config")
         .attr("platform", "web")
         .attr("endpoint", address.endpoint.as_str())
         .attr("auth", auth)
         .attr("p256dh", p256dh)
-        .build())
+        .attr("lg", LANGUAGE)
+        .attr("lc", COUNTRY);
+    // What to push, one bit each: 1 messages, 2 calls. WhatsApp Web leaves
+    // it out unless a switch of its server's is on.
+    #[cfg(feature = "testing")]
+    if let Ok(preferences) = std::env::var("CRM_CHAT_PUSH_PREFERENCES") {
+        return Ok(config.attr("push_preferences", preferences).build());
+    }
+    Ok(config.build())
 }
 
 /// Gives WhatsApp the address.
@@ -104,6 +116,55 @@ async fn register(client: &Client, address: &WebPushAddress) -> Result<(), Strin
         .await
         .map(|_| ())
         .map_err(|error| error.to_string())
+}
+
+/// WhatsApp's push settings: the public key its Web Pushes are signed with
+/// (`webserverkey`), which WhatsApp Web asks for before it subscribes.
+#[cfg(feature = "testing")]
+async fn stored(client: &Client) -> Result<Node, String> {
+    let query = InfoQuery::get_ref(
+        NAMESPACE,
+        whatsapp_rust::jid_utils::server_jid(),
+        Some(NodeContent::Nodes(vec![
+            NodeBuilder::new("settings").build()
+        ])),
+    )
+    .with_timeout(REGISTER_TIMEOUT);
+    client
+        .send_iq(query)
+        .await
+        .map(|answer| answer.to_owned_node())
+        .map_err(|error| error.to_string())
+}
+
+/// A node's shape for a log, with each value only compared to what `sent`
+/// has under the same name: addresses and keys stay out of it.
+#[cfg(feature = "testing")]
+fn against(node: &Node, sent: &Node) -> String {
+    const PLAIN: [&str; 4] = ["platform", "type", "version", "code"];
+    let mut out = format!("<{}", node.tag);
+    for (name, value) in node.attrs.iter() {
+        let value = value.as_str();
+        let ours = sent.attrs.iter().find(|(known, _)| *known == name);
+        let said = match ours {
+            Some((_, ours)) if ours.as_str() == value => "as sent".to_owned(),
+            _ if PLAIN.contains(&name.as_ref()) => value.into_owned(),
+            Some(_) => format!("{} characters, NOT as sent", value.len()),
+            None => format!("{} characters", value.len()),
+        };
+        out.push_str(&format!(" {name}=[{said}]"));
+    }
+    out.push('>');
+    match &node.content {
+        Some(NodeContent::Nodes(children)) => {
+            for child in children {
+                out.push_str(&against(child, sent));
+            }
+        }
+        Some(_) => out.push_str("(content)"),
+        None => {}
+    }
+    out
 }
 
 /// One registration at a time, so the connect hook and a new address do not
@@ -183,9 +244,63 @@ impl Accounts {
     }
 }
 
+#[cfg(feature = "testing")]
+impl Accounts {
+    /// What WhatsApp keeps as connected account `id`'s push address, beside
+    /// the one in `push.json`, without showing either.
+    pub async fn stored_push_address(&self, id: &str) -> Result<String, String> {
+        let client = self
+            .connected_client(id)
+            .await
+            .ok_or("the account is not connected")?;
+        let saved = load(&self.account_dir(id)?);
+        let sent = match &saved.registered {
+            Some(address) => config_node(address)?,
+            None => NodeBuilder::new("config").build(),
+        };
+        Ok(against(&stored(&client).await?, &sent))
+    }
+
+    /// The key WhatsApp signs its Web Pushes with, base64url.
+    pub async fn push_server_key(&self, id: &str) -> Result<String, String> {
+        let client = self
+            .connected_client(id)
+            .await
+            .ok_or("the account is not connected")?;
+        let answer = stored(&client).await?;
+        answer
+            .get_optional_child("settings")
+            .and_then(|settings| settings.attrs().optional_string("webserverkey"))
+            .map(|key| key.trim_end_matches('=').to_owned())
+            .ok_or_else(|| "WhatsApp named no key".to_owned())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "testing")]
+    #[test]
+    fn a_stored_address_is_compared_without_being_shown() {
+        let sent = config_node(&address("https://push.example/secret")).unwrap();
+        let other = config_node(&address("https://push.example/other")).unwrap();
+        let answer = NodeBuilder::new("iq")
+            .attr("from", "someone")
+            .children([other])
+            .build();
+        let shown = against(&answer, &sent);
+        assert!(shown.contains("platform=[as sent]"), "{shown}");
+        assert!(
+            shown.contains("endpoint=[26 characters, NOT as sent]"),
+            "{shown}"
+        );
+        assert!(shown.contains("auth=[as sent]"), "{shown}");
+        assert!(
+            !shown.contains("push.example") && !shown.contains("someone"),
+            "{shown}"
+        );
+    }
 
     /// A P-256 key (65 bytes) and an auth secret (16), base64url without
     /// padding as the connector gives them; both hold `-` and `_`.
@@ -241,7 +356,9 @@ mod tests {
         let key = standard.decode(&p256dh).unwrap();
         assert_eq!(key.len(), 65);
         assert_eq!(key[0], 4, "an uncompressed P-256 point");
-        assert_eq!(node.attrs.len(), 4);
+        assert_eq!(attrs.optional_string("lg").as_deref(), Some("en"));
+        assert_eq!(attrs.optional_string("lc").as_deref(), Some("US"));
+        assert_eq!(node.attrs.len(), 6);
     }
 
     #[test]

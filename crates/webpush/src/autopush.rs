@@ -78,7 +78,7 @@ impl Push {
 }
 
 enum Command {
-    Register(oneshot::Sender<Result<Channel>>),
+    Register(Option<String>, oneshot::Sender<Result<Channel>>),
     Unregister(String),
 }
 
@@ -122,9 +122,16 @@ impl Receiver {
 
     /// A new channel and its endpoint.
     pub async fn register(&self) -> Result<Channel> {
+        self.register_for(None).await
+    }
+
+    /// A new channel that takes pushes only from the sender with the public
+    /// key `key` (VAPID's, base64url), as a browser's
+    /// `applicationServerKey` asks; from anyone without one.
+    pub async fn register_for(&self, key: Option<&str>) -> Result<Channel> {
         let (reply, answer) = oneshot::channel();
         self.commands
-            .send(Command::Register(reply))
+            .send(Command::Register(key.map(str::to_owned), reply))
             .map_err(|_| Error::new("autopush: the receiver has stopped"))?;
         tokio::time::timeout(REGISTER, answer)
             .await
@@ -211,9 +218,12 @@ impl Session {
             let broken = tokio::select! {
                 command = commands.recv() => match command {
                     None => return,
-                    Some(Command::Register(reply)) => {
+                    Some(Command::Register(key, reply)) => {
                         let id = uuid();
-                        let message = json!({"messageType": "register", "channelID": id});
+                        let mut message = json!({"messageType": "register", "channelID": id});
+                        if let Some(key) = key {
+                            message["key"] = json!(key);
+                        }
                         waiting.insert(id, reply);
                         send(&mut socket, &message).await.is_err()
                     }

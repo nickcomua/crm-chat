@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -53,6 +53,8 @@ const LOST_NETWORK: Duration = Duration::from_secs(5);
 pub struct Accounts {
     root: PathBuf,
     open: tokio::sync::Mutex<HashMap<String, Arc<Live>>>,
+    /// The app is in the background (`set_hidden`).
+    hidden: AtomicBool,
 }
 
 /// One open account: the client, and what the page has not fetched yet.
@@ -548,6 +550,7 @@ impl Accounts {
         Self {
             root: root.into(),
             open: tokio::sync::Mutex::new(HashMap::new()),
+            hidden: AtomicBool::new(false),
         }
     }
 
@@ -593,6 +596,10 @@ impl Accounts {
         let (whatsapp, updates) = WhatsApp::open(self.dir(id), Options::default())
             .await
             .map_err(|error| error.to_string())?;
+        whatsapp
+            .inner
+            .presence
+            .hide(self.hidden.load(Ordering::SeqCst));
         let live = Arc::new(Live::new(id, whatsapp));
         *lock(&live.pump) = Some(tokio::spawn(pump(Arc::downgrade(&live), updates)));
         open.insert(id.to_owned(), live.clone());
@@ -979,6 +986,28 @@ impl Accounts {
             .set_online(online)
             .await
             .map_err(|error| error.to_string())
+    }
+
+    /// The app went to the background, or came back: while it is there no
+    /// account shows online, whatever the page last asked for. For a shell
+    /// whose page may not hear of it (Android's). WhatsApp hears it from
+    /// [`tell_hidden`](Self::tell_hidden).
+    pub fn set_hidden(&self, hidden: bool) {
+        self.hidden.store(hidden, Ordering::SeqCst);
+    }
+
+    /// Tells WhatsApp what [`set_hidden`](Self::set_hidden) changed.
+    pub async fn tell_hidden(&self) {
+        let open: Vec<Arc<Live>> = self.open.lock().await.values().cloned().collect();
+        for live in open {
+            if live.whatsapp.logged_out() {
+                continue;
+            }
+            let hidden = self.hidden.load(Ordering::SeqCst);
+            if let Err(error) = live.whatsapp.set_hidden(hidden).await {
+                log::warn!("whatsapp: presence: {error}");
+            }
+        }
     }
 
     /// Tells a chat what this account is doing: typing, recording a voice

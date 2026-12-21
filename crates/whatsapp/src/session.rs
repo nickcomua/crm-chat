@@ -41,6 +41,27 @@ fn device_props() -> DevicePropsOverride {
         .with_platform_type(PlatformType::CHROME)
 }
 
+/// whatsapp-rust's client on a session, not connected yet: the only place
+/// one is made, for a login, a saved session and an account a push woke.
+async fn bot(
+    backend: SqliteStore,
+    events: Forward,
+    pair_phone: Option<&str>,
+) -> Result<Bot, Error> {
+    let mut builder = Bot::builder()
+        .with_backend(backend)
+        .with_device_props(device_props())
+        .with_presence_policy(crate::presence::POLICY)
+        .with_event_handler(events);
+    if let Some(phone) = pair_phone {
+        builder = builder.with_pair_code(PairCodeOptions {
+            phone_number: phone.to_owned(),
+            ..Default::default()
+        });
+    }
+    builder.build().await.map_err(wa_error)
+}
+
 /// The account's own JIDs and name.
 #[derive(Debug, Clone, Default)]
 pub struct Own {
@@ -98,7 +119,9 @@ pub struct Inner {
     watched: Mutex<HashSet<String>>,
     /// The last presence each subscribed person sent: online, and when
     /// last seen (Unix seconds) when they share it.
-    presence: Mutex<HashMap<String, (bool, Option<i64>)>>,
+    presences: Mutex<HashMap<String, (bool, Option<i64>)>>,
+    /// Whether this account itself shows online.
+    pub(crate) presence: crate::presence::Presence,
     /// Group subjects and channel names were fetched since the last start.
     titles_fetched: AtomicBool,
 }
@@ -231,7 +254,8 @@ impl Inner {
             downloads: Mutex::new(HashMap::new()),
             outbox: tokio::sync::Mutex::new(()),
             watched: Mutex::new(HashSet::new()),
-            presence: Mutex::new(HashMap::new()),
+            presences: Mutex::new(HashMap::new()),
+            presence: crate::presence::Presence::default(),
         })
     }
 
@@ -267,7 +291,7 @@ impl Inner {
 
     /// Keeps the presence a person (their chat) sent.
     pub(crate) fn saw_presence(&self, chat_id: &str, online: bool, last_seen: Option<i64>) {
-        self.presence
+        self.presences
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .insert(chat_id.to_owned(), (online, last_seen));
@@ -275,7 +299,7 @@ impl Inner {
 
     /// The last presence a person (their chat) sent.
     pub(crate) fn presence_of(&self, chat_id: &str) -> Option<(bool, Option<i64>)> {
-        self.presence
+        self.presences
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .get(chat_id)
@@ -364,22 +388,13 @@ impl Inner {
             .ok_or_else(|| Error::Io(format!("not a UTF-8 path: {}", path.display())))?;
         let backend = SqliteStore::open(path).await.map_err(wa_error)?;
         let (events, receiver) = mpsc::unbounded_channel();
-        let mut builder = Bot::builder()
-            .with_backend(backend)
-            .with_device_props(device_props())
-            .with_event_handler(Forward(events, self.acks.clone()));
         let linked = self
             .store
             .read(|db| db.meta("linked"))
             .map_err(store_error)?
             .is_some_and(|linked| !linked.is_empty());
-        if let (Some(phone), false) = (&self.options.pair_phone, linked) {
-            builder = builder.with_pair_code(PairCodeOptions {
-                phone_number: phone.clone(),
-                ..Default::default()
-            });
-        }
-        let bot = builder.build().await.map_err(wa_error)?;
+        let pair_phone = self.options.pair_phone.as_deref().filter(|_| !linked);
+        let bot = bot(backend, Forward(events, self.acks.clone()), pair_phone).await?;
         let client = bot.client();
         self.set_own(Own {
             pn: client.pn(),
@@ -498,6 +513,7 @@ impl Inner {
                 own.name = name.new_name.clone();
                 let kept = self.keep_own(&own);
                 self.set_own(own);
+                self.tell_presence_later(client);
                 kept
             }
             Event::HistorySync(_) => self.on_history(event.clone()).await,
@@ -677,6 +693,7 @@ impl Inner {
         self.remember_account(&own)?;
         self.set_own(own);
         self.emit(Update::Connection(Connection::Ready));
+        self.tell_presence_later(client);
         crate::push::on_connected(self, client);
         crate::outbox::flush_later(self);
         if self.titles_fetched.swap(true, Ordering::Relaxed) {
@@ -791,7 +808,7 @@ mod tests {
 
     use whatsapp_rust::wacore::types::events::ServerAck;
 
-    use super::{Ack, Acks, ReadElsewhere};
+    use super::{bot, mpsc, Ack, Acks, Arc, Forward, ReadElsewhere, SqliteStore};
     use whatsapp_rust::wacore::time::Timestamp;
 
     #[test]
@@ -808,6 +825,25 @@ mod tests {
             read.covers("older", 99),
             "an earlier receipt moves nothing back"
         );
+    }
+
+    /// whatsapp-rust's own default announces the account online at every
+    /// connect, which stops the person's phone from notifying.
+    #[tokio::test]
+    async fn no_client_announces_the_account_online_by_itself() {
+        for phone in [None, Some("15550000000")] {
+            let backend = SqliteStore::open("file:crm_chat_policy?mode=memory&cache=shared")
+                .await
+                .expect("opens");
+            let (events, _receiver) = mpsc::unbounded_channel();
+            let bot = bot(backend, Forward(events, Arc::default()), phone)
+                .await
+                .expect("builds");
+            assert_eq!(
+                bot.client().presence_policy(),
+                whatsapp_rust::features::PresencePolicy::Manual
+            );
+        }
     }
 
     fn ack(id: &str, class: &str, error: Option<&str>) -> ServerAck {
