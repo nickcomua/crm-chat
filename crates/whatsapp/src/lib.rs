@@ -26,12 +26,14 @@ pub mod network;
 mod ogg;
 mod outbox;
 pub mod page;
+mod places;
+mod polls;
 mod progress;
 mod push;
 pub mod qr;
-mod transport;
 mod session;
 mod store;
+mod transport;
 mod view;
 
 use std::path::{Path, PathBuf};
