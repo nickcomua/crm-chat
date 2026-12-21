@@ -3,6 +3,7 @@ import * as Layer from 'effect/Layer'
 import { BrowserHost } from 'effect/ui/html'
 
 import { App, NOTIFIED_CHAT_EVENT } from './main'
+import { watchOpenings } from './mediaOpening'
 import { listenForNotifiedChats } from './push'
 import { sideScrollOnWheel } from './sideScroll'
 import { watchRemovedVideos } from './videoTeardown'
@@ -14,6 +15,7 @@ import { watchRemovedVideos } from './videoTeardown'
 export const start = (around: Layer.Layer<never> = Layer.empty): void => {
   document.addEventListener('wheel', sideScrollOnWheel, { passive: false })
   watchRemovedVideos(document.body)
+  watchOpenings(document)
   // Before the page starts: a clicked notification's chat may be in the
   // address the site opened with (push.ts).
   listenForNotifiedChats(NOTIFIED_CHAT_EVENT)

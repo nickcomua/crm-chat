@@ -4,6 +4,7 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Mount } from 'effect/ui'
 
+import { letGo } from './mediaOpening'
 import { isSilent, setSilent } from './webKitGtk'
 
 /**
@@ -702,9 +703,7 @@ export const attachViewerVideo = (
       }
       view.removeEventListener('pointerup', endDrag, true)
       view.removeEventListener('pointercancel', endDrag, true)
-      video.pause()
-      video.removeAttribute('src')
-      video.load()
+      letGo(video)
       root.remove()
     },
   }

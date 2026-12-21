@@ -1,0 +1,98 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+
+import { STUCK_AFTER_MS, letGo, opened, watchOpenings } from './mediaOpening'
+
+const video = (src = 'blob:clip') => {
+  const element = document.createElement('video')
+  element.setAttribute('src', src)
+  const state = { readyState: 0, networkState: 2 }
+  Object.defineProperty(element, 'readyState', { get: () => state.readyState })
+  Object.defineProperty(element, 'networkState', {
+    get: () => state.networkState,
+  })
+  const load = vi.spyOn(element, 'load').mockImplementation(() => {})
+  vi.spyOn(element, 'pause').mockImplementation(() => {})
+  const says = (event: string) => element.dispatchEvent(new Event(event))
+  return { element, state, load, says }
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+test('a file that fails or gets stuck in WebKitGTK is opened again', async () => {
+  const { element, state, load, says } = video()
+  const open = opened(element, 'loadeddata', true)
+  says('error')
+  expect(load).toHaveBeenCalledTimes(1)
+  vi.advanceTimersByTime(STUCK_AFTER_MS)
+  expect(load).toHaveBeenCalledTimes(2)
+  state.readyState = 3
+  says('loadeddata')
+  await expect(open).resolves.toBeUndefined()
+  vi.advanceTimersByTime(STUCK_AFTER_MS * 3)
+  expect(load).toHaveBeenCalledTimes(2)
+})
+
+test('a file that never opens is given up', async () => {
+  const { element, load, says } = video()
+  const open = opened(element, 'loadedmetadata', true)
+  says('error')
+  says('error')
+  says('error')
+  await expect(open).rejects.toThrow('did not open')
+  expect(load).toHaveBeenCalledTimes(2)
+})
+
+test('other browsers, and files served to the page, open once', async () => {
+  for (const [src, webKitGtk] of [
+    ['blob:clip', false],
+    ['http://127.0.0.1:4000/clip', true],
+  ] as const) {
+    const { element, load, says } = video(src)
+    const open = opened(element, 'loadedmetadata', webKitGtk)
+    vi.advanceTimersByTime(STUCK_AFTER_MS * 2)
+    says('error')
+    await expect(open).rejects.toThrow('did not open')
+    expect(load).not.toHaveBeenCalled()
+  }
+})
+
+test('a file still opening is let go of once it is open in WebKitGTK', () => {
+  const opening = video()
+  letGo(opening.element, true)
+  expect(opening.load).not.toHaveBeenCalled()
+  opening.state.readyState = 1
+  opening.says('loadedmetadata')
+  expect(opening.load).toHaveBeenCalledOnce()
+  expect(opening.element.hasAttribute('src')).toBe(false)
+  // Stuck: after a while anyway, and only once.
+  const stuck = video()
+  letGo(stuck.element, true)
+  letGo(stuck.element, true)
+  vi.advanceTimersByTime(STUCK_AFTER_MS)
+  stuck.says('error')
+  expect(stuck.load).toHaveBeenCalledOnce()
+  // Open already, or another browser: at once.
+  const open = video()
+  open.state.readyState = 4
+  letGo(open.element, true)
+  expect(open.load).toHaveBeenCalledOnce()
+  const elsewhere = video()
+  letGo(elsewhere.element, false)
+  expect(elsewhere.load).toHaveBeenCalledOnce()
+})
+
+test("the page's own videos are watched in WebKitGTK", () => {
+  const { element, load, says } = video()
+  document.body.append(element)
+  watchOpenings(document, true)
+  says('loadstart')
+  says('loadstart')
+  says('error')
+  expect(load).toHaveBeenCalledOnce()
+  element.remove()
+})

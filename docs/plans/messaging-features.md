@@ -513,6 +513,16 @@ A round video message records in a circle over the thread
   (files with a sound track, and every stream). At volume 0 it plays, so
   what plays without sound is turned down there and muted elsewhere
   (`web/src/webKitGtk.ts`).
+- **Stopping and closing media in the Linux app.** WebKitGTK freezes the
+  page when a camera's track stops while its preview still plays it
+  (`stopTracks` in `webKitGtk.ts` detaches the preview first), and when a
+  video is closed while its first data comes in (`letGo` in
+  `mediaOpening.ts` waits for it). Stacks of both: the page's thread waits
+  for GStreamer's, which waits for the page's.
+- **Big files in the Linux app.** WebKitGTK now and then does not open a big
+  `blob:` video (6 of 48 tries at 48 MB, none of 40 small ones), and does
+  when tried again, so `mediaOpening.ts` tries up to three times: for the
+  preview, the bubble and the still sent along.
 - **The Linux app's microphone and camera.** WebKitGTK refuses both unless
   the app answers its request, so the shell allows them to its own page
   (`devices` in `desktop/src/lib.rs`). Under WebDriver they are always

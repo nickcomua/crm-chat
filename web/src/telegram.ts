@@ -34,6 +34,7 @@ import { diag, since } from './diag'
 import type { Chat } from './generated/core'
 import { type LinkAnswer, LinkSite } from './linkMedia'
 import type { LoginMethod } from './login'
+import { letGo, opened } from './mediaOpening'
 import { MessageDetails } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
 import { Contact, Location } from './places'
@@ -1057,19 +1058,18 @@ const measure = async (
         file.type.startsWith('video/') ? 'video' : 'audio',
       )
       element.preload = 'metadata'
-      await new Promise<void>((resolve, reject) => {
-        element.onloadedmetadata = () => resolve()
-        element.onerror = () => reject(failed())
-        element.src = url
-      })
+      element.src = url
+      await opened(element, 'loadedmetadata')
       const video = element instanceof HTMLVideoElement ? element : undefined
-      return {
+      const measured = {
         width: video?.videoWidth ?? 0,
         height: video?.videoHeight ?? 0,
         duration: Number.isFinite(element.duration)
           ? Math.round(element.duration)
           : 0,
       }
+      letGo(element)
+      return measured
     }
     return none
   } catch {
@@ -1102,11 +1102,8 @@ const videoThumbnail = async (
     video.muted = true
     video.preload = 'auto'
     video.playsInline = true
-    await new Promise<void>((resolve, reject) => {
-      video.onloadeddata = () => resolve()
-      video.onerror = () => reject(failed())
-      video.src = url
-    })
+    video.src = url
+    await opened(video, 'loadeddata')
     // A moment in, past a possibly black first frame.
     await new Promise<void>(resolve => {
       video.onseeked = () => resolve()
@@ -1122,6 +1119,7 @@ const videoThumbnail = async (
     canvas.width = width
     canvas.height = height
     canvas.getContext('2d')?.drawImage(video, 0, 0, width, height)
+    letGo(video)
     const blob = await new Promise<Blob | null>(resolve =>
       canvas.toBlob(resolve, 'image/jpeg', 0.82),
     )
@@ -1217,6 +1215,10 @@ const songOf = async (file: File) => {
   }
 }
 
+// A video's still, opened a second or third time in the Linux app
+// (mediaOpening.ts).
+const STILL_WAIT_MS = 10_000
+
 /** What the page already knows about a file: a recording's length and
  *  waveform (0–31 samples); a round video's side and still. */
 export type Known = {
@@ -1278,7 +1280,7 @@ const upload = async (
       ? stillOf(known.still, known.side)
       : (kind === 'video' || kind === 'videoNote' || kind === 'animation') &&
           file.type.startsWith('video/')
-        ? step('still', within(5_000, videoThumbnail(file), undefined))
+        ? step('still', within(STILL_WAIT_MS, videoThumbnail(file), undefined))
         : Promise.resolve(undefined),
     kind === 'audio'
       ? step('tags', within(5_000, songOf(file), {}))

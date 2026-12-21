@@ -4,6 +4,8 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Mount } from 'effect/ui'
 
+import { letGo } from './mediaOpening'
+
 /** What the player reports: position, length, and whether it plays. */
 export type AudioState = {
   readonly time: number
@@ -36,12 +38,7 @@ export const PlayAudio = Mount.makeStream(
       Effect.fnUntraced(function* (queue) {
         const audio = yield* Effect.acquireRelease(
           Effect.sync(() => new Audio()),
-          player =>
-            Effect.sync(() => {
-              player.pause()
-              player.removeAttribute('src')
-              player.load()
-            }),
+          player => Effect.sync(() => letGo(player)),
         )
         const report = () =>
           Queue.offerUnsafe(queue, {
