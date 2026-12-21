@@ -112,6 +112,7 @@ when those commands go through the dispatcher. The APK is not measured.
 - `crates/stickers/tests/convert.rs`: each conversion on real sample files.
 - `scenarios/ui-only/sharing.feature`: the app with two mocks.
 - `integration/networks/examples/across.rs`: live, between two test accounts on
-  two networks. All kinds passed between Telegram and WhatsApp, both ways
+  two networks. All of it passed between Telegram and WhatsApp, both ways: text,
+  media, stickers, a song, a place and a contact, and a WhatsApp poll in words
   (2026-12-21). Take both `live-*.lock`s first.
 - `web/src/forward.test.ts`, `web/src/stickerShelf.test.ts`.
