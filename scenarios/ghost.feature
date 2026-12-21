@@ -46,6 +46,12 @@ Feature: Ghost mode
     When A has the chat with B open
     Then B does not see A online
 
+  @needs:presence
+  Scenario: Sending in ghost mode does not leave A online
+    When A sends "ghost sent" to the chat with B
+    Then B receives "ghost sent"
+    And B sees A offline within 15 seconds
+
   @needs:secretMedia
   Scenario: A view-once photo is not opened in ghost mode
     Given B sends a view-once photo

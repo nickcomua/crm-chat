@@ -423,9 +423,9 @@ impl Network for Telegram {
         true
     }
 
-    fn read_push(&self) -> bool {
-        true
-    }
+    // No `read_push`: no push was seen at a Web Push address when a chat was
+    // read or a message deleted elsewhere (`docs/plans/web-push.md`). The
+    // notification comes down at the next wake.
 
     fn sends_silently(&self) -> bool {
         true
