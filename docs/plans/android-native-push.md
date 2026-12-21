@@ -365,8 +365,14 @@ Play Services 26.40.32, Android 17, Sunup 1.4.0 (the fork). Branch
   my.telegram.org for 705358, and is never committed. The Android app logs in
   as 705358 again, so an account that moved to api_id 4 logs in again once
   more (`cloneLogin`).
-- Whether Telegram's FCM reaches a token whose package is not
-  `org.telegram.messenger` is still open: no account took the token.
+- **It works with our own project.** After the key was uploaded and the
+  account logged in again as 705358 (`cloneLogin`, 02:51), `registerDevice`
+  took the token. With the app's process gone (swiped away, not
+  force-stopped) and Sunup stopped, one message from test account a came as
+  an FCM push: Play Services started the app for `FcmReceiver`, TDLib read
+  the push in 658 ms, and the notification showed the sender and the text.
+  The phone was awake and on power. Not tested: delivery in Doze (td#3721
+  reports normal priority, so delays) and after a reboot.
 - **UnifiedPush:** Sunup had been force-stopped in Settings (00:05:10)
   and stayed stopped, so nothing was listening for pushes. A stopped app
   gets no broadcasts until it is opened, not even the app's registrations.
