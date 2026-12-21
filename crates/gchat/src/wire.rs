@@ -17,6 +17,7 @@ macro_rules! message {
         pub struct $name { $($made)* }
 
         impl Pblite for $name {
+            #[allow(unused_variables)]
             fn read(&mut self, value: &Value) {
                 $(read_field(value, $tag, &mut self.$f);)*
             }

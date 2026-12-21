@@ -185,7 +185,11 @@ fn media(hub: &Hub, message: &str, part: &wire::Part, file: &wire::File) -> Resu
         "thumb": file.thumb,
         "thumb_key": BASE64.encode(&file.thumb_key),
     });
-    let key = if file.id.is_empty() { &file.thumb } else { &file.id };
+    let key = if file.id.is_empty() {
+        &file.thumb
+    } else {
+        &file.id
+    };
     let key = if key.is_empty() { &part } else { key };
     let number = hub.file(&format!("{message}/{key}"), &name, &source)?;
     let thumb = if file.thumb.is_empty() || file.id.is_empty() {

@@ -303,11 +303,25 @@ impl Fake {
     pub fn asked<M: Message + Default>(&self, action: Action) -> Vec<M> {
         let world = self.world();
         let asked = world.asked.iter().filter(|(a, _)| *a == action as i32);
-        asked.map(|(_, body)| M::decode(&body[..]).unwrap()).collect()
+        asked
+            .map(|(_, body)| M::decode(&body[..]).unwrap())
+            .collect()
     }
 
     pub fn drop_poll(&self) {
         self.world().poll = None;
+    }
+
+    /// The long poll ends, and the next one begins with `text` as it once was.
+    pub fn replay(&self, text: wire::Text) {
+        let mut world = self.world();
+        world.poll = None;
+        world.update(&wire::Update {
+            messages: Some(wire::Messages {
+                messages: vec![text],
+            }),
+            ..Default::default()
+        });
     }
 
     pub fn held(&self) -> usize {
@@ -424,14 +438,19 @@ impl Fake {
         let first = {
             let mut world = self.world();
             let token = pblite::read_bytes(at(&body, &[1, 6]));
-            if token != world.token || (world.keys.is_some() && !world.paired) {
+            // The token from before the pairing still opens the poll that waits
+            // for it.
+            let before = vec![world.tokens.saturating_sub(1); 8];
+            let known = token == world.token || token == before;
+            if !known || (world.keys.is_some() && !world.paired) {
                 None
             } else {
                 world.poll = Some(sender);
-                let items: Vec<String> = [json!([null, null, null, [world.held.len()]]).to_string()]
-                    .into_iter()
-                    .chain(world.held.iter().map(|(_, item)| item.clone()))
-                    .collect();
+                let items: Vec<String> =
+                    [json!([null, null, null, [world.held.len()]]).to_string()]
+                        .into_iter()
+                        .chain(world.held.iter().map(|(_, item)| item.clone()))
+                        .collect();
                 Some(items.join(","))
             }
         };

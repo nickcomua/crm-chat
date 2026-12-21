@@ -413,7 +413,7 @@ async fn the_other_side_reads() {
         .fake
         .event("messageSeenReceiptsTopic", "SeenReceipt", seen);
     setup
-        .held("2-ann", |all| all[1].receipt == Some(Receipt::Read))
+        .row("2-ann", |row| row.receipt == Receipt::Read)
         .await;
 }
 

@@ -367,11 +367,12 @@ async fn the_other_side_reads() {
     read["participants"][0]["last_read_event_id"] = json!(id(11));
     fake.have(read);
     fake.had(said(CHAT, 11, ME, "read"));
-    fake.had(said(CHAT, 12, ME, "not yet"));
     let setup = Setup::online(fake).await;
-    let all = setup.held(CHAT, |all| all.len() == 2).await;
-    assert_eq!(all[0].receipt, Some(Receipt::Read));
-    assert_ne!(all[1].receipt, Some(Receipt::Read));
+    setup.row(CHAT, |row| row.receipt == Receipt::Read).await;
+    setup.fake.event("message", said(CHAT, 12, ME, "not yet"));
+    setup
+        .row(CHAT, |row| row.text == "not yet" && row.receipt == Receipt::Sent)
+        .await;
 }
 
 #[tokio::test]

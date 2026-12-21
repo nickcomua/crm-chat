@@ -202,7 +202,10 @@ mod tests {
         stream.extend(piece("[[2,[\"noop\"]]]\n"));
         for size in 1..stream.len() {
             let mut pieces = Pieces::default();
-            let found: Vec<Value> = stream.chunks(size).flat_map(|cut| pieces.feed(cut)).collect();
+            let found: Vec<Value> = stream
+                .chunks(size)
+                .flat_map(|cut| pieces.feed(cut))
+                .collect();
             assert_eq!(
                 found,
                 [json!([[1, ["héllo 🦊"]]]), json!([[2, ["noop"]]])],

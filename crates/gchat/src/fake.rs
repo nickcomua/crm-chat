@@ -336,8 +336,9 @@ impl Fake {
         match path.as_str() {
             "/u/0/webchannel/register" => answer(stream, 200, "", b"").await,
             "/u/0/webchannel/events" if ask.method == "POST" => {
-                let form: HashMap<String, String> =
-                    url::form_urlencoded::parse(&ask.body).into_owned().collect();
+                let form: HashMap<String, String> = url::form_urlencoded::parse(&ask.body)
+                    .into_owned()
+                    .collect();
                 assert_eq!(form["req0_data"], "[null,[1,null,1,null,1,true]]");
                 assert_eq!((form["count"].as_str(), form["ofs"].as_str()), ("1", "0"));
                 self.world().pinged = true;
@@ -359,7 +360,7 @@ impl Fake {
     async fn poll(&self, stream: &mut TcpStream, ask: &Ask) {
         let session = ask.query("SID").unwrap();
         let (sender, mut receiver) = mpsc::unbounded_channel();
-        let head = {
+        let head = 'head: {
             let mut world = self.world();
             if session == "null" {
                 assert_eq!(
@@ -368,16 +369,18 @@ impl Fake {
                 );
                 world.pinged = false;
             } else if session != format!("s{}", world.sessions) {
-                drop(world);
-                return answer(stream, 400, "", b"Unknown SID").await;
+                break 'head None;
             } else {
                 assert!(world.pinged, "events come once someone is there");
             }
             world.channel = Some(sender);
-            format!(
+            Some(format!(
                 "x-http-initial-response: [[0,[\"c\",\"s{}\",\"\",8]]]\r\n",
                 world.sessions
-            )
+            ))
+        };
+        let Some(head) = head else {
+            return answer(stream, 400, "", b"Unknown SID").await;
         };
         let head = format!("HTTP/1.1 200 OK\r\nconnection: close\r\n{head}\r\n");
         let _ = stream.write_all(head.as_bytes()).await;
@@ -466,7 +469,13 @@ impl Fake {
             }
             "create_topic" => {
                 let ask = wire::CreateTopic::decode(body).unwrap();
-                let made = self.make(ask.group.unwrap(), None, ask.text, ask.annotations, ask.local);
+                let made = self.make(
+                    ask.group.unwrap(),
+                    None,
+                    ask.text,
+                    ask.annotations,
+                    ask.local,
+                );
                 wire::CreatedTopic {
                     topic: Some(wire::Topic {
                         messages: vec![made],

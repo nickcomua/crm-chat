@@ -13,6 +13,7 @@ use crm_chat_account_kit::{
 use crm_chat_core::{Activity, MediaKind};
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::{now, Session};
+use futures::StreamExt;
 use serde_json::{json, Value};
 use tokio::sync::{watch, Notify};
 use url::Url;
@@ -338,14 +339,14 @@ impl Online {
 
     async fn hear(&self, chat: &str) -> Result<(), Failed> {
         let topics = topics(chat);
-        let mut answer = self.web.listen(&topics).await?;
+        let mut answer = self.web.listen(&topics).await?.bytes_stream();
         let mut held = Vec::new();
         let mut session = String::new();
         let mut every = self.second * 25;
         let mut renewed = tokio::time::Instant::now();
         loop {
             let piece = tokio::select! {
-                piece = answer.chunk() => piece.map_err(web::unreachable)?,
+                piece = answer.next() => piece.transpose().map_err(web::unreachable)?,
                 () = tokio::time::sleep_until(renewed + every), if !session.is_empty() => {
                     self.web.renew(&session, &topics).await?;
                     renewed = tokio::time::Instant::now();

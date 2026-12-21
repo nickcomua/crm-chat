@@ -145,9 +145,10 @@ impl Api {
     }
 
     async fn rested(&self, method: &str) {
-        let rest = self.rest.lock().unwrap_or_else(|e| e.into_inner());
-        let until = rest.get(method).copied();
-        drop(rest);
+        let until = {
+            let rest = self.rest.lock().unwrap_or_else(|e| e.into_inner());
+            rest.get(method).copied()
+        };
         if let Some(until) = until {
             tokio::time::sleep_until(until.into()).await;
         }

@@ -341,7 +341,10 @@ pub fn message(hub: &Hub, message: &wire::Message) -> Result<Vec<Message>> {
         extra: extra(&topic, message.at),
         ..Message::default()
     }];
-    let files = message.annotations.iter().filter_map(|mark| mark.upload.as_ref());
+    let files = message
+        .annotations
+        .iter()
+        .filter_map(|mark| mark.upload.as_ref());
     for (index, upload) in files.enumerate() {
         let row_id = part_id(&id, index);
         let media = media(hub, &row_id, upload)?;

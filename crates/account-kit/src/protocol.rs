@@ -3,11 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub use crm_chat_network::async_trait;
 use crm_chat_core::{Activity, MediaKind, Network};
-use crm_chat_network::{
-    Error, LoginKind, LoginMethod, LoginPage, Result, WindowLogin,
-};
+pub use crm_chat_network::async_trait;
+use crm_chat_network::{Error, LoginKind, LoginMethod, LoginPage, Result, WindowLogin};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 

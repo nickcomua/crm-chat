@@ -174,7 +174,8 @@ async fn turn_codes(relay: &Relay, session: &Session, first: i64, desk: &LoginDe
     let mut valid = first;
     for _ in 0..CODES {
         let micros = u64::try_from(valid).unwrap_or(0);
-        let life = Duration::from_micros(micros).clamp(Duration::from_secs(10), Duration::from_secs(600));
+        let life =
+            Duration::from_micros(micros).clamp(Duration::from_secs(10), Duration::from_secs(600));
         tokio::time::sleep(life - Duration::from_secs(5)).await;
         match relay.new_code(session).await {
             Ok(code) => {
@@ -461,6 +462,12 @@ impl Phone {
             return None;
         }
         lock(&self.taken).push(pblite::read_text(at(incoming, &[1])));
+        // Whatever its kind: one replayed item too many taken as new changes
+        // nothing, a new one taken as old would be lost.
+        let old = self
+            .skip
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .is_ok();
         let data = pblite::read_bytes(at(incoming, &[12]));
         match pblite::read_int(at(incoming, &[2])) {
             PAIRING => {
@@ -469,22 +476,18 @@ impl Phone {
             }
             FROM_PHONE => {
                 let response = wire::Response::decode(&data[..]).ok()?;
-                self.answered(response).await
+                self.answered(response, old).await
             }
             _ => None,
         }
     }
 
-    async fn answered(&self, response: wire::Response) -> Option<End> {
+    async fn answered(&self, response: wire::Response, old: bool) -> Option<End> {
         if let Some(waiting) = lock(&self.waiting).remove(&response.request) {
             self.heard();
             let _ = waiting.send(response);
             return None;
         }
-        let old = self
-            .skip
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
-            .is_ok();
         if response.action != Action::Updates as i32 || response.sealed.is_empty() {
             return None;
         }
@@ -622,7 +625,12 @@ impl Phone {
     }
 
     /// Fetches a page of messages. Those after `since` are news.
-    async fn fetch(&self, chat: &str, before: Option<&Message>, since: Option<i64>) -> Result<bool> {
+    async fn fetch(
+        &self,
+        chat: &str,
+        before: Option<&Message>,
+        since: Option<i64>,
+    ) -> Result<bool> {
         let answer: wire::Messages = self
             .ask(
                 Action::ListMessages,
@@ -684,6 +692,7 @@ impl Phone {
         let hub = &self.hub;
         let known = hub.find_message(&chat, &id)?;
         if old && known.is_some() {
+            // How it was then; what is held is newer.
             return Ok(());
         }
         let status = text.status.as_ref().map_or(0, |status| status.status);
@@ -1039,7 +1048,11 @@ impl Client for Phone {
                     },
                 )
                 .await;
-            let parts = answer.ok().and_then(|a| a.message).unwrap_or_default().parts;
+            let parts = answer
+                .ok()
+                .and_then(|a| a.message)
+                .unwrap_or_default()
+                .parts;
             let whole = parts
                 .into_iter()
                 .filter(|part| part.id.as_deref().unwrap_or_default() == text("part"))

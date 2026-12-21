@@ -144,9 +144,8 @@ impl Protocol for GoogleChat {
     }
 
     async fn finish_window(&self, dir: &Path, login: WindowLogin) -> Result<Option<Identity>> {
-        let site = |url: &str| -> Option<String> {
-            Some(Url::parse(url).ok()?.host_str()?.to_owned())
-        };
+        let site =
+            |url: &str| -> Option<String> { Some(Url::parse(url).ok()?.host_str()?.to_owned()) };
         // Still on Google's login, or on the way.
         let (Some(at), Some(chat)) = (site(&login.url), site(&self.hosts.chat)) else {
             return Ok(None);
@@ -447,7 +446,9 @@ impl Online {
         topics.sort_by_key(|topic| std::cmp::Reverse(topic.sorted));
         for topic in topics {
             oldest = oldest.min(topic.sorted / 1000);
-            let is_thread = topic.reading.is_some_and(|reading| reading.thread_since > 0)
+            let is_thread = topic
+                .reading
+                .is_some_and(|reading| reading.thread_since > 0)
                 || topic.messages.len() > 1;
             messages.extend(topic.messages);
             let id = topic.id.unwrap_or_default().id;
@@ -536,7 +537,10 @@ impl Online {
             return Ok(());
         }
         let replaces = lock(&self.sending).get(&message.local).cloned();
-        for (index, row) in convert::message(&self.hub, message)?.into_iter().enumerate() {
+        for (index, row) in convert::message(&self.hub, message)?
+            .into_iter()
+            .enumerate()
+        {
             let replaces = replaces.as_deref().filter(|_| index == 0);
             self.hub.message(row, replaces)?;
         }
@@ -654,9 +658,10 @@ impl Online {
         let header = Header::web();
         let text = message.text.clone();
         // An answer in a thread stays there; elsewhere it quotes.
-        let thread = message.reply.as_ref().filter(|to| {
-            threaded || convert::topic_of(to) != convert::whole(&to.id)
-        });
+        let thread = message
+            .reply
+            .as_ref()
+            .filter(|to| threaded || convert::topic_of(to) != convert::whole(&to.id));
         let made = if let Some(to) = thread {
             let answer: wire::CreatedMessage = self
                 .web
@@ -695,14 +700,15 @@ impl Online {
                     },
                 )
                 .await?;
-            answer.topic.and_then(|topic| topic.messages.into_iter().next())
+            answer
+                .topic
+                .and_then(|topic| topic.messages.into_iter().next())
         };
         let made = made.unwrap_or_default();
-        let (_, topic, id) = made
-            .id
-            .as_ref()
-            .and_then(convert::place)
-            .ok_or_else(|| Failed::Other("Google Chat did not confirm the message".to_owned()))?;
+        let (_, topic, id) =
+            made.id.as_ref().and_then(convert::place).ok_or_else(|| {
+                Failed::Other("Google Chat did not confirm the message".to_owned())
+            })?;
         Ok(Sent {
             id,
             at: made.at / 1000,
@@ -740,9 +746,10 @@ impl Online {
                 None => self.hub.file_source(media.file)?,
             };
             let again = source.as_ref().and_then(convert::attached);
-            found.push(again.ok_or_else(|| {
-                Error::new("A message with this file cannot be changed here")
-            })?);
+            found
+                .push(again.ok_or_else(|| {
+                    Error::new("A message with this file cannot be changed here")
+                })?);
         }
         Ok(found)
     }
@@ -885,10 +892,9 @@ impl Client for Online {
 
     async fn download(&self, source: &Value) -> Result<Vec<u8>> {
         let url = if let Some(url) = source["url"].as_str() {
-            let url = url.strip_prefix("//").map_or_else(
-                || url.to_owned(),
-                |rest| format!("https://{rest}"),
-            );
+            let url = url
+                .strip_prefix("//")
+                .map_or_else(|| url.to_owned(), |rest| format!("https://{rest}"));
             Url::parse(&url).map_err(|_| Error::new("The picture has no address"))?
         } else {
             self.web

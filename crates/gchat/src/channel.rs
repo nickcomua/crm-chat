@@ -29,7 +29,10 @@ fn once() -> String {
 
 impl Channel {
     pub async fn register(web: &Web) -> Result<Self, Failed> {
-        let url = web.page("/u/0/webchannel/register", &[("ignore_compass_cookie", "1")])?;
+        let url = web.page(
+            "/u/0/webchannel/register",
+            &[("ignore_compass_cookie", "1")],
+        )?;
         let answer = web
             .send(Ask::get(url).header("content-type", "application/x-protobuf"))
             .await?;
@@ -115,7 +118,7 @@ impl Channel {
             };
             for piece in pieces.feed(&bytes) {
                 for array in piece.as_array().into_iter().flatten() {
-                    for event in events(&array[1]) {
+                    if let Some(event) = events(&array[1]) {
                         heard.heard(event).await;
                     }
                     self.taken = array[0].as_i64().unwrap_or(self.taken);

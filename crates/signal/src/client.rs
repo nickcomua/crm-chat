@@ -41,8 +41,8 @@ use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::convert::{
-    chat_extra, chat_id, message_id, parse_id, pointer, quote, read, thread_of, whole,
-    with_files, Fact, Place, BASE64,
+    chat_extra, chat_id, message_id, parse_id, pointer, quote, read, thread_of, whole, with_files,
+    Fact, Place, BASE64,
 };
 use crate::store::{Error as StoreError, SignalStore};
 
@@ -95,25 +95,24 @@ pub struct Signal;
 
 /// An error as the page shows it.
 fn say(error: &SignalError) -> Error {
-    let service = match error {
-        SignalError::ServiceError(error) => Some(error),
-        SignalError::MessageSenderError(error) => match error.as_ref() {
-            MessageSenderError::ServiceError(error) => Some(error),
-            MessageSenderError::ProofRequired { .. } => {
-                return Error::new(
+    let service =
+        match error {
+            SignalError::ServiceError(error) => Some(error),
+            SignalError::MessageSenderError(error) => match error.as_ref() {
+                MessageSenderError::ServiceError(error) => Some(error),
+                MessageSenderError::ProofRequired { .. } => return Error::new(
                     "Signal wants to know you are a person. Send a message from your phone first",
-                )
-            }
-            MessageSenderError::NotFound { .. } => {
-                return Error::new("This person is not on Signal any more")
+                ),
+                MessageSenderError::NotFound { .. } => {
+                    return Error::new("This person is not on Signal any more")
+                }
+                _ => None,
+            },
+            SignalError::UnknownGroup => {
+                return Error::new("You are not in this group any more");
             }
             _ => None,
-        },
-        SignalError::UnknownGroup => {
-            return Error::new("You are not in this group any more");
-        }
-        _ => None,
-    };
+        };
     match service {
         Some(ServiceError::Unauthorized) => Error::new("This device is not linked any more"),
         Some(ServiceError::RateLimitExceeded { .. }) => {
@@ -632,7 +631,11 @@ impl Worker {
                         None => return Ok(()),
                     },
                 };
-                let action = if on { Activity::Typing } else { Activity::Cancel };
+                let action = if on {
+                    Activity::Typing
+                } else {
+                    Activity::Cancel
+                };
                 hub.typing(&chat_id(&thread), &who.to_string(), action);
                 Ok(())
             }
@@ -671,7 +674,11 @@ impl Worker {
             let id = ServiceId::from(Aci::from(contact.uuid));
             let key = self.store.profile_key(&id).await.map_err(failed)?;
             let profile = match key {
-                Some(key) => self.store.profile(contact.uuid, key).await.map_err(failed)?,
+                Some(key) => self
+                    .store
+                    .profile(contact.uuid, key)
+                    .await
+                    .map_err(failed)?,
                 None => None,
             };
             let named = profile.as_ref().and_then(|p| p.name.as_ref());
@@ -755,7 +762,11 @@ impl Worker {
 
     /// A message with a timer goes once the time is up, counted from `from`.
     fn start_timer(&self, message: &Message, from: i64) -> Result<()> {
-        let Some(seconds) = message.extra.get("timer").and_then(serde_json::Value::as_i64) else {
+        let Some(seconds) = message
+            .extra
+            .get("timer")
+            .and_then(serde_json::Value::as_i64)
+        else {
             return Ok(());
         };
         let mut expiring = self.expiring();
@@ -781,8 +792,10 @@ impl Worker {
             ));
         }
         let now = chrono::Utc::now().timestamp_millis();
-        let (over, left): (Vec<_>, Vec<_>) =
-            self.expiring().into_iter().partition(|(_, _, at)| *at <= now);
+        let (over, left): (Vec<_>, Vec<_>) = self
+            .expiring()
+            .into_iter()
+            .partition(|(_, _, at)| *at <= now);
         if over.is_empty() {
             return Ok(());
         }
