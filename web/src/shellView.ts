@@ -88,6 +88,7 @@ import { RecordButton, type RecordGesture, recordHint } from './recordButton'
 import { emojiText } from './richText'
 import { scheduledIcon } from './schedule'
 import { SIDE_SCROLL } from './sideScroll'
+import { storyRow } from './storiesView'
 import { threadView } from './threadView'
 import {
   baseChatId,
@@ -1099,6 +1100,8 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
           connectionStatus(model, h),
           accountTroubles(model, tabNetwork(activeFolder(model)), h),
           sharingList(model, h),
+          // People with stories, every account's (storiesView.ts).
+          model.archiveOpen ? null : storyRow(model, h),
           h.div
             .class(
               `flex gap-[0.4rem] overflow-x-auto px-3 pt-[0.15rem] pb-[0.55rem] ${SIDE_SCROLL}${model.archiveOpen ? ' hidden' : ''}`,

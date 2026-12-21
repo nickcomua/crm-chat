@@ -110,7 +110,7 @@ const send = (
   if (Option.isNone(model.forward) || chatIds.length === 0) {
     return $
   }
-  const { fromChatId, messageIds } = model.forward.value
+  const { fromChatId, messageIds, text } = model.forward.value
   const closed = $.evolve({
     forward: Option.none(),
     selection: Option.none(),
@@ -118,9 +118,13 @@ const send = (
   const face = model.faces.find(known => known.id === fromChatId)
   const source = accountOfChat(model.accounts, fromChatId)
   const picked = new Set(messageIds)
-  const lines = (face?.lines ?? []).filter(
-    line => line.id !== undefined && picked.has(line.id),
-  )
+  // A link (a post's) goes as a text of its own.
+  const lines: ReadonlyArray<ChatLine> =
+    text === undefined
+      ? (face?.lines ?? []).filter(
+          line => line.id !== undefined && picked.has(line.id),
+        )
+      : [{ id: 'link', text, mine: true, time: '' }]
   const only = chatIds.length === 1 ? chatIds[0] : undefined
   const next =
     only !== undefined &&
@@ -294,7 +298,7 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
   if (Option.isNone(model.forward)) {
     return null
   }
-  const { query, messageIds, picked } = model.forward.value
+  const { query, messageIds, picked, text } = model.forward.value
   const needle = query.trim().toLowerCase()
   const badges = showsBadges(model.accounts)
   const all = model.accounts.flatMap(account =>
@@ -342,9 +346,11 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
             h.div
               .class('flex-1 text-[16px] font-semibold')
               .children(
-                messageIds.length > 1
-                  ? `Forward ${messageIds.length} messages to…`
-                  : 'Forward to…',
+                text !== undefined
+                  ? 'Send to…'
+                  : messageIds.length > 1
+                    ? `Forward ${messageIds.length} messages to…`
+                    : 'Forward to…',
               ),
           ),
         h.input

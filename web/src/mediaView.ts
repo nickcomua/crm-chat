@@ -27,7 +27,7 @@ import { type Model, customEmojiShown } from './main'
 import { Message } from './message'
 import { accountOfChat } from './networks'
 import { trackOf } from './player'
-import { richText } from './richText'
+import { emojiText, richText } from './richText'
 import { PlayRoundVideo, type RoundEvent } from './roundVideo'
 import { withLinks } from './textLinks'
 import { ViewerVideo, type ViewerVideoEvent } from './viewerVideo'
@@ -1190,21 +1190,31 @@ export const viewerItems = (
   chatId: string,
   // From the chat's profile: the photos and videos its tab lists.
   profile = false,
+  // Someone's profile photos, or a post's media and words (stories.ts).
+  gallery = false,
 ): ReadonlyArray<ChatLine> =>
-  (profile
-    ? Option.match(model.profile, {
+  gallery
+    ? Option.match(model.stories.gallery, {
         onNone: () => [],
-        onSome: shown => (shown.chatId === chatId ? shown.items : []),
+        onSome: shown =>
+          shown.chatId === chatId
+            ? shown.items.filter(line => line.id !== undefined)
+            : [],
       })
-    : withLinkItems(faceFor(model.faces, chatId).lines)
-  ).filter(
-    line =>
-      line.id !== undefined &&
-      (line.media?.kind === 'photo' ||
-        line.media?.kind === 'video' ||
-        line.media?.kind === 'animation' ||
-        line.media?.kind === 'videoNote'),
-  )
+    : (profile
+        ? Option.match(model.profile, {
+            onNone: () => [],
+            onSome: shown => (shown.chatId === chatId ? shown.items : []),
+          })
+        : withLinkItems(faceFor(model.faces, chatId).lines)
+      ).filter(
+        line =>
+          line.id !== undefined &&
+          (line.media?.kind === 'photo' ||
+            line.media?.kind === 'video' ||
+            line.media?.kind === 'animation' ||
+            line.media?.kind === 'videoNote'),
+      )
 
 const viewerButton = (
   label: string,
@@ -1246,13 +1256,26 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
     return null
   }
   const { chatId, messageId } = model.viewer.value
-  const items = viewerItems(model, chatId, model.viewer.value.profile === true)
+  const gallery = model.viewer.value.gallery === true
+  const items = viewerItems(
+    model,
+    chatId,
+    model.viewer.value.profile === true,
+    gallery,
+  )
   const index = items.findIndex(line => line.id === messageId)
   const line = items[index]
   const media = line?.media
+  // A post's words alone, in a post opened from a profile.
+  if (line !== undefined && media === undefined && gallery) {
+    return galleryText(model, line, index, items.length, h)
+  }
   if (line === undefined || media === undefined) {
     return null
   }
+  const link = gallery
+    ? Option.getOrUndefined(model.stories.gallery)?.link
+    : undefined
   const { full, image, blurred } = stillOf(model, media)
   const content =
     media.kind === 'videoNote'
@@ -1363,14 +1386,26 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
                 h,
               ),
           // Where it was sent: the chat, at its message (from the chat's
-          // profile too), as Telegram's "Show in chat".
-          viewerButton(
-            'Show in chat',
-            showInChatIcon(h),
-            Message.ClickedFoundMessage({ chatId, messageId }),
-            'top',
-            h,
-          ),
+          // profile too), as Telegram's "Show in chat". A profile photo or
+          // a post is in no chat; a post's link can be sent to one.
+          gallery
+            ? null
+            : viewerButton(
+                'Show in chat',
+                showInChatIcon(h),
+                Message.ClickedFoundMessage({ chatId, messageId }),
+                'top',
+                h,
+              ),
+          link === undefined
+            ? null
+            : viewerButton(
+                'Send to chat',
+                '➦',
+                Message.ClickedSendLink(),
+                'top',
+                h,
+              ),
           viewerButton('Close', '✕', Message.ClosedViewer(), 'top', h),
         ),
       stage.children(
@@ -1415,5 +1450,85 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
               'absolute bottom-[18px] left-1/2 z-2 w-max max-w-[min(640px,calc(100vw_-_2rem))] -translate-x-1/2 rounded-[12px] bg-[rgba(0,0,0,0.5)] px-[14px] py-[8px] text-center text-[15px]',
             )
             .children(media.caption),
+    )
+}
+
+/**
+ * A post's words alone, in the viewer that opened the post (stories.ts):
+ * on a card, with the same buttons as its photos'.
+ */
+const galleryText = (
+  model: Model,
+  line: ChatLine,
+  index: number,
+  count: number,
+  h: Html.H<Message>,
+) => {
+  const link = Option.getOrUndefined(model.stories.gallery)?.link
+  return h.div
+    .class(
+      `fixed inset-0 z-100 flex items-center justify-center bg-[rgba(0,0,0,0.92)] text-white ${VIEWER_BOX}`,
+    )
+    .attrs({
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-label': 'Media viewer',
+    })
+    .children(
+      h.button
+        .class('absolute inset-0 cursor-default border-0 bg-transparent')
+        .attrs({ type: 'button', 'aria-label': 'Close viewer', tabindex: '-1' })
+        .on('click', Message.ClosedViewer()),
+      h.div
+        .class(
+          'absolute inset-x-0 top-0 z-2 flex items-center gap-[4px] px-[14px] py-[10px]',
+        )
+        .children(
+          h.span
+            .class('tg-viewer-count text-[14px] opacity-85')
+            .children(`${index + 1} of ${count}`),
+          h.span.class('flex-1'),
+          link === undefined
+            ? null
+            : viewerButton(
+                'Send to chat',
+                '➦',
+                Message.ClickedSendLink(),
+                'top',
+                h,
+              ),
+          viewerButton('Close', '✕', Message.ClosedViewer(), 'top', h),
+        ),
+      h.div
+        .class(
+          'tg-viewer-text relative z-1 max-w-[min(36rem,calc(100vw_-_2rem))] rounded-[14px] bg-tg-card px-6 py-5 text-[17px] whitespace-pre-wrap text-tg-text',
+        )
+        .children(...emojiText(line.text, h)),
+      index > 0
+        ? h.div
+            .class(`${VIEWER_SIDE} left-[12px]`)
+            .children(
+              viewerButton(
+                'Previous',
+                '‹',
+                Message.SteppedViewer({ step: -1 }),
+                'side',
+                h,
+              ),
+            )
+        : null,
+      index < count - 1
+        ? h.div
+            .class(`${VIEWER_SIDE} right-[12px]`)
+            .children(
+              viewerButton(
+                'Next',
+                '›',
+                Message.SteppedViewer({ step: 1 }),
+                'side',
+                h,
+              ),
+            )
+        : null,
     )
 }

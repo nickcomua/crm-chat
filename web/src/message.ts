@@ -31,6 +31,7 @@ import { contactMessages, placesMessages } from './places'
 import { pollMessages } from './poll'
 import { scheduleMessages } from './scheduled'
 import { sendPreviewMessages } from './sendPreview'
+import { storyMessages } from './storySchema'
 import {
   Account,
   AuthResult,
@@ -105,6 +106,8 @@ export const Message = UiSchema.TaggedEnum({
   // A new session for native notifications (cloneLogin.ts).
   ...cloneMessages,
   ...accountMessages,
+  // Profile photos, stories and posts (storySchema.ts).
+  ...storyMessages,
   UpdatedPhone: { value: Secret },
   ClickedCountry: {},
   SelectedCountry: { iso: Schema.String },
