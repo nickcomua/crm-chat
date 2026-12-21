@@ -499,7 +499,7 @@ Also in the vocabulary, for behaviour and for the test environment:
 | Tag | The network can |
 |---|---|
 | `secondSession` | hold a second session of A at the same time ("A elsewhere") |
-| `loginQr`, `loginCode`, `loginPassword`, `loginWindow` | log in that way (`LoginMethod::Qr`, `Phone` then a code, a password after it, `Window`) |
+| `loginQr`, `loginCode`, `loginPassword`, `loginWindow`, `loginKeys` | log in that way (`LoginMethod::Qr`, `Phone` then a code, a password after it, `Window`, `Keys`: a pasted session or Slack's keys) |
 | `nativePush` | take an FCM token minted for the network's own sender (`fcm_sender()`), so pushes come through Google's connection instead of a UnifiedPush distributor |
 | `pushContent` | push the message itself, so `pushed()` shows it without connecting |
 | `readPush` | push when a chat is read or a message deleted elsewhere, so notifications come down without a new message |

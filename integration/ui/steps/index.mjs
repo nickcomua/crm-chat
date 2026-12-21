@@ -6,6 +6,7 @@
 import { compile, parseChat, parseKind, parseMsg, within } from '../sentence.mjs'
 import { DEFAULT } from '../world.mjs'
 import { laterSteps } from './later.mjs'
+import { pasting } from './paste.mjs'
 import { shared } from './shared.mjs'
 import { sharing } from './sharing.mjs'
 import { uiOnly } from './ui-only.mjs'
@@ -67,7 +68,7 @@ const make = (sentence, run, origin) => ({
 /** Every binding, shared first. */
 export const bindings = [
   ...shared.map(([sentence, run]) => make(sentence, run, 'shared')),
-  ...[...uiOnly, ...laterSteps, ...sharing].map(([sentence, run]) => make(sentence, run, 'ui-only')),
+  ...[...uiOnly, ...laterSteps, ...sharing, ...pasting].map(([sentence, run]) => make(sentence, run, 'ui-only')),
 ]
 
 /** The bindings a step's text matches. */
