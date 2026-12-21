@@ -21,7 +21,7 @@ npm run dev
 ## Reading and driving the app without a browser driver
 
 `@effect/ui-devtools` has an MCP server that reads the app's state and message
-log, and sends it messages. It needs an open page, but no Playwright:
+log, and sends it messages. It needs an open page, but no browser driver:
 
 ```bash
 CRM_CHAT_DEVTOOLS=1 npm run dev      # http://127.0.0.1:4774/mcp

@@ -140,8 +140,8 @@ between the bars and the composer stays above the keyboard.
 `.#android.debuggable` is the test build: debuggable, installed as
 `app.crmchat.android.test` beside the app, with WebView debugging on. The
 release app never enables WebView debugging. The integration scenarios drive
-it as the `android` shell (`integration/driver.mjs`): Playwright attaches to
-the WebView's DevTools socket through `adb forward`. Opening and closing the
+it as the `android` shell (`integration/driver.mjs`), over the WebView's
+DevTools socket through `adb forward`. Opening and closing the
 shell clears the test app's data; the release app is not touched.
 
     CRM_CHAT_SHELLS=android nix run .#integration-test-login --accept-flake-config

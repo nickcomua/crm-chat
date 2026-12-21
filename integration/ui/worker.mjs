@@ -47,7 +47,6 @@ const shellOptions = (shell, home) => {
       adb: need('CRM_CHAT_ADB'),
       package: process.env.CRM_CHAT_ANDROID_PACKAGE ?? '',
       activity: 'app.crmchat.android.MainActivity',
-      playwrightCore: need('PLAYWRIGHT_CORE'),
     }
   }
   return {}

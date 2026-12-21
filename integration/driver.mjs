@@ -1,24 +1,32 @@
 // One page API for the integration scenarios, over every shell:
 //
-//   web      the website in Chromium, driven by Playwright;
+//   web      the website in Chromium, driven over the DevTools Protocol
+//            (cdp.mjs);
 //   desktop  the Tauri app (.#desktop) in WebKitGTK, driven by WebDriver
 //            (WebKitWebDriver) in a private Xvfb display;
-//   android  the Android app's test build on a device or Waydroid, driven by
-//            Playwright over the WebView's DevTools socket through adb.
+//   android  the Android app's test build on a device or Waydroid, driven the
+//            same way over the WebView's DevTools socket through adb.
 //
 // Element queries run in the page (ENGINE below), the same code in both
 // shells, so a locator matches the same elements in both. Clicks, typing,
 // keys, file uploads and screenshots go through each shell's automation, as
-// a user's input would. The API follows Playwright's locator API, so the
-// scenarios read like Playwright tests.
+// a user's input would. The locators are named as Playwright's are, and are as
+// strict: an action on a locator that matches two elements fails.
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
-import { join } from 'node:path'
+import { join, resolve as resolvePath } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
+import { connectSocket, Downloads, launchChromium, Page } from './cdp.mjs'
+
 const DEFAULT_TIMEOUT = 30_000
+// What the browser's window shows: a computer's screen, or a phone's.
+const SCREEN = { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }
+const PHONE = { width: 412, height: 915, deviceScaleFactor: 2.625, mobile: true }
+// The protocol's names of the permissions a scenario grants.
+const PERMISSIONS = { microphone: 'audioCapture', camera: 'videoCapture' }
 
 // Runs in the page. Defines globalThis.__crmq once per document.
 const ENGINE = String.raw`
@@ -213,9 +221,9 @@ if (globalThis.__revoked === undefined) {
 }
 `
 
-// The desktop shell's stand-in for Playwright's page events: errors,
-// unhandled rejections and console output collect in __crmEvents. The
-// browser does not get it; Playwright reports those itself.
+// The desktop shell's stand-in for the page events of Chromium's DevTools:
+// errors, unhandled rejections and console output collect in __crmEvents. The
+// browser does not get it; DevTools reports those itself.
 const INSTRUMENT = String.raw`
 ${REVOKED}
 if (globalThis.__crmEvents === undefined) {
@@ -223,8 +231,8 @@ if (globalThis.__crmEvents === undefined) {
   const push = (kind, type, text) => globalThis.__crmEvents.push({ kind, type, text: String(text).slice(0, 2000) })
   addEventListener('error', event => {
     // The HTML spec's benign notice that a ResizeObserver callback resized
-    // something again. It is an error event but no exception, so Playwright's
-    // pageerror never reports it; skip it here too.
+    // something again. It is an error event but no exception, so DevTools
+    // never reports it; skip it here too.
     if (event.error == null && /^ResizeObserver loop/.test(event.message)) return
     push('pageerror', 'error', [event.error?.name, event.message, event.error?.stack].filter(Boolean).join(' | '))
   })
@@ -482,88 +490,273 @@ class Driver {
   }
 }
 
-/** The website in Chromium, through Playwright. */
+// Runs in the page: the only element `chain` matches, once it is ready for
+// `action`, as { x, y } to press or { clip } to photograph, or { wait } or
+// { error }. The checks are those a person's eye makes: the element is shown,
+// enabled, keeps still for two frames, and nothing lies over the point that
+// is pressed.
+const aim = (chain, action) => `(async () => { ${ENGINE};
+  const q = globalThis.__crmq
+  const found = q.single(${json(chain)}, 'enabled')
+  if (found.el === undefined) return found
+  const el = found.el
+  const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()))
+  const box = () => {
+    const r = el.getBoundingClientRect()
+    return [r.x, r.y, r.width, r.height].join(',')
+  }
+  await frame()
+  const before = box()
+  await frame()
+  if (!el.isConnected || box() !== before) return { wait: 'the element is still moving' }
+  // A link over two lines is two boxes, with a gap between them: the first
+  // box in view is pressed, in its middle.
+  const shown = [...el.getClientRects()]
+    .map(r => ({ x: Math.max(0, r.left), y: Math.max(0, r.top), right: Math.min(innerWidth, r.right), bottom: Math.min(innerHeight, r.bottom) }))
+    .find(r => r.right - r.x > 0 && r.bottom - r.y > 0 && (r.right - r.x) * (r.bottom - r.y) > 0.99)
+  if (shown === undefined) return { wait: 'the element is outside the view' }
+  const x = (shown.x + shown.right) / 2
+  const y = (shown.y + shown.bottom) / 2
+  const hit = document.elementFromPoint(x, y)
+  if (hit === null || !el.contains(hit)) {
+    return { wait: 'another element would receive the ${action}: ' + (hit?.outerHTML ?? 'nothing').slice(0, 120) }
+  }
+  // The page can still move between this check and the press. One press
+  // (down to its click) is watched: its first event decides, and a press
+  // that lands on another element is stopped before the page sees it.
+  globalThis.__crmPress?.end()
+  const press = { hit: undefined }
+  press.done = new Promise(resolve => { press.finish = resolve })
+  const guard = event => {
+    if (press.hit === undefined) press.hit = event.composedPath().includes(el)
+    if (!press.hit) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+    if (event.type === 'click' || event.type === 'contextmenu') press.finish()
+  }
+  const types = ['pointerdown', 'mousedown', 'touchstart', 'pointerup', 'mouseup', 'touchend', 'click', 'auxclick', 'contextmenu']
+  for (const type of types) addEventListener(type, guard, { capture: true, passive: false })
+  press.end = () => {
+    for (const type of types) removeEventListener(type, guard, { capture: true })
+    globalThis.__crmPress = undefined
+  }
+  globalThis.__crmPress = press
+  return { x, y }
+})()`
+
+// Runs in the page: whether the press `aim` watched missed its element. A
+// finger's click comes a moment after it lifts, so that is waited for.
+const landed = finger => `(async () => {
+  const press = globalThis.__crmPress
+  if (press === undefined) return true
+  if (${finger}) await Promise.race([press.done, new Promise(resolve => setTimeout(resolve, 500))])
+  press.end()
+  return press.hit !== false
+})()`
+
+/** The website in Chromium, over the DevTools Protocol (cdp.mjs). */
 class WebShell extends Driver {
   constructor(options) {
     super('web')
     this.options = options
+    // Whether a person here uses a finger: clicks are taps.
+    this.touch = options.phone === true
   }
 
   async launch() {
-    const { chromium } = await import(this.options.playwrightCore)
-    this.context = await chromium.launchPersistentContext(this.options.profile, {
-      executablePath: this.options.chromium,
-      headless: process.env.CRM_CHAT_HEADED !== '1',
-      viewport: { width: 1440, height: 900 },
-      args: ['--disable-dev-shm-usage', ...(this.options.args ?? [])],
-      ...(this.options.permissions === undefined ? {} : { permissions: this.options.permissions }),
-      acceptDownloads: true,
-    })
-    this.page = this.context.pages()[0] ?? (await this.context.newPage())
+    const { url, executable, profile, args = [], permissions = [] } = this.options
+    this.browser = await launchChromium({ executable, profile, args, headless: process.env.CRM_CHAT_HEADED !== '1' })
+    const { connection, targetId } = this.browser
+    this.downloads = await Downloads.start(connection)
+    if (permissions.length > 0) {
+      await connection.send('Browser.grantPermissions', { permissions: permissions.map(name => PERMISSIONS[name]) })
+    }
+    const { sessionId } = await connection.send('Target.attachToTarget', { targetId, flatten: true })
+    await this.attach(connection, sessionId)
+    await this.page.send('Emulation.setDeviceMetricsOverride', this.touch ? PHONE : SCREEN)
+    if (this.touch) {
+      await this.page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
+    }
+    await this.page.goto(url)
+  }
+
+  /** Takes over a tab, before it loads the page. */
+  async attach(connection, sessionId) {
+    this.page = new Page(connection, sessionId, event => this.events.push(event))
+    await this.page.start()
     await this.page.addInitScript(REVOKED)
-    this.page.on('console', message =>
-      this.events.push({ kind: 'console', type: message.type(), text: message.text() }),
-    )
-    this.page.on('pageerror', error =>
-      this.events.push({
-        kind: 'pageerror',
-        type: 'error',
-        text: [error.name, error.message, error.stack].filter(Boolean).join(' | ') || '(empty)',
-      }),
-    )
-    this.page.on('crash', () => this.events.push({ kind: 'crash', type: 'error', text: 'page crashed' }))
-    await this.page.goto(this.options.url, { waitUntil: 'domcontentloaded' })
+    await this.options.prepare?.(this.page)
   }
 
   run(expression) {
     return this.page.evaluate(expression)
   }
 
-  /** The only element `chain` matches once it is ready for `action`. */
-  async element(chain, action, timeout) {
-    await until(timeout, () =>
-      this.page.evaluate(
-        pageCall(([steps, state], q) => {
-          const found = q.single(steps, state)
-          return found.el === undefined ? found : {}
-        }, [chain, actionState(action)]),
-      ),
-    )
-    const handle = (await this.page.evaluateHandle(pageCall(([steps], q) => q.single(steps).el, [chain]))).asElement()
-    if (handle === null) {
-      throw new Error('the element went away')
-    }
-    return handle
+  async act(chain, action, value, timeout) {
+    if (action === 'click' || action === 'rightClick') return this.click(chain, action, timeout)
+    if (action === 'fill') return this.fill(chain, value, timeout)
+    if (action === 'files') return this.files(chain, value, timeout)
+    if (action === 'screenshot') return this.photograph(chain, value, timeout)
+    throw new Error(`no action ${action}`)
   }
 
-  async act(chain, action, value, timeout) {
+  async click(chain, action, timeout) {
     const deadline = Date.now() + timeout
     for (;;) {
-      const left = () => Math.max(1, deadline - Date.now())
-      const handle = await this.element(chain, action, left())
-      try {
-        if (action === 'click') await handle.click({ timeout: left() })
-        else if (action === 'rightClick') await handle.click({ button: 'right', timeout: left() })
-        else if (action === 'fill') await handle.fill(value, { timeout: left() })
-        else if (action === 'files') await handle.setInputFiles(value, { timeout: left() })
-        else if (action === 'screenshot') await handle.screenshot({ path: value, timeout: left() })
-        return
-      } catch (error) {
-        // The page put a new element in its place (a sent message that got
-        // its server id, say): find it again, as a Playwright locator does.
-        if (!/not attached to the DOM/.test(String(error?.message)) || Date.now() >= deadline) throw error
-      } finally {
-        await handle.dispose().catch(() => undefined)
+      const { x, y } = await until(Math.max(0, deadline - Date.now()), () =>
+        this.run(aim(chain, action === 'click' ? 'click' : 'right click')),
+      )
+      // A long press sent through DevTools comes out as a tap: the browser
+      // does not time it. The mouse's right button opens the same menu.
+      if (this.touch && action === 'click') await this.tap(x, y)
+      else await this.clickAt(x, y, action === 'click' ? 'left' : 'right')
+      // A click that left the page took its watch with it.
+      if (await this.run(landed(this.touch)).catch(() => true)) return
+      if (Date.now() >= deadline) {
+        throw new Error(`timed out after ${timeout}ms: the element moved away as it was clicked: ${JSON.stringify(chain).slice(0, 200)}`)
+      }
+      await delay(100)
+    }
+  }
+
+  /** One finger down and up again at (x, y). */
+  async tap(x, y) {
+    await this.page.touch('touchStart', [{ x, y }])
+    await this.page.touch('touchEnd', [])
+  }
+
+  /**
+   * Puts `text` in a field in place of what it holds: the field focused and
+   * its content selected, then typed over, as a paste would.
+   */
+  async fill(chain, text, timeout) {
+    await until(timeout, () =>
+      this.evaluate(
+        (steps, q) => {
+          const found = q.single(steps, 'enabled')
+          if (found.el === undefined) return found
+          const el = found.el
+          if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+            if (el.readOnly) return { wait: 'the field is read-only' }
+            el.focus()
+            el.select()
+          } else if (el.isContentEditable) {
+            el.focus()
+            getSelection().selectAllChildren(el)
+          } else {
+            return { error: 'the element is no field: ' + el.outerHTML.slice(0, 120) }
+          }
+          return el.contains(document.activeElement) ? {} : { wait: 'the field does not take the focus' }
+        },
+        chain,
+      ),
+    )
+    if (text === '') await this.page.press('Delete')
+    else await this.page.insertText(String(text))
+  }
+
+  /** The file input `chain` names (or labels), as an object of the page. */
+  async fileInput(chain, count, timeout) {
+    await until(timeout, () =>
+      this.evaluate(
+        ([steps, files], q) => {
+          const found = q.single(steps)
+          if (found.el === undefined) return found
+          const input = found.el instanceof HTMLInputElement ? found.el : (found.el.control ?? found.el.querySelector('input[type=file]'))
+          if (!(input instanceof HTMLInputElement) || input.type !== 'file') return { error: 'the element is no file input' }
+          if (files > 1 && !input.multiple) return { error: 'the file input takes one file' }
+          globalThis.__crmInput = input
+          return {}
+        },
+        [chain, count],
+      ),
+    )
+    return this.page.object('globalThis.__crmInput')
+  }
+
+  /** Picks files, as the browser's file dialog does. */
+  async files(chain, value, timeout) {
+    const files = (Array.isArray(value) ? value : [value]).map(path => resolvePath(path))
+    // The browser takes a path to nothing without a word.
+    await Promise.all(files.map(path => access(path)))
+    const objectId = await this.fileInput(chain, files.length, timeout)
+    await this.page.send('DOM.setFileInputFiles', { files, objectId })
+  }
+
+  /**
+   * Picks files for a page on another machine, where their paths name
+   * nothing: the bytes go into the page in pieces, and the page sets the
+   * files on the input as a file picker would.
+   */
+  async sendFiles(chain, value, timeout) {
+    const paths = Array.isArray(value) ? value : [value]
+    await this.evaluate(() => {
+      globalThis.__crmFiles = []
+    })
+    for (const path of paths) {
+      const bytes = await readFile(path)
+      await this.evaluate(() => {
+        globalThis.__crmFiles.push([])
+      })
+      for (let at = 0; at < bytes.length; at += FILE_PIECE) {
+        await this.evaluate(piece => {
+          const text = atob(piece)
+          const part = new Uint8Array(text.length)
+          for (let index = 0; index < text.length; index += 1) {
+            part[index] = text.charCodeAt(index)
+          }
+          globalThis.__crmFiles.at(-1).push(part)
+        }, bytes.subarray(at, at + FILE_PIECE).toString('base64'))
       }
     }
+    await this.fileInput(chain, paths.length, timeout)
+    await this.evaluate(
+      files => {
+        const input = globalThis.__crmInput
+        const transfer = new DataTransfer()
+        files.forEach(({ name, type }, index) =>
+          transfer.items.add(new File(globalThis.__crmFiles[index], name, { type })),
+        )
+        delete globalThis.__crmFiles
+        input.files = transfer.files
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+        input.dispatchEvent(new Event('change', { bubbles: true }))
+      },
+      paths.map(path => ({ name: path.split('/').pop(), type: mimeOf(path) })),
+    )
+  }
+
+  async photograph(chain, path, timeout) {
+    const { clip } = await until(timeout, () =>
+      this.run(`(async () => { ${ENGINE};
+        const found = globalThis.__crmq.single(${json(chain)}, 'visible')
+        if (found.el === undefined) return found
+        found.el.scrollIntoView({ block: 'center', inline: 'center' })
+        const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()))
+        await frame()
+        const before = found.el.getBoundingClientRect()
+        await frame()
+        const r = found.el.getBoundingClientRect()
+        if (r.x !== before.x || r.y !== before.y || r.width !== before.width || r.height !== before.height) {
+          return { wait: 'the element is still moving' }
+        }
+        const x = Math.floor(r.x)
+        const y = Math.floor(r.y)
+        return { clip: { x: x + scrollX, y: y + scrollY, width: Math.ceil(r.right) - x, height: Math.ceil(r.bottom) - y } }
+      })()`),
+    )
+    await this.page.screenshot(path, clip)
   }
 
   async press(key) {
-    await this.page.keyboard.press(key)
+    await this.page.press(key)
   }
 
-  async clickAt(x, y) {
-    await this.page.mouse.click(x, y)
+  async clickAt(x, y, button = 'left') {
+    await this.page.mouseMove(x, y)
+    await this.page.mouseDown(button)
+    await this.page.mouseUp(button)
   }
 
   /**
@@ -571,21 +764,13 @@ class WebShell extends Driver {
    * events through DevTools: what a phone sends.
    */
   async swipe(x1, y1, x2, y2, steps = 10) {
-    const cdp = await this.page.context().newCDPSession(this.page)
+    const finger = await this.pointer('touch')
     try {
-      const touch = (type, x, y) =>
-        cdp.send('Input.dispatchTouchEvent', {
-          type,
-          touchPoints: type === 'touchEnd' ? [] : [{ x: Math.round(x), y: Math.round(y) }],
-        })
-      await touch('touchStart', x1, y1)
-      for (let step = 1; step <= steps; step += 1) {
-        await touch('touchMove', x1 + ((x2 - x1) * step) / steps, y1 + ((y2 - y1) * step) / steps)
-        await delay(16)
-      }
-      await touch('touchEnd', x2, y2)
+      await finger.down(x1, y1)
+      await finger.move(x2, y2, steps)
+      await finger.up()
     } finally {
-      await cdp.detach().catch(() => undefined)
+      await finger.close()
     }
   }
 
@@ -596,52 +781,48 @@ class WebShell extends Driver {
    * `down` hovers the mouse. `close` lets go of anything still held.
    */
   async pointer(kind = 'mouse') {
+    const page = this.page
     if (kind === 'mouse') {
-      const mouse = this.page.mouse
       let held = false
       return {
         down: async (x, y) => {
-          await mouse.move(x, y)
-          await mouse.down()
+          await page.mouseMove(x, y)
+          await page.mouseDown()
           held = true
         },
-        move: (x, y, steps = 1) => mouse.move(x, y, { steps }),
+        move: (x, y, steps = 1) => page.mouseMove(x, y, steps),
         up: async () => {
           held = false
-          await mouse.up()
+          await page.mouseUp()
         },
         close: async () => {
-          if (held) await mouse.up().catch(() => undefined)
+          if (held) await page.mouseUp().catch(() => undefined)
         },
       }
     }
     if (kind !== 'touch') {
       throw new Error(`no pointer of kind ${kind}`)
     }
-    const cdp = await this.page.context().newCDPSession(this.page)
-    const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points })
-    const finger = (x, y) => [{ x: Math.round(x), y: Math.round(y), id: 0 }]
     let at
     return {
       down: async (x, y) => {
-        await touch('touchStart', finger(x, y))
+        await page.touch('touchStart', [{ x, y }])
         at = { x, y }
       },
       move: async (x, y, steps = 1) => {
         const from = at ?? { x, y }
         for (let step = 1; step <= steps; step += 1) {
-          await touch('touchMove', finger(from.x + ((x - from.x) * step) / steps, from.y + ((y - from.y) * step) / steps))
+          await page.touch('touchMove', [{ x: from.x + ((x - from.x) * step) / steps, y: from.y + ((y - from.y) * step) / steps }])
           await delay(16)
         }
         at = { x, y }
       },
       up: async () => {
         at = undefined
-        await touch('touchEnd', [])
+        await page.touch('touchEnd', [])
       },
       close: async () => {
-        if (at !== undefined) await touch('touchEnd', []).catch(() => undefined)
-        await cdp.detach().catch(() => undefined)
+        if (at !== undefined) await page.touch('touchEnd', []).catch(() => undefined)
       },
     }
   }
@@ -652,61 +833,72 @@ class WebShell extends Driver {
    * `to` apart, in `steps` moves. `hold` runs while they are still down.
    */
   async pinch(x, y, from, to, { steps = 12, hold } = {}) {
-    const cdp = await this.page.context().newCDPSession(this.page)
-    const fingers = apart => [
-      { x: Math.round(x - apart / 2), y: Math.round(y), id: 0 },
-      { x: Math.round(x + apart / 2), y: Math.round(y), id: 1 },
-    ]
-    const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints })
+    const fingers = apart => [{ x: x - apart / 2, y }, { x: x + apart / 2, y }]
     try {
-      await touch('touchStart', fingers(from))
+      await this.page.touch('touchStart', fingers(from))
       for (let step = 1; step <= steps; step += 1) {
-        await touch('touchMove', fingers(from + ((to - from) * step) / steps))
+        await this.page.touch('touchMove', fingers(from + ((to - from) * step) / steps))
         await delay(16)
       }
       if (hold !== undefined) await hold()
     } finally {
-      await touch('touchEnd', []).catch(() => undefined)
-      await cdp.detach().catch(() => undefined)
+      await this.page.touch('touchEnd', []).catch(() => undefined)
     }
   }
 
   /** The mouse wheel turned at (x, y) by `deltaY` pixels (negative is up), with Ctrl held when `ctrl`. */
   async wheelAt(x, y, deltaY, { ctrl = false } = {}) {
-    await this.page.mouse.move(x, y)
-    if (ctrl) await this.page.keyboard.down('Control')
+    await this.page.mouseMove(x, y)
+    if (ctrl) await this.page.keyDown('Control')
     try {
-      await this.page.mouse.wheel(0, deltaY)
+      await this.page.wheel(0, deltaY)
     } finally {
-      if (ctrl) await this.page.keyboard.up('Control')
+      if (ctrl) await this.page.keyUp('Control')
     }
   }
 
   /** A double click at (x, y). */
   async dblclickAt(x, y) {
-    await this.page.mouse.dblclick(x, y)
+    await this.page.mouseMove(x, y)
+    for (const count of [1, 2]) {
+      await this.page.mouseDown('left', count)
+      await this.page.mouseUp('left', count)
+    }
   }
 
   async screenshot(path) {
-    await this.page.screenshot({ path, fullPage: true })
+    await this.page.screenshot(path)
   }
 
   async reload() {
-    await this.page.reload({ waitUntil: 'domcontentloaded' })
+    await this.page.reload()
   }
 
   /** A new browser process on the same profile. */
   async restart() {
-    await this.context.close()
+    await this.quit()
     await this.launch()
+  }
+
+  /** Closes the browser, keeping its profile: `launch()` starts it again. */
+  async quit() {
+    const { browser } = this
+    this.browser = undefined
+    if (browser === undefined) return
+    // Closed, not killed: it writes its storage out first.
+    await browser.connection.send('Browser.close').catch(() => undefined)
+    await Promise.race([browser.exited, delay(10_000, undefined, { ref: false })])
+    browser.kill()
+    await this.downloads?.close()
   }
 
   /** Runs `action`, which starts a download; resolves to its size in bytes. */
   async download(action, timeout) {
-    const started = this.page.waitForEvent('download', { timeout })
+    const finished = this.downloads.next(timeout)
+    // `action` may fail first: its error is the one to report.
+    finished.catch(() => undefined)
     await action()
-    const file = await started
-    return (await stat(await file.path())).size
+    return (await stat(await finished)).size
   }
 
   /**
@@ -714,7 +906,7 @@ class WebShell extends Driver {
    * System, and whether the old IndexedDB copy (IDBFS) exists.
    */
   storedAccounts() {
-    return this.page.evaluate(async () => {
+    return this.evaluate(async () => {
       const root = await navigator.storage.getDirectory()
       const accounts = []
       for await (const [name, handle] of root.entries()) {
@@ -738,7 +930,7 @@ class WebShell extends Driver {
    * [{ name, text }]. A file being written reads as "?".
    */
   backfillRecords() {
-    return this.page.evaluate(async () => {
+    return this.evaluate(async () => {
       const root = await navigator.storage.getDirectory()
       const records = []
       for await (const [account, handle] of root.entries()) {
@@ -759,14 +951,14 @@ class WebShell extends Driver {
   }
 
   async close() {
-    await this.context?.close().catch(() => undefined)
+    await this.quit().catch(() => undefined)
   }
 }
 
 /**
  * The Android app's test build (.#android.debuggable) on the device adb
- * picks (ANDROID_SERIAL chooses one), driven by Playwright over the WebView's
- * DevTools socket, which adb forwards. The test build is debuggable and
+ * picks (ANDROID_SERIAL chooses one), driven over the WebView's DevTools
+ * socket, which adb forwards. The test build is debuggable and
  * installed as <identifier>.test beside the app; only it turns on WebView
  * debugging (MainActivity.kt). Opening clears the test app's data, so a run
  * starts logged out, and closing clears it again. The release app and its
@@ -776,6 +968,9 @@ class AndroidShell extends WebShell {
   constructor(options) {
     super(options)
     this.target = 'android'
+    // Presses are a mouse's here, as they always were; the scenarios' own
+    // gestures use a finger.
+    this.touch = false
   }
 
   adb(...args) {
@@ -831,14 +1026,14 @@ class AndroidShell extends WebShell {
     }
     this.port = await freePort()
     await this.adb('forward', `tcp:${this.port}`, `localabstract:${socket}`)
-    const { chromium } = await import(this.options.playwrightCore)
-    this.browser = await chromium.connectOverCDP(`http://127.0.0.1:${this.port}`)
+    let url
     for (;;) {
-      this.page = this.browser
-        .contexts()
-        .flatMap(context => context.pages())
-        .find(page => page.url().startsWith('http://tauri.localhost'))
-      if (this.page !== undefined) {
+      const targets = await fetch(`http://127.0.0.1:${this.port}/json/list`).then(
+        reply => reply.json(),
+        () => [],
+      )
+      url = targets.find(target => target.type === 'page' && target.url.startsWith('http://tauri.localhost'))?.webSocketDebuggerUrl
+      if (url !== undefined) {
         break
       }
       if (Date.now() > deadline) {
@@ -846,75 +1041,20 @@ class AndroidShell extends WebShell {
       }
       await delay(250)
     }
-    // The page loaded before Playwright attached: install the init script
-    // for later loads and run it in this one.
-    await this.page.addInitScript(REVOKED)
-    await this.page.evaluate(REVOKED)
-    this.page.on('console', message =>
-      this.events.push({ kind: 'console', type: message.type(), text: message.text() }),
-    )
-    this.page.on('pageerror', error =>
-      this.events.push({
-        kind: 'pageerror',
-        type: 'error',
-        text: [error.name, error.message, error.stack].filter(Boolean).join(' | ') || '(empty)',
-      }),
-    )
-    this.page.on('crash', () => this.events.push({ kind: 'crash', type: 'error', text: 'page crashed' }))
+    // The page loaded before this: the init script runs in later loads, and
+    // now in this one. The page's own socket, not the browser's.
+    this.connection = await connectSocket(url)
+    await this.attach(this.connection, undefined)
+    await this.run(`(() => { ${REVOKED} })()`)
   }
 
-  /**
-   * Paths on this machine do not exist on the device, and Playwright sends a
-   * file's bytes in one message of at most 50 MB. So the bytes go into the
-   * page in pieces, and the page sets the files on the input as a file picker
-   * would.
-   */
-  async act(chain, action, value, timeout) {
-    if (action !== 'files') {
-      return super.act(chain, action, value, timeout)
-    }
-    const paths = Array.isArray(value) ? value : [value]
-    await this.page.evaluate(() => {
-      globalThis.__crmFiles = []
-    })
-    for (const path of paths) {
-      const bytes = await readFile(path)
-      await this.page.evaluate(() => globalThis.__crmFiles.push([]))
-      for (let at = 0; at < bytes.length; at += FILE_PIECE) {
-        await this.page.evaluate(piece => {
-          const text = atob(piece)
-          const part = new Uint8Array(text.length)
-          for (let index = 0; index < text.length; index += 1) {
-            part[index] = text.charCodeAt(index)
-          }
-          globalThis.__crmFiles.at(-1).push(part)
-        }, bytes.subarray(at, at + FILE_PIECE).toString('base64'))
-      }
-    }
-    const handle = await this.element(chain, action, timeout)
-    try {
-      await handle.evaluate(
-        (el, files) => {
-          const input = el instanceof HTMLInputElement ? el : (el.control ?? el.querySelector('input[type=file]'))
-          const transfer = new DataTransfer()
-          files.forEach(({ name, type }, index) =>
-            transfer.items.add(new File(globalThis.__crmFiles[index], name, { type })),
-          )
-          delete globalThis.__crmFiles
-          input.files = transfer.files
-          input.dispatchEvent(new Event('input', { bubbles: true }))
-          input.dispatchEvent(new Event('change', { bubbles: true }))
-        },
-        paths.map(path => ({ name: path.split('/').pop(), type: mimeOf(path) })),
-      )
-    } finally {
-      await handle.dispose()
-    }
+  files(chain, value, timeout) {
+    return this.sendFiles(chain, value, timeout)
   }
 
   async disconnect() {
-    await this.browser?.close().catch(() => undefined)
-    this.browser = undefined
+    this.connection?.close()
+    this.connection = undefined
     if (this.port !== undefined) {
       await this.adb('forward', '--remove', `tcp:${this.port}`).catch(() => undefined)
       this.port = undefined
@@ -949,7 +1089,7 @@ class AndroidShell extends WebShell {
   async resume() {
     await this.adb('shell', 'am', 'start', '-W', '-n', `${this.options.package}/${this.options.activity}`)
     const alive = await Promise.race([
-      this.page.evaluate('1').then(() => true, () => false),
+      this.run('1').then(() => true, () => false),
       delay(3_000).then(() => false),
     ])
     if (!alive) {
@@ -1263,7 +1403,7 @@ class DesktopShell extends Driver {
   }
 
   /**
-   * Clicks like Playwright: the element is scrolled to the middle of the
+   * Clicks as the browser shells do: the element is scrolled to the middle of the
    * view, must keep still for two frames and be what the pointer hits, and
    * then gets a real mouse click there. WebDriver's own element click checks
    * the hit before scrolling the element to the bottom edge, so a list that
@@ -1271,8 +1411,8 @@ class DesktopShell extends Driver {
    *
    * The page can still move between that check and the click (a message
    * arriving pushes the thread up, a chat moves to the top of the list,
-   * tabs close up once counted), more often on a loaded machine. So, as
-   * Playwright's hit target check does, the click is guarded: a press that
+   * tabs close up once counted), more often on a loaded machine. So the
+   * click is guarded, as theirs is: a press that
    * lands on another element is stopped before the page sees it, and the
    * click is tried again.
    */
@@ -1359,8 +1499,8 @@ class DesktopShell extends Driver {
         const id = found.el[ELEMENT]
         try {
           if (action === 'fill') {
-            // An editable element (the composer) is filled as Playwright
-            // fills one: its text selected, then replaced through the
+            // An editable element (the composer) is filled as the browser
+            // shells fill one: its text selected, then replaced through the
             // editing commands, with the input events typing fires.
             // WebKitWebDriver's keys there drop Shift (`*` comes out `8`).
             // An <input> or <textarea> gets its value set with the input
@@ -1693,9 +1833,11 @@ class DesktopShell extends Driver {
 /**
  * Opens a shell: "web", "desktop" or "android".
  *
- * web:     { url, profile, playwrightCore, chromium, args?, permissions? }
+ * web:     { url, profile, executable (Chromium), args?, permissions?,
+ *            phone? (a phone's screen and finger), prepare?(page) (cdp.mjs's
+ *            Page, before it loads the site) }
  * desktop: { home, app, webdriver, xvfb, pulseaudio, identifier }
- * android: { adb, package, activity, playwrightCore, microphone? }
+ * android: { adb, package, activity, microphone? }
  */
 export const openShell = async (target, options) => {
   if (target === 'android') {
@@ -1765,11 +1907,11 @@ export const holdAndLock = async (page, button) => {
  *
  *   web      CRM_CHAT_WEB_URL (a running page), or CRM_CHAT_WEBSITE and
  *            CRM_CHAT_WEBSITE_SERVE (served here, under CRM_CHAT_WEBSITE_BASE);
- *            PLAYWRIGHT_CORE and CHROMIUM; CRM_CHAT_CHROMIUM_NAME names it
+ *            CHROMIUM; CRM_CHAT_CHROMIUM_NAME names it in the results
  *   desktop  CRM_CHAT_DESKTOP_APP (the .#desktop binary), CRM_CHAT_WEBDRIVER
  *            (WebKitWebDriver), CRM_CHAT_XVFB and CRM_CHAT_PULSEAUDIO
  *   android  CRM_CHAT_ADB and CRM_CHAT_ANDROID_PACKAGE (the installed test
- *            build), PLAYWRIGHT_CORE; ANDROID_SERIAL picks the device, and
+ *            build); ANDROID_SERIAL picks the device, and
  *            CRM_CHAT_ANDROID_MIC=1 lets the page use its microphone
  *
  * `profile` holds the shell's data: the browser profile, or the app's data
@@ -1794,7 +1936,6 @@ export const shellFromEnv = async ({ profile, web = {} }) => {
       adb: need('CRM_CHAT_ADB'),
       package: process.env.CRM_CHAT_ANDROID_PACKAGE ?? '',
       activity: 'app.crmchat.android.MainActivity',
-      playwrightCore: need('PLAYWRIGHT_CORE'),
       // The device's real microphone: only when a run asks for it.
       microphone: process.env.CRM_CHAT_ANDROID_MIC === '1',
     })
@@ -1803,8 +1944,7 @@ export const shellFromEnv = async ({ profile, web = {} }) => {
   if (target !== 'web') {
     throw new Error(`CRM_CHAT_SHELL must be web, desktop or android, not ${target}`)
   }
-  const playwrightCore = need('PLAYWRIGHT_CORE')
-  const chromium = need('CHROMIUM')
+  const executable = need('CHROMIUM')
   let url = process.env.CRM_CHAT_WEB_URL ?? ''
   let server
   if (url === '') {
@@ -1829,7 +1969,7 @@ export const shellFromEnv = async ({ profile, web = {} }) => {
     await Promise.race([up, exited])
   }
   try {
-    const shell = await openShell('web', { url, profile, playwrightCore, chromium, ...web })
+    const shell = await openShell('web', { url, profile, executable, ...web })
     return {
       shell,
       label: process.env.CRM_CHAT_CHROMIUM_NAME ?? 'chromium',

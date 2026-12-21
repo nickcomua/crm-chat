@@ -756,7 +756,7 @@ there is no seam to put it behind. The plan:
    in release) makes its invoke POST `{command, args}` to that host instead
    of calling the in-page networks, and `test_shown_notices` read the
    page's notifier.
-4. The runner then drives the website (Chromium through Playwright, as
+4. The runner then drives the website (Chromium over DevTools, as
    driver.mjs already does) with the same bindings; `CRM_CHAT_SHELL=web`
    stops skipping.
 
@@ -834,7 +834,7 @@ check makes up for each difference rather than listing what it breaks:
 - **A loaded machine:** the page moves between a click's checks and the
   click (a message arriving, a chat going to the top, tabs closing up once
   counted), so the desktop driver stops a press that lands on another
-  element and clicks again, as Playwright's hit target check does; rows
+  element and clicks again, as the browser shells' does; rows
   are clicked by their title; a double click that WebKit's automation
   delivered as two clicks (its 400 ms double-click time, counted in its UI
   process) is made again; a voice message is recorded until the page's
