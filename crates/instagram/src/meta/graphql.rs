@@ -88,6 +88,20 @@ impl PageRequests {
         &self.page
     }
 
+    /// How many requests this page made, so a page kept over a restart
+    /// counts on (`going_on`).
+    pub fn made(&self) -> u64 {
+        self.counter.load(Ordering::SeqCst)
+    }
+
+    /// The page as an earlier run left it: its web session and its request
+    /// counter.
+    pub fn going_on(mut self, session: String, made: u64) -> Self {
+        self.session = session;
+        self.counter = AtomicU64::new(made);
+        self
+    }
+
     /// The page load's web session (`__s`, `WebSession.getId()`): what
     /// Instagram's `PolarisInstajax` also sends as `X-Web-Session-ID`.
     pub fn session(&self) -> &str {
@@ -271,11 +285,10 @@ pub async fn call<V: Serialize, R: DeserializeOwned>(
                 )))
             })
         }
-        status => Err(Error::Http(format!(
-            "{}: {status}: {}",
-            operation.name,
-            String::from_utf8_lossy(&response.body[..response.body.len().min(300)])
-        ))),
+        status => Err(Error::Status {
+            what: operation.name.to_owned(),
+            status,
+        }),
     }
 }
 

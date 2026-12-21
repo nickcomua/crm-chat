@@ -2,14 +2,14 @@
 //! the account, the Lightspeed schema version, and the encrypted chats'
 //! crypto auth token.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::meta::http::{Fetch, Http};
 use crate::meta::page;
 use crate::Error;
 
 /// The values this client needs from the messages page.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PageConfig {
     pub user_id: String,
     pub name: String,
@@ -35,7 +35,7 @@ pub struct PageConfig {
 }
 
 /// The encrypted chats' login token, valid for about two weeks.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CryptoAuthToken {
     pub encrypted_serialized_cat: String,
     pub expiration_time_in_seconds: i64,
@@ -155,10 +155,10 @@ impl PageConfig {
             return Err(Error::LoggedOut(asks.to_owned()));
         }
         if response.status != 200 {
-            return Err(Error::Http(format!(
-                "the messages page answered HTTP {}",
-                response.status
-            )));
+            return Err(Error::Status {
+                what: "the messages page",
+                status: response.status,
+            });
         }
         Self::parse(&response.text())
     }

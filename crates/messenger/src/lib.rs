@@ -36,6 +36,9 @@ pub enum Error {
     LoggedOut(String),
     #[error("http: {0}")]
     Http(String),
+    /// Facebook answered with another status than a success.
+    #[error("http: {what} answered HTTP {status}")]
+    Status { what: &'static str, status: u16 },
     /// A response did not have the expected shape.
     #[error("protocol: {0}")]
     Protocol(String),

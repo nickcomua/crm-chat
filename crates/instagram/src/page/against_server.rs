@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crm_chat_core as core;
 
-use super::{lock, Accounts, OVERVIEW};
+use super::{lock, Accounts, Clock, OVERVIEW};
 use crate::fake::Instagram;
 use crate::meta::http::BrowserIdentity;
 use crate::Session;
@@ -25,16 +25,20 @@ fn accounts(root: &Path, server: &Instagram) -> Accounts {
     Accounts {
         root: root.to_owned(),
         open: tokio::sync::Mutex::new(std::collections::HashMap::new()),
-        opener: Arc::new(move |dir| {
+        opener: Arc::new(move |dir, start| {
             let client = server.client(&dir);
-            Box::pin(async move {
-                let client = client?;
-                let viewer = client.connect().await?;
-                Ok((Arc::new(client), viewer))
-            })
+            Box::pin(async move { super::begin(client?, start).await })
         }),
         haste: HASTE,
+        clock: clock(),
     }
+}
+
+/// A clock as fast as the pauses, the same for every start of the app.
+fn clock() -> Clock {
+    static STARTED: std::sync::LazyLock<std::time::Instant> =
+        std::sync::LazyLock::new(std::time::Instant::now);
+    Arc::new(|| 1_797_000_000 + (STARTED.elapsed() * HASTE).as_secs() as i64)
 }
 
 /// The account as a login leaves it, not connected yet.
@@ -178,12 +182,10 @@ async fn a_reconnect_brings_what_came_meanwhile_over_one_socket() {
     assert_eq!(unread(&accounts, "1001").await, 1);
     assert_eq!(unread(&accounts, "1002").await, 0);
     assert_eq!(listed(&accounts).await, 61);
-    // The page load is the restart's; the list is read once, for the chat
-    // that was not on it; no chat is read for reactions nobody sees.
-    assert_eq!(
-        server.counts(),
-        asked(&[("page", 1), (FIRST, 1), ("socket", 1)])
-    );
+    // The page is the one the last run loaded; the list is read once, for
+    // the chat that was not on it; no chat is read for reactions nobody
+    // sees.
+    assert_eq!(server.counts(), asked(&[(FIRST, 1), ("socket", 1)]));
 
     // The same after a drop, while the page shows one of the chats.
     accounts.messages("acc", "acc:1000", None).await.unwrap();
@@ -242,13 +244,7 @@ async fn a_position_instagram_forgot_reads_back_to_the_known_chats_only() {
     // moved is counted; the first socket found the position gone.
     assert_eq!(
         server.counts(),
-        asked(&[
-            ("page", 1),
-            (FIRST, 1),
-            (FURTHER, 1),
-            (THREAD, 2),
-            ("socket", 2)
-        ])
+        asked(&[(FIRST, 1), (FURTHER, 1), (THREAD, 2), ("socket", 2)])
     );
     // And what comes next is counted on from there.
     server.say("1000", "four", false);
@@ -295,5 +291,38 @@ async fn a_crash_neither_loses_nor_counts_a_message_twice() {
     ready(&second).await;
     until("both again", async || unread(&second, "1000").await == 2).await;
     second.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_login_is_made_sure_of_with_one_full_reload() {
+    let (root, server) = (root(), Instagram::with_chats(10).await);
+    logged_in(&root);
+    let accounts = accounts(&root, &server);
+    accounts.restore().await.unwrap();
+    ready(&accounts).await;
+    server.asked();
+
+    // Only the gateway's: with a fresh page Instagram takes the login.
+    server.refuse_gateway(true);
+    server.hang_up();
+    until("a full reload", async || {
+        server.asked().iter().any(|what| what == "page")
+    })
+    .await;
+    server.refuse_gateway(false);
+    ready(&accounts).await;
+    accounts.messages("acc", "acc:1000", None).await.unwrap();
+    server.asked();
+
+    // Refused again within the hour: the login is over.
+    server.refuse_gateway(true);
+    server.hang_up();
+    until("logged out", async || {
+        is(&accounts, core::Connection::LoggedOut).await
+    })
+    .await;
+    assert_eq!(server.counts(), asked(&[("socket", 1)]));
+    accounts.close().await;
     std::fs::remove_dir_all(root).unwrap();
 }

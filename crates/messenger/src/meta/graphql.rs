@@ -64,6 +64,17 @@ impl GraphQl {
         }
     }
 
+    /// Counts on from what an earlier run of this page made.
+    pub fn going_on(mut self, made: u32) -> Self {
+        self.counter = AtomicU32::new(made);
+        self
+    }
+
+    /// How far the request counter is.
+    pub fn made(&self) -> u32 {
+        self.counter.load(Ordering::Relaxed)
+    }
+
     pub fn tokens(&self) -> &PageTokens {
         &self.tokens
     }
@@ -164,10 +175,10 @@ impl GraphQl {
             )
             .await?;
         if response.status != 200 {
-            return Err(Error::Http(format!(
-                "{} answered HTTP {}",
-                operation.name, response.status
-            )));
+            return Err(Error::Status {
+                what: operation.name,
+                status: response.status,
+            });
         }
         // A streamed answer has one JSON object per line; the first is the
         // query's result.

@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use crm_chat_chrome_net::wreq;
+use crm_chat_network::pace::PAGE_LASTS;
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::api;
@@ -17,10 +19,11 @@ use crate::meta::http::{Fetch, Http};
 use crate::meta::page::PageConfig;
 use crate::resume::Position;
 use crate::session::Session;
+use crate::store::{read_json, write_private};
 use crate::{Error, ORIGIN};
 
 /// Who is logged in, as the inbox page says.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Viewer {
     /// Instagram's user id (`ds_user_id`).
     pub user_id: String,
@@ -28,6 +31,38 @@ pub struct Viewer {
     pub name: String,
     /// The `17841…` id Direct knows the account by (`NON_FACEBOOK_USER_ID`).
     pub igid: String,
+}
+
+/// The inbox page as this client has it open, kept in the account's
+/// directory (`page.json`, private like the session: it holds the page's
+/// tokens). A browser's tab does not load its page again because the
+/// computer slept, and neither does an app that was closed and opened.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenPage {
+    /// In Unix seconds.
+    loaded_at: i64,
+    /// `__s`, and how many requests were made (`__req`).
+    session: String,
+    made: u64,
+    viewer: Viewer,
+    page: PageConfig,
+    gateway_app: String,
+    device_id: String,
+}
+
+const PAGE: &str = "page.json";
+
+impl OpenPage {
+    fn fresh(&self, now: i64) -> bool {
+        u64::try_from(now - self.loaded_at)
+            .is_ok_and(|age| std::time::Duration::from_secs(age) < PAGE_LASTS)
+    }
+}
+
+/// The page in `dir` stopped working: the next connection loads another.
+pub(crate) fn forget_page(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(PAGE));
 }
 
 /// `PolarisViewer`: the logged-in Instagram user, as the page has it.
@@ -49,7 +84,7 @@ pub struct Client {
     http: Http,
     /// The gateway live changes come over; a test's own.
     gateway: Url,
-    page: Mutex<Option<PageConfig>>,
+    page: Mutex<Option<OpenPage>>,
     /// The page's request state, once `connect` loaded the inbox page.
     requests: Mutex<Option<std::sync::Arc<PageRequests>>>,
     /// Who is who, learned from every thread and message read.
@@ -291,6 +326,11 @@ impl Client {
     /// Loads the inbox page, as the browser does when it opens Direct, and
     /// keeps its configuration for later requests.
     pub async fn connect(&self) -> Result<Viewer, Error> {
+        self.load(crm_chat_network::pace::wall_clock()()).await
+    }
+
+    /// [`connect`](Self::connect), at `now` in Unix seconds.
+    pub(crate) async fn load(&self, now: i64) -> Result<Viewer, Error> {
         let reply = self.http.get(self.inbox_url(), Fetch::Document).await?;
         self.save_cookies()?;
         let path = reply.url.path();
@@ -307,10 +347,10 @@ impl Client {
             return Err(Error::Checkpoint(reply.url.to_string()));
         }
         if !(200..300).contains(&reply.status) {
-            return Err(Error::Http(format!(
-                "the inbox page answered {}",
-                reply.status
-            )));
+            return Err(Error::Status {
+                what: "the inbox page".into(),
+                status: reply.status,
+            });
         }
         let html = reply.text();
         let page = PageConfig::parse(&html)?;
@@ -335,29 +375,84 @@ impl Client {
             name: data.full_name,
             igid: page.non_facebook_user_id.clone().unwrap_or_default(),
         };
+        let gateway_app = crate::meta::page::define::<DgwWebConfig>(&html, "DGWWebConfig")
+            .map(|c| c.app_id)
+            .unwrap_or_default();
+        let device_id = crate::meta::page::define::<IgdDeviceId>(&html, "IGDMqttWebDeviceID")
+            .map(|d| d.client_id)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let requests = self.page_requests(&page, &viewer);
+        self.start(OpenPage {
+            loaded_at: now,
+            session: requests.session().to_owned(),
+            made: requests.made(),
+            viewer: viewer.clone(),
+            page,
+            gateway_app,
+            device_id,
+        });
+        self.keep_page();
+        Ok(viewer)
+    }
+
+    fn page_requests(&self, page: &PageConfig, viewer: &Viewer) -> PageRequests {
         let dpr = self.http.identity().hint("dpr").unwrap_or("1").to_owned();
-        let requests = PageRequests::new(
+        PageRequests::new(
             page.clone(),
             viewer.igid.clone(),
             "0".to_owned(),
             vec![("__d".to_owned(), "www".to_owned())],
             vec![("__crn".to_owned(), crate::api::CRN.to_owned())],
             dpr,
-        );
+        )
+    }
+
+    /// Works from this page from now on.
+    fn start(&self, open: OpenPage) {
+        let requests = self
+            .page_requests(&open.page, &open.viewer)
+            .going_on(open.session.clone(), open.made);
         {
             let mut live = self.live.lock().expect("live lock");
-            live.app_id = crate::meta::page::define::<DgwWebConfig>(&html, "DGWWebConfig")
-                .map(|c| c.app_id)
-                .unwrap_or_default();
-            live.device_id = crate::meta::page::define::<IgdDeviceId>(&html, "IGDMqttWebDeviceID")
-                .map(|d| d.client_id)
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-            live.igid = viewer.igid.clone();
-            live.region = page.messaging_region.clone();
+            live.app_id = open.gateway_app.clone();
+            live.device_id = open.device_id.clone();
+            live.igid = open.viewer.igid.clone();
+            live.region = open.page.messaging_region.clone();
         }
         *self.requests.lock().expect("requests lock") = Some(std::sync::Arc::new(requests));
-        *self.page.lock().expect("page lock") = Some(page);
-        Ok(viewer)
+        *self.page.lock().expect("page lock") = Some(open);
+    }
+
+    /// Goes on from the page an earlier run loaded, asking nobody: `None`
+    /// when there is none, or it is another user's or a day old.
+    pub(crate) fn resume(&self, now: i64) -> Option<Viewer> {
+        let open: OpenPage = read_json(&self.dir.join(PAGE)).ok().flatten()?;
+        if open.viewer.user_id != self.user_id() || !open.fresh(now) {
+            return None;
+        }
+        let viewer = open.viewer.clone();
+        self.start(open);
+        Some(viewer)
+    }
+
+    /// Whether the page is young enough for another connection.
+    pub(crate) fn fresh(&self, now: i64) -> bool {
+        let page = self.page.lock().expect("page lock");
+        page.as_ref().is_some_and(|open| open.fresh(now))
+    }
+
+    /// Keeps the page for a later run, with how far its requests are.
+    pub(crate) fn keep_page(&self) {
+        let Some(mut open) = self.page.lock().expect("page lock").clone() else {
+            return;
+        };
+        if let Ok(requests) = self.requests() {
+            open.made = requests.made();
+        }
+        let bytes = serde_json::to_vec(&open).expect("a page serializes");
+        if let Err(error) = write_private(&self.dir.join(PAGE), &bytes) {
+            tracing::warn!("instagram: {error}");
+        }
     }
 
     /// The inbox page's tokens and build, once `connect` loaded it.
@@ -365,7 +460,8 @@ impl Client {
         self.page
             .lock()
             .expect("page lock")
-            .clone()
+            .as_ref()
+            .map(|open| open.page.clone())
             .ok_or_else(|| Error::Session("not connected: call connect first".into()))
     }
 

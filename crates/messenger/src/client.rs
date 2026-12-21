@@ -2,7 +2,9 @@
 //! behind one API in the page's words.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use crm_chat_network::pace::PAGE_LASTS;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
@@ -13,7 +15,7 @@ use crate::e2ee::client::{E2ee, E2eeOptions};
 use crate::e2ee::media::MediaType;
 use crate::e2ee::payload::{Outgoing, UploadedMedia};
 use crate::kept::{chat_list, readable, Overview, Undo};
-use crate::mailbox::Mailbox;
+use crate::mailbox::{Mailbox, Shelf};
 use crate::meta::graphql::{GraphQl, PageTokens};
 use crate::meta::http::{Fetch, Http};
 use crate::types::{
@@ -86,13 +88,180 @@ pub fn takes_caption(kind: MediaKind) -> bool {
     )
 }
 
+/// What connections of an account start from, and what outlives them: the
+/// messages page as this client has it open, and the mailbox as the gateway
+/// last had it. A new connection from it costs two sockets; making one
+/// costs a page load ([`Base::load`]), a full reload.
+#[derive(Clone)]
+pub struct Base {
+    session: Session,
+    http: Http,
+    gateway: url::Url,
+    /// When the page was loaded, in Unix seconds.
+    loaded_at: i64,
+    page: PageConfig,
+    graphql: Arc<GraphQl>,
+    shelf: Shelf,
+}
+
+/// The page kept in the account's directory (`page.json`, private like the
+/// session: it holds the page's tokens), so that a new start of the app
+/// goes on from it, as a browser's tab does after the computer slept.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenPage {
+    loaded_at: i64,
+    /// How far the request counter (`__req`) is.
+    made: u32,
+    page: PageConfig,
+}
+
+const PAGE: &str = "page.json";
+
+/// The page in `dir` stopped working: the next connection loads another.
+pub(crate) fn forget_page(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(PAGE));
+}
+
+impl Base {
+    fn saved(dir: &Path) -> Result<Session, Error> {
+        Session::load(dir)?.ok_or_else(|| Error::Session("no saved login: log in first".to_owned()))
+    }
+
+    /// Loads the messages page with the login saved in `dir`, at `now`.
+    pub(crate) async fn load(dir: &Path, now: i64) -> Result<Self, Error> {
+        let origin = url::Url::parse("https://www.facebook.com/").expect("a fixed URL parses");
+        let gateway = url::Url::parse(crate::mailbox::GATEWAY).expect("a fixed URL parses");
+        Self::load_at(dir, origin, gateway, now).await
+    }
+
+    /// [`load`](Self::load), with Facebook's site and gateway at these
+    /// addresses.
+    pub(crate) async fn load_at(
+        dir: &Path,
+        origin: url::Url,
+        gateway: url::Url,
+        now: i64,
+    ) -> Result<Self, Error> {
+        let session = Self::saved(dir)?;
+        let http = Http::new(session.cookies.clone(), session.identity.clone(), origin)?;
+        let page = step("the messages page", PageConfig::load(&http).await)?;
+        if page.user_id != session.user_id {
+            let other = "the cookies belong to another account".to_owned();
+            return step("the messages page", Err(Error::LoggedOut(other)));
+        }
+        let base = Self::new(session, http, gateway, now, page, 1);
+        base.keep(dir)?;
+        Ok(base)
+    }
+
+    /// The page an earlier run kept in `dir`, asking nobody. `None` when
+    /// there is none, or it is another user's or a day old.
+    pub(crate) fn kept(dir: &Path, now: i64) -> Result<Option<Self>, Error> {
+        let origin = url::Url::parse("https://www.facebook.com/").expect("a fixed URL parses");
+        let gateway = url::Url::parse(crate::mailbox::GATEWAY).expect("a fixed URL parses");
+        Self::kept_at(dir, origin, gateway, now)
+    }
+
+    pub(crate) fn kept_at(
+        dir: &Path,
+        origin: url::Url,
+        gateway: url::Url,
+        now: i64,
+    ) -> Result<Option<Self>, Error> {
+        let session = Self::saved(dir)?;
+        let open = std::fs::read(dir.join(PAGE))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<OpenPage>(&bytes).ok())
+            .filter(|open| open.page.user_id == session.user_id);
+        let Some(open) = open else {
+            return Ok(None);
+        };
+        let http = Http::new(session.cookies.clone(), session.identity.clone(), origin)?;
+        let base = Self::new(session, http, gateway, open.loaded_at, open.page, open.made);
+        Ok(base.fresh(now).then_some(base))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn parts(&self) -> (&Http, &PageConfig, &Shelf) {
+        (&self.http, &self.page, &self.shelf)
+    }
+
+    /// A page nobody loaded, as `load` keeps it.
+    #[cfg(test)]
+    pub(crate) fn made_up(dir: &Path, now: i64, page: PageConfig) -> Result<Self, Error> {
+        let session = Self::saved(dir)?;
+        let nowhere = url::Url::parse("http://127.0.0.1:9/").expect("a fixed URL parses");
+        let http = Http::new(
+            session.cookies.clone(),
+            session.identity.clone(),
+            nowhere.clone(),
+        )?;
+        let base = Self::new(session, http, nowhere, now, page, 1);
+        base.keep(dir)?;
+        Ok(base)
+    }
+
+    fn new(
+        session: Session,
+        http: Http,
+        gateway: url::Url,
+        loaded_at: i64,
+        page: PageConfig,
+        made: u32,
+    ) -> Self {
+        let tokens = PageTokens {
+            user_id: page.user_id.clone(),
+            dtsg: page.dtsg.clone(),
+            lsd: page.lsd.clone(),
+            revision: page.revision,
+            haste_session: page.haste_session.clone(),
+            hsi: page.hsi.clone(),
+            spin_t: page.spin_t,
+        };
+        let graphql = Arc::new(GraphQl::new(http.clone(), tokens).going_on(made));
+        Self {
+            session,
+            http,
+            gateway,
+            loaded_at,
+            page,
+            graphql,
+            shelf: Shelf::default(),
+        }
+    }
+
+    /// Whether the page is young enough for another connection.
+    pub(crate) fn fresh(&self, now: i64) -> bool {
+        u64::try_from(now - self.loaded_at)
+            .is_ok_and(|age| std::time::Duration::from_secs(age) < PAGE_LASTS)
+    }
+
+    /// The encrypted chats' server did not take the page's token: the next
+    /// connection asks for another.
+    pub(crate) fn forget_token(&mut self) {
+        self.page.cat = None;
+    }
+
+    /// Keeps the page, and the cookies Facebook refreshed.
+    fn keep(&self, dir: &Path) -> Result<(), Error> {
+        let mut session = self.session.clone();
+        session.cookies = self.http.cookies();
+        session.save(dir)?;
+        let open = OpenPage {
+            loaded_at: self.loaded_at,
+            made: self.graphql.made(),
+            page: self.page.clone(),
+        };
+        let bytes = serde_json::to_vec(&open).expect("a page serializes");
+        crate::store::write_private(&dir.join(PAGE), &bytes)
+    }
+}
+
 /// A logged-in Messenger account.
 pub struct Client {
     dir: PathBuf,
-    session: Session,
-    http: Http,
-    page: PageConfig,
-    graphql: GraphQl,
+    base: Base,
     mailbox: Mailbox,
     e2ee: E2ee,
     backup: Backup,
@@ -106,45 +275,41 @@ impl Client {
         dir: &Path,
         options: ClientOptions,
     ) -> Result<(Client, mpsc::UnboundedReceiver<Event>), Error> {
-        let session = Session::load(dir)?
-            .ok_or_else(|| Error::Session("no saved login: log in first".to_owned()))?;
-        let http = Http::new(
-            session.cookies.clone(),
-            session.identity.clone(),
-            url::Url::parse("https://www.facebook.com/").expect("a fixed URL parses"),
-        )?;
-        let page = step("the messages page", PageConfig::load(&http).await)?;
-        if page.user_id != session.user_id {
-            let other = "the cookies belong to another account".to_owned();
-            return step("the messages page", Err(Error::LoggedOut(other)));
-        }
-        let graphql = GraphQl::new(
-            http.clone(),
-            PageTokens {
-                user_id: page.user_id.clone(),
-                dtsg: page.dtsg.clone(),
-                lsd: page.lsd.clone(),
-                revision: page.revision,
-                haste_session: page.haste_session.clone(),
-                hsi: page.hsi.clone(),
-                spin_t: page.spin_t,
-            },
-        );
+        let now = crm_chat_network::pace::wall_clock()();
+        Self::connect(dir, Base::load(dir, now).await?, options).await
+    }
+
+    /// Connects from `base`: the gateway, going on from the mailbox as it
+    /// stands, and the encrypted-chat device.
+    pub(crate) async fn connect(
+        dir: &Path,
+        base: Base,
+        options: ClientOptions,
+    ) -> Result<(Client, mpsc::UnboundedReceiver<Event>), Error> {
+        let (http, page) = (&base.http, &base.page);
         let mut state = ClientState::load(dir);
         if state.gateway_device_id.is_empty() {
             state.gateway_device_id = uuid::Uuid::new_v4().to_string();
         }
         let (events, events_rx) = mpsc::unbounded_channel();
-        let mailbox = Mailbox::start(&http, &page, &state.gateway_device_id, events.clone()).await;
+        let mailbox = Mailbox::start(
+            http,
+            page,
+            &base.gateway,
+            &state.gateway_device_id,
+            &base.shelf,
+            events.clone(),
+        )
+        .await;
         let mailbox = step("the chat list", mailbox)?;
         let half_open = Undo::new({
             let mailbox = mailbox.clone();
             move || mailbox.close()
         });
         let e2ee = E2ee::connect(
-            &http,
-            &graphql,
-            &page,
+            http,
+            &base.graphql,
+            page,
             dir,
             events,
             E2eeOptions {
@@ -169,27 +334,24 @@ impl Client {
         state.save(dir)?;
         let client = Client {
             dir: dir.to_owned(),
-            session,
-            http,
-            page,
-            graphql,
+            base,
             mailbox,
             e2ee,
             backup: Backup::new(dir),
         };
-        client.save_cookies()?;
+        client.base.keep(dir)?;
         client.overview().save(dir)?;
         Ok((client, events_rx))
     }
 
     /// This account's Facebook id.
     pub fn user_id(&self) -> &str {
-        &self.page.user_id
+        &self.base.page.user_id
     }
 
     /// This account's name.
     pub fn name(&self) -> &str {
-        &self.page.name
+        &self.base.page.name
     }
 
     /// A person's name, when the mailbox knows them.
@@ -205,7 +367,7 @@ impl Client {
         &self,
         address: &crm_chat_core::WebPushAddress,
     ) -> Result<(), Error> {
-        crate::push::register(&self.http, &self.graphql, address).await?;
+        crate::push::register(&self.base.http, &self.base.graphql, address).await?;
         self.e2ee.register_push(address).await
     }
 
@@ -214,18 +376,11 @@ impl Client {
         self.e2ee.device()
     }
 
-    /// Keeps the cookies Facebook refreshed.
-    fn save_cookies(&self) -> Result<(), Error> {
-        let mut session = self.session.clone();
-        session.cookies = self.http.cookies();
-        session.save(&self.dir)
-    }
-
     /// Disconnects, and saves what the next run starts from.
     pub fn close(&self) -> Result<(), Error> {
         self.mailbox.close();
         self.e2ee.close();
-        self.save_cookies()?;
+        self.base.keep(&self.dir)?;
         self.overview().save(&self.dir)
     }
 
@@ -296,9 +451,9 @@ impl Client {
 
     fn backup_service(&self) -> Service<'_> {
         Service {
-            graphql: &self.graphql,
-            app_id: &self.page.app_id,
-            registration_id: self.page.session_id.as_deref(),
+            graphql: &self.base.graphql,
+            app_id: &self.base.page.app_id,
+            registration_id: self.base.page.session_id.as_deref(),
         }
     }
 
@@ -393,8 +548,13 @@ impl Client {
             MediaKind::Voice | MediaKind::Audio => MediaType::Audio,
             MediaKind::Document | MediaKind::Sticker => MediaType::Document,
         };
-        let (encrypted, object_id) =
-            crate::e2ee::media::upload(&self.http, &self.graphql, upload.bytes, media_type).await?;
+        let (encrypted, object_id) = crate::e2ee::media::upload(
+            &self.base.http,
+            &self.base.graphql,
+            upload.bytes,
+            media_type,
+        )
+        .await?;
         let uploaded = UploadedMedia {
             kind: upload.kind,
             direct_path: encrypted.direct_path.clone(),
@@ -423,17 +583,17 @@ impl Client {
     pub async fn download(&self, media: &Media) -> Result<Vec<u8>, Error> {
         match &media.source {
             MediaSource::Encrypted(encrypted) => {
-                crate::e2ee::media::download(&self.http, encrypted).await
+                crate::e2ee::media::download(&self.base.http, encrypted).await
             }
             MediaSource::Url { url } => {
                 let url = url::Url::parse(url)
                     .map_err(|e| Error::Protocol(format!("bad media URL: {e}")))?;
-                let response = self.http.get(url, Fetch::Media).await?;
+                let response = self.base.http.get(url, Fetch::Media).await?;
                 if response.status != 200 {
-                    return Err(Error::Http(format!(
-                        "the file answered HTTP {}",
-                        response.status
-                    )));
+                    return Err(Error::Status {
+                        what: "the file",
+                        status: response.status,
+                    });
                 }
                 Ok(response.body.to_vec())
             }

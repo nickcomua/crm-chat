@@ -40,6 +40,8 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
+use crm_chat_network::pace::{self, Clock, Pacer};
+
 use crate::model::{self, Chat, ChatKind, Media, MediaKind, Message, Reaction, Share};
 use crate::resume::{Older, Position};
 use crate::store::write_private;
@@ -94,20 +96,35 @@ pub struct Accounts {
     /// How many times faster than real time the pauses are: 1, but in tests
     /// against a stand-in server.
     haste: u32,
+    clock: Clock,
 }
 
 type Connected = (Arc<Client>, Viewer);
-type Opening = Pin<Box<dyn Future<Output = Result<Connected, Error>> + Send>>;
+type Opening = Pin<Box<dyn Future<Output = Result<Option<Connected>, Error>> + Send>>;
 /// How the account in a directory is connected: `connect`, or a test's own.
-type Opener = Arc<dyn Fn(PathBuf) -> Opening + Send + Sync>;
+type Opener = Arc<dyn Fn(PathBuf, Start) -> Opening + Send + Sync>;
 
-/// Opens the saved session and loads Instagram's inbox page with it.
-fn connect(dir: PathBuf) -> Opening {
-    Box::pin(async move {
-        let client = Client::open(&dir)?;
-        let viewer = client.connect().await?;
-        Ok((Arc::new(client), viewer))
-    })
+/// Where a connection starts from, at this time in Unix seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Start {
+    /// The page an earlier run loaded: asks nobody, and finds none
+    /// (`None`) when there is no usable one.
+    Kept(i64),
+    /// Instagram's inbox page, loaded now: the full reload `keep` counts.
+    Load(i64),
+}
+
+/// Opens the saved session with Instagram's inbox page.
+fn connect(dir: PathBuf, start: Start) -> Opening {
+    Box::pin(async move { begin(Client::open(&dir)?, start).await })
+}
+
+async fn begin(client: Client, start: Start) -> Result<Option<Connected>, Error> {
+    let viewer = match start {
+        Start::Kept(now) => client.resume(now),
+        Start::Load(now) => Some(client.load(now).await?),
+    };
+    Ok(viewer.map(|viewer| (Arc::new(client), viewer)))
 }
 
 /// The account as Instagram last showed it, kept on this device.
@@ -333,6 +350,10 @@ struct Live {
     connection: Mutex<core::Connection>,
     /// Why the last connect failed, for the commands that need Instagram.
     problem: Mutex<Option<String>>,
+    /// The same as the person is told it, empty while there is none.
+    trouble: Mutex<String>,
+    /// How often Instagram's page may be loaded.
+    pacer: Pacer,
     pump: Mutex<Option<tokio::task::JoinHandle<()>>>,
     files: Mutex<Files>,
     /// Each message's reactions, as last seen, by message id.
@@ -701,9 +722,11 @@ impl Live {
         overview: Overview,
         connection: core::Connection,
         haste: u32,
+        clock: Clock,
     ) -> Self {
         Self {
             id: id.to_owned(),
+            pacer: Pacer::open(&dir, clock),
             dir,
             client: RwLock::new(None),
             overview: Mutex::new(overview),
@@ -713,6 +736,7 @@ impl Live {
             notify: Notify::new(),
             connection: Mutex::new(connection),
             problem: Mutex::new(None),
+            trouble: Mutex::new(String::new()),
             pump: Mutex::new(None),
             files: Mutex::new(Files::default()),
             reactions: Mutex::new(HashMap::new()),
@@ -749,11 +773,11 @@ impl Live {
         }
     }
 
-    fn set_client(&self, client: Option<Arc<Client>>) {
+    fn set_client(&self, client: Arc<Client>) {
         *self
             .client
             .write()
-            .unwrap_or_else(|poison| poison.into_inner()) = client;
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(client);
     }
 
     fn me(&self) -> String {
@@ -774,6 +798,26 @@ impl Live {
         let changed = std::mem::replace(&mut *lock(&self.connection), state) != state;
         if changed {
             self.push([core::LiveEvent::Connection { state }]);
+        }
+    }
+
+    /// Tells the person why the chats are not here, or that they are.
+    fn trouble(&self, text: String) {
+        let before = std::mem::replace(&mut *lock(&self.trouble), text.clone());
+        if before != text {
+            self.push([core::LiveEvent::Trouble { text }]);
+        }
+    }
+
+    /// The connection is gone. How far its page's requests came is kept.
+    fn disconnected(&self) {
+        let client = self
+            .client
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take();
+        if let Some(client) = client {
+            client.keep_page();
         }
     }
 
@@ -982,8 +1026,9 @@ impl Live {
     /// A new connection stands: its client serves the commands, and the
     /// page gets the chat list again.
     fn serve(&self, client: Arc<Client>) {
-        self.set_client(Some(client));
+        self.set_client(client);
         *lock(&self.problem) = None;
+        self.trouble(String::new());
         let previews = self.previews();
         self.push(
             previews
@@ -1000,7 +1045,7 @@ impl Live {
             pump.abort();
             let _ = pump.await;
         }
-        self.set_client(None);
+        self.disconnected();
         self.save(true);
     }
 
@@ -1464,6 +1509,7 @@ impl Accounts {
             open: tokio::sync::Mutex::new(HashMap::new()),
             opener: Arc::new(connect),
             haste: 1,
+            clock: pace::wall_clock(),
         }
     }
 
@@ -1515,6 +1561,7 @@ impl Accounts {
                 overview,
                 core::Connection::LoggedOut,
                 self.haste,
+                self.clock.clone(),
             ))
         } else {
             let live = Arc::new(Live::new(
@@ -1523,6 +1570,7 @@ impl Accounts {
                 overview,
                 core::Connection::Connecting,
                 self.haste,
+                self.clock.clone(),
             ));
             self.run(&live, None);
             live
@@ -1581,14 +1629,22 @@ impl Accounts {
             let _ = std::fs::remove_file(dir.join(LOGGED_OUT));
             // Nor was the push address registered for this session.
             crate::push::forget_registration(&dir);
-            let (client, viewer) = (self.opener)(dir.clone()).await.map_err(shown)?;
+            // Nor its page, or what was asked of it before.
+            crate::client::forget_page(&dir);
+            Pacer::open(&dir, self.clock.clone()).reset();
+            let (client, viewer) = (self.opener)(dir.clone(), Start::Load((self.clock)()))
+                .await
+                .map_err(shown)?
+                .ok_or("Instagram's page did not load")?;
             let live = Arc::new(Live::new(
                 id,
                 dir.clone(),
                 Overview::load(&dir, &session.user_id),
                 core::Connection::Updating,
                 self.haste,
+                self.clock.clone(),
             ));
+            live.pacer.change(|pace, now| pace.reloaded(now, true));
             live.identify(&viewer);
             // A login starts from Instagram's list, whatever was kept.
             lock(&live.overview).position = None;
@@ -1736,6 +1792,10 @@ impl Accounts {
         if first {
             let state = *lock(&live.connection);
             let mut events = vec![core::LiveEvent::Connection { state }];
+            let text = lock(&live.trouble).clone();
+            if !text.is_empty() {
+                events.push(core::LiveEvent::Trouble { text });
+            }
             events.append(&mut lock(&live.events));
             return Ok(events);
         }
@@ -1887,6 +1947,23 @@ impl Accounts {
         diag!("network changed: the live session starts over");
         live.restart.notify_waiters();
         Ok(())
+    }
+
+    /// The person wants the account connected now ("try again"): the next
+    /// try waits for nothing, a full reload neither. One that is connected
+    /// stays so, and one Instagram logged out needs a login.
+    pub async fn try_again(&self, id: &str) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let state = *lock(&live.connection);
+        match state {
+            core::Connection::LoggedOut => Err(not_connected(state, None)),
+            core::Connection::Ready | core::Connection::Updating => Ok(()),
+            _ => {
+                live.pacer.change(|pace, _| pace.person_asks());
+                live.restart.notify_waiters();
+                Ok(())
+            }
+        }
     }
 
     /// The person reached the end of the chat list, or searches it
@@ -2274,6 +2351,7 @@ mod tests {
             overview(),
             core::Connection::Connecting,
             1,
+            pace::wall_clock(),
         )
     }
 
@@ -2704,6 +2782,12 @@ mod tests {
         dir
     }
 
+    /// The time tokio's pauses pass in, which these tests do not wait for.
+    fn tokio_clock() -> Clock {
+        let started = Instant::now();
+        Arc::new(move || 1_797_000_000 + started.elapsed().as_secs() as i64)
+    }
+
     /// Accounts whose every connect fails with `error`, counting them.
     fn failing(root: &Path, error: Error) -> (Accounts, Arc<AtomicU64>) {
         let asked = Arc::new(AtomicU64::new(0));
@@ -2711,12 +2795,16 @@ mod tests {
         let accounts = Accounts {
             root: root.to_owned(),
             open: tokio::sync::Mutex::new(HashMap::new()),
-            opener: Arc::new(move |_| {
+            opener: Arc::new(move |_, start| {
+                if matches!(start, Start::Kept(_)) {
+                    return Box::pin(async { Ok(None) });
+                }
                 counter.fetch_add(1, Ordering::Relaxed);
                 let error = error.clone();
                 Box::pin(async move { Err(error) })
             }),
             haste: 1,
+            clock: tokio_clock(),
         };
         (accounts, asked)
     }
@@ -2785,7 +2873,7 @@ mod tests {
         );
         accounts.restore().await.unwrap();
         tokio::time::sleep(RETRY_FIRST * 4).await;
-        assert!(asked.load(Ordering::Relaxed) >= 2);
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
         assert_eq!(
             state(&accounts, "acc").await,
             core::Connection::WaitingForNetwork
@@ -2809,7 +2897,8 @@ mod tests {
         );
         assert_eq!(accounts.restore().await.unwrap().len(), 1);
         tokio::time::sleep(RETRY_LAST * 2).await;
-        assert_eq!(asked.load(Ordering::Relaxed), 1);
+        // Once more to make sure, and then no more.
+        assert_eq!(asked.load(Ordering::Relaxed), 2);
         assert_eq!(state(&accounts, "acc").await, core::Connection::LoggedOut);
         let events = accounts.updates("acc", true).await.unwrap();
         assert_eq!(
@@ -2832,6 +2921,52 @@ mod tests {
         accounts.logout("acc").await.unwrap();
         assert!(!root.join("acc").exists());
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_page_that_does_not_come_is_asked_for_rarely_whoever_restarts() {
+        const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+        let root = temp_root();
+        saved_account(&root, "acc");
+        let down = || {
+            let what = "the inbox page".into();
+            Error::Status { what, status: 500 }
+        };
+        let clock = tokio_clock();
+        let (mut accounts, asked) = failing(&root, down());
+        accounts.clock = clock.clone();
+        accounts.restore().await.unwrap();
+        tokio::time::sleep(DAY).await;
+        // 5, 10, 20 and 40 minutes, then hourly.
+        let loads = asked.load(Ordering::Relaxed);
+        assert!((24..=28).contains(&loads), "{loads} in a day");
+        let told = accounts.updates("acc", true).await.unwrap();
+        assert!(told.iter().any(|event| matches!(
+            event,
+            core::LiveEvent::Trouble { text } if text.contains("try again")
+        )));
+        accounts.close().await;
+
+        // Starting the app over and over loads nothing more.
+        for _ in 0..5 {
+            let (mut accounts, asked) = failing(&root, down());
+            accounts.clock = clock.clone();
+            accounts.restore().await.unwrap();
+            accounts.network_changed("acc").await.unwrap();
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            assert_eq!(asked.load(Ordering::Relaxed), 0);
+            accounts.close().await;
+        }
+        // The person's own "try again" does, at once.
+        let (mut accounts, asked) = failing(&root, down());
+        accounts.clock = clock;
+        accounts.restore().await.unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        accounts.try_again("acc").await.unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
+        accounts.close().await;
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test(start_paused = true)]

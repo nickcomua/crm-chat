@@ -18,10 +18,8 @@ pub(crate) use diag;
 /// Errors whose whole text this crate writes itself, by how they start.
 const WHOLE: &[&str] = &[
     "the messages page has no ",
-    "the messages page answered HTTP ",
     "facebook.com shows the login page",
     "facebook.com asks ",
-    "gateway refused the socket: HTTP ",
     "the gateway closed before the mailbox synced",
     "the gateway is draining",
     "the gateway refused the login",
@@ -59,6 +57,7 @@ impl Error {
     /// wording: safe to log and to show.
     pub fn reason(&self) -> String {
         let (kind, text) = match self {
+            Self::Status { .. } => return self.to_string(),
             Self::Session(text) => ("session", text),
             Self::LoggedOut(text) => ("logged out", text),
             Self::Http(text) => ("http", text),
@@ -74,11 +73,20 @@ impl Error {
         }
     }
 
+    /// Facebook itself said this, rather than nobody or this device.
+    pub(crate) fn answered(&self) -> bool {
+        match self {
+            Self::LoggedOut(_) | Self::Protocol(_) | Self::Status { .. } => true,
+            Self::Session(_) | Self::Http(_) | Self::Io(_) => false,
+        }
+    }
+
     /// Why Messenger did not open, for the person.
     pub(crate) fn for_person(&self) -> String {
         let what = match self {
             Self::Session(_) | Self::LoggedOut(_) => "Facebook did not accept the login",
             Self::Http(_) => "Messenger could not be reached",
+            Self::Status { .. } => "Messenger answered with an error",
             Self::Protocol(_) => "Messenger answered in a way this app does not understand",
             Self::Io(_) => "This device could not keep the Messenger account",
         };
