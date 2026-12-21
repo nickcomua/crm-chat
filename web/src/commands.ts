@@ -40,7 +40,6 @@ import {
   messageActions,
   moreChats,
   networkChanged,
-  tryAgain,
   openContent,
   openLink,
   pinnedMessage,
@@ -69,6 +68,7 @@ import {
   stickerPack,
   stickerPacks,
   translateMessage,
+  tryAgain,
 } from './telegram'
 
 const quietly = {

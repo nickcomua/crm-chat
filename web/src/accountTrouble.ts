@@ -81,7 +81,7 @@ export const troublesIn = (
   })
 
 const button =
-  'cursor-pointer rounded-md border-0 bg-transparent p-0 text-[13px] font-medium text-tg-accent hover:underline'
+  'cursor-pointer rounded-md border-0 bg-transparent p-0 text-[13px] font-medium text-tg-primary hover:underline'
 
 export const accountTroubles = (
   model: Model,
