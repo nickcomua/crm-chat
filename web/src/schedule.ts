@@ -18,6 +18,7 @@ import { Command, type Component } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import type { ChatLine, LiveEvent, StoredFace } from './chatFace'
+import { dateField, dateTimeRow, timeField } from './dateTimeRow'
 import { type Model, mediaLabel, sendDraft } from './main'
 import { Message } from './message'
 import { canInChat } from './networks'
@@ -42,6 +43,7 @@ import {
   reschedule,
   scheduledMessages,
 } from './telegram'
+import { withLinks } from './textLinks'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -570,8 +572,6 @@ const dialogClass =
   'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]'
 const textButton =
   'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:opacity-50'
-const fieldClass =
-  'w-full min-w-0 rounded-lg border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none focus:border-tg-primary [color-scheme:light] night:[color-scheme:dark]'
 
 const menuItem = (
   label: string,
@@ -673,9 +673,9 @@ export const schedulePicker = (model: Model, h: Html.H<Message>) => {
         h.h2
           .class('m-0 mb-3 text-[18px] font-semibold')
           .children(moving ? 'Reschedule message' : 'Schedule message'),
-        h.div.class('flex gap-2').children(
+        h.div.class(dateTimeRow).children(
           h.input
-            .class(fieldClass)
+            .class(dateField)
             .attrs({
               type: 'date',
               'aria-label': 'Date',
@@ -685,7 +685,7 @@ export const schedulePicker = (model: Model, h: Html.H<Message>) => {
             .value(picker.date)
             .on('input', ({ value }) => Message.UpdatedScheduleDate({ value })),
           h.input
-            .class(`${fieldClass} w-[8rem] shrink-0`)
+            .class(timeField)
             .attrs({ type: 'time', 'aria-label': 'Time' })
             .value(picker.time)
             .on('input', ({ value }) => Message.UpdatedScheduleTime({ value })),
@@ -818,7 +818,7 @@ export const scheduledList = (model: Model, h: Html.H<Message>) => {
                               line.poll === undefined
                                 ? richText(
                                     line.text,
-                                    line.entities,
+                                    withLinks(line.text, line.entities),
                                     () => undefined,
                                     h,
                                   )
