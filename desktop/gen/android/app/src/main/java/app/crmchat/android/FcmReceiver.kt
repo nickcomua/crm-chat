@@ -19,6 +19,7 @@ class FcmReceiver : BroadcastReceiver() {
       return
     }
     val from = intent.getStringExtra("from").orEmpty()
+    Log.i(Pushes.LOG_TAG, "crm-chat: an FCM message from $from (${intent.extras?.size() ?: 0} fields)")
     if (from != Pushes.nativeSender(context, Pushes.TELEGRAM)) {
       // Google's own messages, or a sender no longer used.
       Log.i(Pushes.LOG_TAG, "crm-chat: an FCM message not for us")
