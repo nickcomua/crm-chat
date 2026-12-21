@@ -530,8 +530,11 @@ export const uiOnly = [
     await library(w).locator('.tg-song').first().waitFor({ timeout: DEFAULT })
   }],
   [/^A adds B's music file to the library$/u, async w => {
-    const bubble = await eventually(DEFAULT, async () => (await w.thread()).messages.findLast(m => !m.mine), "B's music file")
-    await w.messageMenu(bubble.id)
+    const { id } = await eventually(DEFAULT, async () => {
+      const bubble = (await w.thread()).messages.findLast(m => !m.mine)
+      return { ok: bubble !== undefined, id: bubble?.id }
+    }, "B's music file")
+    await w.messageMenu(id)
     await w.page.getByRole('menuitem', { name: 'Add to library', exact: true }).click()
     await w.page.getByText(/Added to your library|in your library already/).first().waitFor({ timeout: DEFAULT })
   }],
