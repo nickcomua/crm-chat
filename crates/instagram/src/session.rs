@@ -6,9 +6,12 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::meta::cookies::CookieJar;
+use crate::meta::cookies::{Cookie, CookieJar};
 use crate::meta::http::BrowserIdentity;
 use crate::Error;
+
+/// The cookies Instagram knows a browser by, whoever is logged in there.
+pub const DEVICE_COOKIES: &[&str] = &["datr", "mid", "ig_did"];
 
 /// Cookies an Instagram web session cannot work without: the session,
 /// the anti-forgery token the requests repeat, and the user id.
@@ -54,6 +57,17 @@ impl Session {
         Ok(session)
     }
 
+    /// The cookies Instagram knows this device by (`DEVICE_COOKIES`), without
+    /// the login.
+    pub fn device_cookies(&self) -> Vec<Cookie> {
+        self.cookies
+            .cookies()
+            .iter()
+            .filter(|cookie| DEVICE_COOKIES.contains(&cookie.name.as_str()))
+            .cloned()
+            .collect()
+    }
+
     /// Writes the session, readable by this user only.
     pub fn save(&self, dir: &Path) -> Result<(), Error> {
         let bytes = serde_json::to_vec_pretty(self).expect("a session serializes");
@@ -64,6 +78,19 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_device_cookies_leave_the_login_out() {
+        let jar = CookieJar::import(r#"{"sessionid":"s","csrftoken":"c","ds_user_id":"1001","mid":"m","ig_did":"d","datr":"t"}"#, ".instagram.com").unwrap();
+        let session = Session::from_cookies(jar, BrowserIdentity::default()).unwrap();
+        let mut names: Vec<String> = session
+            .device_cookies()
+            .into_iter()
+            .map(|cookie| cookie.name)
+            .collect();
+        names.sort();
+        assert_eq!(names, ["datr", "ig_did", "mid"]);
+    }
 
     #[test]
     fn saves_and_loads_privately() {
