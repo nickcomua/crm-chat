@@ -259,6 +259,29 @@ are given when it is built. Every account method takes `id` first.
 - `capabilities() -> Capabilities` (default `Capabilities::of(self)`).
 - Capability accessors, all default `None`.
 
+### One user, one account
+
+`Account::user` is the network's own id of its user, kept with the session,
+so it is known offline; `handle` (a user name or number) tells two accounts
+of one name apart, and `added` says when the account came. When a login ends
+for a user already here, the network answers with the account it has, renewed,
+rather than a new one (`crates/network/src/renewal.rs`):
+
+- The new session takes the old one's place under the same account id. The
+  old session's files come back when the new one does not open.
+- Of several accounts of one user, the one that works is renewed, else the
+  newest. The page shows that one too (`renewal::extras`,
+  `web/src/duplicates.ts`) and marks the others "Added twice" in the account
+  manager. They are neither listed, searched nor notified, and stay until the
+  person removes them.
+- Telegram and WhatsApp end the replaced session on the network, where it is
+  a device of its own. The cookie networks do not: what their logout ends
+  beside its own session is not known.
+- Telegram's old login stays, and the new one is logged out, when the old one
+  works and has secret chats (they live in that session only), or runs in the
+  browser. `Client::renew_login` is called by the apps; the trait's Telegram
+  never renews, so the live runs can keep several sessions of one user.
+
 ### Capabilities and vocabulary
 
 Accessor, then trait, then name. The names in **bold** are the page's
