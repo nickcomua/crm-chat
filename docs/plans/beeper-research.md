@@ -241,11 +241,13 @@ Ours: `desktop/src` has no tray and nothing that keeps the app running once its 
 | 5 | Meta: a least time between full reloads, and one full retry before "logged out" | Fewer page loads when unstable; fewer false logouts | Small | Lowers it | `client-identity.md`, Messenger and Instagram: new |
 | 6 | Meta: stop on a checkpoint, show the page, look again after 5 min, doubling to 20 h | No hammering of a locked account | Medium | Lowers it | The rule on challenges in `client-identity.md` |
 | 7 | Merge Chrome's TLS | Headers and TLS agree | Done on its branch | Lowers it | "TLS fingerprint" under "What needs the owner" |
-| 8 | Desktop: hide on close, tray icon, open at login | Notifications with the window closed | Medium | None | `web-push.md` or a new desktop plan |
-| 9 | Meta: keep `datr`, `mid` and `ig_did` for the next login of the same person | A new login is not a new browser | Small to medium | Lowers it | `client-identity.md`, logins |
+| 8 (done) | Desktop: hide on close, tray icon, open at login | Notifications with the window closed | Medium | None | `web-push.md` or a new desktop plan |
+| 9 (done, for "Log in again") | Meta: keep `datr`, `mid` and `ig_did` for the next login of the same person | A new login is not a new browser | Small to medium | Lowers it | `client-identity.md`, logins |
 | 10 | After a push, check that its message arrived; register Instagram's push again when it goes quiet | Fewer missed notifications | Medium | Low | `android.md`, "Notifications" |
-| 11 | Discord: current capabilities, and random reconnect waits up to 5 min | Closer to the web client | Medium: the new `READY` format must be read | Low if tested | Already a gap in `client-identity.md` |
-| 12 | WhatsApp: show the timelock's end, and warn at 12 days with the phone offline | The person knows why something stopped | Small | None | New |
+| 11 (waits spread; capabilities open) | Discord: current capabilities, and random reconnect waits up to 5 min | Closer to the web client | Medium: the new `READY` format must be read | Low if tested | Already a gap in `client-identity.md` |
+| 12 (done) | WhatsApp: show the timelock's end, and warn at 12 days with the phone offline | The person knows why something stopped | Small | None | New |
+
+What became of 4, 8, 9, 11 and 12: `reminders-and-limits.md`.
 
 **Do not adopt:**
 
