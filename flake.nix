@@ -1291,6 +1291,12 @@
                 <cachedir prefix="xdg">fontconfig</cachedir>
               </fontconfig>
             ''}
+            # Nor /var/tmp, which every system has and nothing here may make.
+            # WebKit keeps what it has loaded of a big video in a file there,
+            # and without it the video never starts.
+            mkdir -p "$TMPDIR/var-tmp"
+            export NIX_REDIRECTS=/var/tmp=$TMPDIR/var-tmp
+            export LD_PRELOAD=${pkgs.libredirect}/lib/libredirect.so
             export CRM_CHAT_SHELL=desktop
             export CRM_CHAT_UI_WORK=$TMPDIR/ui
             mkdir -p "$CRM_CHAT_UI_WORK"
