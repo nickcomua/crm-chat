@@ -214,6 +214,19 @@ mod android {
         answer(&mut env, out)
     }
 
+    /// The reminders to show now, each given once, and when the next one
+    /// is (`Reminders.kt`).
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_dueReminders<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        data_dir: JString<'local>,
+    ) -> jstring {
+        let data_dir = text(&mut env, &data_dir);
+        let out = crate::later::due_json(std::path::Path::new(&data_dir));
+        answer(&mut env, out)
+    }
+
     /// The app came on screen, or left it. The page is told too, but a page
     /// that is loading, frozen or dead does not hear it, and an account left
     /// online keeps the person's phone from notifying.

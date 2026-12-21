@@ -19,7 +19,11 @@
 use crate::dispatch::Make;
 
 /// The test-only commands this module adds.
-pub(crate) const TEST_COMMANDS: &[&str] = &["test_shown_notices"];
+pub(crate) const TEST_COMMANDS: &[&str] = &[
+    "test_shown_notices",
+    "test_shown_reminders",
+    "test_advance_clock",
+];
 
 /// The network the mock poses as: `CRM_CHAT_MOCK_AS`, else Telegram.
 fn pose() -> crm_chat_core::Network {
@@ -62,7 +66,39 @@ pub(crate) async fn test_shown_notices() -> crm_chat_network::notices::Shown {
     crate::notifier::shown()
 }
 
+/// The reminders notified of in this run (`later.rs`).
+static REMINDED: std::sync::Mutex<Vec<crm_chat_core::Reminder>> = std::sync::Mutex::new(Vec::new());
+
+pub(crate) fn reminded(reminder: &crm_chat_core::Reminder) {
+    REMINDED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push(reminder.clone());
+}
+
+#[tauri::command]
+pub(crate) async fn test_shown_reminders() -> Vec<crm_chat_core::Reminder> {
+    REMINDED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+/// How far `later.rs`'s clock is ahead of the real one, in seconds.
+pub(crate) static CLOCK_AHEAD: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// Moves the reminders' clock on, for a test that cannot wait an hour.
+#[tauri::command]
+pub(crate) async fn test_advance_clock(seconds: i64) {
+    CLOCK_AHEAD.fetch_add(seconds, std::sync::atomic::Ordering::SeqCst);
+    crate::later::CHANGED.notify_one();
+}
+
 /// The test-only commands' handler.
 pub(crate) fn commands() -> crate::networks::Handler {
-    Box::new(tauri::generate_handler![test_shown_notices])
+    Box::new(tauri::generate_handler![
+        test_shown_notices,
+        test_shown_reminders,
+        test_advance_clock
+    ])
 }

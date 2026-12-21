@@ -35,6 +35,8 @@ crm-chat-mock-network = { path = "../crates/mock-network", optional = true }
 url = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The expiry of a kept cookie, for a login window (MIT or Apache-2.0).
+time = { version = "0.3", default-features = false }
 sha2 = "0.10"
 tokio = { version = "1", features = ["fs", "sync", "time"] }
 
@@ -45,3 +47,10 @@ jni = "0.21"
 [dev-dependencies]
 # `Bare` and `Everything`, the trait's test networks, for the dispatcher's tests.
 crm-chat-network = { path = "../crates/network", features = ["testing"] }
+
+# The tray icon and the notifications, over the session's D-Bus. ksni says
+# when no tray would show the icon, and needs no C library.
+[target.'cfg(target_os = "linux")'.dependencies]
+futures-util = { version = "0.3", default-features = false }
+ksni = "0.3"
+zbus = { version = "5", default-features = false, features = ["tokio"] }
