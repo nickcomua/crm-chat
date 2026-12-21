@@ -1058,6 +1058,103 @@ impl Accounts {
         live.message(&edited)
     }
 
+    /// Forwards messages of one chat to another, in order.
+    pub async fn forward_messages(
+        &self,
+        id: &str,
+        from: &str,
+        message_ids: &[String],
+        to: &str,
+    ) -> Result<Vec<core::Message>, String> {
+        let live = self.live(id).await?;
+        let (from, to) = (local(id, from)?, local(id, to)?);
+        let mut sent = Vec::new();
+        for message in message_ids {
+            let forwarded = live
+                .whatsapp
+                .forward(from, message, to)
+                .await
+                .map_err(|error| error.to_string())?;
+            sent.push(live.message(&forwarded)?);
+        }
+        Ok(sent)
+    }
+
+    /// Sends a kept sticker file again.
+    pub async fn send_sticker_file(
+        &self,
+        id: &str,
+        chat_id: &str,
+        path: &Path,
+        reply_to: Option<&str>,
+    ) -> Result<core::Message, String> {
+        let live = self.live(id).await?;
+        let sent = live
+            .whatsapp
+            .send_sticker(local(id, chat_id)?, path, reply_to)
+            .await
+            .map_err(|error| error.to_string())?;
+        live.message(&sent)
+    }
+
+    /// Whether a message may leave its chat.
+    pub async fn forwardable(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<bool, String> {
+        let live = self.live(id).await?;
+        live.whatsapp
+            .forwardable(local(id, chat_id)?, message_id)
+            .map_err(|error| error.to_string())
+    }
+
+    /// The favourite stickers, or those this account was sent.
+    pub async fn sticker_list(
+        &self,
+        id: &str,
+        favorite: bool,
+    ) -> Result<core::StickerPack, String> {
+        let live = self.live(id).await?;
+        let whatsapp = live.whatsapp.clone();
+        let listed = tokio::task::spawn_blocking(move || whatsapp.sticker_list(favorite))
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())?;
+        let (set, title) = if favorite {
+            crate::stickers::FAVORITES
+        } else {
+            crate::stickers::RECEIVED
+        };
+        let stickers: Vec<core::StickerItem> = listed
+            .into_iter()
+            .filter_map(|sticker| {
+                Some(core::StickerItem {
+                    file_id: i32::try_from(sticker.file_id).ok()?,
+                    thumb_file_id: None,
+                    emoji: String::new(),
+                    name: String::new(),
+                    mime: sticker.mime,
+                    width: i32::try_from(sticker.width).unwrap_or(512),
+                    height: i32::try_from(sticker.height).unwrap_or(512),
+                    set_id: set.to_owned(),
+                })
+            })
+            .collect();
+        Ok(core::StickerPack {
+            id: set.to_owned(),
+            title: title.to_owned(),
+            name: String::new(),
+            installed: true,
+            archived: false,
+            official: false,
+            count: i32::try_from(stickers.len()).unwrap_or(i32::MAX),
+            cover: stickers.first().cloned(),
+            stickers,
+        })
+    }
+
     /// Deletes messages, for everyone with `revoke`.
     pub async fn delete_messages(
         &self,
@@ -1278,6 +1375,7 @@ impl Accounts {
                     }
                     other => other,
                 },
+                core::MediaKind::Sticker => live.whatsapp.send_sticker(chat, &path, reply).await,
                 core::MediaKind::Voice => live.whatsapp.send_voice(chat, &path, reply).await,
                 core::MediaKind::Video | core::MediaKind::Animation => match live
                     .whatsapp

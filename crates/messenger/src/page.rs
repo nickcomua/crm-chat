@@ -43,7 +43,7 @@ const STABLE: Duration = Duration::from_secs(60);
 const HISTORY_LIMIT: usize = 40;
 const OLDER_PAGE: usize = 100;
 const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
-const MAX_UPLOAD_BYTES: u64 = 100 * 1024 * 1024;
+pub(crate) const MAX_UPLOAD_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_PIECE_BYTES: usize = 8 * 1024 * 1024;
 /// Beside a session Facebook has turned down: it is not tried again.
 const LOGGED_OUT: &str = "logged-out";

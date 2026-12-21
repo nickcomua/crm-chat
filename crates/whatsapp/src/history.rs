@@ -76,6 +76,7 @@ pub fn apply(store: &Store, own: &Own, history: &wa::HistorySync) -> Result<Appl
                     applied.messages += messages;
                 }
             }
+            crate::stickers::recent(db, &history.recent_stickers)?;
             Ok(applied)
         })
         .map_err(store_error)

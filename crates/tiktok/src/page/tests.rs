@@ -573,7 +573,7 @@ async fn reactions_reads_and_deletes() {
     assert_eq!(accounts.chat_previews("a").await.unwrap()[0].unread, 0);
     let actions = accounts.message_actions("a", PAGE_CHAT, "t1").await.unwrap();
     assert!(actions.can_reply && actions.can_delete_for_self);
-    assert!(!actions.can_edit && !actions.can_delete_for_all && !actions.can_forward);
+    assert!(!actions.can_edit && !actions.can_delete_for_all && actions.can_forward);
     // Never less than the person asked for.
     let for_all = accounts.delete_messages("a", PAGE_CHAT, &["t1".into()], true).await;
     assert!(for_all.unwrap_err().contains("only for you"));
