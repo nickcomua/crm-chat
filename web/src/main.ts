@@ -78,6 +78,7 @@ import {
   ReportedFeatures,
   accountOfChat,
   canHere,
+  listsSlowly,
   networkName,
 } from './networks'
 import * as Overlays from './overlays'
@@ -301,6 +302,9 @@ export const Model = Schema.Struct({
   // Why each account's chats could not be loaded, '' once they were
   // (accountTrouble.ts).
   trouble: Schema.Record(Schema.String, Schema.String),
+  // The network's own page where the person has to do something before the
+  // account goes on, by account.
+  actionPages: Schema.Record(Schema.String, Schema.String),
   // Each account's Telegram folders, in its order.
   folders: Schema.Record(Schema.String, Schema.Array(Folder)),
   // The pinned message each chat's bar shows, by chat id.
@@ -1450,6 +1454,19 @@ export const autoFile = (media: Media): WantedFile | undefined => {
       return thumb
   }
 }
+/** Asks for the older chats of the accounts that list theirs slowly. */
+const moreChatsStep = (
+  $: Component.Step<Model, Message, never>,
+  all: boolean,
+): Component.Step<Model, Message, never> =>
+  $.model.accounts
+    .filter(account => listsSlowly(account.network))
+    .reduce(
+      (step, account) =>
+        step.run(Commands.MoreChats.make({ accountId: account.id, all })),
+      $,
+    )
+
 /** Starts downloads for files not loaded or loading yet. */
 const loadFiles = (
   $: Component.Step<Model, Message, never>,
@@ -2298,6 +2315,10 @@ const applyLive = (
     case 'Trouble':
       return $.evolve({
         trouble: trouble => ({ ...trouble, [accountId]: event.text }),
+        actionPages: ({ [accountId]: _page, ...pages }) =>
+          event.page === undefined
+            ? pages
+            : { ...pages, [accountId]: event.page },
       })
     case 'Folders':
       return $.evolve({
@@ -2804,11 +2825,13 @@ const loggedOut = (
   const { [accountId]: _connection, ...connection } = model.connection
   const { [accountId]: _folders, ...folders } = model.folders
   const { [accountId]: _trouble, ...trouble } = model.trouble
+  const { [accountId]: _page, ...actionPages } = model.actionPages
   const { [accountId]: _backup, ...backups } = model.backups
   const next = $.evolve({
     accounts: remaining,
     connection,
     trouble,
+    actionPages,
     backups,
     backupDialog: Option.filter(dialog => dialog.accountId !== accountId),
     cloneWanted: all => all.filter(id => id !== accountId),
@@ -4994,6 +5017,8 @@ export const update = AppDef.update({
           unread: read ? 0 : face.unread,
           markedUnread: !read,
         })),
+  ScrolledChatListEnd: $ =>
+    $.model.fixturePreview ? $ : moreChatsStep($, false),
   // The list's query paused: ask Telegram for chats and messages.
   SearchPaused: ($, { query }) => {
     const { model } = $
@@ -5006,18 +5031,20 @@ export const update = AppDef.update({
     ) {
       return $
     }
-    return $.evolve({
-      search: search => ({
-        ...search,
-        query: trimmed,
-        status: 'Loading' as const,
-      }),
-    }).run(
-      Commands.SearchTelegram.make({
-        accountId: model.selectedAccountId,
-        query: trimmed,
-      }),
-    )
+    return moreChatsStep($, true)
+      .evolve({
+        search: search => ({
+          ...search,
+          query: trimmed,
+          status: 'Loading' as const,
+        }),
+      })
+      .run(
+        Commands.SearchTelegram.make({
+          accountId: model.selectedAccountId,
+          query: trimmed,
+        }),
+      )
   },
   FoundChats: ($, { query, chats, messages }) => {
     if (query !== $.model.query.trim()) {
@@ -5539,6 +5566,12 @@ export const update = AppDef.update({
   },
   ChangedNetwork: $ => $.evolve({}).run(...reconnect($.model)),
   DismissedNotice: $ => $.evolve({ notice: '' }),
+  ClickedActionPage: ($, { accountId }) => {
+    const url = $.model.actionPages[accountId]
+    return url === undefined ? $ : $.run(Commands.OpenLink.make({ url }))
+  },
+  ClickedTryAgain: ($, { accountId }) =>
+    $.run(Commands.TryAgain.make({ accountId })),
   FailedAction: ($, { error }) => $.evolve({ error }),
   ClickedPinMessage: ($, { chatId, messageId, pinned }) => {
     const { model } = $
@@ -5636,6 +5669,7 @@ export const initialModel: Model = {
   replacedIds: [],
   connection: {},
   trouble: {},
+  actionPages: {},
   folders: {},
   pinnedBar: {},
   archiveOpen: false,

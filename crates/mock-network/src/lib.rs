@@ -99,6 +99,8 @@
 //! | `clock` | `{set?: unix, advance?: seconds}` | `{now}` |
 //! | `offline` | `{user: "b"\|"c", offline: bool}` | `{}` |
 //! | `lose_network` / `network_back` | `{account?}` | `{}`: A's connections dropped silently / back |
+//! | `require_action` | `{account?, text?, page?}` | `{}`: the network wants the person at `page` first; the account is paused |
+//! | `action_done` | `{account?}` | `{}`: they did it; the app finds out when it tries again |
 //! | `push` | `{account?, kind?: "wake"\|"message"\|"update", chat?}` | `{seq}`: makes a push now |
 //! | `pushes` | `{after?: seq, waitMs?}` | the pushes after `after` (waits up to `waitMs` for one) |
 //! | `file` | `{fileId}` | `{path, name, mime, size, sha256}` |
@@ -178,7 +180,7 @@ pub const PROTOCOL: &str = "\
 crm-chat mock network: control port (test only)
 POST /world/<op> or /peer/<b|elsewhere|c>/<op> with a JSON body; answers {\"ok\": ...} or {\"error\": ...}.
 chat: \"direct\" | {\"group\": t} | {\"channel\": t} | \"notes\" | {\"topic\": {\"forum\": f, \"topic\": t}} | {\"comments\": {\"channel\": c, \"post\": p}}
-world: reset settings state seed_history clock offline lose_network network_back push pushes file sample link membership login approve_qr end_session notices capabilities save shutdown
+world: reset settings state seed_history clock offline lose_network network_back require_action action_done push pushes file sample link membership login approve_qr end_session notices capabilities save shutdown
 peer: send send_mentioning_a send_media send_album send_sticker send_poll vote retract_vote close_poll forward reply edit delete react pin open_content read typing go_offline go_online push_to_a view chats change_chat approve_qr end_session
 login window: GET /login, GET /logged-in
 Full description: crates/mock-network/src/lib.rs and docs/plans/network-contract.md, \"The mock network\".

@@ -70,6 +70,9 @@ pub struct Chat {
 pub struct ChatPage {
     pub chats: Vec<Chat>,
     pub cursor: Option<String>,
+    /// Where the live session starts from to continue this list; the first
+    /// page names it.
+    pub position: Option<crate::resume::Position>,
 }
 
 /// What a message carries besides text.

@@ -29,6 +29,7 @@ import {
   LoadStart,
   LoadStickers,
   LogOut,
+  MoreChats,
   NetworkChanged,
   OpenContent,
   OpenLink,
@@ -776,6 +777,34 @@ test('ghost mode sends no read receipts and is kept', () => {
       )
     // Without ghost mode the newest messages would be marked read here.
     expect(pendingArgs(s, 'MarkRead')).toEqual([])
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the end of the list and a search ask Instagram for its older chats', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given({
+      ...signedIn,
+      accounts: [
+        ...signedIn.accounts,
+        { id: 'ig', title: 'Ann', network: 'instagram' as const, chats: [] },
+      ],
+    }).send(Message.ScrolledChatListEnd())
+    // Telegram has its whole list.
+    expect(pendingArgs(s, 'MoreChats')).toEqual([
+      { accountId: 'ig', all: false },
+    ])
+    s.resolve(MoreChats, quiet)
+      .send(Message.UpdatedQuery({ value: 'bob' }))
+      .send(Message.SearchPaused({ query: 'bob' }))
+    expect(pendingArgs(s, 'MoreChats')).toEqual([
+      { accountId: 'ig', all: true },
+    ])
+    s.resolve(MoreChats, quiet)
+    s.resolve(
+      SearchTelegram,
+      Message.FoundChats({ query: 'bob', chats: [], messages: [] }),
+    )
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

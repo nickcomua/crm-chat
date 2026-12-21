@@ -81,6 +81,12 @@ impl Client {
     /// waits for `READY` (populating Dialogs, Groups, Forums, Topics, and read states),
     /// and returns a live [`Client`].
     pub async fn open(session_dir: impl Into<PathBuf>) -> Result<Self> {
+        Self::open_at(gateway::DEFAULT_GATEWAY_URL, session_dir).await
+    }
+
+    /// [`open`](Self::open) with the Gateway at another address: a test's
+    /// own server.
+    pub(crate) async fn open_at(gateway: &str, session_dir: impl Into<PathBuf>) -> Result<Self> {
         let store = SessionStore::new(session_dir);
         let mut session = store.load().await?.ok_or_else(|| {
             Error::Unauthorized(format!(
@@ -94,7 +100,8 @@ impl Client {
         // The Gateway and REST share one session: a token READY rotates is
         // the one the next request sends.
         let state = Arc::new(RwLock::new(ClientStateCache::default()));
-        let gateway = gateway::spawn_gateway(
+        let gateway = gateway::spawn_gateway_at(
+            gateway,
             rest.clone(),
             store.clone(),
             Arc::clone(&state),
@@ -507,6 +514,20 @@ impl Client {
             return Err(Error::Gateway("client opened in REST-only mode".to_owned()));
         };
         Ok(gw.events.subscribe())
+    }
+
+    /// What Discord wants the person to do before the account goes on, as it
+    /// says so. Nothing but the Gateway's own frames goes out meanwhile.
+    pub fn asks(&self) -> tokio::sync::watch::Receiver<Option<String>> {
+        self.rest.asks()
+    }
+
+    /// Asks Discord anew whether it still does: [`asks`](Self::asks) changes
+    /// when it answers.
+    pub fn look(&self) {
+        if let Some(gw) = &self.gateway {
+            let _ = gw.commands.send(GatewayCommand::Look);
+        }
     }
 
     /// Returns the directory where this account's session is persisted.

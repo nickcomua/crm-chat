@@ -241,6 +241,28 @@ pub struct ReadyPayload {
     /// Base64-encoded `PreloadedUserSettings` protobuf, preserved for optional decoding.
     #[serde(default)]
     pub user_settings_proto: Option<String>,
+    /// What the person has to do before the account goes on
+    /// ([`required_action`]).
+    #[serde(default)]
+    pub required_action: serde_json::Value,
+}
+
+/// `USER_REQUIRED_ACTION_UPDATE`: null once nothing is required any more.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RequiredActionEvent {
+    #[serde(default)]
+    pub required_action: serde_json::Value,
+}
+
+/// Discord's name of a required action (`REQUIRE_VERIFIED_PHONE`, …). One in
+/// a shape not known here is still required.
+pub fn required_action(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(name) if name.is_empty() => None,
+        serde_json::Value::String(name) => Some(name.clone()),
+        _ => Some("unknown".to_owned()),
+    }
 }
 
 /// Private DM (`type: 1`) or group DM (`type: 3`) in `READY` or `GET /users/@me/channels`.
@@ -766,7 +788,10 @@ mod tests {
         assert_eq!(ready.guilds.len(), 1);
         assert_eq!(ready.guilds[0].display_name(), "Rust Lab");
         assert_eq!(ready.read_state.as_ref().unwrap().entries().len(), 1);
-        assert_eq!(ready.user_guild_settings.as_ref().unwrap().entries().len(), 1);
+        assert_eq!(
+            ready.user_guild_settings.as_ref().unwrap().entries().len(),
+            1
+        );
     }
 
     #[test]
@@ -828,7 +853,9 @@ mod tests {
                 channels: BTreeMap::new(),
             },
         };
-        assert!(serde_json::to_string(&legacy).unwrap().contains(r#""op":14"#));
+        assert!(serde_json::to_string(&legacy)
+            .unwrap()
+            .contains(r#""op":14"#));
 
         // Discord READY sends integer `0` for unset last_message_id in read_state entries.
         let rs: ReadStateField = serde_json::from_str(

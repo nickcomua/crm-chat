@@ -374,6 +374,8 @@ export const Message = UiSchema.TaggedEnum({
   PlayedViewerVideo: {},
   // The swipe from an open chat back to the list (on a phone).
   SwipedBack: {},
+  // The chat list's end is on screen.
+  ScrolledChatListEnd: {},
   // The chat list: archive, pinned, a row's context menu.
   ClickedArchive: {},
   OpenedChatMenu: { chatId: Schema.String, x: Schema.Number, y: Schema.Number },
@@ -481,6 +483,9 @@ export const Message = UiSchema.TaggedEnum({
   // The device's network changed (Wi-Fi to mobile data, say).
   ChangedNetwork: {},
   DismissedNotice: {},
+  // The line of an account that is not connected (accountTrouble.ts).
+  ClickedActionPage: { accountId: Schema.String },
+  ClickedTryAgain: { accountId: Schema.String },
   // Pinned messages: pin or unpin one, the bar's tap, and what loaded.
   ClickedPinMessage: {
     chatId: Schema.String,

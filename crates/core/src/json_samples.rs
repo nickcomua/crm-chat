@@ -638,7 +638,20 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
             "trouble",
             json(&crate::LiveEvent::Trouble {
                 text: "Messenger could not be reached.".to_owned(),
+                page: None,
             }),
+        ),
+        (
+            "action",
+            json(&[
+                crate::LiveEvent::Connection {
+                    state: crate::Connection::ActionRequired,
+                },
+                crate::LiveEvent::Trouble {
+                    text: "Discord wants a phone number.".to_owned(),
+                    page: Some("https://discord.com/channels/@me".to_owned()),
+                },
+            ]),
         ),
         ("decoded_upload", format!("{upload:?}")),
         ("decoded_new_poll", format!("{new_poll:?}")),
