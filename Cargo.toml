@@ -13,6 +13,7 @@ members = [
     "crates/network",
     "crates/mock-network",
     "crates/webpush",
+    "crates/chrome-net",
     "integration/networks",
     "integration/desktop",
 ]

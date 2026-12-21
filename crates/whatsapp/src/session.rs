@@ -48,8 +48,12 @@ async fn bot(
     events: Forward,
     pair_phone: Option<&str>,
 ) -> Result<Bot, Error> {
+    let http = crate::transport::ChromeHttpClient::new()
+        .map_err(|err| Error::Io(format!("HTTP client: {err}")))?;
     let mut builder = Bot::builder()
         .with_backend(backend)
+        .with_transport_factory(crate::transport::ChromeTransportFactory::new())
+        .with_http_client(http)
         .with_device_props(device_props())
         .with_presence_policy(crate::presence::POLICY)
         .with_event_handler(events);

@@ -18,6 +18,7 @@
 //! * a `Cookie:` header: `sessionid=…; csrftoken=…`.
 
 use serde::{Deserialize, Serialize};
+use crm_chat_chrome_net::wreq;
 use url::Url;
 
 use crate::Error;
@@ -313,9 +314,9 @@ impl CookieJar {
     }
 
     /// Applies every `Set-Cookie` of a response from `url`.
-    pub fn apply_response(&mut self, url: &Url, headers: &reqwest::header::HeaderMap) -> bool {
+    pub fn apply_response(&mut self, url: &Url, headers: &wreq::header::HeaderMap) -> bool {
         let mut changed = false;
-        for value in headers.get_all(reqwest::header::SET_COOKIE) {
+        for value in headers.get_all(wreq::header::SET_COOKIE) {
             if let Ok(text) = value.to_str() {
                 changed |= self.apply_set_cookie(url, text);
             }

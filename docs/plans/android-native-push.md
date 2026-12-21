@@ -130,7 +130,7 @@ Telegram alone has this.
   Firebase project (sender 760348033671, project `tmessages2`, in its
   `google-services.json`). Forks that keep that api_id get Telegram's FCM
   pushes this way.
-- **The owner's decision, 2026-12-20:** the Android app does as those forks
+- **The owner's decision, 2026-12-20:** (reversed on 2026-12-21, see "Live results") the Android app does as those forks
   do, and logs in to Telegram as api_id 4 (`web/src/telegramApp.ts`). The
   website and the desktop app keep our own api_id (705358).
 
@@ -356,13 +356,23 @@ Play Services 26.40.32, Android 17, Sunup 1.4.0 (the fork). Branch
   also hidden when that check fails). Telegram still answers
   `APP_PUSH_APIKEY_MISSING`, also in a new process. So Telegram seems to have
   no FCM key for api_id 4, and the reason for moving to it is gone.
-- **Next, for the owner to decide:** our own application (705358) with a
-  Firebase project of our own, its service account uploaded at
-  my.telegram.org, and the build naming that project's sender
-  (`CRM_CHAT_TELEGRAM_FCM_SENDER`). The Android app then logs in as 705358
-  again. It also ends the use of Telegram's own application id.
-- Whether Telegram's FCM reaches a token whose package is not
-  `org.telegram.messenger` is still open: no account took the token.
+- **Our own Firebase project instead** (the owner's decision, 2026-12-21;
+  AyuGram, exteraGram and NagramX have their own too). Project
+  `crm-chat-cb3deb`, sender 770957351588, with the Android app
+  `app.crmchat.android`. Telegram's key belongs to the service account
+  `telegram-push`, whose only permission is `cloudmessaging.messages.create`
+  (role `fcmSend`). FCM accepts it (`validate_only`). It is uploaded at
+  my.telegram.org for 705358, and is never committed. The Android app logs in
+  as 705358 again, so an account that moved to api_id 4 logs in again once
+  more (`cloneLogin`).
+- **It works with our own project.** After the key was uploaded and the
+  account logged in again as 705358 (`cloneLogin`, 02:51), `registerDevice`
+  took the token. With the app's process gone (swiped away, not
+  force-stopped) and Sunup stopped, one message from test account a came as
+  an FCM push: Play Services started the app for `FcmReceiver`, TDLib read
+  the push in 658 ms, and the notification showed the sender and the text.
+  The phone was awake and on power. Not tested: delivery in Doze (td#3721
+  reports normal priority, so delays) and after a reboot.
 - **UnifiedPush:** Sunup had been force-stopped in Settings (00:05:10)
   and stayed stopped, so nothing was listening for pushes. A stopped app
   gets no broadcasts until it is opened, not even the app's registrations.

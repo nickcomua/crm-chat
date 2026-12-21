@@ -1,3 +1,4 @@
+use crm_chat_chrome_net::wreq;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -22,7 +23,7 @@ pub struct CaptchaChallenge {
 #[derive(Debug, Error)]
 pub enum Error {
     #[error("HTTP transport error: {0}")]
-    Http(#[from] reqwest::Error),
+    Http(#[from] wreq::Error),
 
     #[error("Discord API error (HTTP {status}, code {code:?}): {message}")]
     Api {

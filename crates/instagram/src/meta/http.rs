@@ -9,7 +9,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use crm_chat_chrome_net::wreq::{
+    self,
+    header::{HeaderMap, HeaderName, HeaderValue},
+};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -151,32 +154,15 @@ pub enum Fetch {
 /// One account's HTTP client. Cheap to clone; clones share the cookie jar.
 #[derive(Clone)]
 pub struct Http {
-    client: reqwest::Client,
+    client: wreq::Client,
     jar: Arc<Mutex<CookieJar>>,
     identity: BrowserIdentity,
     origin: Url,
     changed: Arc<AtomicBool>,
 }
 
-/// The rustls configuration every connection uses: ring, Mozilla's roots.
-/// No aws-lc and no OpenSSL (TDLib brings its own), and no platform
-/// verifier to set up on Android.
-pub fn tls_config() -> rustls::ClientConfig {
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .with_safe_default_protocol_versions()
-        .expect("ring supports the default TLS versions")
-        .with_root_certificates(roots)
-        .with_no_client_auth()
-}
-
-/// For a WebSocket: the upgrade is an HTTP/1.1 request.
-pub fn websocket_tls_config() -> Arc<rustls::ClientConfig> {
-    let mut config = tls_config();
-    config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Arc::new(config)
-}
+/// A WebSocket over the account's Chrome connection (`dgw.rs`).
+pub type WsStream = tokio_tungstenite::WebSocketStream<crm_chat_chrome_net::wreq::Upgraded>;
 
 /// A response's body and final URL.
 pub struct Response {
@@ -195,12 +181,10 @@ impl Response {
 impl Http {
     /// `origin` is the site the page lives on (`https://www.instagram.com`).
     pub fn new(jar: CookieJar, identity: BrowserIdentity, origin: Url) -> Result<Self, Error> {
-        let mut tls = tls_config();
-        // Chrome offers HTTP/2 first.
-        tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-        let client = reqwest::Client::builder()
-            .tls_backend_preconfigured(tls)
-            .redirect(reqwest::redirect::Policy::none())
+        // BoringSSL with the TLS and HTTP/2 fingerprint of the Chrome the
+        // identity names (`crm-chat-chrome-net`).
+        let client = crm_chat_chrome_net::client_builder(&identity.user_agent)
+            .redirect(wreq::redirect::Policy::none())
             .connect_timeout(std::time::Duration::from_secs(20))
             .timeout(std::time::Duration::from_secs(120))
             .build()
@@ -304,7 +288,7 @@ impl Http {
     /// ten redirects by hand, so cookies set on the way are kept too.
     pub async fn send(
         &self,
-        method: reqwest::Method,
+        method: wreq::Method,
         url: Url,
         fetch: Fetch,
         extra: &[(&str, String)],
@@ -325,7 +309,7 @@ impl Http {
             }
             let mut request = self
                 .client
-                .request(method.clone(), url.clone())
+                .request(method.clone(), url.as_str())
                 .headers(headers);
             request = match body.take() {
                 Some(Body::Form(pairs)) => {
@@ -367,10 +351,10 @@ impl Http {
                 url = url
                     .join(location)
                     .map_err(|e| Error::Http(format!("{url}: bad redirect {location}: {e}")))?;
-                if status != reqwest::StatusCode::TEMPORARY_REDIRECT
-                    && status != reqwest::StatusCode::PERMANENT_REDIRECT
+                if status != wreq::StatusCode::TEMPORARY_REDIRECT
+                    && status != wreq::StatusCode::PERMANENT_REDIRECT
                 {
-                    method = reqwest::Method::GET;
+                    method = wreq::Method::GET;
                 }
                 continue;
             }
@@ -391,7 +375,7 @@ impl Http {
     }
 
     pub async fn get(&self, url: Url, fetch: Fetch) -> Result<Response, Error> {
-        self.send(reqwest::Method::GET, url, fetch, &[], None).await
+        self.send(wreq::Method::GET, url, fetch, &[], None).await
     }
 }
 
@@ -399,7 +383,7 @@ impl Http {
 pub enum Body {
     Form(Vec<(String, String)>),
     Bytes { content_type: String, data: Vec<u8> },
-    Multipart(reqwest::multipart::Form),
+    Multipart(wreq::multipart::Form),
 }
 
 #[cfg(test)]

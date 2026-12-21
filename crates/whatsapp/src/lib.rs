@@ -30,6 +30,7 @@ mod presence;
 mod progress;
 mod push;
 pub mod qr;
+mod transport;
 mod session;
 mod store;
 mod view;

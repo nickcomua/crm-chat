@@ -1,4 +1,4 @@
-//! Discord REST API v9 client over `reqwest` (`rustls` + `ring`) with official web headers,
+//! Discord REST API v9 client over `wreq` (BoringSSL as Chrome, `crate::tls`) with official web headers,
 //! cookie persistence, per-route rate-limit buckets, 2-step GCS attachment uploads, and CDN
 //! URL refresh.
 
@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, SET_COOKIE};
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
-use reqwest::{Method, Response, StatusCode};
+use crm_chat_chrome_net::wreq::{self, Method, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use tokio::sync::Mutex;
@@ -44,10 +44,10 @@ struct RateLimitState {
 /// Asynchronous HTTP client for Discord's REST API v9.
 #[derive(Clone)]
 pub struct RestClient {
-    http: reqwest::Client,
+    http: wreq::Client,
     /// Separate bare client for pre-signed Google Cloud Storage `PUT`s and CDN downloads
     /// (must not carry Discord `Authorization` or `X-Super-Properties` headers).
-    raw_http: reqwest::Client,
+    raw_http: wreq::Client,
     session: Arc<Mutex<Option<Session>>>,
     preauth_cookies: Arc<Mutex<BTreeMap<String, String>>>,
     preauth_fingerprint: Arc<Mutex<Option<String>>>,
@@ -64,8 +64,9 @@ pub struct RestClient {
 impl RestClient {
     /// Creates an unauthenticated REST client (used for login, build-number discovery, and probes).
     pub fn unauthenticated() -> Result<Self> {
-        let http = build_http_client()?;
-        let raw_http = build_http_client()?;
+        let user_agent = WebIdentity::default().user_agent;
+        let http = build_http_client(&user_agent)?;
+        let raw_http = build_http_client(&user_agent)?;
         Ok(Self {
             http,
             raw_http,
@@ -86,8 +87,8 @@ impl RestClient {
         let locale = session.locale.clone();
         let timezone = session.timezone.clone();
         let build_num = session.client_build_number;
-        let http = build_http_client()?;
-        let raw_http = build_http_client()?;
+        let http = build_http_client(&session.identity.user_agent)?;
+        let raw_http = build_http_client(&session.identity.user_agent)?;
         Ok(Self {
             http,
             raw_http,
@@ -1148,13 +1149,8 @@ impl RestClient {
     }
 }
 
-fn build_http_client() -> Result<reqwest::Client> {
-    let tls_config = tls::http_client_config();
-    reqwest::Client::builder()
-        .tls_backend_preconfigured(tls_config)
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(Error::Http)
+fn build_http_client(user_agent: &str) -> Result<wreq::Client> {
+    tls::http_client(user_agent)
 }
 
 /// Encodes a Unicode or custom (`name:id`) reaction emoji for Discord's URL path.

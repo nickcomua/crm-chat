@@ -563,7 +563,7 @@ impl Client {
     }
 }
 
-/// Runs unauthenticated connectivity checks against Discord using `rustls` (`ring`):
+/// Runs unauthenticated connectivity checks against Discord, over BoringSSL as Chrome:
 /// 1. Discovers current `client_build_number` from `https://discord.com/login` assets.
 /// 2. Calls `GET https://discord.com/api/v9/experiments` with official web headers.
 /// 3. Runs the anonymous Remote Auth v2 handshake (`hello -> init -> nonce_proof -> pending_remote_init`).

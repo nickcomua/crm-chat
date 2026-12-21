@@ -598,29 +598,28 @@ impl Client {
     }
 }
 
-/// Telegram for Android's application id, as its source publishes it
-/// (`BuildVars.java` in DrKLO/Telegram). Accounts logged in as it get
-/// FCM pushes from Telegram's own Firebase project, as Telegram's forks
-/// that keep its application id do (`docs/plans/android-native-push.md`).
-pub const TELEGRAM_ANDROID_API_ID: i32 = 4;
+/// This app's own Telegram application (my.telegram.org;
+/// `web/src/telegramApp.ts`).
+pub const OWN_API_ID: i32 = 705_358;
 
-/// The Firebase project (sender) Telegram sends Telegram for Android's
-/// pushes from: `project_number` in Telegram-Android's
-/// `google-services.json` (project `tmessages2`).
-pub const TELEGRAM_ANDROID_FCM_SENDER: &str = "760348033671";
+/// The app's own Firebase project (`crm-chat-cb3deb`): the project number
+/// Telegram sends that application's pushes from. The project's key is
+/// uploaded at my.telegram.org, under the application's push credentials
+/// (`docs/plans/android-native-push.md`).
+pub const OWN_FCM_SENDER: &str = "770957351588";
 
 /// The sender Telegram sends FCM from to accounts logged in as `api_id`:
-/// the build's own (`CRM_CHAT_TELEGRAM_FCM_SENDER`, for an application
-/// whose FCM credential Telegram set up), else Telegram's for Telegram for
-/// Android's id. `None`: Telegram has no FCM credential for the
-/// application, and the app gives Telegram a Web Push address instead.
+/// the build's own (`CRM_CHAT_TELEGRAM_FCM_SENDER`, for a build with
+/// another application), else this app's for its own id. `None`: Telegram
+/// has no FCM credential for the application that is known here, and the
+/// app gives Telegram a Web Push address instead.
 pub fn fcm_sender_for(api_id: Option<i32>) -> Option<&'static str> {
     if let Some(sender) =
         option_env!("CRM_CHAT_TELEGRAM_FCM_SENDER").filter(|sender| !sender.is_empty())
     {
         return Some(sender);
     }
-    (api_id == Some(TELEGRAM_ANDROID_API_ID)).then_some(TELEGRAM_ANDROID_FCM_SENDER)
+    (api_id == Some(OWN_API_ID)).then_some(OWN_FCM_SENDER)
 }
 
 /// What `registerDevice` is given for an address. An FCM token goes with
@@ -828,7 +827,7 @@ fn push_text(content: PushMessageContent) -> String {
 mod tests {
     use super::{
         account_with_receiver, device_token, fcm_sender_for, forgetting, record, saved_address,
-        PushAddress, RECEIVER_FILE, TELEGRAM_ANDROID_API_ID, TELEGRAM_ANDROID_FCM_SENDER,
+        PushAddress, OWN_API_ID, OWN_FCM_SENDER, RECEIVER_FILE,
     };
     use crate::Shared;
     use crm_chat_core::{FcmToken, WebPushAddress};
@@ -957,15 +956,12 @@ mod tests {
     }
 
     #[test]
-    fn telegram_sends_fcm_for_its_android_application_only() {
+    fn telegram_sends_fcm_for_our_own_application_only() {
         if option_env!("CRM_CHAT_TELEGRAM_FCM_SENDER").is_some_and(|sender| !sender.is_empty()) {
             return;
         }
-        assert_eq!(
-            fcm_sender_for(Some(TELEGRAM_ANDROID_API_ID)),
-            Some(TELEGRAM_ANDROID_FCM_SENDER)
-        );
-        assert_eq!(fcm_sender_for(Some(705_358)), None);
+        assert_eq!(fcm_sender_for(Some(OWN_API_ID)), Some(OWN_FCM_SENDER));
+        assert_eq!(fcm_sender_for(Some(4)), None);
         assert_eq!(fcm_sender_for(None), None);
     }
 

@@ -4,6 +4,7 @@
 //! (CAT); the answer is the device's number.
 
 use base64::Engine;
+use crm_chat_chrome_net::wreq;
 use serde::{Deserialize, Serialize};
 
 use super::store::DeviceState;
@@ -87,7 +88,7 @@ pub async fn register(
     .collect();
     let response = http
         .send(
-            reqwest::Method::POST,
+            wreq::Method::POST,
             url::Url::parse(REGISTRATION).expect("a fixed URL parses"),
             Fetch::CrossOrigin,
             &[],
