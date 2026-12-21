@@ -286,6 +286,11 @@ impl Network for Accounts {
         ]
     }
 
+    /// Instagram's web client sends a GIF as a file, not as a picture.
+    fn sticker_picture(&self) -> crm_chat_core::StickerSpec {
+        crm_chat_core::StickerSpec::STILL_PICTURE
+    }
+
     async fn set_push_address(&self, id: &str, address: Option<PushAddress>) -> Result<()> {
         Ok(Accounts::set_push_address(self, id, address).await?)
     }

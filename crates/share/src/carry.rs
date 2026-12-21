@@ -352,7 +352,7 @@ pub async fn sticker(target: &dyn Network, bytes: Vec<u8>, emoji: &str) -> Resul
     let own = target
         .sticker_spec()
         .filter(|_| target.sendable().contains(&MediaKind::Sticker));
-    let spec = own.unwrap_or(StickerSpec::PICTURE);
+    let spec = own.unwrap_or_else(|| target.sticker_picture());
     if target.sendable().is_empty() {
         return Err(Error::new(format!(
             "{} takes no stickers here.",

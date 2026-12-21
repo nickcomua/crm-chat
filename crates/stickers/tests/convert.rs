@@ -24,6 +24,8 @@ fn picture(bytes: &[u8]) -> image::RgbaImage {
         moving: StickerFormat::Png,
         moving_bytes: usize::MAX,
         side: 4096,
+        // Cut after the first: a moving one gives its middle picture.
+        longest: 1,
         ..StickerSpec::PICTURE
     };
     let png = convert(bytes, &still).unwrap();
@@ -83,6 +85,16 @@ fn a_moving_sticker_becomes_a_gif() {
         assert_eq!(format(&sticker.bytes), Some(StickerFormat::Gif));
         assert!(sticker.width <= 320 && sticker.height <= 320);
         shows_the_disc(&sticker);
+    }
+}
+
+#[test]
+fn a_moving_sticker_becomes_a_still_picture() {
+    for file in [tgs(), WEBM.to_vec(), WEBP.to_vec()] {
+        let sticker = convert(&file, &StickerSpec::STILL_PICTURE).unwrap();
+        assert_eq!(format(&sticker.bytes), Some(StickerFormat::Png));
+        assert_eq!(sticker.lasts, 0);
+        assert_eq!(picture(&sticker.bytes).width(), sticker.width);
     }
 }
 

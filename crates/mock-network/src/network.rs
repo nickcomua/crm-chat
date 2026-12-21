@@ -1038,6 +1038,13 @@ impl Network for MockNetwork {
         }
     }
 
+    fn sticker_picture(&self) -> StickerSpec {
+        match self.inner.pose {
+            crm_chat_core::Network::Instagram => StickerSpec::STILL_PICTURE,
+            _ => StickerSpec::PICTURE,
+        }
+    }
+
     fn sticker_spec(&self) -> Option<StickerSpec> {
         match self.inner.pose {
             crm_chat_core::Network::Telegram => Some(StickerSpec::TELEGRAM),

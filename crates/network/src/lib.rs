@@ -345,6 +345,11 @@ pub trait Network: MaybeSendSync {
         None
     }
 
+    /// The picture that goes in place of a sticker where there are none.
+    fn sticker_picture(&self) -> StickerSpec {
+        StickerSpec::PICTURE
+    }
+
     // Push and notifications (decision 6).
 
     /// Where the account's pushes go now; `None` forgets it. A network
