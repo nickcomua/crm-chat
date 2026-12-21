@@ -40,7 +40,7 @@ pub use push::{FcmToken, Notice, NoticeGroup, PushAddress, WebPushAddress};
 pub use rich::{BigEmoji, CustomEmoji, Entity, EntityKind};
 pub use schedule::{Schedule, SendOptions};
 pub use search::{FoundChat, FoundMessage};
-pub use stickers::{StickerItem, StickerPack};
+pub use stickers::{StickerFit, StickerFormat, StickerItem, StickerPack, StickerSpec};
 pub use threads::{CommentThread, ForumTopic, TopicInfo, TopicPage, TopicState};
 pub use typing::{Activity, ChatActivity};
 
