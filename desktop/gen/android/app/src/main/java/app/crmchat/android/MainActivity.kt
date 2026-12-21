@@ -215,10 +215,13 @@ class MainActivity : TauriActivity() {
    * The WebView keeps the page "visible" while the app is in the background
    * (no `visibilitychange`), so the app tells the page when it goes and
    * comes back (APP_EVENT in web/src/main.ts): the account's online status
-   * and the page's reconnecting after a while away follow it.
+   * and the page's reconnecting after a while away follow it. WhatsApp's
+   * client is told directly too, as a page that is loading, frozen or dead
+   * does not hear it.
    */
   override fun onStart() {
     super.onStart()
+    TelegramPush.shown(true)
     if (reloadOnStart) {
       reloadOnStart = false
       reloadPage()
@@ -230,6 +233,7 @@ class MainActivity : TauriActivity() {
 
   override fun onStop() {
     tellPage(false)
+    TelegramPush.shown(false)
     // Accounts added or logged out while the app was open.
     Pushes.sync(this)
     PushWork.refresh(this)

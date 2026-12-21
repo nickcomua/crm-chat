@@ -40,6 +40,8 @@ android {
             }
         }
         getByName("release") {
+            // The app itself, but debuggable (nix/android-app.nix, `inspectable`).
+            isDebuggable = providers.gradleProperty("crmChatInspectable").isPresent
             optimization {
                enable = true
             }
