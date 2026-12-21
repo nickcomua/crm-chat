@@ -77,6 +77,7 @@ import {
   selectionHeader,
 } from './overlays'
 import { playerSlot } from './player'
+import { sharingBar, sharingList } from './placesView'
 import { canCreatePoll, pollIcon } from './pollView'
 import { profilePanel } from './profileView'
 import { RecordButton, type RecordGesture, recordHint } from './recordButton'
@@ -1123,6 +1124,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
             ),
           connectionStatus(model, h),
           accountTroubles(model, tabNetwork(activeFolder(model)), h),
+          sharingList(model, h),
           h.div
             .class(
               `flex gap-[0.4rem] overflow-x-auto px-3 pt-[0.15rem] pb-[0.55rem] ${SIDE_SCROLL}${model.archiveOpen ? ' hidden' : ''}`,
@@ -1513,10 +1515,9 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                     // What Telegram deleted, kept here
                                     // (deletedView.ts).
                                     deletedMenuItem(chat.id, menuItemClass, h),
-                                    // Telegram takes polls in groups and
-                                    // Saved Messages (pollView.ts).
-                                    canCreatePoll(chat.kind) &&
-                                      canHere(model, 'polls')
+                                    // Where the network takes one
+                                    // (pollView.ts).
+                                    canCreatePoll(model, chat)
                                       ? h.button
                                           .key('create-poll')
                                           .class(menuItemClass)
@@ -1589,6 +1590,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                           .children('Loading older messages…')
                       : null,
                     slot('player', playerSlot(model, h)),
+                    slot('sharing', sharingBar(model, chat, h)),
                     slot('pinned', pinnedBar(model, chat, h)),
                     slot('search', chatSearchBar(model, chat, h)),
                     slot('thread', threadView(model, chat, face, h)),

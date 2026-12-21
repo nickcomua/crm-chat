@@ -36,6 +36,7 @@ import { type LinkAnswer, LinkSite } from './linkMedia'
 import type { LoginMethod } from './login'
 import { MessageDetails } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
+import { Contact, Location } from './places'
 import { Poll } from './poll'
 import { Schedule, type SendOptions, sendOptionsArg } from './sendOptions'
 import { wasmInvoke } from './telegramWasm'
@@ -282,6 +283,8 @@ export const TdMessage = Schema.Struct({
   thread: Schema.optional(Schema.String),
   comments: Schema.optional(Schema.Number),
   poll: Schema.optional(Poll),
+  location: Schema.optional(Location),
+  contacts: Schema.optional(Schema.Array(Contact)),
   scheduled: Schema.optional(Schedule),
   linkPreview: Schema.optional(LinkPreview),
   linkMedia: Schema.optional(LinkMedia),
@@ -290,7 +293,7 @@ export type TdMessage = typeof TdMessage.Type
 
 const decodeMessage = Schema.decodeUnknownOption(TdMessage)
 
-const messageOrFail = (value: unknown): TdMessage =>
+export const messageOrFail = (value: unknown): TdMessage =>
   Option.getOrThrowWith(decodeMessage(value), failed)
 
 /**
@@ -331,6 +334,10 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
   ...(message.thread === undefined ? {} : { thread: message.thread }),
   ...(message.comments === undefined ? {} : { comments: message.comments }),
   ...(message.poll === undefined ? {} : { poll: message.poll }),
+  ...(message.location === undefined ? {} : { location: message.location }),
+  ...(message.contacts === undefined || message.contacts.length === 0
+    ? {}
+    : { contacts: message.contacts }),
   ...(message.scheduled === undefined ? {} : { scheduled: message.scheduled }),
   ...(message.linkPreview === undefined
     ? {}
@@ -403,7 +410,7 @@ export const stopPoll = async (
   await accountCall(id, 'stop_poll', { chatId, messageId })
 }
 
-/** Sends a poll or a quiz (crates/telegram's `NewPoll`). */
+/** Sends a poll or a quiz (crates/core's `NewPoll`). */
 export const sendPoll = async (
   id: string,
   chatId: string,
@@ -413,6 +420,7 @@ export const sendPoll = async (
     readonly anonymous: boolean
     readonly multiple: boolean
     readonly quiz: boolean
+    readonly duration: number
     readonly correct?: number | undefined
     readonly explanation?: string | undefined
   },
@@ -682,10 +690,11 @@ export const customEmoji = async (
 
 /**
  * Opens a link outside the page: the Android app's browser, the desktop's
- * (`open_link`), or a new tab. Only web, mail and phone links.
+ * (`open_link`), or a new tab. Only web, mail and phone links, and a point
+ * for the phone's maps app (`geo:`).
  */
 export const openLink = async (url: string): Promise<void> => {
-  if (!/^(https?:|mailto:|tel:)/i.test(url)) {
+  if (!/^(https?:|mailto:|tel:|geo:)/i.test(url)) {
     return
   }
   const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
@@ -1685,6 +1694,20 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
           ]
         : []
     }
+    case 'Location':
+      // A live location moved or ended (places.rs).
+      return typeof chatId === 'string' &&
+        typeof value['messageId'] === 'string'
+        ? Option.toArray(
+            Schema.decodeUnknownOption(Location)(value['location']),
+          ).map(location =>
+            LiveEvent.Location({
+              chatId,
+              messageId: String(value['messageId']),
+              location,
+            }),
+          )
+        : []
     case 'Deleted': {
       const ids = value['messageIds']
       const kept = value['kept']

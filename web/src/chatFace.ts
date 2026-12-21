@@ -5,6 +5,7 @@ import { UiSchema } from 'effect/ui'
 
 import { ChatActivity } from './activity'
 import type { ChatKind } from './generated/core'
+import { Contact, Location } from './places'
 import { Poll } from './poll'
 import { Schedule } from './sendOptions'
 
@@ -208,6 +209,9 @@ export const ChatLine = Schema.Struct({
   comments: Schema.optional(Schema.Number),
   // A poll or quiz (poll.ts); `text` is its question.
   poll: Schema.optional(Poll),
+  // A shared place and contacts (places.ts); `text` is their line for lists.
+  location: Schema.optional(Location),
+  contacts: Schema.optional(Schema.Array(Contact)),
   // A scheduled message: when it goes out. Never in the thread.
   scheduled: Schema.optional(Schedule),
   // The card Telegram shows for a link in the text.
@@ -572,6 +576,12 @@ export const LiveEvent = UiSchema.TaggedEnum({
     poll: Schema.optional(Poll),
     // Telegram often adds a link's preview after the message arrives.
     linkPreview: Schema.optional(LinkPreview),
+  },
+  // A live location moved or ended (places.ts).
+  Location: {
+    chatId: Schema.String,
+    messageId: Schema.String,
+    location: Location,
   },
   // `kept`: of those, the ones this client keeps, marked deleted.
   Deleted: {

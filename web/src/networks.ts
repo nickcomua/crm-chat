@@ -46,6 +46,13 @@ export const networkName: Readonly<Record<Network, string>> = {
 export const FEATURES = [
   // Create poll.
   'polls',
+  // Locations as the network's own; elsewhere a map link is sent as text.
+  'locations',
+  // Sharing where this device is, live, for a time.
+  'liveLocations',
+  // The network's contact list, and contacts as its own; elsewhere the
+  // name and number are sent as text.
+  'contacts',
   // The composer's Stickers tab.
   'stickers',
   // Schedule message, and a chat's scheduled messages.
@@ -105,6 +112,9 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // marking chats unread. Next: polls, stickers, autoDelete (disappearing
   // messages), ghost (read receipts).
   whatsapp: [
+    'polls',
+    'locations',
+    'contacts',
     'voice',
     'savedMessages',
     'mute',
@@ -119,7 +129,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   messenger: ['voice'],
   // Discord: voice messages (the page's Opus in Ogg, sent as Discord's
   // voice message). Next: mute, markUnread, pinChats, stickers, polls.
-  discord: ['voice'],
+  discord: ['polls', 'voice'],
   // TikTok: text, replies and reactions. The client cannot send photos,
   // videos, files or voice messages yet: the shell says so
   // (crates/tiktok/src/page.rs). Next: those, then mute, pinChats, stickers.

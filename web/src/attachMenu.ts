@@ -30,7 +30,8 @@ import type { Chat } from './generated/core'
 import { attachIcon, fileIcon, photoIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
-import { canHere } from './networks'
+import { contactIcon, hasContacts, openContactPicker } from './contactsView'
+import { locationIcon, openLocationPicker } from './placesView'
 import { canCreatePoll, pollIcon, pollUpdates } from './pollView'
 
 type Step = Component.Step<Model, Message, never>
@@ -72,13 +73,25 @@ const ENTRIES: Partial<Record<AttachKey, AttachEntry>> = {
   poll: {
     label: 'Poll',
     icon: h => pollIcon(h),
-    shows: (model, chat) => canCreatePoll(chat.kind) && canHere(model, 'polls'),
+    shows: (model, chat) => canCreatePoll(model, chat),
     run: $ => pollUpdates.ClickedCreatePoll($),
   },
 
-  // location
+  // Every network: one without locations of its own gets a map link, and
+  // one without contacts the name and number, as text (desktop/src/dispatch.rs).
+  location: {
+    label: 'Location',
+    icon: h => locationIcon(h),
+    run: $ => openLocationPicker($),
+  },
 
-  // contact
+  contact: {
+    label: 'Contact',
+    icon: h => contactIcon(h),
+    // Hidden where there is no list to pick from.
+    shows: (model, chat) => hasContacts(model, chat.id),
+    run: $ => openContactPicker($),
+  },
 
   // sticker
 }

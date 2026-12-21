@@ -40,6 +40,8 @@ import { albumCell, mediaBubble, mediaLayout } from './mediaView'
 import { Message } from './message'
 import { selectedNetwork } from './networks'
 import type { Poll } from './poll'
+import { contactsView } from './contactsView'
+import { locationView } from './placesView'
 import { pollView } from './pollView'
 import { customEmojiView, emojiText, richText } from './richText'
 import { commentsBar } from './topicsView'
@@ -606,6 +608,23 @@ const pollBubble = (
   tail ? messageTail(line.mine, h) : null,
 ]
 
+/** A place's or contacts' bubble content (placesView.ts, contactsView.ts). */
+const cardBubble = (
+  model: Model,
+  chat: Chat,
+  line: ChatLine,
+  card: View.Input<Message>,
+  first: boolean,
+  tail: boolean,
+  h: Html.H<Message>,
+): ReadonlyArray<View.Input<Message>> => [
+  ...headerOf(chat, line, first, h),
+  card,
+  timeOf(model, chat.id, line, h),
+  reactionsRow(model, chat.id, line, h),
+  tail ? messageTail(line.mine, h) : null,
+]
+
 /** A text message's bubble content. */
 const textBubble = (
   model: Model,
@@ -829,9 +848,29 @@ const rowView = (
         ]
       : line.poll !== undefined
         ? pollBubble(model, chat, line, line.poll, first, tail, h)
-        : bigEmoji(line)
-          ? bigEmojiBubble(model, chat, line, h)
-          : textBubble(model, chat, line, first, tail, h)
+        : line.location !== undefined
+          ? cardBubble(
+              model,
+              chat,
+              line,
+              locationView(model, chat.id, line, line.location, h),
+              first,
+              tail,
+              h,
+            )
+          : line.contacts !== undefined
+            ? cardBubble(
+                model,
+                chat,
+                line,
+                contactsView(model, line.contacts, h),
+                first,
+                tail,
+                h,
+              )
+            : bigEmoji(line)
+              ? bigEmojiBubble(model, chat, line, h)
+              : textBubble(model, chat, line, first, tail, h)
   const bubble = h.div
     .class(
       bubbleClass(
