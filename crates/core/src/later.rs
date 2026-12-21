@@ -88,7 +88,9 @@ pub enum LaterChange {
         at: i64,
     },
     /// Takes a reminder off the list, fired or not.
-    Forget { id: String },
+    Forget {
+        id: String,
+    },
     Snooze {
         account: String,
         chat_id: String,
@@ -97,11 +99,18 @@ pub enum LaterChange {
         until: Option<i64>,
         newest: i64,
     },
-    Unsnooze { chat_id: String },
+    Unsnooze {
+        chat_id: String,
+    },
     /// Someone else's message in a chat, with its date.
-    Arrived { chat_id: String, date: i64 },
+    Arrived {
+        chat_id: String,
+        date: i64,
+    },
     /// The account was logged out: nothing of it stays on this device.
-    LoggedOut { account: String },
+    LoggedOut {
+        account: String,
+    },
 }
 
 impl Later {
@@ -345,7 +354,12 @@ mod tests {
         assert_eq!(later.reminders.len(), 2);
         assert_eq!(later.next_reminder(), Some(NOW + 60));
         later
-            .apply(LaterChange::Forget { id: due[0].id.clone() }, NOW + 40)
+            .apply(
+                LaterChange::Forget {
+                    id: due[0].id.clone(),
+                },
+                NOW + 40,
+            )
             .expect("forgets");
         assert_eq!(later.reminders.len(), 1);
     }
@@ -411,7 +425,12 @@ mod tests {
             snooze("b:1", None),
         ]);
         later
-            .apply(LaterChange::LoggedOut { account: "a".into() }, NOW)
+            .apply(
+                LaterChange::LoggedOut {
+                    account: "a".into(),
+                },
+                NOW,
+            )
             .expect("applies");
         assert_eq!(later.reminders.len(), 1);
         assert_eq!(later.reminders[0].chat_id, "b:1");
