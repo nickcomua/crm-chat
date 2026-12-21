@@ -943,6 +943,7 @@ pub async fn creates_poll(w: &mut World, a: Args) -> Result<()> {
         quiz: false,
         correct: None,
         explanation: String::new(),
+        duration: 0,
     };
     polls
         .send_poll(&w.aid, &chat, &poll, &SendOptions::default())

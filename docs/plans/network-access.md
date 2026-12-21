@@ -63,6 +63,15 @@ by them:
   Telegram is blocked) are TDLib's code, not ours. They are dealt with in
   TDLib's build (`docs/plans/tdlib.md`).
 
+- **Maps, in every shell.** `https://tiles.openfreemap.org` (OpenFreeMap:
+  OpenStreetMap data, no key, no account), for the style, tiles, glyphs and
+  sprites MapLibre draws (`web/src/map.ts`). It is asked only after a tap:
+  Location in the attach menu, or a location's card. The host then learns
+  the device's address and which area is looked at, not the account, the
+  chat or the message. A card in the thread is drawn by the page and asks
+  no one, and MapLibre itself is not loaded before a map opens. "Open in
+  maps app" gives the point to the app the person picks.
+
 ## Hosts by network
 
 **To fill in.** Each network's hosts are listed here when its client lands,
@@ -239,8 +248,8 @@ network with no entry contacts nothing.
     sticker is Lottie JSON, and Lottie loads any image, font or "footage" URL
     the file names. These directives keep a crafted sticker from reaching
     another host.
-  - The apps' policy also sets `worker-src 'none'` (they run no worker) and
-    drops `'wasm-unsafe-eval'` (they run no wasm).
+  - The apps' policy also sets `worker-src 'self'` (MapLibre's worker, a
+    file of the app's own; no `blob:`) and drops `'wasm-unsafe-eval'` (they run no wasm).
 - **A worker gets its own policy.** A same-origin worker gets its policy from
   its own response headers, not from the page's `<meta>` (CSP 3; checked in
   Chromium). GitHub Pages sends no such header. So the page's policy does
