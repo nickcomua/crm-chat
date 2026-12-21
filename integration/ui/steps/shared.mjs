@@ -474,7 +474,7 @@ export const shared = [
       await w.chatList()
       await w.open(a.chat(0))
       await scrollToNewest(w)
-      await delay(800)
+      await w.calm(800)
       await w.back()
     },
   ],
@@ -483,7 +483,7 @@ export const shared = [
     async (w, a) => {
       await w.ensureShell()
       await w.open(a.chat(0))
-      await delay(800)
+      await w.calm(800)
       await w.back()
     },
   ],
@@ -1782,7 +1782,7 @@ export const sendKind = async (w, kind, chat, megabytes) => {
   await w.page.getByLabel('Attach').setInputFiles(file.path)
   // The page may ask how to send it (a preview with Send).
   const send = w.page.getByRole('dialog').getByRole('button', { name: /^Send/ })
-  await delay(500)
+  await w.calm(500)
   if ((await send.count()) > 0) await send.first().click()
   w.actionDone = Date.now()
 }
@@ -1837,7 +1837,7 @@ const recordVoice = async (w, chat, seconds) => {
 const pinMessage = async (w, msg, on) => {
   await messageAction(w, msg, on ? 'Pin' : 'Unpin')
   const confirm = w.page.getByRole('dialog').getByRole('button', { name: on ? /^Pin/ : /^Unpin/ })
-  await delay(300)
+  await w.calm(300)
   if ((await confirm.count()) > 0) await confirm.first().click()
 }
 
@@ -1871,7 +1871,7 @@ const pollAction = async (w, question, name, confirm = false) => {
   await w.choose(name)
   if (confirm) {
     const button = w.page.getByRole('dialog').getByRole('button', { name: new RegExp(`^${escapeRe(name.split(' ')[0])}`) })
-    await delay(300)
+    await w.calm(300)
     if ((await button.count()) > 0) await button.first().click()
   }
 }
@@ -1910,7 +1910,7 @@ const scheduledAction = async (w, text, name) => {
   const row = w.page.getByRole('dialog', { name: /Scheduled/ }).locator('li, [role=listitem]').filter({ hasText: text }).first()
   await row.getByRole('button', { name, exact: true }).click()
   const confirm = w.page.getByRole('dialog').getByRole('button', { name: new RegExp(`^${name}`) })
-  await delay(300)
+  await w.calm(300)
   if (name === 'Delete' && (await confirm.count()) > 1) await confirm.last().click()
 }
 
@@ -1935,7 +1935,7 @@ const scheduledList = async (w, chat, bound, test) => {
 const closeDialogs = async w => {
   for (let tries = 0; tries < 3 && (await w.page.locator('[role=dialog]').count()) > 0; tries += 1) {
     await w.page.press('Escape')
-    await delay(300)
+    await w.calm(300)
   }
 }
 
@@ -1948,7 +1948,7 @@ const stickerPack = async (w, pack, add) => {
   await w.messageMenu(sticker.id)
   await w.choose('View sticker pack')
   await w.page.getByRole('button', { name: add ? /^Add \d+ stickers$/ : /^Remove \d+ stickers$/ }).click()
-  await delay(500)
+  await w.calm(500)
   await closeDialogs(w)
   void pack
 }

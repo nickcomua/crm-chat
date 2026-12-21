@@ -7,7 +7,13 @@
 // elsewhere" and the third account driven over the mock's control port.
 //
 // Environment:
-//   CRM_CHAT_SHELL         desktop (default), web, android
+//   CRM_CHAT_SHELL         desktop (default); android; or the website in a
+//                          browser, the mock's app behind it (bridge.mjs):
+//                          web, web-phone (a phone's screen and finger) or
+//                          chrome-android (Chrome on a phone)
+//   CRM_CHAT_WEBSITE, CHROMIUM
+//                          the browser shells' site and browser; the phone's
+//                          settings are chromeFromEnv's (driver.mjs)
 //   CRM_CHAT_DESKTOP_APP, CRM_CHAT_WEBDRIVER, CRM_CHAT_XVFB,
 //   CRM_CHAT_PULSEAUDIO    the desktop shell (driver.mjs)
 //   CRM_CHAT_MOCK_HOST     the mock's standalone host (crm-chat-mock-network)
@@ -38,7 +44,10 @@ const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(process.argv[2] ?? join(here, '../..'))
 const shell = process.env.CRM_CHAT_SHELL ?? 'desktop'
 const pose = process.env.CRM_CHAT_MOCK_AS ?? 'telegram'
-const jobs = Math.max(1, Number(process.env.CRM_CHAT_UI_JOBS ?? 3))
+// A phone shows one tab at a time.
+const jobs = shell === 'chrome-android' ? 1 : Math.max(1, Number(process.env.CRM_CHAT_UI_JOBS ?? 3))
+// What the scenarios' tags and the steps call the website in any browser.
+const family = ['web-phone', 'chrome-android'].includes(shell) ? 'web' : shell
 const only = (process.env.CRM_CHAT_UI_ONLY ?? '').split(',').map(s => s.trim()).filter(Boolean)
 const work = process.env.CRM_CHAT_UI_WORK ?? (await mkdtemp(join(tmpdir(), 'crm-ui-')))
 const shots = process.env.CRM_CHAT_UI_SHOTS ?? join(work, 'shots')
@@ -104,9 +113,11 @@ for (const { name: file, feature } of loadFeatures(root)) {
     const shells = scenario.tags.filter(tag => tag.startsWith('shell:')).map(tag => tag.slice('shell:'.length))
     const lacking = needs.filter(need => !has.has(need))
     const skip =
-      shell === 'web'
-        ? "the mock is not wired into the web shell yet (docs/plans/network-contract.md, \"The web shell\")"
-        : shells.length > 0 && !shells.includes(shell)
+      // The website's own client, its storage and its downloads: the mock
+      // stands behind the page in the app's place, so they are not there.
+      family === 'web' && shells.length === 1 && shells[0] === 'web'
+        ? "the website's own client is not used with the mock (bridge.mjs); the live scenarios cover it"
+        : shells.length > 0 && !shells.includes(family)
           ? `runs on ${shells.join(', ')} only`
           : lacking.length > 0
             ? lacking.map(need => `@needs:${need}: ${missing.get(need) ?? 'the mock lacks it'}`).join('; ')

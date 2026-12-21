@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { openShell } from '../driver.mjs'
+import { openBridged } from './bridge.mjs'
 import { Control, Host } from './mock.mjs'
 import { mockChat } from './sentence.mjs'
 
@@ -187,7 +188,9 @@ const readPageText = () => document.body.innerText
 export class World {
   /**
    * `options`: `{ shell: 'desktop' | 'web' | 'android', profile, port,
-   * host (the mock host binary), shellOptions (driver.openShell's) }`.
+   * host (the mock host binary), shellOptions (driver.openShell's), browser
+   * (for 'web': `{ target, options }`, the browser shell in front of the
+   * app that shellOptions start, bridge.mjs) }`.
    */
   constructor(options) {
     this.options = options
@@ -222,9 +225,6 @@ export class World {
   /** The shell, started (or started again) when it is not running. */
   async ensureShell() {
     if (this.shell !== undefined && this.running) return this.shell
-    if (this.options.shell === 'web') {
-      throw new Skip('the web shell cannot run the mock network yet (docs/plans/network-contract.md, "The UI half")')
-    }
     await this.host.stop()
     // The app gets the mock's port and world from its environment
     // (desktop/src/mock.rs); the driver hands the app its own environment.
@@ -239,7 +239,8 @@ export class World {
     for (let attempt = 1; ; attempt += 1) {
       try {
         if (this.shell === undefined) {
-          this.shell = await openShell(this.options.shell, this.options.shellOptions)
+          const { shell, shellOptions, browser } = this.options
+          this.shell = browser === undefined ? await openShell(shell, shellOptions) : await openBridged(browser.target, browser.options, shellOptions)
         } else {
           await this.shell.launch()
         }
@@ -399,7 +400,7 @@ export class World {
     const title = this.titleOf(chat)
     const index = async () => (await this.rows()).findIndex(row => row.title === title)
     if ((await index()) < 0) {
-      await delay(1000)
+      await this.calm(1000)
       if ((await index()) < 0) {
         if (await this.inArchive()) await this.leaveArchive()
         else await this.openArchive()
@@ -421,6 +422,24 @@ export class World {
     await this.page.locator('.chat-row').filter({ has: titled }).first().click()
   }
 
+  /**
+   * Waits until what was just done to the page is over and shown: the
+   * Commands the app issued for it, and the next frames. A page built
+   * without the inspector cannot say, and gets `ms`.
+   */
+  async calm(ms) {
+    this.inspected ??= await this.page.inspected()
+    if (!this.inspected) return delay(ms)
+    await this.page.settled(0, 3_000)
+    await this.page.evaluate(
+      () =>
+        new Promise(resolve => {
+          setTimeout(resolve, 500)
+          requestAnimationFrame(() => requestAnimationFrame(resolve))
+        }),
+    )
+  }
+
   /** Back to the chat list. */
   async back() {
     for (let tries = 0; tries < 4 && (await this.openTitle()) !== undefined; tries += 1) {
@@ -438,7 +457,7 @@ export class World {
       } else {
         await this.page.press('Escape')
       }
-      await delay(300)
+      await this.calm(300)
     }
     this.openChat = undefined
   }

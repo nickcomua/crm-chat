@@ -393,7 +393,19 @@ export const uiOnly = [
       'the first result',
     )
   }],
-  [/^A swipes (left on "([^"]*)"|right on the chat)$/u, skipOn(['desktop'], 'the desktop shell has no touch input')],
+  [/^A swipes (left on "([^"]*)"|right on the chat)$/u, async (w, a) => {
+    if (!w.page.touch) throw new Skip('no touch screen in this shell')
+    const text = a.text(1)
+    if (text !== '') {
+      const box = await w.bubbleLocator((await bubbleWhere(w, m => m.text === text)).id).locator('.tg-bubble').first().boundingBox()
+      const y = box.y + box.height / 2
+      await w.page.swipe(box.x + box.width - 10, y, box.x + box.width - 140, y)
+      return
+    }
+    const pane = await w.page.locator('.tg-open-chat').boundingBox()
+    const y = pane.y + pane.height / 2
+    await w.page.swipe(pane.x + pane.width * 0.15, y, pane.x + pane.width * 0.9, y)
+  }],
   [/^the profile is closed$/u, async w => eventually(DEFAULT, async () => (await w.page.getByRole('complementary', { name: 'Profile' }).count()) === 0, 'the profile is closed')],
   [/^A opens the profile of the chat with B$/u, async w => (await w.open(B_ROW), w.page.getByRole('button', { name: 'Chat info' }).click())],
   [/^A opens the profile of A's own notes and chooses the chat with B$/u, async w => {
@@ -1070,14 +1082,31 @@ const photoScale = w =>
   w.page.locator('img.tg-viewer-media').evaluate(img => img.getBoundingClientRect().width / img.offsetWidth)
 
 const zoom = async (w, direction, gesture) => {
-  if (gesture === 'a pinch' || gesture === 'a double tap') {
-    if (w.options.shell !== 'android') throw new Skip('touch gestures need a touch screen')
+  if ((gesture === 'a pinch' || gesture === 'a double tap') && !w.page.touch) {
+    throw new Skip('touch gestures need a touch screen')
   }
   const box = await w.page.locator('img.tg-viewer-media').boundingBox()
   const x = box.x + box.width / 2
   const y = box.y + box.height / 2
   if (gesture === 'a double click') {
     await w.page.dblclickAt(x, y)
+    return
+  }
+  if (gesture === 'a pinch') {
+    const [narrow, wide] = [60, Math.min(260, box.width * 0.8)]
+    await w.page.pinch(x, y, ...(direction === 'in' ? [narrow, wide] : [wide, narrow]))
+    return
+  }
+  if (gesture === 'a double tap') {
+    const finger = await w.page.pointer('touch')
+    try {
+      for (let tap = 0; tap < 2; tap += 1) {
+        await finger.down(x, y)
+        await finger.up()
+      }
+    } finally {
+      await finger.close()
+    }
     return
   }
   if (gesture === 'Ctrl and the wheel') {

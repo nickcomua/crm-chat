@@ -1604,7 +1604,7 @@ try {
       if (plays && (await seek.count()) === 1) {
         // The controls fade while the video plays untouched: the mouse
         // moving over it shows them, or a tap on a phone.
-        const touch = page.target === 'android'
+        const touch = page.touch
         const controlsShown = () =>
           controls
             .evaluate(el => getComputedStyle(el).pointerEvents !== 'none', undefined, { timeout: 2_000 })
@@ -1895,7 +1895,7 @@ try {
       const keyBefore = await newestKey()
       const box = await videoButton.boundingBox()
       if (box !== null) {
-        const pointer = await page.pointer(page.target === 'android' ? 'touch' : 'mouse')
+        const pointer = await page.pointer(page.touch ? 'touch' : 'mouse')
         try {
           const x = box.x + box.width / 2
           const y = box.y + box.height / 2
@@ -3131,9 +3131,9 @@ try {
         }
 
         // A double tap on a phone, a double click elsewhere: in, and out.
-        const verb = page.target === 'android' ? 'tap' : 'click'
+        const verb = page.touch ? 'tap' : 'click'
         const doubleTap = async () => {
-          if (page.target === 'android') {
+          if (page.touch) {
             const finger = await page.pointer('touch')
             try {
               await finger.down(cx, cy)
@@ -3161,7 +3161,7 @@ try {
         await shot('27-zoom-double.png')
         check(`another double ${verb} zooms it back out`, await toggled(false), said(await zoomState()))
 
-        if (page.target !== 'android') {
+        if (!page.touch) {
           // Ctrl and the wheel, as a trackpad's pinch comes. The page notes
           // the wheel events it gets, to tell what the automation could not
           // send from what the app did not do.
@@ -3440,7 +3440,7 @@ try {
           return said !== undefined && near(fraction, said.at, 2)
         }
         const start = await time()
-        const pointer = await page.pointer(page.target === 'android' ? 'touch' : 'mouse')
+        const pointer = await page.pointer(page.touch ? 'touch' : 'mouse')
         let middle = false
         let far = false
         let stays = false

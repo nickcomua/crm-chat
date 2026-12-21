@@ -456,6 +456,7 @@ const freePort = () =>
 class Driver {
   constructor(target) {
     this.target = target
+    this.touch = false
     this.events = []
   }
 
@@ -487,6 +488,43 @@ class Driver {
   /** Page errors and console output since the shell opened. */
   async problems() {
     return this.events
+  }
+
+  /**
+   * One of the inspector's tools (Effect UI's devtools; its README lists
+   * them), in a page built with it (web/src/entry.inspect.ts). It reads the
+   * app's Model and its log of messages and Commands. It is for waiting,
+   * for checks of state and for telling why something failed; what a person
+   * does and sees goes through the page's elements.
+   */
+  async inspect(tool, input = {}) {
+    const answer = await this.evaluate(([name, given]) => globalThis.crmChatInspector.call(name, given), [tool, input])
+    if (answer?.isError === true) throw new Error(`inspector ${tool}: ${answer.error}`)
+    return answer
+  }
+
+  /** Whether the page was built with the inspector. */
+  inspected() {
+    return this.evaluate(() => globalThis.crmChatInspector !== undefined)
+  }
+
+  /** The part of the app's Model at `path` (keys from its root). */
+  model(...path) {
+    return this.inspect('get_state', { instance: 0, path: ['model', ...path] })
+  }
+
+  /** The newest entry of the app's log, to wait or look from. */
+  async mark() {
+    return (await this.inspect('list_entries', { limit: 1 })).rows[0]?.seq ?? 0
+  }
+
+  /**
+   * Waits until the Commands the app issued after `since` (a mark) have
+   * ended; what the page hears from the network all the time is a
+   * Subscription, no Command. Resolves to whether they did within `timeout`.
+   */
+  async settled(since = 0, timeout = 5_000) {
+    return (await this.inspect('wait', { since, timeout })).settled
   }
 }
 
@@ -560,8 +598,9 @@ class WebShell extends Driver {
   constructor(options) {
     super('web')
     this.options = options
-    // Whether a person here uses a finger: clicks are taps.
+    // Whether the screen takes fingers, and clicks are taps.
     this.touch = options.phone === true
+    this.taps = this.touch
   }
 
   async launch() {
@@ -609,10 +648,10 @@ class WebShell extends Driver {
       )
       // A long press sent through DevTools comes out as a tap: the browser
       // does not time it. The mouse's right button opens the same menu.
-      if (this.touch && action === 'click') await this.tap(x, y)
+      if (this.taps && action === 'click') await this.tap(x, y)
       else await this.clickAt(x, y, action === 'click' ? 'left' : 'right')
       // A click that left the page took its watch with it.
-      if (await this.run(landed(this.touch)).catch(() => true)) return
+      if (await this.run(landed(this.taps)).catch(() => true)) return
       if (Date.now() >= deadline) {
         throw new Error(`timed out after ${timeout}ms: the element moved away as it was clicked: ${JSON.stringify(chain).slice(0, 200)}`)
       }
@@ -955,6 +994,26 @@ class WebShell extends Driver {
   }
 }
 
+/** Runs adb; resolves to what it printed. */
+const runAdb = (adb, args) =>
+  new Promise((resolve, reject) => {
+    const child = spawn(adb, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+    let out = ''
+    let err = ''
+    child.stdout.on('data', chunk => {
+      out += chunk
+    })
+    child.stderr.on('data', chunk => {
+      err += chunk
+    })
+    child.on('error', reject)
+    child.on('close', code =>
+      code === 0
+        ? resolve(out)
+        : reject(new Error(`adb ${args.slice(0, 5).join(' ')} exited ${code}: ${err.trim()}`)),
+    )
+  })
+
 /**
  * The Android app's test build (.#android.debuggable) on the device adb
  * picks (ANDROID_SERIAL chooses one), driven over the WebView's DevTools
@@ -968,29 +1027,14 @@ class AndroidShell extends WebShell {
   constructor(options) {
     super(options)
     this.target = 'android'
-    // Presses are a mouse's here, as they always were; the scenarios' own
-    // gestures use a finger.
-    this.touch = false
+    // The scenarios' own gestures use a finger; clicks stay a mouse's here,
+    // as they always were.
+    this.touch = true
+    this.taps = false
   }
 
   adb(...args) {
-    return new Promise((resolve, reject) => {
-      const child = spawn(this.options.adb, args, { stdio: ['ignore', 'pipe', 'pipe'] })
-      let out = ''
-      let err = ''
-      child.stdout.on('data', chunk => {
-        out += chunk
-      })
-      child.stderr.on('data', chunk => {
-        err += chunk
-      })
-      child.on('error', reject)
-      child.on('close', code =>
-        code === 0
-          ? resolve(out)
-          : reject(new Error(`adb ${args.slice(0, 3).join(' ')} exited ${code}: ${err.trim()}`)),
-      )
-    })
+    return runAdb(this.options.adb, args)
   }
 
   async start() {
@@ -1098,11 +1142,10 @@ class AndroidShell extends WebShell {
     }
   }
 
-  /** The app's process ended and started again on the same data. */
-  async restart() {
+  /** Ends the app's process, keeping its data: `launch()` starts it again. */
+  async quit() {
     await this.disconnect()
     await this.adb('shell', 'am', 'force-stop', this.options.package)
-    await this.launch()
   }
 
   /**
@@ -1180,7 +1223,130 @@ class AndroidShell extends WebShell {
   }
 }
 
-// Bytes per piece of a file sent into the Android page (8 MB, as base64).
+/**
+ * Chrome on an Android device, over its DevTools socket, which adb forwards.
+ * It is a person's own browser: this opens one tab, uses that tab alone, and
+ * closes it. It never asks Chrome what other tabs there are. The site is
+ * served on this machine; `adb reverse` puts it on the phone's own
+ * 127.0.0.1, which browsers trust as they do https, so the page has its
+ * private file system, service worker and microphone.
+ *
+ * What it leaves behind: the page's address in Chrome's history. The page's
+ * storage (its origin's, a port of its own) is cleared, and the forwards made
+ * here are removed. Its microphone and camera are made up in the page.
+ */
+class ChromeShell extends WebShell {
+  constructor(options) {
+    super({ ...options, phone: true })
+    this.target = 'chrome-android'
+    this.forwards = []
+  }
+
+  adb(...args) {
+    return runAdb(this.options.adb, ['-s', this.options.device, ...args])
+  }
+
+  async start() {
+    const { adb, device, socket, app, url } = this.options
+    if (/:\d+$/.test(device)) await runAdb(adb, ['connect', device])
+    // A page on a sleeping phone draws nothing, so nothing would ever be
+    // still. Waking or unlocking it is the owner's to do.
+    const power = await this.adb('shell', 'dumpsys', 'power')
+    if (!/mWakefulness=Awake/.test(power)) throw new Error('the phone is asleep; wake it and unlock it first')
+    const windows = await this.adb('shell', 'dumpsys', 'window')
+    if (/(mDreamingLockscreen|isKeyguardShowing|mShowingLockscreen|keyguardShowing)=true/i.test(windows)) {
+      throw new Error('the phone is locked; unlock it first')
+    }
+    // Chrome in front, as it was: this opens no page.
+    await this.adb('shell', 'am', 'start', '-W', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', '-p', app)
+    const deadline = Date.now() + 20_000
+    while (!(await this.adb('shell', 'cat', '/proc/net/unix')).split('\n').some(line => line.endsWith(`@${socket}`))) {
+      if (Date.now() >= deadline) throw new Error(`${app} opened no DevTools socket (USB debugging lets it)`)
+      await delay(250)
+    }
+    const { hostname, port } = new URL(url)
+    if (['127.0.0.1', 'localhost'].includes(hostname)) {
+      await this.adb('reverse', `tcp:${port}`, `tcp:${port}`)
+      this.forwards.push(['reverse', '--remove', `tcp:${port}`])
+    }
+    const here = (await this.adb('forward', 'tcp:0', `localabstract:${socket}`)).trim()
+    this.forwards.push(['forward', '--remove', `tcp:${here}`])
+    const { webSocketDebuggerUrl } = await fetch(`http://127.0.0.1:${here}/json/version`).then(reply => reply.json())
+    this.connection = await connectSocket(webSocketDebuggerUrl)
+    await this.launch()
+  }
+
+  /** Our tab, opened on the page. */
+  async launch() {
+    const { url } = this.options
+    this.tab = (await this.connection.send('Target.createTarget', { url: 'about:blank' })).targetId
+    const { sessionId } = await this.connection.send('Target.attachToTarget', { targetId: this.tab, flatten: true })
+    await this.attach(this.connection, sessionId)
+    await this.page.addInitScript(MADE_UP_MEDIA)
+    await this.page.goto(url)
+  }
+
+  files(chain, value, timeout) {
+    return this.sendFiles(chain, value, timeout)
+  }
+
+  /** Closes our tab; the page's storage stays for the next `launch()`. */
+  async quit() {
+    const { tab } = this
+    this.tab = undefined
+    if (tab !== undefined) await this.connection.send('Target.closeTarget', { targetId: tab })
+  }
+
+  async download() {
+    throw new Error("a download would land in the phone's own Downloads")
+  }
+
+  async close() {
+    if (this.tab !== undefined) {
+      const { origin } = new URL(this.options.url)
+      await this.page.send('Storage.clearDataForOrigin', { origin, storageTypes: 'all' }).catch(() => undefined)
+    }
+    await this.quit().catch(() => undefined)
+    this.connection?.close()
+    for (const forward of this.forwards.splice(0)) await this.adb(...forward).catch(() => undefined)
+  }
+}
+
+// A tone for a microphone and a moving square for a camera, as Chromium's
+// fake devices give the web shell: the phone's own are its owner's.
+const MADE_UP_MEDIA = String.raw`
+if (navigator.mediaDevices !== undefined) {
+  navigator.mediaDevices.getUserMedia = async ({ audio, video }) => {
+    const tracks = []
+    if (audio) {
+      const context = new AudioContext()
+      await context.resume()
+      const tone = context.createOscillator()
+      const out = context.createMediaStreamDestination()
+      tone.connect(out)
+      tone.start()
+      tracks.push(...out.stream.getAudioTracks())
+    }
+    if (video) {
+      const canvas = Object.assign(document.createElement('canvas'), { width: 480, height: 480 })
+      const pen = canvas.getContext('2d')
+      let step = 0
+      const draw = () => {
+        pen.fillStyle = '#246'
+        pen.fillRect(0, 0, 480, 480)
+        pen.fillStyle = '#fc4'
+        pen.fillRect((step += 4) % 480, 200, 80, 80)
+      }
+      draw()
+      setInterval(draw, 40)
+      tracks.push(...canvas.captureStream(25).getVideoTracks())
+    }
+    return new MediaStream(tracks)
+  }
+}
+`
+
+// Bytes per piece of a file sent into a page on a phone (8 MB, as base64).
 const FILE_PIECE = 8 * 1024 * 1024
 
 const MIME = {
@@ -1831,17 +1997,20 @@ class DesktopShell extends Driver {
 }
 
 /**
- * Opens a shell: "web", "desktop" or "android".
+ * Opens a shell: "web", "desktop", "android" (the app) or "chrome-android"
+ * (the website in the phone's Chrome).
  *
  * web:     { url, profile, executable (Chromium), args?, permissions?,
  *            phone? (a phone's screen and finger), prepare?(page) (cdp.mjs's
  *            Page, before it loads the site) }
  * desktop: { home, app, webdriver, xvfb, pulseaudio, identifier }
  * android: { adb, package, activity, microphone? }
+ * chrome-android: { adb, device (adb's name for it), app (Chrome's package),
+ *            socket (its DevTools socket), url, prepare? }
  */
 export const openShell = async (target, options) => {
-  if (target === 'android') {
-    const shell = new AndroidShell(options)
+  if (target === 'android' || target === 'chrome-android') {
+    const shell = target === 'android' ? new AndroidShell(options) : new ChromeShell(options)
     try {
       await shell.start()
     } catch (error) {
@@ -1877,17 +2046,36 @@ const need = name => {
 }
 
 /**
+ * The phone whose Chrome runs the website, from the environment. It must be
+ * named: adb's own choice may be somebody's phone that is not for tests.
+ *
+ *   CRM_CHAT_CHROME_DEVICE   adb's serial, or <host>:<port> to connect to
+ *   CRM_CHAT_CHROME_APP      Chrome's package (com.android.chrome)
+ *   CRM_CHAT_CHROME_SOCKET   its DevTools socket (chrome_devtools_remote)
+ */
+export const chromeFromEnv = () => {
+  const device = process.env.CRM_CHAT_CHROME_DEVICE ?? ''
+  if (device === '') throw new Error('CRM_CHAT_CHROME_DEVICE must name the phone')
+  return {
+    adb: need('CRM_CHAT_ADB'),
+    device,
+    app: process.env.CRM_CHAT_CHROME_APP ?? 'com.android.chrome',
+    socket: process.env.CRM_CHAT_CHROME_SOCKET ?? 'chrome_devtools_remote',
+  }
+}
+
+/**
  * Records with the composer's record button as Telegram's is used: held
  * (past its hold time) until it records, then dragged up to lock it
  * hands-free and let go, so the recording goes on until its Send. A finger
- * on Android, the mouse elsewhere. `button` is the record button's locator.
+ * on a phone, the mouse elsewhere. `button` is the record button's locator.
  */
 export const holdAndLock = async (page, button) => {
   const box = await button.boundingBox()
   if (box === null) throw new Error('the record button is not on screen')
   const x = box.x + box.width / 2
   const y = box.y + box.height / 2
-  const pointer = await page.pointer(page.target === 'android' ? 'touch' : 'mouse')
+  const pointer = await page.pointer(page.touch ? 'touch' : 'mouse')
   try {
     await pointer.down(x, y)
     // Recording: the lock shows above the button while it is held. Input
@@ -1902,9 +2090,10 @@ export const holdAndLock = async (page, button) => {
 }
 
 /**
- * Opens the shell named by CRM_CHAT_SHELL ("web", the default, "desktop" or
- * "android") from the environment the flake apps set:
+ * Opens the shell named by CRM_CHAT_SHELL ("web", the default, "desktop",
+ * "android" or "chrome-android") from the environment the flake apps set:
  *
+ *   chrome-android  the site as for web, and chromeFromEnv's settings
  *   web      CRM_CHAT_WEB_URL (a running page), or CRM_CHAT_WEBSITE and
  *            CRM_CHAT_WEBSITE_SERVE (served here, under CRM_CHAT_WEBSITE_BASE);
  *            CHROMIUM; CRM_CHAT_CHROMIUM_NAME names it in the results
@@ -1941,10 +2130,10 @@ export const shellFromEnv = async ({ profile, web = {} }) => {
     })
     return { shell, label: 'android', close: () => shell.close() }
   }
-  if (target !== 'web') {
-    throw new Error(`CRM_CHAT_SHELL must be web, desktop or android, not ${target}`)
+  if (target !== 'web' && target !== 'chrome-android') {
+    throw new Error(`CRM_CHAT_SHELL must be web, desktop, android or chrome-android, not ${target}`)
   }
-  const executable = need('CHROMIUM')
+  const browser = target === 'web' ? { executable: need('CHROMIUM'), ...web } : chromeFromEnv()
   let url = process.env.CRM_CHAT_WEB_URL ?? ''
   let server
   if (url === '') {
@@ -1969,10 +2158,10 @@ export const shellFromEnv = async ({ profile, web = {} }) => {
     await Promise.race([up, exited])
   }
   try {
-    const shell = await openShell('web', { url, profile, executable, ...web })
+    const shell = await openShell(target, { url, profile, ...browser })
     return {
       shell,
-      label: process.env.CRM_CHAT_CHROMIUM_NAME ?? 'chromium',
+      label: process.env.CRM_CHAT_CHROMIUM_NAME ?? (target === 'web' ? 'chromium' : target),
       close: async () => {
         await shell.close()
         server?.kill('SIGTERM')
