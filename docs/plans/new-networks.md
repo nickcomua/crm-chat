@@ -4,7 +4,8 @@ The first three come first; [Slack, LinkedIn and X](#slack-linkedin-and-x)
 have their own part below.
 
 Status (2026-12-21): built and tested offline only. **No account of any of
-the three has been used, and none of the services has been contacted.**
+the three has been used, and nothing has been asked of the services**, but for
+Google's public Messages for web page and its script, read without an account.
 "Works" below means: against a fake of the service written for the tests,
 through the same contract the page uses. The app calls the three networks
 experimental ("Experimental: not yet tested with a real account") until a
@@ -14,7 +15,7 @@ real account has used them; the list is `EXPERIMENTAL` in
 | | Signal | Google Messages | Google Chat |
 |---|---|---|---|
 | Crate | `crates/signal` | `crates/gmessages` | `crates/gchat` |
-| Login | QR code, as a linked device | QR code, as Messages for web | Google's own page in our login window |
+| Login | QR code, as a linked device | Google's own page in our login window, then an emoji on the phone; a QR code as the older way | Google's own page in our login window |
 | In ordinary builds | **No** (licence, below) | Yes | Yes |
 | Older messages | No: only what comes after linking | Yes, from the phone | Yes, up to 1000 topics a chat |
 | Text, replies, reactions | Yes | Yes (replies in RCS chats only) | Yes; replies go into the thread in spaces with threads |
@@ -127,41 +128,103 @@ twice in quick succession: linking is rate limited.
 
 **Sources.** Read for protocol knowledge, not copied:
 [mautrix-gmessages](https://github.com/mautrix/gmessages) (AGPL-3.0, commit
-203ca86), including its `.proto` files. Our message definitions
-(`crates/gmessages/src/wire.rs`) are our own and hold only the fields used;
-field numbers are facts of the protocol. The API key in `relay.rs` is the one
-Messages for web carries in its page for everyone.
+203ca86, and 52217b0 for the login by Google account), including its `.proto`
+files; its [login page](https://docs.mau.fi/bridges/go/gmessages/authentication.html)
+for the cookies; and Google's own public page and script at
+messages.google.com/web (client `messagesweb.mw.en_US.gVRSlykjVlM.O`, read
+without an account). Our message definitions (`crates/gmessages/src/wire.rs`)
+are our own and hold only the fields used; field numbers are facts of the
+protocol. The API key in `relay.rs` is the one Messages for web carries in its
+page for everyone. The handshake with the phone is Google's
+[UKEY2](https://github.com/google/ukey2) (Apache-2.0, commit 428e5c5), written
+from its description in `ukey2.rs`. What the person sees is from
+[Google's help](https://support.google.com/messages/answer/7611075), which also
+says that the QR code is no longer available in the US.
+
+**The login.** The window opens Google's list of accounts, which goes on to a
+page of Messages for web that does not pair by itself. Once the login's cookies
+are there the window closes. The app then registers with the relay, asks which
+phones the account has, picks the one whose device pairing was turned on last,
+and does the handshake with it. Both sides work out the same emoji from the
+handshake's keys: the app shows it, the phone shows it among three, and the
+person taps it. The phone then names its keys, and everything after that goes
+as in a login by QR code, with Google's cookies on each request.
+
+**Two things Google's page sends are left out, on purpose.** They may be what
+stops this from working, and going further is the owner's decision:
+
+- With its last pairing message the page sends a statement that vouches for
+  being Google's client. We send none and make none up. A phone may refuse
+  the pairing for it (codes 32, 33 and 35); the app says so.
+- Google can ask for the result of a check that only runs in its page
+  (BotGuard, code 49), at the login or a renewal. We have none; the app says
+  so and stops.
+
+**The QR code stays as "Older way: use a QR code"** under the Google login. It
+costs nothing (the code is there, and accounts paired so go on working), and
+some phones still have the scanner.
 
 **Checked offline.** Against a relay and phone in `fake.rs`, which check the
 token, the encryption, the signature of a renewal and the acknowledgements:
-pairing, the chat list, history, text, replies, reactions, files both ways,
+pairing by QR code and by Google account (also the wrong emoji, a phone that
+does not answer, no phone, device pairing off, too late, cancelled here or
+there, several accounts in the window, every refusal above), logging in again, the chat list, history, text, replies, reactions, files both ways,
 receipts, typing, mute, archive, deletes, a phone that sleeps, a phone that
 unpairs, another browser taking over, restarts.
 
 **Unproven until a real account is used.** That Google accepts our requests at
 all, the version number we send, SIM selection on a phone with two SIMs, large
-MMS and RCS files, and how often Google expects a renewal.
+MMS and RCS files, and how often Google expects a renewal. Of the login by
+Google account, all of it: the fake phone is ours, and taking our handshake
+proves nothing about a real one. In particular:
 
-**Not there.** Pairing by Google account (only the QR code), editing, starting
-a chat with a number, group creation, push.
+- **The login window.** Google may refuse it ("This browser or app may not be
+  secure"). We do not disguise the window or work around that: Google
+  Messages then cannot be used through the Google account on that device.
+- Whether a phone pairs without the statement, and whether Google lets the
+  registration through without its check (above).
+- The emoji: that both sides work out the same one, and that the phone takes
+  the older list of emoji (revision 1) we ask for.
+- How long the cookies last. Google may renew them in the browser only, or
+  bind them to the device (Device Bound Session Credentials); then the account
+  asks to be logged in again after a while.
+- How several accounts in the window are recognised, and that the newest
+  pairing is the phone's to answer.
+- Signing out at Google when the account is removed here.
 
-**Risk to the account: low.** The phone keeps sending the messages itself, and
-pairing is an official feature. Google does not support other clients and can
-end the pairing. Messages cost what they cost on the phone. Only one paired
+**Not there.** Editing, starting a chat with a number, group creation, push,
+Google Fi's "sync to your Google Account", and several Google accounts in one
+login.
+
+**Risk to the account: it is the whole Google account.** With the login by
+Google account the session holds Google's login cookies (`google.json`, kept
+as Google Chat's are): whoever has the account's directory has the Google
+account, mail and all. Google does not support other clients, its terms
+forbid using its services by ways it does not document, and it may ask for a
+confirmation, end the login, or restrict the account. A login by QR code holds
+no cookies and opens the texts only. In both, the phone sends the messages
+itself, and pairing is an official feature. Messages cost what they cost on the phone. Only one paired
 browser gets updates at a time: an open messages.google.com and this app take
 over from each other.
 
 **First login.**
 
 1. The phone needs Google Messages as its SMS app, and a connection.
-2. Close messages.google.com where it is open.
-3. In the app: Menu → Add account → Google Messages.
-4. On the phone: Google Messages → your picture → Device pairing → QR code
-   scanner. Scan the code. It is renewed by itself while the page is open.
-5. The chats arrive within half a minute. Keep the phone's screen on for this
+2. On the phone: Google Messages → your picture → Device pairing, and choose
+   the Google account. Leave Google Messages open.
+3. Close messages.google.com where it is open.
+4. In the app: Menu → Accounts → Add account → Google Messages. A window with
+   Google's login opens.
+5. Log in there to the same Google account, and to no other. The window closes
+   by itself. If it says that the browser or app may not be secure, stop: do
+   not try repeatedly. Write the exact words down in this document.
+6. The app shows one emoji. Tap the same one on the phone. If the app shows an
+   error with a code instead, write that down here too.
+7. The chats arrive within half a minute. Keep the phone's screen on for this
    first time, in case its battery saver holds Messages back.
-6. Send a text to a number of your own, first in an RCS chat, then by SMS.
-7. To undo: the phone → Device pairing → the device → Unpair.
+8. Send a text to a number of your own, first in an RCS chat, then by SMS.
+9. To undo: the phone → Device pairing → the device → Unpair, then
+   myaccount.google.com → Security → Your devices, and sign out the login.
 
 If "Your phone does not answer" stays, open Google Messages on the phone.
 
