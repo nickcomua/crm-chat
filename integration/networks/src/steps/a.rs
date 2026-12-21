@@ -10,7 +10,7 @@ use crm_chat_core::{
 };
 use crm_chat_network::Network;
 
-use super::{gap, Args};
+use super::Args;
 use crate::eventually;
 use crate::sentence::{ChatRef, Kind, MsgRef, Named, Side};
 use crate::world::{generated_media, peer, topic_id, World, DEFAULT};
@@ -1266,10 +1266,6 @@ pub async fn comments(w: &mut World, a: Args) -> Result<()> {
     )
     .await?;
     Ok(())
-}
-
-pub async fn accepts_request(_: &mut World, _: Args) -> Result<()> {
-    gap("the Requests capability has no way to accept a request (only message_requests)")
 }
 
 pub async fn logs_out(w: &mut World, _: Args) -> Result<()> {

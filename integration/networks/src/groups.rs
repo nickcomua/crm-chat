@@ -41,6 +41,9 @@ pub struct Made {
 #[derive(Debug, Default)]
 pub struct Groups {
     made: Mutex<BTreeMap<String, Made>>,
+    /// Groups a scenario made and left (B too): their titles, by alias,
+    /// for the checks after; nothing is left to take down.
+    left: Mutex<BTreeMap<String, String>>,
     /// Leftovers of earlier runs were looked for.
     swept: Mutex<bool>,
 }
@@ -60,7 +63,28 @@ pub fn title_for(alias: &str, nonce: &str) -> String {
 impl Groups {
     /// The title of the group made for `alias`, if one was.
     pub fn title(&self, alias: &str) -> Option<String> {
-        self.lock().get(alias).map(|made| made.title.clone())
+        self.lock()
+            .get(alias)
+            .map(|made| made.title.clone())
+            .or_else(|| self.left_lock().get(alias).cloned())
+    }
+
+    fn left_lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, String>> {
+        self.left.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A group a scenario made itself (`A makes a group … with B`): taken
+    /// down with the others unless the scenario leaves it.
+    pub fn note(&self, alias: &str, made: Made) {
+        self.left_lock().remove(alias);
+        self.lock().insert(alias.to_owned(), made);
+    }
+
+    /// The scenario left the group it made, and B did too.
+    pub fn left(&self, alias: &str) {
+        if let Some(made) = self.lock().remove(alias) {
+            self.left_lock().insert(alias.to_owned(), made.title);
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Made>> {

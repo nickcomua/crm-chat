@@ -244,6 +244,12 @@ pub struct World {
     pub before_media: HashSet<String>,
     pub found: Option<Vec<(String, Message)>>,
     pub found_chats: Option<Vec<FoundChat>>,
+    /// The people A last looked for on the network found.
+    pub people_found: Option<Vec<crm_chat_core::Person>>,
+    /// B as A's account last showed them (people scenarios).
+    pub b_person: Option<crm_chat_core::Person>,
+    /// The groups this scenario made (`A makes a group … with B`), by alias.
+    pub made_groups: Vec<String>,
     pub translation: Option<String>,
     pub pages: Vec<Vec<Message>>,
     pub link: Option<std::result::Result<LinkTarget, String>>,
@@ -389,6 +395,9 @@ impl World {
             before_media: HashSet::new(),
             found: None,
             found_chats: None,
+            people_found: None,
+            b_person: None,
+            made_groups: Vec::new(),
             translation: None,
             pages: Vec::new(),
             link: None,

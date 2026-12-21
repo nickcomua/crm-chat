@@ -33,7 +33,8 @@
 //!     "encrypted": { "a": "…", "b": "…" }
 //!   },
 //!   "dialog_kinds": ["plain", "encrypted"],
-//!   "names": { "b": "B as A's account shows B", "third": "…" },
+//!   "names": { "b": "B as A's account shows B", "third": "…",
+//!              "a": "A as the third account finds A (people scenarios)" },
 //!   "mention": "@a_test",
 //!   "aliases": { "Test group": "<the real group's title>",
 //!                "Test channel": "…", "Test forum": "…", "Test topic": "…",

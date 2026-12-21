@@ -45,3 +45,12 @@ Feature: Group chats
     And the group "Test group" shows an unread mention
     When A reads the group "Test group"
     Then the group "Test group" shows no unread mention
+
+  @needs:groupAdmin
+  Scenario: A makes a group with B, then leaves it
+    When A makes a group "Made by A" with B
+    Then the group "Made by A" is in the chat list
+    When A sends "first in the new group" to the group "Made by A"
+    Then B receives "first in the new group" in the group "Made by A"
+    When A leaves the group "Made by A"
+    Then the group "Made by A" is not in the chat list
