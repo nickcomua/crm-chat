@@ -20,12 +20,13 @@ use crate::error::{Error, Result};
 use crate::model::{
     emoji_parts, media_from_wire, message_from_wire, ClientStateCache, ConnectionState, LiveEvent,
 };
+use crate::polls::PollVoteEvent;
 use crate::properties::{accept_language, WebIdentity};
 use crate::proto::gateway::{
     capabilities, opcode, AuthSessionChangeEvent, ClientState, GuildSubscription,
     GuildSubscriptionsBulkPayload, HelloPayload, IdentifyPayload, IdentifyPresence,
-    IdentifyProperties, IncomingGatewayFrame, MessageAckEvent, Qos, QosHeartbeatPayload,
-    MessageDeleteBulkEvent, MessageDeleteEvent, MessageUpdateEvent, OutgoingGatewayFrame,
+    IdentifyProperties, IncomingGatewayFrame, MessageAckEvent, MessageDeleteBulkEvent,
+    MessageDeleteEvent, MessageUpdateEvent, OutgoingGatewayFrame, Qos, QosHeartbeatPayload,
     ReactionUpdateEvent, ReadyPayload, ResumePayload, TypingStartEvent, WireGuildChannel,
     WirePrivateChannel, RequiredActionEvent, required_action,
 };
@@ -120,7 +121,11 @@ impl ZlibStreamDecoder {
             let before_out = self.decompress.total_out();
             let status = self
                 .decompress
-                .decompress(&self.buffer[consumed..], &mut scratch, FlushDecompress::Sync)
+                .decompress(
+                    &self.buffer[consumed..],
+                    &mut scratch,
+                    FlushDecompress::Sync,
+                )
                 .map_err(|err| Error::Gateway(format!("zlib-stream decompress error: {err}")))?;
             let read_now = (self.decompress.total_in() - before_in) as usize;
             let wrote_now = (self.decompress.total_out() - before_out) as usize;
@@ -602,7 +607,10 @@ async fn handle_dispatch(
                 // old one at once, for REST too, and is saved before anything
                 // else can use the old one: the web client does the same
                 // (`UPDATE_TOKEN`).
-                if let Some(updated) = rest.update_session(|session| apply_ready(session, &ready)).await {
+                if let Some(updated) = rest
+                    .update_session(|session| apply_ready(session, &ready))
+                    .await
+                {
                     let _ = store.save(&updated).await;
                 }
 
@@ -687,6 +695,7 @@ async fn handle_dispatch(
                     text: ev.content,
                     edited_date: ev.edited_timestamp.map(|ts| ts.as_secs()),
                     media,
+                    poll: ev.poll,
                 });
             }
         }
@@ -743,6 +752,21 @@ async fn handle_dispatch(
                     user_id: ev.user_id,
                     emoji,
                     custom_id,
+                });
+            }
+        }
+        "MESSAGE_POLL_VOTE_ADD" | "MESSAGE_POLL_VOTE_REMOVE" => {
+            if let Ok(ev) = serde_json::from_value::<PollVoteEvent>(data) {
+                let cache = state.read().await;
+                let (chat_id, topic_id) =
+                    cache.resolve_route(&ev.channel_id, ev.guild_id.as_deref());
+                let _ = event_tx.send(LiveEvent::PollVote {
+                    chat_id,
+                    topic_id,
+                    message_id: ev.message_id,
+                    user_id: ev.user_id,
+                    answer_id: ev.answer_id,
+                    added: event_name == "MESSAGE_POLL_VOTE_ADD",
                 });
             }
         }
@@ -900,10 +924,7 @@ async fn connect_gateway_ws(
     Ok(ws)
 }
 
-async fn send_ws_json<T: serde::Serialize>(
-    ws: &mut tls::WsStream,
-    value: &T,
-) -> Result<()> {
+async fn send_ws_json<T: serde::Serialize>(ws: &mut tls::WsStream, value: &T) -> Result<()> {
     let text = serde_json::to_string(value)
         .map_err(|err| Error::Gateway(format!("encode gateway frame: {err}")))?;
     ws.send(WsMessage::Text(text.into()))
@@ -996,7 +1017,10 @@ mod identity_tests {
         let rest = RestClient::with_session(session("t")).expect("rest");
         let identify = identify_payload(&rest).await.expect("identify");
         let json = serde_json::to_value(&identify).expect("json");
-        assert_eq!(json["client_state"], serde_json::json!({"guild_versions": {}}));
+        assert_eq!(
+            json["client_state"],
+            serde_json::json!({"guild_versions": {}})
+        );
         assert_eq!(json["compress"], false);
         assert_eq!(json["properties"]["is_fast_connect"], false);
         assert_eq!(json["properties"]["browser"], "Chrome");

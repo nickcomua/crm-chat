@@ -34,6 +34,7 @@ import androidx.lifecycle.Lifecycle
 class MainActivity : TauriActivity() {
   private var page: WebView? = null
   private lateinit var picker: MediaPicker
+  private val contactPick = ContactPick(this) { contact -> tellPage("crm:contact", contact) }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // The test build (debug, app.crmchat.android.test) lets the integration
@@ -63,6 +64,15 @@ class MainActivity : TauriActivity() {
     noteChat(intent)
     askForNotifications()
     Pushes.setUp(this, ::sayNoDistributor)
+    LiveShareService.stopped = { tellPage("crm:sharing-stopped", "null") }
+  }
+
+  /** Sends the page an event; `detail` is JSON. */
+  private fun tellPage(event: String, detail: String) {
+    page?.evaluateJavascript(
+      "document.dispatchEvent(new CustomEvent('$event', { detail: $detail }))",
+      null,
+    )
   }
 
   /**
@@ -327,12 +337,13 @@ class MainActivity : TauriActivity() {
 
     /**
      * Opens a link from a message in the phone's browser, mail or phone app
-     * (`openLink` in web/src/telegram.ts). Only web, mail and phone links.
+     * (`openLink` in web/src/telegram.ts), or a point in its maps app
+     * (`geo:`). Only web, mail and phone links besides.
      */
     @JavascriptInterface
     fun openUrl(url: String) {
       val uri = Uri.parse(url)
-      if (uri.scheme?.lowercase() !in setOf("http", "https", "mailto", "tel")) {
+      if (uri.scheme?.lowercase() !in setOf("http", "https", "mailto", "tel", "geo")) {
         return
       }
       runOnUiThread {
@@ -370,6 +381,36 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun setPushMode(native: Boolean) {
       Pushes.setNative(applicationContext, native)
+    }
+
+    /** One contact from the phone's list (ContactPick.kt), as `crm:contact`. */
+    @JavascriptInterface
+    fun pickContact() {
+      runOnUiThread { contactPick.open() }
+    }
+
+    /** The phone's "new contact" form, filled in. */
+    @JavascriptInterface
+    fun saveContact(name: String, phone: String) {
+      runOnUiThread { contactPick.save(name, phone) }
+    }
+
+    /** The account shares a live location: LiveShareService moves it. */
+    @JavascriptInterface
+    fun shareLocation(network: String, account: String) {
+      runOnUiThread { LiveShareService.share(applicationContext, network, account) }
+    }
+
+    /** The account was logged out: its live locations are over. */
+    @JavascriptInterface
+    fun forgetShares(account: String) {
+      runOnUiThread { LiveShareService.forget(applicationContext, account) }
+    }
+
+    /** A live location was stopped. */
+    @JavascriptInterface
+    fun sharesChanged() {
+      runOnUiThread { LiveShareService.changed(applicationContext) }
     }
 
     /** An account has a new session: its pushes are registered again. */

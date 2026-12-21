@@ -24,6 +24,7 @@ import { linkMediaMessages } from './linkMedia'
 import { LoginMethod } from './login'
 import { messageInfoMessages } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
+import { contactMessages, placesMessages } from './places'
 import { pollMessages } from './poll'
 import { scheduleMessages } from './scheduled'
 import { sendPreviewMessages } from './sendPreview'
@@ -79,6 +80,9 @@ export const Message = UiSchema.TaggedEnum({
   },
   // Polls (poll.ts), and sending without sound or scheduled (scheduled.ts).
   ...pollMessages,
+  // Locations and contacts (places.ts).
+  ...placesMessages(ChatLine),
+  ...contactMessages(StoredFace),
   // Links' play and download buttons (linkMedia.ts).
   ...linkMediaMessages,
   // Details, "Messages from" and Deleted messages (messageInfo.ts).

@@ -176,6 +176,25 @@ page treats as its visibility. The account is offline while the app is
 away, and when the app is back after 10 s or more the page has TDLib reopen
 its connections ("Dead connections" in `messaging-features.md`).
 
+### Sharing a live location
+
+`LiveShareService.kt` is a foreground service of type `location`. The page
+starts it (`CrmAndroid.shareLocation`) after the person tapped a time in
+the location picker and allowed the location, never by itself. It holds a
+notification with Stop, moves the account's live locations through
+`desktop/src/live_share.rs`, and ends when the last one's time ends, when
+it is stopped here or on another device, and at logout. It asks for no
+"all the time" location permission: a foreground service started while the
+app is open may go on reading the position. It is not started again after a
+reboot or after Android kills it; the live location then stays where it
+last was until its time ends.
+
+### Contacts
+
+"From the phone…" opens the system's contact picker (`ContactPick.kt`),
+which hands over only the number that is tapped, so the app has no contacts
+permission. Save opens the system's own form, filled in.
+
 ## Touch
 
 A swipe right on the open chat goes back to the chat list, and a swipe left

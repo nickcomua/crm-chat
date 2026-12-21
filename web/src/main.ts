@@ -91,6 +91,9 @@ import {
 import { NowPlaying } from './nowPlaying'
 import * as Overlays from './overlays'
 import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
+import * as Contacts from './contactsView'
+import { PlacesState, initialPlaces } from './places'
+import * as Places from './placesView'
 import { PollState, initialPolls } from './poll'
 import * as Polls from './pollView'
 import { type CustomShown, customEmojiIds, markdownOf } from './richText'
@@ -192,6 +195,8 @@ export const Model = Schema.Struct({
   library: LibraryState,
   // Polls: ticks before Vote, the new-poll dialog (pollView.ts).
   polls: PollState,
+  // The map and contact pickers, and live locations shared now (places.ts).
+  places: PlacesState,
   // The Send button's menu, the schedule picker and a chat's scheduled
   // messages (schedule.ts).
   schedule: ScheduleState,
@@ -2439,6 +2444,9 @@ const applyLive = (
           )
         : askCustomEmoji(edited, accountId, [{ entities }])
     }
+    // The place itself changed already (`applyPlacesLive`).
+    case 'Location':
+      return $
     case 'WasEdited': {
       const { chatId, messageId } = event
       return $.evolve({
@@ -2986,7 +2994,7 @@ const loggedOut = (
   const { [accountId]: _trouble, ...trouble } = model.trouble
   const { [accountId]: _page, ...actionPages } = model.actionPages
   const { [accountId]: _backup, ...backups } = model.backups
-  const next = $.evolve({
+  const next = Places.forgetShares($, accountId).evolve({
     accounts: remaining,
     connection,
     trouble,
@@ -3189,6 +3197,11 @@ export const update = AppDef.update({
   // Polls (pollView.ts), the Send button's menu and scheduled messages
   // (schedule.ts).
   ...Polls.pollUpdates,
+  // Locations (placesView.ts) and contacts (contactsView.ts).
+  ...Places.placesUpdates({
+    sentLine: (step, chatId, line) => sentLine(step, chatId, line, undefined),
+  }),
+  ...Contacts.contactUpdates({ openChat: openForwardTarget }),
   // Links' play and download buttons (linkMediaUpdates.ts).
   ...LinkMedia.linkMediaUpdates({
     replaceLine: (step, chatId, line) =>
@@ -3704,7 +3717,10 @@ export const update = AppDef.update({
         Component.Step<Model, Message, never>
       >((step, event) => {
         const known = Polls.applyPollLive(
-          Scheduling.applyScheduleLive(step, event),
+          Scheduling.applyScheduleLive(
+            Places.applyPlacesLive(step, accountId, event),
+            event,
+          ),
           event,
         )
         return Scheduling.onlyScheduled(event)
@@ -5811,6 +5827,7 @@ export const initialModel: Model = {
   sendPreview: Option.none(),
   library: initialLibrary,
   polls: initialPolls,
+  places: initialPlaces,
   linkMedia: initialLinkMedia,
   schedule: initialSchedule,
   phone: Redacted.make(''),
@@ -6010,9 +6027,12 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   }
   // A poll's or a scheduled message's dialog or menu (pollView.ts,
   // schedule.ts).
-  const ownBack = Option.orElse(Polls.pollBack(model), () =>
+  const ownBack = Option.firstSomeOf([
+    Polls.pollBack(model),
+    Places.placesBack(model),
+    Contacts.contactsBack(model),
     Scheduling.scheduleBack(model),
-  )
+  ])
   if (Option.isSome(ownBack)) {
     return ownBack
   }
@@ -6173,6 +6193,9 @@ export const view = (h: Html.H<Message>, model: Model) =>
             libraryDialog(model, h),
             Polls.pollDialog(model, h),
             Polls.stopPollDialog(model, h),
+            Places.locationPicker(model, h),
+            Places.locationMap(model, h),
+            Contacts.contactPicker(model, h),
             Scheduling.sendMenu(model, h),
             Scheduling.scheduledList(model, h),
             Scheduling.schedulePicker(model, h),
@@ -6518,6 +6541,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...searchSubscriptions(model),
     ...SenderSearch.memberSearchSubscriptions(model),
     ...noticeSubscription(model),
+    ...Places.placesSubscriptions(model),
     ...onlineSubscriptions(model),
     // "typing…" sent and shown (typing.ts); never sent in ghost mode.
     ...activitySubscriptions(model, isGhost),

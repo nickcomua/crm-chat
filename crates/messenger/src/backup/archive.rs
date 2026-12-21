@@ -14,7 +14,7 @@ use super::crypto::{kdf, open, Broken};
 use super::epochs::Epochs;
 use super::minos::Reader;
 use super::requests::{Archived, Attachment, Page, Stanza, Stanzas};
-use crate::e2ee::payload::{parse_application, Content};
+use crate::e2ee::payload::{line_of, parse_application, Content};
 use crate::types::{ChatId, Media, MediaSource, Message, Reaction, ReplyTo};
 
 /// What either format encrypts. Follows `backup_message.proto` of
@@ -221,8 +221,19 @@ impl Archive<'_> {
             .and_then(|metadata| metadata.message_id)
             .filter(|id| !id.is_empty())
             .unwrap_or_else(|| id.to_owned());
+        let (mut location, mut contacts) = (None, Vec::new());
         let (text, media) = match said.content {
             Content::Text(text) => (text, Vec::new()),
+            Content::Location(place) => {
+                let line = place.line();
+                location = Some(*place);
+                (line, Vec::new())
+            }
+            Content::Contacts(shared) => {
+                let line = line_of(&shared);
+                contacts = shared;
+                (line, Vec::new())
+            }
             Content::Media { media, caption } => {
                 (caption, vec![with_link(*media, &archived.attachment_data)])
             }
@@ -253,6 +264,8 @@ impl Archive<'_> {
             deleted: false,
             service: false,
             unreadable: false,
+            location,
+            contacts,
         };
         self.add(&mut message, stanzas, minos, unread);
         Some(message)
@@ -342,7 +355,12 @@ impl Archive<'_> {
         }
         message.reactions = reactions
             .into_iter()
-            .filter_map(|(sender_id, (_, emoji))| Some(Reaction { emoji: emoji?, sender_id }))
+            .filter_map(|(sender_id, (_, emoji))| {
+                Some(Reaction {
+                    emoji: emoji?,
+                    sender_id,
+                })
+            })
             .collect();
     }
 
@@ -367,6 +385,8 @@ impl Archive<'_> {
             deleted: false,
             service: false,
             unreadable: true,
+            location: None,
+            contacts: Vec::new(),
         }
     }
 }
@@ -396,9 +416,7 @@ fn with_link(mut media: Media, attachments: &[Attachment]) -> Media {
     if let MediaSource::Encrypted(file) = &mut media.source {
         let path = attachments
             .iter()
-            .filter(|attachment| {
-                file.object_id.as_ref() == Some(&attachment.attachment_object_id)
-            })
+            .filter(|attachment| file.object_id.as_ref() == Some(&attachment.attachment_object_id))
             .find_map(|attachment| link_path(&attachment.attachment_cdn_url));
         if let Some(path) = path {
             file.direct_path = path;
@@ -453,16 +471,19 @@ pub mod sealing {
 mod tests {
     use super::super::epochs::Epoch;
     use super::super::requests::{MinosStanza, PlainStanza};
+    use super::super::tests::{said, What};
     use super::*;
     use crate::e2ee::media::{EncryptedMedia, MediaType};
-    use super::super::tests::{said, What};
     use crate::types::MediaKind;
 
     const ME: &str = "9";
     const PEER: &str = "77";
 
     fn epoch() -> (String, Epoch) {
-        ("5".to_owned(), Epoch::new(b"12", &[3; 32]).expect("an epoch"))
+        (
+            "5".to_owned(),
+            Epoch::new(b"12", &[3; 32]).expect("an epoch"),
+        )
     }
 
     fn read(messages: Vec<Archived>) -> (Vec<Message>, Unread) {
@@ -502,8 +523,14 @@ mod tests {
             let stanza = sealing::stanza(&epoch(), PEER, version, &text);
             let (messages, unread) = read(vec![archived("1", stanza, vec![])]);
             assert_eq!(unread, Unread::default(), "{version}");
-            assert_eq!((messages[0].text.as_str(), messages[0].outgoing), ("old", false));
-            assert_eq!((messages[0].timestamp_ms, messages[0].unreadable), (40, false));
+            assert_eq!(
+                (messages[0].text.as_str(), messages[0].outgoing),
+                ("old", false)
+            );
+            assert_eq!(
+                (messages[0].timestamp_ms, messages[0].unreadable),
+                (40, false)
+            );
         }
         // Each version has its own key, bound to the chat and the epoch.
         let changes: [fn(&mut Stanza); 4] = [
@@ -527,7 +554,15 @@ mod tests {
     fn a_message_comes_with_each_persons_last_reaction() {
         let top = || seal(&said(PEER, "1", 40, What::Text("old")));
         let react = |sender: &str, at: i64, target: &str, emoji: Option<&str>| {
-            seal(&said(sender, "2", at, What::React { target, emoji: emoji.unwrap_or_default() }))
+            seal(&said(
+                sender,
+                "2",
+                at,
+                What::React {
+                    target,
+                    emoji: emoji.unwrap_or_default(),
+                },
+            ))
         };
         let (messages, unread) = read(vec![archived(
             "1",
@@ -559,11 +594,21 @@ mod tests {
         let (messages, _) = read(vec![archived(
             "1",
             top(),
-            vec![edit(PEER, 60, "last"), edit(PEER, 50, "first"), edit(ME, 70, "forged")],
+            vec![
+                edit(PEER, 60, "last"),
+                edit(PEER, 50, "first"),
+                edit(ME, 70, "forged"),
+            ],
         )]);
-        assert_eq!((messages[0].text.as_str(), messages[0].edited), ("last", true));
+        assert_eq!(
+            (messages[0].text.as_str(), messages[0].edited),
+            ("last", true)
+        );
         let (messages, _) = read(vec![archived("1", top(), vec![unsend(ME)])]);
-        assert_eq!((messages[0].text.as_str(), messages[0].deleted), ("old", false));
+        assert_eq!(
+            (messages[0].text.as_str(), messages[0].deleted),
+            ("old", false)
+        );
         let (messages, _) = read(vec![archived("1", top(), vec![unsend(PEER)])]);
         assert_eq!((messages[0].text.as_str(), messages[0].deleted), ("", true));
     }
@@ -628,7 +673,10 @@ mod tests {
             }),
             ..Archived::default()
         }]);
-        assert_eq!((messages[0].text.as_str(), messages[0].outgoing), ("plain", true));
+        assert_eq!(
+            (messages[0].text.as_str(), messages[0].outgoing),
+            ("plain", true)
+        );
     }
 
     #[test]
@@ -666,7 +714,12 @@ mod tests {
         assert_eq!(path(Some("4"), "/v/b?c=d"), "/v/b?c=d");
         assert_eq!(path(Some("5"), link), "/old");
         assert_eq!(path(None, link), "/old");
-        for other in ["https://example.org/a", "http://a.fbcdn.net/a", "//example.org/a", ""] {
+        for other in [
+            "https://example.org/a",
+            "http://a.fbcdn.net/a",
+            "//example.org/a",
+            "",
+        ] {
             assert_eq!(path(Some("4"), other), "/old", "{other}");
         }
     }

@@ -173,6 +173,11 @@ pub struct Message {
     /// says so. Without a `sender_id`, it is not known whose it is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unreadable: bool,
+    /// A shared place; a live one as its last known point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<crm_chat_core::Location>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contacts: Vec<crm_chat_core::Contact>,
 }
 
 /// A page of a chat's history, newest first.

@@ -48,9 +48,11 @@ serde_json = "1"
 sha2 = "0.10"
 tokio = { version = "1", features = ["fs", "sync", "time"] }
 
-# The folder dialog of the music library (src/songs.rs); tauri's own GTK.
+# The folder dialog of the music library (src/songs.rs), tauri's own GTK; and
+# the page's WebGL setting (src/webgl.rs), the version Tauri uses.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
+webkit2gtk = "2.0"
 
 # Android's push service calls the Telegram client from Kotlin (src/push.rs).
 [target.'cfg(target_os = "android")'.dependencies]
@@ -59,3 +61,5 @@ jni = "0.21"
 [dev-dependencies]
 # `Bare` and `Everything`, the trait's test networks, for the dispatcher's tests.
 crm-chat-network = { path = "../crates/network", features = ["testing"] }
+# For the live locations' rules (src/live_share.rs).
+crm-chat-mock-network = { path = "../crates/mock-network" }

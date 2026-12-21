@@ -97,12 +97,22 @@ const telegramOnly = UiStruct.evolve(both, {
 const rows = HtmlLocator.role('listitem')
 
 describe('the network table', () => {
-  test('Telegram has every feature, Discord enables voice, the rest start with none', () => {
+  test('Telegram has every feature, the others what their client does', () => {
     expect(can('telegram', 'polls')).toBe(true)
     expect(can('telegram', 'ghost')).toBe(true)
     expect(can('discord', 'voice')).toBe(true)
+    expect(NETWORKS.filter(network => can(network, 'polls'))).toEqual([
+      'telegram',
+      'whatsapp',
+      'discord',
+    ])
+    expect(NETWORKS.filter(network => can(network, 'contacts'))).toEqual([
+      'telegram',
+      'whatsapp',
+    ])
     for (const network of NETWORKS.filter(known => known !== 'telegram')) {
-      expect(can(network, 'polls')).toBe(false)
+      // Only Telegram's client shares live locations.
+      expect(can(network, 'liveLocations')).toBe(false)
       expect(can(network, 'stickers')).toBe(false)
     }
   })
@@ -325,8 +335,9 @@ describe('one chat list for every network', () => {
         .toExist()
         .expect(HtmlLocator.role('button', { name: 'Auto-delete' }))
         .toBeAbsent()
+        // Polls, in private chats too.
         .expect(HtmlLocator.role('button', { name: 'Create poll' }))
-        .toBeAbsent()
+        .toExist()
         .expect(HtmlLocator.role('switch'))
         .toBeAbsent()
     }).pipe(Effect.scoped, Effect.runSync)

@@ -18,10 +18,10 @@ use std::path::PathBuf;
 use async_trait::async_trait;
 use crm_chat_core::{
     Activity, AuthStep, BackupCheck, BackupMethod, BackupState, Chat, ChatPreview, ChatProfile,
-    CommentThread, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage,
-    Joined, LinkTarget, Membership, Message, MessageDetails, NewPoll, Presence, SavedTopic,
-    Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack,
-    TopicInfo, TopicPage, Translation, Upload,
+    CommentThread, Contact, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat,
+    FoundMessage, Joined, LinkTarget, LivePoint, LiveShare, Membership, Message, MessageDetails,
+    NewLocation, NewPoll, Presence, SavedTopic, Schedule, SendOptions, Sender, SharedCount,
+    SharedKind, SharedPage, StickerItem, StickerPack, TopicInfo, TopicPage, Translation, Upload,
 };
 
 use crate::{Error, MaybeSendSync, Result};
@@ -218,6 +218,16 @@ pub trait Jump: MaybeSendSync {
 #[cfg_attr(not(target_os = "emscripten"), async_trait)]
 #[cfg_attr(target_os = "emscripten", async_trait(?Send))]
 pub trait Polls: MaybeSendSync {
+    /// A poll may be a quiz, with one right answer.
+    fn quizzes(&self) -> bool {
+        true
+    }
+
+    /// A poll's author can close it before its time.
+    fn closes(&self) -> bool {
+        true
+    }
+
     async fn send_poll(
         &self,
         id: &str,
@@ -238,6 +248,71 @@ pub trait Polls: MaybeSendSync {
     ) -> Result<Vec<String>>;
 
     async fn stop_poll(&self, id: &str, chat_id: &str, message: &str) -> Result<()>;
+}
+
+/// Sending a location or a venue (`locations`). A network without it still
+/// shows the locations it receives, and the page sends one as text with a
+/// map link.
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Locations: MaybeSendSync {
+    async fn send_location(
+        &self,
+        id: &str,
+        chat_id: &str,
+        location: &NewLocation,
+        options: &SendOptions,
+    ) -> Result<Message>;
+}
+
+/// Sharing a live location (`liveLocations`). The shell reads the device's
+/// position and hands each point over; the network never asks for one.
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait LiveLocations: MaybeSendSync {
+    /// Starts sharing for `seconds`.
+    async fn start_live_location(
+        &self,
+        id: &str,
+        chat_id: &str,
+        point: &LivePoint,
+        seconds: i32,
+    ) -> Result<Message>;
+
+    async fn move_live_location(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        point: &LivePoint,
+    ) -> Result<()>;
+
+    async fn stop_live_location(&self, id: &str, chat_id: &str, message: &str) -> Result<()>;
+
+    /// What this device shares now, also from before a restart.
+    async fn live_shares(&self, id: &str) -> Result<Vec<LiveShare>>;
+}
+
+/// Contacts: sending one, the network's own list, and the chat with one
+/// (`contacts`). A network without it shows those it receives, and the page
+/// sends one as text.
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Contacts: MaybeSendSync {
+    async fn send_contact(
+        &self,
+        id: &str,
+        chat_id: &str,
+        contact: &Contact,
+        options: &SendOptions,
+    ) -> Result<Message>;
+
+    /// The account's contacts on this network, by name.
+    async fn contacts(&self, id: &str) -> Result<Vec<Contact>>;
+
+    /// The chat with a contact, by its `user` or its number; `None` when
+    /// the person is not on this network. Sends nothing to them.
+    async fn contact_chat(&self, id: &str, contact: &Contact) -> Result<Option<ChatPreview>>;
 }
 
 /// Scheduled messages (`scheduled`): `SendOptions::schedule` is honoured,

@@ -31,7 +31,7 @@ const team = { id: 'a:2', title: 'Team', kind: 'Group' } satisfies Chat
 
 const openIn = (
   chat: Chat,
-  network: 'telegram' | 'tiktok' = 'telegram',
+  network: 'telegram' | 'whatsapp' | 'tiktok' = 'telegram',
 ): Model =>
   UiStruct.evolve(initialModel, {
     login: { _tag: 'Closed' },
@@ -52,10 +52,28 @@ test('entries show only where the chat takes them, in one order', () => {
     'file',
     'music',
     'poll',
+    'location',
+    'contact',
   ])
-  // Telegram takes no polls in a private chat; TikTok has none.
-  expect(keys(openIn(ann), ann)).toEqual(['photo', 'camera', 'file', 'music'])
-  expect(keys(openIn(team, 'tiktok'), team)).not.toContain('poll')
+  // Telegram takes no polls in a private chat; WhatsApp does.
+  expect(keys(openIn(ann), ann)).toEqual([
+    'photo',
+    'camera',
+    'file',
+    'music',
+    'location',
+    'contact',
+  ])
+  expect(keys(openIn(ann, 'whatsapp'), ann)).toContain('poll')
+  // TikTok has no polls, and no contacts to pick from on a computer; a
+  // place goes there as a map link.
+  expect(keys(openIn(team, 'tiktok'), team)).toEqual([
+    'photo',
+    'camera',
+    'file',
+    'music',
+    'location',
+  ])
 })
 
 test('the paper clip opens and closes the menu, and Back closes it', () => {

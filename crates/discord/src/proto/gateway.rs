@@ -627,6 +627,8 @@ pub struct MessageUpdateEvent {
     #[serde(default)]
     pub attachments: Option<Vec<Attachment>>,
     #[serde(default)]
+    pub poll: Option<Box<twilight_model::poll::Poll>>,
+    #[serde(default)]
     pub pinned: Option<bool>,
 }
 

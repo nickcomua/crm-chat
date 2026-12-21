@@ -385,6 +385,7 @@ pub async fn sends_poll(w: &mut World, a: Args, quiz: bool) -> Result<()> {
         } else {
             String::new()
         },
+        duration: 0,
     };
     let chat = a.chat(if quiz { 4 } else { 2 })?;
     w.b.send_poll(&w.b_conversation(&chat)?, &poll).await?;

@@ -1,5 +1,7 @@
 use std::future::Future;
 use std::pin::Pin;
+
+use crm_chat_core::{Contact, LivePoint, LiveShare, NewLocation};
 use tauri::Manager;
 
 mod contract;
@@ -10,6 +12,9 @@ mod instagram;
 mod instagram_login;
 mod kit_networks;
 mod linkmedia;
+// The Android service's calls; its rules are tested everywhere.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod live_share;
 mod login_window;
 mod messenger;
 mod messenger_login;
@@ -23,6 +28,8 @@ mod songs;
 mod tiktok;
 mod tiktok_login;
 mod trait_login;
+#[cfg(target_os = "linux")]
+mod webgl;
 mod whatsapp;
 
 /// A command's work as a heap future.
@@ -258,6 +265,108 @@ async fn telegram_send_poll(
             .await
     })
     .await
+}
+
+// Locations, live locations and contacts (crates/telegram's `places.rs`).
+
+#[tauri::command]
+async fn telegram_send_location(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    location: NewLocation,
+    options: Option<crm_chat_telegram::SendOptions>,
+) -> Result<crm_chat_telegram::Message, String> {
+    on_heap(async move {
+        let options = options.unwrap_or_default();
+        client(&app)?
+            .send_location(&id, &chat_id, &location, &options)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_start_live_location(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    point: LivePoint,
+    seconds: i32,
+) -> Result<crm_chat_telegram::Message, String> {
+    on_heap(async move {
+        client(&app)?
+            .start_live_location(&id, &chat_id, &point, seconds)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_move_live_location(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_id: String,
+    point: LivePoint,
+) -> Result<(), String> {
+    on_heap(async move {
+        client(&app)?
+            .move_live_location(&id, &chat_id, &message_id, &point)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_stop_live_location(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_id: String,
+) -> Result<(), String> {
+    on_heap(async move {
+        client(&app)?
+            .stop_live_location(&id, &chat_id, &message_id)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_live_shares(app: tauri::AppHandle, id: String) -> Result<Vec<LiveShare>, String> {
+    on_heap(async move { client(&app)?.live_shares(&id).await }).await
+}
+
+#[tauri::command]
+async fn telegram_send_contact(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    contact: Contact,
+    options: Option<crm_chat_telegram::SendOptions>,
+) -> Result<crm_chat_telegram::Message, String> {
+    on_heap(async move {
+        let options = options.unwrap_or_default();
+        client(&app)?
+            .send_contact(&id, &chat_id, &contact, &options)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_contacts(app: tauri::AppHandle, id: String) -> Result<Vec<Contact>, String> {
+    on_heap(async move { client(&app)?.contacts(&id).await }).await
+}
+
+#[tauri::command]
+async fn telegram_contact_chat(
+    app: tauri::AppHandle,
+    id: String,
+    contact: Contact,
+) -> Result<Option<crm_chat_telegram::ChatPreview>, String> {
+    on_heap(async move { client(&app)?.contact_chat(&id, &contact).await }).await
 }
 
 /// The chat's scheduled messages, in the order they go out.
@@ -1202,7 +1311,11 @@ pub fn run() {
         .plugin(login_window::plugin())
         // The networks on the trait may be called from the window
         // (dispatch.rs).
-        .setup(|app| Ok(dispatch::allow(app.handle())?))
+        .setup(|app| {
+            #[cfg(target_os = "linux")]
+            webgl::guard(app);
+            Ok(dispatch::allow(app.handle())?)
+        })
         .register_asynchronous_uri_scheme_protocol(files::SCHEME, |context, request, responder| {
             let app = context.app_handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -1229,6 +1342,14 @@ pub fn run() {
             telegram_vote,
             telegram_stop_poll,
             telegram_send_poll,
+            telegram_send_location,
+            telegram_start_live_location,
+            telegram_move_live_location,
+            telegram_stop_live_location,
+            telegram_live_shares,
+            telegram_send_contact,
+            telegram_contacts,
+            telegram_contact_chat,
             telegram_scheduled_messages,
             telegram_reschedule,
             telegram_set_draft,

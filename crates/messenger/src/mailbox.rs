@@ -512,6 +512,8 @@ impl Inner {
             deleted: row.is_unsent,
             service: row.is_admin_message,
             unreadable: false,
+            location: None,
+            contacts: Vec::new(),
         }
     }
 
@@ -1001,6 +1003,8 @@ mod tests {
             deleted: false,
             service: false,
             unreadable: false,
+            location: None,
+            contacts: Vec::new(),
         };
         let recent = crate::e2ee::history::Recent {
             chat: chat.id.clone(),

@@ -51,7 +51,7 @@ import { type Model, isServerId, lineIn } from './main'
 import { animatedSticker, avatar } from './mediaView'
 import { Message } from './message'
 import { accountOfChat, canHere, canInChat } from './networks'
-import { retractIcon, stopPollIcon } from './pollView'
+import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
 import { emojiText, veiled } from './richText'
 import {
   memberPicker,
@@ -193,7 +193,11 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
               h,
             )
           : null,
-        canEdit && line.deleted !== true && line.poll === undefined
+        canEdit &&
+        line.deleted !== true &&
+        line.poll === undefined &&
+        line.location === undefined &&
+        line.contacts === undefined
           ? item(
               editIcon(h),
               'Edit',
@@ -213,6 +217,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
         line.poll !== undefined &&
           !line.poll.closed &&
           line.mine &&
+          canStopPoll(model) &&
           canEdit &&
           line.deleted !== true
           ? item(

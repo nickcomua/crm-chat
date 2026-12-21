@@ -33,17 +33,19 @@ use std::sync::{Arc, Mutex};
 
 use crm_chat_core::{
     Account, Activity, AuthStep, Chat, ChatPreview, ChatProfile, CommentThread, Connection,
-    CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, Joined, LinkTarget,
-    LiveEvent, MediaKind, Membership, Message, MessageActions, MessageDetails, NewPoll,
-    NoticeGroup, Presence, PushAddress, SavedTopic, Schedule, SendOptions, Sender, SharedCount,
-    SharedKind, SharedPage, StickerItem, StickerPack, TopicInfo, TopicPage, Translation, Upload,
+    Contact, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, Joined,
+    LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, Membership, Message, MessageActions,
+    MessageDetails, NewLocation, NewPoll, NoticeGroup, Presence, PushAddress, SavedTopic, Schedule,
+    SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, TopicInfo,
+    TopicPage, Translation, Upload,
 };
 use crm_chat_network::{
-    Albums, ApproveLogin, Archive, AutoDelete, Backfill, CloneLogin, Comments, CustomEmojis,
-    DeleteChats, DeletedMessages, Deletes, Details, Edits, Error, Forums, Forwards, Joining, Jump,
-    Listened, LoginInput, LoginKind, LoginMethod, MarkUnread, MessagePins, Mute, Network,
-    OnlineStatus, PinChats, Polls, Profiles, Resend, Result, SavedMessages, SavedTopics,
-    Scheduling, Search, SecretMedia, Stickers, Translate, Typing,
+    Albums, ApproveLogin, Archive, AutoDelete, Backfill, CloneLogin, Comments, Contacts,
+    CustomEmojis, DeleteChats, DeletedMessages, Deletes, Details, Edits, Error, Forums, Forwards,
+    Joining, Jump, Listened, LiveLocations, Locations, LoginInput, LoginKind, LoginMethod,
+    MarkUnread, MessagePins, Mute, Network, OnlineStatus, PinChats, Polls, Profiles, Resend,
+    Result, SavedMessages, SavedTopics, Scheduling, Search, SecretMedia, Stickers, Translate,
+    Typing,
 };
 
 use crate::Client;
@@ -498,6 +500,15 @@ impl Network for Telegram {
     fn polls(&self) -> Option<&dyn Polls> {
         Some(self)
     }
+    fn locations(&self) -> Option<&dyn Locations> {
+        Some(self)
+    }
+    fn live_locations(&self) -> Option<&dyn LiveLocations> {
+        Some(self)
+    }
+    fn contacts(&self) -> Option<&dyn Contacts> {
+        Some(self)
+    }
     fn scheduling(&self) -> Option<&dyn Scheduling> {
         Some(self)
     }
@@ -642,6 +653,23 @@ capability!(Polls {
     fn vote(&self, id: &str, chat_id: &str, message: &str, option_ids: &[i32]) -> ();
     fn poll_voters(&self, id: &str, chat_id: &str, message: &str, option_id: i32) -> Vec<String>;
     fn stop_poll(&self, id: &str, chat_id: &str, message: &str) -> ();
+});
+
+capability!(Locations {
+    fn send_location(&self, id: &str, chat_id: &str, location: &NewLocation, options: &SendOptions) -> Message;
+});
+
+capability!(LiveLocations {
+    fn start_live_location(&self, id: &str, chat_id: &str, point: &LivePoint, seconds: i32) -> Message;
+    fn move_live_location(&self, id: &str, chat_id: &str, message: &str, point: &LivePoint) -> ();
+    fn stop_live_location(&self, id: &str, chat_id: &str, message: &str) -> ();
+    fn live_shares(&self, id: &str) -> Vec<LiveShare>;
+});
+
+capability!(Contacts {
+    fn send_contact(&self, id: &str, chat_id: &str, contact: &Contact, options: &SendOptions) -> Message;
+    fn contacts(&self, id: &str) -> Vec<Contact>;
+    fn contact_chat(&self, id: &str, contact: &Contact) -> Option<ChatPreview>;
 });
 
 capability!(Scheduling {

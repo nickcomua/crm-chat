@@ -28,6 +28,11 @@
 //! | `search` | [`Search`](crate::Search) | |
 //! | `jump` | [`Jump`](crate::Jump) | |
 //! | `polls` | [`Polls`](crate::Polls) | yes |
+//! | `quizzes` | [`Polls::quizzes`](crate::Polls::quizzes) | |
+//! | `closePolls` | [`Polls::closes`](crate::Polls::closes) | |
+//! | `locations` | [`Locations`](crate::Locations) | yes |
+//! | `liveLocations` | [`LiveLocations`](crate::LiveLocations) | yes |
+//! | `contacts` | [`Contacts`](crate::Contacts) | yes |
 //! | `scheduled` | [`Scheduling`](crate::Scheduling) | yes |
 //! | `stickers` | [`Stickers`](crate::Stickers) | yes |
 //! | `customEmoji` | [`CustomEmojis`](crate::CustomEmojis) | |
@@ -109,6 +114,11 @@ pub const AUTO_DELETE: &str = "autoDelete";
 pub const SEARCH: &str = "search";
 pub const JUMP: &str = "jump";
 pub const POLLS: &str = "polls";
+pub const QUIZZES: &str = "quizzes";
+pub const CLOSE_POLLS: &str = "closePolls";
+pub const LOCATIONS: &str = "locations";
+pub const LIVE_LOCATIONS: &str = "liveLocations";
+pub const CONTACTS: &str = "contacts";
 pub const SCHEDULED: &str = "scheduled";
 pub const STICKERS: &str = "stickers";
 pub const CUSTOM_EMOJI: &str = "customEmoji";
@@ -172,7 +182,7 @@ pub const TEST_ONLY: [&str; 4] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 59] = [
+pub const ALL: [&str; 64] = [
     EDIT,
     DELETE,
     DELETE_CHAT,
@@ -190,6 +200,11 @@ pub const ALL: [&str; 59] = [
     SEARCH,
     JUMP,
     POLLS,
+    QUIZZES,
+    CLOSE_POLLS,
+    LOCATIONS,
+    LIVE_LOCATIONS,
+    CONTACTS,
     SCHEDULED,
     STICKERS,
     CUSTOM_EMOJI,
@@ -236,9 +251,12 @@ pub const ALL: [&str; 59] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 16] = [
+pub const PAGE_FEATURES: [&str; 19] = [
     POLLS,
     ALBUMS,
+    LOCATIONS,
+    LIVE_LOCATIONS,
+    CONTACTS,
     STICKERS,
     SCHEDULED,
     SILENT,
@@ -264,7 +282,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 59] = [
+        let pairs: [(&'static str, bool); 64] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (DELETE_CHAT, network.delete_chats().is_some()),
@@ -282,6 +300,11 @@ impl Capabilities {
             (SEARCH, network.search().is_some()),
             (JUMP, network.jump().is_some()),
             (POLLS, network.polls().is_some()),
+            (QUIZZES, network.polls().is_some_and(|p| p.quizzes())),
+            (CLOSE_POLLS, network.polls().is_some_and(|p| p.closes())),
+            (LOCATIONS, network.locations().is_some()),
+            (LIVE_LOCATIONS, network.live_locations().is_some()),
+            (CONTACTS, network.contacts().is_some()),
             (SCHEDULED, network.scheduling().is_some()),
             (STICKERS, network.stickers().is_some()),
             (CUSTOM_EMOJI, network.custom_emojis().is_some()),

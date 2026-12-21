@@ -15,7 +15,7 @@
 //!   the servers' channels and threads as forum topics ([`Forums`]: listed
 //!   and opened; servers and channels are made in Discord's own app), and
 //!   several files at once ([`Albums`], one message each), and group DMs
-//!   made, left and ended ([`GroupAdmin`]). Voice messages
+//!   made, left and ended ([`GroupAdmin`]), and polls ([`Polls`]). Voice messages
 //!   are sendable.
 //! - Not here, though the page asked the old commands for them (which
 //!   answered nothing): online status (the gateway's presences are not read
@@ -23,11 +23,11 @@
 
 use crm_chat_core::{
     Account, Activity, AuthStep, Chat, ChatPreview, Connection, ForumTopic, LiveEvent, MediaKind,
-    Message, MessageActions, PushAddress, SendOptions, TopicInfo, TopicPage, Upload,
+    Message, MessageActions, NewPoll, PushAddress, SendOptions, TopicInfo, TopicPage, Upload,
 };
 use crm_chat_network::{
     Albums, Deletes, Edits, Error, Forums, GroupAdmin, LoginInput, LoginKind, LoginMethod,
-    LoginPage, MessagePins, Network, Result, Typing, WindowLogin,
+    LoginPage, MessagePins, Network, Polls, Result, Typing, WindowLogin,
 };
 
 use crate::page::{valid_id, Accounts};
@@ -240,6 +240,10 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn polls(&self) -> Option<&dyn Polls> {
+        Some(self)
+    }
+
     fn typing(&self) -> Option<&dyn Typing> {
         Some(self)
     }
@@ -292,6 +296,42 @@ impl Edits for Accounts {
         text: &str,
     ) -> Result<Message> {
         Ok(Accounts::edit_message(self, id, chat_id, message, text).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Polls for Accounts {
+    fn quizzes(&self) -> bool {
+        false
+    }
+
+    async fn send_poll(
+        &self,
+        id: &str,
+        chat_id: &str,
+        poll: &NewPoll,
+        _options: &SendOptions,
+    ) -> Result<Message> {
+        Ok(Accounts::send_poll(self, id, chat_id, poll).await?)
+    }
+
+    async fn vote(&self, id: &str, chat_id: &str, message: &str, option_ids: &[i32]) -> Result<()> {
+        Ok(Accounts::vote(self, id, chat_id, message, option_ids).await?)
+    }
+
+    async fn poll_voters(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        option_id: i32,
+    ) -> Result<Vec<String>> {
+        Ok(Accounts::poll_voters(self, id, chat_id, message, option_id).await?)
+    }
+
+    async fn stop_poll(&self, id: &str, chat_id: &str, message: &str) -> Result<()> {
+        Ok(Accounts::stop_poll(self, id, chat_id, message).await?)
     }
 }
 
@@ -402,7 +442,10 @@ mod tests {
         );
         let capabilities = network.capabilities();
         // The page's row for Discord (`web/src/networks.ts`).
-        assert_eq!(capabilities.page_features(), ["albums", "voice"]);
+        assert_eq!(
+            capabilities.page_features(),
+            ["polls", "albums", "voice"]
+        );
         for name in [
             "edit",
             "delete",

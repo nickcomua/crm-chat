@@ -14,6 +14,7 @@ mod live;
 mod media;
 mod message;
 mod origin;
+mod places;
 mod polls;
 mod preview;
 mod profile;
@@ -33,6 +34,9 @@ pub use live::{Connection, Folder, LiveEvent, Presence};
 pub use media::{Destruct, Media, MediaKind, Upload, UploadThumbnail};
 pub use message::{Forward, Message, Reaction, Reply, Sender, Sending};
 pub use origin::{ForwardOrigin, ForwardTarget};
+pub use places::{
+    map_link, Contact, Degrees, LiveLocation, LivePoint, LiveShare, Location, NewLocation,
+};
 pub use polls::{NewPoll, Poll, PollOption};
 pub use preview::{ChatPreview, ReadMark, Receipt};
 pub use profile::{ChatProfile, SavedTopic, SharedCount, SharedKind, SharedPage};
@@ -309,6 +313,7 @@ mod generated_types {
             include_str!("media.rs"),
             include_str!("message.rs"),
             include_str!("origin.rs"),
+            include_str!("places.rs"),
             include_str!("polls.rs"),
             include_str!("preview.rs"),
             include_str!("profile.rs"),

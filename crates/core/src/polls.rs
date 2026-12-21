@@ -87,4 +87,7 @@ pub struct NewPoll {
     pub correct: Option<i32>,
     #[serde(default)]
     pub explanation: String,
+    /// How long it takes votes, in seconds; 0 until it is closed.
+    #[serde(default)]
+    pub duration: i32,
 }

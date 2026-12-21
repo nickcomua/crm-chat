@@ -955,6 +955,7 @@ pub async fn creates_poll(w: &mut World, a: Args) -> Result<()> {
         quiz: false,
         correct: None,
         explanation: String::new(),
+        duration: 0,
     };
     polls
         .send_poll(&w.aid, &chat, &poll, &SendOptions::default())
@@ -972,7 +973,17 @@ pub async fn closes_poll(w: &mut World, a: Args) -> Result<()> {
     let polls =
         w.a.polls()
             .ok_or_else(|| anyhow!("the network has no polls"))?;
-    let (chat, message) = find_poll(w, a.text(0)).await?;
+    // Just sent, it may still be on its way, under an id the network replaces
+    // (Telegram's): only a sent poll can be closed.
+    let (chat, message) = eventually!(crate::world::ARRIVAL, {
+        let (chat, message) = find_poll(w, a.text(0)).await?;
+        ensure!(
+            message.sending != Some(Sending::Pending),
+            "the poll {:?} is still being sent",
+            a.text(0)
+        );
+        Ok((chat, message))
+    })?;
     polls.stop_poll(&w.aid, &chat, &message.id).await?;
     Ok(())
 }

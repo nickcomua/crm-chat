@@ -24,3 +24,7 @@
 -keepclasseswithmembernames class app.crmchat.android.TelegramPush {
     native <methods>;
 }
+# The same for live locations (desktop/src/live_share.rs).
+-keepclasseswithmembernames class app.crmchat.android.LiveShare {
+    native <methods>;
+}

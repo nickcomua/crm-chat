@@ -4,17 +4,18 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crm_chat_core::{
-    AuthStep, ChatKind, ChatPreview, Connection, LiveEvent, MediaKind, PushAddress, Receipt,
-    SendOptions,
+    AuthStep, ChatKind, ChatPreview, Connection, Contact, Degrees, LiveEvent, LivePoint, MediaKind,
+    NewLocation, PushAddress, Receipt, SendOptions,
 };
 use crm_chat_network::peer::{Conversation, Peer};
 use crm_chat_network::{
-    vocabulary, BrowserIdentity, LoginInput, LoginMethod, Network, WindowLogin,
+    vocabulary, BrowserIdentity, Contacts, LiveLocations, Locations, LoginInput, LoginMethod,
+    Network, WindowLogin,
 };
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use crate::{MockNetwork, Setup};
+use crate::{MockNetwork, Place, Setup, B_PHONE, C_PHONE};
 
 const A: &str = "a";
 const DIRECT: &str = "a:b";
@@ -938,4 +939,136 @@ async fn a_clone_login_asks_for_the_accounts_password() {
     let step = clone.clone_password("a", "hunter2").await.expect("cloned");
     assert!(matches!(step, AuthStep::Authorized { .. }));
     assert!(!clone.clone_wanted("a").await.expect("wanted"));
+}
+
+fn at(latitude: f64, longitude: f64) -> LivePoint {
+    LivePoint {
+        latitude: Degrees(latitude),
+        longitude: Degrees(longitude),
+        ..LivePoint::default()
+    }
+}
+
+#[tokio::test]
+async fn a_place_goes_both_ways_and_nowhere_is_refused() {
+    let network = online("places").await;
+    let well = NewLocation {
+        latitude: Degrees(10.25),
+        longitude: Degrees(20.5),
+        title: "Old well".into(),
+        ..NewLocation::default()
+    };
+    network
+        .peer_b()
+        .send_location(&Place::Direct, &well)
+        .expect("sent");
+    let got = network.messages(A, DIRECT, None).await.expect("history");
+    let place = got.last().and_then(|m| m.location.clone()).expect("place");
+    assert_eq!(place, well.sent());
+    assert_eq!(row(&network, DIRECT).await.text, "📍 Old well");
+    network
+        .send_location(A, DIRECT, &well, &SendOptions::default())
+        .await
+        .expect("sent");
+    let at_b = network
+        .peer_b()
+        .received(&Conversation::Direct)
+        .await
+        .expect("seen");
+    let last = at_b.last().expect("one");
+    assert!(!last.outgoing && last.location == Some(well.sent()));
+    let nowhere = NewLocation {
+        latitude: Degrees(91.0),
+        ..NewLocation::default()
+    };
+    assert!(network
+        .send_location(A, DIRECT, &nowhere, &SendOptions::default())
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn a_live_location_moves_until_it_is_stopped_or_over() {
+    let network = online("live").await;
+    let _ = network.updates(A, true).await.expect("first");
+    let b = network.peer_b();
+    b.start_live(&Place::Direct, &at(10.0, 20.0), 900)
+        .expect("started");
+    b.change_live(&Place::Direct, Some(&at(11.0, 21.0)))
+        .expect("moved");
+    let events = network.updates(A, false).await.expect("events");
+    let moved = events.iter().any(|event| {
+        matches!(event, LiveEvent::Location { chat_id, location, .. }
+            if chat_id == DIRECT && location.latitude == Degrees(11.0))
+    });
+    assert!(moved, "A is told: {events:?}");
+    b.change_live(&Place::Direct, None).expect("stopped");
+    let got = network.messages(A, DIRECT, None).await.expect("history");
+    let live = got
+        .last()
+        .and_then(|m| m.location.as_ref()?.live.clone())
+        .expect("live");
+    assert!(live.stopped);
+    assert!(b.change_live(&Place::Direct, Some(&at(1.0, 1.0))).is_err());
+
+    // A's own: listed while it runs, and only then.
+    assert!(network.live_shares(A).await.expect("listed").is_empty());
+    network
+        .start_live_location(A, DIRECT, &at(1.0, 2.0), 900)
+        .await
+        .expect("started");
+    let shares = network.live_shares(A).await.expect("listed");
+    assert_eq!(shares.len(), 1);
+    let share = &shares[0];
+    assert_eq!(share.chat_id, DIRECT);
+    network
+        .move_live_location(A, DIRECT, &share.message_id, &at(1.5, 2.5))
+        .await
+        .expect("moved");
+    let seen = b.received(&Conversation::Direct).await.expect("seen");
+    let place = seen.last().and_then(|m| m.location.clone()).expect("place");
+    assert_eq!(place.latitude, Degrees(1.5));
+    network
+        .stop_live_location(A, DIRECT, &share.message_id)
+        .await
+        .expect("stopped");
+    assert!(network.live_shares(A).await.expect("listed").is_empty());
+    assert!(network
+        .start_live_location(A, DIRECT, &at(1.0, 2.0), 0)
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn contacts_are_listed_sent_and_lead_to_their_chat() {
+    let network = online("contacts").await;
+    let contacts = Contacts::contacts(&network, A).await.expect("listed");
+    let phones: Vec<&str> = contacts.iter().map(|c| c.phones[0].as_str()).collect();
+    assert_eq!(phones, [B_PHONE, C_PHONE]);
+    network
+        .send_contact(A, DIRECT, &contacts[1], &SendOptions::default())
+        .await
+        .expect("sent");
+    let seen = network
+        .peer_b()
+        .received(&Conversation::Direct)
+        .await
+        .expect("seen");
+    assert_eq!(seen.last().expect("one").contacts, contacts[1..]);
+    // However the number is written.
+    let b = Contact {
+        phones: vec!["15550102".into()],
+        ..Contact::default()
+    };
+    let chat = network.contact_chat(A, &b).await.expect("asked");
+    assert_eq!(chat.expect("a chat").id, DIRECT);
+    let unknown = Contact {
+        phones: vec!["+1 555 0199".into()],
+        ..Contact::default()
+    };
+    assert!(network
+        .contact_chat(A, &unknown)
+        .await
+        .expect("asked")
+        .is_none());
 }
