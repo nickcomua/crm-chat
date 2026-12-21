@@ -134,3 +134,19 @@ export const inOrder = <A, B>(
   })
   return sent
 }
+
+/**
+ * `work`'s result, or `fallback` once `ms` pass after `before` is over: a
+ * slow media element never holds a message back for long.
+ */
+export const withinAfter = <A>(
+  before: Promise<unknown>,
+  ms: number,
+  work: Promise<A>,
+  fallback: A,
+): Promise<A> => {
+  const late = before
+    .catch(() => undefined)
+    .then(() => new Promise<A>(resolve => setTimeout(resolve, ms, fallback)))
+  return Promise.race([work, late])
+}

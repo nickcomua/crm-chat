@@ -41,7 +41,13 @@ import { Poll } from './poll'
 import { Schedule, type SendOptions, sendOptionsArg } from './sendOptions'
 import { musicType, readTags, smallCover } from './songTags'
 import { wasmInvoke } from './telegramWasm'
-import { dropPart, inOrder, readBase64, streamFile } from './upload'
+import {
+  dropPart,
+  inOrder,
+  readBase64,
+  streamFile,
+  withinAfter,
+} from './upload'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -1206,14 +1212,6 @@ const songOf = async (file: File) => {
   }
 }
 
-/** `work`'s result, or `fallback` once `ms` pass: a slow media element
- *  never holds a message back. */
-const within = <A>(ms: number, work: Promise<A>, fallback: A): Promise<A> =>
-  Promise.race([
-    work,
-    new Promise<A>(resolve => setTimeout(() => resolve(fallback), ms)),
-  ])
-
 /** What the page already knows about a file: a recording's length and
  *  waveform (0–31 samples); a round video's side and still. */
 export type Known = {
@@ -1252,8 +1250,13 @@ const upload = async (
       return result
     })
   diag(`send ${kind}: preparing ${file.size} bytes`)
+  const streamed = streamFile(accountInvoke(id), id, file)
+  // The message waits for the bytes anyway, and handing over a big file
+  // keeps the page busy: what is read from it has its seconds after that.
+  const within = <A>(ms: number, work: Promise<A>, fallback: A) =>
+    withinAfter(streamed, ms, work, fallback)
   const [part, size, waveform, thumbnail, song] = await Promise.all([
-    step('stream', streamFile(accountInvoke(id), id, file)),
+    step('stream', streamed),
     known.duration === undefined
       ? step('measure', within(3_000, measure(file), none))
       : Promise.resolve({

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 // Imported once, here: a cold import inside a test could take longer than
 // the test's 5 s when every file loads at once (the Nix check).
 import { sendAlbum } from './telegram'
-import { PIECE_BYTES, inOrder, streamFile } from './upload'
+import { PIECE_BYTES, inOrder, streamFile, withinAfter } from './upload'
 
 const { wasmInvoke } = vi.hoisted(() => ({ wasmInvoke: vi.fn() }))
 
@@ -206,5 +206,45 @@ describe('files picked together', () => {
     )
     await expect(first).rejects.toThrow('unreadable')
     await expect(second).resolves.toBe('b')
+  })
+})
+
+describe('withinAfter', () => {
+  const later = <A>(ms: number, value: A) =>
+    new Promise<A>(resolve => setTimeout(resolve, ms, value))
+
+  test('counts the seconds from the end of the upload', async () => {
+    vi.useFakeTimers()
+    try {
+      // The upload takes 8 s, the still 10: within 5 s of the upload's end.
+      const still = withinAfter(
+        later(8_000, 'part'),
+        5_000,
+        later(10_000, 'still'),
+        '',
+      )
+      // One that never comes holds the message back only that long.
+      const none = withinAfter(
+        later(8_000, 'part'),
+        5_000,
+        new Promise<string>(() => undefined),
+        '',
+      )
+      await vi.advanceTimersByTimeAsync(10_000)
+      await expect(still).resolves.toBe('still')
+      await vi.advanceTimersByTimeAsync(3_000)
+      await expect(none).resolves.toBe('')
+      // A failed upload is the send's to report.
+      const failed = withinAfter(
+        Promise.reject(new Error('no')),
+        1_000,
+        new Promise<string>(() => undefined),
+        'x',
+      )
+      await vi.advanceTimersByTimeAsync(1_000)
+      await expect(failed).resolves.toBe('x')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
