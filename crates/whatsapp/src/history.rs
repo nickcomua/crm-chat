@@ -11,7 +11,7 @@ use crate::model::{ChatKind, Receipt};
 use crate::session::{store_error, Own};
 use crate::store::{Db, Store};
 use crate::view::{self, ME};
-use crate::Error;
+use crate::{polls, Error};
 
 /// What one chunk brought.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -224,10 +224,20 @@ fn apply_message(
         },
         server_id: None,
     };
+    // A poll's secret, which its votes need, may come beside the message.
+    let mut kept = std::borrow::Cow::Borrowed(message);
+    if let (Some(secret), Some(_)) = (&info.message_secret, polls::creation(message)) {
+        let context = kept.to_mut().message_context_info.get_or_insert_default();
+        if context.message_secret.is_none() {
+            context.message_secret = Some(secret.clone());
+        }
+    }
+    let message = &*kept;
     let inserted = matches!(
         live::apply_content(db, chat_id, kind, &incoming, message)?,
         live::Effect::Inserted(_)
     );
+    polls::apply_history(db, chat_id, id, &info.poll_updates)?;
     for reaction in &info.reactions {
         let Some(emoji) = reaction.text.as_deref() else {
             continue;

@@ -268,6 +268,19 @@ async fn again(
     }
 }
 
+/// What was sent as the network's own kind, or else its words.
+async fn or_words(
+    sent: Result<Message>,
+    target: &dyn Network,
+    to: &At,
+    words: &str,
+) -> Result<Vec<Message>> {
+    match sent {
+        Ok(sent) => Ok(vec![sent]),
+        Err(_) => carry::send_text(target, &to.account, &to.chat, words).await,
+    }
+}
+
 enum Made {
     Sent(Vec<Message>),
     /// Its file is with the target; the caption still to follow it.
@@ -288,12 +301,37 @@ async fn make(
         Parcel::Text(text) => {
             Made::Sent(carry::send_text(target, &to.account, &to.chat, &text).await?)
         }
-        Parcel::Poll(poll) => {
+        // What the network refuses (a poll in a private chat of Telegram's, a
+        // contact without a number) goes in words.
+        Parcel::Poll(poll, words) => {
             let polls = target.polls().ok_or_else(|| Error::unsupported("polls"))?;
             let sent = polls
                 .send_poll(&to.account, &to.chat, &poll, &Default::default())
-                .await?;
-            Made::Sent(vec![sent])
+                .await;
+            Made::Sent(or_words(sent, target, to, &words).await?)
+        }
+        Parcel::Location(place, words) => {
+            let locations = target
+                .locations()
+                .ok_or_else(|| Error::unsupported("locations"))?;
+            let sent = locations
+                .send_location(&to.account, &to.chat, &place, &Default::default())
+                .await;
+            Made::Sent(or_words(sent, target, to, &words).await?)
+        }
+        Parcel::Contacts(contacts) => {
+            let mut all = Vec::new();
+            for contact in contacts {
+                let sent = match target.contacts() {
+                    Some(own) => {
+                        own.send_contact(&to.account, &to.chat, &contact, &Default::default())
+                            .await
+                    }
+                    None => Err(Error::unsupported("contacts")),
+                };
+                all.extend(or_words(sent, target, to, &contact.as_text()).await?);
+            }
+            Made::Sent(all)
         }
         Parcel::Media {
             media,

@@ -12,11 +12,11 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use crm_chat_core::{
     Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, Chat, ChatKind,
-    ChatPreview, ChatProfile, CommentThread, Connection, CustomEmoji, ForumTopic, Forward,
-    ForwardTarget, FoundChat, FoundMessage, Joined, LinkTarget, LiveEvent, MediaKind, Membership,
-    Message, MessageDetails, NewPoll, Presence, PushAddress, Receipt, Reply, SavedTopic, Schedule,
-    SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, TopicInfo,
-    TopicPage, Translation, Upload,
+    ChatPreview, ChatProfile, CommentThread, Connection, Contact, CustomEmoji, ForumTopic, Forward,
+    ForwardTarget, FoundChat, FoundMessage, Joined, LinkTarget, LiveEvent, LivePoint, LiveShare,
+    MediaKind, Membership, Message, MessageDetails, NewLocation, NewPoll, Presence, PushAddress,
+    Receipt, Reply, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage,
+    StickerItem, StickerPack, TopicInfo, TopicPage, Translation, Upload,
 };
 
 use crate::capabilities::*;
@@ -308,6 +308,7 @@ impl Network for Everything {
             LoginKind::Code,
             LoginKind::Password,
             LoginKind::Window,
+            LoginKind::Keys,
         ]
     }
     fn push_content(&self) -> bool {
@@ -482,6 +483,15 @@ impl Network for Everything {
         Some(self)
     }
     fn polls(&self) -> Option<&dyn Polls> {
+        Some(self)
+    }
+    fn locations(&self) -> Option<&dyn Locations> {
+        Some(self)
+    }
+    fn live_locations(&self) -> Option<&dyn LiveLocations> {
+        Some(self)
+    }
+    fn contacts(&self) -> Option<&dyn Contacts> {
         Some(self)
     }
     fn scheduling(&self) -> Option<&dyn Scheduling> {
@@ -706,6 +716,60 @@ impl Polls for Everything {
         Err(no())
     }
     async fn stop_poll(&self, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Locations for Everything {
+    async fn send_location(
+        &self,
+        _: &str,
+        _: &str,
+        _: &NewLocation,
+        _: &SendOptions,
+    ) -> Result<Message> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl LiveLocations for Everything {
+    async fn start_live_location(
+        &self,
+        _: &str,
+        _: &str,
+        _: &LivePoint,
+        _: i32,
+    ) -> Result<Message> {
+        Err(no())
+    }
+    async fn move_live_location(&self, _: &str, _: &str, _: &str, _: &LivePoint) -> Result<()> {
+        Err(no())
+    }
+    async fn stop_live_location(&self, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    async fn live_shares(&self, _: &str) -> Result<Vec<LiveShare>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Contacts for Everything {
+    async fn send_contact(
+        &self,
+        _: &str,
+        _: &str,
+        _: &Contact,
+        _: &SendOptions,
+    ) -> Result<Message> {
+        Err(no())
+    }
+    async fn contacts(&self, _: &str) -> Result<Vec<Contact>> {
+        Err(no())
+    }
+    async fn contact_chat(&self, _: &str, _: &Contact) -> Result<Option<ChatPreview>> {
         Err(no())
     }
 }

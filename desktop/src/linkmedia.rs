@@ -18,7 +18,7 @@ use tauri::Manager;
 use crate::{client, on_heap};
 
 /// The downloader, made on first use.
-fn downloader(app: &tauri::AppHandle) -> Result<linkmedia::Client, String> {
+pub(crate) fn downloader(app: &tauri::AppHandle) -> Result<linkmedia::Client, String> {
     static CLIENT: OnceLock<linkmedia::Client> = OnceLock::new();
     if let Some(client) = CLIENT.get() {
         return Ok(client.clone());
@@ -193,7 +193,7 @@ fn site_name(site: linkmedia::Site) -> String {
 
 /// What the person sees when a download fails: the downloader's words,
 /// short (they name the site's refusal, never a secret).
-fn public(error: linkmedia::Error) -> String {
+pub(crate) fn public(error: linkmedia::Error) -> String {
     error.to_string().chars().take(200).collect()
 }
 

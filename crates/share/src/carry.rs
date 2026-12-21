@@ -5,13 +5,13 @@
 use std::path::{Path, PathBuf};
 
 use crm_chat_core::{
-    Media, MediaKind, Message, NewPoll, Poll, SendOptions, StickerFormat, StickerSpec, Upload,
-    UploadThumbnail,
+    Contact, Media, MediaKind, Message, NewLocation, NewPoll, Poll, SendOptions, StickerFormat,
+    StickerSpec, Upload, UploadThumbnail,
 };
 use crm_chat_network::markup::{read, write};
 use crm_chat_network::{Error, Network, Result};
 
-use crate::{aside, files, title};
+use crate::{aside, files, song, title};
 
 /// Words some networks put in place of a message they cannot show.
 const UNSHOWN: &str = "not supported here yet";
@@ -24,6 +24,11 @@ fn longest(network: crm_chat_core::Network) -> (usize, usize) {
         Discord => (2000, 2000),
         Instagram => (1000, 1000),
         WhatsApp | Messenger | TikTok => (20_000, 1024),
+        Signal => (2000, 2000),
+        GoogleMessages => (1500, 1500),
+        GoogleChat | Slack => (4000, 4000),
+        LinkedIn => (8000, 8000),
+        X => (10_000, 10_000),
     }
 }
 
@@ -94,14 +99,20 @@ fn kind_for(media: &Media, target: &dyn Network) -> Result<MediaKind> {
             files::size(size),
             files::size(most)
         )),
-        _ => Error::new(format!("{network} takes no files here.")),
+        _ if target.sendable().is_empty() => Error::new(format!("{network} takes no files here.")),
+        _ => Error::new(format!("{network} does not take this kind of file.")),
     })
 }
 
 /// A message ready to go, before its file is fetched.
 pub enum Parcel {
     Text(String),
-    Poll(NewPoll),
+    /// Asked, or in words where the network or the chat takes no such poll.
+    Poll(NewPoll, String),
+    /// A place, and its words with a map link.
+    Location(NewLocation, String),
+    /// The contacts in one message, each on its own.
+    Contacts(Vec<Contact>),
     Media {
         media: Box<Media>,
         kind: MediaKind,
@@ -112,11 +123,36 @@ pub enum Parcel {
 pub fn pack(message: &Message, source: &dyn Network, target: &dyn Network) -> Result<Parcel> {
     let text = words(message, source, target);
     if let Some(poll) = &message.poll {
-        return Ok(if target.polls().is_some() {
-            Parcel::Poll(new_poll(poll))
-        } else {
-            Parcel::Text(poll_text(poll))
+        return Ok(match target.polls() {
+            Some(polls) => {
+                let anonymous = target.network() == crm_chat_core::Network::Telegram;
+                Parcel::Poll(new_poll(poll, polls.quizzes(), anonymous), poll_text(poll))
+            }
+            None => Parcel::Text(poll_text(poll)),
         });
+    }
+    if let Some(location) = &message.location {
+        // A live location goes as the point it is at now.
+        let place = NewLocation {
+            latitude: location.latitude,
+            longitude: location.longitude,
+            accuracy: location.accuracy,
+            title: location.title.clone(),
+            address: location.address.clone(),
+        };
+        let words = place.as_text();
+        return Ok(match target.locations() {
+            Some(_) => Parcel::Location(place, words),
+            None => Parcel::Text(words),
+        });
+    }
+    if !message.contacts.is_empty() {
+        // Who it is on the network it came from says nothing on another.
+        let contacts = message.contacts.iter().map(|contact| Contact {
+            user: String::new(),
+            ..contact.clone()
+        });
+        return Ok(Parcel::Contacts(contacts.collect()));
     }
     if let Some(media) = &message.media {
         return match kind_for(media, target) {
@@ -152,14 +188,14 @@ pub fn pack(message: &Message, source: &dyn Network, target: &dyn Network) -> Re
 }
 
 /// A poll asked anew: its votes stay where they are, and a quiz whose answer
-/// is not known is an ordinary poll.
-fn new_poll(poll: &Poll) -> NewPoll {
+/// is not known, or where there are no quizzes, is an ordinary poll.
+fn new_poll(poll: &Poll, quizzes: bool, anonymous: bool) -> NewPoll {
     let correct = poll
         .correct
         .first()
         .and_then(|right| poll.options.iter().position(|option| option.id == *right))
         .and_then(|at| i32::try_from(at).ok());
-    let quiz = poll.quiz && correct.is_some();
+    let quiz = quizzes && poll.quiz && correct.is_some();
     NewPoll {
         question: poll.question.clone(),
         options: poll
@@ -167,7 +203,7 @@ fn new_poll(poll: &Poll) -> NewPoll {
             .iter()
             .map(|option| option.text.clone())
             .collect(),
-        anonymous: poll.anonymous,
+        anonymous: anonymous && poll.anonymous,
         multiple: poll.multiple,
         quiz,
         correct: correct.filter(|_| quiz),
@@ -176,6 +212,7 @@ fn new_poll(poll: &Poll) -> NewPoll {
         } else {
             String::new()
         },
+        duration: 0,
     }
 }
 
@@ -241,6 +278,12 @@ pub async fn upload(
         };
         kind_for(&measured, target)?
     };
+    let song = if media.kind == MediaKind::Audio {
+        let (path, name) = (path.clone(), media.name.clone());
+        aside(move || Ok(song::of(&path, &name))).await?
+    } else {
+        song::Song::default()
+    };
     let long = caption.encode_utf16().count() > longest(target.network()).1;
     let (caption, after) = if long || kind == MediaKind::VideoNote {
         (String::new(), caption)
@@ -263,13 +306,15 @@ pub async fn upload(
             String::new()
         },
         thumbnail: thumbnail(source, from, media, kind).await,
+        title: song.title,
+        performer: song.artist,
         reply_to: None,
         options: SendOptions::default(),
     };
     Ok((upload, after))
 }
 
-/// A video's still, so it is no black box before it plays. Its own small
+/// A video's still, so it is no black box before it plays, or a song's cover. Its own small
 /// picture, or the tiny one that came with the message.
 async fn thumbnail(
     source: &dyn Network,
@@ -279,7 +324,7 @@ async fn thumbnail(
 ) -> Option<UploadThumbnail> {
     if !matches!(
         kind,
-        MediaKind::Video | MediaKind::VideoNote | MediaKind::Animation
+        MediaKind::Video | MediaKind::VideoNote | MediaKind::Animation | MediaKind::Audio
     ) {
         return None;
     }
@@ -336,6 +381,8 @@ pub async fn sticker(target: &dyn Network, bytes: Vec<u8>, emoji: &str) -> Resul
         self_destruct: None,
         waveform: String::new(),
         thumbnail: None,
+        title: String::new(),
+        performer: String::new(),
         reply_to: None,
         options: SendOptions::default(),
     })

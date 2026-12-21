@@ -26,11 +26,14 @@ import type { Component, View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { ATTACH_KEYS, type AttachKey } from './attach'
+import { openCamera } from './cameraView'
 import type { Chat } from './generated/core'
-import { attachIcon, fileIcon, photoIcon } from './icons'
+import { attachIcon, cameraIcon, fileIcon, musicIcon, photoIcon } from './icons'
+import { openLibrary } from './libraryUpdates'
 import type { Model } from './main'
 import { Message } from './message'
-import { canHere } from './networks'
+import { contactIcon, hasContacts, openContactPicker } from './contactsView'
+import { locationIcon, openLocationPicker } from './placesView'
 import { canCreatePoll, pollIcon, pollUpdates } from './pollView'
 
 type Step = Component.Step<Model, Message, never>
@@ -59,7 +62,12 @@ const ENTRIES: Partial<Record<AttachKey, AttachEntry>> = {
     files: { accept: 'image/*,video/*' },
   },
 
-  // camera
+  // A photo or video taken on the spot (cameraView.ts).
+  camera: {
+    label: 'Camera',
+    icon: h => cameraIcon(h),
+    run: $ => openCamera($),
+  },
 
   file: {
     label: 'File',
@@ -67,18 +75,36 @@ const ENTRIES: Partial<Record<AttachKey, AttachEntry>> = {
     files: {},
   },
 
-  // music
+  // The music library, to choose a song from (libraryView.ts); music files
+  // on the device are chosen there too.
+  music: {
+    label: 'Music',
+    icon: h => musicIcon(h),
+    run: $ => openLibrary($, Option.getOrUndefined($.model.maybeOpenChatId)),
+  },
 
   poll: {
     label: 'Poll',
     icon: h => pollIcon(h),
-    shows: (model, chat) => canCreatePoll(chat.kind) && canHere(model, 'polls'),
+    shows: (model, chat) => canCreatePoll(model, chat),
     run: $ => pollUpdates.ClickedCreatePoll($),
   },
 
-  // location
+  // Every network: one without locations of its own gets a map link, and
+  // one without contacts the name and number, as text (desktop/src/dispatch.rs).
+  location: {
+    label: 'Location',
+    icon: h => locationIcon(h),
+    run: $ => openLocationPicker($),
+  },
 
-  // contact
+  contact: {
+    label: 'Contact',
+    icon: h => contactIcon(h),
+    // Hidden where there is no list to pick from.
+    shows: (model, chat) => hasContacts(model, chat.id),
+    run: $ => openContactPicker($),
+  },
 
   // sticker
 }

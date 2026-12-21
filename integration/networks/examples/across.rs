@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
-use crm_chat_core::{MediaKind, Message};
+use crm_chat_core::{Contact, Degrees, MediaKind, Message, NewLocation, NewPoll};
 use crm_chat_integration_networks::world::{peer, ready, Run, CONNECT};
 use crm_chat_integration_networks::{config, registry, run};
 use crm_chat_network::peer::{Conversation, Peer, PeerMedia};
@@ -130,6 +130,160 @@ fn samples(run: &Run) -> Result<Vec<Sample>> {
     ])
 }
 
+/// A song with its tags, which only Telegram shows as a title and artist.
+fn song() -> Result<PeerMedia> {
+    let mut tags = Vec::new();
+    for (id, text) in [(b"TIT2", "Made-up song"), (b"TPE1", "Nobody")] {
+        tags.extend_from_slice(id);
+        tags.extend_from_slice(&[0, 0, 0, text.len() as u8 + 1, 0, 0, 0]);
+        tags.extend_from_slice(text.as_bytes());
+    }
+    let mut bytes = vec![b'I', b'D', b'3', 3, 0, 0, 0, 0, 0, tags.len() as u8];
+    bytes.extend(tags);
+    let music = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/mock-network/samples");
+    let music = std::fs::read(music.join("music.mp3"))?;
+    // Past the sample's own tag: there is one at the start of a file.
+    let own = match music.get(..10) {
+        Some([b'I', b'D', b'3', _, _, _, size @ ..]) => size
+            .iter()
+            .fold(0, |sum, byte| (sum << 7) | usize::from(*byte))
+            .saturating_add(10),
+        _ => 0,
+    };
+    bytes.extend(music.get(own..).unwrap_or_default());
+    Ok(PeerMedia {
+        kind: MediaKind::Audio,
+        name: "song.mp3".into(),
+        bytes,
+        caption: String::new(),
+        duration: 0,
+    })
+}
+
+/// A song, a place, a contact and a poll: what each is on the other network.
+/// The place and the number are made up.
+async fn own_kinds(hub: &Hub, from: &Run, to: &Run) -> Result<usize> {
+    let mut failed = 0;
+    let b = &from.b;
+    let chat = b.direct.clone().context("B's chat")?;
+    let there = to.b.direct.clone().context("B's chat")?;
+    let place =
+        |run: &Run| json!({"network": run.network, "account": run.a_id, "chat": run.a_direct});
+    let options = Default::default();
+    for what in ["song", "place", "contact", "poll"] {
+        // Telegram takes no polls in private chats: nothing to send on.
+        if what == "poll" && from.network == "telegram" {
+            continue;
+        }
+        let title = format!("{} -> {}: {what}", from.network, to.network);
+        let result: Result<String> = async {
+            let before = ids(from.a.as_ref(), &from.a_id, &from.a_direct).await?;
+            match what {
+                "song" => {
+                    let peer = peer("b", b, &from.config.mention);
+                    peer.send_media(&Conversation::Direct, song()?).await?;
+                }
+                "place" => {
+                    let place = NewLocation {
+                        latitude: Degrees(10.5),
+                        longitude: Degrees(-30.25),
+                        title: "Nowhere Cafe".into(),
+                        address: "1 Made-up Road".into(),
+                        ..NewLocation::default()
+                    };
+                    let own = b.network.locations().context("no places")?;
+                    own.send_location(&b.id, &chat, &place, &options).await?;
+                }
+                "contact" => {
+                    let contact = Contact {
+                        name: "Zoe Example".into(),
+                        phones: vec!["+12025550123".into()],
+                        ..Contact::default()
+                    };
+                    let own = b.network.contacts().context("no contacts")?;
+                    own.send_contact(&b.id, &chat, &contact, &options).await?;
+                }
+                _ => {
+                    let poll = NewPoll {
+                        question: "Tea?".into(),
+                        options: vec!["Yes".into(), "No".into()],
+                        ..NewPoll::default()
+                    };
+                    let own = b.network.polls().context("no polls")?;
+                    own.send_poll(&b.id, &chat, &poll, &options).await?;
+                }
+            }
+            let original = arrives(from.a.as_ref(), &from.a_id, &from.a_direct, |message| {
+                is_new(message, &before)
+            })
+            .await
+            .context("B's message at A")?;
+            let before = ids(to.b.network.as_ref(), &to.b.id, &there).await?;
+            let answer = crm_chat_share::run(
+                hub,
+                "forward_across",
+                json!({"job": what, "from": place(from), "to": place(to), "messages": [original]}),
+                3,
+            )
+            .await?;
+            let failures = answer["failed"].as_array().map_or(0, Vec::len);
+            anyhow::ensure!(failures == 0, "refused: {}", answer["failed"]);
+            let got = arrives(to.b.network.as_ref(), &to.b.id, &there, |message| {
+                is_new(message, &before)
+            })
+            .await
+            .context("at B on the other network")?;
+            match what {
+                "song" => {
+                    let shown = got.media.as_ref().context("arrived without its file")?;
+                    anyhow::ensure!(shown.kind == MediaKind::Audio, "as {:?}", shown.kind);
+                    anyhow::ensure!(
+                        to.network != "telegram" || shown.name == "Nobody – Made-up song",
+                        "named {:?}",
+                        shown.name
+                    );
+                    Ok(format!(
+                        "music named {:?}, {} s",
+                        shown.name, shown.duration
+                    ))
+                }
+                "place" => {
+                    let shown = got.location.as_ref().context("no place arrived")?;
+                    let off = (shown.latitude.0 - 10.5).abs() + (shown.longitude.0 + 30.25).abs();
+                    anyhow::ensure!(off < 0.001, "somewhere else");
+                    anyhow::ensure!(shown.title == "Nowhere Cafe", "called {:?}", shown.title);
+                    Ok("the same place".into())
+                }
+                "contact" => {
+                    let shown = got.contacts.first().context("no contact arrived")?;
+                    let number: String = shown.phones.join("");
+                    let digits: String = number.chars().filter(char::is_ascii_digit).collect();
+                    anyhow::ensure!(shown.name == "Zoe Example", "called {:?}", shown.name);
+                    anyhow::ensure!(digits == "12025550123", "another number");
+                    Ok("the same contact".into())
+                }
+                _ => match &got.poll {
+                    Some(poll) => Ok(format!("a poll: {}", poll.question)),
+                    None => {
+                        anyhow::ensure!(got.text.contains("Tea?"), "another text");
+                        Ok("in words".into())
+                    }
+                },
+            }
+        }
+        .await;
+        match result {
+            Ok(said) => println!("ok    {title}: {said}"),
+            Err(error) => {
+                failed += 1;
+                println!("FAIL  {title}: {error:#}");
+            }
+        }
+        tokio::time::sleep(PAUSE).await;
+    }
+    Ok(failed)
+}
+
 async fn way(hub: &Hub, from: &Run, to: &Run) -> Result<usize> {
     let mut failed = 0;
     let b_from = peer("b", &from.b, &from.config.mention);
@@ -211,6 +365,8 @@ async fn way(hub: &Hub, from: &Run, to: &Run) -> Result<usize> {
         }
         tokio::time::sleep(PAUSE).await;
     }
+
+    failed += own_kinds(hub, from, to).await?;
 
     // A sticker of this network's own pack, straight to the other network.
     let pack = from.config.aliases.get("Test pack").cloned();

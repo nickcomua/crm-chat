@@ -199,7 +199,13 @@ impl Socket {
         let client = crm_chat_chrome_net::websocket_client(&http.identity().user_agent);
         let upgraded = crm_chat_chrome_net::websocket_request(&client, request)
             .await
-            .map_err(|e| Error::Http(format!("{url}: {e}")))?;
+            .map_err(|e| match e {
+                crm_chat_chrome_net::UpgradeError::Refused { status, .. } => Error::Status {
+                    what: "the gateway".into(),
+                    status: status.as_u16(),
+                },
+                other => Error::Http(format!("{url}: {other}")),
+            })?;
         let ws = tokio_tungstenite::WebSocketStream::from_raw_socket(
             upgraded.stream,
             tokio_tungstenite::tungstenite::protocol::Role::Client,

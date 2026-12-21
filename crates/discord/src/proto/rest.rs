@@ -34,6 +34,8 @@ pub struct CreateMessageRequest {
     pub sticker_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allowed_mentions: Option<AllowedMentionsRequest>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poll: Option<crate::polls::PollRequest>,
 }
 
 /// Reply (`type = 0`) or forward (`type = 1`) reference attached to `POST /messages`.

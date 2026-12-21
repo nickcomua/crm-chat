@@ -26,14 +26,16 @@ pub mod network;
 mod ogg;
 mod outbox;
 pub mod page;
+mod places;
+mod polls;
 mod presence;
 mod progress;
 mod push;
 pub mod qr;
-mod transport;
 mod session;
 mod stickers;
 mod store;
+mod transport;
 mod view;
 
 use std::path::{Path, PathBuf};
@@ -593,11 +595,13 @@ impl WhatsApp {
     }
 
     /// Sends a music file (MP3, M4A, Ogg) as audio rather than a voice
-    /// message. WhatsApp's audio has no caption.
+    /// message, with its length when known (0 when not). WhatsApp's audio
+    /// has no caption, title or artist.
     pub async fn send_audio(
         &self,
         chat_id: &str,
         path: &Path,
+        seconds: u32,
         reply_to: Option<&str>,
     ) -> Result<Message, Error> {
         let name = path
@@ -616,6 +620,9 @@ impl WhatsApp {
             .await
             .map_err(|error| io_error(path, error))?;
         let mut options = AudioOptions::default().with_mimetype(mime).with_ptt(false);
+        if seconds > 0 {
+            options = options.with_duration_seconds(seconds);
+        }
         if let Some(context) = self.quote(chat_id, reply_to)? {
             options = options.with_context_info(Box::new(context));
         }

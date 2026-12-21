@@ -42,6 +42,12 @@ pub enum LiveEvent {
         #[serde(rename = "linkPreview", skip_serializing_if = "Option::is_none")]
         link_preview: Option<crate::LinkPreview>,
     },
+    /// A live location moved, was stopped or got a new end (`places.rs`).
+    Location {
+        chat_id: String,
+        message_id: String,
+        location: crate::Location,
+    },
     Deleted {
         chat_id: String,
         message_ids: Vec<String>,
@@ -92,8 +98,14 @@ pub enum LiveEvent {
     /// message…", or `Cancel` (`typing.rs`).
     Activity(crate::typing::ChatActivity),
     /// Why the account's chats could not be loaded, as a sentence for the
-    /// person; empty once they were.
-    Trouble { text: String },
+    /// person; empty once they were. `page`: the network's own page for it,
+    /// when it wants the person to do something there
+    /// (`Connection::ActionRequired`).
+    Trouble {
+        text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        page: Option<String>,
+    },
     /// How far a download or upload is: `done` of `total` bytes.
     Progress {
         file_id: i32,
@@ -145,6 +157,11 @@ pub enum Connection {
     Outdated,
     /// The network turned the connection down for some other reason.
     Refused,
+    /// The network wants the person to do something on its own site first
+    /// (a check, a consent, a verification). The login stands; the account
+    /// sends nothing until that is done, and then goes on by itself.
+    /// `LiveEvent::Trouble` says what and where.
+    ActionRequired,
 }
 
 /// One of the account's Telegram folders (Telegram's "chat folders").

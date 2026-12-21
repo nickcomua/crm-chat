@@ -33,8 +33,15 @@ pub enum Error {
         retry_after: Option<f64>,
     },
 
-    #[error("Discord requested a captcha challenge ({:?})", .0.captcha_service)]
+    /// Only this request's failure: the person does it in Discord itself.
+    /// Never answered, and never asked again by the app.
+    #[error("Discord asks for a captcha for this. Do it in Discord itself.")]
     CaptchaRequired(Box<CaptchaChallenge>),
+
+    /// Discord wants the person to do something (verify the account, agree
+    /// to new terms) before the account goes on: its name for it.
+    #[error("Discord wants you to confirm something on its own site first")]
+    ActionRequired(String),
 
     #[error("Discord rejected authentication: {0}")]
     Unauthorized(String),

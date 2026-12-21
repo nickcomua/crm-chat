@@ -5,12 +5,12 @@
  * votes with Vote. Once voted, or closed ("Final results"), each option
  * shows its share; a quiz marks the right answer green and a wrong one
  * red, and shows its explanation. The message menu's Retract vote takes
- * the vote back and Stop poll closes the account's own poll. The open
- * chat's menu has Create poll in groups and Saved Messages (Telegram
- * refuses polls in other private chats).
+ * the vote back and Stop poll closes the account's own poll. The composer's
+ * attach menu and the open chat's menu have Create poll, where the chat's
+ * network takes one (`pollRules`).
  *
  * Schemas and pure rules are in `poll.ts`; the client's side is
- * crates/telegram's `polls.rs`.
+ * each network crate's `polls.rs`.
  */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
@@ -23,20 +23,19 @@ import { type Model, customEmojiShown, isServerId, lineIn } from './main'
 import { Message } from './message'
 import {
   EXPLANATION_MAX,
-  OPTIONS_MAX,
-  OPTION_MAX,
   type Poll,
   type PollDraft,
   type PollOption,
-  QUESTION_MAX,
   barWidth,
   canVote,
   draftProblem,
+  durationLabel,
   newDraft,
   newPollOf,
   optionResult,
   pollKey,
   pollKind,
+  pollRules,
   removedOption,
   showsResults,
   toggleTick,
@@ -47,6 +46,8 @@ import {
   withPending,
   withoutVote,
 } from './poll'
+import type { Chat } from './generated/core'
+import { canInChat, selectedNetwork } from './networks'
 import { richText } from './richText'
 import { desktopFailure, lineFrom, sendPoll, stopPoll, vote } from './telegram'
 
@@ -112,6 +113,7 @@ export const SendPoll = Command.make(
       anonymous: Schema.Boolean,
       multiple: Schema.Boolean,
       quiz: Schema.Boolean,
+      duration: Schema.Number,
       correct: Schema.optional(Schema.Number),
       explanation: Schema.optional(Schema.String),
     },
@@ -319,7 +321,8 @@ export const pollUpdates = {
         $.evolve({
           headerMenuOpen: false,
           autoDeleteOpen: false,
-          polls: polls => ({ ...polls, draft: Option.some(newDraft(chatId)) }),
+          polls: polls => ({ ...polls, draft: Option.some(newDraft(chatId, selectedNetwork($.model))),
+          }),
         }),
     }),
   UpdatedPollQuestion: ($: Step, { value }: Of<'UpdatedPollQuestion'>): Step =>
@@ -330,7 +333,12 @@ export const pollUpdates = {
   ): Step =>
     evolveDraft($, draft => ({
       ...draft,
-      options: typedOption(draft.options, index, value),
+      options: typedOption(
+        draft.options,
+        index,
+        value,
+        pollRules(draft.network).options,
+      ),
       error: '',
     })),
   ClickedRemovePollOption: (
@@ -344,6 +352,8 @@ export const pollUpdates = {
     })),
   ToggledPollSetting: ($: Step, { setting }: Of<'ToggledPollSetting'>): Step =>
     evolveDraft($, draft => ({ ...toggledSetting(draft, setting), error: '' })),
+  ChosePollDuration: ($: Step, { seconds }: Of<'ChosePollDuration'>): Step =>
+    evolveDraft($, draft => ({ ...draft, duration: seconds, error: '' })),
   ChoseQuizAnswer: ($: Step, { index }: Of<'ChoseQuizAnswer'>): Step =>
     evolveDraft($, draft => ({ ...draft, correct: index, error: '' })),
   UpdatedQuizExplanation: (
@@ -746,6 +756,12 @@ const settingRow = (
         ),
     )
 
+const SETTING_LABEL = {
+  anonymous: 'Anonymous voting',
+  multiple: 'Multiple answers',
+  quiz: 'Quiz mode',
+} as const
+
 /** "New poll", as Telegram's dialog asks it. */
 export const pollDialog = (model: Model, h: Html.H<Message>) => {
   const draft = Option.getOrUndefined(model.polls.draft)
@@ -756,7 +772,8 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
   ) {
     return null
   }
-  const left = OPTIONS_MAX - draft.options.filter(o => o.trim() !== '').length
+  const rules = pollRules(draft.network)
+  const left = rules.options - draft.options.filter(o => o.trim() !== '').length
   return h.div.class(dialogBackdrop).children(
     h.div
       .class(dialogClass)
@@ -775,7 +792,7 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
             type: 'text',
             placeholder: 'Ask a question',
             'aria-label': 'Question',
-            maxlength: String(QUESTION_MAX),
+            maxlength: String(rules.question),
           })
           .value(draft.question)
           .on('input', ({ value }) => Message.UpdatedPollQuestion({ value })),
@@ -809,7 +826,7 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
                     type: 'text',
                     placeholder: 'Add an option',
                     'aria-label': `Option ${index + 1}`,
-                    maxlength: String(OPTION_MAX),
+                    maxlength: String(rules.option),
                   })
                   .value(option)
                   .on('input', ({ value }) =>
@@ -840,27 +857,40 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
         h.div
           .class('mt-3 flex flex-col')
           .children(
-            settingRow(
-              'Anonymous voting',
-              draft.anonymous,
-              false,
-              Message.ToggledPollSetting({ setting: 'anonymous' }),
-              h,
+            ...rules.settings.map(setting =>
+              settingRow(
+                SETTING_LABEL[setting],
+                draft[setting],
+                setting === 'multiple' && draft.quiz,
+                Message.ToggledPollSetting({ setting }),
+                h,
+              ),
             ),
-            settingRow(
-              'Multiple answers',
-              draft.multiple,
-              draft.quiz,
-              Message.ToggledPollSetting({ setting: 'multiple' }),
-              h,
-            ),
-            settingRow(
-              'Quiz mode',
-              draft.quiz,
-              false,
-              Message.ToggledPollSetting({ setting: 'quiz' }),
-              h,
-            ),
+            rules.durations.length < 2
+              ? null
+              : h.label
+                  .key('duration')
+                  .class('flex items-center gap-3 px-1 py-2 text-[15px]')
+                  .children(
+                    h.span.class('min-w-0 flex-1').children('Ends after'),
+                    h.select
+                      .class(
+                        'rounded-lg border-2 border-tg-border bg-tg-panel px-2 py-1.5 text-[15px] text-tg-text outline-none focus:border-tg-primary',
+                      )
+                      .attr('aria-label', 'Ends after')
+                      .value(String(draft.duration))
+                      .on('change', ({ value }) =>
+                        Message.ChosePollDuration({ seconds: Number(value) }),
+                      )
+                      .children(
+                        ...rules.durations.map(seconds =>
+                          h.option
+                            .key(String(seconds))
+                            .attr('value', String(seconds))
+                            .children(durationLabel(seconds)),
+                        ),
+                      ),
+                  ),
           ),
         draft.quiz
           ? h.div
@@ -948,6 +978,11 @@ export const stopPollDialog = (model: Model, h: Html.H<Message>) =>
           ),
       )
 
-/** Where a poll may be created: groups and Saved Messages, as Telegram allows. */
-export const canCreatePoll = (kind: string): boolean =>
-  kind === 'Group' || kind === 'Saved'
+/** Whether a poll may be created in a chat: its network's own rule. */
+export const canCreatePoll = (model: Model, chat: Chat): boolean =>
+  canInChat(model, chat.id, 'polls') &&
+  pollRules(selectedNetwork(model)).kinds.includes(chat.kind)
+
+/** Whether the network lets a poll's author close it. */
+export const canStopPoll = (model: Model): boolean =>
+  pollRules(selectedNetwork(model)).closes

@@ -28,6 +28,11 @@
 //! | `search` | [`Search`](crate::Search) | |
 //! | `jump` | [`Jump`](crate::Jump) | |
 //! | `polls` | [`Polls`](crate::Polls) | yes |
+//! | `quizzes` | [`Polls::quizzes`](crate::Polls::quizzes) | |
+//! | `closePolls` | [`Polls::closes`](crate::Polls::closes) | |
+//! | `locations` | [`Locations`](crate::Locations) | yes |
+//! | `liveLocations` | [`LiveLocations`](crate::LiveLocations) | yes |
+//! | `contacts` | [`Contacts`](crate::Contacts) | yes |
 //! | `scheduled` | [`Scheduling`](crate::Scheduling) | yes |
 //! | `stickers` | [`Stickers`](crate::Stickers) | yes |
 //! | `stickerPacks` | [`Stickers::public_packs`](crate::Stickers::public_packs) | |
@@ -70,6 +75,7 @@
 //! | `loginCode` | `LoginKind::Code` in [`Network::login_kinds`] | |
 //! | `loginPassword` | `LoginKind::Password` in [`Network::login_kinds`] | |
 //! | `loginWindow` | `LoginKind::Window` in [`Network::login_kinds`] | |
+//! | `loginKeys` | `LoginKind::Keys` in [`Network::login_kinds`] | |
 //!
 //! Four names are not the network's but the test run's ([`TEST_ONLY`]):
 //! `secondSession` (the run has a second session of A, "A elsewhere"),
@@ -109,6 +115,11 @@ pub const AUTO_DELETE: &str = "autoDelete";
 pub const SEARCH: &str = "search";
 pub const JUMP: &str = "jump";
 pub const POLLS: &str = "polls";
+pub const QUIZZES: &str = "quizzes";
+pub const CLOSE_POLLS: &str = "closePolls";
+pub const LOCATIONS: &str = "locations";
+pub const LIVE_LOCATIONS: &str = "liveLocations";
+pub const CONTACTS: &str = "contacts";
 pub const SCHEDULED: &str = "scheduled";
 pub const STICKERS: &str = "stickers";
 pub const STICKER_PACKS: &str = "stickerPacks";
@@ -151,6 +162,7 @@ pub const LOGIN_QR: &str = "loginQr";
 pub const LOGIN_CODE: &str = "loginCode";
 pub const LOGIN_PASSWORD: &str = "loginPassword";
 pub const LOGIN_WINDOW: &str = "loginWindow";
+pub const LOGIN_KEYS: &str = "loginKeys";
 
 /// Test-only: the run has a second session of A ("A elsewhere").
 pub const SECOND_SESSION: &str = "secondSession";
@@ -172,7 +184,7 @@ pub const TEST_ONLY: [&str; 4] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 59] = [
+pub const ALL: [&str; 65] = [
     EDIT,
     DELETE,
     DELETE_CHAT,
@@ -190,6 +202,11 @@ pub const ALL: [&str; 59] = [
     SEARCH,
     JUMP,
     POLLS,
+    QUIZZES,
+    CLOSE_POLLS,
+    LOCATIONS,
+    LIVE_LOCATIONS,
+    CONTACTS,
     SCHEDULED,
     STICKERS,
     STICKER_PACKS,
@@ -232,12 +249,17 @@ pub const ALL: [&str; 59] = [
     LOGIN_CODE,
     LOGIN_PASSWORD,
     LOGIN_WINDOW,
+    LOGIN_KEYS,
 ];
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 15] = [
+pub const PAGE_FEATURES: [&str; 19] = [
     POLLS,
+    ALBUMS,
+    LOCATIONS,
+    LIVE_LOCATIONS,
+    CONTACTS,
     STICKERS,
     SCHEDULED,
     SILENT,
@@ -263,7 +285,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 59] = [
+        let pairs: [(&'static str, bool); 65] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (DELETE_CHAT, network.delete_chats().is_some()),
@@ -281,6 +303,11 @@ impl Capabilities {
             (SEARCH, network.search().is_some()),
             (JUMP, network.jump().is_some()),
             (POLLS, network.polls().is_some()),
+            (QUIZZES, network.polls().is_some_and(|p| p.quizzes())),
+            (CLOSE_POLLS, network.polls().is_some_and(|p| p.closes())),
+            (LOCATIONS, network.locations().is_some()),
+            (LIVE_LOCATIONS, network.live_locations().is_some()),
+            (CONTACTS, network.contacts().is_some()),
             (SCHEDULED, network.scheduling().is_some()),
             (STICKERS, network.stickers().is_some()),
             (
@@ -334,6 +361,7 @@ impl Capabilities {
             (LOGIN_CODE, logins.contains(&LoginKind::Code)),
             (LOGIN_PASSWORD, logins.contains(&LoginKind::Password)),
             (LOGIN_WINDOW, logins.contains(&LoginKind::Window)),
+            (LOGIN_KEYS, logins.contains(&LoginKind::Keys)),
         ];
         Self(
             pairs

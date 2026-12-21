@@ -77,7 +77,7 @@ impl Two {
 
     async fn forward(&self, messages: &[Message]) -> Value {
         let args = json!({
-            "job": "job",
+            "job": self.folder,
             "from": { "network": "telegram", "account": "a", "chat": "a:b" },
             "to": { "network": self.to.network(), "account": "w", "chat": "w:b" },
             "messages": messages,
@@ -166,6 +166,65 @@ async fn an_album_stays_together() {
     assert_eq!(there[0].album, there[1].album);
 }
 
+/// B sends a venue and a contact, and A asks a poll.
+async fn sends_what_is_no_text(hub: &Two) {
+    let place =
+        json!({ "latitude": 10.5, "longitude": 20.25, "title": "Cafe", "address": "1 Road" });
+    let place = serde_json::from_value(place).expect("a place");
+    let contact = json!({ "name": "Zoe", "phones": ["+15550100"], "user": "7" });
+    let contact = serde_json::from_value(contact).expect("a contact");
+    let poll = json!({
+        "question": "Tea?", "options": ["Yes", "No"], "anonymous": true, "multiple": false,
+    });
+    let poll = serde_json::from_value(poll).expect("a poll");
+    hub.b()
+        .send_location(&Place::Direct, &place)
+        .expect("a place");
+    hub.b()
+        .send_contact(&Place::Direct, &contact)
+        .expect("a contact");
+    let polls = hub.from.polls().expect("polls");
+    polls
+        .send_poll("a", "a:b", &poll, &Default::default())
+        .await
+        .expect("a poll");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_place_and_a_contact_stay_what_they_are() {
+    let hub = two("place", Name::WhatsApp).await;
+    sends_what_is_no_text(&hub).await;
+    let answer = hub.forward(&hub.here().await).await;
+    assert_eq!(answer["failed"], json!([]));
+    let there = hub.there().await;
+    let place = there[0].location.as_ref().expect("a place");
+    assert_eq!((place.latitude.0, place.longitude.0), (10.5, 20.25));
+    assert_eq!(
+        (place.title.as_str(), place.address.as_str()),
+        ("Cafe", "1 Road")
+    );
+    assert_eq!(there[1].contacts[0].name, "Zoe");
+    assert_eq!(there[1].contacts[0].phones, ["+15550100"]);
+    // A person's id on one network means nobody on another.
+    assert_eq!(there[1].contacts[0].user, "");
+    assert!(there[2].poll.is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn where_there_are_none_they_go_in_words() {
+    let hub = two("words", Name::Slack).await;
+    sends_what_is_no_text(&hub).await;
+    let answer = hub.forward(&hub.here().await).await;
+    assert_eq!(answer["failed"], json!([]));
+    let there = hub.there().await;
+    assert!(there[0].location.is_none());
+    assert!(there[0]
+        .text
+        .starts_with("Cafe\n1 Road\nhttps://www.openstreetmap.org/?mlat=10.5"));
+    assert_eq!(there[1].text, "Zoe\n+15550100");
+    assert_eq!(there[2].text, "📊 Tea?\n• Yes\n• No");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_poll_is_asked_again() {
     let hub = two("poll", Name::WhatsApp).await;
@@ -249,7 +308,7 @@ async fn a_run_says_how_far_it_is() {
     let work = tokio::spawn(async move { at_work.forward(&here).await });
     let mut seen = Vec::new();
     while !work.is_finished() {
-        let stage = run(&*hub, "forward_stage", json!({ "job": "job" }), 1)
+        let stage = run(&*hub, "forward_stage", json!({ "job": hub.folder }), 1)
             .await
             .expect("a stage");
         if !stage.is_null() && !seen.contains(&stage) {
@@ -261,7 +320,7 @@ async fn a_run_says_how_far_it_is() {
         seen.contains(&json!({ "done": 0, "of": 1, "step": "fetch", "file": file })),
         "{seen:?}"
     );
-    let stage = run(&*hub, "forward_stage", json!({ "job": "job" }), 1).await;
+    let stage = run(&*hub, "forward_stage", json!({ "job": hub.folder }), 1).await;
     assert_eq!(stage.expect("answered"), Value::Null);
 }
 

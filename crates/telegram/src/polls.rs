@@ -208,10 +208,26 @@ pub(crate) fn poll_content(poll: &NewPoll) -> Result<enums::InputMessageContent,
             shuffle_options: false,
             hide_results_until_closes: false,
             r#type,
-            open_period: 0,
+            open_period: poll.duration.max(0),
             close_date: 0,
         },
     ))
+}
+
+/// Refuses a poll that runs longer than Telegram allows this account.
+async fn within_longest(seconds: i32, client_id: i32) -> Result<(), String> {
+    let longest = match functions::get_option("poll_open_period_max".into(), client_id).await {
+        Ok(enums::OptionValue::Integer(longest)) => longest.value,
+        // Not said: Telegram answers the send itself.
+        _ => return Ok(()),
+    };
+    if i64::from(seconds) > longest {
+        return Err(format!(
+            "Telegram closes a poll after {} minutes at most",
+            longest / 60
+        ));
+    }
+    Ok(())
 }
 
 fn message_id(message_id: &str) -> Result<i64, String> {
@@ -291,6 +307,9 @@ impl Client {
         let client_id = self.ready_client(id)?;
         let td_chat_id = chat_tdlib_id(id, chat_id)?;
         let content = poll_content(poll)?;
+        if poll.duration > 0 {
+            within_longest(poll.duration, client_id).await?;
+        }
         functions::get_chat(td_chat_id, client_id)
             .await
             .map_err(public_error)?;

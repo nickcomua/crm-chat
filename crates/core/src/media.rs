@@ -105,9 +105,16 @@ pub struct Upload {
     #[serde(default)]
     pub waveform: String,
     /// A JPEG still for a video, round video or GIF, as Telegram clients
-    /// send one: without it the video shows as an empty box.
+    /// send one: without it the video shows as an empty box. A music
+    /// file's cover.
     #[serde(default)]
     pub thumbnail: Option<UploadThumbnail>,
+    /// A music file's title and artist, from its tags (web/src/songTags.ts);
+    /// its `thumbnail` is the cover.
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub performer: String,
     /// The message this one replies to, in the same chat.
     #[serde(default)]
     pub reply_to: Option<String>,

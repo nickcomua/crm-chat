@@ -39,17 +39,30 @@ says what it takes and nothing here knows how it sends.
   downloaded, and again when the network had not said its size.
 - **Text** keeps its formatting where the target has marks for it. One too
   long goes in several messages; a caption too long follows its media.
-- **Polls** go as a new poll where the target has polls, else as text.
+- **Polls** go as a new poll where the target has polls, else as text. What the
+  target lacks is left out: anonymity off Telegram, quizzes where there are
+  none. Votes and a time limit stay behind.
+- **Places and contacts** go as the target's own kind, else as text: a place
+  as its name, address and an OpenStreetMap link, a contact as name and
+  numbers. A live location goes as the point it is at.
+- **A refused poll, place or contact** goes in words too: Telegram takes no
+  polls in private chats, WhatsApp no contact without a number.
+- **Music** keeps its title, artist and cover on Telegram, the one network
+  with fields for them. They come from the file's ID3 tags, else from its
+  name ("Artist – Title"). Elsewhere the file's name and its own tags say it.
+- **The six networks on the account kit** (Signal, Google Messages, Google
+  Chat, Slack, LinkedIn, X) are sources and targets like the others. They
+  have no forward of their own that this app uses, so all is sent again. X
+  takes only photos, videos and GIFs. Their stickers go as pictures.
 - **What may not leave**: protected Telegram chats, view-once and
   self-destructing media, secret chats. The menu has no Forward, and the
   core refuses too. There is no way round it, by design.
 - **Failures** are kept per chat, in a tray that says why, with Retry for
   the messages that did not go.
 
-`carry::pack` is where a new kind of message is taught to travel. Locations
-and contacts belong there once the core has them; until then WhatsApp's
-"…: not supported here yet" stand-ins are refused with a reason, not sent as
-if a person had written them.
+`carry::pack` is where a new kind of message is taught to travel. WhatsApp's
+"…: not supported here yet" stand-ins are refused with a reason, not sent as if
+a person had written them.
 
 ## Stickers
 

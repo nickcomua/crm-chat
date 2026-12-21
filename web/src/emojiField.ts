@@ -12,6 +12,7 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Mount } from 'effect/ui'
 
+import { focusComposer } from './composerFocus'
 import { pieces } from './emoji'
 
 const EMOJI_CLASS =
@@ -169,6 +170,9 @@ export const EmojiField = Mount.makeStream(
       text: Schema.String,
       // How many sends took the field's text (left out before the first).
       taken: Schema.optional(Schema.Number),
+      // How many times the page asked for the field's focus: choosing a
+      // message to answer or edit (left out before the first).
+      focus: Schema.optional(Schema.Number),
     },
   },
   (node: HTMLElement, first, changes) =>
@@ -179,6 +183,9 @@ export const EmojiField = Mount.makeStream(
         const reported: Array<string> = []
         // How many sends the page has taken the field's text for.
         let taken = first.taken
+        // Only a request made while the field is here: one from before (the
+        // field was away while a voice message recorded) is not taken up.
+        let focus = first.focus
         render(node, first.text)
         const report = () => {
           const text = tidyField(node)
@@ -219,27 +226,36 @@ export const EmojiField = Mount.makeStream(
               node.removeEventListener('keydown', onKeydown)
             }),
         )
+        // Shows the page's text, unless it is this field's own coming back.
+        const show = (args: typeof first) => {
+          const { text } = args
+          // A send took the text: what the page has now shows, whatever
+          // was reported before it.
+          if (args.taken !== taken) {
+            taken = args.taken
+            reported.length = 0
+          }
+          const own = reported.indexOf(text)
+          if (own >= 0) {
+            reported.splice(0, own + 1)
+            return
+          }
+          if (text === fieldText(node)) {
+            return
+          }
+          reported.length = 0
+          render(node, text)
+          if (node.ownerDocument.activeElement === node) {
+            placeCaret(node, text.length)
+          }
+        }
         yield* Stream.runForEach(changes, args =>
           Effect.sync(() => {
-            const { text } = args
-            // A send took the text: what the page has now shows, whatever
-            // was reported before it.
-            if (args.taken !== taken) {
-              taken = args.taken
-              reported.length = 0
-            }
-            const own = reported.indexOf(text)
-            if (own >= 0) {
-              reported.splice(0, own + 1)
-              return
-            }
-            if (text === fieldText(node)) {
-              return
-            }
-            reported.length = 0
-            render(node, text)
-            if (node.ownerDocument.activeElement === node) {
-              placeCaret(node, text.length)
+            const asked = args.focus !== focus
+            focus = args.focus
+            show(args)
+            if (asked && focusComposer(node)) {
+              placeCaret(node, fieldText(node).length)
             }
           }),
         ).pipe(Effect.forkScoped)

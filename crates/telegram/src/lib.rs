@@ -42,6 +42,7 @@ pub mod network;
 mod origin;
 mod outbox;
 mod parts;
+mod places;
 mod polls;
 mod profile;
 mod push;
@@ -160,6 +161,9 @@ struct Shared {
     connection: Mutex<std::collections::HashMap<i32, live::Connection>>,
     /// Each client's Telegram folders, as TDLib last reported them.
     folders: Mutex<std::collections::HashMap<i32, Vec<live::Folder>>>,
+    /// The live locations each client has to move, as TDLib last listed
+    /// them (`places.rs`).
+    live_shares: Mutex<std::collections::HashMap<i32, Vec<places::Share>>>,
     /// Saved Messages topics TDLib sent, per client (`profile.rs`).
     saved_topics: Mutex<std::collections::HashMap<i32, profile::Topics>>,
     /// Texts of messages this client has shown, to keep what an edit or a
@@ -201,6 +205,7 @@ impl Shared {
             slots: Mutex::new(std::collections::HashMap::new()),
             ids: Mutex::new(std::collections::HashMap::new()),
             me: Mutex::new(std::collections::HashMap::new()),
+            live_shares: Mutex::default(),
             connection: Mutex::new(std::collections::HashMap::new()),
             folders: Mutex::new(std::collections::HashMap::new()),
             saved_topics: Mutex::new(std::collections::HashMap::new()),
@@ -1468,6 +1473,7 @@ impl Client {
             return Ok(());
         };
         backfill::stop_client(&self.shared, client_id);
+        self.stop_live_shares(id).await;
         self.forget_registered(id);
         if let Err(error) = functions::log_out(client_id).await {
             let error = public_error(error);
@@ -2145,6 +2151,8 @@ fn message_from_td(message: types::Message) -> Message {
         thread: threads::thread_name(message.topic_id.as_ref()),
         comments,
         poll: polls::poll_of(&message.content),
+        location: places::location_of(&message.content, message.edit_date.max(message.date)),
+        contacts: places::contacts_of(&message.content),
         link_preview: link_preview::link_preview_of(&message.content),
         link_media: None,
         scheduled: schedule::scheduled_of(message.scheduling_state.as_ref()),
@@ -2257,6 +2265,7 @@ fn content_text(content: MessageContent) -> String {
         }
         MessageContent::MessageContact(_) => "Contact".into(),
         MessageContent::MessageLocation(_) => "Location".into(),
+        MessageContent::MessageLiveLocation(_) => "Live location".into(),
         MessageContent::MessageVenue(venue) => or(venue.venue.title, "Location"),
         MessageContent::MessagePoll(poll) => or(poll.poll.question.text, "Poll"),
         MessageContent::MessageGame(game) => or(game.game.title, "Game"),

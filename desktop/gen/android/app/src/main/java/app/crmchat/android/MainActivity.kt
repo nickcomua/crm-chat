@@ -27,11 +27,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 
 class MainActivity : TauriActivity() {
   private var page: WebView? = null
+  private lateinit var picker: MediaPicker
+  private val contactPick = ContactPick(this) { contact -> tellPage("crm:contact", contact) }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // The test build (debug, app.crmchat.android.test) lets the integration
@@ -42,6 +45,8 @@ class MainActivity : TauriActivity() {
     }
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    picker = MediaPicker(this)
+    PlaybackService.onButton = ::tellMediaButton
     // Android draws the app edge to edge (enforced from Android 15 at this
     // targetSdk), and the page has no safe-area layout. Keep the web view
     // clear of the status and navigation bars, the display cutout and the
@@ -59,6 +64,15 @@ class MainActivity : TauriActivity() {
     noteChat(intent)
     askForNotifications()
     Pushes.setUp(this, ::sayNoDistributor)
+    LiveShareService.stopped = { tellPage("crm:sharing-stopped", "null") }
+  }
+
+  /** Sends the page an event; `detail` is JSON. */
+  private fun tellPage(event: String, detail: String) {
+    page?.evaluateJavascript(
+      "document.dispatchEvent(new CustomEvent('$event', { detail: $detail }))",
+      null,
+    )
   }
 
   /**
@@ -135,7 +149,10 @@ class MainActivity : TauriActivity() {
     )
     // wry sets its WebViewClient after this hook, in the same main-thread
     // task: wrap it once that has run.
-    webView.post { guardRenderer(webView) }
+    webView.post {
+      guardRenderer(webView)
+      pickMedia(webView)
+    }
   }
 
   /**
@@ -153,6 +170,21 @@ class MainActivity : TauriActivity() {
     val client = webView.webViewClient
     if (client !is RenderGuard) {
       webView.webViewClient = RenderGuard(client, ::renderProcessGone)
+    }
+  }
+
+  /**
+   * The page's photo, video and camera inputs open Android's photo picker
+   * and camera ([MediaPicker]). Before Android 8.0 a WebView does not hand
+   * out its client, and wry's own file picker stays.
+   */
+  private fun pickMedia(webView: WebView) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+      return
+    }
+    val client = webView.webChromeClient
+    if (client != null && client !is PickerClient) {
+      webView.webChromeClient = PickerClient(client, picker)
     }
   }
 
@@ -230,6 +262,41 @@ class MainActivity : TauriActivity() {
     super.onStop()
   }
 
+  /**
+   * wry pauses the WebView with the activity, which would stop the page's
+   * player; while it plays, the page goes on (PlaybackService.kt keeps the
+   * app running for it).
+   */
+  override fun onPause() {
+    super.onPause()
+    if (PlaybackService.isPlaying) {
+      page?.onResume()
+    }
+  }
+
+  override fun onDestroy() {
+    // The page and its player go with the activity.
+    if (isFinishing) {
+      PlaybackService.onButton = null
+      PlaybackService.close(this)
+    }
+    super.onDestroy()
+  }
+
+  /** A media button (the notification, the lock screen, a headset). */
+  private fun tellMediaButton(action: String, to: Double?) {
+    val detail = JSONObject().put("action", action)
+    if (to != null) {
+      detail.put("to", to)
+    }
+    runOnUiThread {
+      page?.evaluateJavascript(
+        "document.dispatchEvent(new CustomEvent('crm:media', { detail: $detail }))",
+        null,
+      )
+    }
+  }
+
   private fun tellPage(visible: Boolean) {
     page?.evaluateJavascript(
       "document.dispatchEvent(new CustomEvent('crm:app', { detail: $visible }))",
@@ -270,12 +337,13 @@ class MainActivity : TauriActivity() {
 
     /**
      * Opens a link from a message in the phone's browser, mail or phone app
-     * (`openLink` in web/src/telegram.ts). Only web, mail and phone links.
+     * (`openLink` in web/src/telegram.ts), or a point in its maps app
+     * (`geo:`). Only web, mail and phone links besides.
      */
     @JavascriptInterface
     fun openUrl(url: String) {
       val uri = Uri.parse(url)
-      if (uri.scheme?.lowercase() !in setOf("http", "https", "mailto", "tel")) {
+      if (uri.scheme?.lowercase() !in setOf("http", "https", "mailto", "tel", "geo")) {
         return
       }
       runOnUiThread {
@@ -315,10 +383,64 @@ class MainActivity : TauriActivity() {
       Pushes.setNative(applicationContext, native)
     }
 
+    /** One contact from the phone's list (ContactPick.kt), as `crm:contact`. */
+    @JavascriptInterface
+    fun pickContact() {
+      runOnUiThread { contactPick.open() }
+    }
+
+    /** The phone's "new contact" form, filled in. */
+    @JavascriptInterface
+    fun saveContact(name: String, phone: String) {
+      runOnUiThread { contactPick.save(name, phone) }
+    }
+
+    /** The account shares a live location: LiveShareService moves it. */
+    @JavascriptInterface
+    fun shareLocation(network: String, account: String) {
+      runOnUiThread { LiveShareService.share(applicationContext, network, account) }
+    }
+
+    /** The account was logged out: its live locations are over. */
+    @JavascriptInterface
+    fun forgetShares(account: String) {
+      runOnUiThread { LiveShareService.forget(applicationContext, account) }
+    }
+
+    /** A live location was stopped. */
+    @JavascriptInterface
+    fun sharesChanged() {
+      runOnUiThread { LiveShareService.changed(applicationContext) }
+    }
+
     /** An account has a new session: its pushes are registered again. */
     @JavascriptInterface
     fun syncPushes() {
       Pushes.syncNative(applicationContext)
+    }
+
+    /**
+     * Opens the keyboard on the page's focused field (web/src/composerFocus.ts):
+     * a message was chosen to answer or edit.
+     */
+    @JavascriptInterface
+    fun showKeyboard() {
+      runOnUiThread { showKeyboard(KEYBOARD_TRIES) }
+    }
+
+    /**
+     * What the page's player plays, for Android's media controls
+     * (web/src/nowPlaying.ts, PlaybackService.kt).
+     */
+    @JavascriptInterface
+    fun nowPlaying(playing: String) {
+      runOnUiThread { PlaybackService.update(applicationContext, playing) }
+    }
+
+    /** The page's player closed. */
+    @JavascriptInterface
+    fun nothingPlaying() {
+      runOnUiThread { PlaybackService.close(applicationContext) }
     }
 
     /** Streamer mode: hides the app from screenshots and screen capture. */
@@ -332,6 +454,26 @@ class MainActivity : TauriActivity() {
         }
       }
     }
+  }
+
+  /**
+   * The WebView opens the keyboard only for a focus Chromium counts as part
+   * of a tap, and the system ignores a request made before the page's field
+   * has reached the WebView's input connection (the renderer is another
+   * process). So: ask, look a moment later, and ask again a few times.
+   */
+  private fun showKeyboard(tries: Int) {
+    val view = page ?: return
+    if (tries <= 0 || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+      return
+    }
+    val insets = ViewCompat.getRootWindowInsets(view)
+    if (insets?.isVisible(WindowInsetsCompat.Type.ime()) == true) {
+      return
+    }
+    view.requestFocus()
+    WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.ime())
+    view.postDelayed({ showKeyboard(tries - 1) }, KEYBOARD_RETRY_MS)
   }
 
   /** Where `path` went in Downloads, or "" when it could not go. */
@@ -441,6 +583,9 @@ class MainActivity : TauriActivity() {
     // At most this many reloads of the page within the window. The times
     // outlive the activity, which each reload makes anew.
     private const val MAX_RESTARTS = 3
+
+    private const val KEYBOARD_TRIES = 5
+    private const val KEYBOARD_RETRY_MS = 120L
     private const val RESTART_WINDOW_MS = 60_000L
     private val restarts = ArrayDeque<Long>()
 

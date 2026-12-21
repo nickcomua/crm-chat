@@ -463,6 +463,11 @@ pub enum Size {
     Seconds,
 }
 
+/// What a sent music file's tags say, as the page reads them
+/// (web/src/songTags.ts), and its cover.
+pub const SONG: (&str, &str, i32) = ("Test song", "crm-chat", 3);
+const COVER: &[u8] = include_bytes!("../../samples/cover.jpg");
+
 /// A file as an upload: inline, or in parts through `upload_part`.
 pub async fn upload(
     network: &dyn Network,
@@ -491,6 +496,7 @@ pub async fn upload(
         }
         (String::new(), part)
     };
+    let music = kind == Kind::Music;
     Ok(Upload {
         kind: kind.media(),
         name,
@@ -499,10 +505,16 @@ pub async fn upload(
         caption,
         width: 0,
         height: 0,
-        duration,
+        duration: if music { SONG.2 } else { duration },
         self_destruct: (kind == Kind::ViewOnce).then_some(0),
         waveform: String::new(),
-        thumbnail: None,
+        thumbnail: music.then(|| crm_chat_core::UploadThumbnail {
+            data: engine.encode(COVER),
+            width: 320,
+            height: 320,
+        }),
+        title: if music { SONG.0.into() } else { String::new() },
+        performer: if music { SONG.1.into() } else { String::new() },
         reply_to: None,
         options: SendOptions::default(),
     })
@@ -943,6 +955,7 @@ pub async fn creates_poll(w: &mut World, a: Args) -> Result<()> {
         quiz: false,
         correct: None,
         explanation: String::new(),
+        duration: 0,
     };
     polls
         .send_poll(&w.aid, &chat, &poll, &SendOptions::default())
@@ -960,7 +973,17 @@ pub async fn closes_poll(w: &mut World, a: Args) -> Result<()> {
     let polls =
         w.a.polls()
             .ok_or_else(|| anyhow!("the network has no polls"))?;
-    let (chat, message) = find_poll(w, a.text(0)).await?;
+    // Just sent, it may still be on its way, under an id the network replaces
+    // (Telegram's): only a sent poll can be closed.
+    let (chat, message) = eventually!(crate::world::ARRIVAL, {
+        let (chat, message) = find_poll(w, a.text(0)).await?;
+        ensure!(
+            message.sending != Some(Sending::Pending),
+            "the poll {:?} is still being sent",
+            a.text(0)
+        );
+        Ok((chat, message))
+    })?;
     polls.stop_poll(&w.aid, &chat, &message.id).await?;
     Ok(())
 }

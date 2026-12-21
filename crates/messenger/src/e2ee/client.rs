@@ -20,7 +20,7 @@ use wacore_libsignal::protocol::{
 };
 
 use super::history::{History, Recent};
-use super::payload::{self, Content, Outgoing, UploadedMedia};
+use super::payload::{self, line_of, Content, Outgoing, UploadedMedia};
 use super::proto::wa_wa5;
 use super::socket::{node_summary, Socket, SocketEvent};
 use super::stanza::{Jid, Stanza};
@@ -607,6 +607,8 @@ impl E2ee {
             deleted: false,
             service: false,
             unreadable: false,
+            location: None,
+            contacts: Vec::new(),
         };
         if let Outgoing::Reaction { target, emoji, .. } = outgoing {
             self.inner.history.lock().expect("history lock").react(
@@ -860,6 +862,8 @@ impl E2ee {
                 deleted: false,
                 service: false,
                 unreadable: false,
+                location: None,
+                contacts: Vec::new(),
             }),
             Content::Media { media, caption } => self.new_message(Message {
                 id,
@@ -875,6 +879,42 @@ impl E2ee {
                 deleted: false,
                 service: false,
                 unreadable: false,
+                location: None,
+                contacts: Vec::new(),
+            }),
+            Content::Location(location) => self.new_message(Message {
+                id,
+                chat_id,
+                sender_id,
+                outgoing: from_me,
+                timestamp_ms,
+                text: location.line(),
+                media: Vec::new(),
+                reply_to,
+                reactions: Vec::new(),
+                edited: false,
+                deleted: false,
+                service: false,
+                unreadable: false,
+                location: Some(*location),
+                contacts: Vec::new(),
+            }),
+            Content::Contacts(contacts) => self.new_message(Message {
+                id,
+                chat_id,
+                sender_id,
+                outgoing: from_me,
+                timestamp_ms,
+                text: line_of(&contacts),
+                media: Vec::new(),
+                reply_to,
+                reactions: Vec::new(),
+                edited: false,
+                deleted: false,
+                service: false,
+                unreadable: false,
+                location: None,
+                contacts,
             }),
             Content::Reaction { target, emoji } => {
                 self.inner.history.lock().expect("history lock").react(
@@ -1197,7 +1237,11 @@ fn refused(reason: &str) -> Error {
     let text = format!("the encrypted-chat login failed (reason {reason})");
     match reason {
         "401" | "403" | "406" => Error::LoggedOut(text),
-        _ => Error::Http(text),
+        // The server busy, or a token it no longer takes.
+        _ => Error::Status {
+            what: "the encrypted-chat login",
+            status: reason.parse().unwrap_or_default(),
+        },
     }
 }
 
@@ -1217,7 +1261,7 @@ mod tests {
         }
         // The server busy, or an expired token: another try may do.
         for reason in ["413", "500", "503", ""] {
-            assert!(matches!(refused(reason), Error::Http(_)));
+            assert!(matches!(refused(reason), Error::Status { .. }));
         }
     }
 

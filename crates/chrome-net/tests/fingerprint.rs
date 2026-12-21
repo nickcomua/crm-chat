@@ -146,7 +146,7 @@ async fn websocket_hello_and_upgrade_match_chromium_159() {
     let (_, ours_order) = ours.http1.expect("http/1.1");
     let (_, mut chrome_order) = chrome.http1.expect("http/1.1");
     // permessage-deflate is not offered (see `websocket.rs`).
-    chrome_order.retain(|name| name != "sec-websocket-extensions");
+    chrome_order.retain(|name| name != "Sec-WebSocket-Extensions");
     assert_eq!(ours_order, chrome_order);
 }
 

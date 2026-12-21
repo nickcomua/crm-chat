@@ -33,6 +33,7 @@ import {
   forwardIcon,
   ghostIcon,
   infoIcon,
+  musicIcon,
   pinIcon,
   replyIcon,
   searchIcon,
@@ -45,6 +46,8 @@ import {
   unreadIcon,
   upIcon,
 } from './icons'
+import { musicLinkOf } from './library'
+import { isMusic } from './libraryUpdates'
 import { isLottie } from './lottie'
 import { type Model, isServerId, lineIn } from './main'
 import { animatedSticker } from './mediaView'
@@ -55,7 +58,7 @@ import {
   selectedNetwork,
   takesStickers,
 } from './networks'
-import { retractIcon, stopPollIcon } from './pollView'
+import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
 import { emojiText, veiled } from './richText'
 import {
   memberPicker,
@@ -142,6 +145,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
   const canTranslate =
     line.text !== '' && !line.mine && (loaded?.canTranslate ?? true)
   const sender = senderOf(model, chatId, line)
+  const musicLink = musicLinkOf(line)
   return h.div.children(
     h.button
       .class(backdropClass)
@@ -197,7 +201,11 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
               h,
             )
           : null,
-        canEdit && line.deleted !== true && line.poll === undefined
+        canEdit &&
+        line.deleted !== true &&
+        line.poll === undefined &&
+        line.location === undefined &&
+        line.contacts === undefined
           ? item(
               editIcon(h),
               'Edit',
@@ -217,6 +225,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
         line.poll !== undefined &&
           !line.poll.closed &&
           line.mine &&
+          canStopPoll(model) &&
           canEdit &&
           line.deleted !== true
           ? item(
@@ -252,6 +261,23 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
               h,
             )
           : null,
+        // The music library (library.ts): a message's song, or its link.
+        canSave && isMusic(line.media)
+          ? item(
+              musicIcon(h),
+              'Add to library',
+              Message.ClickedKeepSong({ chatId, messageId }),
+              h,
+            )
+          : null,
+        musicLink === undefined
+          ? null
+          : item(
+              musicIcon(h),
+              'Add link to library',
+              Message.ClickedKeepLink({ chatId, messageId, url: musicLink }),
+              h,
+            ),
         line.media?.kind === 'videoNote'
           ? item(
               searchIcon(h),
@@ -1117,7 +1143,9 @@ export const noticeToast = (model: Model, h: Html.H<Message>) =>
 /** The connection to Telegram while it is not ready, as its apps show it. */
 export const connectionStatus = (model: Model, h: Html.H<Message>) => {
   const state = model.connection[model.selectedAccountId]
-  const ended = connectionEnded(state)
+  // Nothing is on its way for a connection that ended, nor for one that
+  // waits for the person.
+  const ended = connectionEnded(state) || state === 'ActionRequired'
   const label =
     !model.browserOnline && !ended
       ? 'Waiting for network…'
@@ -1135,7 +1163,6 @@ export const connectionStatus = (model: Model, h: Html.H<Message>) => {
       'aria-live': 'polite',
     })
     .children(
-      // Nothing is on its way for a connection that ended.
       ended
         ? null
         : h.span

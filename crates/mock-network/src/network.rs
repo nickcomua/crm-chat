@@ -15,9 +15,10 @@ use crm_chat_core::{
     Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, Chat, ChatKind,
     ChatPreview, ChatProfile, CommentThread, Connection, CustomEmoji, Destruct, DetailsFile,
     DetailsPeer, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, InviteInfo, Joined,
-    LinkTarget, LiveEvent, MediaKind, Membership, Message, MessageActions, MessageDetails, NewPoll,
-    NoticeGroup, Presence, PushAddress, SavedTopic, Schedule, SendOptions, Sender, SharedCount,
-    SharedKind, SharedPage, StickerItem, StickerPack, StickerSpec, TopicInfo, TopicPage, Translation, Upload,
+    LinkTarget, LiveEvent, Location, MediaKind, Membership, Message, MessageActions,
+    MessageDetails, NewPoll, NoticeGroup, Presence, PushAddress, SavedTopic, Schedule, SendOptions,
+    Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, StickerSpec, TopicInfo, TopicPage,
+    Translation, Upload,
 };
 use crm_chat_network::capabilities::*;
 use crm_chat_network::{
@@ -29,7 +30,8 @@ use tokio::sync::Notify;
 use crate::format;
 use crate::samples;
 use crate::world::{
-    mid, name_of, notes_key, ChatData, Content, PollData, PushPayload, State, Who, A, B,
+    mid, name_of, notes_key, ChatData, Content, PollData, PushPayload, RequiredAction, State, Who,
+    A, B,
 };
 
 /// The shared state of one mock: the world, and who waits on it.
@@ -285,19 +287,52 @@ impl MockNetwork {
         });
     }
 
+    /// The network wants the person to do something at `page` before it
+    /// serves account `id` (or every account) again; `text` tells them.
+    pub fn require_action(&self, id: Option<&str>, text: &str, page: &str) {
+        let _ = self.write(|state| {
+            for (account, rt) in state.rt.sessions.iter_mut() {
+                if id.is_none_or(|id| id == account) {
+                    rt.action = Some(RequiredAction {
+                        text: text.to_owned(),
+                        page: page.to_owned(),
+                        done: false,
+                    });
+                    rt.action_news = true;
+                }
+            }
+            Ok(())
+        });
+    }
+
+    /// The person did what account `id` (or every account) was asked for.
+    /// The app hears of it when it looks: [`Network::try_again`].
+    pub fn action_done(&self, id: Option<&str>) {
+        let _ = self.write(|state| {
+            for (account, rt) in state.rt.sessions.iter_mut() {
+                if id.is_none_or(|id| id == account) {
+                    if let Some(action) = &mut rt.action {
+                        action.done = true;
+                    }
+                }
+            }
+            Ok(())
+        });
+    }
+
     fn connect_time(state: &State) -> Duration {
         Duration::from_millis(state.world.settings.connect_ms)
     }
 
     /// A logged-in session's chat: its key and thread.
-    fn chat(&self, id: &str, chat_id: &str) -> Result<(String, Option<String>)> {
+    pub(crate) fn chat(&self, id: &str, chat_id: &str) -> Result<(String, Option<String>)> {
         self.read(|state| {
             Self::signed_in(state, id)?;
             state.parse_chat(id, chat_id)
         })
     }
 
-    fn signed_in(state: &State, id: &str) -> Result<()> {
+    pub(crate) fn signed_in(state: &State, id: &str) -> Result<()> {
         let session = state.session(id)?;
         if session.logged_out {
             return Err(bad("This session was ended: log in again"));
@@ -305,7 +340,12 @@ impl MockNetwork {
         Ok(())
     }
 
-    fn message_in(state: &State, id: &str, key: &str, message_id: u64) -> Result<Message> {
+    pub(crate) fn message_in(
+        state: &State,
+        id: &str,
+        key: &str,
+        message_id: u64,
+    ) -> Result<Message> {
         let chat = state.chat(key)?;
         let m = chat
             .msg(message_id)
@@ -608,6 +648,7 @@ impl Network for MockNetwork {
                 LoginMethod::Qr => state.begin_login(id, "qr"),
                 LoginMethod::Phone { .. } => state.begin_login(id, "code"),
                 LoginMethod::Window => state.begin_login(id, "window"),
+                LoginMethod::Keys { .. } => return Err(Error::unsupported("loginKeys")),
             })
         })
     }
@@ -716,6 +757,21 @@ impl Network for MockNetwork {
         })
     }
 
+    async fn try_again(&self, id: &str) -> Result<()> {
+        self.write(|state| {
+            state.session(id)?;
+            if let Some(rt) = state.rt.sessions.get_mut(id) {
+                if rt.action.as_ref().is_some_and(|action| action.done) {
+                    rt.action = None;
+                    rt.action_news = true;
+                    rt.opened_at = Instant::now();
+                }
+            }
+            state.flush_pending(id);
+            Ok(())
+        })
+    }
+
     async fn chat_previews(&self, id: &str) -> Result<Vec<ChatPreview>> {
         self.read(|state| {
             Self::signed_in(state, id)?;
@@ -757,12 +813,19 @@ impl Network for MockNetwork {
                     return Ok(Vec::new());
                 }
                 let mut out = Vec::new();
+                if std::mem::take(&mut rt.action_news) || (first && rt.action.is_some()) {
+                    let action = rt.action.as_ref();
+                    out.push(LiveEvent::Trouble {
+                        text: action.map_or_else(String::new, |action| action.text.clone()),
+                        page: action.map(|action| action.page.clone()),
+                    });
+                }
                 if first || rt.last_conn != Some(connection) {
                     out.push(LiveEvent::Connection { state: connection });
                     rt.last_conn = Some(connection);
                     first = false;
                 }
-                if !rt.dropped {
+                if !rt.cut() {
                     out.extend(rt.queue.drain(..));
                 }
                 if !out.is_empty() {
@@ -1140,8 +1203,19 @@ impl Network for MockNetwork {
     fn jump(&self) -> Option<&dyn Jump> {
         Some(self)
     }
+    // Posing as a network without its own polls, places or contacts, it has
+    // none.
     fn polls(&self) -> Option<&dyn Polls> {
+        (self.sticker_spec().is_some() || self.inner.pose == crm_chat_core::Network::Discord).then_some(self as _)
+    }
+    fn locations(&self) -> Option<&dyn Locations> {
+        self.sticker_spec().is_some().then_some(self as _)
+    }
+    fn live_locations(&self) -> Option<&dyn LiveLocations> {
         Some(self)
+    }
+    fn contacts(&self) -> Option<&dyn Contacts> {
+        self.sticker_spec().is_some().then_some(self as _)
     }
     fn scheduling(&self) -> Option<&dyn Scheduling> {
         Some(self)
@@ -1347,8 +1421,13 @@ pub(crate) fn forward_content(
         forward: Some(state.forward_of(from, m)),
         poll: m.poll.clone().map(|mut p| {
             p.votes.clear();
+            // The copy is a poll of its own, without the original's end.
+            p.close_date = 0;
             p
         }),
+        // A live location's copy is the point it was at.
+        location: m.location.clone().map(|l| Location { live: None, ..l }),
+        contacts: m.contacts.clone(),
         saved_from: saved.then(|| from.to_owned()),
         ..Content::default()
     })
@@ -1725,6 +1804,7 @@ pub(crate) fn poll_content(poll: &NewPoll, options: &SendOptions) -> Content {
             correct,
             explanation: poll.explanation.clone(),
             closed: false,
+            close_date: poll.duration.max(0),
             votes: Default::default(),
         }),
         silent: options.silent,
@@ -1741,6 +1821,7 @@ pub(crate) fn vote(
     message: u64,
     options: &[i32],
 ) -> Result<()> {
+    let now = state.now();
     {
         let chat = state.chat_mut(key)?;
         let m = chat
@@ -1749,7 +1830,7 @@ pub(crate) fn vote(
             .find(|m| m.id == message)
             .ok_or_else(|| bad("No such poll"))?;
         let poll = m.poll.as_mut().ok_or_else(|| bad("Not a poll"))?;
-        if poll.closed {
+        if poll.closed || (poll.close_date > 0 && poll.close_date <= now) {
             return Err(bad("The poll is closed"));
         }
         if options.is_empty() {

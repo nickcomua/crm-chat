@@ -110,6 +110,53 @@ A server sees the TLS ClientHello before any header, and on HTTP/2 the SETTINGS 
 4. **Session resumption** (PSK on a reconnect) was not compared with Chrome's.
 5. **The APK was not built.** Its TDLib (`nix/tdlib-android.nix`, now on BoringSSL) builds on x86_64 only, and this work was done on aarch64. Checked on aarch64: BoringSSL for arm64 Android builds, and `crates/chrome-net` compiles and links against it with the environment `nix/android-app.nix` sets.
 
+## Load on the networks, and stopping on a warning
+
+Branch `t3/network-safety`, items 2, 4, 5 and 6 of `beeper-research.md`'s ranked list. The pauses are in `crates/network/src/pace.rs` and are kept per account in `pace.json`, so a restart of the app does not shorten them. Tested against local stand-ins only; no live run yet.
+
+### Full reloads (Messenger, Instagram)
+
+A **full reload** loads the network's web page for its tokens and does the first sync behind it. A **reconnect** opens the socket again with what the last page gave.
+
+- **A dropped socket reconnects at once** and loads no page.
+- **A loaded page is kept for 24 hours**, over restarts of the app. A tab left open is the same thing.
+- **The app reloads by itself once an hour at most** (`RELOAD_EVERY`). An hour is the public default of the mautrix-meta bridge. A page the server answered with something else is tried again after 5 minutes, doubling up to the hour.
+- **The person's own action waits for nothing:** a login, or "Try again".
+- **A refused login gets one full reload** with a new page before the account counts as logged out, once an hour at most.
+
+### Requests per connect and reconnect
+
+"Before" is read from the code at 9c58071. "After" is counted by the tests against a stand-in (`page/against_server.rs` in both crates). For Messenger they leave the encrypted chats' socket out: it is one more socket and one key request per connection, before and after.
+
+| | Before | After |
+|---|---|---|
+| Instagram, first connect | 1 page, up to 10 list pages, up to 20 chat reads, 1 socket | 1 page, 1 list page, 1 socket. Older list pages follow slowly, once |
+| Instagram, dropped socket | the same again | 1 socket |
+| Instagram, app restart within a day | the same again | 1 socket, and 1 list page only when an unknown chat wrote |
+| Messenger, first connect | 1 page, 1 socket, 4 sync requests | the same |
+| Messenger, dropped socket | the same again | 1 socket, 2 sync requests |
+| Messenger, app restart within a day | the same again | 1 socket, 4 sync requests, no page |
+
+### A network that wants the person first
+
+`Connection::ActionRequired`: a checkpoint, a consent page, a phone number to verify. The account is paused, not logged out, and the session stays.
+
+- **Nothing goes out for the account:** no sync, poll, send or push registration.
+- **The app shows it** above the chat list, with the network's own page to open and "I've done it". We never answer a challenge.
+- **It looks again** after 5 minutes, doubling up to 20 hours, or at once when the person says it is done. A check that comes back within a day goes on from the last pause.
+- **What counts as one:**
+  - Instagram: a redirect to such a page, or `checkpoint_required`, `challenge_required`, `consent_required`, `feedback_required` in an answer.
+  - Messenger: a redirect to such a page, or an answer that names one (`checkpoint_url`, `redirect`).
+  - Discord: `required_action` in READY, `USER_REQUIRED_ACTION_UPDATE`, or REST error 40002. The Gateway connection stays open while it lasts, silent but for heartbeats, so the end is heard at once. If it drops, it is only made again to look.
+- **A captcha on one Discord request** is that request's failure, with a text that says so. Unread counts stop for the run when one meets it.
+- **Texts sent meanwhile:** Messenger and Instagram queue them, and they show as sending. Messenger's queue is in memory, so closing the app loses it. Discord has no queue: the send fails and says the account is paused.
+
+### Only assumed about the networks
+
+- That a page's tokens still work after hours, and that Messenger goes on from old sync cursors.
+- The shapes of facebook.com's checkpoint answers, and that Discord uses 40002 only for the account itself, not for one server's rules.
+- That a page opened in the person's own browser clears a check on our session. A check tied to our session may need the app's own login window.
+
 ## Discord
 
 ### What the web client sends and does
@@ -300,7 +347,7 @@ From today's bundle (`instagram-web/js/5.js`):
 
 - **`X-IG-Max-Touch-Points: 0`** on every GraphQL call (`client.rs` `api_headers`) and on push registration (`api::MAX_TOUCH_POINTS`).
 - **Push registration** sends `X-Web-Session-ID`, which is the page load's `__s` (`PageRequests::session`). Its headers are now in `PolarisInstajax`'s order (test `the_headers_are_the_web_pages`).
-- **The connect is spread out** (`page.rs` `paced`):
+- **A connect goes on from the last one** instead of reading the list again: see "Load on the networks". What is still read behind the person is spread out (`page.rs` `paced`):
   - each further chat-list page waits about 1.2 s;
   - each chat read for unread counts or catch-up waits about 0.7 s;
   - every pause is 0.8 to 1.6 times its base, never the same twice (test `requests_nobody_asked_for_come_at_an_uneven_beat`).
@@ -309,10 +356,11 @@ From today's bundle (`instagram-web/js/5.js`):
 
 1. **TLS and HTTP/2 fingerprint.** Another branch is moving this to BoringSSL with Chrome's fingerprint.
 2. **The www-claim is always `"0"`.** We never store `x-ig-set-www-claim`. Only push registration uses Instajax, once per address, so this is minor. A new tab also starts at `"0"`.
-3. **Up to 500 chats at a connect** is more than a person scrolls. Lowering `CHAT_PAGES` would lose older chats from the list, so that is the owner's call.
+3. **A chat deleted elsewhere** goes from our list only when the whole list fits one read, and an unread older chat found by the slow pass shows 1.
 4. **Checkpoints** (`checkpoint_required`, `challenge_required`) and **action blocks** (`feedback_required`, "Please wait a few minutes") are what Instagram answers when it scores an account.
    - instagrapi's advice is "Avoid repeated fresh password logins. Save settings and reuse the same device/session identity", with one IP per account and volume raised "over days, not minutes" ([best practices](https://subzeroid.github.io/instagrapi/latest/usage-guide/best-practices/)).
    - instaloader warns that "restarting or reinstantiating Instaloader often within short time is prone to cause a 429" ([troubleshooting](https://instaloader.github.io/troubleshooting.html)).
+   - The app stops on both ("A network that wants the person first").
    - Our login window shows Instagram's own checkpoint page. A test run must never log in again to get past one.
 
 ## TikTok
@@ -515,6 +563,5 @@ What every network above rewards, and what got Discord, Messenger and TikTok acc
 - **Messenger plain-chat pushes:** to check this path, someone must send A a message in a chat that is not encrypted while A is offline. A's `push.json` still names the probe's address from the live check. Nobody listens on it any more, and the next address the app gives replaces it.
 - **WhatsApp has detection.** WhatsApp's own pages and the library trackers show bans and "unauthorized tools" warnings, mostly after bulk sends or messages to strangers, sometimes on idle accounts. Keep WhatsApp runs small and between the owner's own accounts.
 - **WhatsApp identity details** (`DeviceProps.version`, `osVersion`): these need a change in whatsapp-rust (upstream or a fork). Decide whether they are worth that.
-- **Instagram's chat list at a connect:** up to 500 chats, now spread over about 12 s. Decide whether to read fewer, as the web inbox does until the person scrolls.
 - **Telegram test pushes:** keep the scenario runner's push address across runs, so `registerDevice` is not called with a new token each run.
 - **Quiet hours** for live runs (the hygiene list above): decide the hours per account.

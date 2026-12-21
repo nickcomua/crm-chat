@@ -166,6 +166,7 @@ impl Client {
             message_reference,
             attachments: Vec::new(),
             sticker_ids,
+            poll: None,
             allowed_mentions: None,
         };
         let sent = self.rest().create_message(channel, &body).await?;

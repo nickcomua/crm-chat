@@ -53,6 +53,8 @@ const messageOf = (line: ChatLine) => ({
   ...(line.sending === true ? { sending: { _tag: 'Pending' } } : {}),
   ...(line.album === undefined ? {} : { album: line.album }),
   ...(line.poll === undefined ? {} : { poll: line.poll }),
+  ...(line.location === undefined ? {} : { location: line.location }),
+  ...(line.contacts === undefined ? {} : { contacts: line.contacts }),
   ...(line.scheduled === undefined ? {} : { scheduled: line.scheduled }),
   ...(line.linkPreview === undefined ? {} : { linkPreview: line.linkPreview }),
   ...(line.linkMedia === undefined ? {} : { linkMedia: line.linkMedia }),

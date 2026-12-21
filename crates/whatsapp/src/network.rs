@@ -21,21 +21,22 @@
 //!   away after it, hence the longer [`catch_up_grace`](Network::catch_up_grace).
 //! - Capabilities: editing and deleting messages (what others delete is
 //!   kept, marked deleted), Saved Messages ("Message yourself"), muting,
-//!   pinning, archiving and marking chats unread, making, leaving and (by
+//!   pinning, archiving and marking chats unread, polls, locations and
+//!   contact cards (a live location is only received), making, leaving and (by
 //!   emptying and leaving) deleting groups. Voice messages are
 //!   sendable; a video or GIF that is not MP4 goes as a document.
 
 use std::time::Duration;
 
 use crm_chat_core::{
-    Account, Activity, AuthStep, Chat, ChatPreview, Connection, Forward, ForwardTarget, LiveEvent, MediaKind, Message,
-    MessageActions, NoticeGroup, Presence, PushAddress, SendOptions, StickerItem, StickerPack,
-    StickerSpec, Upload,
+    Account, Activity, AuthStep, Chat, ChatPreview, Connection, Contact, Forward, ForwardTarget,
+    LiveEvent, MediaKind, Message, MessageActions, NewLocation, NewPoll, NoticeGroup, Presence,
+    PushAddress, SendOptions, StickerItem, StickerPack, StickerSpec, Upload,
 };
 use crm_chat_network::{
-    Archive, DeletedMessages, Deletes, Edits, Error, Forwards, GroupAdmin, LoginInput, LoginKind,
-    LoginMethod, MarkUnread, Markup, Mute, Network, OnlineStatus, PinChats, Result, SavedMessages,
-    Stickers, Typing,
+    Archive, Contacts, DeletedMessages, Deletes, Edits, Error, Forwards, GroupAdmin, Locations,
+    LoginInput, LoginKind, LoginMethod, MarkUnread, Markup, Mute, Network, OnlineStatus, PinChats,
+    Polls, Result, SavedMessages, Stickers, Typing,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -74,7 +75,7 @@ impl Network for Accounts {
     async fn begin_login(&self, id: &str, method: LoginMethod) -> Result<AuthStep> {
         match method {
             LoginMethod::Qr => Ok(Accounts::begin_login(self, id).await?),
-            LoginMethod::Phone { .. } | LoginMethod::Window => Err(Error::new(
+            LoginMethod::Phone { .. } | LoginMethod::Window | LoginMethod::Keys { .. } => Err(Error::new(
                 "WhatsApp links a device with a QR code scanned on the phone",
             )),
         }
@@ -308,6 +309,18 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn polls(&self) -> Option<&dyn Polls> {
+        Some(self)
+    }
+
+    fn locations(&self) -> Option<&dyn Locations> {
+        Some(self)
+    }
+
+    fn contacts(&self) -> Option<&dyn Contacts> {
+        Some(self)
+    }
+
     fn typing(&self) -> Option<&dyn Typing> {
         Some(self)
     }
@@ -330,6 +343,84 @@ impl Network for Accounts {
 
     fn mark_unread(&self) -> Option<&dyn MarkUnread> {
         Some(self)
+    }
+}
+
+/// WhatsApp's polls: one or several answers, votes shown by name. They have
+/// no end the author can call; deleting one is what WhatsApp offers.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Polls for Accounts {
+    fn quizzes(&self) -> bool {
+        false
+    }
+
+    fn closes(&self) -> bool {
+        false
+    }
+
+    async fn send_poll(
+        &self,
+        id: &str,
+        chat_id: &str,
+        poll: &NewPoll,
+        _options: &SendOptions,
+    ) -> Result<Message> {
+        Ok(Accounts::send_poll(self, id, chat_id, poll).await?)
+    }
+
+    async fn vote(&self, id: &str, chat_id: &str, message: &str, option_ids: &[i32]) -> Result<()> {
+        Ok(Accounts::vote(self, id, chat_id, message, option_ids).await?)
+    }
+
+    async fn poll_voters(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        option_id: i32,
+    ) -> Result<Vec<String>> {
+        Ok(Accounts::poll_voters(self, id, chat_id, message, option_id).await?)
+    }
+
+    async fn stop_poll(&self, _id: &str, _chat_id: &str, _message: &str) -> Result<()> {
+        Err(Error::new("WhatsApp has no closing a poll"))
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Locations for Accounts {
+    async fn send_location(
+        &self,
+        id: &str,
+        chat_id: &str,
+        location: &NewLocation,
+        _options: &SendOptions,
+    ) -> Result<Message> {
+        Ok(Accounts::send_location(self, id, chat_id, location).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Contacts for Accounts {
+    async fn send_contact(
+        &self,
+        id: &str,
+        chat_id: &str,
+        contact: &Contact,
+        _options: &SendOptions,
+    ) -> Result<Message> {
+        Ok(Accounts::send_contact(self, id, chat_id, contact).await?)
+    }
+
+    async fn contacts(&self, id: &str) -> Result<Vec<Contact>> {
+        Ok(Accounts::contacts(self, id).await?)
+    }
+
+    async fn contact_chat(&self, id: &str, contact: &Contact) -> Result<Option<ChatPreview>> {
+        Ok(Accounts::contact_chat(self, id, contact).await?)
     }
 }
 
@@ -587,6 +678,9 @@ mod tests {
         assert_eq!(
             capabilities.page_features(),
             [
+                "polls",
+                "locations",
+                "contacts",
                 "stickers",
                 "archive",
                 "pinChats",

@@ -149,3 +149,26 @@ async fn youtube_watch_link_of_a_song() {
     let (_, media) = resolve("https://www.youtube.com/watch?v=lYBUbBu4W08").await;
     assert_eq!((media.site, media.kind), (Site::YouTube, Kind::Audio));
 }
+
+/// What the music library shows of a link: no music is fetched.
+#[tokio::test]
+#[ignore = "network: the music sites' public data"]
+async fn song_details_of_each_music_site() {
+    let client = Client::new().unwrap();
+    for (url, artist) in [
+        ("https://music.youtube.com/watch?v=dQw4w9WgXcQ", "Rick Astley"),
+        ("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT", "Rick Astley"),
+        ("https://soundcloud.com/forss/flickermood", "Forss"),
+        ("https://music.apple.com/us/album/a/1440805760?i=1440806723", "Lilla Crawford"),
+        ("https://www.deezer.com/track/3135556", "Daft Punk"),
+    ] {
+        let details = client
+            .song_details(url)
+            .await
+            .unwrap_or_else(|e| panic!("{url}: {e}"));
+        let cover = client.song_cover(&details).await;
+        println!("{details:?} cover {:?}", cover.as_ref().map(Vec::len));
+        assert_eq!(details.artist, artist, "{url}");
+        assert!(!details.title.is_empty() && cover.is_some(), "{url}");
+    }
+}

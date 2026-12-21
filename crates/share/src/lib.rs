@@ -6,6 +6,7 @@
 mod carry;
 mod files;
 pub mod forward;
+mod song;
 pub mod stickers;
 
 use std::path::PathBuf;
@@ -82,14 +83,7 @@ fn json(value: impl Serialize) -> Result<Value> {
 
 /// The network's name as people write it.
 pub(crate) fn title(name: Name) -> &'static str {
-    match name {
-        Name::Telegram => "Telegram",
-        Name::WhatsApp => "WhatsApp",
-        Name::Instagram => "Instagram",
-        Name::Messenger => "Messenger",
-        Name::Discord => "Discord",
-        Name::TikTok => "TikTok",
-    }
+    name.title()
 }
 
 /// Runs work on files or pictures where it may take its time: a thread of

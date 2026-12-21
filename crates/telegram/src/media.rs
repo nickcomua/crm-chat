@@ -338,8 +338,8 @@ pub struct Staged {
     pub thumbnail: Option<(i32, i32)>,
     /// The upload's own directory, under the account's `UPLOADS`.
     pub dir: std::path::PathBuf,
-    /// A track's title and performer, when known (downloaded link music,
-    /// `linked.rs`); Telegram reads them from the file otherwise.
+    /// A track's title and performer, when known (a sent file's tags, or
+    /// downloaded link music, `linked.rs`).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -436,8 +436,8 @@ pub async fn stage(upload: Upload, account: &std::path::Path) -> Result<Staged, 
         waveform: upload.waveform,
         thumbnail: thumb.map(|(_, width, height)| (width, height)),
         dir,
-        title: String::new(),
-        performer: String::new(),
+        title: upload.title,
+        performer: upload.performer,
     })
 }
 
@@ -566,7 +566,7 @@ fn content_with(staged: &Staged, caption: Option<types::FormattedText>) -> enums
             enums::InputMessageContent::InputMessageAudio(types::InputMessageAudio {
                 audio: types::InputAudio {
                     audio: file,
-                    album_cover_thumbnail: None,
+                    album_cover_thumbnail: thumbnail,
                     duration,
                     title: staged.title.clone(),
                     performer: staged.performer.clone(),
@@ -657,6 +657,34 @@ mod tests {
         assert_eq!(base64_encode(b"fo"), "Zm8=");
         assert_eq!(base64_decode("Zm8"), Some(b"fo".to_vec()));
         assert_eq!(base64_decode("Z!=="), None);
+    }
+
+    #[tokio::test]
+    async fn music_goes_with_its_title_artist_length_and_cover() {
+        let staged = Staged {
+            kind: MediaKind::Audio,
+            file: "song.mp3".into(),
+            caption: String::new(),
+            width: 0,
+            height: 0,
+            duration: 184,
+            self_destruct: None,
+            waveform: String::new(),
+            thumbnail: Some((320, 320)),
+            dir: "/uploads/1".into(),
+            title: "Song".into(),
+            performer: "Singer".into(),
+        };
+        let enums::InputMessageContent::InputMessageAudio(message) = content(&staged, 0).await else {
+            panic!("not a music message");
+        };
+        let audio = message.audio;
+        assert_eq!(
+            (audio.title.as_str(), audio.performer.as_str(), audio.duration),
+            ("Song", "Singer", 184)
+        );
+        let cover = audio.album_cover_thumbnail.expect("the cover");
+        assert_eq!((cover.width, cover.height), (320, 320));
     }
 
     #[test]

@@ -30,9 +30,11 @@ import {
   networksOf,
   showsBadges,
   tabNetwork,
+  triesAgain,
 } from './networks'
 import { byOrder } from './overlays'
 import { RecordButton } from './recordButton'
+import { SLACK_APP_PAGE } from './slackLogin'
 import type { Account } from './telegram'
 import { isRead } from './threadView'
 
@@ -95,12 +97,22 @@ const telegramOnly = UiStruct.evolve(both, {
 const rows = HtmlLocator.role('listitem')
 
 describe('the network table', () => {
-  test('Telegram has every feature, Discord enables voice, the rest start without them', () => {
+  test('Telegram has every feature, the others what their client does', () => {
     expect(can('telegram', 'polls')).toBe(true)
     expect(can('telegram', 'ghost')).toBe(true)
     expect(can('discord', 'voice')).toBe(true)
+    expect(NETWORKS.filter(network => can(network, 'polls'))).toEqual([
+      'telegram',
+      'whatsapp',
+      'discord',
+    ])
+    expect(NETWORKS.filter(network => can(network, 'contacts'))).toEqual([
+      'telegram',
+      'whatsapp',
+    ])
     for (const network of NETWORKS.filter(known => known !== 'telegram')) {
-      expect(can(network, 'polls')).toBe(false)
+      // Only Telegram's client shares live locations.
+      expect(can(network, 'liveLocations')).toBe(false)
       // Their own lists: WhatsApp's favourites, Discord's servers'.
       expect(can(network, 'stickers')).toBe(
         network === 'discord' || network === 'whatsapp',
@@ -326,8 +338,9 @@ describe('one chat list for every network', () => {
         .toExist()
         .expect(HtmlLocator.role('button', { name: 'Auto-delete' }))
         .toBeAbsent()
+        // Polls, in private chats too.
         .expect(HtmlLocator.role('button', { name: 'Create poll' }))
-        .toBeAbsent()
+        .toExist()
         .expect(HtmlLocator.role('switch'))
         .toBeAbsent()
     }).pipe(Effect.scoped, Effect.runSync)
@@ -590,6 +603,117 @@ describe('Add account', () => {
         .expect(HtmlLocator.role('region', { name: 'TikTok login' }))
         .toHaveText(/Google, Facebook or Apple does not work here/)
     }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  // Built without an account to try them on (docs/plans/new-networks.md).
+  test('an untried network is listed only where its client is, and says so', () => {
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(
+        UiStruct.evolve(adding(true), {
+          networks: () => ['telegram', 'googlemessages'] as const,
+          login: () => Login.Choosing(),
+        }),
+      )
+        .expect(HtmlLocator.role('button', { name: 'Google Messages' }))
+        .toHaveText(/Experimental: not yet tested with a real account/)
+        .expect(HtmlLocator.role('button', { name: 'Signal' }))
+        .toBeAbsent()
+        .expect(HtmlLocator.role('button', { name: 'Google Chat' }))
+        .toBeAbsent()
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('Signal and Google Messages log in by a code, Google Chat in a window', () => {
+    const at = (network: 'signal' | 'googlemessages' | 'googlechat') =>
+      UiStruct.evolve(adding(true), {
+        networks: () => ['telegram', network] as const,
+        login: () =>
+          Login.Network({
+            network,
+            id: 'new',
+            ...(network === 'googlechat'
+              ? {}
+              : { image: 'data:image/png;base64,AA' }),
+          }),
+      })
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(at('signal'))
+        .expect(HtmlLocator.role('img', { name: 'Signal login QR code' }))
+        .toExist()
+        .expect(HtmlLocator.role('region', { name: 'Signal login' }))
+        .toHaveText(
+          /Experimental: not yet tested.*Linked devices.*only new ones/,
+        )
+      const messages = yield* HtmlScene.make(App, {})
+      messages
+        .given(at('googlemessages'))
+        .expect(HtmlLocator.role('region', { name: 'Google Messages login' }))
+        .toHaveText(/Device pairing.*it has to be on and connected/)
+      const chat = yield* HtmlScene.make(App, {})
+      chat
+        .given(at('googlechat'))
+        .expect(HtmlLocator.role('status'))
+        .toHaveText('Log in to Google in the window that opened.')
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('LinkedIn and X log in in a window, and can be tried again', () => {
+    for (const [network, name] of [
+      ['linkedin', 'LinkedIn'],
+      ['x', 'X'],
+    ] as const) {
+      expect(triesAgain(network)).toBe(true)
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(App, {})
+        s.given(
+          UiStruct.evolve(adding(true), {
+            networks: () => ['telegram', network] as const,
+            login: () => Login.Network({ network, id: 'new' }),
+          }),
+        )
+          .expect(HtmlLocator.role('region', { name: `${name} login` }))
+          .toHaveText(/Experimental: not yet tested.*Continuing with Google/)
+      }).pipe(Effect.scoped, Effect.runSync)
+    }
+  })
+
+  test('Slack begins its login once both keys are given', () => {
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(
+        UiStruct.evolve(adding(true), {
+          networks: () => ['telegram', 'slack'] as const,
+          login: () => Login.Choosing(),
+        }),
+      )
+        .click(HtmlLocator.role('button', { name: 'Slack' }))
+        .expect(HtmlLocator.role('region', { name: 'Slack login' }))
+        .toHaveText(/Experimental: not yet tested.*connections:write/)
+        .expect(HtmlLocator.role('link', { name: /Make the app/ }))
+        .toHaveAttribute('href', SLACK_APP_PAGE)
+        .expect(HtmlLocator.role('button', { name: 'Log in' }))
+        .toHaveAttribute('disabled')
+        .type(HtmlLocator.label('App-Level Token'), 'xapp-1')
+        .type(HtmlLocator.label('User OAuth Token'), 'xoxp-1')
+        .click(HtmlLocator.role('button', { name: 'Log in' }))
+        .resolve(
+          BeginNetworkLogin,
+          Message.FailedAuthenticate({
+            error: 'Slack does not take this User OAuth Token (xoxp-)',
+            sourceId: '',
+          }),
+        )
+        // What was typed stays, to be put right.
+        .expect(HtmlLocator.role('button', { name: 'Log in' }))
+        .toHaveAttribute('disabled', false)
+    }).pipe(Effect.scoped, Effect.runSync)
+    // The description fits in the link whole.
+    const given = new URL(SLACK_APP_PAGE).searchParams.get('manifest_json')
+    expect(JSON.parse(given ?? '')).toMatchObject({
+      settings: { socket_mode_enabled: true },
+    })
   })
 
   test('Telegram goes to its login', () => {

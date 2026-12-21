@@ -19,9 +19,10 @@ use crate::proto::gateway::{
     MessageAckEvent, ReadyGuild, ReadyPayload, WireGuildChannel, WirePrivateChannel,
 };
 use crate::proto::remote_auth::ScannedUser;
+use crate::session::now_unix_secs;
 use crate::snowflake;
 use crate::stickers::ServerStickers;
-use crate::voice;
+use crate::{polls, voice};
 
 /// The logged-in Discord account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,6 +197,8 @@ pub struct Message {
     pub reactions: Vec<Reaction>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub forwarded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<crm_chat_core::Poll>,
 }
 
 /// A page of messages returned by [`crate::Client::history`], newest first.
@@ -242,6 +245,19 @@ pub enum LiveEvent {
         edited_date: Option<i64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         media: Option<Vec<Media>>,
+        /// The message's poll as Discord sent it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        poll: Option<Box<twilight_model::poll::Poll>>,
+    },
+    /// Someone voted for a poll's answer (`added`), or took it back.
+    PollVote {
+        chat_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        topic_id: Option<String>,
+        message_id: String,
+        user_id: String,
+        answer_id: i32,
+        added: bool,
     },
     Deleted {
         chat_id: String,
@@ -525,6 +541,10 @@ pub fn message_from_wire(
         media,
         reactions: wire.reactions.iter().map(reaction_from_wire).collect(),
         forwarded,
+        poll: wire.poll.as_ref().map(|poll| {
+            let id = wire.id.get().to_string();
+            polls::poll_of(&id, poll, now_unix_secs() as i64)
+        }),
     }
 }
 
@@ -716,7 +736,8 @@ impl ClientStateCache {
                 .filter(|s| !s.is_empty())
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| {
-                    let names: Vec<String> = recipient_ids.iter().map(|id| resolve_name(id)).collect();
+                    let names: Vec<String> =
+                        recipient_ids.iter().map(|id| resolve_name(id)).collect();
                     if names.is_empty() {
                         format!("Group {}", ch.id)
                     } else {
@@ -850,8 +871,7 @@ impl ClientStateCache {
 
     /// Updates cached unread/last-message state when a new message arrives.
     pub fn on_message(&mut self, msg: &Message) {
-        self.users
-            .insert(msg.sender.id.clone(), msg.sender.clone());
+        self.users.insert(msg.sender.id.clone(), msg.sender.clone());
 
         let target_id = msg.topic_id.as_deref().unwrap_or(&msg.chat_id);
         if msg.outgoing {
@@ -1234,7 +1254,10 @@ mod tests {
 
         let mut cache = ClientStateCache::default();
         cache.apply_ready(&ready);
-        assert_eq!(cache.resolve_route("202", None), ("200".into(), Some("202".into())));
+        assert_eq!(
+            cache.resolve_route("202", None),
+            ("200".into(), Some("202".into()))
+        );
         assert_eq!(cache.resolve_route("100", None), ("100".into(), None));
 
         // Incoming message in forum topic marks topic and forum unread.
@@ -1258,6 +1281,7 @@ mod tests {
             media: Vec::new(),
             reactions: Vec::new(),
             forwarded: false,
+            poll: None,
         });
         assert!(cache.forum_topics("200")[0].unread);
         assert!(cache.forums.get("200").unwrap().unread);
@@ -1284,7 +1308,10 @@ mod tests {
             last_message_id: None,
         });
         assert_eq!(cache.forum_topics("200").len(), 2);
-        assert_eq!(cache.resolve_route("205", None), ("200".into(), Some("205".into())));
+        assert_eq!(
+            cache.resolve_route("205", None),
+            ("200".into(), Some("205".into()))
+        );
     }
 
     #[test]

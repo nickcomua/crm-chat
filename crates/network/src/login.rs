@@ -29,6 +29,20 @@ pub enum LoginMethod {
     /// The network's own login page in a window of the shell (Messenger,
     /// Instagram, TikTok).
     Window,
+    /// Keys the network's own site gave the person for this app (Slack).
+    Keys { keys: Keys },
+}
+
+/// Keys as the person pasted them, in any order. They act as the person, so
+/// they never show in a log.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Keys(pub Vec<String>);
+
+impl std::fmt::Debug for Keys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} keys", self.0.len())
+    }
 }
 
 /// A way an account logs in, as the vocabulary names it.
@@ -42,6 +56,8 @@ pub enum LoginKind {
     Password,
     /// [`LoginMethod::Window`] (`loginWindow`).
     Window,
+    /// [`LoginMethod::Keys`] (`loginKeys`).
+    Keys,
 }
 
 /// What the person typed for the step the network asked for.
@@ -122,7 +138,7 @@ pub struct WindowLogin {
 
 #[cfg(test)]
 mod tests {
-    use super::{LoginInput, LoginMethod};
+    use super::{Keys, LoginInput, LoginMethod};
 
     #[test]
     fn methods_and_inputs_decode_as_the_page_sends_them() {
@@ -136,6 +152,15 @@ mod tests {
         );
         let qr: LoginMethod = serde_json::from_str(r#"{"_tag":"Qr"}"#).expect("decodes");
         assert_eq!(qr, LoginMethod::Qr);
+        let keys: LoginMethod =
+            serde_json::from_str(r#"{"_tag":"Keys","keys":["secret"]}"#).expect("decodes");
+        assert!(!format!("{keys:?}").contains("secret"));
+        assert_eq!(
+            keys,
+            LoginMethod::Keys {
+                keys: Keys(vec!["secret".into()])
+            }
+        );
         let input: LoginInput =
             serde_json::from_str(r#"{"_tag":"Code","code":"12345"}"#).expect("decodes");
         assert_eq!(
