@@ -5,8 +5,8 @@ import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import {
-  emptyListText,
   connectionLine,
+  emptyListText,
   encryptedChat,
   troublesIn,
 } from './accountTrouble'

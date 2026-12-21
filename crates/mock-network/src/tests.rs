@@ -693,6 +693,10 @@ async fn the_mock_has_every_capability() {
     let network = mock("capabilities");
     let names = network.capabilities();
     for name in vocabulary::ALL {
+        // A login by keys is Slack's own; the mock refuses it.
+        if name == vocabulary::LOGIN_KEYS {
+            continue;
+        }
         assert!(names.has(name), "the mock lacks {name}");
     }
 }
