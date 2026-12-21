@@ -72,6 +72,7 @@ use std::sync::Arc;
 
 use crm_chat_core::{Notice, NoticeGroup, PushAddress, WebPushAddress};
 use serde::{Deserialize, Serialize};
+use crm_chat_chrome_net::wreq;
 use url::Url;
 
 use crate::meta::http::{Body, Fetch};
@@ -286,7 +287,7 @@ async fn register(client: &Client, address: &WebPushAddress) -> Result<(), Error
         .expect("the register URL");
     let reply = http
         .send(
-            reqwest::Method::POST,
+            wreq::Method::POST,
             url,
             Fetch::Api,
             &headers,

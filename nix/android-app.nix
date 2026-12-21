@@ -41,6 +41,11 @@
   buildStamp ? "",
   # libtdjson.so per ABI, at <abi>/libtdjson.so.
   tdlibAndroid,
+  # BoringSSL per Rust target (nix/boringssl.nix), which btls-sys links; the
+  # same build TDLib links for that ABI.
+  boringsslAndroid,
+  # libclang, for btls-sys's bindings.
+  llvmPackages,
   abis,
   # The NDK's compilers and LLVM tools, and the SDK's aapt2. An aarch64 host
   # passes native stand-ins (nix/android-arm.nix).
@@ -92,6 +97,16 @@
       "CC_${envTarget}" = clang;
       "CXX_${envTarget}" = "${clang}++";
       "AR_${envTarget}" = "${ndkBin}/llvm-ar";
+      # btls-sys: link this BoringSSL instead of building one, and generate
+      # its bindings against the NDK's sysroot (found from the NDK home).
+      # libc++ is linked in statically, as TDLib links it.
+      "BORING_BSSL_PATH_${envTarget}" = "${boringsslAndroid.${rustTarget}}";
+      "BORING_BSSL_INCLUDE_PATH_${envTarget}" = "${boringsslAndroid.${rustTarget}}/include";
+      "BORING_BSSL_RUST_CPPLIB_${envTarget}" = "c++_static";
+      # libc++_static.a leaves the C++ ABI to libc++abi.a.
+      "CARGO_TARGET_${lib.toUpper envTarget}_RUSTFLAGS" = "-Clink-arg=-lc++abi";
+      "ANDROID_NDK_HOME_${envTarget}" = "${android.ndk}";
+      LIBCLANG_PATH = "${lib.getLib llvmPackages.libclang}/lib";
       TDLIB_ANDROID_DIR = tdlibAndroid;
       # Tauri's and wry's build scripts write the Kotlin glue and Gradle
       # snippets only while these are set. They run in the dependency build,

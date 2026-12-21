@@ -5,19 +5,15 @@
 use crate::error::{Error, Result};
 use crate::im::{md5_hex, Im, Message};
 use crate::proto as pb;
-use crate::web::{query_string, tls_config};
+use crate::web::query_string;
 use futures_util::{SinkExt, StreamExt};
 use prost::Message as _;
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::time::Duration;
-use tokio::net::TcpStream;
 use tokio::time::{Instant, Interval, MissedTickBehavior};
-use tokio_rustls::client::TlsStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
-use tokio_tungstenite::WebSocketStream;
 
 /// What the page's IM SDK is configured with (public, in its JavaScript).
 const APP_ID: &str = "1459";
@@ -58,7 +54,7 @@ pub enum Event {
 }
 
 pub struct Push {
-    ws: WebSocketStream<TlsStream<TcpStream>>,
+    ws: tokio_tungstenite::WebSocketStream<crm_chat_chrome_net::wreq::Upgraded>,
     heartbeat: Interval,
     heard: Instant,
 }
@@ -79,10 +75,6 @@ impl Push {
         let parsed = url::Url::parse(&url).map_err(|e| Error::WebSocket(format!("bad address: {e}")))?;
         let host = parsed.host_str().unwrap_or_default().to_owned();
         let fail = |e: &dyn std::fmt::Display| Error::WebSocket(format!("{host}: {e}"));
-        let tcp = TcpStream::connect((host.as_str(), parsed.port().unwrap_or(443))).await.map_err(|e| fail(&e))?;
-        let name = rustls::pki_types::ServerName::try_from(host.clone()).map_err(|e| fail(&e))?;
-        let tls =
-            tokio_rustls::TlsConnector::from(Arc::new(tls_config())).connect(name, tcp).await.map_err(|e| fail(&e))?;
         let mut request = url.as_str().into_client_request().map_err(|e| fail(&e))?;
         let headers = request.headers_mut();
         let mut put = |name: &'static str, value: &str| {
@@ -97,7 +89,16 @@ impl Push {
         put("pragma", "no-cache");
         put("sec-websocket-protocol", "binary, base64, pbbp2");
         put("cookie", &web.jar().header(&host));
-        let (ws, _) = tokio_tungstenite::client_async(request, tls).await.map_err(|e| fail(&e))?;
+        // TLS as the browser's Chrome (`crm-chat-chrome-net`), offering only
+        // http/1.1, as Chrome does for a WebSocket.
+        let client = crm_chat_chrome_net::websocket_client(&browser.user_agent);
+        let upgraded = crm_chat_chrome_net::websocket_request(&client, request).await.map_err(|e| fail(&e))?;
+        let ws = tokio_tungstenite::WebSocketStream::from_raw_socket(
+            upgraded.stream,
+            tokio_tungstenite::tungstenite::protocol::Role::Client,
+            None,
+        )
+        .await;
         let mut heartbeat = tokio::time::interval(HEARTBEAT);
         heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
         Ok(Push { ws, heartbeat, heard: Instant::now() })

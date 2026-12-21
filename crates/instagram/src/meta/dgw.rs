@@ -17,18 +17,13 @@
 //!
 //! Shared with Messenger.
 
-use std::sync::Arc;
-
 use futures_util::{SinkExt, StreamExt};
-use tokio::net::TcpStream;
-use tokio_rustls::client::TlsStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
-use tokio_tungstenite::WebSocketStream;
 use url::Url;
 
-use super::http::{websocket_tls_config, Http};
+use super::http::{Http, WsStream};
 use crate::Error;
 
 const PING: u8 = 0x09;
@@ -174,27 +169,13 @@ impl Frame {
 
 /// One gateway connection.
 pub struct Socket {
-    ws: WebSocketStream<TlsStream<TcpStream>>,
+    ws: WsStream,
 }
 
 impl Socket {
     /// Opens `url` as the page does: the account's cookies, the browser's
     /// user agent and language, and the site as `Origin`.
     pub async fn connect(url: &Url, http: &Http) -> Result<Self, Error> {
-        let host = url
-            .host_str()
-            .ok_or_else(|| Error::Http(format!("{url}: no host")))?
-            .to_owned();
-        let port = url.port().unwrap_or(443);
-        let tcp = TcpStream::connect((host.as_str(), port))
-            .await
-            .map_err(|e| Error::Http(format!("{host}: {e}")))?;
-        let name = rustls::pki_types::ServerName::try_from(host.clone())
-            .map_err(|e| Error::Http(format!("{host}: {e}")))?;
-        let tls = tokio_rustls::TlsConnector::from(Arc::clone(&websocket_tls_config()))
-            .connect(name, tcp)
-            .await
-            .map_err(|e| Error::Http(format!("{host}: TLS: {e}")))?;
         let mut request = url
             .as_str()
             .into_client_request()
@@ -213,10 +194,19 @@ impl Socket {
         if let Some(cookie) = http.cookie_header(url) {
             put("cookie", &cookie);
         }
-        let (ws, response) = tokio_tungstenite::client_async(request, tls)
+        // TLS as the account's Chrome (`crm-chat-chrome-net`), offering only
+        // http/1.1, as Chrome does for a WebSocket.
+        let client = crm_chat_chrome_net::websocket_client(&http.identity().user_agent);
+        let upgraded = crm_chat_chrome_net::websocket_request(&client, request)
             .await
             .map_err(|e| Error::Http(format!("{url}: {e}")))?;
-        tracing::debug!(status = %response.status(), "gateway connected");
+        let ws = tokio_tungstenite::WebSocketStream::from_raw_socket(
+            upgraded.stream,
+            tokio_tungstenite::tungstenite::protocol::Role::Client,
+            None,
+        )
+        .await;
+        tracing::debug!("gateway connected");
         Ok(Self { ws })
     }
 

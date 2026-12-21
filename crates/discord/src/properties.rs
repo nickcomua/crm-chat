@@ -12,6 +12,8 @@
 
 use std::sync::OnceLock;
 
+use crm_chat_chrome_net::wreq;
+
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use crm_chat_network::browser::{self, ChromeBrand, Platform, CHROME_MAJOR};
@@ -465,7 +467,7 @@ fn browser_headers(identity: &WebIdentity, locale: &str, extra: &[(&str, &str)])
 /// This hits only public unauthenticated web pages (`https://discord.com/login` and its
 /// linked `/assets/*.js` scripts), matching `discord.py-self`'s build-number discovery.
 pub async fn fetch_client_build_number(
-    http: &reqwest::Client,
+    http: &wreq::Client,
     identity: &WebIdentity,
     locale: &str,
 ) -> Result<u64> {

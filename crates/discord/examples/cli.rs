@@ -204,7 +204,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     match args.command {
         Command::Probe => {
-            println!("Running unauthenticated Discord probe (rustls + ring)...");
+            println!("Running unauthenticated Discord probe (BoringSSL as Chrome)...");
             let report = probe_unauthenticated().await?;
             println!("client_build_number : {}", report.client_build_number);
             println!(

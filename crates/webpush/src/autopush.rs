@@ -103,7 +103,6 @@ impl Receiver {
 
     /// A receiver on the autopush service at `url` (`wss://…`).
     pub async fn connect_to(url: &str) -> Result<Self> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
         let mut session = Session {
             url: url.to_owned(),
             uaid: None,
@@ -157,8 +156,8 @@ impl Receiver {
     }
 }
 
-type Socket =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+/// TLS is BoringSSL, as every connection of the app (`crm-chat-chrome-net`).
+type Socket = tokio_tungstenite::WebSocketStream<crm_chat_chrome_net::wreq::Upgraded>;
 
 struct Session {
     url: String,
@@ -169,9 +168,16 @@ struct Session {
 impl Session {
     /// Connects and says hello; keeps the `uaid` the service gives.
     async fn open(&mut self) -> Result<Socket> {
-        let (mut socket, _) = tokio_tungstenite::connect_async(self.url.as_str())
+        let client = crm_chat_chrome_net::websocket_client("");
+        let upgraded = crm_chat_chrome_net::websocket(&client, &self.url, Default::default())
             .await
             .map_err(|error| Error::new(format!("autopush: cannot connect: {error}")))?;
+        let mut socket = tokio_tungstenite::WebSocketStream::from_raw_socket(
+            upgraded.stream,
+            tokio_tungstenite::tungstenite::protocol::Role::Client,
+            None,
+        )
+        .await;
         let mut hello = json!({"messageType": "hello", "use_webpush": true, "broadcasts": {}});
         if let Some(uaid) = &self.uaid {
             hello["uaid"] = json!(uaid);

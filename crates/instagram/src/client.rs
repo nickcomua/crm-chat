@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crm_chat_chrome_net::wreq;
 use url::Url;
 
 use crate::api;
@@ -731,7 +732,7 @@ impl Client {
         let response = self
             .http
             .send(
-                reqwest::Method::POST,
+                wreq::Method::POST,
                 url,
                 Fetch::Api,
                 &headers,

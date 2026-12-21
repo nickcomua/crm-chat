@@ -1,0 +1,42 @@
+[package]
+name = "crm-chat-chrome-net"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Every network connection shaped like Chrome's: BoringSSL with Chrome's TLS and HTTP/2 fingerprint"
+
+[dependencies]
+crm-chat-network = { path = "../network" }
+# BoringSSL through btls. Nix builds the library once (nix/boringssl.nix) and
+# points btls-sys at it (BORING_BSSL_PATH); TDLib links the same build.
+wreq = { version = "=6.0.0-rc.31", default-features = false, features = [
+    "webpki-roots",
+    "tokio-rt",
+    "json",
+    "cookies",
+    "gzip",
+    "brotli",
+    "zstd",
+    "deflate",
+    "multipart",
+    "stream",
+    "form",
+    "query",
+] }
+btls = "=0.5.6"
+# For SSL_set_chrome_client_hello_extras, which our BoringSSL patch adds.
+btls-sys = "=0.5.6"
+tokio-btls = "=0.5.6"
+http = "1"
+base64 = "0.22"
+brotli-decompressor = "5"
+hpack = "0.3"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+tokio = { version = "1", features = ["net", "io-util", "rt", "sync", "time", "macros"] }
+
+[dev-dependencies]
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+futures-util = "0.3"
