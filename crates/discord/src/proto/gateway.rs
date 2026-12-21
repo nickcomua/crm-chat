@@ -605,6 +605,8 @@ pub struct MessageUpdateEvent {
     #[serde(default)]
     pub attachments: Option<Vec<Attachment>>,
     #[serde(default)]
+    pub poll: Option<Box<twilight_model::poll::Poll>>,
+    #[serde(default)]
     pub pinned: Option<bool>,
 }
 
@@ -766,7 +768,10 @@ mod tests {
         assert_eq!(ready.guilds.len(), 1);
         assert_eq!(ready.guilds[0].display_name(), "Rust Lab");
         assert_eq!(ready.read_state.as_ref().unwrap().entries().len(), 1);
-        assert_eq!(ready.user_guild_settings.as_ref().unwrap().entries().len(), 1);
+        assert_eq!(
+            ready.user_guild_settings.as_ref().unwrap().entries().len(),
+            1
+        );
     }
 
     #[test]
@@ -828,7 +833,9 @@ mod tests {
                 channels: BTreeMap::new(),
             },
         };
-        assert!(serde_json::to_string(&legacy).unwrap().contains(r#""op":14"#));
+        assert!(serde_json::to_string(&legacy)
+            .unwrap()
+            .contains(r#""op":14"#));
 
         // Discord READY sends integer `0` for unset last_message_id in read_state entries.
         let rs: ReadStateField = serde_json::from_str(
