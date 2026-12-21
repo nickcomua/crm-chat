@@ -1,13 +1,13 @@
 import { expect, test } from 'vitest'
 
-import { makeLivePolls } from './livePolls'
 import type { LiveEvent } from './chatFace'
+import { makeLivePolls } from './livePolls'
 
 const state = (name: 'Connecting' | 'Ready' | 'LoggedOut'): LiveEvent => ({
   _tag: 'Connection',
   state: name,
 })
-const read: LiveEvent = { _tag: 'Unread', chatId: 'a:1', unread: 0 }
+const gone: LiveEvent = { _tag: 'Deleted', chatId: 'a:1', messageIds: ['4'] }
 
 /** The shell: polls answered by hand, in the order they were asked. */
 const shell = () => {
@@ -49,9 +49,9 @@ test('what the last subscription’s poll is given goes to the new one', async (
   expect(await first).toEqual([state('Connecting')])
   const next = poll('a', false, signal)
   // The old poll takes the news. Its state may be old, so it is asked for.
-  asked[0]?.answer([state('LoggedOut'), read])
+  asked[0]?.answer([state('LoggedOut'), gone])
   expect(await given).toEqual([])
-  expect(await next).toEqual([read])
+  expect(await next).toEqual([gone])
   expect(asked.map(({ first }) => first)).toEqual([false, true, false, true])
   const after = poll('a', false, signal)
   asked[3]?.answer([state('Ready')])
