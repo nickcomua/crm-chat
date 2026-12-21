@@ -75,6 +75,8 @@ globalThis.__crmq ??= (() => {
     if (tag === 'li') return 'listitem'
     if (tag === 'nav') return 'navigation'
     if (tag === 'main') return 'main'
+    // A section is a region only once it has a name.
+    if (tag === 'section') return labelText(el) === '' ? null : 'region'
     if (/^h[1-6]$/.test(tag)) return 'heading'
     return null
   }

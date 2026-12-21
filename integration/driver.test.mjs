@@ -135,6 +135,13 @@ describe('the browser shells', { concurrency: 2 }, () => {
         assert.equal((await log()).includes('right'), true)
       })
 
+      test('a section with a name is a region, and one without is not', async () => {
+        await show('<section aria-label="Login">in</section><section>out</section>')
+        const regions = shell.getByRole('region')
+        assert.equal(await regions.count(), 1)
+        assert.equal(await shell.getByRole('region', { name: 'Login', exact: true }).textContent(), 'in')
+      })
+
       test('a right click opens the context menu', async () => {
         await show(`<div role="listitem" style="width:200px;height:60px" oncontextmenu="note('menu'); event.preventDefault()" onclick="note('click')">Row</div>`)
         await shell.getByRole('listitem').rightClick()
