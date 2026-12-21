@@ -11,7 +11,7 @@ use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use crm_chat_chrome_net::wreq::{self, Method, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use tokio::sync::Mutex;
+use tokio::sync::{watch, Mutex};
 use twilight_model::channel::Message as WireMessage;
 use twilight_model::user::User as WireUser;
 use url::Url;
@@ -59,6 +59,19 @@ pub struct RestClient {
     /// Where the session is kept: a 401 reads it again, in case another
     /// client of this account (a second process) took a rotated token.
     store: Option<SessionStore>,
+    /// What Discord wants the person to do first, once it said so (the
+    /// Gateway, or an answer here). Nothing is asked for the account then.
+    asks: watch::Sender<Option<String>>,
+}
+
+/// Discord's code for "you need to verify your account in order to perform
+/// this action".
+const VERIFY_FIRST: u64 = 40_002;
+
+/// Whether an answer says the account has to be verified first.
+fn wants_person(body: &str) -> bool {
+    serde_json::from_str::<DiscordErrorBody>(body)
+        .is_ok_and(|error| error.code == Some(VERIFY_FIRST))
 }
 
 impl RestClient {
@@ -79,6 +92,7 @@ impl RestClient {
             locale: "en-US".to_owned(),
             timezone: "UTC".to_owned(),
             store: None,
+            asks: watch::Sender::new(None),
         })
     }
 
@@ -101,6 +115,7 @@ impl RestClient {
             locale,
             timezone,
             store: None,
+            asks: watch::Sender::new(None),
         })
     }
 
@@ -125,6 +140,17 @@ impl RestClient {
     pub fn with_store(mut self, store: SessionStore) -> Self {
         self.store = Some(store);
         self
+    }
+
+    /// What Discord wants the person to do first, as it says so: told again
+    /// at every new connection.
+    pub fn asks(&self) -> watch::Receiver<Option<String>> {
+        self.asks.subscribe()
+    }
+
+    /// Discord says what it wants the person to do, or that it is nothing.
+    pub(crate) fn set_asks(&self, action: Option<String>) {
+        self.asks.send_replace(action);
     }
 
     /// Changes the session in place (the token READY rotated, the auth
@@ -867,6 +893,11 @@ impl RestClient {
 
         for attempt in 0..3u8 {
             self.wait_for_bucket(route_key).await;
+            if auth {
+                if let Some(action) = self.asks.borrow().clone() {
+                    return Err(Error::ActionRequired(action));
+                }
+            }
 
             let (headers, auth_token, cookie_header) = self.build_request_headers(auth).await?;
             let sent_token = auth_token.clone();
@@ -901,6 +932,12 @@ impl RestClient {
                 .and_then(|v| v.to_str().ok())
                 .and_then(|s| s.parse::<f64>().ok());
             let body_text = resp.text().await.unwrap_or_default();
+
+            if auth && wants_person(&body_text) {
+                let action = "verify".to_owned();
+                self.set_asks(Some(action.clone()));
+                return Err(Error::ActionRequired(action));
+            }
 
             if status == StatusCode::TOO_MANY_REQUESTS {
                 let parsed = serde_json::from_str::<DiscordErrorBody>(&body_text).ok();
@@ -1210,6 +1247,19 @@ fn truncate(s: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_verification_asks_for_the_person() {
+        let verify = r#"{"code":40002,"message":"You need to verify your account"}"#;
+        assert!(wants_person(verify));
+        for other in [
+            r#"{"code":50001,"message":"Missing Access"}"#,
+            r#"{"captcha_key":["captcha-required"],"captcha_service":"hcaptcha"}"#,
+            "<html>40002</html>",
+        ] {
+            assert!(!wants_person(other), "{other}");
+        }
+    }
 
     #[test]
     fn encodes_unicode_and_custom_reaction_emojis() {

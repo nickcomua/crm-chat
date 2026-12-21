@@ -78,7 +78,9 @@ impl Network for Accounts {
     }
 
     async fn submit(&self, _id: &str, _input: LoginInput) -> Result<AuthStep> {
-        Err(Error::new("Discord asks for what it wants typed on its own page"))
+        Err(Error::new(
+            "Discord asks for what it wants typed on its own page",
+        ))
     }
 
     async fn poll(&self, id: &str) -> Result<AuthStep> {
@@ -88,8 +90,14 @@ impl Network for Accounts {
     fn login_page(&self) -> Option<LoginPage> {
         Some(LoginPage {
             url: window_login::LOGIN_PAGE.to_owned(),
-            cookie_sites: window_login::COOKIE_SITES.iter().map(|s| (*s).to_owned()).collect(),
-            storage: window_login::STORED.iter().map(|s| (*s).to_owned()).collect(),
+            cookie_sites: window_login::COOKIE_SITES
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
+            storage: window_login::STORED
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
         })
     }
 
@@ -100,6 +108,10 @@ impl Network for Accounts {
 
     async fn connection(&self, id: &str) -> Result<Connection> {
         Ok(Accounts::connection(self, id).await?)
+    }
+
+    async fn try_again(&self, id: &str) -> Result<()> {
+        Ok(Accounts::try_again(self, id).await?)
     }
 
     async fn chat_previews(&self, id: &str) -> Result<Vec<ChatPreview>> {
