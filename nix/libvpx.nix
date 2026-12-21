@@ -61,6 +61,11 @@ in
         export CC=${clang} CXX=${clang}++ LD=${clang} AS=${clang}
         export AR=${ndkBin}/llvm-ar NM=${ndkBin}/llvm-nm STRIP=${ndkBin}/llvm-strip
       ''}
+      ${lib.optionalString (target == "x86_64-linux-gcc") ''
+        # stdenv names binutils here: libvpx links with -m64, which only gcc
+        # takes, and its assembly is for nasm.
+        export LD=$CC AS=nasm
+      ''}
       ./configure --target=${target} --prefix=$out \
         --enable-static --disable-shared --enable-pic --enable-small \
         --disable-vp8 --enable-vp9 --disable-vp9-highbitdepth \
