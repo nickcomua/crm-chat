@@ -879,7 +879,7 @@ async fn a_clone_login_asks_for_the_accounts_password() {
     // Not before a login waits for it.
     assert!(clone.clone_password("a", "hunter2").await.is_err());
     let step = clone.clone_login("a").await.expect("begun");
-    assert!(matches!(step, AuthStep::Password { id } if id == "a"));
+    assert!(matches!(step, AuthStep::Password { id, .. } if id == "a"));
     // The account goes on with its session: after a wrong password too.
     assert!(clone.clone_password("a", "x").await.is_err());
     assert!(clone.clone_wanted("a").await.expect("wanted"));

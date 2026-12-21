@@ -2333,7 +2333,10 @@ impl State {
                 }
             }
             "code" => AuthStep::Code { id: id.into() },
-            "password" => AuthStep::Password { id: id.into() },
+            "password" => AuthStep::Password {
+                id: id.into(),
+                hint: String::new(),
+            },
             _ => AuthStep::Window { id: id.into() },
         })
     }

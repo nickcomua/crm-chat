@@ -126,7 +126,8 @@ enum Phase {
     Opening,
     WaitPhone,
     WaitCode,
-    WaitPassword,
+    /// With the person's own hint, which may be empty.
+    WaitPassword(String),
     WaitQr(String),
     Ready,
     Closed,
@@ -437,7 +438,7 @@ fn phase_from_authorization(state: AuthorizationState) -> Phase {
         AuthorizationState::WaitTdlibParameters => Phase::Opening,
         AuthorizationState::WaitPhoneNumber => Phase::WaitPhone,
         AuthorizationState::WaitCode(_) => Phase::WaitCode,
-        AuthorizationState::WaitPassword(_) => Phase::WaitPassword,
+        AuthorizationState::WaitPassword(password) => Phase::WaitPassword(password.password_hint),
         AuthorizationState::WaitOtherDeviceConfirmation(confirmation) => {
             Phase::WaitQr(confirmation.link)
         }
@@ -1735,7 +1736,10 @@ impl Client {
     async fn step_from_phase(&self, id: &str, client_id: i32) -> Result<AuthStep, String> {
         match self.phase(client_id) {
             Phase::WaitCode => Ok(AuthStep::Code { id: id.to_owned() }),
-            Phase::WaitPassword => Ok(AuthStep::Password { id: id.to_owned() }),
+            Phase::WaitPassword(hint) => Ok(AuthStep::Password {
+                id: id.to_owned(),
+                hint,
+            }),
             Phase::WaitQr(link) => Ok(AuthStep::Qr {
                 id: id.to_owned(),
                 link,
@@ -2432,7 +2436,7 @@ mod tests {
             }
             _ = tokio::task::yield_now() => {}
         }
-        advance(&client, 4, Phase::WaitPassword);
+        advance(&client, 4, Phase::WaitPassword(String::new()));
         let step = tokio::time::timeout(Duration::from_millis(500), waiting)
             .await
             .expect("timed out after the phase changed")
@@ -2440,7 +2444,8 @@ mod tests {
         assert_eq!(
             step,
             AuthStep::Password {
-                id: "acct".to_owned()
+                id: "acct".to_owned(),
+                hint: String::new(),
             }
         );
     }
@@ -2451,7 +2456,7 @@ mod tests {
         let seen = client.phase(6);
         let generation = client.generation(6);
         if let Some(slot) = client.shared.slots.lock().expect("slots").get(&6) {
-            apply_refreshed_phase(&slot.phase, Phase::WaitPassword);
+            apply_refreshed_phase(&slot.phase, Phase::WaitPassword(String::new()));
         }
         assert_eq!(client.generation(6), generation);
         let step = tokio::time::timeout(
@@ -2464,7 +2469,8 @@ mod tests {
         assert_eq!(
             step,
             AuthStep::Password {
-                id: "acct".to_owned()
+                id: "acct".to_owned(),
+                hint: String::new(),
             }
         );
     }

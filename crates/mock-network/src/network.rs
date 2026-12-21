@@ -614,7 +614,10 @@ impl Network for MockNetwork {
                         if let Some(login) = state.world.logins.get_mut(id) {
                             login.step = "password".into();
                         }
-                        AuthStep::Password { id: id.into() }
+                        AuthStep::Password {
+                            id: id.into(),
+                            hint: String::new(),
+                        }
                     } else {
                         state.finish_login(id)
                     }
@@ -2856,7 +2859,10 @@ impl CloneLogin for MockNetwork {
             };
             state.approve_qr(Some(&link))?;
             if state.world.settings.password.is_some() {
-                return Ok(AuthStep::Password { id: id.into() });
+                return Ok(AuthStep::Password {
+                    id: id.into(),
+                    hint: String::new(),
+                });
             }
             Ok(state.finish_clone(id, &new, pose))
         })

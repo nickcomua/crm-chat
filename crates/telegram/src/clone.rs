@@ -63,7 +63,7 @@ enum Next {
     Approve(String),
     Wait,
     Done,
-    Password,
+    Password(String),
     Fail(String),
 }
 
@@ -76,7 +76,7 @@ fn next(phase: &Phase, approved: &[String]) -> Next {
             Next::Fail("Telegram did not accept the approval. Try again later.".into())
         }
         Phase::WaitQr(link) => Next::Approve(link.clone()),
-        Phase::WaitPassword => Next::Password,
+        Phase::WaitPassword(hint) => Next::Password(hint.clone()),
         Phase::Ready => Next::Done,
         Phase::Opening => Next::Wait,
         Phase::WaitCode => Next::Fail("Telegram asked for a code instead.".into()),
@@ -88,6 +88,118 @@ fn next(phase: &Phase, approved: &[String]) -> Next {
 /// An approval that came too late for its code: the next code may work.
 fn code_ran_out(error: &str) -> bool {
     matches!(error, "AUTH_TOKEN_EXPIRED" | "AUTH_TOKEN_INVALID")
+}
+
+/// Where a clone's login stopped.
+#[derive(Debug, PartialEq, Eq)]
+enum Reached {
+    LoggedIn,
+    /// The new session waits for the two-step password, with its hint.
+    Password(String),
+}
+
+/// The two sessions of a clone, as its login needs them. There is no way to
+/// give a phone number or a code: the QR login is the only one. Telegram
+/// asks for a passkey only where one starts a login by it, so an account
+/// with one goes the same way as any other.
+trait Sessions {
+    /// Where the new session's login stands.
+    fn phase(&self) -> Phase;
+    /// Waits until that is no longer `seen`.
+    async fn changed(&self, seen: &Phase, within: Duration) -> Result<(), String>;
+    /// The new session asks for a QR code.
+    async fn request(&self) -> Result<(), String>;
+    /// The account's session approves the code.
+    async fn confirm(&self, link: &str) -> Result<(), String>;
+    /// The new session gives the two-step password.
+    async fn check(&self, password: &str) -> Result<(), String>;
+}
+
+struct Live<'a> {
+    client: &'a Client,
+    old: i32,
+    new: i32,
+}
+
+impl Sessions for Live<'_> {
+    fn phase(&self) -> Phase {
+        self.client.phase(self.new)
+    }
+
+    async fn changed(&self, seen: &Phase, within: Duration) -> Result<(), String> {
+        self.client
+            .wait_until(self.new, within, |_, phase| phase != seen)
+            .await
+            .map(|_| ())
+    }
+
+    async fn request(&self) -> Result<(), String> {
+        functions::request_qr_code_authentication(Vec::new(), self.new)
+            .await
+            .map(|_| ())
+            .map_err(public_error)
+    }
+
+    async fn confirm(&self, link: &str) -> Result<(), String> {
+        functions::confirm_qr_code_authentication(link.to_owned(), self.old)
+            .await
+            .map(|_| ())
+            .map_err(public_error)
+    }
+
+    async fn check(&self, password: &str) -> Result<(), String> {
+        functions::check_authentication_password(password.to_owned(), self.new)
+            .await
+            .map(|_| ())
+            .map_err(public_error)
+    }
+}
+
+/// The QR login, approved by the account's own session.
+async fn approve(sessions: &impl Sessions) -> Result<Reached, String> {
+    let deadline = std::time::Instant::now() + APPROVE_TIMEOUT;
+    let mut approved: Vec<String> = Vec::new();
+    loop {
+        let seen = sessions.phase();
+        match next(&seen, &approved) {
+            Next::Request => sessions.request().await?,
+            Next::Approve(link) => {
+                let answer = sessions.confirm(&link).await;
+                approved.push(link);
+                match answer {
+                    Err(error) if !code_ran_out(&error) => return Err(error),
+                    _ => {}
+                }
+            }
+            Next::Wait => {}
+            Next::Done => return Ok(Reached::LoggedIn),
+            Next::Password(hint) => return Ok(Reached::Password(hint)),
+            Next::Fail(error) => return Err(error),
+        }
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err("Telegram did not answer in time".into());
+        }
+        sessions.changed(&seen, left).await?;
+    }
+}
+
+/// Gives the password. The outer error is Telegram's refusal of it, which
+/// leaves the login waiting for another; the inner one ends the login.
+async fn answer(
+    sessions: &impl Sessions,
+    password: &str,
+) -> Result<Result<Reached, String>, String> {
+    let seen = sessions.phase();
+    if matches!(seen, Phase::WaitPassword(_)) {
+        sessions.check(password).await?;
+        sessions.changed(&seen, crate::STEP_TIMEOUT).await?;
+    }
+    Ok(match sessions.phase() {
+        Phase::Ready => Ok(Reached::LoggedIn),
+        Phase::Failed(error) => Err(error),
+        _ => Err("Telegram did not finish the login".into()),
+    })
 }
 
 impl Client {
@@ -123,7 +235,12 @@ impl Client {
         let old = self.ready_client(id)?;
         let key = clone_key(id);
         let new = self.open_folder(&key, api_id, api_hash).await?;
-        let outcome = self.approve(old, new).await;
+        let outcome = approve(&Live {
+            client: self,
+            old,
+            new,
+        })
+        .await;
         self.after_step(id, outcome).await
     }
 
@@ -136,21 +253,12 @@ impl Client {
             .get(&clone_key(id))
             .copied()
             .ok_or("Start again: the new session is not waiting for a password.")?;
-        if self.phase(new) == Phase::WaitPassword {
-            // A wrong password leaves the login waiting for another.
-            functions::check_authentication_password(password.to_owned(), new)
-                .await
-                .map_err(public_error)?;
-            self.wait_until(new, crate::STEP_TIMEOUT, |_, phase| {
-                *phase != Phase::WaitPassword
-            })
-            .await?;
-        }
-        let outcome = match self.phase(new) {
-            Phase::Ready => Ok(true),
-            Phase::Failed(error) => Err(error),
-            _ => Err("Telegram did not finish the login".into()),
+        let sessions = Live {
+            client: self,
+            old: self.ready_client(id)?,
+            new,
         };
+        let outcome = answer(&sessions, password).await?;
         self.after_step(id, outcome).await
     }
 
@@ -174,51 +282,17 @@ impl Client {
         })
     }
 
-    /// Whether the new session is logged in (true) or wants the password.
-    async fn approve(&self, old: i32, new: i32) -> Result<bool, String> {
-        let deadline = std::time::Instant::now() + APPROVE_TIMEOUT;
-        let mut approved: Vec<String> = Vec::new();
-        loop {
-            let seen = self.phase(new);
-            match next(&seen, &approved) {
-                Next::Request => {
-                    functions::request_qr_code_authentication(Vec::new(), new)
-                        .await
-                        .map_err(public_error)?;
-                }
-                Next::Approve(link) => {
-                    let answer = functions::confirm_qr_code_authentication(link.clone(), old)
-                        .await
-                        .map_err(public_error);
-                    approved.push(link);
-                    match answer {
-                        Ok(_) => {}
-                        Err(error) if code_ran_out(&error) => {}
-                        Err(error) => return Err(error),
-                    }
-                }
-                Next::Wait => {}
-                Next::Done => return Ok(true),
-                Next::Password => return Ok(false),
-                Next::Fail(error) => return Err(error),
-            }
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
-            if left.is_zero() {
-                return Err("Telegram did not answer in time".into());
-            }
-            self.wait_until(new, left, move |_, phase| *phase != seen)
-                .await?;
-        }
-    }
-
     async fn after_step(
         &self,
         id: &str,
-        outcome: Result<bool, String>,
+        outcome: Result<Reached, String>,
     ) -> Result<AuthStep, String> {
         match outcome {
-            Ok(false) => Ok(AuthStep::Password { id: id.to_owned() }),
-            Ok(true) => match self.switch(id).await {
+            Ok(Reached::Password(hint)) => Ok(AuthStep::Password {
+                id: id.to_owned(),
+                hint,
+            }),
+            Ok(Reached::LoggedIn) => match self.switch(id).await {
                 Ok(client_id) => self.authorized(id, client_id).await,
                 Err(error) => {
                     self.drop_clone(id).await;
@@ -473,6 +547,8 @@ pub(crate) fn recover(root: &Path) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
 
     fn root(name: &str) -> PathBuf {
@@ -502,11 +578,128 @@ mod tests {
         assert_eq!(next(&qr("2"), &approved), Next::Approve("2".into()));
         approved.extend(["2".to_owned(), "3".to_owned()]);
         assert!(matches!(next(&qr("4"), &approved), Next::Fail(_)));
-        assert_eq!(next(&Phase::WaitPassword, &approved), Next::Password);
+        assert_eq!(
+            next(&Phase::WaitPassword("pet".into()), &approved),
+            Next::Password("pet".into())
+        );
         assert_eq!(next(&Phase::Ready, &approved), Next::Done);
         assert!(matches!(next(&Phase::Closed, &[]), Next::Fail(_)));
         assert!(code_ran_out("AUTH_TOKEN_EXPIRED"));
         assert!(!code_ran_out("FLOOD_WAIT_30"));
+    }
+
+    /// Telegram as far as a clone's login sees it.
+    struct Fake {
+        phase: Mutex<Phase>,
+        asked: Mutex<Vec<String>>,
+        /// Codes whose approval comes too late.
+        expired: usize,
+        password: Option<&'static str>,
+    }
+
+    impl Fake {
+        fn new(expired: usize, password: Option<&'static str>) -> Self {
+            Self {
+                phase: Mutex::new(Phase::WaitPhone),
+                asked: Mutex::default(),
+                expired,
+                password,
+            }
+        }
+
+        fn asked(&self) -> Vec<String> {
+            self.asked.lock().unwrap().clone()
+        }
+
+        fn go(&self, phase: Phase) {
+            *self.phase.lock().unwrap() = phase;
+        }
+    }
+
+    impl Sessions for Fake {
+        fn phase(&self) -> Phase {
+            self.phase.lock().unwrap().clone()
+        }
+
+        async fn changed(&self, seen: &Phase, _: Duration) -> Result<(), String> {
+            if self.phase() == *seen {
+                return Err("nothing more comes".into());
+            }
+            Ok(())
+        }
+
+        async fn request(&self) -> Result<(), String> {
+            self.asked.lock().unwrap().push("request".into());
+            self.go(Phase::WaitQr("code-1".into()));
+            Ok(())
+        }
+
+        async fn confirm(&self, link: &str) -> Result<(), String> {
+            self.asked.lock().unwrap().push(link.into());
+            let number: usize = link["code-".len()..].parse().unwrap();
+            if number <= self.expired {
+                self.go(Phase::WaitQr(format!("code-{}", number + 1)));
+                return Err("AUTH_TOKEN_EXPIRED".into());
+            }
+            self.go(match self.password {
+                Some(_) => Phase::WaitPassword("first pet".into()),
+                None => Phase::Ready,
+            });
+            Ok(())
+        }
+
+        async fn check(&self, password: &str) -> Result<(), String> {
+            if Some(password) != self.password {
+                return Err("PASSWORD_HASH_INVALID".into());
+            }
+            self.go(Phase::Ready);
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_plain_account_needs_only_the_approval() {
+        let telegram = Fake::new(0, None);
+        assert_eq!(approve(&telegram).await, Ok(Reached::LoggedIn));
+        assert_eq!(telegram.asked(), ["request", "code-1"]);
+    }
+
+    #[tokio::test]
+    async fn an_expired_code_is_followed_by_the_fresh_one() {
+        let telegram = Fake::new(1, None);
+        assert_eq!(approve(&telegram).await, Ok(Reached::LoggedIn));
+        assert_eq!(telegram.asked(), ["request", "code-1", "code-2"]);
+        // Not for ever.
+        let telegram = Fake::new(9, None);
+        assert!(approve(&telegram).await.is_err());
+        assert_eq!(telegram.asked().len(), 1 + MOST_CODES);
+    }
+
+    #[tokio::test]
+    async fn a_wrong_password_leaves_the_login_waiting_for_the_right_one() {
+        let telegram = Fake::new(0, Some("right"));
+        let waits = Ok(Reached::Password("first pet".into()));
+        assert_eq!(approve(&telegram).await, waits);
+        for _ in 0..2 {
+            assert_eq!(
+                answer(&telegram, "wrong").await,
+                Err("PASSWORD_HASH_INVALID".into())
+            );
+            assert_eq!(telegram.phase(), Phase::WaitPassword("first pet".into()));
+        }
+        // Begun again meanwhile (the page was reloaded): it still waits, and
+        // no second code is asked for.
+        assert_eq!(approve(&telegram).await, waits);
+        assert_eq!(telegram.asked(), ["request", "code-1"]);
+        assert_eq!(answer(&telegram, "right").await, Ok(Ok(Reached::LoggedIn)));
+    }
+
+    #[tokio::test]
+    async fn a_code_by_phone_is_never_asked_for() {
+        let telegram = Fake::new(0, None);
+        telegram.go(Phase::WaitCode);
+        assert!(approve(&telegram).await.is_err());
+        assert!(telegram.asked().is_empty());
     }
 
     #[test]

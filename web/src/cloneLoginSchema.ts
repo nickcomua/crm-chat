@@ -12,6 +12,8 @@ const Secret = Schema.Redacted(Schema.String)
 export const CloneDialog = Schema.Struct({
   accountId: Schema.String,
   step: Schema.Literals(['Ask', 'Password']),
+  // What the person left themselves as a reminder of it.
+  hint: Schema.String,
   secret: Secret,
   busy: Schema.Boolean,
   error: Schema.String,
@@ -26,7 +28,7 @@ export const cloneMessages = {
   UpdatedClonePassword: { value: Secret },
   SubmittedClonePassword: {},
   // The new session waits for the account's two-step password.
-  AskedClonePassword: { accountId: Schema.String },
+  AskedClonePassword: { accountId: Schema.String, hint: Schema.String },
   // The new session has taken the old one's place.
   LoggedInAgain: { accountId: Schema.String },
   // The account goes on with the session it had.

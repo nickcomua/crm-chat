@@ -48,15 +48,16 @@ export const LoadCloneWanted = Command.make(
 
 const Answer = Schema.Struct({
   _tag: Schema.Literals(['Authorized', 'Password']),
+  hint: Schema.optional(Schema.String),
 })
 
 const answered = (accountId: string, call: () => Promise<unknown>) =>
   Effect.tryPromise(call).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(Answer)),
     Effect.match({
-      onSuccess: ({ _tag }) =>
+      onSuccess: ({ _tag, hint = '' }) =>
         _tag === 'Password'
-          ? Message.AskedClonePassword({ accountId })
+          ? Message.AskedClonePassword({ accountId, hint })
           : Message.LoggedInAgain({ accountId }),
       onFailure: error =>
         Message.FailedLogInAgain({
@@ -172,6 +173,7 @@ export const cloneUpdates = {
           cloneDialog: Option.some({
             accountId,
             step: 'Ask' as const,
+            hint: '',
             secret: empty,
             busy: false,
             error: '',
@@ -216,10 +218,15 @@ export const cloneUpdates = {
   },
   AskedClonePassword: (
     $: Step,
-    { accountId }: Of<'AskedClonePassword'>,
+    { accountId, hint }: Of<'AskedClonePassword'>,
   ): Step =>
     isOpenFor($, accountId)
-      ? change($, current => ({ ...current, busy: false, step: 'Password' }))
+      ? change($, current => ({
+          ...current,
+          busy: false,
+          step: 'Password',
+          hint,
+        }))
       : $,
   LoggedInAgain: ($: Step, { accountId }: Of<'LoggedInAgain'>): Step =>
     $.evolve({
@@ -350,6 +357,12 @@ export const cloneDialog = (model: Model, h: Html.H<Message>) => {
                   .children(
                     'This account has two-step verification. Enter its password to finish.',
                   ),
+                dialog.hint === ''
+                  ? null
+                  : h.p
+                      .key('hint')
+                      .class('m-0 mb-2 text-[14px] text-tg-muted')
+                      .children(`Hint: ${dialog.hint}`),
                 h.input
                   .key('secret')
                   .class(

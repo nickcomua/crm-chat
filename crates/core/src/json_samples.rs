@@ -270,6 +270,7 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                 },
                 crate::AuthStep::Password {
                     id: "a1".to_owned(),
+                    hint: String::new(),
                 },
                 crate::AuthStep::Qr {
                     id: "a1".to_owned(),

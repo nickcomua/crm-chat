@@ -122,7 +122,10 @@ test('an account with a password is asked for it, and it is not kept', () => {
   story(settings({ cloneWanted: ['a'] }), s => {
     s.send(Message.ClickedLogInAgain({ accountId: 'a' }))
       .send(Message.ConfirmedLogInAgain())
-      .resolve(LogInAgain, Message.AskedClonePassword({ accountId: 'a' }))
+      .resolve(
+        LogInAgain,
+        Message.AskedClonePassword({ accountId: 'a', hint: 'first pet' }),
+      )
       .send(Message.UpdatedClonePassword({ value: Redacted.make('made up') }))
       .send(Message.SubmittedClonePassword())
       .expectExact(SendClonePassword)
@@ -163,5 +166,31 @@ test('a failure keeps the account and says why; back closes the dialog', () => {
     expect(Option.getOrUndefined(backMessage(s.model))?._tag).toBe(
       'ClosedCloneDialog',
     )
+  })
+})
+
+test('the password step shows the hint, and a wrong password’s error', () => {
+  scene(settings({ cloneWanted: ['a'] }), s => {
+    s.click(offer)
+      .click(HtmlLocator.role('button', { name: 'Log in' }))
+      .resolve(
+        LogInAgain,
+        Message.AskedClonePassword({ accountId: 'a', hint: 'first pet' }),
+      )
+      .expect(dialog)
+      .toHaveText(/Hint: first pet/)
+      .type(HtmlLocator.label('Password'), 'made up')
+      .click(HtmlLocator.role('button', { name: 'Log in' }))
+      .resolve(
+        SendClonePassword,
+        Message.FailedLogInAgain({
+          accountId: 'a',
+          error: 'The password is incorrect. Try again.',
+        }),
+      )
+      .expect(HtmlLocator.role('alert'))
+      .toHaveText('The password is incorrect. Try again.')
+      .expect(HtmlLocator.label('Password'))
+      .toHaveValue('')
   })
 })

@@ -124,6 +124,9 @@ pub enum AuthStep {
     },
     Password {
         id: String,
+        /// The hint the person left themselves for it, if any.
+        #[serde(skip_serializing_if = "String::is_empty")]
+        hint: String,
     },
     Qr {
         id: String,
