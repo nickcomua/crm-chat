@@ -77,6 +77,64 @@ export const opened = (
     }
   })
 
+/** Runs `then` once a file that is opening is open, or stuck. */
+const onceOpen = (media: HTMLMediaElement, then: () => void) => {
+  const events = ['loadedmetadata', 'error']
+  const finish = () => {
+    clearTimeout(timer)
+    for (const event of events) {
+      media.removeEventListener(event, finish)
+    }
+    then()
+  }
+  const timer = setTimeout(finish, STUCK_AFTER_MS)
+  for (const event of events) {
+    media.addEventListener(event, finish)
+  }
+}
+
+/**
+ * Changes to a media element that plays one file after another: in the Linux
+ * app one asked for while a file is still opening waits until it is open, as
+ * taking the file away before that is closing it. Only the last one asked
+ * for is made, and there is no sound until then.
+ */
+export const changesOf = (
+  media: HTMLMediaElement,
+  webKitGtk = onWebKitGtk(),
+) => {
+  let next: (() => void) | undefined
+  return {
+    /** Whether a change waits. */
+    waits: () => next !== undefined,
+    make: (change: () => void): void => {
+      if (next !== undefined) {
+        next = change
+        return
+      }
+      if (!webKitGtk || !isOpening(media)) {
+        change()
+        return
+      }
+      const { volume } = media
+      media.volume = 0
+      next = change
+      onceOpen(media, () => {
+        const last = next
+        next = undefined
+        media.volume = volume
+        last?.()
+      })
+    },
+    /** Drops the change that waits: the element is done with. */
+    drop: () => {
+      if (next !== undefined) {
+        next = () => undefined
+      }
+    },
+  }
+}
+
 /** Stops a media element that is done with, and lets go of its file. */
 export const letGo = (
   media: HTMLMediaElement,
@@ -97,19 +155,10 @@ export const letGo = (
   // Once it is open, or stuck; not a sound until then.
   leaving.add(media)
   media.volume = 0
-  const events = ['loadedmetadata', 'error']
-  const finish = () => {
-    clearTimeout(timer)
-    for (const event of events) {
-      media.removeEventListener(event, finish)
-    }
+  onceOpen(media, () => {
     leaving.delete(media)
     close()
-  }
-  const timer = setTimeout(finish, STUCK_AFTER_MS)
-  for (const event of events) {
-    media.addEventListener(event, finish)
-  }
+  })
 }
 
 /** Opens again what does not open in the page (`opened`). */

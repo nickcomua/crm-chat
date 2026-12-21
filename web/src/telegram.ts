@@ -49,6 +49,7 @@ import {
   streamFile,
   withinAfter,
 } from './upload'
+import { setSilent } from './webKitGtk'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -1099,7 +1100,7 @@ const videoThumbnail = async (
   const url = URL.createObjectURL(file)
   try {
     const video = document.createElement('video')
-    video.muted = true
+    setSilent(video, true)
     video.preload = 'auto'
     video.playsInline = true
     video.src = url

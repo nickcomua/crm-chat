@@ -4,7 +4,7 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Mount } from 'effect/ui'
 
-import { letGo } from './mediaOpening'
+import { changesOf, letGo } from './mediaOpening'
 
 /** What the player reports: position, length, and whether it plays. */
 export type AudioState = {
@@ -40,13 +40,22 @@ export const PlayAudio = Mount.makeStream(
           Effect.sync(() => new Audio()),
           player => Effect.sync(() => letGo(player)),
         )
-        const report = () =>
+        const changing = yield* Effect.acquireRelease(
+          Effect.sync(() => changesOf(audio)),
+          waiting => Effect.sync(() => waiting.drop()),
+        )
+        const report = () => {
+          // Still the file before.
+          if (changing.waits()) {
+            return
+          }
           Queue.offerUnsafe(queue, {
             time: audio.currentTime,
             duration: Number.isFinite(audio.duration) ? audio.duration : 0,
             playing: !audio.paused && !audio.ended,
             ended: audio.ended,
           })
+        }
         for (const event of [
           'timeupdate',
           'play',
@@ -77,7 +86,7 @@ export const PlayAudio = Mount.makeStream(
         }
         apply(first)
         yield* Stream.runForEach(changes, args =>
-          Effect.sync(() => apply(args)),
+          Effect.sync(() => changing.make(() => apply(args))),
         ).pipe(Effect.forkScoped)
       }),
     ),

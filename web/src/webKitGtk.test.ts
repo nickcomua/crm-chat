@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, test } from 'vitest'
 
 import {
@@ -55,4 +57,16 @@ test('a preview lets go of its camera before the camera stops in WebKitGTK, whic
     stopTracks([track], null, webKitGtk)
     expect(seen).toHaveLength(3)
   }
+})
+
+test('no video or audio is muted directly: WebKitGTK stops a muted video out of view, and can freeze', () => {
+  const folder = import.meta.dirname
+  const muting = readdirSync(folder, { recursive: true, encoding: 'utf8' })
+    .filter(name => name.endsWith('.ts') && !name.endsWith('.test.ts'))
+    .filter(name =>
+      /\.muted = true|\.prop\('muted', (true|![\w.]+)\)|\bmuted: ''/.test(
+        readFileSync(join(folder, name), 'utf8'),
+      ),
+    )
+  expect(muting).toEqual([])
 })

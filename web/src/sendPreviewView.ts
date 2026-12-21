@@ -12,6 +12,7 @@ import { Message } from './message'
 import type { SendItem } from './sendPreview'
 import { readTags, smallCover } from './songTags'
 import { kindForFile } from './telegram'
+import { silent } from './webKitGtk'
 
 type Step = Component.Step<Model, Message, never>
 
@@ -231,7 +232,8 @@ const picture = (item: SendItem, alone: boolean, h: Html.H<Message>) =>
               'aria-label': item.file.name,
               ...(alone ? { controls: '' } : {}),
             })
-            .prop('muted', !alone)
+            .prop('muted', !alone && silent().muted)
+            .prop('volume', alone ? 1 : silent().volume)
         : h.img
             .class(
               alone
