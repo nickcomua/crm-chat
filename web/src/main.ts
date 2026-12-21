@@ -110,6 +110,8 @@ import {
 } from './networks'
 import { NowPlaying } from './nowPlaying'
 import * as Overlays from './overlays'
+import * as OwnPhotos from './ownPhotos'
+import { OwnPhotosPanel } from './ownPhotosSchema'
 import { hasPaste, isPasting } from './pasteLogin'
 import { AddressBookState, initialAddressBook } from './addressBookState'
 import * as AddressBook from './addressBookView'
@@ -339,6 +341,8 @@ export const Model = Schema.Struct({
   ),
   // Profile photos, stories and posts (stories.ts).
   stories: StoriesState,
+  // The photos panel: the account's own photos or a group's (ownPhotos.ts).
+  ownPhotos: Schema.Option(OwnPhotosPanel),
   // The open chat's profile, beside it or over it.
   profile: Schema.Option(ProfileState),
   // The round video message playing (or paused) in its circle.
@@ -3510,6 +3514,8 @@ export const update = AppDef.update({
       viewMedia(step, chatId, messageId, false, true),
     loadFiles,
   }),
+  // The account's own photos and a group's (ownPhotos.ts).
+  ...OwnPhotos.ownPhotoUpdates({ loadFiles }),
   // The composer's attach menu (attachMenu.ts).
   ...Attach.attachUpdates,
   // The camera, and the files about to be sent (cameraView.ts,
@@ -6317,6 +6323,7 @@ export const initialModel: Model = {
   now: 0,
   viewer: Option.none(),
   stories: initialStories(),
+  ownPhotos: Option.none(),
   profile: Option.none(),
   roundVideo: Option.none(),
   playbackRate: 1,
@@ -6658,6 +6665,7 @@ export const view = (h: Html.H<Message>, model: Model) =>
             // Opened from the settings, so over them.
             Overlays.logOutDialog(model, h),
             accountChooser(model, h),
+            OwnPhotos.ownPhotosDialog(model, h),
             Overlays.firstLoadDialog(model, h),
             Details.detailsDialog(model, h),
             deletedPanel(model, h),

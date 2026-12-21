@@ -4,6 +4,7 @@ import { UiSchema } from 'effect/ui'
 import { accountMessages } from './accountManagerSchema'
 import { acrossMessages } from './across'
 import { activityMessages } from './activity'
+import { addressBookMessages } from './addressBookState'
 import { attachMessages } from './attach'
 import { backupMessages } from './backupSchema'
 import { cameraMessages } from './camera'
@@ -27,7 +28,7 @@ import { linkMediaMessages } from './linkMedia'
 import { LoginMethod } from './login'
 import { messageInfoMessages } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
-import { addressBookMessages } from './addressBookState'
+import { ownPhotoMessages } from './ownPhotosSchema'
 import { peopleMessages } from './people'
 import { contactMessages, placesMessages } from './places'
 import { pollMessages } from './poll'
@@ -113,6 +114,8 @@ export const Message = UiSchema.TaggedEnum({
   ...accountMessages,
   // Profile photos, stories and posts (storySchema.ts).
   ...storyMessages,
+  // The account's own photos and a group's (ownPhotosSchema.ts).
+  ...ownPhotoMessages,
   UpdatedPhone: { value: Secret },
   ClickedCountry: {},
   SelectedCountry: { iso: Schema.String },

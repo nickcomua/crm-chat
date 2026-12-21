@@ -52,6 +52,14 @@ page says what is to come of it, and who does what.
 rule about any network. Stories, posts and photos carry a `Message`, so the
 viewer, downloads and sharing are the ones messages have.
 
+The page's own photos (`web/src/ownPhotos.ts`): Settings → Accounts →
+"Photos" on an account's row, and a group's or channel's profile → "Change
+photo". The dialog lists the photos, newest (current) first: Add photo,
+Set photo (an older one of the account's own; not a group's), Delete. A
+picked picture goes as a square JPEG, 640 pixels a side, made in the page,
+so WhatsApp gets the JPEG it needs. What the network refuses shows in the
+dialog.
+
 Also wanted on every network that has them: `archive`, `mute`, `pinChats`,
 `markUnread`, `typing`, `presence`, `edit`, `delete`, `forward`, `polls`,
 `profile`, `contacts`, `albums`.
@@ -80,6 +88,7 @@ kit does the rest. The others implement the traits.
 ## The shared scenarios
 
 `scenarios/people.feature`, `scenarios/stories.feature`,
+`scenarios/profile-photos.feature`,
 `scenarios/delete-chat.feature`, and more in `requests.feature` and
 `groups.feature`, run against every network that has the capability, on the
 mock through the real page, and live between spare accounts.

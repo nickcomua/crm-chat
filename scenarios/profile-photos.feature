@@ -1,7 +1,8 @@
 Feature: Profile photos and posts
   Someone's profile photos, large, and the posts on their profile, each
   opened as a message's media is. A post can be sent into a chat as its
-  link.
+  link. A adds photos to its own profile and to a group it made, and
+  deletes them again; B sees each change.
 
   Background:
     Given A has a chat with B
@@ -24,3 +25,18 @@ Feature: Profile photos and posts
     And A and B are in the group "Test group"
     When A sends B's newest post to the group "Test group"
     Then B receives the link of B's newest post in the group "Test group"
+
+  @needs:ownPhotos
+  Scenario: A adds a profile photo and deletes it
+    When A adds a profile photo
+    Then B sees A's new profile photo
+    When A deletes A's new profile photo
+    Then B no longer sees A's new profile photo
+
+  @needs:ownPhotos
+  Scenario: A adds a photo to a group and deletes it
+    Given A and B are in the group "Test group"
+    When A adds a photo to the group "Test group"
+    Then B sees the new photo of the group "Test group"
+    When A deletes the new photo of the group "Test group"
+    Then B no longer sees the new photo of the group "Test group"

@@ -23,6 +23,7 @@ pub mod checks;
 pub mod contacts;
 pub mod features;
 pub mod login;
+pub mod own_photos;
 pub mod people;
 pub mod places;
 pub mod push;
@@ -212,6 +213,14 @@ fn table() -> Vec<Binding> {
         ),
         bind!("A opens B's posts", stories::opens_posts),
         bind!("A sends B's newest post to {chat}", stories::sends_post),
+        // A's own photos and a group's (own_photos.rs).
+        bind!("A adds a profile photo", own_photos::adds_own),
+        bind!("A deletes A's new profile photo", own_photos::deletes_own),
+        bind!("A adds a photo to {chat}", own_photos::adds_to_chat),
+        bind!(
+            "A deletes the new photo of {chat}",
+            own_photos::deletes_from_chat
+        ),
         bind!("A is not in the channel {text}", a::not_in_channel),
         bind!("A is in the channel {text}", a::in_channel),
         bind!("A is logged out", login::logged_out),
@@ -903,6 +912,16 @@ fn table() -> Vec<Binding> {
         ),
         bind!("A sees B's profile photos", stories::sees_photos),
         bind!("A sees B's posts", stories::sees_posts),
+        bind!("B sees A's new profile photo", own_photos::b_sees_own),
+        bind!(
+            "B no longer sees A's new profile photo",
+            own_photos::b_no_longer_sees_own
+        ),
+        bind!("B sees the new photo of {chat}", own_photos::b_sees_chat),
+        bind!(
+            "B no longer sees the new photo of {chat}",
+            own_photos::b_no_longer_sees_chat
+        ),
         bind!(
             "B receives the link of B's newest post in {chat}",
             stories::b_receives_post

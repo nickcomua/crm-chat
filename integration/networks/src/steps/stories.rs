@@ -22,6 +22,8 @@ use crate::{check, eventually};
 pub struct Seen {
     pub photos: Option<Vec<Message>>,
     pub posts: Option<Vec<Post>>,
+    /// The photo A added (`own_photos.rs`).
+    pub new_photo: Option<super::own_photos::NewPhoto>,
 }
 
 /// B's user on A's network: the network's answer for the chat with B, else

@@ -11,6 +11,7 @@ import * as Option from 'effect/Option'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { alsoOn } from './addressBookView'
 import {
   type ChatLine,
   type Entity,
@@ -26,7 +27,7 @@ import { avatar, file, listen, stillOf } from './mediaView'
 import { Message } from './message'
 import { accountOfChat, canInChat } from './networks'
 import { previewText } from './overlays'
-import { alsoOn } from './addressBookView'
+import { chatPhotosOn } from './ownPhotos'
 import { profilePerson } from './peopleView'
 import { emojiText, veiled } from './richText'
 import { SIDE_SCROLL } from './sideScroll'
@@ -507,6 +508,17 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
             subtitle === ''
               ? null
               : h.div.class('text-[14px] text-tg-muted').children(subtitle),
+            // A group's or channel's photo, where the network changes it
+            // (ownPhotos.ts); the network says when the account may not.
+            chatPhotosOn(model, chat)
+              ? h.button
+                  .class(
+                    'mt-1 cursor-pointer rounded-lg border-0 bg-transparent px-2 py-1 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover',
+                  )
+                  .attrs({ type: 'button', 'aria-label': 'Change photo' })
+                  .on('click', Message.ClickedChatOwnPhotos())
+                  .children('Change photo')
+              : null,
           ),
         info === undefined
           ? null
