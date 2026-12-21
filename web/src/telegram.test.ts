@@ -102,6 +102,9 @@ describe('Telegram commands', () => {
         title: 'Ada',
         network: 'telegram' as const,
         chats: [{ id: 'acct:7', title: 'Ada', kind: 'Dialog' as const }],
+        user: '7',
+        handle: '@ada',
+        added: 1,
       },
     }
     const previews = [

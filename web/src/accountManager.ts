@@ -21,6 +21,7 @@ import {
   markFor,
 } from './chatFace'
 import { cloneOffer } from './cloneLogin'
+import { isExtra, shownAccounts } from './duplicates'
 import { networkIcon, userPlusIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
@@ -40,15 +41,32 @@ export const accountsWith = (
   model: Model,
   feature: Feature,
 ): ReadonlyArray<Account> =>
-  model.accounts.filter(account =>
+  shownAccounts(model).filter(account =>
     can(account.network, feature, model.reportedFeatures),
   )
 
-/** How a sentence names an account: with its network, once there are more. */
-export const accountName = (model: Model, account: Account): string =>
-  networksOf(model.accounts).length > 1
-    ? `${account.title} (${networkName[account.network]})`
-    : account.title
+/**
+ * How a sentence names an account: with its user name or number when
+ * another has its name, and with its network once there are more.
+ */
+export const accountName = (model: Model, account: Account): string => {
+  const handle = account.handle ?? ''
+  const namesake = model.accounts.some(
+    other =>
+      other.id !== account.id &&
+      other.network === account.network &&
+      other.title === account.title,
+  )
+  const details = [
+    ...(namesake && handle !== '' ? [handle] : []),
+    ...(networksOf(model.accounts).length > 1
+      ? [networkName[account.network]]
+      : []),
+  ]
+  return details.length === 0
+    ? account.title
+    : `${account.title} (${details.join(', ')})`
+}
 
 /**
  * Does something for the one account it can be for, or asks which. No
@@ -145,12 +163,21 @@ const toneClass = {
 } as const
 
 const accountRow = (model: Model, account: Account, h: Html.H<Message>) => {
-  const { text, tone } = accountState(model, account)
+  const twice = isExtra(model, account.id)
+  const { text, tone } = twice
+    ? { text: 'Added twice', tone: 'bad' as const }
+    : accountState(model, account)
   const gone = model.connection[account.id] === 'LoggedOut'
+  const handle = account.handle ?? ''
+  const named = handle === '' ? account.title : `${account.title} ${handle}`
+  const removes = gone || twice
   return h.li
     .key(account.id)
     .class('tg-account flex flex-col rounded-xl px-3 py-2')
-    .attr('aria-label', `${account.title}, ${networkName[account.network]}`)
+    .attr(
+      'aria-label',
+      `${named}, ${networkName[account.network]}${twice ? ', added twice' : ''}`,
+    )
     .children(
       h.div.class('flex items-center gap-3').children(
         accountAvatar(model, account, h),
@@ -160,6 +187,11 @@ const accountRow = (model: Model, account: Account, h: Html.H<Message>) => {
             h.div
               .class('truncate text-[15px] font-medium')
               .children(account.title),
+            handle === '' || handle === account.title
+              ? null
+              : h.div
+                  .class('truncate text-[13px] text-tg-muted')
+                  .children(handle),
             h.div
               .class(
                 `flex items-baseline gap-1.5 text-[13px] ${tone === 'bad' ? 'text-tg-danger' : 'text-tg-muted'}`,
@@ -175,19 +207,26 @@ const accountRow = (model: Model, account: Account, h: Html.H<Message>) => {
           .class(`${actionClass} shrink-0 text-tg-danger`)
           .attrs({
             type: 'button',
-            'aria-label': `${gone ? 'Remove' : 'Log out of'} ${account.title}`,
+            'aria-label': `${removes ? 'Remove' : 'Log out of'} ${named}`,
           })
           .on('click', Message.ClickedLogOut({ accountId: account.id }))
-          .children(gone ? 'Remove' : 'Log out'),
+          .children(removes ? 'Remove' : 'Log out'),
       ),
-      gone
+      twice
+        ? h.p
+            .class('m-0 ml-14 text-[13px] text-tg-muted')
+            .children(
+              'Its chats are in the list once already. Removing it here leaves the other login as it is.',
+            )
+        : null,
+      gone && !twice
         ? h.button
             .class(`${actionClass} ml-12 self-start text-tg-primary`)
             .attrs({ type: 'button' })
             .on('click', Message.ClickedAccountLogin({ accountId: account.id }))
             .children('Log in again')
         : null,
-      cloneOffer(model, account, h),
+      twice ? null : cloneOffer(model, account, h),
     )
 }
 
@@ -275,7 +314,11 @@ export const accountChooser = (model: Model, h: Html.H<Message>) => {
                         .children(account.title),
                       h.span
                         .class('block truncate text-[13px] text-tg-muted')
-                        .children(networkName[account.network]),
+                        .children(
+                          [networkName[account.network], account.handle ?? '']
+                            .filter(text => text !== '')
+                            .join(' · '),
+                        ),
                     ),
                 ),
             ),

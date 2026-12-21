@@ -25,6 +25,7 @@ import type { Html } from 'effect/ui/html'
 import { accountsWith, forAccount } from './accountManager'
 import { type StoredFace, fileKey, markFor, tintFor } from './chatFace'
 import { OpenLink } from './commands'
+import { shownAccounts } from './duplicates'
 import type { Chat } from './generated/core'
 import {
   type InviteDialog,
@@ -213,7 +214,7 @@ export const clickedLink = ($: Step, url: string): Step => {
   const { model } = $
   const telegram =
     isTelegramLink(url) && !model.fixturePreview
-      ? model.accounts.filter(account => account.network === 'telegram')
+      ? shownAccounts(model).filter(account => account.network === 'telegram')
       : []
   return telegram.length === 0
     ? $.run(OpenLink.make({ url }))

@@ -55,6 +55,7 @@ import * as Deleted from './deleted'
 import { deletedPanel } from './deletedView'
 import * as Details from './details'
 import { diag } from './diag'
+import * as Duplicates from './duplicates'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
 import {
@@ -303,6 +304,8 @@ export const Model = Schema.Struct({
   requests: Requests,
   // Temporary ids of sent messages that already got their server id.
   replacedIds: Schema.Array(Schema.String),
+  // How often each account's login was renewed since the page loaded.
+  renewals: Schema.Record(Schema.String, Schema.Number),
   // Each account's connection to Telegram.
   connection: Schema.Record(Schema.String, Connection),
   // Why each account's chats could not be loaded, '' once they were
@@ -514,7 +517,10 @@ const registerPush = (
   $: Component.Step<Model, Message, never>,
   accounts: ReadonlyArray<Account>,
 ): Component.Step<Model, Message, never> => {
-  const accountIds = pushAccounts(accounts)
+  // One added twice would notify twice.
+  const accountIds = pushAccounts(
+    accounts.filter(account => !Duplicates.isExtra($.model, account.id)),
+  )
   return notifying($.model) && accountIds.length > 0
     ? $.run(Commands.RegisterPush.make({ accountIds }))
     : $
@@ -4247,25 +4253,41 @@ export const update = AppDef.update({
       return $
     }
     if (result._tag === 'Authorized') {
-      return $.evolve({
+      const { account, faces = [] } = result
+      const entered = $.evolve({
         login: Login.Closed(),
         status: 'Busy',
         error: '',
         answer: Redacted.make(''),
         phone: Redacted.make(''),
-        accounts: accounts => Array.append(accounts, result.account),
-        selectedAccountId: result.account.id,
-        faces: current =>
-          result.faces === undefined
-            ? current
-            : mergeFaces(current, result.faces),
         query: '',
         draft: '',
         maybeOpenChatId: Option.none(),
         ...closedMenus,
       })
-        .run(Refresh.make({ id: result.account.id }))
-        .pipe(step => registerPush(step, [result.account]))
+      const old = Duplicates.renewedBy(model, account)
+      const added =
+        old === undefined
+          ? entered.evolve({
+              accounts: accounts => Array.append(accounts, account),
+              selectedAccountId: account.id,
+              faces: current => mergeFaces(current, faces),
+            })
+          : Duplicates.renew(
+              entered.evolve({
+                requests: requests => Join.withoutRequests(requests, old.id),
+                audio: Option.filter(
+                  audio => !audio.track.chatId.startsWith(`${old.id}:`),
+                ),
+                stickers: noStickers,
+              }),
+              old,
+              account,
+              faces,
+            )
+      return added
+        .run(Refresh.make({ id: account.id }))
+        .pipe(step => registerPush(step, [account]))
     }
     if (result._tag === 'Window') {
       // Only a network's login view has a window; given up meanwhile, the
@@ -5075,7 +5097,7 @@ export const update = AppDef.update({
     ) {
       return $
     }
-    const waiting = model.accounts.map(account => account.id)
+    const waiting = Duplicates.shownAccounts(model).map(account => account.id)
     return $.evolve({
       search: {
         query: trimmed,
@@ -5490,8 +5512,14 @@ export const update = AppDef.update({
     }
     return model.fixturePreview
       ? storeSettings($, { ...model.settings, notify: true })
-      : $.run(Commands.EnablePush.make({ accountIds }))
+      : $.run(
+          Commands.EnablePush.make({
+            accountIds: pushAccounts(Duplicates.shownAccounts(model)),
+          }),
+        )
   },
+  ChangedExtras: ($, { accountIds }) =>
+    Duplicates.changedExtras($, accountIds, notifying($.model), registerPush),
   EnabledNotifications: $ =>
     storeSettings($, { ...$.model.settings, notify: true }),
   FailedNotifications: ($, { error }) => $.evolve({ notice: error }),
@@ -5691,6 +5719,7 @@ export const initialModel: Model = {
   status: 'Ready',
   error: '',
   accounts: [],
+  renewals: {},
   selectedAccountId: '',
   inApp: false,
   androidApp: false,
@@ -6098,8 +6127,12 @@ const LIVE_RETRY = '3 seconds'
 const liveSubscriptions = (model: Model) =>
   model.fixturePreview
     ? []
-    : model.accounts.map(account =>
-        Subscription.make('live', account.id, accountId => {
+    : model.accounts.map(account => {
+        // A renewed account is asked anew: its client is another one.
+        const renewals = model.renewals[account.id] ?? 0
+        const key = `${account.id}${renewals === 0 ? '' : `\u0000${renewals}`}`
+        return Subscription.make('live', key, () => {
+          const accountId = account.id
           // The first poll answers at once with the connection state.
           let first = true
           return Stream.fromEffectRepeat(
@@ -6116,8 +6149,8 @@ const liveSubscriptions = (model: Model) =>
               ),
             ),
           )
-        }),
-      )
+        })
+      })
 
 /** A clock tick each second while a self-destruct countdown runs. */
 const tickSubscription = (model: Model) =>
@@ -6367,6 +6400,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
   const typing = [
     ...typingSubscription(model),
     ...liveSubscriptions(model),
+    ...Duplicates.extrasSubscription(model),
     ...tickSubscription(model),
     ...searchSubscriptions(model),
     ...SenderSearch.memberSearchSubscriptions(model),

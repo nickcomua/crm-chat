@@ -9,6 +9,7 @@
 import type { Html } from 'effect/ui/html'
 
 import { type Connection, connectionEnded, connectionLabel } from './chatFace'
+import { shownAccounts } from './duplicates'
 import type { Model } from './main'
 import type { Message } from './message'
 import { type Network, accountOfChat, networkName } from './networks'
@@ -17,8 +18,8 @@ import type { Account } from './telegram'
 /** The accounts a tab of the chat list is about: a network's, or all. */
 const accountsOf = (model: Model, network: Network | undefined) =>
   network === undefined
-    ? model.accounts
-    : model.accounts.filter(account => account.network === network)
+    ? shownAccounts(model)
+    : shownAccounts(model).filter(account => account.network === network)
 
 /** An account in a line about it: its network, and which one of several. */
 const nameOf = (model: Model, account: Account): string =>
@@ -40,7 +41,9 @@ export const connectionLine = (
   }
   const stateOf = (account: Account): Connection | undefined =>
     model.connection[account.id]
-  const [only, ...others] = model.accounts
+  // An account added twice is the other one's business.
+  const accounts = shownAccounts(model)
+  const [only, ...others] = accounts
   if (
     only !== undefined &&
     others.length === 0 &&
@@ -48,9 +51,7 @@ export const connectionLine = (
   ) {
     return { text: connectionLabel(stateOf(only)), ended: true }
   }
-  const trying = model.accounts.filter(
-    account => !connectionEnded(stateOf(account)),
-  )
+  const trying = accounts.filter(account => !connectionEnded(stateOf(account)))
   if (trying.length > 0 && !model.browserOnline) {
     return { text: 'Waiting for network…', ended: false }
   }
@@ -64,7 +65,7 @@ export const connectionLine = (
   const text = connectionLabel(stateOf(first))
   return {
     text:
-      waiting.length === model.accounts.length
+      waiting.length === accounts.length
         ? text
         : `${nameOf(model, first)}: ${text}`,
     ended: false,
@@ -80,7 +81,7 @@ export const troublesIn = (
     const state = model.connection[account.id]
     if (connectionEnded(state)) {
       // The only account's is the connection's line.
-      return model.accounts.length === 1
+      return shownAccounts(model).length === 1
         ? []
         : [
             {

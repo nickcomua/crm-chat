@@ -16,6 +16,7 @@ import {
   presenceLabel,
 } from './chatFace'
 import { deletedMenuItem } from './deletedView'
+import { shownAccounts } from './duplicates'
 import { EmojiField } from './emojiField'
 import type { Chat } from './generated/core'
 import { type SwipeEvent, SwipeGestures } from './gestures'
@@ -112,7 +113,8 @@ export const folderTabs = (
   readonly title: string
   readonly network?: Network
 }> => {
-  const withFolders = model.accounts.filter(
+  const accounts = shownAccounts(model)
+  const withFolders = accounts.filter(
     account => (model.folders[account.id] ?? []).length > 0,
   )
   const networks = networksOf(model.accounts)
@@ -125,7 +127,7 @@ export const folderTabs = (
           network,
         }))
       : []),
-    ...(withFolders.length === 0 || model.accounts.length > 1
+    ...(withFolders.length === 0 || accounts.length > 1
       ? kindFolders.slice(1).map(key => ({ key, title: key }))
       : []),
     ...withFolders.flatMap(account =>
@@ -260,6 +262,10 @@ const rowMetaClass =
  * Chat ids are namespaced by account, so they do not collide.
  */
 const listedChats = (model: Model): ReadonlyArray<Chat> =>
+  shownAccounts(model).flatMap(account => account.chats)
+
+/** Also those of an account added twice: one may be open. */
+const allChats = (model: Model): ReadonlyArray<Chat> =>
   model.accounts.flatMap(account => account.chats)
 
 /** Whether a chat is in the Archive, as its preview says. */
@@ -292,7 +298,7 @@ const shownChats = (model: Model): ReadonlyArray<Chat> => {
 // A forum's topic list, a topic or a post's comments too (topics.ts).
 const openChat = (model: Model): Option.Option<Chat> =>
   Option.flatMap(model.maybeOpenChatId, id =>
-    openChatOf(model, listedChats(model), id),
+    openChatOf(model, allChats(model), id),
   )
 
 const receipt = (
@@ -1311,7 +1317,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                 : // A topic's forum, or how many comments.
                                                   (threadStatus(
                                                     model,
-                                                    listedChats(model),
+                                                    allChats(model),
                                                     chat.id,
                                                   ) ?? kindStatus[chat.kind]),
                                         ),

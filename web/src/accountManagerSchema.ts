@@ -29,4 +29,6 @@ export const accountMessages = {
   ClickedAccountLogin: { accountId: Schema.String },
   ChoseAccount: { accountId: Schema.String },
   ClosedAccountChooser: {},
+  // Which accounts are here twice (duplicates.ts).
+  ChangedExtras: { accountIds: Schema.Array(Schema.String) },
 }

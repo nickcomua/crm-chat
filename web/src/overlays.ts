@@ -19,6 +19,7 @@ import {
   fileKey,
 } from './chatFace'
 import { cloneHint } from './cloneLogin'
+import { isExtra } from './duplicates'
 import { emojiSections } from './emoji'
 import type { Chat } from './generated/core'
 import {
@@ -452,7 +453,8 @@ export const logOutDialog = (model: Model, h: Html.H<Message>) => {
   const { accountId, busy } = model.loggingOut.value
   const account = model.accounts.find(known => known.id === accountId)
   const name = account === undefined ? '' : accountName(model, account)
-  const gone = model.connection[accountId] === 'LoggedOut'
+  const twice = isExtra(model, accountId)
+  const gone = twice || model.connection[accountId] === 'LoggedOut'
   const action = gone ? 'Remove' : 'Log out'
   return h.div.class(dialogBackdrop).children(
     h.div
@@ -465,9 +467,11 @@ export const logOutDialog = (model: Model, h: Html.H<Message>) => {
           .children(
             name === ''
               ? 'Are you sure you want to log out?'
-              : gone
-                ? `Remove ${name} from this app? Its chats here go with it.`
-                : `Are you sure you want to log out of ${name}?`,
+              : twice
+                ? `${name} was added twice. Remove this login? The other one stays, with its chats.`
+                : gone
+                  ? `Remove ${name} from this app? Its chats here go with it.`
+                  : `Are you sure you want to log out of ${name}?`,
           ),
         h.div.class('flex justify-end gap-1').children(
           h.button
