@@ -25,7 +25,17 @@
 //!   (`f`, topics "General" 1 and "Test topic" 2) and each user's notes
 //!   (`notes-a`, …; listed once non-empty). C has no chat with A until it
 //!   writes; that chat is then a message request of A's until A sends in
-//!   it or `Joining::join_chat`s it.
+//!   it or `Joining::join_chat`s it (or `Requests::answer_request`
+//!   accepts it; turned down, it is hidden from A until C writes again).
+//! - People ([`people`]): A and B are friends; C and the made-up "Dana
+//!   Example" (`d`) and "Eli Example" (`e`) are strangers A can find,
+//!   befriend, follow, block and write to (`person_chat` makes a chat the
+//!   other side sees only once A writes). B and C ask and answer over the
+//!   control port.
+//! - Delete chat: a private chat leaves the list (its messages gone for A,
+//!   for both with `revoke`) until its next message; a group or channel is
+//!   left, or taken down by its owner with `revoke`, which only its owner
+//!   may (`can_delete_for_all`).
 //! - Sticker packs "Test pack" (`test_pack`, 3 stickers, not installed)
 //!   and "Other pack". `:test-custom-emoji:` in a text is a custom emoji of
 //!   "Test pack"; `**bold**`, `__italic__`, `~~strike~~`, `||spoiler||` and
@@ -153,6 +163,7 @@
 //! | `change_chat` | `{chat, pinned?, archived?, muted?, markedUnread?, draft?}` | `{}` (A elsewhere's marks) |
 //! | `approve_qr` | `{link?}` | `{}` |
 //! | `end_session` | `{account?}` | `{}` |
+//! | `relate` / `person` / `people_asking` | see [`people`](crate::people): friend requests, follows and blocks, the peer's side |
 //!
 //! `marks` has one entry per message: `id`, `from`, `text`, `readBy`,
 //! `deliveredTo`, `playedBy`, `openedBy`, `reactions` (by user), `votes`
@@ -175,6 +186,7 @@ mod control;
 pub mod format;
 mod network;
 mod peer;
+pub mod people;
 mod places;
 pub mod samples;
 mod world;
@@ -193,7 +205,7 @@ crm-chat mock network: control port (test only)
 POST /world/<op> or /peer/<b|elsewhere|c>/<op> with a JSON body; answers {\"ok\": ...} or {\"error\": ...}.
 chat: \"direct\" | {\"group\": t} | {\"channel\": t} | \"notes\" | {\"topic\": {\"forum\": f, \"topic\": t}} | {\"comments\": {\"channel\": c, \"post\": p}}
 world: reset settings state seed_history protect clock offline lose_network network_back require_action action_done push pushes file sample link membership login approve_qr login_page_done tap_emoji end_session notices capabilities save shutdown
-peer: send send_mentioning_a send_media send_album send_sticker send_poll send_location send_contact start_live move_live stop_live vote retract_vote close_poll forward reply edit delete react pin open_content read typing go_offline go_online push_to_a view chats change_chat approve_qr end_session
+peer: send send_mentioning_a send_media send_album send_sticker send_poll send_location send_contact start_live move_live stop_live vote retract_vote close_poll forward reply edit delete react pin open_content read typing go_offline go_online push_to_a view chats change_chat approve_qr end_session relate person people_asking
 login window: GET /login, GET /logged-in
 Full description: crates/mock-network/src/lib.rs and docs/plans/network-contract.md, \"The mock network\".
 ";

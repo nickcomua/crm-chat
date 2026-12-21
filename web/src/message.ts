@@ -27,7 +27,8 @@ import { linkMediaMessages } from './linkMedia'
 import { LoginMethod } from './login'
 import { messageInfoMessages } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
-import { peopleMessages } from './peopleState'
+import { addressBookMessages } from './addressBookState'
+import { peopleMessages } from './people'
 import { contactMessages, placesMessages } from './places'
 import { pollMessages } from './poll'
 import { scheduleMessages } from './scheduled'
@@ -87,8 +88,8 @@ export const Message = UiSchema.TaggedEnum({
   // Locations and contacts (places.ts).
   ...placesMessages(ChatLine),
   ...contactMessages(StoredFace),
-  // Contacts and people joined across networks (peopleView.ts).
-  ...peopleMessages,
+  // Contacts and people joined across networks (addressBookView.ts).
+  ...addressBookMessages,
   // Links' play and download buttons (linkMedia.ts).
   ...linkMediaMessages,
   // Details, "Messages from" and Deleted messages (messageInfo.ts).
@@ -101,6 +102,7 @@ export const Message = UiSchema.TaggedEnum({
   // Typing status (typing.ts), and joining chats and links to them (join.ts).
   ...activityMessages,
   ...joinMessages,
+  ...peopleMessages,
   // Sending messages on to any network, and the app's stickers (across.ts).
   ...acrossMessages,
   // Restoring Messenger's encrypted chats from their backup (backup.ts).

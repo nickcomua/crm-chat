@@ -186,7 +186,13 @@ Given, where it waits for that state.
 | `A opens the link to the channel {text}` / `... to the newest post of the channel {text}` / `A opens the invite link to the channel {text}` / `A opens a broken invite link` | `Joining` resolve | open the link from a message |
 | `A joins the channel {text}` / `A leaves the channel {text}` | `Joining` join / leave | Join channel / the chat menu's Leave channel |
 | `A comments {text} on {msg}` | `Comments` | Leave a comment, type, send |
-| `A accepts the request from B` | accept through the `requests` capability | the requests list, Accept |
+| `A accepts the request from B` / `A declines the request from B` | `Requests::answer_request(chat, true / false)` | the requests list, Accept / Delete |
+| `A deletes {chat}` / `A deletes {chat} for both sides` | `DeleteChats::delete_chat(chat, revoke false / true)`; for both sides only where the row's `can_delete_for_all` says so | the chat menu's Delete chat, its dialog's "Also delete for …" box left / ticked, Delete chat |
+| `A makes a group {text} with B` | `GroupAdmin::create_group` with B's `own_user_id`, titled `<text> (crm-chat <nonce>)`, taken down at the run's end unless left | New group in the menu, B ticked, the title, Create |
+| `A leaves the group {text}` | `GroupAdmin::leave_group`; a group the scenario made B leaves too | the chat menu's Leave group, confirmed |
+| `A looks for B on the network` | `People::find_people` with B's name (`names.third` for the stranger) | the search: B's name typed, then "Search on networks" |
+| `A writes {text} to B from the people found` | `person_chat` with B from the people found, then `send_message`; B's chat with A is the one B then has the text in | the found person's Message, then the text sent in the chat that opens |
+| `A asks B to be friends` / `A takes back the request to B` / `A accepts B's request` / `A declines B's request` / `A removes B from friends` / `A blocks B` / `A unblocks B` | `People::relate` with `Add` / `Cancel` / `Accept` / `Decline` / `Remove` / `Block` / `Unblock`, which B's `Person::actions` must offer | the button of that action on B's card (the people found, or the people asking A under Requests) |
 | `A logs out` | `logout(A)` | Log out under Accounts in the menu |
 
 ## A: login
@@ -266,6 +272,7 @@ and A's typing and online status.
 | `B starts recording a voice message` | `Peer::typing(RecordingVoice)` | the same |
 | `B goes offline` / `B comes online` | `Peer::go_offline` / `Peer::go_online` (B's client stopped / started) | the mock's presence and delivery for B |
 | `B mentions A in the group {text} with {text}` | `Peer::send` with a mention of A | the same |
+| `B asks A to be friends` / `B accepts A's request` | B's own `People::relate` with `Add` / `Accept` about A, found by `names.a` (among those asking B, else `find_people`) | the mock's `/peer/<b>/relate` |
 
 ## Checks: the chat list, unread, history
 
@@ -441,6 +448,10 @@ muted scenarios use messages without mentions.
 | `A cannot write in the channel {text}` | the chat's permissions: no send | "Replies are off", no message field |
 | `the channel {text} is in the chat list` / `is not in the chat list` | the row in `chat_previews(A)` | the row |
 | `the topic {text} of the forum {text} shows {n} unread`, `the preview of the topic ...` | `Forums` topic row | the topic's row |
+| `B is among the people A found` | a person of B's name among `find_people`'s answer | B's card among the network's results |
+| `A has asked B to be friends` / `has not ...`, `B is A's friend` / `B is not A's friend`, `B is blocked` / `B is not blocked` | `People::person(B)`'s `relation`: `Asked`, `Friend`, `Blocked` | B's card (the people found, or B's profile) says "Request sent", "Friends", "Blocked" |
+| `B is among the people asking A` / `is not ...` | B in `People::people_asking` with `Asks` | B among the people asking under Requests |
+| `{chat} can be deleted for B too` | the row's `can_delete_for_all`; a network that deletes a chat for this account only fails here | the Delete chat dialog has "Also delete for …" |
 
 ## Capability tags
 
@@ -497,6 +508,9 @@ From the vocabulary:
 | `voice` | send voice messages (B sending one needs it too) | `sendable` has `Voice` |
 | `roundVideo` | send round video messages | `sendable` has `VideoNote` |
 | `push` | take a Web Push address and push to it | `Network::pushes` |
+| `deleteChat` | delete a chat (for the other side too where the row says it can), leave a group | `DeleteChats` |
+| `groupAdmin` | make a group with chosen people, leave it, delete one A owns | `GroupAdmin` |
+| `people` | find people, ask to be friends, follow, block, answer those who ask, a chat with anyone | `People` |
 
 Also in the vocabulary, for behaviour and for the test environment:
 

@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context as _, Result};
-use crm_chat_core::Activity;
+use crm_chat_core::{Activity, PersonAction, Relation};
 use futures::future::LocalBoxFuture;
 use regex::Regex;
 
@@ -23,6 +23,7 @@ pub mod checks;
 pub mod contacts;
 pub mod features;
 pub mod login;
+pub mod people;
 pub mod places;
 pub mod push;
 
@@ -396,7 +397,35 @@ fn table() -> Vec<Binding> {
         bind!("A joins the channel {text}", a::joins, true),
         bind!("A leaves the channel {text}", a::joins, false),
         bind!("A comments {text} on {msg}", a::comments),
-        bind!("A accepts the request from B", a::accepts_request),
+        bind!("A accepts the request from B", people::answers_request, true),
+        bind!("A declines the request from B", people::answers_request, false),
+        // People, Delete chat and made groups (steps/people.rs).
+        bind!("A looks for B on the network", people::looks_for_b),
+        bind!(
+            "A writes {text} to B from the people found",
+            people::writes_from_found
+        ),
+        bind!("A asks B to be friends", people::relates, PersonAction::Add),
+        bind!(
+            "A takes back the request to B",
+            people::relates,
+            PersonAction::Cancel
+        ),
+        bind!("A accepts B's request", people::relates, PersonAction::Accept),
+        bind!("A declines B's request", people::relates, PersonAction::Decline),
+        bind!(
+            "A removes B from friends",
+            people::relates,
+            PersonAction::Remove
+        ),
+        bind!("A blocks B", people::relates, PersonAction::Block),
+        bind!("A unblocks B", people::relates, PersonAction::Unblock),
+        bind!("B asks A to be friends", people::b_relates, PersonAction::Add),
+        bind!("B accepts A's request", people::b_relates, PersonAction::Accept),
+        bind!("A deletes {chat}", people::deletes_chat, false),
+        bind!("A deletes {chat} for both sides", people::deletes_chat, true),
+        bind!("A makes a group {text} with B", people::makes_group),
+        bind!("A leaves the group {text}", people::leaves_group),
         bind!("A logs out", a::logs_out),
         // A: login.
         bind!(
@@ -1186,6 +1215,27 @@ fn table() -> Vec<Binding> {
             "A cannot write in the channel {text}",
             features::cannot_write
         ),
+        // People and Delete chat (steps/people.rs).
+        bind!("B is among the people A found", people::b_found),
+        bind!(
+            "A has asked B to be friends",
+            people::b_is,
+            Relation::Asked,
+            true
+        ),
+        bind!(
+            "A has not asked B to be friends",
+            people::b_is,
+            Relation::Asked,
+            false
+        ),
+        bind!("B is A's friend", people::b_is, Relation::Friend, true),
+        bind!("B is not A's friend", people::b_is, Relation::Friend, false),
+        bind!("B is blocked", people::b_is, Relation::Blocked, true),
+        bind!("B is not blocked", people::b_is, Relation::Blocked, false),
+        bind!("B is among the people asking A", people::b_asking, true),
+        bind!("B is not among the people asking A", people::b_asking, false),
+        bind!("{chat} can be deleted for B too", people::can_delete_for_both),
     ]
 }
 

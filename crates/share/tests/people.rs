@@ -103,8 +103,8 @@ async fn contacts_are_matched_where_switched_on_and_suggest_one_person() {
 
     hub.switch("telegram", "a", true).await;
     let book = hub.switch("whatsapp", "w", true).await;
-    assert_eq!(found(&book, "telegram"), ["b"]);
-    assert_eq!(found(&book, "whatsapp"), ["b"]);
+    assert_eq!(found(&book, "telegram"), ["user:b"]);
+    assert_eq!(found(&book, "whatsapp"), ["user:b"]);
     let suggestions = book["suggestions"].as_array().expect("suggestions");
     assert_eq!(suggestions.len(), 1);
     assert_eq!(suggestions[0]["reason"], "phone");
@@ -140,7 +140,7 @@ async fn contacts_are_matched_where_switched_on_and_suggest_one_person() {
     let book = hub
         .call("people_import", json!({ "text": vcf(&[("Cee", C_PHONE)]) }))
         .await;
-    assert_eq!(found(&book, "telegram"), ["b", "c"]);
+    assert_eq!(found(&book, "telegram"), ["user:b", "user:c"]);
 
     // Off: what that network said is forgotten. Kept in the file.
     hub.switch("whatsapp", "w", false).await;

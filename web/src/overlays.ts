@@ -63,7 +63,7 @@ import {
   selectedNetwork,
   takesStickers,
 } from './networks'
-import { contactsSettings } from './peopleView'
+import { contactsSettings } from './addressBookView'
 import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
 import { emojiText, veiled } from './richText'
 import {

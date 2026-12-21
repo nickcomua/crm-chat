@@ -23,7 +23,7 @@ import { Command, type Component } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { accountsWith, forAccount } from './accountManager'
-import { type StoredFace, fileKey, markFor, tintFor } from './chatFace'
+import { StoredFace, fileKey, markFor, tintFor } from './chatFace'
 import { OpenLink } from './commands'
 import { shownAccounts } from './duplicates'
 import type { Chat } from './generated/core'
@@ -43,6 +43,8 @@ import {
 import type { Model } from './main'
 import { Message } from './message'
 import { accountOfChat, selectedNetwork } from './networks'
+import { acceptRequest } from './people'
+import { askingCount, askingList } from './peopleView'
 import { emojiText } from './richText'
 import { desktopFailure } from './telegram'
 
@@ -152,15 +154,24 @@ export const LoadRequests = Command.make(
     ),
 )
 
-/** A message request's Accept: the chat joins the list (`joinChat`). */
+/**
+ * A message request's Accept: the chat joins the list (`answer_request`,
+ * or `joinChat` where the network answers requests so).
+ */
 export const AcceptRequest = Command.make(
   'AcceptRequest',
-  { args: { accountId: Schema.String, chatId: Schema.String } },
-  ({ accountId, chatId }) =>
-    Effect.tryPromise(() => joinChat(accountId, chatId)).pipe(
+  {
+    args: { accountId: Schema.String, chatId: Schema.String, face: StoredFace },
+  },
+  ({ accountId, chatId, face }) =>
+    Effect.tryPromise(() => acceptRequest(accountId, chatId)).pipe(
       Effect.match({
-        onSuccess: result =>
-          Message.AcceptedRequest({ accountId, chatId, result }),
+        onSuccess: () =>
+          Message.AcceptedRequest({
+            accountId,
+            chatId,
+            result: JoinResult.Joined({ face }),
+          }),
         onFailure: error =>
           Message.AcceptedRequest({
             accountId,
@@ -349,7 +360,8 @@ export const joinHandlers = (steps: JoinSteps) => ({
               return {
                 ...requests,
                 faces: all,
-                open: requests.open && all.length > 0,
+                // Friend requests may wait with none: it stays open.
+                open: requests.open,
               }
             },
           })
@@ -362,9 +374,10 @@ export const joinHandlers = (steps: JoinSteps) => ({
     { chatId }: Of<'ClickedAcceptRequest'>,
   ): Step => {
     const account = accountOfChat($.model.accounts, chatId)
-    return $.model.fixturePreview || account === undefined
+    const face = $.model.requests.faces.find(known => known.id === chatId)
+    return $.model.fixturePreview || account === undefined || face === undefined
       ? $
-      : $.run(AcceptRequest.make({ accountId: account.id, chatId }))
+      : $.run(AcceptRequest.make({ accountId: account.id, chatId, face }))
   },
   AcceptedRequest: (
     $: Step,
@@ -534,7 +547,7 @@ const requestsRow =
 
 /** "Message requests" over the chat list, while any wait. */
 export const requestsButton = (model: Model, h: Html.H<Message>) => {
-  const count = model.requests.faces.length
+  const count = model.requests.faces.length + askingCount(model)
   return count === 0 || model.requests.open
     ? null
     : h.button
@@ -555,7 +568,8 @@ export const requestsButton = (model: Model, h: Html.H<Message>) => {
 
 /**
  * The message requests in place of the chat list: each chat's title and
- * last message, and Accept.
+ * last message, and Accept or Delete; then
+ * those asking to be friends.
  */
 export const requestsList = (model: Model, h: Html.H<Message>) =>
   h.div
@@ -603,9 +617,15 @@ export const requestsList = (model: Model, h: Html.H<Message>) =>
                 .attrs({ type: 'button' })
                 .on('click', Message.ClickedAcceptRequest({ chatId: face.id }))
                 .children('Accept'),
+              h.button
+                .class(`${primaryButton} text-tg-danger`)
+                .attrs({ type: 'button' })
+                .on('click', Message.ClickedDeleteRequest({ chatId: face.id }))
+                .children('Delete'),
             )
         }),
       ),
+      askingList(model, h),
     )
 
 const dialogBackdrop =

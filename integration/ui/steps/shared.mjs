@@ -821,6 +821,55 @@ export const shared = [
     },
   ],
   [
+    'A declines the request from B',
+    async w => {
+      await openRequests(w)
+      const list = w.page.getByRole('region', { name: 'Message requests', exact: true })
+      await list.getByRole('button', { name: 'Delete', exact: true }).first().click()
+    },
+  ],
+  // People: the page's "Search on networks" and each person's buttons.
+  ['A looks for B on the network', async w => lookFor(w)],
+  [
+    'A writes {text} to B from the people found',
+    async (w, a) => {
+      await personCard(w, w.page.getByRole('region', { name: 'People on the networks', exact: true })).getByRole('button', { name: 'Message', exact: true }).click()
+      await w.send(a.text(0))
+    },
+  ],
+  ['A asks B to be friends', async w => personAction(w, 'Add')],
+  ['A takes back the request to B', async w => personAction(w, 'Cancel request')],
+  ["A accepts B's request", async w => personAction(w, 'Accept')],
+  ["A declines B's request", async w => personAction(w, 'Decline')],
+  ['A removes B from friends', async w => personAction(w, 'Remove')],
+  ['A blocks B', async w => personAction(w, 'Block')],
+  ['A unblocks B', async w => personAction(w, 'Unblock')],
+  ['B asks A to be friends', async w => w.peer('b', 'relate', { action: 'add' })],
+  ["B accepts A's request", async w => w.peer('b', 'relate', { action: 'accept' })],
+  // Delete chat, and groups A makes.
+  ['A deletes {chat}', async (w, a) => deleteChat(w, a.chat(0), false)],
+  ['A deletes {chat} for both sides', async (w, a) => deleteChat(w, a.chat(0), true)],
+  [
+    'A makes a group {text} with B',
+    async (w, a) => {
+      await w.back()
+      await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
+      await w.entry('New group').click()
+      const dialog = w.page.getByRole('dialog', { name: 'New group', exact: true })
+      await dialog.getByRole('textbox', { name: 'Group name', exact: true }).fill(a.text(0))
+      await dialog.getByRole('checkbox', { name: w.titleOf({ kind: 'direct' }), exact: true }).check()
+      await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+      await eventually(DEFAULT, async () => ((await dialog.count()) === 0 ? true : { seen: 'the dialog is open' }), 'the group is made')
+    },
+  ],
+  [
+    'A leaves the group {text}',
+    async (w, a) => {
+      await chatMenuAction(w, { kind: 'group', name: a.text(0) }, 'Leave group')
+      await w.page.getByRole('dialog', { name: 'Leave group' }).getByRole('button', { name: 'Leave group', exact: true }).click()
+    },
+  ],
+  [
     'A logs out',
     async w => {
       await w.back()
@@ -1187,6 +1236,36 @@ export const shared = [
   ],
   ['{chat} is among A\'s message requests', async (w, a) => requests(w, a.chat(0), a.bound(), true)],
   ['{chat} is not among A\'s message requests', async (w, a) => requests(w, a.chat(0), a.bound(), false)],
+  // People: what A found and who asks are the page's; how A and B stand is
+  // the mock's record (A's view of B).
+  [
+    'B is among the people A found',
+    async (w, a) =>
+      eventually(
+        a.bound(),
+        async () => ((await personCard(w, w.page.getByRole('region', { name: 'People on the networks', exact: true })).count()) > 0 ? true : { seen: (await w.pageText()).slice(0, 300) }),
+        'B is among the people found',
+      ),
+  ],
+  ['A has asked B to be friends', async (w, a) => relationIs(w, a.bound(), 'asked', true)],
+  ['A has not asked B to be friends', async (w, a) => relationIs(w, a.bound(), 'asked', false)],
+  ["B is A's friend", async (w, a) => relationIs(w, a.bound(), 'friend', true)],
+  ["B is not A's friend", async (w, a) => relationIs(w, a.bound(), 'friend', false)],
+  ['B is blocked', async (w, a) => relationIs(w, a.bound(), 'blocked', true)],
+  ['B is not blocked', async (w, a) => relationIs(w, a.bound(), 'blocked', false)],
+  ['B is among the people asking A', async (w, a) => asking(w, a.bound(), true)],
+  ['B is not among the people asking A', async (w, a) => asking(w, a.bound(), false)],
+  [
+    '{chat} can be deleted for B too',
+    async (w, a) => {
+      await chatMenuAction(w, a.chat(0), 'Delete chat')
+      const dialog = w.page.getByRole('dialog', { name: 'Delete chat', exact: true })
+      const box = dialog.getByRole('checkbox', { name: `Also delete for ${w.titleOf(a.chat(0))}`, exact: true })
+      await eventually(a.bound(), async () => ((await box.count()) > 0 ? true : { seen: 'no "Also delete for" box' }), `${showChat(a.chat(0))} can be deleted for B too`)
+      if (await box.isChecked()) throw new Error('"Also delete for" is ticked before A ticks it')
+      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    },
+  ],
   [
     'the search lists {chat}',
     async (w, a) => {
@@ -2249,6 +2328,89 @@ const withBubbleOrNew = async (w, msgText, newText, bound) => {
   )
 }
 
+
+// --- people and Delete chat --------------------------------------------------
+
+/** The list of message requests and friend requests, in place of the chats. */
+const openRequests = async w => {
+  await w.back()
+  const list = w.page.getByRole('region', { name: 'Message requests', exact: true })
+  if ((await list.count()) > 0) return list
+  await w.page.getByRole('button', { name: /Message requests/ }).click()
+  return list
+}
+
+/** Back to the chat list from the requests, if they are open. */
+const closeRequests = async w => {
+  await w.back()
+  const close = w.page.getByRole('button', { name: 'Back to chats', exact: true })
+  if ((await close.count()) > 0) await close.first().click()
+}
+
+/** "Search on networks" for B by name. */
+const lookFor = async w => {
+  await closeRequests(w)
+  await w.page.getByRole('searchbox', { name: 'Search chats' }).fill(w.titleOf({ kind: 'direct' }))
+  await w.page.getByRole('button', { name: /^Search on networks for/ }).click()
+}
+
+/** B's card within `scope`. */
+const personCard = (w, scope) => scope.locator(`li.tg-person[aria-label="${w.titleOf({ kind: 'direct' })}"]`)
+
+/**
+ * One of B's buttons, wherever B's card is: what A found, else the friend
+ * requests, else a new search.
+ */
+const personAction = async (w, label) => {
+  const button = scope => personCard(w, scope).getByRole('button', { name: label, exact: true })
+  const found = w.page.getByRole('region', { name: 'People on the networks', exact: true })
+  if ((await button(found).count()) === 0) {
+    const asking = w.page.getByRole('region', { name: 'Friend requests', exact: true })
+    if ((await button(asking).count()) === 0 && (await w.page.getByRole('button', { name: /Message requests/ }).count()) > 0) await openRequests(w)
+    if ((await button(asking).count()) > 0) {
+      await button(asking).first().click()
+      return
+    }
+    await lookFor(w)
+  }
+  await eventually(DEFAULT, async () => ((await button(found).count()) > 0 ? true : { seen: (await w.pageText()).slice(0, 300) }), `B's ${label}`)
+  await button(found).first().click()
+}
+
+/** How A and B stand, in the mock's record. */
+const relationIs = async (w, bound, relation, is) =>
+  (is ? eventually : stays)(
+    bound,
+    async () => {
+      const person = await w.peer('elsewhere', 'person', { user: w.b })
+      return (person.relation === relation) === is ? true : { seen: person.relation }
+    },
+    `B is ${is ? '' : 'not '}${relation}`,
+  )
+
+/** Whether B's card is among the friend requests, asking A. */
+const asking = async (w, bound, is) => {
+  await w.back()
+  await (is ? eventually : stays)(
+    bound,
+    async () => {
+      const button = w.page.getByRole('button', { name: /Message requests/ })
+      if ((await button.count()) > 0) await button.first().click()
+      const card = personCard(w, w.page.getByRole('region', { name: 'Friend requests', exact: true }))
+      const there = (await card.count()) > 0 && /Asks to be friends/.test((await card.first().textContent()) ?? '')
+      return there === is ? true : { seen: (await w.pageText()).slice(0, 300) }
+    },
+    `B is ${is ? '' : 'not '}among the people asking A`,
+  )
+}
+
+/** Delete chat from the chat's menu, for both sides when `revoke`. */
+const deleteChat = async (w, chat, revoke) => {
+  await chatMenuAction(w, chat, 'Delete chat')
+  const dialog = w.page.getByRole('dialog', { name: 'Delete chat', exact: true })
+  if (revoke) await dialog.getByRole('checkbox', { name: `Also delete for ${w.titleOf(chat)}`, exact: true }).check()
+  await dialog.getByRole('button', { name: 'Delete chat', exact: true }).click()
+}
 void QUIET
 void B_USER
 void pending

@@ -9,7 +9,7 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
 import type { StoredFace } from './chatFace'
-import { Book, Card, type Member, type PeopleRequest } from './peopleState'
+import { Book, Card, type Member, type PeopleRequest } from './addressBookState'
 import { accountCall, decodeFace, invoke } from './telegram'
 
 let last: Promise<unknown> = Promise.resolve()

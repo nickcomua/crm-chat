@@ -102,6 +102,7 @@ import {
   accountIdOf,
   accountOfChat,
   canHere,
+  canInChat,
   folderTab,
   listsSlowly,
   networkName,
@@ -109,8 +110,11 @@ import {
 import { NowPlaying } from './nowPlaying'
 import * as Overlays from './overlays'
 import { hasPaste, isPasting } from './pasteLogin'
-import { PeopleState, initialPeople } from './peopleState'
-import * as People from './peopleView'
+import { AddressBookState, initialAddressBook } from './addressBookState'
+import * as AddressBook from './addressBookView'
+import * as People from './people'
+import { PeopleState, noPeople } from './people'
+import * as PeopleView from './peopleView'
 import { PlacesState, initialPlaces } from './places'
 import * as Places from './placesView'
 import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
@@ -191,7 +195,7 @@ export const Settings = Schema.Struct({
   // closed (Web Push, docs/plans/web-push.md). Not in the apps.
   notify: Schema.optional(Schema.Boolean),
   // Chats with someone joined across networks show as one row
-  // (peopleView.ts).
+  // (addressBookView.ts).
   onePerPerson: Schema.optional(Schema.Boolean),
   // The phone's address book was imported: read again while allowed.
   phoneContacts: Schema.optional(Schema.Boolean),
@@ -228,8 +232,8 @@ export const Model = Schema.Struct({
   schedule: ScheduleState,
   // Reminders and snoozed chats (later.ts).
   later: LaterState,
-  // Contacts and people joined across networks (peopleView.ts).
-  people: PeopleState,
+  // Contacts and people joined across networks (addressBookView.ts).
+  addressBook: AddressBookState,
   // Links' play and download buttons and their downloads (linkMedia.ts).
   linkMedia: LinkMediaState,
   phone: Secret,
@@ -355,6 +359,9 @@ export const Model = Schema.Struct({
   invite: Schema.Option(InviteDialog),
   // The accounts' message requests (join.ts).
   requests: Requests,
+  // People on the networks: found, asking, a chat's person, New group
+  // (people.ts).
+  people: PeopleState,
   // Temporary ids of sent messages that already got their server id.
   replacedIds: Schema.Array(Schema.String),
   // How often each account's login was renewed since the page loaded.
@@ -3384,6 +3391,8 @@ export const update = AppDef.update({
   // them (join.ts).
   ...activityHandlers,
   ...Join.joinHandlers({ openChat: openForwardTarget, loadFiles }),
+  // People on the networks (people.ts).
+  ...People.peopleHandlers({ openChat: openForwardTarget }),
   // The composer's attach menu (attachMenu.ts).
   ...Attach.attachUpdates,
   // The camera, and the files about to be sent (cameraView.ts,
@@ -3416,8 +3425,8 @@ export const update = AppDef.update({
   }),
   ...Scheduling.scheduleUpdates,
   ...Later.laterUpdates,
-  // Contacts and people joined across networks (peopleView.ts).
-  ...People.peopleUpdates({ openFace: openForwardTarget }),
+  // Contacts and people joined across networks (addressBookView.ts).
+  ...AddressBook.addressBookUpdates({ openFace: openForwardTarget }),
   // Forum topics and channel posts' comments (topics.ts).
   ...Topics.topicUpdates(threadSteps),
   // Details, "Messages from" and Deleted messages (details.ts,
@@ -4167,7 +4176,7 @@ export const update = AppDef.update({
       : viewMedia($, chatId, next.id, profile === true)
   },
   ClickedChatInfo: ($, { chatId }) =>
-    openProfile($.evolve(closedMenus), chatId),
+    People.loadPersonOfChat(openProfile($.evolve(closedMenus), chatId), chatId),
   ClosedProfile: $ => $.evolve({ profile: Option.none() }),
   ClickedProfileTab: ($, { tab }) =>
     Option.match($.model.profile, {
@@ -4479,14 +4488,29 @@ export const update = AppDef.update({
     }
     const { chatId, revoke } = model.deletingChat.value
     const next = $.evolve({ deletingChat: Option.none() })
+    const kind = model.accounts
+      .flatMap(account => account.chats)
+      .find(chat => chat.id === chatId)?.kind
+    // Delete chat leaves a group where the network has it; elsewhere a
+    // network that makes groups (`groupAdmin`) leaves one so.
+    const leave =
+      kind === 'Group' &&
+      !revoke &&
+      !canInChat(model, chatId, 'deleteChat') &&
+      canInChat(model, chatId, 'groupAdmin')
     return model.fixturePreview || model.selectedAccountId === ''
       ? removeChat(next, model.selectedAccountId, chatId)
       : next.run(
-          Commands.DeleteChat.make({
-            accountId: model.selectedAccountId,
-            chatId,
-            revoke,
-          }),
+          leave
+            ? People.LeaveGroup.make({
+                accountId: model.selectedAccountId,
+                chatId,
+              })
+            : Commands.DeleteChat.make({
+                accountId: model.selectedAccountId,
+                chatId,
+                revoke,
+              }),
         )
   },
   DeletedChat: ($, { accountId, chatId }) => removeChat($, accountId, chatId),
@@ -4578,6 +4602,7 @@ export const update = AppDef.update({
           .pipe(step => registerPush(step, accounts))
           // A restored account's message requests are asked for too.
           .pipe(Join.startRequests)
+          .pipe(People.startAsking)
       )
     }
     if (
@@ -4706,15 +4731,17 @@ export const update = AppDef.update({
   },
   SucceededRefresh: ($, { account, faces }) =>
     loadFiles(
-      Join.startRequests(
-        $.evolve({
-          accounts: Array.map(current =>
-            current.id === account.id ? account : current,
-          ),
-          status: 'Ready',
-          faces: current =>
-            faces === undefined ? current : mergeFaces(current, faces),
-        }),
+      People.startAsking(
+        Join.startRequests(
+          $.evolve({
+            accounts: Array.map(current =>
+              current.id === account.id ? account : current,
+            ),
+            status: 'Ready',
+            faces: current =>
+              faces === undefined ? current : mergeFaces(current, faces),
+          }),
+        ),
       ),
       account.id,
       avatarFiles(faces ?? []),
@@ -6047,7 +6074,7 @@ export const initialModel: Model = {
   linkMedia: initialLinkMedia,
   schedule: initialSchedule,
   later: initialLater,
-  people: initialPeople,
+  addressBook: initialAddressBook,
   phone: Redacted.make(''),
   countryIso: defaultCountryIso,
   countryOpen: false,
@@ -6096,6 +6123,7 @@ export const initialModel: Model = {
   membership: {},
   invite: Option.none(),
   requests: noRequests,
+  people: noPeople,
   replacedIds: [],
   connection: {},
   trouble: {},
@@ -6255,7 +6283,7 @@ export const backMessage = (model: Model): Option.Option<Message> => {
     Polls.pollBack(model),
     Places.placesBack(model),
     Contacts.contactsBack(model),
-    People.peopleBack(model),
+    AddressBook.addressBookBack(model),
     Scheduling.scheduleBack(model),
   ])
   if (Option.isSome(ownBack)) {
@@ -6276,6 +6304,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   }
   if (Option.isSome(model.deletingChat)) {
     return Option.some(Message.ClosedDeleteChatDialog())
+  }
+  if (Option.isSome(model.people.newGroup)) {
+    return Option.some(Message.ClosedNewGroup())
   }
   if (Option.isSome(model.invite)) {
     return Option.some(Message.ClosedInvite())
@@ -6409,6 +6440,7 @@ export const view = (h: Html.H<Message>, model: Model) =>
             Overlays.chatMenu(model, h),
             Overlays.deleteDialog(model, h),
             Overlays.deleteChatDialog(model, h),
+            PeopleView.newGroupDialog(model, h),
             Forward.forwardPicker(model, h),
             Forward.forwardTray(model, h),
             Overlays.packDialog(model, h),
@@ -6435,7 +6467,7 @@ export const view = (h: Html.H<Message>, model: Model) =>
             Scheduling.scheduledList(model, h),
             Scheduling.schedulePicker(model, h),
             Later.laterList(model, h),
-            People.contactsPanel(model, h),
+            AddressBook.contactsPanel(model, h),
             Later.laterPicker(model, h),
           ]),
       // The player sits outside the thread, so playback survives scrolling.
@@ -6811,7 +6843,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...backgroundDownloads(model),
     ...firstLoadPopup(model),
     ...Later.laterSubscriptions(model),
-    ...People.peopleSubscriptions(model),
+    ...AddressBook.addressBookSubscriptions(model),
     HtmlSubscription.onConnectivity(online =>
       Message.ChangedConnectivity({ online }),
     ),

@@ -4,7 +4,7 @@ Feature: Contacts on this device, and finding them on a network
   which only the phone itself can show) and stay on this device. A network
   is asked which of them it has only while its switch in Settings →
   Contacts is on, which it is not at first. Joining one person across
-  networks needs accounts on two networks: web/src/people.test.ts and
+  networks needs accounts on two networks: web/src/addressBook.test.ts and
   crates/share's tests cover it.
 
   Background:

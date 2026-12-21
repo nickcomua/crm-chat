@@ -21,3 +21,10 @@ Feature: Message requests
     And the chat with B is not among A's message requests
     When A sends "accepted" to the chat with B
     Then B receives "accepted"
+
+  Scenario: Declining a request takes it away
+    Given B sends "decline me"
+    And the chat with B is among A's message requests
+    When A declines the request from B
+    Then the chat with B is not among A's message requests
+    And the chat with B is not in the chat list

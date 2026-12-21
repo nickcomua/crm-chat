@@ -1,4 +1,4 @@
-// The person's contacts in the UI half (web/src/peopleView.ts): the shared
+// The person's contacts in the UI half (web/src/addressBookView.ts): the shared
 // sentences of scenarios/match-contacts.feature (spread into shared.mjs's
 // bindings) and the UI-only ones of scenarios/ui-only/contacts.feature.
 // Contacts come in as a .vcf file through Settings → Contacts' own file

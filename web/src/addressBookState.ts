@@ -3,8 +3,8 @@
  * (docs/plans/people.md): what the shell keeps of them (crates/share's
  * `people`, as `Book`), the page's own state, its messages, and the pure
  * rules of the chat list's "One row per person". Schemas and pure
- * functions only; the views, updates and Commands are in `peopleView.ts`,
- * the calls in `peopleCalls.ts`.
+ * functions only; the views, updates and Commands are in `addressBookView.ts`,
+ * the calls in `addressBookCalls.ts`.
  */
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -137,7 +137,7 @@ export type PeopleRequest = typeof PeopleRequest.Type
 export const PhoneBook = Schema.Literals(['Off', 'Asking', 'On', 'Refused'])
 export type PhoneBook = typeof PhoneBook.Type
 
-export const PeopleState = Schema.Struct({
+export const AddressBookState = Schema.Struct({
   book: Book,
   // The book was read once since the page started.
   loaded: Schema.Boolean,
@@ -152,9 +152,9 @@ export const PeopleState = Schema.Struct({
   // A filter typed in the Contacts panel.
   query: Schema.String,
 })
-export type PeopleState = typeof PeopleState.Type
+export type AddressBookState = typeof AddressBookState.Type
 
-export const initialPeople: PeopleState = {
+export const initialAddressBook: AddressBookState = {
   book: emptyBook,
   loaded: false,
   open: false,
@@ -165,7 +165,7 @@ export const initialPeople: PeopleState = {
   query: '',
 }
 
-export const peopleMessages = {
+export const addressBookMessages = {
   // The Contacts panel, from the main menu.
   ClickedContacts: {},
   ClosedContacts: {},
