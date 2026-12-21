@@ -47,6 +47,8 @@ class OpenArgs {
   lateinit var title: String
   lateinit var url: String
   lateinit var sites: List<String>
+  /** `Set-Cookie` lines of the browser an account logs in again from. */
+  var cookies: List<String> = emptyList()
 }
 
 @InvokeArg
@@ -268,6 +270,7 @@ class LoginPlugin(activity: Activity) : Plugin(activity) {
     }
     logins[args.label] = Login(owner, dialog, webView, cookies)
     dialog.show()
+    args.cookies.forEach { cookies.setCookie(args.url, it) }
     webView.loadUrl(args.url)
   }
 

@@ -2069,19 +2069,23 @@ export const pollAccount = async (id: string): Promise<AuthResult> =>
  * `method` picks the way in where the network has more than one (Discord's
  * QR code or its login window); without it the shell begins the network's
  * first.
+ *
+ * `again` is the account whose person logs in again: Messenger and Instagram
+ * then open their page in the browser that account used, and take no other
+ * person's login from it.
  */
 export const beginNetworkLogin = async (
   network: Exclude<Network, 'telegram'>,
   id: string,
   method?: LoginMethod,
+  again?: string,
 ): Promise<AuthResult> => {
   accountNetworks.set(id, network)
   return decodeAuth(
-    await accountCall(
-      id,
-      'begin_login',
-      method === undefined ? {} : { method: { _tag: method } },
-    ),
+    await accountCall(id, 'begin_login', {
+      ...(method !== undefined && { method: { _tag: method } }),
+      ...(again !== undefined && { again }),
+    }),
   )
 }
 

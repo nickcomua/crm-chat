@@ -10,6 +10,8 @@
 //! read another window's cookies, so it is a WebView of the app's own, over
 //! the page (`LoginPlugin.kt`); this module is its only caller.
 
+use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
@@ -55,6 +57,55 @@ impl LoginPage {
     }
 }
 
+/// The browser of an account whose person logs in again: Meta knows it by
+/// these cookies, and a login from a browser it does not know is one more
+/// thing for it to check. Only for that account: `user` must be who logs in.
+pub(crate) struct Device {
+    pub user: String,
+    pub cookies: Vec<Cookie<'static>>,
+}
+
+/// By login window (its label), whom the login is for.
+static FOR_USER: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+impl LoginPage {
+    /// Opens an account's login, from `device` when the person logs in again.
+    pub(crate) fn open(
+        &self,
+        app: &tauri::AppHandle,
+        id: &str,
+        device: Option<Device>,
+    ) -> Result<(), String> {
+        let (user, cookies) = device.map_or((None, Vec::new()), |device| {
+            (Some(device.user), device.cookies)
+        });
+        self.expect(id, user);
+        LoginWindow::open(app, self, id, cookies)
+    }
+
+    /// Notes whom the login of account `id` is for; `None`: anyone.
+    fn expect(&self, id: &str, user: Option<String>) {
+        let mut all = FOR_USER.lock().unwrap_or_else(PoisonError::into_inner);
+        match user {
+            Some(user) => all.insert(self.label(id), user),
+            None => all.remove(&self.label(id)),
+        };
+    }
+
+    /// Refuses the login of `user` where another account's was asked for: it
+    /// came from that account's browser.
+    pub(crate) fn is_for(&self, id: &str, user: &str) -> Result<(), String> {
+        let all = FOR_USER.lock().unwrap_or_else(PoisonError::into_inner);
+        match all.get(&self.label(id)) {
+            Some(expected) if expected != user => Err(
+                "That is another account than the one to log in again. Use Add account for it."
+                    .to_owned(),
+            ),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// Asks the window's page. `None` when it does not answer, as it may not
 /// between two pages: the next poll asks again.
 pub(crate) fn ask<T: DeserializeOwned>(
@@ -93,21 +144,35 @@ mod shell {
             app: &tauri::AppHandle,
             login: &LoginPage,
             id: &str,
+            cookies: Vec<Cookie<'static>>,
         ) -> Result<(), String> {
             if let Some(Self(window)) = Self::get(app, login, id)? {
                 let _ = window.set_focus();
                 return Ok(());
             }
-            let page = login.page.parse().expect("a fixed URL parses");
-            WebviewWindowBuilder::new(app, login.label(id), WebviewUrl::External(page))
-                .title(login.title)
-                .inner_size(480.0, 760.0)
-                .devtools(false)
-                // Each account logs in from a clean browser.
-                .incognito(true)
-                .build()
-                .map(|_| ())
-                .map_err(text)
+            let page: Url = login.page.parse().expect("a fixed URL parses");
+            // Cookies are set before the first request.
+            let first = if cookies.is_empty() {
+                page.clone()
+            } else {
+                "about:blank".parse().expect("a fixed URL parses")
+            };
+            let window =
+                WebviewWindowBuilder::new(app, login.label(id), WebviewUrl::External(first))
+                    .title(login.title)
+                    .inner_size(480.0, 760.0)
+                    .devtools(false)
+                    // Each account logs in from a clean browser.
+                    .incognito(true)
+                    .build()
+                    .map_err(text)?;
+            if cookies.is_empty() {
+                return Ok(());
+            }
+            for cookie in cookies {
+                window.set_cookie(cookie).map_err(text)?;
+            }
+            window.navigate(page).map_err(text)
         }
 
         /// An account's login window, while it is open.
@@ -212,6 +277,7 @@ mod shell {
             app: &tauri::AppHandle,
             login: &LoginPage,
             id: &str,
+            cookies: Vec<Cookie<'static>>,
         ) -> Result<(), String> {
             run(
                 app,
@@ -221,6 +287,7 @@ mod shell {
                     "title": login.title,
                     "url": login.page,
                     "sites": login.sites,
+                    "cookies": cookies.iter().map(ToString::to_string).collect::<Vec<_>>(),
                 }),
             )
         }

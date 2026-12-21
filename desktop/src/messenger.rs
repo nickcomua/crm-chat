@@ -42,8 +42,12 @@ pub(crate) fn accounts_at(root: std::path::PathBuf) -> Arc<Accounts> {
 }
 
 /// Opens Facebook's login page in a window (`messenger_login.rs`).
-fn begin(app: &tauri::AppHandle, id: &str) -> Result<crm_chat_core::AuthStep, String> {
-    crate::messenger_login::begin(app, id)
+fn begin(
+    app: &tauri::AppHandle,
+    id: &str,
+    again: Option<&str>,
+) -> Result<crm_chat_core::AuthStep, String> {
+    crate::messenger_login::begin(app, &*accounts(app)?, id, again)
 }
 
 async fn poll(app: &tauri::AppHandle, id: &str) -> Result<crm_chat_core::AuthStep, String> {
@@ -61,8 +65,9 @@ pub(crate) async fn messenger_restore(
 pub(crate) async fn messenger_begin_login(
     app: tauri::AppHandle,
     id: String,
+    again: Option<String>,
 ) -> Result<crm_chat_core::AuthStep, String> {
-    on_heap(async move { begin(&app, &id) }).await
+    on_heap(async move { begin(&app, &id, again.as_deref()) }).await
 }
 
 #[tauri::command]

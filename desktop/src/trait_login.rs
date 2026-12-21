@@ -118,7 +118,7 @@ pub(crate) async fn begin(
     let step = network.begin_login(id, method).await?;
     if window && matches!(step, AuthStep::Window { .. }) {
         let page = page(name).ok_or_else(|| Error::new("this network has no login window"))?;
-        LoginWindow::open(app, page, id).map_err(Error::new)?;
+        page.open(app, id, None).map_err(Error::new)?;
     }
     Ok(step)
 }
