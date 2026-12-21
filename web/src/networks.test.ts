@@ -627,7 +627,9 @@ describe('Add account', () => {
         .expect(HtmlLocator.role('img', { name: 'Signal login QR code' }))
         .toExist()
         .expect(HtmlLocator.role('region', { name: 'Signal login' }))
-        .toHaveText(/Experimental: not yet tested.*Linked devices.*only new ones/)
+        .toHaveText(
+          /Experimental: not yet tested.*Linked devices.*only new ones/,
+        )
       const messages = yield* HtmlScene.make(App, {})
       messages
         .given(at('googlemessages'))

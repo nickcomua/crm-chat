@@ -192,8 +192,9 @@ async fn the_chats_and_threads_come_and_the_login_is_kept() {
     fake.had(said("space-2", "t1", "t2", "ann", 21, "Beans"));
     fake.thread("t1");
     let setup = Setup::online(fake).await;
-    let ann = setup.row("dm-1", |row| row.title == "Ann").await;
-    assert_eq!(ann.text, "hi you");
+    setup
+        .row("dm-1", |row| row.title == "Ann" && row.text == "hi you")
+        .await;
     let all = setup.held("dm-1", |all| all.len() == 2).await;
     assert!(all[0].outgoing && !all[1].outgoing);
     let all = setup.held("space-2", |all| all.len() == 2).await;

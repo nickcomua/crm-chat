@@ -424,7 +424,11 @@ impl Fake {
         let first = {
             let mut world = self.world();
             let token = pblite::read_bytes(at(&body, &[1, 6]));
-            if token != world.token || (world.keys.is_some() && !world.paired) {
+            // The token from before the pairing still opens the poll that waits
+            // for it.
+            let before = vec![world.tokens.saturating_sub(1); 8];
+            let known = token == world.token || token == before;
+            if !known || (world.keys.is_some() && !world.paired) {
                 None
             } else {
                 world.poll = Some(sender);

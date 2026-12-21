@@ -461,6 +461,12 @@ impl Phone {
             return None;
         }
         lock(&self.taken).push(pblite::read_text(at(incoming, &[1])));
+        // Whatever its kind: one replayed item too many taken as new changes
+        // nothing, a new one taken as old would be lost.
+        let old = self
+            .skip
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .is_ok();
         let data = pblite::read_bytes(at(incoming, &[12]));
         match pblite::read_int(at(incoming, &[2])) {
             PAIRING => {
@@ -469,22 +475,18 @@ impl Phone {
             }
             FROM_PHONE => {
                 let response = wire::Response::decode(&data[..]).ok()?;
-                self.answered(response).await
+                self.answered(response, old).await
             }
             _ => None,
         }
     }
 
-    async fn answered(&self, response: wire::Response) -> Option<End> {
+    async fn answered(&self, response: wire::Response, old: bool) -> Option<End> {
         if let Some(waiting) = lock(&self.waiting).remove(&response.request) {
             self.heard();
             let _ = waiting.send(response);
             return None;
         }
-        let old = self
-            .skip
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
-            .is_ok();
         if response.action != Action::Updates as i32 || response.sealed.is_empty() {
             return None;
         }
@@ -683,9 +685,6 @@ impl Phone {
         }
         let hub = &self.hub;
         let known = hub.find_message(&chat, &id)?;
-        if old && known.is_some() {
-            return Ok(());
-        }
         let status = text.status.as_ref().map_or(0, |status| status.status);
         let state = convert::state(status);
         match state {

@@ -359,7 +359,7 @@ impl Fake {
     async fn poll(&self, stream: &mut TcpStream, ask: &Ask) {
         let session = ask.query("SID").unwrap();
         let (sender, mut receiver) = mpsc::unbounded_channel();
-        let head = {
+        let head = 'head: {
             let mut world = self.world();
             if session == "null" {
                 assert_eq!(
@@ -368,16 +368,18 @@ impl Fake {
                 );
                 world.pinged = false;
             } else if session != format!("s{}", world.sessions) {
-                drop(world);
-                return answer(stream, 400, "", b"Unknown SID").await;
+                break 'head None;
             } else {
                 assert!(world.pinged, "events come once someone is there");
             }
             world.channel = Some(sender);
-            format!(
+            Some(format!(
                 "x-http-initial-response: [[0,[\"c\",\"s{}\",\"\",8]]]\r\n",
                 world.sessions
-            )
+            ))
+        };
+        let Some(head) = head else {
+            return answer(stream, 400, "", b"Unknown SID").await;
         };
         let head = format!("HTTP/1.1 200 OK\r\nconnection: close\r\n{head}\r\n");
         let _ = stream.write_all(head.as_bytes()).await;
