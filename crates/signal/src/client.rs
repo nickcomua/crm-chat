@@ -32,6 +32,7 @@ use presage::libsignal_service::proto::{
     GroupContextV2, ReceiptMessage, SyncMessage, TypingMessage,
 };
 use presage::libsignal_service::protocol::{Aci, ServiceId};
+use presage::libsignal_service::provisioning::ProvisioningError;
 use presage::libsignal_service::sender::AttachmentSpec;
 use presage::manager::Registered;
 use presage::model::messages::Received;
@@ -52,7 +53,7 @@ const STORE: &str = "signal.db";
 const DEVICE: &str = "CRM Chat";
 /// Unoptimised ML-KEM overflows a thread's usual 2 MB.
 const STACK: usize = 32 * 1024 * 1024;
-/// Signal closes a waiting QR code after a while; a new one is shown this
+/// Signal closes a waiting QR code after 90 seconds; a new one is shown this
 /// many times.
 const CODES: usize = 10;
 /// Signal's own limit for a file.
@@ -125,6 +126,43 @@ fn say(error: &SignalError) -> Error {
     }
 }
 
+/// Whether a code only ran out: Signal closed the connection it waits on,
+/// and nobody had scanned it.
+fn ran_out(error: &SignalError) -> bool {
+    matches!(
+        error,
+        SignalError::NoProvisioningMessageReceived
+            | SignalError::ProvisioningError(
+                ProvisioningError::MissingMessage | ProvisioningError::WsClosing
+            )
+    )
+}
+
+/// Why linking failed, as the login shows it.
+fn not_linked(error: &SignalError) -> Error {
+    let service = match error {
+        SignalError::ServiceError(error)
+        | SignalError::ProvisioningError(ProvisioningError::ServiceError(error)) => error,
+        _ => return say(error),
+    };
+    match service {
+        ServiceError::DeviceLimitReached { .. } => Error::new(
+            "This account has as many linked devices as Signal allows. Unlink one on your phone first",
+        ),
+        ServiceError::RateLimitExceeded { .. } => {
+            Error::new("Signal allows no more linking for now. Wait a while before the next try")
+        }
+        ServiceError::SendError { .. }
+        | ServiceError::IO(_)
+        | ServiceError::Timeout { .. }
+        | ServiceError::WsError(_)
+        | ServiceError::WsClosing { .. } => {
+            Error::new("Signal cannot be reached. Check the connection, then try again")
+        }
+        _ => Error::new(format!("Signal did not link this device: {service}")),
+    }
+}
+
 fn unlinked(error: &SignalError) -> bool {
     matches!(
         error,
@@ -161,7 +199,6 @@ fn gone<T>(_: T) -> Error {
 
 async fn link(dir: PathBuf, desk: LoginDesk) -> Result<Identity> {
     let store = SignalStore::open(&dir.join(STORE)).map_err(|e| Error::new(e.to_string()))?;
-    let mut last = None;
     for _ in 0..CODES {
         let (sender, link) = futures::channel::oneshot::channel();
         let linking = Box::pin(Manager::link_secondary_device(
@@ -195,15 +232,13 @@ async fn link(dir: PathBuf, desk: LoginDesk) -> Result<Identity> {
                     me: me.to_string(),
                 });
             }
-            // The code ran out before it was scanned: the next one.
-            Err(error) if shown => last = Some(error),
-            Err(error) => return Err(say(&error)),
+            // The next code. Any other failure is said: a phone that did scan
+            // must not be shown a new code without a word.
+            Err(error) if shown && ran_out(&error) => {}
+            Err(error) => return Err(not_linked(&error)),
         }
     }
-    Err(last.map_or_else(
-        || Error::new("The code was not scanned"),
-        |error| say(&error),
-    ))
+    Err(Error::new("The code was not scanned. Try again"))
 }
 
 #[async_trait]
@@ -1107,4 +1142,33 @@ fn decode(text: &str) -> Option<Vec<u8>> {
 fn encode(bytes: &[u8]) -> String {
     use base64::Engine;
     BASE64.encode(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_code_that_ran_out_is_followed_by_another() {
+        assert!(ran_out(&SignalError::NoProvisioningMessageReceived));
+        assert!(ran_out(&ProvisioningError::MissingMessage.into()));
+        let limit = || ServiceError::DeviceLimitReached { current: 6, max: 6 };
+        for error in [
+            SignalError::from(limit()),
+            ProvisioningError::ServiceError(limit()).into(),
+        ] {
+            assert!(!ran_out(&error));
+            assert_eq!(
+                not_linked(&error).to_string(),
+                "This account has as many linked devices as Signal allows. Unlink one on your phone first"
+            );
+        }
+        let offline = ProvisioningError::ServiceError(ServiceError::SendError {
+            reason: "dns".to_owned(),
+        });
+        assert_eq!(
+            not_linked(&offline.into()).to_string(),
+            "Signal cannot be reached. Check the connection, then try again"
+        );
+    }
 }

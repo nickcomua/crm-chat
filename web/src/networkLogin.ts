@@ -80,15 +80,44 @@ const whatsappLogin = codeLogin({
 })
 
 /** Signal: linked as WhatsApp is. Only what is sent from then on comes here. */
-const signalLogin = codeLogin({
+const signalCode = codeLogin({
   app: 'Signal',
   steps: [
     'Open Signal on your phone',
     'Go to Settings → Linked devices → Link a new device',
     'Point your phone at this screen, and choose not to transfer messages',
   ],
-  note: 'Older messages stay on your phone: only new ones appear here.',
+  note: 'Older messages stay on your phone: only new ones appear here. A code lasts 90 seconds, then a new one comes by itself.',
 })
+
+/**
+ * The same in the Android app, most likely on the phone that has Signal.
+ * Signal takes the code from its camera only: the code's link, opened on the
+ * phone, just says to scan (its DeviceProvisioningActivity), and its scanner
+ * reads no saved picture. So the code has to get onto another screen.
+ */
+const signalCodeOnPhone = codeLogin({
+  app: 'Signal',
+  steps: [
+    'If Signal is on another phone, scan this code there: Settings → Linked devices → Link a new device',
+    'If it is on this phone, take a second device with a camera: a phone, a tablet or a laptop',
+    'Find Link a new device in Signal first, then come back here for a fresh code',
+    'Photograph this code with the second device, and scan that photo with Signal within 90 seconds',
+    'Choose not to transfer messages, and come straight back here',
+  ],
+  note: 'Signal cannot scan the screen it is on, and takes no link or saved picture. Older messages stay on your phone: only new ones appear here.',
+})
+
+/** Signal's code; once linking has failed, a way to begin again. */
+const signalLogin: LoginView = (model, h) =>
+  model.error === ''
+    ? (model.androidApp ? signalCodeOnPhone : signalCode)(model, h)
+    : h.button
+        .class(primaryClass)
+        .attrs({ type: 'button' })
+        .disabled(model.status === 'Busy')
+        .on('click', Message.ClickedNetwork({ network: 'signal' }))
+        .children('Try again')
 
 /** Google Messages: this app becomes one of the phone's paired computers. */
 const googleMessagesLogin = codeLogin({

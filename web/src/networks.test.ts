@@ -648,6 +648,29 @@ describe('Add account', () => {
         .toHaveText(
           /Experimental: not yet tested.*Linked devices.*only new ones/,
         )
+      // Signal cannot scan the screen of the phone it is on.
+      const phone = yield* HtmlScene.make(App, {})
+      phone
+        .given(UiStruct.evolve(at('signal'), { androidApp: () => true }))
+        .expect(HtmlLocator.role('img', { name: 'Signal login QR code' }))
+        .toExist()
+        .expect(HtmlLocator.role('region', { name: 'Signal login' }))
+        .toHaveText(/Photograph this code.*takes no link or saved picture/)
+      const failed = yield* HtmlScene.make(App, {})
+      failed
+        .given(
+          UiStruct.evolve(at('signal'), { error: () => 'No more devices' }),
+        )
+        .expect(HtmlLocator.role('img', { name: 'Signal login QR code' }))
+        .toBeAbsent()
+        .click(HtmlLocator.role('button', { name: 'Try again' }))
+        .resolve(
+          BeginNetworkLogin,
+          Message.FailedAuthenticate({ error: 'Still none', sourceId: '' }),
+        )
+        .resolve(Disconnect, Message.CompletedDisconnect())
+        .expect(HtmlLocator.role('alert'))
+        .toHaveText(/Still none/)
       const messages = yield* HtmlScene.make(App, {})
       messages
         .given(at('googlemessages'))

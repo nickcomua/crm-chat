@@ -71,6 +71,9 @@ pub struct Accounts<P> {
     root: PathBuf,
     live: Mutex<HashMap<String, Arc<Live>>>,
     logins: Mutex<HashMap<String, Login>>,
+    /// Why logins failed, by the id each had. The page goes on asking until
+    /// the person starts anew, and has to hear the same reason each time.
+    failed: Mutex<HashMap<String, Error>>,
     /// The logins that renewed an account here, by the id each had.
     renewed: Mutex<HashMap<String, String>>,
     /// Opening, logging in and out happen one at a time.
@@ -183,6 +186,7 @@ impl<P: Protocol> Accounts<P> {
             root: root.into(),
             live: Mutex::default(),
             logins: Mutex::default(),
+            failed: Mutex::default(),
             renewed: Mutex::default(),
             gate: tokio::sync::Mutex::default(),
         }
@@ -422,6 +426,7 @@ impl<P: Protocol> Accounts<P> {
     pub async fn logout(&self, id: &str) -> Result<()> {
         let dir = self.dir(id)?;
         let _gate = self.gate.lock().await;
+        lock(&self.failed).remove(id);
         if let Some(login) = lock(&self.logins).remove(id) {
             login.task.abort();
         }
@@ -457,6 +462,7 @@ impl<P: Protocol> Accounts<P> {
             earlier.task.abort();
         }
         lock(&self.renewed).remove(id);
+        lock(&self.failed).remove(id);
         // What an unfinished login left is of no use.
         let _ = std::fs::remove_dir_all(&dir);
         files::private_dir(&dir)?;
@@ -490,6 +496,9 @@ impl<P: Protocol> Accounts<P> {
         let done = {
             let mut logins = lock(&self.logins);
             let Some(login) = logins.get(id) else {
+                if let Some(why) = lock(&self.failed).get(id) {
+                    return Err(why.clone());
+                }
                 return if self.protocol.login_page().is_some() {
                     Ok(AuthStep::Window { id: id.to_owned() })
                 } else {
@@ -516,8 +525,15 @@ impl<P: Protocol> Accounts<P> {
         let identity = login
             .task
             .await
-            .map_err(|_| Error::new("The login stopped. Start it again"))??;
-        self.finish(id, &identity).await
+            .unwrap_or_else(|_| Err(Error::new("The login stopped. Start it again")));
+        let finished = match identity {
+            Ok(identity) => self.finish(id, &identity).await,
+            Err(error) => Err(error),
+        };
+        if let Err(why) = &finished {
+            lock(&self.failed).insert(id.to_owned(), why.clone());
+        }
+        finished
     }
 
     /// The session is saved: the account opens, or the one of the same user

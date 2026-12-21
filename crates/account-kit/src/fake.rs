@@ -76,7 +76,7 @@ impl Server {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Sends fail while on.
+    /// Sends and logins fail while on.
     pub fn refuse(&self, on: bool) {
         self.world().refuse = on;
     }
@@ -167,6 +167,9 @@ impl Protocol for Fake {
     async fn login(&self, _method: LoginMethod, desk: LoginDesk) -> Result<Identity> {
         desk.qr("fake:scan-me");
         loop {
+            if self.0.world().refuse {
+                return Err(Error::new("Too many devices"));
+            }
             if self.0.world().approved {
                 return Ok(Identity {
                     title: "New".into(),
