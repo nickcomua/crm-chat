@@ -86,9 +86,19 @@ loader that is needed.
 The WebM container is read and written by our own `webm.rs`. The browser
 build has none of these: it has Telegram only, which takes its own stickers.
 
+**Size** (desktop, aarch64, 2026-12-21): the binary grew from 111.3 to 124.4 MB,
+30.1 to 33.2 MB compressed. Code is 7.7 MB of it, the rest mostly symbols.
+The libraries and `crates/stickers` are the small part. 4.8 MB is Telegram's
+`Network` implementation: the desktop app did not use it before, so it was left
+out, and now it stands beside the older `telegram_*` commands. One copy goes
+when those commands go through the dispatcher. The APK is not measured.
+
 ## Tests
 
 - `crates/share/tests/across.rs`: two mock networks, each kind across.
 - `crates/stickers/tests/convert.rs`: each conversion on real sample files.
 - `scenarios/ui-only/sharing.feature`: the app with two mocks.
+- `integration/networks/examples/across.rs`: live, between two test accounts on
+  two networks. All kinds passed between Telegram and WhatsApp, both ways
+  (2026-12-21). Take both `live-*.lock`s first.
 - `web/src/forward.test.ts`, `web/src/stickerShelf.test.ts`.
