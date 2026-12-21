@@ -5,6 +5,8 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+// First, as in the app: later.ts and main.ts import each other.
+import './main'
 import { LiveEvent, type StoredFace } from './chatFace'
 import {
   ChangeLater,
@@ -16,7 +18,16 @@ import {
   readyTimes,
 } from './later'
 import { type Reminder, type Snooze, initialLater } from './laterState'
-import { App, Message, type Model, backMessage, initialModel } from './main'
+import {
+  App,
+  BeginLogin,
+  LoadPresence,
+  MarkRead,
+  Message,
+  type Model,
+  backMessage,
+  initialModel,
+} from './main'
 
 // Saturday, December 12, 2026, 10:20 local time.
 const NOW = new Date(2026, 11, 12, 10, 20)
@@ -92,6 +103,12 @@ const withLater = (later: Partial<Model['later']>): Model =>
     later: { ...initialLater, readAt: now, ...later },
   })
 
+const quiet = Message.CompletedQuietly()
+const nothing = Message.LoadedLater({
+  later: { reminders: [], snoozes: [] },
+  now,
+})
+
 const pendingArgs = (
   s: {
     readonly pending: ReadonlyArray<{
@@ -154,8 +171,11 @@ test("only someone else's newer message brings a snoozed chat back", () => {
 test('a chat is snoozed from its menu until a new message, on any network', () => {
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, {})
-    s.given(base)
-      .send(Message.OpenedChatMenu({ chatId: 'a:1', x: 10, y: 10 }))
+    s.given(
+      UiStruct.evolve(base, {
+        chatMenu: () => Option.some({ chatId: 'a:1', x: 10, y: 10 }),
+      }),
+    )
       .click(HtmlLocator.role('menuitem', { name: 'Snooze' }))
       .expect(HtmlLocator.role('dialog', { name: 'Snooze chat' }))
       .toExist()
@@ -183,7 +203,7 @@ test('a chat is snoozed from its menu until a new message, on any network', () =
       .expect(HtmlLocator.role('listitem'))
       .toHaveText(/Bob/)
       // A search finds it all the same.
-      .send(Message.UpdatedQuery({ value: 'ann' }))
+      .given(model => UiStruct.evolve(model, { query: () => 'ann' }))
       .expect(HtmlLocator.role('listitem'))
       .toHaveText(/Ann/)
   }).pipe(Effect.scoped, Effect.runSync)
@@ -309,13 +329,23 @@ test('a due reminder shows over the list; opening it goes to its message and end
       .toHaveText(/Due today at 10:19/)
       .expect(HtmlLocator.role('listitem', { name: 'Reminder: Bob' }))
       .toHaveText(/Today at 11:20/)
-      .send(Message.ClickedReminder({ id: 'r1' }))
+  }).pipe(Effect.scoped, Effect.runSync)
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(
+      withLater({
+        reminders: [reminder({ messageId: 'm1', at: now - 60, fired: true })],
+      }),
+    ).send(Message.ClickedReminder({ id: 'r1' }))
     expect(s.model.later.listOpen).toBe(false)
     expect(Option.getOrUndefined(s.model.maybeOpenChatId)).toBe('a:1')
     expect(Option.getOrUndefined(s.model.jump)?.messageId).toBe('m1')
     expect(pendingArgs(s, 'ChangeLater')).toEqual([
       { change: { _tag: 'Forget', id: 'r1' } },
     ])
+    s.resolve(LoadPresence, quiet)
+      .resolve(MarkRead, quiet)
+      .resolve(ChangeLater, nothing)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -334,6 +364,9 @@ test('a clicked notification waits until the reminders are read', () => {
     expect(pendingArgs(s, 'ChangeLater')).toEqual([
       { change: { _tag: 'Forget', id: 'r1' } },
     ])
+    s.resolve(LoadPresence, quiet)
+      .resolve(MarkRead, quiet)
+      .resolve(ChangeLater, nothing)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -346,6 +379,7 @@ test('logging out forgets what the account had put off', () => {
     expect(pendingArgs(s, 'ChangeLater')).toEqual([
       { change: { _tag: 'LoggedOut', account: 'a' } },
     ])
+    s.resolve(ChangeLater, nothing).resolve(BeginLogin, quiet)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

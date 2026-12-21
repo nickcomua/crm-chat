@@ -650,7 +650,10 @@ export const dueRow = (model: Model, h: Html.H<Message>) => {
         .class(
           'tg-due mx-2 flex cursor-pointer items-center gap-3 rounded-xl border-0 bg-tg-hover px-3 py-2 text-left text-tg-text',
         )
-        .attrs({ type: 'button' })
+        .attrs({
+          type: 'button',
+          'aria-label': count === 1 ? 'Reminder due' : `${count} reminders due`,
+        })
         .on('click', Message.ClickedLaterList())
         .children(
           h.span.class('flex text-tg-primary').children(timerIcon(h)),
