@@ -358,6 +358,7 @@ describe('Add account', () => {
       const s = yield* HtmlScene.make(App, {})
       s.given(adding(false))
         .click(HtmlLocator.role('button', { name: 'Menu' }))
+        .click(HtmlLocator.role('button', { name: 'Accounts' }))
         .click(HtmlLocator.role('button', { name: 'Add account' }))
         .expect(HtmlLocator.role('region', { name: 'Add account' }))
         .toExist()
@@ -388,6 +389,7 @@ describe('Add account', () => {
       const s = yield* HtmlScene.make(App, {})
       s.given(adding(true))
         .click(HtmlLocator.role('button', { name: 'Menu' }))
+        .click(HtmlLocator.role('button', { name: 'Accounts' }))
         .click(HtmlLocator.role('button', { name: 'Add account' }))
         .expect(HtmlLocator.role('button', { name: 'WhatsApp' }))
         .toHaveText('WhatsApp')
@@ -594,6 +596,7 @@ describe('Add account', () => {
       const s = yield* HtmlScene.make(App, {})
       s.given(adding(false))
         .click(HtmlLocator.role('button', { name: 'Menu' }))
+        .click(HtmlLocator.role('button', { name: 'Accounts' }))
         .click(HtmlLocator.role('button', { name: 'Add account' }))
         .click(HtmlLocator.role('button', { name: 'Telegram' }))
         .resolve(
@@ -615,6 +618,7 @@ describe('Add account', () => {
         }),
       )
         .click(HtmlLocator.role('button', { name: 'Menu' }))
+        .click(HtmlLocator.role('button', { name: 'Accounts' }))
         .click(HtmlLocator.role('button', { name: 'Add account' }))
         .click(HtmlLocator.role('button', { name: 'Discord' }))
         .resolve(

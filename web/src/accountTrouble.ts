@@ -2,21 +2,74 @@
 // for each account that could not be loaded, and what an empty list or an
 // empty encrypted chat says instead of looking broken.
 //
-// The connection's own line (overlays.ts) is the selected account's; every
-// account's chats share the list, so this one names the others too.
+// Every account's chats share the list, so once there are several each is
+// named here; the connection's own line (`connectionStatus`) says it all
+// while there is one.
 
 import type { Html } from 'effect/ui/html'
 
-import { connectionEnded, connectionLabel } from './chatFace'
+import { type Connection, connectionEnded, connectionLabel } from './chatFace'
 import type { Model } from './main'
 import type { Message } from './message'
 import { type Network, accountOfChat, networkName } from './networks'
+import type { Account } from './telegram'
 
 /** The accounts a tab of the chat list is about: a network's, or all. */
 const accountsOf = (model: Model, network: Network | undefined) =>
   network === undefined
     ? model.accounts
     : model.accounts.filter(account => account.network === network)
+
+/** An account in a line about it: its network, and which one of several. */
+const nameOf = (model: Model, account: Account): string =>
+  accountsOf(model, account.network).length > 1
+    ? `${networkName[account.network]} (${account.title})`
+    : networkName[account.network]
+
+/**
+ * The line over the chat list while the accounts are not all connected, and
+ * whether nothing is on its way any more: the one account's connection; of
+ * several, those still trying (the ones that ended are named by
+ * `troublesIn`). Undefined when there is nothing to say.
+ */
+export const connectionLine = (
+  model: Model,
+): { readonly text: string; readonly ended: boolean } | undefined => {
+  if (model.fixturePreview) {
+    return undefined
+  }
+  const stateOf = (account: Account): Connection | undefined =>
+    model.connection[account.id]
+  const [only, ...others] = model.accounts
+  if (
+    only !== undefined &&
+    others.length === 0 &&
+    connectionEnded(stateOf(only))
+  ) {
+    return { text: connectionLabel(stateOf(only)), ended: true }
+  }
+  const trying = model.accounts.filter(
+    account => !connectionEnded(stateOf(account)),
+  )
+  if (trying.length > 0 && !model.browserOnline) {
+    return { text: 'Waiting for network…', ended: false }
+  }
+  const waiting = trying.filter(
+    account => connectionLabel(stateOf(account)) !== '',
+  )
+  const first = waiting[0]
+  if (first === undefined) {
+    return undefined
+  }
+  const text = connectionLabel(stateOf(first))
+  return {
+    text:
+      waiting.length === model.accounts.length
+        ? text
+        : `${nameOf(model, first)}: ${text}`,
+    ended: false,
+  }
+}
 
 /** What is wrong with the accounts a tab shows, a sentence each. */
 export const troublesIn = (
@@ -26,13 +79,13 @@ export const troublesIn = (
   accountsOf(model, network).flatMap(account => {
     const state = model.connection[account.id]
     if (connectionEnded(state)) {
-      // The selected account's is the connection's line.
-      return account.id === model.selectedAccountId
+      // The only account's is the connection's line.
+      return model.accounts.length === 1
         ? []
         : [
             {
               id: account.id,
-              text: `${networkName[account.network]}: ${connectionLabel(state)}`,
+              text: `${nameOf(model, account)}: ${connectionLabel(state)}`,
             },
           ]
     }
@@ -67,10 +120,7 @@ export const emptyListText = (
   if (model.fixturePreview) {
     return model.archiveOpen ? 'No archived chats' : 'No chats'
   }
-  const accounts =
-    network === undefined
-      ? model.accounts.filter(account => account.id === model.selectedAccountId)
-      : accountsOf(model, network)
+  const accounts = accountsOf(model, network)
   const states = accounts.map(account => model.connection[account.id])
   if (accounts.some(account => (model.trouble[account.id] ?? '') !== '')) {
     return 'The chats could not be loaded.'

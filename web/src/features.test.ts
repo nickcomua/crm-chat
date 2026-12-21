@@ -477,6 +477,7 @@ test('a found message opens its chat on the history around it', () => {
     s.resolve(
       SearchTelegram,
       Message.FoundChats({
+        accountId: 'a',
         query: 'invoice',
         chats: [],
         messages: [{ chatId: 'a:2', line: line('7340032', 'the invoice') }],
@@ -1137,7 +1138,7 @@ test('a login the network ended says so, and its chats stay', () => {
       }),
     )
       .expect(HtmlLocator.role('status', { name: 'Connection' }))
-      .toHaveText('Logged out. Remove the account and log in again.')
+      .toHaveText('Logged out. Log in again under Accounts in the menu.')
       .expect(HtmlLocator.role('listitem'))
       .toHaveCount(3)
   }).pipe(Effect.scoped, Effect.runSync)
@@ -2517,7 +2518,7 @@ test('Log out asks first, then the page shows the other account', () => {
       }),
     )
       .send(Message.ClickedMenu())
-      .send(Message.ClickedLogOut())
+      .send(Message.ClickedLogOut({ accountId: 'a' }))
     expect(s.model.loggingOut).toEqual(
       Option.some({ accountId: 'a', busy: false }),
     )
@@ -2541,7 +2542,7 @@ test('logging out the last account shows the login card with a QR code', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
     s.given(signedIn)
-      .send(Message.ClickedLogOut())
+      .send(Message.ClickedLogOut({ accountId: 'a' }))
       .send(Message.ConfirmedLogOut())
       .resolve(LogOut, Message.LoggedOut({ accountId: 'a' }))
     expect(s.model.accounts).toEqual([])
@@ -2555,12 +2556,13 @@ test('logging out the last account shows the login card with a QR code', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
-test('Log out is in the menu, and a refused log out keeps the account', () => {
+test('Log out is under Accounts, and a refused log out keeps the account', () => {
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, {})
     s.given(signedIn)
       .click(HtmlLocator.role('button', { name: 'Menu' }))
-      .click(HtmlLocator.role('button', { name: 'Log out' }))
+      .click(HtmlLocator.role('button', { name: 'Accounts' }))
+      .click(HtmlLocator.role('button', { name: 'Log out of Me' }))
       .expect(HtmlLocator.role('dialog', { name: 'Log out' }))
       .toHaveText(/Are you sure you want to log out of Me\?/)
       .click(HtmlLocator.role('button', { name: 'Log out' }))
@@ -2576,8 +2578,9 @@ test('Log out is in the menu, and a refused log out keeps the account', () => {
       .toBeAbsent()
       .expect(notice('Could not log out: Telegram did not answer in time'))
       .toExist()
-      .expect(HtmlLocator.role('listitem'))
-      .toHaveCount(2)
+      // Still there, under Accounts.
+      .expect(HtmlLocator.role('button', { name: 'Log out of Me' }))
+      .toExist()
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

@@ -104,8 +104,11 @@ test('opens the menu and the more flyout', () => {
       .click(HtmlLocator.role('button', { name: 'Menu' }))
       .expect(HtmlLocator.role('menu', { name: 'Menu' }))
       .toHaveText(/Saved messages/)
-      .expect(HtmlLocator.role('button', { name: 'Add account' }))
+      .expect(HtmlLocator.role('button', { name: 'Accounts' }))
       .toExist()
+      // No account to switch to: all of them are under Accounts.
+      .expect(HtmlLocator.role('button', { name: 'Add account' }))
+      .toBeAbsent()
       // Its last line says which build this is.
       .expect(HtmlLocator.label('Build'))
       .toHaveText('crm-chat test')

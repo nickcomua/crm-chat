@@ -817,9 +817,9 @@ export const shared = [
     async w => {
       await w.back()
       await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
-      await w.page.getByRole('button', { name: 'Log out' }).or(w.entry('Log out')).first().click()
-      const confirm = w.page.getByRole('dialog').getByRole('button', { name: /Log out/ })
-      if ((await confirm.count()) > 0) await confirm.first().click()
+      await w.entry('Accounts').click()
+      await w.page.getByRole('button', { name: /^Log out of / }).first().click()
+      await w.page.getByRole('dialog', { name: 'Log out', exact: true }).getByRole('button', { name: 'Log out', exact: true }).click()
     },
   ],
   // A: login.

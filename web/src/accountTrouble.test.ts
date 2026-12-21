@@ -61,7 +61,7 @@ test('an account logged out behind the selected one is named', () => {
   expect(troublesIn(out, undefined)).toEqual([
     {
       id: 'f',
-      text: 'Messenger: Logged out. Remove the account and log in again.',
+      text: 'Messenger: Logged out. Log in again under Accounts in the menu.',
     },
   ])
 })

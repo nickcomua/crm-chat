@@ -49,7 +49,7 @@ const signedIn: Model = UiStruct.evolve(initialModel, {
   selectedAccountId: first.id,
 })
 
-test('attaching another account preserves the first account and switching selects it', () => {
+test('attaching another account preserves the first account, whose chats still open', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
     s.given(signedIn)
@@ -65,7 +65,9 @@ test('attaching another account preserves the first account and switching select
       .resolve(Refresh, Message.SucceededRefresh({ account: second }))
     expect(s.model.accounts).toEqual([first, second])
     expect(s.model.selectedAccountId).toBe('second')
-    s.send(Message.SelectedAccount({ id: 'first' }))
+    s.send(Message.ClickedChat({ id: first.chats[0]?.id ?? '' }))
+      .resolve(LoadPresence, Message.CompletedQuietly())
+      .resolve(LoadHistory, Message.FailedHistory({ id: 'first:1' }))
     expect(s.model.selectedAccountId).toBe('first')
     expect(s.model.accounts[0]?.chats[0]?.kind).toBe('Dialog')
   }).pipe(Effect.scoped, Effect.runSync)
@@ -477,7 +479,12 @@ test("a sent message shows in an empty chat when Telegram's Sent comes before th
             LiveEvent.Sent({
               chatId: 'first:1',
               oldId: '901',
-              line: { id: '1048576', text: 'first words', mine: true, time: '12:01' },
+              line: {
+                id: '1048576',
+                text: 'first words',
+                mine: true,
+                time: '12:01',
+              },
             }),
           ],
         }),
@@ -486,11 +493,19 @@ test("a sent message shows in an empty chat when Telegram's Sent comes before th
         SendMessage,
         Message.SentMessage({
           id: 'first:1',
-          line: { id: '901', text: 'first words', mine: true, time: '12:01', sending: true },
+          line: {
+            id: '901',
+            text: 'first words',
+            mine: true,
+            time: '12:01',
+            sending: true,
+          },
         }),
       )
     const face = s.model.faces.find(item => item.id === 'first:1')
-    expect(face?.lines.map(item => [item.id, item.text])).toEqual([['1048576', 'first words']])
+    expect(face?.lines.map(item => [item.id, item.text])).toEqual([
+      ['1048576', 'first words'],
+    ])
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

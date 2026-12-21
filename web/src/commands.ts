@@ -528,11 +528,13 @@ export const SearchTelegram = Command.make(
       Effect.match({
         onSuccess: ({ chats, messages }) =>
           Message.FoundChats({
+            accountId,
             query,
             chats,
             messages: messages.filter(found => showable(found.line)),
           }),
-        onFailure: () => Message.FoundChats({ query, chats: [], messages: [] }),
+        onFailure: () =>
+          Message.FoundChats({ accountId, query, chats: [], messages: [] }),
       }),
     ),
 )

@@ -1,0 +1,293 @@
+/**
+ * The account manager, Settings' Accounts tab: every account by network,
+ * how each is doing, logging in again and out, and Add account.
+ *
+ * There is no "current" account to switch to: every account's chats share
+ * the one list, and `Model.selectedAccountId` follows the open chat (main.ts,
+ * `openChatStep`). What belongs to an account and no chat (Saved Messages,
+ * a Telegram link tapped in another network's chat) takes the only account
+ * it can be for, or asks which (`accountChooser`).
+ */
+import * as Option from 'effect/Option'
+import type { Component } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+
+import type { AccountChooser } from './accountManagerSchema'
+import {
+  type Connection,
+  connectionEnded,
+  connectionLabel,
+  fileKey,
+  markFor,
+} from './chatFace'
+import { cloneOffer } from './cloneLogin'
+import { networkIcon, userPlusIcon } from './icons'
+import type { Model } from './main'
+import { Message } from './message'
+import {
+  type Feature,
+  type Network,
+  can,
+  networkName,
+  networksOf,
+} from './networks'
+import type { Account } from './telegram'
+
+type Step = Component.Step<Model, Message, never>
+
+/** The accounts whose network has one of the page's actions. */
+export const accountsWith = (
+  model: Model,
+  feature: Feature,
+): ReadonlyArray<Account> =>
+  model.accounts.filter(account =>
+    can(account.network, feature, model.reportedFeatures),
+  )
+
+/** How a sentence names an account: with its network, once there are more. */
+export const accountName = (model: Model, account: Account): string =>
+  networksOf(model.accounts).length > 1
+    ? `${account.title} (${networkName[account.network]})`
+    : account.title
+
+/**
+ * Does something for the one account it can be for, or asks which. No
+ * account: nothing.
+ */
+export const forAccount = (
+  $: Step,
+  what: AccountChooser['what'],
+  accounts: ReadonlyArray<Account>,
+  run: (step: Step, accountId: string) => Step,
+): Step => {
+  const [first, ...others] = accounts
+  return first === undefined
+    ? $
+    : others.length === 0
+      ? run($, first.id)
+      : $.evolve({
+          accountChooser: Option.some({
+            what,
+            accountIds: accounts.map(account => account.id),
+          }),
+        })
+}
+
+/** How an account is doing, and whether that needs the person. */
+export const accountState = (
+  model: Model,
+  account: Account,
+): { readonly text: string; readonly tone: 'good' | 'wait' | 'bad' } => {
+  if (model.fixturePreview) {
+    return { text: 'Connected', tone: 'good' }
+  }
+  const state: Connection | undefined = model.connection[account.id]
+  if (state === 'LoggedOut') {
+    return { text: 'Logged out', tone: 'bad' }
+  }
+  if (connectionEnded(state)) {
+    return { text: connectionLabel(state), tone: 'bad' }
+  }
+  const trouble = model.trouble[account.id] ?? ''
+  if (trouble !== '') {
+    return { text: trouble, tone: 'bad' }
+  }
+  if (!model.browserOnline) {
+    return { text: 'Waiting for network…', tone: 'wait' }
+  }
+  const label = connectionLabel(state)
+  return label === ''
+    ? { text: 'Connected', tone: 'good' }
+    : { text: label, tone: 'wait' }
+}
+
+/**
+ * The account's own photo, where the page has it: a network's chat with
+ * oneself (Saved Messages) carries it.
+ */
+const photoOf = (model: Model, account: Account): string | undefined => {
+  const saved = account.chats.find(chat => chat.kind === 'Saved')
+  const face = model.faces.find(known => known.id === saved?.id)
+  const url =
+    face?.photo === undefined
+      ? undefined
+      : model.files[fileKey(account.id, face.photo)]
+  return url === undefined || url === '' || url === 'failed'
+    ? face?.mini === undefined
+      ? undefined
+      : `data:image/jpeg;base64,${face.mini}`
+    : url
+}
+
+const accountAvatar = (model: Model, account: Account, h: Html.H<Message>) => {
+  const photo = photoOf(model, account)
+  return h.span
+    .class(
+      'flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-tg-primary text-[17px] font-medium text-tg-primary-text',
+    )
+    .attr('aria-hidden', 'true')
+    .children(
+      photo === undefined
+        ? markFor(account.title)
+        : h.img
+            .class('block size-full object-cover')
+            .attrs({ src: photo, alt: '', draggable: 'false' }),
+    )
+}
+
+const actionClass =
+  'cursor-pointer rounded-lg border-0 bg-transparent px-2 py-1.5 text-[14px] font-semibold hover:bg-tg-hover'
+
+const toneClass = {
+  good: 'bg-[#31b545]',
+  wait: 'bg-tg-badge-muted',
+  bad: 'bg-tg-danger',
+} as const
+
+const accountRow = (model: Model, account: Account, h: Html.H<Message>) => {
+  const { text, tone } = accountState(model, account)
+  const gone = model.connection[account.id] === 'LoggedOut'
+  return h.li
+    .key(account.id)
+    .class('tg-account flex flex-col rounded-xl px-3 py-2')
+    .attr('aria-label', `${account.title}, ${networkName[account.network]}`)
+    .children(
+      h.div.class('flex items-center gap-3').children(
+        accountAvatar(model, account, h),
+        h.div
+          .class('min-w-0 flex-1')
+          .children(
+            h.div
+              .class('truncate text-[15px] font-medium')
+              .children(account.title),
+            h.div
+              .class(
+                `flex items-baseline gap-1.5 text-[13px] ${tone === 'bad' ? 'text-tg-danger' : 'text-tg-muted'}`,
+              )
+              .children(
+                h.span
+                  .class(`size-2 shrink-0 rounded-full ${toneClass[tone]}`)
+                  .attr('aria-hidden', 'true'),
+                h.span.class('min-w-0').children(text),
+              ),
+          ),
+        h.button
+          .class(`${actionClass} shrink-0 text-tg-danger`)
+          .attrs({
+            type: 'button',
+            'aria-label': `${gone ? 'Remove' : 'Log out of'} ${account.title}`,
+          })
+          .on('click', Message.ClickedLogOut({ accountId: account.id }))
+          .children(gone ? 'Remove' : 'Log out'),
+      ),
+      gone
+        ? h.button
+            .class(`${actionClass} ml-12 self-start text-tg-primary`)
+            .attrs({ type: 'button' })
+            .on('click', Message.ClickedAccountLogin({ accountId: account.id }))
+            .children('Log in again')
+        : null,
+      cloneOffer(model, account, h),
+    )
+}
+
+const networkSection = (model: Model, network: Network, h: Html.H<Message>) =>
+  h.section
+    .key(network)
+    .class('mb-2')
+    .attr('aria-label', networkName[network])
+    .children(
+      h.h3
+        .class(
+          'm-0 flex items-center gap-2 px-3 py-1 text-[14px] font-semibold text-tg-muted',
+        )
+        .children(
+          networkIcon(h, network, 'size-4 shrink-0'),
+          networkName[network],
+        ),
+      h.ul
+        .class('m-0 list-none p-0')
+        .children(
+          model.accounts
+            .filter(account => account.network === network)
+            .map(account => accountRow(model, account, h)),
+        ),
+    )
+
+/** Settings' Accounts tab. */
+export const accountsPage = (model: Model, h: Html.H<Message>) =>
+  h.div.key('accounts').children(
+    ...networksOf(model.accounts).map(network =>
+      networkSection(model, network, h),
+    ),
+    h.button
+      .class(
+        'flex w-full cursor-pointer items-center gap-3 rounded-xl border-0 bg-transparent px-3 py-2 text-left text-[15px] font-medium text-tg-primary hover:bg-tg-hover disabled:opacity-50',
+      )
+      .attrs({ type: 'button' })
+      .disabled(model.status === 'Busy')
+      .on('click', Message.ClickedAddAccount())
+      .children(
+        h.span
+          .class('flex size-11 shrink-0 items-center justify-center')
+          .children(userPlusIcon(h)),
+        'Add account',
+      ),
+  )
+
+/** Asks which account something is for. */
+export const accountChooser = (model: Model, h: Html.H<Message>) => {
+  const chooser = Option.getOrUndefined(model.accountChooser)
+  if (chooser === undefined) {
+    return null
+  }
+  const title =
+    chooser.what._tag === 'SavedMessages' ? 'Saved messages of' : 'Open with'
+  return h.div
+    .class(
+      'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
+    )
+    .children(
+      h.div
+        .class(
+          'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col overflow-y-auto rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+        )
+        .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': title })
+        .children(
+          h.h2.class('m-0 mb-2 text-[18px] font-semibold').children(title),
+          ...model.accounts
+            .filter(account => chooser.accountIds.includes(account.id))
+            .map(account =>
+              h.button
+                .key(account.id)
+                .class(
+                  'flex w-full cursor-pointer items-center gap-3 rounded-xl border-0 bg-transparent px-2 py-2 text-left text-tg-text hover:bg-tg-hover',
+                )
+                .attrs({ type: 'button' })
+                .on('click', Message.ChoseAccount({ accountId: account.id }))
+                .children(
+                  accountAvatar(model, account, h),
+                  h.span
+                    .class('min-w-0 flex-1')
+                    .children(
+                      h.span
+                        .class('block truncate text-[15px] font-medium')
+                        .children(account.title),
+                      h.span
+                        .class('block truncate text-[13px] text-tg-muted')
+                        .children(networkName[account.network]),
+                    ),
+                ),
+            ),
+          h.div
+            .class('mt-3 flex justify-end')
+            .children(
+              h.button
+                .class(`${actionClass} uppercase text-tg-primary`)
+                .attrs({ type: 'button' })
+                .on('click', Message.ClosedAccountChooser())
+                .children('Cancel'),
+            ),
+        ),
+    )
+}

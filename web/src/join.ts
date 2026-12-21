@@ -22,6 +22,7 @@ import * as Schema from 'effect/Schema'
 import { Command, type Component } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { accountsWith, forAccount } from './accountManager'
 import { type StoredFace, fileKey, markFor, tintFor } from './chatFace'
 import { OpenLink } from './commands'
 import type { Chat } from './generated/core'
@@ -30,17 +31,17 @@ import {
   JoinResult,
   LinkTarget,
   type Membership,
+  type Requests,
   chatMembership,
   isTelegramLink,
   joinByInvite,
   joinChat,
   messageRequests,
-  noRequests,
   openTelegramLink,
 } from './joinLink'
 import type { Model } from './main'
 import { Message } from './message'
-import { canHere } from './networks'
+import { accountOfChat, selectedNetwork } from './networks'
 import { emojiText } from './richText'
 import { desktopFailure } from './telegram'
 
@@ -169,39 +170,58 @@ export const AcceptRequest = Command.make(
     ),
 )
 
-/**
- * The selected account's message requests begin to be asked for, where
- * its network has them; once per account.
- */
 /** Whether the account is one of the signed-in accounts. */
 const signedIn = (model: Step['model'], accountId: string) =>
   model.accounts.some(account => account.id === accountId)
 
+/**
+ * Every account's message requests begin to be asked for, where its network
+ * has them; once per account.
+ */
 export const startRequests = (step: Step): Step => {
   const { model } = step
-  const accountId = model.selectedAccountId
-  return model.fixturePreview ||
-    accountId === '' ||
-    model.requests.accountId === accountId ||
-    !signedIn(model, accountId) ||
-    !canHere(model, 'requests')
+  const fresh = model.fixturePreview
+    ? []
+    : accountsWith(model, 'requests')
+        .map(account => account.id)
+        .filter(id => !model.requests.asked.includes(id))
+  return fresh.length === 0
     ? step
     : step
-        .evolve({ requests: () => ({ ...noRequests, accountId }) })
-        .run(LoadRequests.make({ accountId, wait: 0 }))
+        .evolve({
+          requests: requests => ({
+            ...requests,
+            asked: [...requests.asked, ...fresh],
+          }),
+        })
+        .run(
+          ...fresh.map(accountId => LoadRequests.make({ accountId, wait: 0 })),
+        )
 }
+
+/** Asks the account's client what a Telegram link leads to. */
+export const openLink = (step: Step, accountId: string, url: string): Step =>
+  step.run(OpenTelegramLink.make({ accountId, url }))
 
 /**
  * A tapped link: Telegram's open in the app (the client says what each
- * leads to), any other outside.
+ * leads to), any other outside. In a Telegram chat the chat's account
+ * opens it; in another network's, the Telegram account, or the one picked
+ * of several.
  */
 export const clickedLink = ($: Step, url: string): Step => {
   const { model } = $
-  return isTelegramLink(url) &&
-    !model.fixturePreview &&
-    model.selectedAccountId !== ''
-    ? $.run(OpenTelegramLink.make({ accountId: model.selectedAccountId, url }))
-    : $.run(OpenLink.make({ url }))
+  const telegram =
+    isTelegramLink(url) && !model.fixturePreview
+      ? model.accounts.filter(account => account.network === 'telegram')
+      : []
+  return telegram.length === 0
+    ? $.run(OpenLink.make({ url }))
+    : selectedNetwork(model) === 'telegram' && model.selectedAccountId !== ''
+      ? openLink($, model.selectedAccountId, url)
+      : forAccount($, { _tag: 'Link', url }, telegram, (step, accountId) =>
+          openLink(step, accountId, url),
+        )
 }
 
 /**
@@ -240,13 +260,32 @@ const joined = (before: Membership | undefined): Membership => ({
   joinToSend: before?.joinToSend ?? true,
 })
 
+const ofOthers = (
+  faces: ReadonlyArray<StoredFace>,
+  accountId: string,
+): ReadonlyArray<StoredFace> =>
+  faces.filter(face => !face.id.startsWith(`${accountId}:`))
+
+/** The message requests without an account's: it is gone. */
+export const withoutRequests = (
+  requests: Requests,
+  accountId: string,
+): Requests => {
+  const faces = ofOthers(requests.faces, accountId)
+  return {
+    asked: requests.asked.filter(id => id !== accountId),
+    faces,
+    open: requests.open && faces.length > 0,
+  }
+}
+
 /** The update's handlers for joining and links, given main.ts's steps. */
 export const joinHandlers = (steps: JoinSteps) => ({
   FoundLinkTarget: (
     $: Step,
     { accountId, url, target }: Of<'FoundLinkTarget'>,
   ): Step => {
-    if (accountId !== $.model.selectedAccountId) {
+    if (!signedIn($.model, accountId)) {
       return $
     }
     switch (target._tag) {
@@ -258,6 +297,7 @@ export const joinHandlers = (steps: JoinSteps) => ({
         return steps.loadFiles(
           $.evolve({
             invite: Option.some({
+              accountId,
               info: target.info,
               ...(target.face === undefined ? {} : { face: target.face }),
               busy: false,
@@ -293,27 +333,24 @@ export const joinHandlers = (steps: JoinSteps) => ({
     $: Step,
     { accountId, faces }: Of<'LoadedRequests'>,
   ): Step => {
-    // Another account's, from before it was switched: its asking ends.
-    if (accountId !== $.model.requests.accountId) {
-      return $
-    }
-    // Switched away, or logged out: asking ends (a login under way is
-    // left alone).
-    if (
-      accountId !== $.model.selectedAccountId ||
-      !signedIn($.model, accountId)
-    ) {
-      return $.evolve({ requests: () => noRequests })
+    // Logged out: asking ends.
+    if (!signedIn($.model, accountId)) {
+      return $.evolve({
+        requests: requests => withoutRequests(requests, accountId),
+      })
     }
     const known =
       faces === undefined
         ? $
         : $.evolve({
-            requests: requests => ({
-              ...requests,
-              faces,
-              open: requests.open && faces.length > 0,
-            }),
+            requests: requests => {
+              const all = [...ofOthers(requests.faces, accountId), ...faces]
+              return {
+                ...requests,
+                faces: all,
+                open: requests.open && all.length > 0,
+              }
+            },
           })
     return known.run(LoadRequests.make({ accountId, wait: REQUESTS_EVERY }))
   },
@@ -322,20 +359,17 @@ export const joinHandlers = (steps: JoinSteps) => ({
   ClickedAcceptRequest: (
     $: Step,
     { chatId }: Of<'ClickedAcceptRequest'>,
-  ): Step =>
-    $.model.fixturePreview || $.model.selectedAccountId === ''
+  ): Step => {
+    const account = accountOfChat($.model.accounts, chatId)
+    return $.model.fixturePreview || account === undefined
       ? $
-      : $.run(
-          AcceptRequest.make({
-            accountId: $.model.selectedAccountId,
-            chatId,
-          }),
-        ),
+      : $.run(AcceptRequest.make({ accountId: account.id, chatId }))
+  },
   AcceptedRequest: (
     $: Step,
     { accountId, chatId, result }: Of<'AcceptedRequest'>,
   ): Step => {
-    if (accountId !== $.model.selectedAccountId) {
+    if (!signedIn($.model, accountId)) {
       return $
     }
     switch (result._tag) {
@@ -371,7 +405,12 @@ export const joinHandlers = (steps: JoinSteps) => ({
     $: Step,
     { accountId, chatId, result }: Of<'JoinedChat'>,
   ): Step => {
-    if (accountId !== $.model.selectedAccountId) {
+    // The invite link's account may not be the open chat's.
+    if (
+      chatId === undefined
+        ? !signedIn($.model, accountId)
+        : accountId !== $.model.selectedAccountId
+    ) {
       return $
     }
     if (chatId === undefined) {
@@ -414,11 +453,11 @@ export const joinHandlers = (steps: JoinSteps) => ({
     return Option.match(model.invite, {
       onNone: () => $,
       onSome: invite =>
-        invite.busy || model.fixturePreview || model.selectedAccountId === ''
+        invite.busy || model.fixturePreview
           ? $
           : $.evolve({ invite: Option.some({ ...invite, busy: true }) }).run(
               JoinByInvite.make({
-                accountId: model.selectedAccountId,
+                accountId: invite.accountId,
                 link: invite.info.link,
               }),
             ),
@@ -584,7 +623,7 @@ const photoOf = (model: Model, invite: InviteDialog): string | undefined => {
   const url =
     photo === undefined
       ? undefined
-      : model.files[fileKey(model.selectedAccountId, photo)]
+      : model.files[fileKey(invite.accountId, photo)]
   return url !== undefined && url !== '' && url !== 'failed'
     ? url
     : mini === undefined

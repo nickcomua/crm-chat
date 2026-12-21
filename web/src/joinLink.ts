@@ -42,6 +42,8 @@ export type InviteInfo = typeof InviteInfo.Type
 
 /** The invite link's dialog: what it leads to, the chat when the account can see it, and whether it is joining. */
 export const InviteDialog = Schema.Struct({
+  // The account the link was opened with, which is the one that joins.
+  accountId: Schema.String,
   info: InviteInfo,
   face: Schema.optional(StoredFace),
   busy: Schema.Boolean,
@@ -77,18 +79,18 @@ export type JoinResult = typeof JoinResult.Type
 
 /**
  * Message requests (networks with them: `requests`): a stranger's chats,
- * kept apart from the list until accepted. `accountId`: whose they are,
- * '' before they were asked for; they are asked again now and then.
+ * kept apart from the list until accepted, every account's together.
+ * `asked`: the accounts whose requests are asked for, again now and then.
  */
 export const Requests = Schema.Struct({
-  accountId: Schema.String,
+  asked: Schema.Array(Schema.String),
   faces: Schema.Array(StoredFace),
   // The list of them shows in place of the chats.
   open: Schema.Boolean,
 })
 export type Requests = typeof Requests.Type
 
-export const noRequests: Requests = { accountId: '', faces: [], open: false }
+export const noRequests: Requests = { asked: [], faces: [], open: false }
 
 /** The page's messages for joining and links (spread into `Message`). */
 export const joinMessages = {
