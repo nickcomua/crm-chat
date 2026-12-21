@@ -258,8 +258,8 @@ accounts A and B only, each check once:
 | Messenger | mute | yes: task 144, muted for good or unmuted, for both kinds of chat |
 | Messenger | markUnread | yes: task 49 sets the read mark before the newest message; task 21 marks read |
 | Messenger | typing | yes for normal chats: fire-and-forget task 3. In encrypted chats it is a no-op: there typing goes over the encrypted protocol, which this client does not send yet |
-| Messenger | edit | yes for normal chats: task 742, the account's own messages, at most 5 edits within 15 minutes. later for encrypted chats: the edit goes over the encrypted protocol |
-| Messenger | delete | yes for normal chats: unsend (task 33), for everyone only, as the web client offers. later for encrypted chats, for the same reason as edit |
+| Messenger | edit | yes: in normal chats task 742 (at most 5 edits within 15 minutes); in encrypted dialogs an encrypted edit message (`EditMessage` keyed to the account's own message, the stanza marked `edit="1"`), within 15 minutes. Checked live from the spare account: the other side's client got the new words. Encrypted groups: no, this client does not send to them yet |
+| Messenger | delete | yes: unsend for everyone, as the web client offers: task 33 in normal chats; in encrypted dialogs an encrypted revoke (application data, the stanza marked `edit="7"`), for the account's own messages kept on this device. Checked live from the spare account: the other side's client marked it unsent. Encrypted groups: no, as for edit |
 | Messenger | requests | yes: the pending and "other" folders; accepting is task 66, turning down is task 146 (`remove_type` 2) |
 | Messenger | pinChats | no: facebook.com/messages has no pinned chats |
 | Messenger | groupAdmin | later: making a group is task 130 with a first message, and a group needs two other people; there are only two spare accounts to try it with. Leaving (task 140) is written and waits for it |

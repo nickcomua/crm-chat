@@ -88,6 +88,72 @@ pub fn takes_caption(kind: MediaKind) -> bool {
     )
 }
 
+/// How long after the sending Messenger takes an edit.
+const EDIT_WINDOW_MS: i64 = 15 * 60 * 1000;
+
+/// Whether an encrypted dialog's message may be edited (`edit`) or unsent
+/// now (`now_ms`): only this account's own, kept here, and an edit within
+/// fifteen minutes of the sending.
+fn own_message(found: Option<&Message>, now_ms: i64, edit: bool) -> Result<(), Error> {
+    let message = found.ok_or(Error::Refused(
+        "this message is not kept on this device, so it cannot be changed from here",
+    ))?;
+    if !message.outgoing {
+        return Err(Error::Refused("only your own messages can be changed"));
+    }
+    if message.deleted {
+        return Err(Error::Refused("this message was unsent"));
+    }
+    if edit && now_ms > message.timestamp_ms + EDIT_WINDOW_MS {
+        return Err(Error::Refused(
+            "Messenger takes edits within fifteen minutes of the sending",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod own_message_tests {
+    use super::*;
+
+    #[test]
+    fn only_this_accounts_kept_messages_change_and_edits_within_fifteen_minutes() {
+        let mine = Message {
+            id: "1".into(),
+            chat_id: ChatId::encrypted_dialog("7"),
+            sender_id: "9".into(),
+            outgoing: true,
+            timestamp_ms: 1_000_000,
+            text: "hi".into(),
+            media: Vec::new(),
+            reply_to: None,
+            reactions: Vec::new(),
+            edited: false,
+            deleted: false,
+            service: false,
+            unreadable: false,
+            location: None,
+            contacts: Vec::new(),
+        };
+        let later = mine.timestamp_ms + EDIT_WINDOW_MS;
+        assert!(own_message(Some(&mine), later, true).is_ok());
+        assert!(own_message(Some(&mine), later + 1, true).is_err());
+        // Unsending has no window.
+        assert!(own_message(Some(&mine), later * 2, false).is_ok());
+        let theirs = Message {
+            outgoing: false,
+            ..mine.clone()
+        };
+        assert!(own_message(Some(&theirs), mine.timestamp_ms, false).is_err());
+        let unsent = Message {
+            deleted: true,
+            ..mine
+        };
+        assert!(own_message(Some(&unsent), 0, true).is_err());
+        assert!(own_message(None, 0, false).is_err());
+    }
+}
+
 /// What connections of an account start from, and what outlives them: the
 /// messages page as this client has it open, and the mailbox as the gateway
 /// last had it. A new connection from it costs two sockets; making one
@@ -684,30 +750,68 @@ impl Client {
         self.mailbox.typing(key, typing)
     }
 
-    /// Edits one of this account's texts in a mailbox chat.
+    /// Edits one of this account's texts: in a mailbox chat by the web
+    /// client's task, in an encrypted dialog by an encrypted edit message.
     pub async fn edit(
         &self,
         chat: &ChatId,
         message_id: &str,
         text: &str,
     ) -> Result<Message, Error> {
-        if chat.thread_key().is_none() {
-            return Err(Error::Refused(
-                "Messenger edits messages in chats that are not end-to-end encrypted only here",
-            ));
+        if chat.thread_key().is_some() {
+            return self.mailbox.edit(message_id, text).await;
         }
-        self.mailbox.edit(message_id, text).await
+        let peer = Self::peer(chat)?;
+        let found = self.e2ee.message(chat, message_id);
+        own_message(
+            found.as_ref(),
+            crate::meta::cookies::unix_now() * 1000,
+            true,
+        )?;
+        let chat_jid = format!("{peer}@msgr");
+        self.e2ee
+            .send(
+                peer,
+                Outgoing::Edit {
+                    target: message_id,
+                    chat_jid: &chat_jid,
+                    text,
+                },
+                None,
+            )
+            .await?;
+        self.e2ee
+            .message(chat, message_id)
+            .ok_or(Error::Refused("the edited message is not kept here"))
     }
 
-    /// Unsends messages of this account's for everyone in a mailbox chat.
+    /// Unsends messages of this account's for everyone: in a mailbox chat
+    /// by the web client's task, in an encrypted dialog by an encrypted
+    /// revoke.
     pub async fn unsend(&self, chat: &ChatId, message_ids: &[String]) -> Result<(), Error> {
-        let Some(key) = chat.thread_key() else {
-            return Err(Error::Refused(
-                "Messenger unsends messages in chats that are not end-to-end encrypted only here",
-            ));
-        };
+        if let Some(key) = chat.thread_key() {
+            for id in message_ids {
+                self.mailbox.unsend(key, id).await?;
+            }
+            return Ok(());
+        }
+        let peer = Self::peer(chat)?;
+        let now = crate::meta::cookies::unix_now() * 1000;
         for id in message_ids {
-            self.mailbox.unsend(key, id).await?;
+            own_message(self.e2ee.message(chat, id).as_ref(), now, false)?;
+        }
+        let chat_jid = format!("{peer}@msgr");
+        for id in message_ids {
+            self.e2ee
+                .send(
+                    peer,
+                    Outgoing::Revoke {
+                        target: id,
+                        chat_jid: &chat_jid,
+                    },
+                    None,
+                )
+                .await?;
         }
         Ok(())
     }

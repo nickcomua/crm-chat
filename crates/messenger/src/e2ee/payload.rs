@@ -395,6 +395,18 @@ pub enum Outgoing<'a> {
         emoji: Option<&'a str>,
     },
     Media(&'a UploadedMedia),
+    /// New words for one of this account's messages (`target`, in the
+    /// chat with `chat_jid`).
+    Edit {
+        target: &'a str,
+        chat_jid: &'a str,
+        text: &'a str,
+    },
+    /// Unsends one of this account's messages for everyone.
+    Revoke {
+        target: &'a str,
+        chat_jid: &'a str,
+    },
 }
 
 /// A file uploaded for an encrypted chat, ready to put in a message.
@@ -436,7 +448,45 @@ fn wa_media_transport(media: &UploadedMedia) -> mt::WaMediaTransport {
 /// The ConsumerApplication bytes of an outgoing message.
 pub fn consumer_bytes(outgoing: &Outgoing<'_>) -> Vec<u8> {
     use ca::consumer_application_content::Content as C;
+    use ca::consumer_application_payload::Payload;
+    // One of this account's own messages, as an edit or a revoke names it.
+    let own = |target: &str, chat_jid: &str| MessageKey {
+        remote_jid: Some(chat_jid.to_owned()),
+        from_me: Some(true),
+        id: Some(target.to_owned()),
+        participant: None,
+    };
     let content = match outgoing {
+        // An unsend is application data, not content.
+        Outgoing::Revoke { target, chat_jid } => {
+            let revoke = ca::ConsumerApplicationRevokeMessage {
+                key: Some(own(target, chat_jid)),
+            };
+            let data = ca::ConsumerApplicationApplicationData {
+                application_content: Some(
+                    ca::consumer_application_application_data::ApplicationContent::Revoke(revoke),
+                ),
+            };
+            return ca::ConsumerApplication {
+                payload: Some(ca::ConsumerApplicationPayload {
+                    payload: Some(Payload::ApplicationData(data)),
+                }),
+                metadata: None,
+            }
+            .encode_to_vec();
+        }
+        Outgoing::Edit {
+            target,
+            chat_jid,
+            text,
+        } => C::EditMessage(ca::ConsumerApplicationEditMessage {
+            key: Some(own(target, chat_jid)),
+            message: Some(MessageText {
+                text: Some((*text).to_owned()),
+                ..MessageText::default()
+            }),
+            timestamp_ms: Some(crate::meta::cookies::unix_now() * 1000),
+        }),
         Outgoing::Text(text) => C::MessageText(MessageText {
             text: Some((*text).to_owned()),
             ..MessageText::default()
@@ -683,6 +733,47 @@ mod tests {
         let app = parse_application(&parsed.application.unwrap()).unwrap();
         assert_eq!(app.content, Content::Text("hi".into()));
         assert_eq!(app.reply_to, Some(("123".into(), Some("9@msgr".into()))));
+    }
+
+    #[test]
+    fn an_edit_and_an_unsend_name_this_accounts_message() {
+        let edit = consumer_bytes(&Outgoing::Edit {
+            target: "7538663366584199488",
+            chat_jid: "100000000000001@msgr",
+            text: "better words",
+        });
+        assert_eq!(
+            consumer_content(&edit).unwrap(),
+            Content::Edit {
+                target: "7538663366584199488".into(),
+                text: "better words".into()
+            }
+        );
+        let revoke = consumer_bytes(&Outgoing::Revoke {
+            target: "7538663366584199488",
+            chat_jid: "100000000000001@msgr",
+        });
+        assert_eq!(
+            consumer_content(&revoke).unwrap(),
+            Content::Revoke {
+                target: "7538663366584199488".into()
+            }
+        );
+        // The key says the message is this account's, in that chat.
+        let consumer: ca::ConsumerApplication = decode(&revoke, "ConsumerApplication").unwrap();
+        let Some(ca::consumer_application_payload::Payload::ApplicationData(data)) =
+            consumer.payload.and_then(|p| p.payload)
+        else {
+            panic!("not application data");
+        };
+        let Some(ca::consumer_application_application_data::ApplicationContent::Revoke(r)) =
+            data.application_content
+        else {
+            panic!("not a revoke");
+        };
+        let key = r.key.unwrap();
+        assert_eq!(key.from_me, Some(true));
+        assert_eq!(key.remote_jid.as_deref(), Some("100000000000001@msgr"));
     }
 
     #[test]

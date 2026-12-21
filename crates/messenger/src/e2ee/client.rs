@@ -549,24 +549,27 @@ impl E2ee {
             );
         }
         let id = crate::ls::epoch_id().to_string();
-        let message_type = match &outgoing {
-            Outgoing::Text(_) => "text",
-            Outgoing::Reaction { .. } => "reaction",
-            Outgoing::Media(_) => "media",
-        };
+        let StanzaKind {
+            message_type,
+            edit,
+            hide,
+        } = stanza_kind(&outgoing);
         let mut content = Vec::new();
-        if matches!(outgoing, Outgoing::Reaction { .. }) {
+        if hide {
             content.push(Stanza::new("meta").attr("decrypt-fail", "hide"));
         }
         content.push(
             Stanza::new("franking").children([Stanza::new("franking_tag").bytes(tag.to_vec())]),
         );
         content.push(Stanza::new("participants").children(participants));
-        let stanza = Stanza::new("message")
+        let mut stanza = Stanza::new("message")
             .attr("id", id.as_str())
             .attr("to", Jid::device(peer, 0))
-            .attr("type", message_type)
-            .children(content);
+            .attr("type", message_type);
+        if let Some(edit) = edit {
+            stanza = stanza.attr("edit", edit);
+        }
+        let stanza = stanza.children(content);
         let (tx, rx) = oneshot::channel();
         self.inner
             .pending
@@ -595,6 +598,7 @@ impl E2ee {
             text: match &outgoing {
                 Outgoing::Text(text) => (*text).to_owned(),
                 Outgoing::Media(media) => media.caption.clone(),
+                Outgoing::Edit { text, .. } => (*text).to_owned(),
                 _ => String::new(),
             },
             media: match &outgoing {
@@ -610,15 +614,33 @@ impl E2ee {
             location: None,
             contacts: Vec::new(),
         };
-        if let Outgoing::Reaction { target, emoji, .. } = outgoing {
-            self.inner.history.lock().expect("history lock").react(
-                &message.chat_id,
-                target,
-                &message.sender_id,
-                emoji,
-            );
-        } else {
-            self.remember(&message);
+        match outgoing {
+            Outgoing::Reaction { target, emoji, .. } => {
+                self.inner.history.lock().expect("history lock").react(
+                    &message.chat_id,
+                    target,
+                    &message.sender_id,
+                    emoji,
+                );
+            }
+            Outgoing::Edit { target, text, .. } => {
+                self.inner.history.lock().expect("history lock").change(
+                    &message.chat_id,
+                    target,
+                    |message| {
+                        message.text = text.to_owned();
+                        message.edited = true;
+                    },
+                );
+            }
+            Outgoing::Revoke { target, .. } => {
+                self.inner.history.lock().expect("history lock").change(
+                    &message.chat_id,
+                    target,
+                    |message| message.deleted = true,
+                );
+            }
+            Outgoing::Text(_) | Outgoing::Media(_) => self.remember(&message),
         }
         Ok(message)
     }
@@ -1083,6 +1105,34 @@ fn send_rng() -> rand::rngs::StdRng {
     rand::rngs::StdRng::from_seed(rand::random())
 }
 
+/// How the `<message>` stanza around an outgoing message says what it is.
+#[derive(Debug, PartialEq, Eq)]
+struct StanzaKind {
+    message_type: &'static str,
+    /// The `edit` attribute: `1` an edit, `7` the sender's unsend (the
+    /// values WhatsApp's protocol gives them, which the encrypted chats
+    /// share).
+    edit: Option<&'static str>,
+    /// `<meta decrypt-fail="hide">`: a device that cannot read it shows
+    /// nothing rather than an unreadable message.
+    hide: bool,
+}
+
+fn stanza_kind(outgoing: &Outgoing<'_>) -> StanzaKind {
+    let (message_type, edit, hide) = match outgoing {
+        Outgoing::Text(_) => ("text", None, false),
+        Outgoing::Media(_) => ("media", None, false),
+        Outgoing::Reaction { .. } => ("reaction", None, true),
+        Outgoing::Edit { .. } => ("text", Some("1"), true),
+        Outgoing::Revoke { .. } => ("text", Some("7"), true),
+    };
+    StanzaKind {
+        message_type,
+        edit,
+        hide,
+    }
+}
+
 fn media_type_attr(media: &UploadedMedia) -> &'static str {
     use crate::types::MediaKind;
     match media.kind {
@@ -1262,6 +1312,50 @@ pub fn usable_cat(cat: Option<&CryptoAuthToken>) -> Option<&CryptoAuthToken> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edits_and_unsends_are_marked_as_such_and_hidden_where_unreadable() {
+        let (target, chat_jid) = ("1", "2@msgr");
+        let kind = |outgoing| stanza_kind(&outgoing);
+        assert_eq!(
+            kind(Outgoing::Text("hi")),
+            StanzaKind {
+                message_type: "text",
+                edit: None,
+                hide: false
+            }
+        );
+        assert_eq!(
+            kind(Outgoing::Edit {
+                target,
+                chat_jid,
+                text: "hello"
+            }),
+            StanzaKind {
+                message_type: "text",
+                edit: Some("1"),
+                hide: true
+            }
+        );
+        assert_eq!(
+            kind(Outgoing::Revoke { target, chat_jid }),
+            StanzaKind {
+                message_type: "text",
+                edit: Some("7"),
+                hide: true
+            }
+        );
+        assert_eq!(
+            kind(Outgoing::Reaction {
+                target,
+                target_from_me: false,
+                chat_jid,
+                emoji: None
+            })
+            .message_type,
+            "reaction"
+        );
+    }
 
     #[test]
     fn only_a_logged_out_device_is_logged_out() {

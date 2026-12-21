@@ -13,7 +13,8 @@
 //!   instead (formats: see `CookieJar::import`).
 //! - `whoami`: shows the saved login.
 //! - `chats`: connects and prints the chat list.
-//! - `history CHAT [--before TS:ID]`: a page of a chat's history.
+//! - `history CHAT [--before TS:ID] [--wait SECS]`: a page of a chat's history;
+//!   `--wait` first lets what came while away arrive. Sends no receipts.
 //! - `backup status|code|pin|finish`: the encrypted backup of old messages:
 //!   whether there is one and how many PIN attempts are left; or opens it
 //!   with the recovery code or the PIN, read from stdin, which **adds a
@@ -279,7 +280,7 @@ fn print_message(message: &Message) {
         })
         .collect();
     println!(
-        "  {} {} from {}{}: {:?}{}{}{}",
+        "  {} {} from {}{}: {:?}{}{}{}{}",
         message.timestamp_ms,
         message.id,
         message.sender_id,
@@ -299,6 +300,11 @@ fn print_message(message: &Message) {
             String::new()
         } else {
             format!(" reactions={:?}", message.reactions)
+        },
+        match (message.deleted, message.edited) {
+            (true, _) => " [unsent]",
+            (false, true) => " [edited]",
+            _ => "",
         }
     );
 }
@@ -318,6 +324,10 @@ async fn history(args: &Args) -> Result<(), String> {
         })
     });
     let (client, _events) = open(args, ReceiptPolicy::None).await?;
+    // --wait: lets the messages that came while away arrive first.
+    if let Some(wait) = option(&args.command, "--wait").and_then(|s| s.parse().ok()) {
+        tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+    }
     let page = client
         .history(&chat, before.as_ref(), 20)
         .await
