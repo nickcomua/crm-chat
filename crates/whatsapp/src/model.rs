@@ -238,8 +238,15 @@ pub struct Message {
     pub forwarded: bool,
     /// An outgoing message's ticks.
     pub receipt: Receipt,
-    /// Something this client does not show yet (a poll, a location, a
-    /// contact card…): its WhatsApp name, so the page can say so.
+    /// A poll, with the votes this client saw; `text` is its question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<crm_chat_core::Poll>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<crm_chat_core::Location>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contacts: Vec<crm_chat_core::Contact>,
+    /// Something this client does not show yet (an event, a group
+    /// invite…): its WhatsApp name, so the page can say so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unsupported: Option<String>,
 }
@@ -321,6 +328,12 @@ pub enum Update {
         chat_id: String,
         message_id: String,
         text: String,
+    },
+    /// A poll's votes changed.
+    Poll {
+        chat_id: String,
+        message_id: String,
+        poll: Box<crm_chat_core::Poll>,
     },
     /// Messages were deleted. Someone else's deleted for everyone are
     /// `kept` here, marked deleted; this account's own (here or on another

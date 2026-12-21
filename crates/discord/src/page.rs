@@ -27,15 +27,15 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use crm_chat_core::{
     Account, Activity, AuthStep, Chat, ChatActivity, ChatKind, ChatPreview, Connection, ForumTopic,
-    LiveEvent, Media, MediaKind, Message, MessageActions, Network, Reaction, Receipt, Reply,
-    Sender, TopicInfo, TopicPage, Upload,
+    LiveEvent, Media, MediaKind, Message, MessageActions, Network, NewPoll, Poll, Reaction,
+    Receipt, Reply, Sender, TopicInfo, TopicPage, Upload,
 };
 use crm_chat_network::pace::{self, wall_clock, Clock, Pacer};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, RwLock};
 
 use crate::model::{self as dmodel, guess_mime};
-use crate::snowflake;
+use crate::{polls, snowflake};
 use crate::{Client, PendingQrLogin, QrPollState, SessionStore, UploadMedia};
 
 const UPDATES_TIMEOUT: Duration = Duration::from_secs(25);
@@ -95,6 +95,7 @@ struct FileEntry {
 struct CachedMessageMeta {
     outgoing: bool,
     reactions: Vec<Reaction>,
+    poll: Option<Poll>,
 }
 
 /// How many messages from others a DM or group DM has past its read marker:
@@ -284,8 +285,16 @@ impl AccountInner {
             CachedMessageMeta {
                 outgoing,
                 reactions,
+                poll: None,
             },
         );
+    }
+
+    /// Keeps a recorded message's poll, for the votes that follow.
+    fn remember_poll(&mut self, message_id: &str, poll: &Poll) {
+        if let Some(meta) = self.message_meta.get_mut(message_id) {
+            meta.poll = Some(poll.clone());
+        }
     }
 
     fn apply_reaction_delta(
@@ -509,7 +518,8 @@ impl AccountRuntime {
                 self.pacer.change(|pace, now| pace.look_failed(now));
                 false
             }
-            Err(_) => {
+            Err(error) => {
+                eprintln!("discord: could not connect: {error}");
                 self.set_connection(Connection::WaitingForNetwork);
                 false
             }
@@ -852,22 +862,37 @@ impl AccountRuntime {
                 message_id,
                 text,
                 media,
+                poll,
                 ..
             } => {
-                if text.is_some() || media.is_some() {
+                if text.is_some() || media.is_some() || poll.is_some() {
                     let mut inner = self.inner.lock().expect("discord account lock");
+                    let known = inner
+                        .message_meta
+                        .get(&message_id)
+                        .and_then(|meta| meta.poll.as_ref());
+                    let poll = poll.map(|wire| {
+                        let now = crate::session::now_unix_secs() as i64;
+                        polls::renewed(&wire, polls::poll_of(&message_id, &wire, now), known)
+                    });
+                    if let Some(poll) = &poll {
+                        inner.remember_poll(&message_id, poll);
+                    }
                     let core_media = media
                         .as_ref()
                         .and_then(|list| list.first())
                         .map(|m| convert_media(m, text.as_deref().unwrap_or(""), &mut inner));
-                    let new_text = text.unwrap_or_default();
+                    let new_text = match (&poll, text.unwrap_or_default()) {
+                        (Some(poll), text) if text.is_empty() => poll.question.clone(),
+                        (_, text) => text,
+                    };
                     emitted.push(LiveEvent::Edited {
                         chat_id: format!("{}:{chat_id}", self.id),
                         message_id,
                         text: new_text,
                         entities: Vec::new(),
                         media: core_media,
-                        poll: None,
+                        poll,
                         link_preview: None,
                     });
                 }
@@ -947,6 +972,34 @@ impl AccountRuntime {
                         reactions,
                         comments: None,
                     });
+                }
+            }
+            dmodel::LiveEvent::PollVote {
+                chat_id,
+                message_id,
+                user_id,
+                answer_id,
+                added,
+                ..
+            } => {
+                let own = user_id == self.self_user_id;
+                let mut inner = self.inner.lock().expect("discord account lock");
+                let poll = inner
+                    .message_meta
+                    .get_mut(&message_id)
+                    .and_then(|meta| meta.poll.as_mut());
+                if let Some(poll) = poll {
+                    if polls::voted(poll, answer_id, own, added) {
+                        emitted.push(LiveEvent::Edited {
+                            chat_id: format!("{}:{chat_id}", self.id),
+                            message_id,
+                            text: poll.question.clone(),
+                            entities: Vec::new(),
+                            media: None,
+                            poll: Some(poll.clone()),
+                            link_preview: None,
+                        });
+                    }
                 }
             }
             dmodel::LiveEvent::Read {
@@ -1502,6 +1555,11 @@ fn convert_message(
         String::new()
     };
 
+    let text = match &msg.poll {
+        Some(poll) if text.is_empty() => poll.question.clone(),
+        _ => text,
+    };
+
     let reactions: Vec<Reaction> = msg
         .reactions
         .iter()
@@ -1518,6 +1576,9 @@ fn convert_message(
         .collect();
 
     inner.record_message_meta(&msg.id, msg.outgoing, reactions.clone());
+    if let Some(poll) = &msg.poll {
+        inner.remember_poll(&msg.id, poll);
+    }
 
     let reply = msg.reply.as_ref().map(|r| Reply {
         message_id: r.message_id.clone(),
@@ -1550,7 +1611,9 @@ fn convert_message(
         pinned: msg.pinned,
         thread,
         comments: None,
-        poll: None,
+        poll: msg.poll.clone(),
+        location: None,
+        contacts: Vec::new(),
         scheduled: None,
         link_preview: None,
         link_media: None,
@@ -2573,6 +2636,65 @@ impl Accounts {
         done.map_err(|err| err.to_string())
     }
 
+    /// Sends a poll: Discord's never anonymous, and always ends.
+    pub async fn send_poll(
+        &self,
+        id: &str,
+        chat_id: &str,
+        poll: &NewPoll,
+    ) -> Result<Message, String> {
+        let request = polls::request_of(poll)?;
+        let rt = self.active(id).await?;
+        let target = rt.resolve_target(chat_id)?;
+        let client = rt.connected().await?;
+        rt.ask_before_stranger(&client, &target).await?;
+        let sent = client
+            .send_poll(&target.discord_target, request)
+            .await
+            .map_err(|err| err.to_string())?;
+        let mut inner = rt.inner.lock().expect("discord account lock");
+        Ok(convert_message(&sent, target.thread_tag, &mut inner))
+    }
+
+    pub async fn vote(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+        answers: &[i32],
+    ) -> Result<(), String> {
+        let rt = self.active(id).await?;
+        let target = rt.resolve_target(chat_id)?;
+        rt.client()?
+            .vote(&target.discord_target, message_id, answers)
+            .await
+            .map_err(|err| err.to_string())
+    }
+
+    pub async fn poll_voters(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+        answer: i32,
+    ) -> Result<Vec<String>, String> {
+        let rt = self.active(id).await?;
+        let target = rt.resolve_target(chat_id)?;
+        rt.client()?
+            .poll_voters(&target.discord_target, message_id, answer)
+            .await
+            .map_err(|err| err.to_string())
+    }
+
+    pub async fn stop_poll(&self, id: &str, chat_id: &str, message_id: &str) -> Result<(), String> {
+        let rt = self.active(id).await?;
+        let target = rt.resolve_target(chat_id)?;
+        rt.client()?
+            .end_poll(&target.discord_target, message_id)
+            .await
+            .map_err(|err| err.to_string())
+    }
+
     /// Marks the chat read up to the newest of `message_ids`.
     pub async fn mark_read(
         &self,
@@ -3212,6 +3334,7 @@ mod tests {
                 chosen: true,
                 custom_id: None,
             }],
+            poll: None,
         };
 
         let core = convert_message(&msg, None, &mut inner);

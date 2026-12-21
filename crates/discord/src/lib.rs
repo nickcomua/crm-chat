@@ -20,6 +20,7 @@ pub mod gateway;
 pub mod model;
 pub mod network;
 pub mod page;
+pub mod polls;
 pub mod properties;
 pub mod proto;
 pub mod qr;

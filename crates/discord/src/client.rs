@@ -24,7 +24,7 @@ const DEFAULT_READY_TIMEOUT: Duration = Duration::from_secs(30);
 /// One logged-in Discord account connected via REST v9 and optionally Gateway v9.
 pub struct Client {
     store: SessionStore,
-    rest: RestClient,
+    pub(crate) rest: RestClient,
     state: Arc<RwLock<ClientStateCache>>,
     gateway: Option<GatewayHandle>,
 }
@@ -563,7 +563,7 @@ impl Client {
         }
     }
 
-    async fn self_user_id(&self) -> String {
+    pub(crate) async fn self_user_id(&self) -> String {
         if let Some(acc) = &self.state.read().await.account {
             return acc.id.clone();
         }
@@ -574,7 +574,7 @@ impl Client {
             .unwrap_or_default()
     }
 
-    async fn resolve_forum_id(&self, target_id: &str) -> Result<Option<String>> {
+    pub(crate) async fn resolve_forum_id(&self, target_id: &str) -> Result<Option<String>> {
         let (parsed_forum, raw_id) = snowflake::parse_target_id(target_id)?;
         if let Some(fid) = parsed_forum {
             return Ok(Some(fid.to_string()));

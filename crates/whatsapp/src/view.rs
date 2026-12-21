@@ -8,6 +8,7 @@ use crate::content;
 use crate::ids;
 use crate::model::{Chat, ChatKind, Message, Reaction, Reply, Sender, SAVED_MESSAGES};
 use crate::store::{ChatRow, Db, MessageRow};
+use crate::{places, polls};
 
 /// Who a stored reaction or message is from when it is this account: one
 /// key, whichever of the account's JIDs WhatsApp used.
@@ -59,7 +60,11 @@ pub fn person_name(db: &Db<'_>, id: &str) -> rusqlite::Result<String> {
         db.lid_for_pn(&jid.user)?.map(|lid| format!("{lid}@lid"))
     };
     let Some(other) = other else {
-        return Ok(if push.is_empty() { ids::phone(&jid) } else { push });
+        return Ok(if push.is_empty() {
+            ids::phone(&jid)
+        } else {
+            push
+        });
     };
     let (other_contact, other_push) = db.names(&other)?;
     if !other_contact.is_empty() {
@@ -160,6 +165,11 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         .edited_text
         .clone()
         .unwrap_or_else(|| content::text_of(&body));
+    let text = if text.is_empty() {
+        content::line_of(&body).unwrap_or_default()
+    } else {
+        text
+    };
     let sender = if kind == ChatKind::Group && !row.from_me && !row.sender.is_empty() {
         Some(Sender {
             id: person_key(db, &row.sender)?,
@@ -196,6 +206,9 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         deleted: row.deleted,
         forwarded: content::forwarded(&body),
         receipt: row.receipt,
+        poll: polls::poll_of(db, row, &body)?,
+        location: places::location_of(&body, row.ts),
+        contacts: places::contacts_of(&body),
         unsupported: unsupported(&body),
     })
 }
@@ -226,7 +239,10 @@ fn quoted_author(
 }
 
 fn unsupported(body: &wa::Message) -> Option<String> {
-    if !content::text_of(body).is_empty() || content::media_of(body).is_some() {
+    if !content::text_of(body).is_empty()
+        || content::line_of(body).is_some()
+        || content::media_of(body).is_some()
+    {
         return None;
     }
     content::unsupported(body).map(str::to_owned)

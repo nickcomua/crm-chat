@@ -1,0 +1,25 @@
+[package]
+name = "crm-chat-account-kit"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "What every account-holding network needs around its protocol: the local store, live events, files, uploads, login states and reconnects, behind the network contract"
+
+[features]
+# `Network::drop_connections` and the in-memory test network (`fake`).
+testing = ["crm-chat-network/testing"]
+
+[dependencies]
+crm-chat-core = { path = "../core" }
+crm-chat-network = { path = "../network" }
+base64 = "0.23"
+getrandom = "0.3"
+# The same bundled SQLite as WhatsApp's store (one libsqlite3-sys).
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["fs", "macros", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1"
+
+[dev-dependencies]
+crm-chat-network = { path = "../network", features = ["testing"] }

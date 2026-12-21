@@ -1,5 +1,7 @@
 use std::future::Future;
 use std::pin::Pin;
+
+use crm_chat_core::{Contact, LivePoint, LiveShare, NewLocation};
 use tauri::Manager;
 
 #[cfg_attr(target_os = "android", allow(dead_code))]
@@ -12,8 +14,12 @@ mod dispatch;
 mod files;
 mod instagram;
 mod instagram_login;
+mod kit_networks;
 mod later;
 mod linkmedia;
+// The Android service's calls; its rules are tested everywhere.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod live_share;
 mod login_window;
 mod messenger;
 mod messenger_login;
@@ -23,9 +29,12 @@ mod networks;
 mod notices;
 mod notifier;
 mod push;
+mod songs;
 mod tiktok;
 mod tiktok_login;
 mod trait_login;
+#[cfg(target_os = "linux")]
+mod webgl;
 mod whatsapp;
 
 /// A command's work as a heap future.
@@ -263,6 +272,108 @@ async fn telegram_send_poll(
     .await
 }
 
+// Locations, live locations and contacts (crates/telegram's `places.rs`).
+
+#[tauri::command]
+async fn telegram_send_location(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    location: NewLocation,
+    options: Option<crm_chat_telegram::SendOptions>,
+) -> Result<crm_chat_telegram::Message, String> {
+    on_heap(async move {
+        let options = options.unwrap_or_default();
+        client(&app)?
+            .send_location(&id, &chat_id, &location, &options)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_start_live_location(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    point: LivePoint,
+    seconds: i32,
+) -> Result<crm_chat_telegram::Message, String> {
+    on_heap(async move {
+        client(&app)?
+            .start_live_location(&id, &chat_id, &point, seconds)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_move_live_location(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_id: String,
+    point: LivePoint,
+) -> Result<(), String> {
+    on_heap(async move {
+        client(&app)?
+            .move_live_location(&id, &chat_id, &message_id, &point)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_stop_live_location(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_id: String,
+) -> Result<(), String> {
+    on_heap(async move {
+        client(&app)?
+            .stop_live_location(&id, &chat_id, &message_id)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_live_shares(app: tauri::AppHandle, id: String) -> Result<Vec<LiveShare>, String> {
+    on_heap(async move { client(&app)?.live_shares(&id).await }).await
+}
+
+#[tauri::command]
+async fn telegram_send_contact(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    contact: Contact,
+    options: Option<crm_chat_telegram::SendOptions>,
+) -> Result<crm_chat_telegram::Message, String> {
+    on_heap(async move {
+        let options = options.unwrap_or_default();
+        client(&app)?
+            .send_contact(&id, &chat_id, &contact, &options)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_contacts(app: tauri::AppHandle, id: String) -> Result<Vec<Contact>, String> {
+    on_heap(async move { client(&app)?.contacts(&id).await }).await
+}
+
+#[tauri::command]
+async fn telegram_contact_chat(
+    app: tauri::AppHandle,
+    id: String,
+    contact: Contact,
+) -> Result<Option<crm_chat_telegram::ChatPreview>, String> {
+    on_heap(async move { client(&app)?.contact_chat(&id, &contact).await }).await
+}
+
 /// The chat's scheduled messages, in the order they go out.
 #[tauri::command]
 async fn telegram_scheduled_messages(
@@ -363,6 +474,15 @@ async fn save_to_downloads(
     Ok(files::shown(&saved))
 }
 
+/// The file, when it is an account's of a network on the account kit.
+async fn kit_file(
+    app: &tauri::AppHandle,
+    wanted: &files::Wanted,
+) -> Option<Result<String, String>> {
+    let registry = dispatch::registry(app)?;
+    kit_networks::file_path_if_owned(registry, &wanted.account, wanted.file_id).await
+}
+
 /// A `tdfile:` request (files.rs): TDLib's copy of a file too big for the
 /// page's byte limit, downloaded first if needed, served a range at a time
 /// so a video plays without the page holding it.
@@ -377,6 +497,8 @@ async fn file_response(
         discord::file_path_if_owned(&wanted.account, wanted.file_id).await
     {
         discord_path
+    } else if let Some(path) = kit_file(&app, &wanted).await {
+        path
     } else if let Some(network) =
         dispatch::registry(&app).and_then(|registry| registry.get("telegram"))
     {
@@ -1219,7 +1341,10 @@ pub fn run() {
         .setup(|app| {
             dispatch::allow(app.handle())?;
             #[cfg(target_os = "linux")]
-            bus::serve(app.handle());
+            {
+                webgl::guard(app);
+                bus::serve(app.handle());
+            }
             #[cfg(desktop)]
             {
                 background::start(app.handle());
@@ -1253,6 +1378,14 @@ pub fn run() {
             telegram_vote,
             telegram_stop_poll,
             telegram_send_poll,
+            telegram_send_location,
+            telegram_start_live_location,
+            telegram_move_live_location,
+            telegram_stop_live_location,
+            telegram_live_shares,
+            telegram_send_contact,
+            telegram_contacts,
+            telegram_contact_chat,
             telegram_scheduled_messages,
             telegram_reschedule,
             telegram_set_draft,
@@ -1269,6 +1402,10 @@ pub fn run() {
             background::set_desktop_settings,
             linkmedia::link_media_sites,
             linkmedia::telegram_link_media,
+            songs::song_link_details,
+            songs::song_link_audio,
+            songs::song_folder,
+            songs::song_folder_file,
             telegram_open_secret,
             telegram_presence,
             telegram_saved_messages,

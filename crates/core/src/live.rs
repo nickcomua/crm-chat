@@ -42,6 +42,12 @@ pub enum LiveEvent {
         #[serde(rename = "linkPreview", skip_serializing_if = "Option::is_none")]
         link_preview: Option<crate::LinkPreview>,
     },
+    /// A live location moved, was stopped or got a new end (`places.rs`).
+    Location {
+        chat_id: String,
+        message_id: String,
+        location: crate::Location,
+    },
     Deleted {
         chat_id: String,
         message_ids: Vec<String>,

@@ -699,6 +699,14 @@ describe('commands go to the account’s network', () => {
       command: 'discord_begin_login',
       args: { id: 'dc-2', method: { _tag: 'Window' } },
     })
+    await beginNetworkLogin('slack', 'sl-1', undefined, ['xapp-1', 'xoxp-1'])
+    expect(calls.at(-1)).toEqual({
+      command: 'slack_begin_login',
+      args: {
+        id: 'sl-1',
+        method: { _tag: 'Keys', keys: ['xapp-1', 'xoxp-1'] },
+      },
+    })
   })
 
   test('the browser has Telegram only', async () => {

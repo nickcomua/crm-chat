@@ -12,9 +12,10 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-import { holdAndLock } from '../../driver.mjs'
+import { attachFiles, holdAndLock } from '../../driver.mjs'
 import { mockChat, parseChat, parseKind, parseMsg, showChat, showMsg } from '../sentence.mjs'
 import { DEFAULT, QUIET, Skip, eventually, short, stays } from '../world.mjs'
+import { places } from './places.mjs'
 
 // --- helpers ---------------------------------------------------------------
 
@@ -751,6 +752,7 @@ export const shared = [
       await dialog.getByRole('button', { name: 'Create', exact: true }).click()
     },
   ],
+  ...places,
   ['A closes the poll {text}', async (w, a) => pollAction(w, a.text(0), 'Stop poll', true)],
   [
     'A schedules {text} in {chat} for {n} minutes from now',
@@ -1779,11 +1781,7 @@ export const sendKind = async (w, kind, chat, megabytes) => {
   await w.open(chat)
   const file = await sampleFile(w, kind, megabytes)
   w.notes.sent = file
-  await w.page.getByLabel('Attach').setInputFiles(file.path)
-  // The page may ask how to send it (a preview with Send).
-  const send = w.page.getByRole('dialog').getByRole('button', { name: /^Send/ })
-  await delay(500)
-  if ((await send.count()) > 0) await send.first().click()
+  await attachFiles(w.page, file.path)
   w.actionDone = Date.now()
 }
 

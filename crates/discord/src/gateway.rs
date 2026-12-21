@@ -20,6 +20,7 @@ use crate::error::{Error, Result};
 use crate::model::{
     emoji_parts, media_from_wire, message_from_wire, ClientStateCache, ConnectionState, LiveEvent,
 };
+use crate::polls::PollVoteEvent;
 use crate::properties::{accept_language, WebIdentity};
 use crate::proto::gateway::{
     capabilities, opcode, required_action, AuthSessionChangeEvent, ClientState, GuildSubscription,
@@ -722,6 +723,7 @@ async fn handle_dispatch(
                     text: ev.content,
                     edited_date: ev.edited_timestamp.map(|ts| ts.as_secs()),
                     media,
+                    poll: ev.poll,
                 });
             }
         }
@@ -778,6 +780,21 @@ async fn handle_dispatch(
                     user_id: ev.user_id,
                     emoji,
                     custom_id,
+                });
+            }
+        }
+        "MESSAGE_POLL_VOTE_ADD" | "MESSAGE_POLL_VOTE_REMOVE" => {
+            if let Ok(ev) = serde_json::from_value::<PollVoteEvent>(data) {
+                let cache = state.read().await;
+                let (chat_id, topic_id) =
+                    cache.resolve_route(&ev.channel_id, ev.guild_id.as_deref());
+                let _ = event_tx.send(LiveEvent::PollVote {
+                    chat_id,
+                    topic_id,
+                    message_id: ev.message_id,
+                    user_id: ev.user_id,
+                    answer_id: ev.answer_id,
+                    added: event_name == "MESSAGE_POLL_VOTE_ADD",
                 });
             }
         }

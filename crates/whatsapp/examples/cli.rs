@@ -339,6 +339,11 @@ fn print_update(update: &Update) {
             message_id,
             text,
         } => println!("[{chat_id}] {message_id} edited: {text}"),
+        Update::Poll {
+            chat_id,
+            message_id,
+            poll,
+        } => println!("[{chat_id}] {message_id} has {} votes", poll.total),
         Update::Deleted {
             chat_id,
             message_ids,

@@ -58,6 +58,16 @@ CREATE TABLE IF NOT EXISTS reaction (
     ts INTEGER NOT NULL,
     PRIMARY KEY (chat, message, sender)
 );
+-- Poll votes: each voter's last, as the chosen options' hashes in hex,
+-- joined by spaces ("" when taken back); `at` in milliseconds.
+CREATE TABLE IF NOT EXISTS vote (
+    chat TEXT NOT NULL,
+    message TEXT NOT NULL,
+    voter TEXT NOT NULL,
+    options TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (chat, message, voter)
+);
 CREATE TABLE IF NOT EXISTS name (
     jid TEXT PRIMARY KEY,
     contact TEXT NOT NULL DEFAULT '',
@@ -344,7 +354,7 @@ impl Db<'_> {
             "UPDATE OR IGNORE reaction SET chat = ?2 WHERE chat = ?1",
             params![from, into],
         )?;
-        for table in ["draft", "file"] {
+        for table in ["draft", "file", "vote"] {
             self.0.execute(
                 &format!("UPDATE OR IGNORE {table} SET chat = ?2 WHERE chat = ?1"),
                 params![from, into],
@@ -537,6 +547,10 @@ impl Db<'_> {
                 "DELETE FROM reaction WHERE chat = ?1 AND message = ?2",
                 params![chat, id],
             )?;
+            self.0.execute(
+                "DELETE FROM vote WHERE chat = ?1 AND message = ?2",
+                params![chat, id],
+            )?;
             if self.0.execute(
                 "DELETE FROM message WHERE chat = ?1 AND id = ?2",
                 params![chat, id],
@@ -643,7 +657,50 @@ impl Db<'_> {
         rows.collect()
     }
 
+    // --- Poll votes ---
+
+    /// One person's vote in a poll, in place of an older one.
+    pub fn set_vote(
+        &self,
+        chat: &str,
+        message: &str,
+        voter: &str,
+        options: &[String],
+        at: i64,
+    ) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT INTO vote (chat, message, voter, options, at) VALUES (?1, ?2, ?3, ?4, ?5) \
+             ON CONFLICT (chat, message, voter) DO UPDATE SET options = ?4, at = ?5 WHERE at <= ?5",
+            params![chat, message, voter, options.join(" "), at],
+        )?;
+        Ok(())
+    }
+
+    /// Who voted in a poll, and for what, oldest vote first.
+    pub fn votes(&self, chat: &str, message: &str) -> rusqlite::Result<Vec<(String, Vec<String>)>> {
+        let mut statement = self.0.prepare(
+            "SELECT voter, options FROM vote WHERE chat = ?1 AND message = ?2 ORDER BY at, voter",
+        )?;
+        let rows = statement.query_map([chat, message], |row| {
+            let options: String = row.get(1)?;
+            Ok((
+                row.get(0)?,
+                options.split_whitespace().map(str::to_owned).collect(),
+            ))
+        })?;
+        rows.collect()
+    }
+
     // --- Names ---
+
+    /// The address book: each JID with its name there, by name.
+    pub fn contacts(&self) -> rusqlite::Result<Vec<(String, String)>> {
+        let mut statement = self.0.prepare(
+            "SELECT jid, contact FROM name WHERE contact != '' ORDER BY contact COLLATE NOCASE, jid",
+        )?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
+    }
 
     /// The name from the account's address book.
     pub fn set_contact_name(&self, jid: &str, name: &str) -> rusqlite::Result<()> {
@@ -809,7 +866,7 @@ impl Db<'_> {
     /// linked in this directory.
     pub fn clear(&self) -> rusqlite::Result<()> {
         self.0.execute_batch(
-            "DELETE FROM reaction; DELETE FROM message; DELETE FROM chat; \
+            "DELETE FROM reaction; DELETE FROM vote; DELETE FROM message; DELETE FROM chat; \
              DELETE FROM name; DELETE FROM alias; DELETE FROM meta; DELETE FROM draft; \
              DELETE FROM file;",
         )

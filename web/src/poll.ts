@@ -8,6 +8,8 @@
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
+import { Network } from './networks'
+
 /** A run of formatting in a question or option (chatFace's `Entity`). */
 const PollEntity = Schema.Struct({
   offset: Schema.Number,
@@ -61,11 +63,15 @@ export type Poll = typeof Poll.Type
 /** The new-poll dialog, as Telegram's "New poll" asks. */
 export const PollDraft = Schema.Struct({
   chatId: Schema.String,
+  // The chat's network: what it allows is in `POLL_RULES`.
+  network: Network,
   question: Schema.String,
   options: Schema.Array(Schema.String),
   anonymous: Schema.Boolean,
   multiple: Schema.Boolean,
   quiz: Schema.Boolean,
+  // Seconds until it closes by itself; 0 for no end.
+  duration: Schema.Number,
   // A quiz's right option: its place in `options`, -1 for none yet.
   correct: Schema.Number,
   explanation: Schema.String,
@@ -117,6 +123,7 @@ export const pollMessages = {
   UpdatedPollOption: { index: Schema.Number, value: Schema.String },
   ClickedRemovePollOption: { index: Schema.Number },
   ToggledPollSetting: { setting: PollSetting },
+  ChosePollDuration: { seconds: Schema.Number },
   ChoseQuizAnswer: { index: Schema.Number },
   UpdatedQuizExplanation: { value: Schema.String },
   SubmittedPoll: {},
@@ -124,11 +131,78 @@ export const pollMessages = {
   FailedPoll: { error: Schema.String },
 } as const
 
-/** Options a new poll may have, as Telegram's apps offer them. */
-export const OPTIONS_MAX = 10
-export const QUESTION_MAX = 255
-export const OPTION_MAX = 100
+const HOUR = 3600
+const DAY = 24 * HOUR
+
+/** What a network's own apps let a new poll have. */
+type PollRules = {
+  /** The most options, and the longest question and option. */
+  readonly options: number
+  readonly question: number
+  readonly option: number
+  /** The settings that can be changed; the others are off. */
+  readonly settings: ReadonlyArray<PollSetting>
+  /** How long it may run, in seconds (0: no end); the first is the default. */
+  readonly durations: ReadonlyArray<number>
+  /** The chats that take one. */
+  readonly kinds: ReadonlyArray<string>
+  /** Its author can close it. */
+  readonly closes: boolean
+}
+
+const telegramRules: PollRules = {
+  options: 10,
+  question: 255,
+  option: 100,
+  settings: ['anonymous', 'multiple', 'quiz'],
+  durations: [0, HOUR, DAY, 3 * DAY, 7 * DAY],
+  // Telegram refuses polls in other private chats.
+  kinds: ['Group', 'Saved'],
+  closes: true,
+}
+
+/**
+ * Each network's polls (crates/<network>'s `polls.rs` checks the same). A
+ * network without the 'polls' feature (networks.ts) is not asked.
+ */
+const POLL_RULES: Partial<Record<Network, PollRules>> = {
+  telegram: telegramRules,
+  // Everyone sees who voted, and a poll stays open.
+  whatsapp: {
+    options: 12,
+    question: 255,
+    option: 100,
+    settings: ['multiple'],
+    durations: [0],
+    kinds: ['Dialog', 'Group', 'Saved'],
+    closes: false,
+  },
+  // Everyone sees who voted, and every poll ends.
+  discord: {
+    options: 10,
+    question: 300,
+    option: 55,
+    settings: ['multiple'],
+    durations: [DAY, HOUR, 4 * HOUR, 8 * HOUR, 3 * DAY, 7 * DAY, 14 * DAY],
+    kinds: ['Dialog', 'Group'],
+    closes: true,
+  },
+}
+
+export const pollRules = (network: Network): PollRules =>
+  POLL_RULES[network] ?? telegramRules
+
 export const EXPLANATION_MAX = 200
+
+/** "No end", "4 hours", "1 day". */
+export const durationLabel = (seconds: number): string => {
+  if (seconds <= 0) {
+    return 'No end'
+  }
+  const [count, unit] =
+    seconds % DAY === 0 ? [seconds / DAY, 'day'] : [seconds / HOUR, 'hour']
+  return `${count} ${unit}${count === 1 ? '' : 's'}`
+}
 
 /** Names a message's poll in `PollState`. */
 export const pollKey = (chatId: string, messageId: string): string =>
@@ -231,13 +305,18 @@ export const toggleTick = (
     : [...ticked, optionId]
 
 /** An empty dialog for a chat. */
-export const newDraft = (chatId: string): PollDraft => ({
+export const newDraft = (
+  chatId: string,
+  network: Network = 'telegram',
+): PollDraft => ({
   chatId,
+  network,
   question: '',
   options: ['', ''],
-  anonymous: true,
+  anonymous: pollRules(network).settings.includes('anonymous'),
   multiple: false,
   quiz: false,
+  duration: pollRules(network).durations[0] ?? 0,
   correct: -1,
   explanation: '',
   busy: false,
@@ -246,16 +325,17 @@ export const newDraft = (chatId: string): PollDraft => ({
 
 /**
  * An option typed in: the list keeps one empty option at its end to type
- * the next into, as Telegram's dialog does, up to ten options.
+ * the next into, as Telegram's dialog does, up to the most it may have.
  */
 export const typedOption = (
   options: ReadonlyArray<string>,
   index: number,
   value: string,
+  most: number,
 ): Array<string> => {
   const next = options.map((option, at) => (at === index ? value : option))
   const last = next.at(-1)
-  return last !== undefined && last.trim() !== '' && next.length < OPTIONS_MAX
+  return last !== undefined && last.trim() !== '' && next.length < most
     ? [...next, '']
     : next
 }
@@ -298,22 +378,23 @@ export const toggledSetting = (
   }
 }
 
-/** What is wrong with the dialog, as Telegram would refuse it; '' when nothing. */
+/** What is wrong with the dialog, as its network would refuse it; '' when nothing. */
 export const draftProblem = (draft: PollDraft): string => {
+  const rules = pollRules(draft.network)
   const question = draft.question.trim()
   if (question === '') {
     return 'Enter a question'
   }
-  if (question.length > QUESTION_MAX) {
-    return `The question is longer than ${QUESTION_MAX} characters`
+  if (question.length > rules.question) {
+    return `The question is longer than ${rules.question} characters`
   }
   const options = draft.options.map(option => option.trim())
   const filled = options.filter(option => option !== '')
   if (filled.length < 2) {
     return 'Add at least two options'
   }
-  if (filled.some(option => option.length > OPTION_MAX)) {
-    return `An option is longer than ${OPTION_MAX} characters`
+  if (filled.some(option => option.length > rules.option)) {
+    return `An option is longer than ${rules.option} characters`
   }
   if (new Set(filled).size !== filled.length) {
     return 'Two options are the same'
@@ -327,13 +408,14 @@ export const draftProblem = (draft: PollDraft): string => {
   return ''
 }
 
-/** The poll as crates/telegram's `NewPoll` takes it. */
+/** The poll as crates/core's `NewPoll` takes it. */
 export const newPollOf = (draft: PollDraft) => ({
   question: draft.question.trim(),
   options: draft.options.map(option => option.trim()),
   anonymous: draft.anonymous,
   multiple: draft.multiple && !draft.quiz,
   quiz: draft.quiz,
+  duration: draft.duration,
   ...(draft.quiz ? { correct: draft.correct } : {}),
   ...(draft.quiz && draft.explanation.trim() !== ''
     ? { explanation: draft.explanation.trim() }

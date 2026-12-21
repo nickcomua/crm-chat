@@ -99,6 +99,7 @@ async fn poll(pair: &Pair, b_chat: &str, marker: &str, quiz: bool) -> Result<(),
         } else {
             String::new()
         },
+        duration: 0,
     };
     let sent = pair
         .client

@@ -33,6 +33,7 @@ import {
   ghostIcon,
   infoIcon,
   moonIcon,
+  musicIcon,
   pinIcon,
   replyIcon,
   searchIcon,
@@ -47,11 +48,13 @@ import {
   upIcon,
 } from './icons'
 import { desktopSection, isSnoozed } from './later'
+import { musicLinkOf } from './library'
+import { isMusic } from './libraryUpdates'
 import { type Model, isServerId, lineIn } from './main'
 import { animatedSticker, avatar } from './mediaView'
 import { Message } from './message'
 import { accountOfChat, canHere, canInChat } from './networks'
-import { retractIcon, stopPollIcon } from './pollView'
+import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
 import { emojiText, veiled } from './richText'
 import {
   memberPicker,
@@ -137,6 +140,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
   const canTranslate =
     line.text !== '' && !line.mine && (loaded?.canTranslate ?? true)
   const sender = senderOf(model, chatId, line)
+  const musicLink = musicLinkOf(line)
   return h.div.children(
     h.button
       .class(backdropClass)
@@ -192,7 +196,11 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
               h,
             )
           : null,
-        canEdit && line.deleted !== true && line.poll === undefined
+        canEdit &&
+          line.deleted !== true &&
+          line.poll === undefined &&
+          line.location === undefined &&
+          line.contacts === undefined
           ? item(
               editIcon(h),
               'Edit',
@@ -212,6 +220,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
         line.poll !== undefined &&
           !line.poll.closed &&
           line.mine &&
+          canStopPoll(model) &&
           canEdit &&
           line.deleted !== true
           ? item(
@@ -247,6 +256,23 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
               h,
             )
           : null,
+        // The music library (library.ts): a message's song, or its link.
+        canSave && isMusic(line.media)
+          ? item(
+              musicIcon(h),
+              'Add to library',
+              Message.ClickedKeepSong({ chatId, messageId }),
+              h,
+            )
+          : null,
+        musicLink === undefined
+          ? null
+          : item(
+              musicIcon(h),
+              'Add link to library',
+              Message.ClickedKeepLink({ chatId, messageId, url: musicLink }),
+              h,
+            ),
         line.media?.kind === 'videoNote'
           ? item(
               searchIcon(h),

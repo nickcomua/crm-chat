@@ -17,8 +17,9 @@ use crate::proto::gateway::{
     MessageAckEvent, ReadyGuild, ReadyPayload, WireGuildChannel, WirePrivateChannel,
 };
 use crate::proto::remote_auth::ScannedUser;
+use crate::session::now_unix_secs;
 use crate::snowflake;
-use crate::voice;
+use crate::{polls, voice};
 
 /// The logged-in Discord account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,6 +192,8 @@ pub struct Message {
     pub media: Vec<Media>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reactions: Vec<Reaction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<crm_chat_core::Poll>,
 }
 
 /// A page of messages returned by [`crate::Client::history`], newest first.
@@ -237,6 +240,19 @@ pub enum LiveEvent {
         edited_date: Option<i64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         media: Option<Vec<Media>>,
+        /// The message's poll as Discord sent it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        poll: Option<Box<twilight_model::poll::Poll>>,
+    },
+    /// Someone voted for a poll's answer (`added`), or took it back.
+    PollVote {
+        chat_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        topic_id: Option<String>,
+        message_id: String,
+        user_id: String,
+        answer_id: i32,
+        added: bool,
     },
     Deleted {
         chat_id: String,
@@ -518,6 +534,10 @@ pub fn message_from_wire(
         reply,
         media,
         reactions: wire.reactions.iter().map(reaction_from_wire).collect(),
+        poll: wire.poll.as_ref().map(|poll| {
+            let id = wire.id.get().to_string();
+            polls::poll_of(&id, poll, now_unix_secs() as i64)
+        }),
     }
 }
 
@@ -1251,6 +1271,7 @@ mod tests {
             reply: None,
             media: Vec::new(),
             reactions: Vec::new(),
+            poll: None,
         });
         assert!(cache.forum_topics("200")[0].unread);
         assert!(cache.forums.get("200").unwrap().unread);

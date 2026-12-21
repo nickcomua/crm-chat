@@ -76,7 +76,7 @@ pub mod vocabulary;
 pub use capabilities::*;
 pub use error::{Error, Result};
 pub use login::{
-    BrowserIdentity, LoginInput, LoginKind, LoginMethod, LoginPage, WindowCookie, WindowLogin,
+    BrowserIdentity, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, WindowCookie, WindowLogin,
 };
 pub use vocabulary::Capabilities;
 
@@ -553,6 +553,15 @@ pub trait Network: MaybeSendSync {
         None
     }
     fn polls(&self) -> Option<&dyn Polls> {
+        None
+    }
+    fn locations(&self) -> Option<&dyn Locations> {
+        None
+    }
+    fn live_locations(&self) -> Option<&dyn LiveLocations> {
+        None
+    }
+    fn contacts(&self) -> Option<&dyn Contacts> {
         None
     }
     fn scheduling(&self) -> Option<&dyn Scheduling> {

@@ -1,0 +1,1096 @@
+//! A paired phone: pairing, the long poll, requests and updates.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
+use crm_chat_account_kit::model::Message;
+use crm_chat_account_kit::{
+    async_trait, Accounts, Client, DeleteScope, End, Features, Hub, Identity, LoginDesk, OutFile,
+    Outgoing, Protocol, Sent,
+};
+use crm_chat_core::{Activity, MediaKind};
+use crm_chat_network::{Error, LoginKind, LoginMethod, Result};
+use futures::StreamExt;
+use prost::Message as _;
+use serde_json::Value;
+use tokio::sync::oneshot;
+
+use crate::convert::{self, State, ME};
+use crate::crypto;
+use crate::pblite::{self, at, Items};
+use crate::relay::{new_id, uuid_of, Failed, Hosts, Relay};
+use crate::session::{now, Session};
+use crate::wire::{self, Action};
+
+/// MMS and most carriers' RCS stop at 100 MB.
+const UPLOAD_LIMIT: u64 = 100_000_000;
+/// The relay says something at least every few seconds.
+const SILENCE: Duration = Duration::from_secs(60);
+/// Messages asked for at a time.
+const PAGE: i64 = 30;
+/// Conversations asked for at a time, and at most.
+const CHATS: i64 = 50;
+const CHATS_MOST: usize = 200;
+/// Chats whose latest messages are fetched as the app connects; the others'
+/// are when they are opened.
+const FILLED: usize = 25;
+/// So many updates in a row that these keys do not open mean the phone has
+/// others.
+const UNREADABLE: usize = 10;
+/// New QR codes shown before the login gives up.
+const CODES: usize = 20;
+
+const NO_ANSWER: &str =
+    "Your phone does not answer. Check that it is on and connected to the internet";
+const ELSEWHERE: &str =
+    "Google Messages is open in another browser. Chats go on here once you send something";
+
+static FEATURES: Features = Features {
+    login: &[LoginKind::Qr],
+    sendable: &[
+        MediaKind::Photo,
+        MediaKind::Video,
+        MediaKind::Animation,
+        MediaKind::Voice,
+        MediaKind::Audio,
+        MediaKind::Document,
+    ],
+    upload_limit: Some(UPLOAD_LIMIT),
+    edit: false,
+    // From the phone too, but not from the other side's.
+    delete: Some(DeleteScope::Me),
+    typing: true,
+    mute: true,
+    archive: true,
+    read_receipts: true,
+    delivery_receipts: true,
+};
+
+/// The accounts (paired phones), each in a directory of `root`.
+pub fn accounts(root: impl Into<PathBuf>) -> Accounts<GoogleMessages> {
+    Accounts::new(root, GoogleMessages::default())
+}
+
+/// How long things are waited for; the tests wait less.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Pace {
+    /// After pairing or connecting, until the phone and the relay are ready.
+    pub settle: Duration,
+    pub acknowledge: Duration,
+    pub ping: Duration,
+    /// How long the phone may take to answer.
+    pub answer: Duration,
+}
+
+impl Default for Pace {
+    fn default() -> Self {
+        Self {
+            settle: Duration::from_secs(2),
+            acknowledge: Duration::from_secs(5),
+            ping: Duration::from_secs(60),
+            answer: Duration::from_secs(45),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct GoogleMessages {
+    pub(crate) hosts: Hosts,
+    pub(crate) pace: Pace,
+}
+
+#[async_trait]
+impl Protocol for GoogleMessages {
+    fn network(&self) -> crm_chat_core::Network {
+        crm_chat_core::Network::GoogleMessages
+    }
+
+    fn features(&self) -> &'static Features {
+        &FEATURES
+    }
+
+    async fn login(&self, method: LoginMethod, desk: LoginDesk) -> Result<Identity> {
+        if method != LoginMethod::Qr {
+            return Err(Error::new("Google Messages pairs by QR code"));
+        }
+        let mut relay = Relay::new(self.hosts.clone())?;
+        relay.learn_version().await;
+        let mut session = Session::new();
+        let first = relay.register(&mut session).await?;
+        desk.qr(&Relay::link(&session, first.pairing));
+        let paired = {
+            let codes = turn_codes(&relay, &session, first.valid_for, &desk);
+            tokio::select! {
+                paired = wait_for_phone(&relay, &session) => paired?,
+                error = codes => return Err(error),
+            }
+        };
+        let token = paired.token.unwrap_or_default();
+        if !token.token.is_empty() {
+            session.set_token(token.token, token.life);
+        }
+        session.phone = paired.phone.unwrap_or_default().into();
+        session.browser = paired.browser.unwrap_or_default().into();
+        session.save(desk.dir())?;
+        // The phone notes the pairing first; asked too early it knows nothing
+        // of it and ends it.
+        tokio::time::sleep(self.pace.settle).await;
+        Ok(Identity {
+            title: "Google Messages".to_owned(),
+            me: ME.to_owned(),
+        })
+    }
+
+    async fn open(&self, dir: &Path, hub: Hub) -> Result<Arc<dyn Client>> {
+        Ok(Arc::new(Phone {
+            relay: tokio::sync::Mutex::new(Relay::new(self.hosts.clone())?),
+            learned: AtomicBool::new(false),
+            session: Mutex::new(Session::load(dir)?),
+            dir: dir.to_owned(),
+            hub,
+            pace: self.pace,
+            renewing: tokio::sync::Mutex::default(),
+            waiting: Mutex::default(),
+            taken: Mutex::default(),
+            updates: Mutex::default(),
+            sent: Mutex::default(),
+            skip: AtomicUsize::new(0),
+            unreadable: AtomicUsize::new(0),
+            listed: AtomicBool::new(false),
+            elsewhere: AtomicBool::new(false),
+            silent: AtomicBool::new(false),
+        }))
+    }
+}
+
+/// Shows a new code each time the last one runs out; answers when it gives
+/// up.
+async fn turn_codes(relay: &Relay, session: &Session, first: i64, desk: &LoginDesk) -> Error {
+    let mut valid = first;
+    for _ in 0..CODES {
+        let micros = u64::try_from(valid).unwrap_or(0);
+        let life =
+            Duration::from_micros(micros).clamp(Duration::from_secs(10), Duration::from_secs(600));
+        tokio::time::sleep(life - Duration::from_secs(5)).await;
+        match relay.new_code(session).await {
+            Ok(code) => {
+                valid = code.valid_for;
+                desk.qr(&Relay::link(session, code.pairing));
+            }
+            Err(error) => return error,
+        }
+    }
+    Error::new("The code was not scanned")
+}
+
+async fn wait_for_phone(relay: &Relay, session: &Session) -> Result<wire::Paired> {
+    let id = new_id();
+    let mut failures = 0;
+    loop {
+        match poll_for_phone(relay, session, &id).await {
+            Ok(Some(paired)) => return Ok(paired),
+            Ok(None) => failures = 0,
+            Err(Failed::Other(why)) if failures < 5 => {
+                tracing::debug!("waiting for the phone: {why}");
+                failures += 1;
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+            Err(failed) => return Err(failed.into()),
+        }
+    }
+}
+
+async fn poll_for_phone(
+    relay: &Relay,
+    session: &Session,
+    id: &str,
+) -> Result<Option<wire::Paired>, Failed> {
+    let mut pieces = relay.listen(session, id).await?.bytes_stream();
+    let mut items = Items::default();
+    while let Ok(Some(piece)) = tokio::time::timeout(SILENCE, pieces.next()).await {
+        let piece = piece.map_err(|error| Failed::Other(error.to_string()))?;
+        for item in items.feed(&piece) {
+            let incoming = at(&item, &[2]);
+            if pblite::read_int(at(incoming, &[2])) != PAIRING {
+                continue;
+            }
+            let event = pblite::read_bytes(at(incoming, &[12]));
+            if let Ok(wire::PairEvent {
+                paired: Some(paired),
+                ..
+            }) = wire::PairEvent::decode(&event[..])
+            {
+                return Ok(Some(paired));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// What an incoming item is about.
+const PAIRING: i64 = 14;
+const FROM_PHONE: i64 = 19;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+struct Phone {
+    relay: tokio::sync::Mutex<Relay>,
+    learned: AtomicBool,
+    session: Mutex<Session>,
+    dir: PathBuf,
+    hub: Hub,
+    pace: Pace,
+    renewing: tokio::sync::Mutex<()>,
+    /// Requests the phone has not answered yet.
+    waiting: Mutex<HashMap<String, oneshot::Sender<wire::Response>>>,
+    /// What arrived and is not acknowledged yet.
+    taken: Mutex<Vec<String>>,
+    /// The id updates are asked for and sent under.
+    updates: Mutex<String>,
+    /// Messages being handed to the phone, by their temporary id, and the
+    /// phone's own id once its copy has come.
+    sent: Mutex<HashMap<String, Option<String>>>,
+    /// Updates at the start of a connection that came before, too.
+    skip: AtomicUsize,
+    unreadable: AtomicUsize,
+    listed: AtomicBool,
+    /// Another browser gets the updates now.
+    elsewhere: AtomicBool,
+    /// The page was told that the phone does not answer.
+    silent: AtomicBool,
+}
+
+/// How a connection ends whose login the relay was asked about.
+fn end(failed: Failed) -> End {
+    match failed {
+        Failed::Unknown => End::LoggedOut,
+        Failed::Other(why) => End::Lost(why),
+    }
+}
+
+/// The relay refuses single requests now and then: only the long poll and the
+/// renewal end a login.
+fn lost(failed: Failed) -> End {
+    End::Lost(Error::from(failed).to_string())
+}
+
+impl Phone {
+    fn session(&self) -> Session {
+        lock(&self.session).clone()
+    }
+
+    async fn relay(&self) -> Relay {
+        let mut relay = self.relay.lock().await;
+        if !self.learned.swap(true, Ordering::Relaxed) {
+            relay.learn_version().await;
+        }
+        relay.clone()
+    }
+
+    async fn renewed(&self) -> Result<Session, Failed> {
+        let _one = self.renewing.lock().await;
+        let session = self.session();
+        if !session.wants_renewal() {
+            return Ok(session);
+        }
+        match self.relay().await.renew(&session).await {
+            Ok((token, life)) => {
+                let mut kept = lock(&self.session);
+                kept.set_token(token, life);
+                if let Err(error) = kept.save(&self.dir) {
+                    tracing::warn!("the renewed login was not saved: {error}");
+                }
+                Ok(kept.clone())
+            }
+            // It still has some time: tried again later.
+            Err(Failed::Other(_)) if session.token_until > now() => Ok(session),
+            Err(failed) => Err(failed),
+        }
+    }
+
+    // Requests.
+
+    async fn tell_as(&self, id: &str, action: Action, body: &[u8]) -> Result<(), Failed> {
+        let session = self.renewed().await?;
+        let request = wire::Request {
+            id: id.to_owned(),
+            action: action as i32,
+            sealed: if body.is_empty() {
+                Vec::new()
+            } else {
+                session.keys.seal(body)
+            },
+            session: lock(&self.updates).clone(),
+        };
+        let first_list =
+            action == Action::ListConversations && !self.listed.swap(true, Ordering::Relaxed);
+        self.relay()
+            .await
+            .request(&session, &request, first_list)
+            .await
+    }
+
+    /// Asks the phone something its answer does not matter for.
+    async fn tell(&self, action: Action, body: &impl prost::Message) -> Result<()> {
+        self.awake().await?;
+        self.tell_as(&new_id(), action, &body.encode_to_vec())
+            .await
+            .map_err(Error::from)
+    }
+
+    async fn ask<A: prost::Message + Default>(
+        &self,
+        action: Action,
+        body: &impl prost::Message,
+    ) -> Result<A> {
+        let id = new_id();
+        let (answer, answered) = oneshot::channel();
+        lock(&self.waiting).insert(id.clone(), answer);
+        let asked = async {
+            self.tell_as(&id, action, &body.encode_to_vec()).await?;
+            tokio::time::timeout(self.pace.answer, answered)
+                .await
+                .ok()
+                .and_then(|answer| answer.ok())
+                .ok_or_else(|| Failed::Other(NO_ANSWER.to_owned()))
+        }
+        .await;
+        lock(&self.waiting).remove(&id);
+        let response = match asked {
+            Ok(response) => response,
+            Err(failed) => {
+                if failed == Failed::Other(NO_ANSWER.to_owned()) {
+                    self.quiet();
+                }
+                return Err(failed.into());
+            }
+        };
+        let unreadable = || Error::new("Your phone gave an answer this app cannot read");
+        if response.sealed.is_empty() {
+            return if response.account.is_empty() {
+                A::decode(&[][..]).map_err(|_| unreadable())
+            } else {
+                Err(Error::new(
+                    "Your phone uses another Google account for messages now. Try again",
+                ))
+            };
+        }
+        let plain = self.session().keys.open(&response.sealed);
+        A::decode(&plain.ok_or_else(unreadable)?[..]).map_err(|_| unreadable())
+    }
+
+    /// The phone answers nothing.
+    fn quiet(&self) {
+        if !self.silent.swap(true, Ordering::Relaxed) {
+            self.hub.trouble(NO_ANSWER);
+        }
+    }
+
+    /// The phone said something.
+    fn heard(&self) {
+        if self.silent.swap(false, Ordering::Relaxed) {
+            self.hub.trouble("");
+        }
+    }
+
+    /// Makes this app the browser that gets the updates.
+    async fn activate(&self) -> Result<(), Failed> {
+        let id = new_id();
+        lock(&self.updates).clone_from(&id);
+        self.tell_as(&id, Action::Updates, &[]).await
+    }
+
+    /// Takes the updates back from another browser: the person acts here.
+    async fn awake(&self) -> Result<()> {
+        if self.elsewhere.swap(false, Ordering::Relaxed) {
+            self.hub.trouble("");
+            self.activate().await?;
+        }
+        Ok(())
+    }
+
+    // The connection.
+
+    async fn listen(&self) -> End {
+        let id = new_id();
+        loop {
+            let session = match self.renewed().await {
+                Ok(session) => session,
+                Err(failed) => return end(failed),
+            };
+            let answer = match self.relay().await.listen(&session, &id).await {
+                Ok(answer) => answer,
+                Err(failed) => return end(failed),
+            };
+            let mut pieces = answer.bytes_stream();
+            let mut items = Items::default();
+            loop {
+                let piece = match tokio::time::timeout(SILENCE, pieces.next()).await {
+                    Err(_) => return End::Lost("the relay went silent".to_owned()),
+                    Ok(Some(Err(error))) => return End::Lost(error.to_string()),
+                    // Its polls end now and then; the next one goes on.
+                    Ok(None) => break,
+                    Ok(Some(Ok(piece))) => piece,
+                };
+                for item in items.feed(&piece) {
+                    if let Some(end) = self.take(&item).await {
+                        return end;
+                    }
+                }
+            }
+            tokio::time::sleep(self.pace.settle / 4).await;
+        }
+    }
+
+    async fn take(&self, item: &Value) -> Option<End> {
+        let count = at(item, &[4]);
+        if !count.is_null() {
+            let count = usize::try_from(pblite::read_int(at(count, &[1]))).unwrap_or(0);
+            self.skip.store(count, Ordering::Relaxed);
+        }
+        let incoming = at(item, &[2]);
+        if incoming.is_null() {
+            return None;
+        }
+        lock(&self.taken).push(pblite::read_text(at(incoming, &[1])));
+        // Whatever its kind: one replayed item too many taken as new changes
+        // nothing, a new one taken as old would be lost.
+        let old = self
+            .skip
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .is_ok();
+        let data = pblite::read_bytes(at(incoming, &[12]));
+        match pblite::read_int(at(incoming, &[2])) {
+            PAIRING => {
+                let event = wire::PairEvent::decode(&data[..]).ok()?;
+                event.revoked.map(|_| End::LoggedOut)
+            }
+            FROM_PHONE => {
+                let response = wire::Response::decode(&data[..]).ok()?;
+                self.answered(response, old).await
+            }
+            _ => None,
+        }
+    }
+
+    async fn answered(&self, response: wire::Response, old: bool) -> Option<End> {
+        if let Some(waiting) = lock(&self.waiting).remove(&response.request) {
+            self.heard();
+            let _ = waiting.send(response);
+            return None;
+        }
+        if response.action != Action::Updates as i32 || response.sealed.is_empty() {
+            return None;
+        }
+        let Some(plain) = self.session().keys.open(&response.sealed) else {
+            let failed = !old && self.unreadable.fetch_add(1, Ordering::Relaxed) + 1 >= UNREADABLE;
+            return failed.then(|| {
+                End::Refused("Your phone uses other keys now. Log out and pair again".to_owned())
+            });
+        };
+        self.unreadable.store(0, Ordering::Relaxed);
+        if !old {
+            self.heard();
+        }
+        match wire::Update::decode(&plain[..]) {
+            Ok(update) => {
+                if let Err(error) = self.update(update, old).await {
+                    tracing::warn!("an update was not kept: {error}");
+                }
+            }
+            Err(error) => tracing::warn!("an update could not be read: {error}"),
+        }
+        None
+    }
+
+    async fn update(&self, update: wire::Update, old: bool) -> Result<()> {
+        if let Some(messages) = update.messages {
+            for message in messages.messages {
+                self.arrived(message, old).await?;
+            }
+        }
+        if old {
+            // What was so then; the list just fetched is newer.
+            return Ok(());
+        }
+        if let Some(changed) = update.conversations {
+            for conversation in changed.conversations {
+                self.keep_chat(conversation)?;
+            }
+        }
+        if let Some(typing) = update.typing.and_then(|update| update.typing) {
+            let who = typing.person.unwrap_or_default().number;
+            let action = if typing.typing == 1 {
+                Activity::Typing
+            } else {
+                Activity::Cancel
+            };
+            self.hub.typing(&typing.conversation, &who, action);
+        }
+        match update.alert.map(|alert| alert.kind) {
+            // Another browser is the active one now.
+            Some(1 | 7 | 8) if !self.elsewhere.swap(true, Ordering::Relaxed) => {
+                self.hub.trouble(ELSEWHERE);
+            }
+            Some(2) if self.elsewhere.swap(false, Ordering::Relaxed) => self.hub.trouble(""),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    // What the phone has.
+
+    /// Answers when the chat's messages held here are behind the phone's.
+    fn keep_chat(&self, mut conversation: wire::Conversation) -> Result<bool> {
+        convert::complete_conversation(&mut conversation);
+        if conversation.id.is_empty() {
+            return Ok(false);
+        }
+        self.hub.batch(|batch| {
+            for person in &conversation.people {
+                let Some(id) = person.id.as_ref().filter(|_| !person.is_me) else {
+                    continue;
+                };
+                let name = convert::name(person);
+                batch.person(&id.id, &name)?;
+                // Typing names them by number.
+                if !id.number.is_empty() {
+                    batch.person(&id.number, &name)?;
+                }
+            }
+            batch.chat(&conversation.id, |chat| convert::chat(chat, &conversation))
+        })?;
+        let latest = &conversation.latest;
+        let held = latest.is_empty() || self.hub.find_message(&conversation.id, latest)?.is_some();
+        Ok(!held && !matches!(conversation.folder, 3 | 5..=8))
+    }
+
+    /// The chats, then the latest messages of those that are behind.
+    async fn sync(&self) -> Result<()> {
+        let known: HashMap<String, i64> = self
+            .hub
+            .chats()?
+            .into_iter()
+            .map(|chat| (chat.id, chat.date))
+            .collect();
+        let mut behind = Vec::new();
+        for folder in [1, 2] {
+            let mut cursor = None;
+            let mut listed = 0;
+            loop {
+                let page: wire::Conversations = self
+                    .ask(
+                        Action::ListConversations,
+                        &wire::ListConversations {
+                            count: CHATS,
+                            folder,
+                            cursor: cursor.clone(),
+                        },
+                    )
+                    .await?;
+                listed += page.conversations.len();
+                let empty = page.conversations.is_empty();
+                for mut conversation in page.conversations {
+                    convert::complete_conversation(&mut conversation);
+                    let id = conversation.id.clone();
+                    if self.keep_chat(conversation)? {
+                        behind.push(id);
+                    }
+                }
+                // Of the archive, the first page.
+                if empty || page.cursor.is_none() || page.cursor == cursor || folder == 2 {
+                    break;
+                }
+                if listed >= CHATS_MOST {
+                    break;
+                }
+                cursor = page.cursor;
+            }
+        }
+        self.hub.ready();
+        for id in behind.into_iter().take(FILLED) {
+            let since = known.get(&id).copied();
+            self.fetch(&id, None, since).await?;
+        }
+        Ok(())
+    }
+
+    /// Fetches a page of messages. Those after `since` are news.
+    async fn fetch(
+        &self,
+        chat: &str,
+        before: Option<&Message>,
+        since: Option<i64>,
+    ) -> Result<bool> {
+        let answer: wire::Messages = self
+            .ask(
+                Action::ListMessages,
+                &wire::ListMessages {
+                    conversation: chat.to_owned(),
+                    count: PAGE,
+                    cursor: before.map(|message| wire::Cursor {
+                        id: convert::whole(&message.id).to_owned(),
+                        at: message.at,
+                    }),
+                },
+            )
+            .await?;
+        let more = i64::try_from(answer.messages.len()).unwrap_or(0) >= PAGE;
+        let row = self.hub.find_chat(chat)?;
+        let mut messages = answer.messages;
+        messages.sort_by_key(|message| message.at);
+        let mut rows = Vec::new();
+        for mut message in messages {
+            convert::complete(&mut message);
+            if message.conversation.is_empty() {
+                message.conversation = chat.to_owned();
+            }
+            let state = message.status.as_ref().map_or(0, |status| status.status);
+            match convert::state(state) {
+                State::Notice | State::Deleted => {}
+                state => {
+                    let kept = convert::message(&self.hub, row.as_ref(), &message)?;
+                    rows.extend(kept.into_iter().map(|row| (row, state)));
+                }
+            }
+        }
+        self.hub.batch(|batch| {
+            let (mut delivered, mut read) = (0, 0);
+            for (row, state) in rows {
+                match state {
+                    State::Delivered => delivered = delivered.max(row.at),
+                    State::Read => read = read.max(row.at),
+                    _ => {}
+                }
+                let live = since.is_some_and(|since| since > 0 && row.at > since);
+                batch.message(row, None, live)?;
+            }
+            batch.chat(chat, |row| {
+                row.delivered = row.delivered.max(delivered).max(read);
+                row.read_out = row.read_out.max(read);
+            })
+        })?;
+        Ok(more)
+    }
+
+    /// A message came, or one held here changed.
+    async fn arrived(&self, mut text: wire::Text, old: bool) -> Result<()> {
+        convert::complete(&mut text);
+        let (id, chat) = (text.id.clone(), text.conversation.clone());
+        if id.is_empty() || chat.is_empty() {
+            return Ok(());
+        }
+        let hub = &self.hub;
+        let known = hub.find_message(&chat, &id)?;
+        if old && known.is_some() {
+            // How it was then; what is held is newer.
+            return Ok(());
+        }
+        let status = text.status.as_ref().map_or(0, |status| status.status);
+        let state = convert::state(status);
+        match state {
+            State::Notice => return Ok(()),
+            State::Deleted => return self.forget(&chat, &id),
+            _ => {}
+        }
+        if let Some(person) = &text.person {
+            if !person.is_me {
+                hub.person(&text.sender, &convert::name(person))?;
+            }
+        }
+        let row = hub.find_chat(&chat)?;
+        if row.is_none() {
+            // Its conversation follows on its own.
+            let title = text.person.as_ref().map(convert::name);
+            hub.chat(&chat, |chat| chat.title = title.unwrap_or_default())?;
+        }
+        let messages = convert::message(hub, row.as_ref(), &text)?;
+        let mut replaces = None;
+        if !text.temporary.is_empty() && known.is_none() {
+            let sending = {
+                let mut sent = lock(&self.sent);
+                let sending = sent.get_mut(&text.temporary);
+                sending.map(|own| *own = Some(id.clone())).is_some()
+            };
+            // Being sent this moment: `send` answers with the phone's id.
+            if !sending {
+                replaces = Some(text.temporary.as_str());
+            }
+        }
+        let at = text.at / 1000;
+        for message in messages {
+            hub.message(message, replaces.take())?;
+        }
+        if matches!(state, State::Delivered | State::Read) {
+            hub.chat(&chat, |row| {
+                row.delivered = row.delivered.max(at);
+                if state == State::Read {
+                    row.read_out = row.read_out.max(at);
+                }
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Takes a message away, with its further files.
+    fn forget(&self, chat: &str, id: &str) -> Result<()> {
+        let mut ids = vec![id.to_owned()];
+        for part in 1.. {
+            let part = convert::part_id(id, part);
+            if self.hub.find_message(chat, &part)?.is_none() {
+                break;
+            }
+            ids.push(part);
+        }
+        self.hub.deleted(chat, &ids)
+    }
+
+    // What goes on besides listening.
+
+    async fn acknowledging(&self) -> End {
+        loop {
+            tokio::time::sleep(self.pace.acknowledge).await;
+            let session = match self.renewed().await {
+                Ok(session) => session,
+                Err(failed) => return end(failed),
+            };
+            let taken = std::mem::take(&mut *lock(&self.taken));
+            if taken.is_empty() {
+                continue;
+            }
+            match self.relay().await.acknowledge(&session, &taken).await {
+                Ok(()) => {}
+                // Tried again with the next ones. Whether the login still
+                // counts, the long poll says.
+                Err(_) => lock(&self.taken).extend(taken),
+            }
+        }
+    }
+
+    async fn upkeep(&self) -> End {
+        tokio::time::sleep(self.pace.settle).await;
+        if let Err(failed) = self.activate().await {
+            return lost(failed);
+        }
+        while let Err(error) = self.sync().await {
+            tracing::debug!("the chats were not fetched: {error}");
+            tokio::time::sleep(self.pace.ping).await;
+        }
+        loop {
+            tokio::time::sleep(self.pace.ping).await;
+            let was_silent = self.silent.load(Ordering::Relaxed);
+            let answer: Result<wire::Empty> =
+                self.ask(Action::Ping, &wire::Ping { active: true }).await;
+            if was_silent && answer.is_ok() {
+                // Back after a while: what it had meanwhile.
+                if let Err(failed) = self.activate().await {
+                    return lost(failed);
+                }
+                if let Err(error) = self.sync().await {
+                    tracing::debug!("the chats were not fetched: {error}");
+                }
+            }
+        }
+    }
+
+    async fn upload(&self, file: OutFile) -> Result<wire::Part> {
+        let session = self.renewed().await?;
+        let length = i64::try_from(file.bytes.len()).unwrap_or_default();
+        let (sealed, key) = crypto::seal_file(&file.bytes)?;
+        let id = self
+            .relay()
+            .await
+            .put_file(&session, sealed, &file.mime)
+            .await?;
+        let size = (file.width > 0 && file.height > 0).then(|| wire::Size {
+            width: file.width.into(),
+            height: file.height.into(),
+        });
+        Ok(wire::Part {
+            file: Some(wire::File {
+                format: convert::format(&file.mime),
+                id,
+                name: file.name,
+                length,
+                size,
+                key: key.to_vec(),
+                mime: file.mime,
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+    }
+}
+
+/// The temporary id of a message, in the web client's form. The same message
+/// sent again has the same one.
+fn temporary(local: &str) -> String {
+    let hex = local.rsplit('-').next().unwrap_or_default();
+    let bytes: Option<Vec<u8>> = (0..16)
+        .map(|at| u8::from_str_radix(hex.get(at * 2..at * 2 + 2)?, 16).ok())
+        .collect();
+    match bytes.and_then(|bytes| bytes.try_into().ok()) {
+        Some(bytes) => uuid_of(bytes),
+        None => new_id(),
+    }
+}
+
+#[async_trait]
+impl Client for Phone {
+    async fn run(&self) -> End {
+        self.hub.updating();
+        self.unreadable.store(0, Ordering::Relaxed);
+        self.elsewhere.store(false, Ordering::Relaxed);
+        let end = tokio::select! {
+            end = self.listen() => end,
+            end = self.acknowledging() => end,
+            end = self.upkeep() => end,
+        };
+        // No answer can come any more.
+        lock(&self.waiting).clear();
+        end
+    }
+
+    async fn send(&self, message: Outgoing) -> Result<Sent> {
+        self.awake().await?;
+        let chat = self
+            .hub
+            .find_chat(&message.chat)?
+            .ok_or_else(|| Error::new("Not a chat of this account"))?;
+        let mut parts = Vec::new();
+        if let Some(file) = message.file {
+            parts.push(self.upload(file).await?);
+        }
+        if !message.text.is_empty() {
+            parts.push(wire::Part {
+                words: Some(wire::Words { text: message.text }),
+                ..Default::default()
+            });
+        }
+        let id = temporary(&message.local);
+        let request = wire::SendMessage {
+            conversation: message.chat.clone(),
+            payload: Some(wire::Payload {
+                temporary: id.clone(),
+                conversation: message.chat,
+                sender: convert::sender_in(&chat),
+                parts,
+                temporary_again: id.clone(),
+            }),
+            sim: convert::sim_of(&chat),
+            temporary: id.clone(),
+            // SMS has no replies: it goes as a plain message there.
+            reply: message
+                .reply
+                .filter(|to| to.extra.get("kind").and_then(Value::as_i64) == Some(4))
+                .map(|to| wire::ReplyTo {
+                    message: convert::whole(&to.id).to_owned(),
+                }),
+        };
+        let at = now();
+        lock(&self.sent).insert(id.clone(), None);
+        let answer: Result<wire::SendAnswer> = self.ask(Action::SendMessage, &request).await;
+        let own = lock(&self.sent).remove(&id).flatten();
+        if let Some(own) = own {
+            return Ok(Sent {
+                id: own,
+                at,
+                pending: false,
+                extra: Value::Null,
+            });
+        }
+        match answer {
+            Ok(answer) if answer.status == 1 => {}
+            Ok(answer) if answer.status == 4 => {
+                return Err(Error::new(
+                    "Google Messages is not your phone's texting app",
+                ))
+            }
+            Ok(_) => return Err(Error::new("Your phone did not take the message")),
+            // The relay has it, and hands it over once the phone is back.
+            Err(error) if error.text() == NO_ANSWER => {}
+            Err(error) => return Err(error),
+        }
+        Ok(Sent {
+            id,
+            at,
+            pending: true,
+            extra: Value::Null,
+        })
+    }
+
+    async fn read(&self, chat: &str, newest: &Message, _read: &[Message]) -> Result<()> {
+        self.tell(
+            Action::MarkRead,
+            &wire::MarkRead {
+                conversation: chat.to_owned(),
+                message: convert::whole(&newest.id).to_owned(),
+            },
+        )
+        .await
+    }
+
+    async fn react(&self, message: &Message, emoji: &str, add: bool) -> Result<()> {
+        self.awake().await?;
+        let other = message.reactions.iter().any(|r| r.mine && r.emoji != emoji);
+        let chat = self.hub.find_chat(&message.chat)?;
+        let request = wire::React {
+            message: convert::whole(&message.id).to_owned(),
+            emoji: Some(convert::emoji(emoji)),
+            action: match (add, other) {
+                (false, _) => 2,
+                (true, false) => 1,
+                (true, true) => 3,
+            },
+            sim: chat.as_ref().and_then(convert::sim_of),
+        };
+        let answer: wire::Success1 = self.ask(Action::React, &request).await?;
+        if answer.success {
+            Ok(())
+        } else {
+            Err(Error::new("Your phone did not take the reaction"))
+        }
+    }
+
+    async fn delete(&self, messages: &[Message], _everyone: bool) -> Result<()> {
+        self.awake().await?;
+        let mut done: Vec<&str> = Vec::new();
+        for message in messages {
+            let id = convert::whole(&message.id);
+            if done.contains(&id) {
+                continue;
+            }
+            let request = wire::DeleteMessage {
+                message: id.to_owned(),
+            };
+            let answer: wire::Success2 = self.ask(Action::DeleteMessage, &request).await?;
+            if !answer.success {
+                return Err(Error::new("Your phone did not delete the message"));
+            }
+            self.forget(&message.chat, id)?;
+            done.push(id);
+        }
+        Ok(())
+    }
+
+    async fn typing(&self, chat: &str, activity: Activity) -> Result<()> {
+        if self.elsewhere.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let row = self.hub.find_chat(chat)?;
+        // SMS has no typing.
+        if !row.as_ref().is_some_and(|row| row.extra["rcs"] == true) {
+            return Ok(());
+        }
+        self.tell(
+            Action::Typing,
+            &wire::Typing {
+                typing: Some(wire::TypingIn {
+                    conversation: chat.to_owned(),
+                    typing: activity != Activity::Cancel,
+                }),
+                sim: row.as_ref().and_then(convert::sim_of),
+            },
+        )
+        .await
+    }
+
+    async fn set_muted(&self, chat: &str, muted: bool) -> Result<()> {
+        self.change(wire::UpdateConversation {
+            change: None,
+            action: if muted { 5 } else { 6 },
+            conversation: chat.to_owned(),
+        })
+        .await
+    }
+
+    async fn set_archived(&self, chat: &str, archived: bool) -> Result<()> {
+        self.change(wire::UpdateConversation {
+            change: Some(wire::Change {
+                conversation: chat.to_owned(),
+                folder: Some(if archived { 2 } else { 1 }),
+            }),
+            action: 0,
+            conversation: chat.to_owned(),
+        })
+        .await
+    }
+
+    async fn history(&self, chat: &str, before: Option<&Message>) -> Result<bool> {
+        let since = match before {
+            Some(_) => None,
+            None => self.hub.find_chat(chat)?.map(|row| row.date),
+        };
+        self.fetch(chat, before, since).await
+    }
+
+    async fn download(&self, source: &Value) -> Result<Vec<u8>> {
+        let text = |name: &str| pblite::read_text(&source[name]);
+        let key = |name: &str| BASE64.decode(text(name)).unwrap_or_default();
+        let (mut id, mut secret) = (text("id"), key("key"));
+        if id.is_empty() && !text("message").is_empty() {
+            // The phone kept only a small one with the relay: asked for whole.
+            let answer: Result<wire::FullSizeImageAnswer> = self
+                .ask(
+                    Action::FullSizeImage,
+                    &wire::FullSizeImage {
+                        message: text("message"),
+                        part: text("part"),
+                    },
+                )
+                .await;
+            let parts = answer
+                .ok()
+                .and_then(|a| a.message)
+                .unwrap_or_default()
+                .parts;
+            let whole = parts
+                .into_iter()
+                .filter(|part| part.id.as_deref().unwrap_or_default() == text("part"))
+                .find_map(|part| part.file.filter(|file| !file.id.is_empty()));
+            (id, secret) = match whole {
+                Some(file) => (file.id, file.key),
+                None => (text("thumb"), key("thumb_key")),
+            };
+        }
+        if id.is_empty() {
+            return Err(Error::new("Your phone does not have this file any more"));
+        }
+        let session = self.renewed().await?;
+        let sealed = match self.relay().await.get_file(&session, &id).await {
+            Ok(sealed) => sealed,
+            Err(Failed::Unknown) => return Err(Error::new("Google no longer has this file")),
+            Err(failed) => return Err(failed.into()),
+        };
+        crypto::open_file(&sealed, &secret)
+    }
+
+    async fn logout(&self) -> Result<()> {
+        match self.relay().await.unpair(&self.session()).await {
+            // Ended on the phone already.
+            Ok(()) | Err(Failed::Unknown) => Ok(()),
+            Err(failed) => Err(failed.into()),
+        }
+    }
+}
+
+impl Phone {
+    async fn change(&self, change: wire::UpdateConversation) -> Result<()> {
+        self.awake().await?;
+        let answer: wire::Success1 = self.ask(Action::UpdateConversation, &change).await?;
+        if answer.success {
+            Ok(())
+        } else {
+            Err(Error::new("Your phone did not change the chat"))
+        }
+    }
+}

@@ -1,0 +1,713 @@
+//! Where a client tells what happened: kept in the account's store, and
+//! handed to the page as live events.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::Duration;
+
+use crm_chat_core as core;
+use crm_chat_core::{Activity, ChatActivity, Connection, LiveEvent, ReadMark, Receipt, Sending};
+use crm_chat_network::pace::Pacer;
+use crm_chat_network::{Error, Result};
+use tokio::sync::Notify;
+
+use crate::files::{private_dir, safe_name};
+use crate::model::{Chat, Media, Message, Reaction, Reply};
+use crate::protocol::Identity;
+use crate::store::Store;
+
+/// Events held for a page that does not ask; past this it reloads anyway.
+const QUEUE: usize = 5_000;
+
+pub(crate) struct State {
+    pub store: Store,
+    pub events: VecDeque<LiveEvent>,
+    pub connection: Connection,
+    pub closed: bool,
+}
+
+struct Inner {
+    account: String,
+    dir: PathBuf,
+    identity: Identity,
+    state: Mutex<State>,
+    notify: Notify,
+    /// Whether the network wants the person first; [`Hub::ready`] ends that.
+    pacer: OnceLock<Arc<Pacer>>,
+}
+
+/// One account's chats, as its client fills them in. Cheap to clone.
+#[derive(Clone)]
+pub struct Hub(Arc<Inner>);
+
+impl Hub {
+    pub(crate) fn open(account: &str, dir: &Path, identity: Identity) -> Result<Self> {
+        private_dir(dir)?;
+        let store = Store::open(&dir.join("chats.db"))?;
+        for mut message in store.unfinished()? {
+            message.sending = Some(Sending::Failed {
+                error: "The app closed before it was sent".to_owned(),
+                retry: true,
+            });
+            store.put_message(&message)?;
+        }
+        Ok(Self(Arc::new(Inner {
+            account: account.to_owned(),
+            dir: dir.to_owned(),
+            identity,
+            state: Mutex::new(State {
+                store,
+                events: VecDeque::new(),
+                connection: Connection::Connecting,
+                closed: false,
+            }),
+            notify: Notify::new(),
+            pacer: OnceLock::new(),
+        })))
+    }
+
+    pub(crate) fn watch_action(&self, pacer: Arc<Pacer>) {
+        let _ = self.0.pacer.set(pacer);
+    }
+
+    pub(crate) fn state(&self) -> MutexGuard<'_, State> {
+        self.0.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn dir(&self) -> &Path {
+        &self.0.dir
+    }
+
+    /// This account's own id on the network.
+    pub fn me(&self) -> &str {
+        &self.0.identity.me
+    }
+
+    pub(crate) fn title(&self) -> &str {
+        &self.0.identity.title
+    }
+
+    fn emit(&self, state: &mut State, event: LiveEvent) {
+        if state.events.len() >= QUEUE {
+            state.events.pop_front();
+        }
+        state.events.push_back(event);
+        self.0.notify.notify_waiters();
+    }
+
+    fn page_id(&self, chat: &str) -> String {
+        format!("{}:{chat}", self.0.account)
+    }
+
+    fn emit_preview(&self, state: &mut State, chat: &Chat) -> Result<()> {
+        if chat.left || chat.quiet {
+            return Ok(());
+        }
+        let preview = self.preview(state, chat)?;
+        self.emit(state, LiveEvent::Preview { preview });
+        Ok(())
+    }
+
+    // What the client reports.
+
+    /// Up to date: every chat and message the network had for us is in.
+    pub fn ready(&self) {
+        let over = self.0.pacer.get().is_some_and(|pacer| {
+            pacer.change(|pace, now| {
+                let was = pace.action().is_some();
+                pace.go_on(now);
+                was
+            })
+        });
+        if over {
+            self.trouble("");
+        }
+        self.set_connection(Connection::Ready);
+    }
+
+    /// Connected, fetching what was missed.
+    pub fn updating(&self) {
+        self.set_connection(Connection::Updating);
+    }
+
+    pub(crate) fn set_connection(&self, connection: Connection) {
+        let mut state = self.state();
+        if state.connection != connection {
+            state.connection = connection;
+            self.emit(&mut state, LiveEvent::Connection { state: connection });
+        }
+    }
+
+    /// Something the person should know, as a sentence; "" once it is over.
+    pub fn trouble(&self, text: &str) {
+        self.trouble_at(text, None);
+    }
+
+    /// [`Hub::trouble`] with the network's own page to go to for it.
+    pub(crate) fn trouble_at(&self, text: &str, page: Option<String>) {
+        let mut state = self.state();
+        self.emit(
+            &mut state,
+            LiveEvent::Trouble {
+                text: text.to_owned(),
+                page,
+            },
+        );
+    }
+
+    /// Many reports as one write to disk. Use only the [`Batch`] inside: the
+    /// hub itself is held.
+    pub fn batch(&self, work: impl FnOnce(&Batch<'_>) -> Result<()>) -> Result<()> {
+        let mut state = self.state();
+        // Events come after the write: a page asking on the first event must
+        // find it.
+        let mut events = VecDeque::new();
+        std::mem::swap(&mut events, &mut state.events);
+        let cell = std::cell::RefCell::new(&mut *state);
+        cell.borrow().store.begin()?;
+        let done = work(&Batch {
+            hub: self,
+            cell: &cell,
+        });
+        cell.borrow().store.end(done.is_ok())?;
+        let made = std::mem::replace(&mut state.events, events);
+        if done.is_ok() {
+            for event in made {
+                self.emit(&mut state, event);
+            }
+        }
+        done
+    }
+
+    /// Changes a chat, making it if it is new. `change` sees what is kept.
+    pub fn chat(&self, id: &str, change: impl FnOnce(&mut Chat)) -> Result<()> {
+        self.batch(|batch| batch.chat(id, change))
+    }
+
+    pub fn find_chat(&self, id: &str) -> Result<Option<Chat>> {
+        self.state().store.chat(id)
+    }
+
+    pub fn chats(&self) -> Result<Vec<Chat>> {
+        self.state().store.chats()
+    }
+
+    /// The name of a person, for messages and typing.
+    pub fn person(&self, id: &str, name: &str) -> Result<()> {
+        self.batch(|batch| batch.person(id, name))
+    }
+
+    pub fn name_of(&self, person: &str) -> Option<String> {
+        self.state().store.name(person).ok().flatten()
+    }
+
+    /// A message that has just come or been sent from another device.
+    /// `replaces` is the id [`crate::Sent`] gave it when this device sent it.
+    pub fn message(&self, message: Message, replaces: Option<&str>) -> Result<()> {
+        self.batch(|batch| batch.message(message, replaces, true))
+    }
+
+    /// A message from history: kept without telling the page it is new.
+    pub fn old_message(&self, message: Message) -> Result<()> {
+        self.batch(|batch| batch.message(message, None, false))
+    }
+
+    pub fn find_message(&self, chat: &str, id: &str) -> Result<Option<Message>> {
+        self.state().store.message(chat, id)
+    }
+
+    pub fn message_anywhere(&self, id: &str) -> Result<Option<Message>> {
+        self.state().store.anywhere(id)
+    }
+
+    /// The temporary row `old` is `arrived`, which came on its own first.
+    pub(crate) fn replaced(
+        &self,
+        chat: &str,
+        old: &str,
+        arrived: &Message,
+    ) -> Result<core::Message> {
+        let mut state = self.state();
+        state.store.forget_message(chat, old)?;
+        let shown = self.shown(&state, arrived)?;
+        self.emit(
+            &mut state,
+            LiveEvent::Sent {
+                chat_id: self.page_id(chat),
+                old_id: old.to_owned(),
+                message: shown.clone(),
+            },
+        );
+        self.refresh(&mut state, chat)?;
+        Ok(shown)
+    }
+
+    /// A message this device sent was refused after all.
+    pub fn failed(&self, chat: &str, id: &str, error: &str, retry: bool) -> Result<()> {
+        let mut state = self.state();
+        let Some(mut message) = state.store.message(chat, id)? else {
+            return Ok(());
+        };
+        message.sending = Some(Sending::Failed {
+            error: error.to_owned(),
+            retry,
+        });
+        state.store.put_message(&message)?;
+        let shown = self.shown(&state, &message)?;
+        self.emit(
+            &mut state,
+            LiveEvent::SendFailed {
+                chat_id: self.page_id(chat),
+                old_id: id.to_owned(),
+                message: shown,
+            },
+        );
+        self.refresh(&mut state, chat)
+    }
+
+    pub fn edited(
+        &self,
+        chat: &str,
+        id: &str,
+        text: &str,
+        entities: Vec<core::Entity>,
+    ) -> Result<()> {
+        let mut state = self.state();
+        let Some(mut message) = state.store.message(chat, id)? else {
+            return Ok(());
+        };
+        if message.text == text && message.entities == entities {
+            return Ok(());
+        }
+        message.text = text.to_owned();
+        message.entities = entities;
+        message.edited = true;
+        state.store.put_message(&message)?;
+        let shown = self.shown(&state, &message)?;
+        let chat_id = self.page_id(chat);
+        self.emit(
+            &mut state,
+            LiveEvent::Edited {
+                chat_id: chat_id.clone(),
+                message_id: id.to_owned(),
+                text: shown.text,
+                entities: shown.entities,
+                media: shown.media,
+                poll: None,
+                link_preview: None,
+            },
+        );
+        self.emit(
+            &mut state,
+            LiveEvent::WasEdited {
+                chat_id,
+                message_id: id.to_owned(),
+            },
+        );
+        self.refresh(&mut state, chat)
+    }
+
+    pub fn deleted(&self, chat: &str, ids: &[String]) -> Result<()> {
+        let mut state = self.state();
+        let message_ids = state.store.delete_messages(chat, ids)?;
+        if message_ids.is_empty() {
+            return Ok(());
+        }
+        self.emit(
+            &mut state,
+            LiveEvent::Deleted {
+                chat_id: self.page_id(chat),
+                message_ids,
+                kept: Vec::new(),
+            },
+        );
+        self.refresh(&mut state, chat)
+    }
+
+    /// Changes a message's reactions.
+    pub fn reactions(
+        &self,
+        chat: &str,
+        id: &str,
+        change: impl FnOnce(&mut Vec<Reaction>),
+    ) -> Result<()> {
+        let mut state = self.state();
+        let Some(mut message) = state.store.message(chat, id)? else {
+            return Ok(());
+        };
+        let before = message.reactions.clone();
+        change(&mut message.reactions);
+        if message.reactions == before {
+            return Ok(());
+        }
+        state.store.put_message(&message)?;
+        self.emit(
+            &mut state,
+            LiveEvent::Reactions {
+                chat_id: self.page_id(chat),
+                message_id: id.to_owned(),
+                reactions: shown_reactions(&message.reactions),
+                comments: None,
+            },
+        );
+        Ok(())
+    }
+
+    /// One person's only reaction to a message: `None` takes it back.
+    pub fn reaction(&self, chat: &str, id: &str, who: &str, emoji: Option<&str>) -> Result<()> {
+        let mine = who == self.me();
+        self.reactions(chat, id, |list| {
+            list.retain(|reaction| reaction.who != who);
+            if let Some(emoji) = emoji {
+                list.push(Reaction {
+                    who: who.to_owned(),
+                    emoji: emoji.to_owned(),
+                    mine,
+                });
+            }
+        })
+    }
+
+    /// Someone began or stopped writing.
+    pub fn typing(&self, chat: &str, who: &str, action: Activity) {
+        let mut state = self.state();
+        let Ok(Some(row)) = state.store.chat(chat) else {
+            return;
+        };
+        let name = if row.group {
+            state.store.name(who).ok().flatten().unwrap_or_default()
+        } else {
+            String::new()
+        };
+        self.emit(
+            &mut state,
+            LiveEvent::Activity(ChatActivity {
+                chat_id: self.page_id(chat),
+                sender_id: format!("user:{who}"),
+                name,
+                action,
+            }),
+        );
+    }
+
+    /// The number of a file a message or chat names. `key` tells files
+    /// apart; `source` is what [`crate::Client::download`] gets back.
+    pub fn file(&self, key: &str, name: &str, source: &serde_json::Value) -> Result<i32> {
+        self.state().store.file(key, &safe_name(name), source)
+    }
+
+    /// The number a file with this key has, if one was named.
+    pub fn find_file(&self, key: &str) -> Result<Option<i32>> {
+        self.state().store.find_file(key)
+    }
+
+    /// What a file was given as its `source`.
+    pub fn file_source(&self, id: i32) -> Result<Option<serde_json::Value>> {
+        Ok(self.state().store.file_row(id)?.map(|row| row.source))
+    }
+
+    /// Something small the client keeps with the account (a cursor).
+    pub fn kept(&self, key: &str) -> Option<String> {
+        self.state().store.kept(key).ok().flatten()
+    }
+
+    pub fn keep(&self, key: &str, value: &str) -> Result<()> {
+        self.state().store.keep(key, value)
+    }
+
+    // What the account asks.
+
+    pub(crate) fn file_path(&self, id: i32, name: &str) -> PathBuf {
+        self.0.dir.join("files").join(format!("{id}_{name}"))
+    }
+
+    pub(crate) fn refresh(&self, state: &mut State, chat: &str) -> Result<()> {
+        match state.store.chat(chat)? {
+            Some(chat) => self.emit_preview(state, &chat),
+            None => Ok(()),
+        }
+    }
+
+    /// The next changes, waiting for one at most `wait`.
+    pub(crate) async fn next(&self, first: bool, wait: Duration) -> Result<Vec<LiveEvent>> {
+        // Registered before the queue is read, so nothing falls in between.
+        let mut notified = std::pin::pin!(self.0.notify.notified());
+        notified.as_mut().enable();
+        let now = self.take(first)?;
+        if first || !now.is_empty() {
+            return Ok(now);
+        }
+        let _ = tokio::time::timeout(wait, notified).await;
+        self.take(false)
+    }
+
+    fn take(&self, first: bool) -> Result<Vec<LiveEvent>> {
+        let mut state = self.state();
+        if state.closed {
+            return Err(Error::new("The account is not logged in"));
+        }
+        let mut events = Vec::new();
+        if first {
+            events.push(LiveEvent::Connection {
+                state: state.connection,
+            });
+        }
+        events.extend(state.events.drain(..));
+        Ok(events)
+    }
+
+    pub(crate) fn close(&self) {
+        self.state().closed = true;
+        self.0.notify.notify_waiters();
+    }
+
+    // The page's model.
+
+    pub(crate) fn preview(&self, state: &State, chat: &Chat) -> Result<core::ChatPreview> {
+        let last = state.store.last(&chat.id)?;
+        let at = last.as_ref().map_or(chat.date, |m| m.at.max(chat.date));
+        let receipt = match &last {
+            Some(last) if last.outgoing && last.sending.is_none() => {
+                if last.at <= chat.read_out {
+                    Receipt::Read
+                } else if last.at <= chat.delivered {
+                    Receipt::Delivered
+                } else {
+                    Receipt::Sent
+                }
+            }
+            _ => Receipt::None,
+        };
+        let unread = state.store.unread(&chat.id, chat.read_in)?.max(chat.unread);
+        Ok(core::ChatPreview {
+            id: self.page_id(&chat.id),
+            text: last.as_ref().map(Message::summary).unwrap_or_default(),
+            date: i32::try_from(at / 1000).unwrap_or(0),
+            unread,
+            receipt,
+            draft: chat.draft.clone(),
+            photo: chat.photo,
+            mini: None,
+            title: chat.title.clone(),
+            kind: chat.kind(),
+            pinned: chat.pinned,
+            archived: chat.archived,
+            // Seconds, as the other networks' rows, which share the list.
+            order: (at / 1000).max(1).to_string(),
+            muted: chat.muted,
+            folders: Vec::new(),
+            marked_unread: false,
+            read_outbox: ReadMark::until(chat.read_out / 1000),
+            auto_delete: 0,
+            can_delete_for_all: false,
+            forum: false,
+            thread: None,
+            scheduled: false,
+        })
+    }
+
+    pub(crate) fn shown(&self, state: &State, message: &Message) -> Result<core::Message> {
+        let name = |who: &str| -> Result<String> { Ok(state.store.name(who)?.unwrap_or_default()) };
+        let reply = match &message.reply {
+            None => None,
+            Some(reply) => Some(self.shown_reply(state, &message.chat, reply)?),
+        };
+        let sender = if message.sender.is_empty() {
+            None
+        } else {
+            Some(core::Sender {
+                id: format!("user:{}", message.sender),
+                name: name(&message.sender)?,
+            })
+        };
+        Ok(core::Message {
+            id: message.id.clone(),
+            text: message.text.clone(),
+            entities: message.entities.clone(),
+            outgoing: message.outgoing,
+            date: i32::try_from(message.at / 1000).unwrap_or(0),
+            media: message
+                .media
+                .as_ref()
+                .map(|media| shown_media(media, &message.text)),
+            sending: message.sending.clone(),
+            sender,
+            reply,
+            edited: message.edited,
+            reactions: shown_reactions(&message.reactions),
+            ..core::Message::default()
+        })
+    }
+
+    fn shown_reply(&self, state: &State, chat: &str, reply: &Reply) -> Result<core::Reply> {
+        let original = state.store.message(chat, &reply.id)?;
+        let (sender, text) = match &original {
+            Some(original) => (original.sender.as_str(), original.summary()),
+            None => (reply.sender.as_str(), reply.text.clone()),
+        };
+        Ok(core::Reply {
+            message_id: reply.id.clone(),
+            chat_id: String::new(),
+            sender: if sender == self.me() {
+                "You".to_owned()
+            } else {
+                state.store.name(sender)?.unwrap_or_default()
+            },
+            text,
+        })
+    }
+}
+
+fn shown_media(media: &Media, caption: &str) -> core::Media {
+    core::Media {
+        kind: media.kind,
+        file_id: media.file,
+        thumb_file_id: media.thumb,
+        mini: media.mini.clone(),
+        width: media.width,
+        height: media.height,
+        duration: media.duration,
+        name: media.name.clone(),
+        mime: media.mime.clone(),
+        size: media.size,
+        caption: caption.to_owned(),
+        secret: false,
+        spoiler: false,
+        destruct: None,
+        kept: false,
+        waveform: media.waveform.clone(),
+        destroyed: false,
+        set_id: None,
+        listened: false,
+    }
+}
+
+/// One row per emoji, in the order they were first given.
+fn shown_reactions(reactions: &[Reaction]) -> Vec<core::Reaction> {
+    let mut rows: Vec<core::Reaction> = Vec::new();
+    for reaction in reactions {
+        match rows.iter_mut().find(|row| row.emoji == reaction.emoji) {
+            Some(row) => {
+                row.count += 1;
+                row.chosen |= reaction.mine;
+            }
+            None => rows.push(core::Reaction {
+                emoji: reaction.emoji.clone(),
+                count: 1,
+                chosen: reaction.mine,
+                custom: None,
+            }),
+        }
+    }
+    rows
+}
+
+/// Reports made as one write ([`Hub::batch`]).
+pub struct Batch<'a> {
+    hub: &'a Hub,
+    cell: &'a std::cell::RefCell<&'a mut State>,
+}
+
+impl Batch<'_> {
+    pub fn chat(&self, id: &str, change: impl FnOnce(&mut Chat)) -> Result<()> {
+        let mut state = self.cell.borrow_mut();
+        let before = state.store.chat(id)?;
+        let mut chat = before.clone().unwrap_or_else(|| Chat::new(id));
+        change(&mut chat);
+        if before.as_ref() == Some(&chat) {
+            return Ok(());
+        }
+        state.store.put_chat(&chat)?;
+        self.hub.emit_preview(&mut state, &chat)
+    }
+
+    pub fn person(&self, id: &str, name: &str) -> Result<()> {
+        if name.is_empty() {
+            return Ok(());
+        }
+        self.cell.borrow().store.put_name(id, name)
+    }
+
+    pub fn file(&self, key: &str, name: &str, source: &serde_json::Value) -> Result<i32> {
+        self.cell.borrow().store.file(key, &safe_name(name), source)
+    }
+
+    /// See [`Hub::message`] and [`Hub::old_message`].
+    pub fn message(&self, message: Message, replaces: Option<&str>, live: bool) -> Result<()> {
+        let hub = self.hub;
+        let mut state = self.cell.borrow_mut();
+        let state = &mut **state;
+        let (chat, id) = (message.chat.clone(), message.id.clone());
+        if state.store.gone(&chat, &id)? {
+            return Ok(());
+        }
+        let known = state.store.message(&chat, &id)?;
+        let temporary = match replaces {
+            Some(old) if old != id => state.store.message(&chat, old)?,
+            _ => None,
+        };
+        let mut message = message;
+        // The sent file is already on this device: its copy stays in use.
+        if let (Some(sent), Some(media)) = (
+            temporary
+                .as_ref()
+                .or(known.as_ref())
+                .and_then(|m| m.media.as_ref()),
+            message.media.as_mut(),
+        ) {
+            *media = sent.clone();
+        }
+        if known.as_ref() == Some(&message) {
+            return Ok(());
+        }
+        state.store.put_message(&message)?;
+        if let Some(old) = &temporary {
+            state.store.forget_message(&chat, &old.id)?;
+        }
+        let mut row = state.store.chat(&chat)?.unwrap_or_else(|| Chat::new(&chat));
+        row.quiet = false;
+        if live && message.at > row.date {
+            row.date = message.at;
+        }
+        if live && message.outgoing && message.at > row.read_in {
+            // Who writes has read.
+            row.read_in = message.at;
+            row.unread = 0;
+        }
+        state.store.put_chat(&row)?;
+        let shown = hub.shown(state, &message)?;
+        let chat_id = hub.page_id(&chat);
+        if let Some(old) = temporary {
+            hub.emit(
+                state,
+                LiveEvent::Sent {
+                    chat_id,
+                    old_id: old.id,
+                    message: shown,
+                },
+            );
+        } else if known.is_some() {
+            // It came again, changed: under its own id, as sent anew.
+            hub.emit(
+                state,
+                LiveEvent::Sent {
+                    chat_id,
+                    old_id: id,
+                    message: shown,
+                },
+            );
+        } else if live {
+            hub.emit(
+                state,
+                LiveEvent::Message {
+                    chat_id,
+                    message: shown,
+                },
+            );
+        } else {
+            return Ok(());
+        }
+        hub.emit_preview(state, &row)
+    }
+}

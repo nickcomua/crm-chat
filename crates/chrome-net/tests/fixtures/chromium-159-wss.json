@@ -176,18 +176,18 @@
   "http1": [
     "GET /ws HTTP/1.1",
     [
-      "host",
-      "connection",
-      "pragma",
-      "cache-control",
-      "user-agent",
-      "upgrade",
-      "origin",
-      "sec-websocket-version",
-      "accept-encoding",
-      "accept-language",
-      "sec-websocket-key",
-      "sec-websocket-extensions"
+      "Host",
+      "Connection",
+      "Pragma",
+      "Cache-Control",
+      "User-Agent",
+      "Upgrade",
+      "Origin",
+      "Sec-WebSocket-Version",
+      "Accept-Encoding",
+      "Accept-Language",
+      "Sec-WebSocket-Key",
+      "Sec-WebSocket-Extensions"
     ]
   ]
 }

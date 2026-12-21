@@ -289,7 +289,10 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `auto_delete` | `AutoDelete` | **`autoDelete`** |
 | `search` | `Search` | `search` |
 | `jump` | `Jump` (`messages_around`, `messages_after`) | `jump` |
-| `polls` | `Polls` | **`polls`** |
+| `polls` | `Polls` (`quizzes` and `closes` say what they can: the names `quizzes`, `closePolls`) | **`polls`** |
+| `locations` | `Locations` (a point or a named place; without it the page's goes out as text with a map link) | **`locations`** |
+| `live_locations` | `LiveLocations` (`live_shares` lists what this device shares; whatever moves or stops them asks it each time) | **`liveLocations`** |
+| `contacts` | `Contacts` (the network's own list, `contact_chat`; without it a contact goes out as text) | **`contacts`** |
 | `scheduling` | `Scheduling` | **`scheduled`** |
 | `stickers` | `Stickers` | **`stickers`** |
 | `custom_emojis` | `CustomEmojis` | `customEmoji` |
@@ -480,7 +483,8 @@ These decisions are settled. They bring `crates/network` in line with
    marks.
 3. **New vocabulary names.** Each comes from an accessor or a behaviour
    flag:
-   - `loginQr`, `loginCode`, `loginPassword` and `loginWindow` come from
+   - `loginQr`, `loginCode`, `loginPassword`, `loginWindow` and `loginKeys`
+     (keys the network's site gave the person: Slack) come from
      `Network::login_kinds() -> &[LoginKind]`. It is required, so every
      network declares how it logs in.
    - `nativePush` comes from `fcm_sender()` answering `Some`.

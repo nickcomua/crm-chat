@@ -26,7 +26,7 @@ Feature: Polls and quizzes
     Then the poll "Colour?" shows 1 vote
     And the poll "Colour?" has no vote from A
 
-  @needs:groups
+  @needs:groups @needs:quizzes
   Scenario: Answering a quiz wrongly
     Given A and B are in the group "Test group"
     And B sends a quiz "Sky?" with the options "Red, Blue", the right one "Blue", explained "Rayleigh scattering", in the group "Test group"
@@ -36,7 +36,7 @@ Feature: Polls and quizzes
     And A cannot take back its vote in the poll "Sky?"
 
   @needs:groups
-  Scenario: Making a multiple-answer poll, voting twice and closing it
+  Scenario: Making a multiple-answer poll and voting twice
     Given A and B are in the group "Test group"
     When A creates a multiple-answer poll "Lunch?" with the options "Soup, Salad, Pie" in the group "Test group"
     Then B receives the poll "Lunch?" with the options "Soup, Salad, Pie"
@@ -44,6 +44,11 @@ Feature: Polls and quizzes
     Then the poll "Lunch?" shows 1 vote
     And the poll "Lunch?" shows "Soup" at 100%
     And the poll "Lunch?" shows "Salad" at 100%
-    When A closes the poll "Lunch?"
-    Then the poll "Lunch?" is closed
-    And B sees the poll "Lunch?" closed
+
+  @needs:groups @needs:closePolls
+  Scenario: Closing its own poll
+    Given A and B are in the group "Test group"
+    And A creates a multiple-answer poll "Dinner?" with the options "Rice, Beans" in the group "Test group"
+    When A closes the poll "Dinner?"
+    Then the poll "Dinner?" is closed
+    And B sees the poll "Dinner?" closed

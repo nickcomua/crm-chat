@@ -20,8 +20,8 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use crm_chat_core::{
-    Activity, BackupMethod, Forward, NewPoll, PushAddress, Schedule, SendOptions, SharedKind,
-    StickerItem, Upload,
+    Activity, BackupMethod, Contact, Forward, LivePoint, NewLocation, NewPoll, PushAddress,
+    Schedule, SendOptions, SharedKind, StickerItem, Upload,
 };
 use crm_chat_network::{vocabulary, Error, LoginInput, LoginKind, LoginMethod, Network, Result};
 use serde::de::DeserializeOwned;
@@ -46,6 +46,7 @@ fn registrations() -> Vec<Make> {
         |data| crate::tiktok::accounts_at(data.join("tiktok")),
         |data| crate::discord::accounts_at(data.join("discord")),
     ];
+    made.extend(crate::kit_networks::registrations());
     #[cfg(feature = "mock-network")]
     made.extend(crate::mock::registration());
     made
@@ -310,9 +311,9 @@ fn default_method(kinds: &[LoginKind]) -> Result<LoginMethod> {
         .find_map(|kind| match kind {
             LoginKind::Qr => Some(LoginMethod::Qr),
             LoginKind::Window => Some(LoginMethod::Window),
-            LoginKind::Code | LoginKind::Password => None,
+            LoginKind::Code | LoginKind::Password | LoginKind::Keys => None,
         })
-        .ok_or_else(|| Error::new("this network logs in with a phone number"))
+        .ok_or_else(|| Error::new("this network needs something typed to log in"))
 }
 
 /// Calls the trait for `command` (one of [`COMMANDS`] but `save_file`, which
@@ -597,6 +598,75 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
         "stop_poll" => json(
             has(n.polls(), v::POLLS)?
                 .stop_poll(&a.id()?, &a.chat()?, &a.message()?)
+                .await?,
+        ),
+        // A network without locations or contacts of its own gets them as
+        // text: a map link, or the name and the number.
+        "send_location" => {
+            let (id, chat) = (a.id()?, a.chat()?);
+            let location = a.req::<NewLocation>("location")?;
+            let options = a.opt::<SendOptions>("options")?.unwrap_or_default();
+            json(match n.locations() {
+                Some(native) => {
+                    native
+                        .send_location(&id, &chat, &location, &options)
+                        .await?
+                }
+                None => {
+                    if let Some(problem) = location.problem() {
+                        return Err(Error::new(problem));
+                    }
+                    n.send_message(&id, &chat, &location.as_text(), None, &options)
+                        .await?
+                }
+            })
+        }
+        "start_live_location" => json(
+            has(n.live_locations(), v::LIVE_LOCATIONS)?
+                .start_live_location(
+                    &a.id()?,
+                    &a.chat()?,
+                    &a.req::<LivePoint>("point")?,
+                    a.req("seconds")?,
+                )
+                .await?,
+        ),
+        "move_live_location" => json(
+            has(n.live_locations(), v::LIVE_LOCATIONS)?
+                .move_live_location(
+                    &a.id()?,
+                    &a.chat()?,
+                    &a.message()?,
+                    &a.req::<LivePoint>("point")?,
+                )
+                .await?,
+        ),
+        "stop_live_location" => json(
+            has(n.live_locations(), v::LIVE_LOCATIONS)?
+                .stop_live_location(&a.id()?, &a.chat()?, &a.message()?)
+                .await?,
+        ),
+        "live_shares" => json(
+            has(n.live_locations(), v::LIVE_LOCATIONS)?
+                .live_shares(&a.id()?)
+                .await?,
+        ),
+        "send_contact" => {
+            let (id, chat) = (a.id()?, a.chat()?);
+            let contact = a.req::<Contact>("contact")?;
+            let options = a.opt::<SendOptions>("options")?.unwrap_or_default();
+            json(match n.contacts() {
+                Some(native) => native.send_contact(&id, &chat, &contact, &options).await?,
+                None => {
+                    n.send_message(&id, &chat, &contact.as_text(), None, &options)
+                        .await?
+                }
+            })
+        }
+        "contacts" => json(has(n.contacts(), v::CONTACTS)?.contacts(&a.id()?).await?),
+        "contact_chat" => json(
+            has(n.contacts(), v::CONTACTS)?
+                .contact_chat(&a.id()?, &a.req::<Contact>("contact")?)
                 .await?,
         ),
         "scheduled_messages" => json(
@@ -945,6 +1015,44 @@ mod tests {
             Arc::new(Bare::default()) as Arc<dyn Network>,
             Arc::new(Everything::default()),
         ])
+    }
+
+    #[test]
+    fn a_network_without_places_gets_them_as_text() {
+        let bare = Bare::default();
+        let sent = run(
+            &bare,
+            "send_location",
+            json!({ "id": "b", "chatId": "b:1",
+                "location": { "latitude": 10.25, "longitude": 20.5, "title": "Old well" } }),
+        )
+        .expect("sent");
+        let text = sent["text"].as_str().expect("text");
+        assert!(text.starts_with("Old well\n"), "{text}");
+        assert!(text.contains("mlat=10.250000&mlon=20.500000"), "{text}");
+        let sent = run(
+            &bare,
+            "send_contact",
+            json!({ "id": "b", "chatId": "b:1",
+                "contact": { "name": "Ann", "phones": ["+1 555 0142"] } }),
+        )
+        .expect("sent");
+        assert_eq!(sent["text"], "Ann\n+1 555 0142");
+        // A live location cannot be text, and nowhere is no place.
+        assert!(run(
+            &bare,
+            "start_live_location",
+            json!({ "id": "b", "chatId": "b:1", "seconds": 900,
+                "point": { "latitude": 1.0, "longitude": 1.0 } }),
+        )
+        .is_err());
+        assert!(run(
+            &bare,
+            "send_location",
+            json!({ "id": "b", "chatId": "b:1",
+                "location": { "latitude": 91.0, "longitude": 0.0 } }),
+        )
+        .is_err());
     }
 
     #[test]

@@ -1,0 +1,27 @@
+//! Signal: this app as a linked device of the person's phone.
+//!
+//! **Off by default.** Without the feature `agpl-signal` this crate is empty
+//! and pulls in nothing. The protocol is done by presage, on Signal's own
+//! libsignal: all of it AGPL-3.0-only, so a build with it may only be handed
+//! out under the AGPL. No part of Signal's cryptography is written here.
+//! See `docs/plans/new-networks.md`.
+//!
+//! - [`accounts`]: the network, on the shared account kit.
+//! - `client`: a thread per account on which presage runs (its futures stay
+//!   on one thread).
+//! - `convert`: Signal's messages to and from the kit's.
+//! - `store`: what presage keeps (keys, sessions, contacts, groups), in
+//!   `signal.db` in the account's directory.
+
+#[cfg(feature = "agpl-signal")]
+mod client;
+#[cfg(feature = "agpl-signal")]
+mod convert;
+#[cfg(feature = "agpl-signal")]
+mod store;
+
+#[cfg(feature = "agpl-signal")]
+pub use client::{accounts, Signal};
+
+/// Whether this build has Signal at all.
+pub const BUILT: bool = cfg!(feature = "agpl-signal");

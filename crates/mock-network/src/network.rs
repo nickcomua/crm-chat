@@ -15,9 +15,10 @@ use crm_chat_core::{
     Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, Chat, ChatKind,
     ChatPreview, ChatProfile, CommentThread, Connection, CustomEmoji, Destruct, DetailsFile,
     DetailsPeer, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, InviteInfo, Joined,
-    LinkTarget, LiveEvent, MediaKind, Membership, Message, MessageActions, MessageDetails, NewPoll,
-    NoticeGroup, Presence, PushAddress, SavedTopic, Schedule, SendOptions, Sender, SharedCount,
-    SharedKind, SharedPage, StickerItem, StickerPack, TopicInfo, TopicPage, Translation, Upload,
+    LinkTarget, LiveEvent, Location, MediaKind, Membership, Message, MessageActions,
+    MessageDetails, NewPoll, NoticeGroup, Presence, PushAddress, SavedTopic, Schedule, SendOptions,
+    Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, TopicInfo, TopicPage,
+    Translation, Upload,
 };
 use crm_chat_network::capabilities::*;
 use crm_chat_network::{
@@ -309,14 +310,14 @@ impl MockNetwork {
     }
 
     /// A logged-in session's chat: its key and thread.
-    fn chat(&self, id: &str, chat_id: &str) -> Result<(String, Option<String>)> {
+    pub(crate) fn chat(&self, id: &str, chat_id: &str) -> Result<(String, Option<String>)> {
         self.read(|state| {
             Self::signed_in(state, id)?;
             state.parse_chat(id, chat_id)
         })
     }
 
-    fn signed_in(state: &State, id: &str) -> Result<()> {
+    pub(crate) fn signed_in(state: &State, id: &str) -> Result<()> {
         let session = state.session(id)?;
         if session.logged_out {
             return Err(bad("This session was ended: log in again"));
@@ -324,7 +325,12 @@ impl MockNetwork {
         Ok(())
     }
 
-    fn message_in(state: &State, id: &str, key: &str, message_id: u64) -> Result<Message> {
+    pub(crate) fn message_in(
+        state: &State,
+        id: &str,
+        key: &str,
+        message_id: u64,
+    ) -> Result<Message> {
         let chat = state.chat(key)?;
         let m = chat
             .msg(message_id)
@@ -626,6 +632,7 @@ impl Network for MockNetwork {
                 LoginMethod::Qr => state.begin_login(id, "qr"),
                 LoginMethod::Phone { .. } => state.begin_login(id, "code"),
                 LoginMethod::Window => state.begin_login(id, "window"),
+                LoginMethod::Keys { .. } => return Err(Error::unsupported("loginKeys")),
             })
         })
     }
@@ -1160,6 +1167,15 @@ impl Network for MockNetwork {
     fn polls(&self) -> Option<&dyn Polls> {
         Some(self)
     }
+    fn locations(&self) -> Option<&dyn Locations> {
+        Some(self)
+    }
+    fn live_locations(&self) -> Option<&dyn LiveLocations> {
+        Some(self)
+    }
+    fn contacts(&self) -> Option<&dyn Contacts> {
+        Some(self)
+    }
     fn scheduling(&self) -> Option<&dyn Scheduling> {
         Some(self)
     }
@@ -1364,8 +1380,13 @@ pub(crate) fn forward_content(
         forward: Some(state.forward_of(from, m)),
         poll: m.poll.clone().map(|mut p| {
             p.votes.clear();
+            // The copy is a poll of its own, without the original's end.
+            p.close_date = 0;
             p
         }),
+        // A live location's copy is the point it was at.
+        location: m.location.clone().map(|l| Location { live: None, ..l }),
+        contacts: m.contacts.clone(),
         saved_from: saved.then(|| from.to_owned()),
         ..Content::default()
     })
@@ -1742,6 +1763,7 @@ pub(crate) fn poll_content(poll: &NewPoll, options: &SendOptions) -> Content {
             correct,
             explanation: poll.explanation.clone(),
             closed: false,
+            close_date: poll.duration.max(0),
             votes: Default::default(),
         }),
         silent: options.silent,
@@ -1758,6 +1780,7 @@ pub(crate) fn vote(
     message: u64,
     options: &[i32],
 ) -> Result<()> {
+    let now = state.now();
     {
         let chat = state.chat_mut(key)?;
         let m = chat
@@ -1766,7 +1789,7 @@ pub(crate) fn vote(
             .find(|m| m.id == message)
             .ok_or_else(|| bad("No such poll"))?;
         let poll = m.poll.as_mut().ok_or_else(|| bad("Not a poll"))?;
-        if poll.closed {
+        if poll.closed || (poll.close_date > 0 && poll.close_date <= now) {
             return Err(bad("The poll is closed"));
         }
         if options.is_empty() {

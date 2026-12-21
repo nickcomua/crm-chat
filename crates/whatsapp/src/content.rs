@@ -6,6 +6,7 @@ use whatsapp_rust::proto_helpers::MessageExt;
 use whatsapp_rust::waproto::whatsapp as wa;
 
 use crate::model::{Media, MediaKind};
+use crate::{places, polls};
 
 /// What one received message is.
 #[derive(Debug)]
@@ -22,10 +23,14 @@ pub enum Content<'a> {
         key: &'a wa::MessageKey,
         message: &'a wa::Message,
     },
+    /// A vote in a poll.
+    Vote {
+        update: &'a wa::message::PollUpdateMessage,
+    },
     /// The message `key` names was deleted for everyone.
     Revoke { key: &'a wa::MessageKey },
     /// Nothing to show: key distribution, app-state keys, history-sync
-    /// notices, poll votes and other traffic between devices.
+    /// notices and other traffic between devices.
     Nothing,
 }
 
@@ -55,6 +60,9 @@ pub fn classify(message: &wa::Message) -> Content<'_> {
             },
             None => Content::Nothing,
         };
+    }
+    if let Some(update) = base.poll_update_message.as_option() {
+        return Content::Vote { update };
     }
     if is_shown(base) {
         Content::Shown
@@ -188,7 +196,26 @@ pub fn media_of(message: &wa::Message) -> Option<Media> {
     None
 }
 
-/// A kind of message this client does not draw yet, by WhatsApp's name.
+/// The line for a poll, a location or contacts, as lists show it.
+pub fn line_of(message: &wa::Message) -> Option<String> {
+    if let Some(question) = polls::question(message) {
+        return Some(if question.is_empty() {
+            "Poll".into()
+        } else {
+            question
+        });
+    }
+    if let Some(location) = places::location_of(message, 0) {
+        return Some(location.line());
+    }
+    places::contacts_of(message)
+        .first()
+        .map(|contact| contact.line())
+}
+
+/// A kind of message without text or media, by WhatsApp's name. Polls,
+/// locations and contacts are among them: this client draws those
+/// (`line_of`) unless they are malformed.
 pub fn unsupported(message: &wa::Message) -> Option<&'static str> {
     let base = message.get_base_message();
     let kinds: [(bool, &'static str); 10] = [
@@ -265,6 +292,9 @@ pub fn summary(message: &wa::Message) -> String {
             MediaKind::Document if media.name.is_empty() => "File".into(),
             MediaKind::Document => media.name,
         };
+    }
+    if let Some(line) = line_of(message) {
+        return line;
     }
     match unsupported(message) {
         Some("location") | Some("liveLocation") => "Location".into(),

@@ -65,6 +65,7 @@ import {
   lineIn,
   toggleReaction,
 } from './main'
+import { NowPlaying } from './nowPlaying'
 import { adjacentTrack } from './player'
 import { RecordButton } from './recordButton'
 import { PlayRoundVideo } from './roundVideo'
@@ -235,7 +236,10 @@ test('the message field keeps its node while bars come and go', () => {
       kind: 'reply',
       messageId: '1048576',
     })
-    s.mounted(EmojiField({ text: '' }), { kind: 'input', text: 'sure' })
+    s.mounted(EmojiField({ text: '', focus: 1 }), {
+      kind: 'input',
+      text: 'sure',
+    })
     s.click(HtmlLocator.role('button', { name: 'Send' }))
       // Sent, the field is empty: the record button is back.
       .expectMount(RecordButton({}))
@@ -875,7 +879,19 @@ test('photos picked together go as one album, with the reply', () => {
       UiStruct.evolve(openAnn, {
         reply: Option.some({ chatId: 'a:1', messageId: '1048576' }),
       }),
-    ).send(Message.ChoseAttachment({ files: [photo('a.jpg'), photo('b.jpg')] }))
+    )
+      .send(
+        Message.OpenedSendPreview({
+          chatId: 'a:1',
+          items: ['a.jpg', 'b.jpg'].map((name, key) => ({
+            key,
+            file: photo(name),
+            kind: 'picture' as const,
+            url: '',
+          })),
+        }),
+      )
+      .send(Message.ClickedSendFiles())
     const [args] = pendingArgs(s, 'SendAlbum')
     expect(args?.replyTo).toBe('1048576')
     expect(args?.files).toHaveLength(2)
@@ -1630,6 +1646,19 @@ test('the viewer plays a video in its own player, and stops the voice playing', 
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expectMount(
+        NowPlaying({
+          title: 'Voice message',
+          artist: 'Ann',
+          cover: '',
+          playing: true,
+          time: 1,
+          duration: 4,
+          rate: 1,
+          previous: false,
+          next: true,
+        }),
+      )
+      .expectMount(
         PlayAudio({ src: '', playing: true, seekAt: 0, seekNonce: 0, rate: 1 }),
       )
       // Its timeline moves the picture while dragged (viewerVideo.ts).
@@ -1979,6 +2008,19 @@ test("the player bar shows what plays, as Telegram's", () => {
       .expectMount(SwipeGestures({ back: true, reply: true }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
+      .expectMount(
+        NowPlaying({
+          title: 'Voice message',
+          artist: 'Ann',
+          cover: '',
+          playing: true,
+          time: 1,
+          duration: 4,
+          rate: 1,
+          previous: true,
+          next: false,
+        }),
+      )
       .expectMount(
         PlayAudio({
           src: '',

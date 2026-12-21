@@ -36,10 +36,12 @@ import { type LinkAnswer, LinkSite } from './linkMedia'
 import type { LoginMethod } from './login'
 import { MessageDetails } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
+import { Contact, Location } from './places'
 import { Poll } from './poll'
 import { Schedule, type SendOptions, sendOptionsArg } from './sendOptions'
+import { musicType, readTags, smallCover } from './songTags'
 import { wasmInvoke } from './telegramWasm'
-import { dropPart, readBase64, streamFile } from './upload'
+import { dropPart, inOrder, readBase64, streamFile } from './upload'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -49,7 +51,7 @@ type Invoke = (
   args?: Record<string, unknown>,
 ) => Promise<unknown>
 
-const tauriInvoke = (): Invoke | undefined => {
+export const tauriInvoke = (): Invoke | undefined => {
   const internals: unknown = Reflect.get(globalThis, '__TAURI_INTERNALS__')
   if (!isRecord(internals)) {
     return undefined
@@ -282,6 +284,8 @@ export const TdMessage = Schema.Struct({
   thread: Schema.optional(Schema.String),
   comments: Schema.optional(Schema.Number),
   poll: Schema.optional(Poll),
+  location: Schema.optional(Location),
+  contacts: Schema.optional(Schema.Array(Contact)),
   scheduled: Schema.optional(Schedule),
   linkPreview: Schema.optional(LinkPreview),
   linkMedia: Schema.optional(LinkMedia),
@@ -290,7 +294,7 @@ export type TdMessage = typeof TdMessage.Type
 
 const decodeMessage = Schema.decodeUnknownOption(TdMessage)
 
-const messageOrFail = (value: unknown): TdMessage =>
+export const messageOrFail = (value: unknown): TdMessage =>
   Option.getOrThrowWith(decodeMessage(value), failed)
 
 /**
@@ -331,6 +335,10 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
   ...(message.thread === undefined ? {} : { thread: message.thread }),
   ...(message.comments === undefined ? {} : { comments: message.comments }),
   ...(message.poll === undefined ? {} : { poll: message.poll }),
+  ...(message.location === undefined ? {} : { location: message.location }),
+  ...(message.contacts === undefined || message.contacts.length === 0
+    ? {}
+    : { contacts: message.contacts }),
   ...(message.scheduled === undefined ? {} : { scheduled: message.scheduled }),
   ...(message.linkPreview === undefined
     ? {}
@@ -339,14 +347,16 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
 })
 
 /**
- * Whether a line has anything to show in the thread: text, media, a poll
- * or a link's card (Instagram shares a reel without text). A scheduled message shows only in the chat's scheduled list.
+ * Whether a line has anything to show in the thread: text, media, a poll,
+ * a place, contacts or a link's card (Instagram shares a reel without text). A scheduled message shows only in the chat's scheduled list.
  */
 export const showable = (line: ChatLine): boolean =>
   line.scheduled === undefined &&
   (line.text !== '' ||
     line.media !== undefined ||
     line.poll !== undefined ||
+    line.location !== undefined ||
+    line.contacts !== undefined ||
     line.linkPreview !== undefined)
 
 export const loadMessages = async (
@@ -403,7 +413,7 @@ export const stopPoll = async (
   await accountCall(id, 'stop_poll', { chatId, messageId })
 }
 
-/** Sends a poll or a quiz (crates/telegram's `NewPoll`). */
+/** Sends a poll or a quiz (crates/core's `NewPoll`). */
 export const sendPoll = async (
   id: string,
   chatId: string,
@@ -413,6 +423,7 @@ export const sendPoll = async (
     readonly anonymous: boolean
     readonly multiple: boolean
     readonly quiz: boolean
+    readonly duration: number
     readonly correct?: number | undefined
     readonly explanation?: string | undefined
   },
@@ -682,10 +693,11 @@ export const customEmoji = async (
 
 /**
  * Opens a link outside the page: the Android app's browser, the desktop's
- * (`open_link`), or a new tab. Only web, mail and phone links.
+ * (`open_link`), or a new tab. Only web, mail and phone links, and a point
+ * for the phone's maps app (`geo:`).
  */
 export const openLink = async (url: string): Promise<void> => {
-  if (!/^(https?:|mailto:|tel:)/i.test(url)) {
+  if (!/^(https?:|mailto:|tel:|geo:)/i.test(url)) {
     return
   }
   const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
@@ -1147,10 +1159,7 @@ export const kindForFile = (file: File): MediaKind => {
   if (file.type.startsWith('image/') && file.type !== 'image/svg+xml') {
     return 'photo'
   }
-  if (file.type.startsWith('audio/')) {
-    return 'audio'
-  }
-  return 'document'
+  return musicType(file) === '' ? 'document' : 'audio'
 }
 
 // Telegram clients send 100 samples for a voice note's waveform.
@@ -1196,6 +1205,27 @@ const voiceWaveform = async (file: File): Promise<string> => {
   }
 }
 
+/** What a music file's tags say, as an upload carries it: Telegram shows
+ *  the title and artist, with the cover. */
+const songOf = async (file: File) => {
+  const { title, artist, cover, tagged } = await readTags(file, file.name)
+  const small =
+    cover === undefined ? undefined : await smallCover(cover, THUMBNAIL_SIDE)
+  return {
+    // Without tags the file's own name shows, as Telegram's apps show it.
+    ...(tagged ? { title, performer: artist } : {}),
+    ...(small === undefined
+      ? {}
+      : {
+          thumbnail: {
+            data: await readBase64(small.blob),
+            width: small.width,
+            height: small.height,
+          },
+        }),
+  }
+}
+
 /** `work`'s result, or `fallback` once `ms` pass: a slow media element
  *  never holds a message back. */
 const within = <A>(ms: number, work: Promise<A>, fallback: A): Promise<A> =>
@@ -1211,6 +1241,8 @@ export type Known = {
   readonly waveform?: ReadonlyArray<number> | undefined
   readonly side?: number | undefined
   readonly still?: Blob | undefined
+  /** Files picked together: they go out in this order, one after another. */
+  readonly batch?: string | undefined
 }
 
 /**
@@ -1220,11 +1252,16 @@ export type Known = {
 const upload = async (
   id: string,
   kind: MediaKind,
-  file: File,
+  picked: File,
   caption: string,
   replyTo: string | undefined,
   known: Known = {},
 ) => {
+  // A music file may come without its media type.
+  const file =
+    kind === 'audio' && picked.type !== musicType(picked)
+      ? new File([picked], picked.name, { type: musicType(picked) })
+      : picked
   const none = { width: 0, height: 0, duration: 0 }
   const start = performance.now()
   // How long each step took, for the timing log.
@@ -1235,7 +1272,7 @@ const upload = async (
       return result
     })
   diag(`send ${kind}: preparing ${file.size} bytes`)
-  const [part, size, waveform, thumbnail] = await Promise.all([
+  const [part, size, waveform, thumbnail, song] = await Promise.all([
     step('stream', streamFile(accountInvoke(id), id, file)),
     known.duration === undefined
       ? step('measure', within(3_000, measure(file), none))
@@ -1255,6 +1292,9 @@ const upload = async (
           file.type.startsWith('video/')
         ? step('still', within(5_000, videoThumbnail(file), undefined))
         : Promise.resolve(undefined),
+    kind === 'audio'
+      ? step('tags', within(5_000, songOf(file), {}))
+      : Promise.resolve({}),
   ])
   diag(`send ${kind}: prepared in ${since(start)} ms (${steps.join(', ')})`)
   return {
@@ -1265,9 +1305,12 @@ const upload = async (
     ...size,
     ...(waveform === '' ? {} : { waveform }),
     ...(thumbnail === undefined ? {} : { thumbnail }),
+    ...song,
     ...(replyTo === undefined ? {} : { replyTo }),
   }
 }
+
+type Prepared = Awaited<ReturnType<typeof upload>>
 
 /** Sends a file as one of the eight media kinds, with an optional caption. */
 export const sendMedia = async (
@@ -1279,9 +1322,12 @@ export const sendMedia = async (
   replyTo?: string,
   known?: Known,
 ): Promise<TdMessage> => {
-  const prepared = await upload(id, kind, file, caption, replyTo, known)
   const start = performance.now()
-  const sent = await accountCall(id, 'send_media', { chatId, upload: prepared })
+  const sent = await inOrder(
+    known?.batch,
+    upload(id, kind, file, caption, replyTo, known),
+    prepared => accountCall(id, 'send_media', { chatId, upload: prepared }),
+  )
   diag(`send ${kind}: the client answered in ${since(start)} ms`)
   return messageOrFail(sent)
 }
@@ -1296,7 +1342,21 @@ export const sendAlbum = async (
   files: ReadonlyArray<File>,
   caption: string,
   replyTo?: string,
-): Promise<Array<TdMessage>> => {
+  batch?: string,
+): Promise<Array<TdMessage>> =>
+  messagesFrom(
+    await inOrder(batch, albumOf(id, files, caption, replyTo), uploads =>
+      accountCall(id, 'send_album', { chatId, uploads }),
+    ),
+  )
+
+/** An album's files as uploads; none are left behind when one fails. */
+const albumOf = async (
+  id: string,
+  files: ReadonlyArray<File>,
+  caption: string,
+  replyTo: string | undefined,
+): Promise<ReadonlyArray<Prepared>> => {
   const settled = await Promise.allSettled(
     files.map((file, index) =>
       upload(id, kindForFile(file), file, index === 0 ? caption : '', replyTo),
@@ -1313,7 +1373,7 @@ export const sendAlbum = async (
     )
     throw refused.reason
   }
-  return messagesFrom(await accountCall(id, 'send_album', { chatId, uploads }))
+  return uploads
 }
 
 // In the browser TDLib's files live in the Origin Private File System, which
@@ -1701,6 +1761,20 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
           ]
         : []
     }
+    case 'Location':
+      // A live location moved or ended (places.rs).
+      return typeof chatId === 'string' &&
+        typeof value['messageId'] === 'string'
+        ? Option.toArray(
+            Schema.decodeUnknownOption(Location)(value['location']),
+          ).map(location =>
+            LiveEvent.Location({
+              chatId,
+              messageId: String(value['messageId']),
+              location,
+            }),
+          )
+        : []
     case 'Deleted': {
       const ids = value['messageIds']
       const kept = value['kept']
@@ -2068,7 +2142,8 @@ export const pollAccount = async (id: string): Promise<AuthResult> =>
  *
  * `method` picks the way in where the network has more than one (Discord's
  * QR code or its login window); without it the shell begins the network's
- * first.
+ * first. `keys` are the way in where the network's site gives the person
+ * keys for this app (Slack).
  *
  * `again` is the account whose person logs in again: Messenger and Instagram
  * then open their page in the browser that account used, and take no other
@@ -2078,12 +2153,15 @@ export const beginNetworkLogin = async (
   network: Exclude<Network, 'telegram'>,
   id: string,
   method?: LoginMethod,
+  keys?: ReadonlyArray<string>,
   again?: string,
 ): Promise<AuthResult> => {
   accountNetworks.set(id, network)
   return decodeAuth(
     await accountCall(id, 'begin_login', {
-      ...(method !== undefined && { method: { _tag: method } }),
+      ...(keys !== undefined
+        ? { method: { _tag: 'Keys', keys } }
+        : method !== undefined && { method: { _tag: method } }),
       ...(again !== undefined && { again }),
     }),
   )

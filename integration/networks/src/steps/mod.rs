@@ -13,14 +13,16 @@ use crm_chat_core::Activity;
 use futures::future::LocalBoxFuture;
 use regex::Regex;
 
-use crate::sentence::{compile, within, ChatRef, Kind, MsgRef};
+use crate::sentence::{compile, within, ChatRef, Kind, MsgRef, Side};
 use crate::world::{World, DEFAULT};
+use places::Sort;
 
 pub mod a;
 pub mod b;
 pub mod checks;
 pub mod features;
 pub mod login;
+pub mod places;
 pub mod push;
 
 /// What a step's sentence gave its binding.
@@ -315,6 +317,22 @@ fn table() -> Vec<Binding> {
             a::creates_poll
         ),
         bind!("A closes the poll {text}", a::closes_poll),
+        bind!("A sends the location {text} to {chat}", places::a_sends, false),
+        bind!(
+            "A sends the place {text} at {text} to {chat}",
+            places::a_sends,
+            true
+        ),
+        bind!(
+            "A shares its live location {text} in {chat} for {n} minutes",
+            places::a_shares
+        ),
+        bind!("A's live location moves to {text}", places::a_moves),
+        bind!("A stops sharing its live location", places::a_stops),
+        bind!(
+            "A sends the contact {text} with the number {text} to {chat}",
+            places::a_sends_contact
+        ),
         bind!(
             "A schedules {text} in {chat} for {n} minutes from now",
             a::schedules
@@ -528,6 +546,18 @@ fn table() -> Vec<Binding> {
             "B sends a quiz {text} with the options {text}, the right one {text}, explained {text}, in {chat}",
             b::sends_poll,
             true
+        ),
+        bind!("B sends the location {text}", places::b_sends, false),
+        bind!("B sends the place {text} at {text}", places::b_sends, true),
+        bind!(
+            "B shares its live location {text} for {n} minutes",
+            places::b_shares
+        ),
+        bind!("B's live location moves to {text}", places::b_moves),
+        bind!("B stops sharing its live location", places::b_stops),
+        bind!(
+            "B sends the contact {text} with the number {text}",
+            places::b_sends_contact
         ),
         bind!("B posts {text} in the channel {text}", b::posts),
         bind!("B has {text} in its own notes", b::has_in_notes),
@@ -861,6 +891,15 @@ fn table() -> Vec<Binding> {
             "B receives the poll {text} with the options {text}",
             features::b_receives_poll
         ),
+        bind!("B sees A's location at {text}", places::sees, Side::B, Sort::Point),
+        bind!("B sees A's place {text} at {text}", places::sees, Side::B, Sort::Named),
+        bind!("B sees A's live location at {text}", places::sees, Side::B, Sort::Live),
+        bind!("B sees that A's live location ended", places::sees_ended, Side::B),
+        bind!(
+            "B sees A's contact {text} with the number {text}",
+            places::sees_contact,
+            Side::B
+        ),
         bind!("B sees {msg} edited to {text}", features::b_sees_edited),
         bind!("B no longer has {msg}", features::b_no_longer_has),
         bind!("B sees {text} as bold in {msg}", features::b_sees_bold),
@@ -1054,6 +1093,16 @@ fn table() -> Vec<Binding> {
             "the newest message the search finds is {text}",
             features::search_newest
         ),
+        bind!("A sees B's location at {text}", places::sees, Side::A, Sort::Point),
+        bind!("A sees B's place {text} at {text}", places::sees, Side::A, Sort::Named),
+        bind!("A sees B's live location at {text}", places::sees, Side::A, Sort::Live),
+        bind!("A sees that B's live location ended", places::sees_ended, Side::A),
+        bind!(
+            "A sees B's contact {text} with the number {text}",
+            places::sees_contact,
+            Side::A
+        ),
+        bind!("A shares no live location", places::shares_nothing),
         bind!("the poll {text} shows {n} vote", features::poll_votes),
         bind!("the poll {text} shows {text} at {n}%", features::poll_share),
         bind!("the poll {text} has no vote from A", features::poll_no_vote),

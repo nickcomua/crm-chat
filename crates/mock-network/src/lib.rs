@@ -126,7 +126,11 @@
 //! | `send_media` | `{chat, kind, caption?, duration?, size?, data?, name?, selfDestruct?}` | `{id, sha256}` |
 //! | `send_album` | `{chat, count?}` or `{chat, items: [media]}` | `{ids}` |
 //! | `send_sticker` | `{chat, pack}` | `{id}` |
-//! | `send_poll` | `{chat, poll: {question, options, quiz?, correct?, explanation?, multiple?, anonymous?}}` | `{id}` |
+//! | `send_poll` | `{chat, poll: {question, options, quiz?, correct?, explanation?, multiple?, anonymous?, duration?}}` | `{id}` |
+//! | `send_location` | `{chat, location: {latitude, longitude, title?, address?}}` | `{id}` |
+//! | `send_contact` | `{chat, contact: {name, phones}}` | `{id}` |
+//! | `start_live` | `{chat, point: {latitude, longitude, heading?}, seconds}` | `{id}` |
+//! | `move_live` / `stop_live` | `{chat, point}` (the newest live location) | `{}` |
 //! | `vote` / `retract_vote` / `close_poll` | `{chat, question, option}` | `{}` |
 //! | `forward` | `{from, text, to}` | `{id}` |
 //! | `reply` | `{chat, to, text}` | `{id}` |
@@ -147,7 +151,7 @@
 //!
 //! `marks` has one entry per message: `id`, `from`, `text`, `readBy`,
 //! `deliveredTo`, `playedBy`, `openedBy`, `reactions` (by user), `votes`
-//! (by user), `pollClosed`, `silent`, `forwarded`, `replyTo`, `thread`,
+//! (by user), `pollClosed`, `location`, `contacts`, `silent`, `forwarded`, `replyTo`, `thread`,
 //! `pinned`, `kind`, `fileId`, `duration`, `setId`, `sha256`.
 //!
 //! **The window login**: `GET /login` (a page with a "Log in as A" link),
@@ -165,6 +169,7 @@ mod control;
 pub mod format;
 mod network;
 mod peer;
+mod places;
 pub mod samples;
 mod world;
 
@@ -173,6 +178,7 @@ mod tests;
 
 pub use network::{MockNetwork, NAME};
 pub use peer::{ChatChange, MediaSpec, MockPeer, Place};
+pub use places::{B_PHONE, C_PHONE};
 pub use world::{keys, PushPayload, PushRecord, Settings, Setup, A, B, C};
 
 /// The control protocol, as `GET /` answers it.
@@ -181,7 +187,7 @@ crm-chat mock network: control port (test only)
 POST /world/<op> or /peer/<b|elsewhere|c>/<op> with a JSON body; answers {\"ok\": ...} or {\"error\": ...}.
 chat: \"direct\" | {\"group\": t} | {\"channel\": t} | \"notes\" | {\"topic\": {\"forum\": f, \"topic\": t}} | {\"comments\": {\"channel\": c, \"post\": p}}
 world: reset settings state seed_history clock offline lose_network network_back require_action action_done push pushes file sample link membership login approve_qr end_session notices capabilities save shutdown
-peer: send send_mentioning_a send_media send_album send_sticker send_poll vote retract_vote close_poll forward reply edit delete react pin open_content read typing go_offline go_online push_to_a view chats change_chat approve_qr end_session
+peer: send send_mentioning_a send_media send_album send_sticker send_poll send_location send_contact start_live move_live stop_live vote retract_vote close_poll forward reply edit delete react pin open_content read typing go_offline go_online push_to_a view chats change_chat approve_qr end_session
 login window: GET /login, GET /logged-in
 Full description: crates/mock-network/src/lib.rs and docs/plans/network-contract.md, \"The mock network\".
 ";

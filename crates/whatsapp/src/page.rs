@@ -314,6 +314,9 @@ impl Live {
             edited: message.edited,
             earlier: message.earlier.clone(),
             reactions: reactions(&message.reactions),
+            poll: message.poll.clone(),
+            location: message.location.clone(),
+            contacts: message.contacts.clone(),
             deleted: message.deleted,
             sending: (message.receipt == model::Receipt::Pending).then_some(core::Sending::Pending),
             ..core::Message::default()
@@ -396,6 +399,19 @@ impl Live {
                 entities: Vec::new(),
                 media: None,
                 poll: None,
+                link_preview: None,
+            }],
+            Update::Poll {
+                chat_id,
+                message_id,
+                poll,
+            } => vec![core::LiveEvent::Edited {
+                chat_id: namespaced(id, &chat_id),
+                message_id,
+                text: poll.question.clone(),
+                entities: Vec::new(),
+                media: None,
+                poll: Some(*poll),
                 link_preview: None,
             }],
             Update::Deleted {
@@ -940,6 +956,104 @@ impl Accounts {
         live.message(&sent)
     }
 
+    pub async fn send_poll(
+        &self,
+        id: &str,
+        chat_id: &str,
+        poll: &core::NewPoll,
+    ) -> Result<core::Message, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        let sent = live
+            .whatsapp
+            .send_poll(chat, poll)
+            .await
+            .map_err(|error| error.to_string())?;
+        live.message(&sent)
+    }
+
+    pub async fn vote(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        options: &[i32],
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.whatsapp
+            .vote(chat, message, options)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    pub async fn poll_voters(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        option: i32,
+    ) -> Result<Vec<String>, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.whatsapp
+            .poll_voters(chat, message, option)
+            .map_err(|error| error.to_string())
+    }
+
+    pub async fn send_location(
+        &self,
+        id: &str,
+        chat_id: &str,
+        location: &core::NewLocation,
+    ) -> Result<core::Message, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        let sent = live
+            .whatsapp
+            .send_location(chat, location)
+            .await
+            .map_err(|error| error.to_string())?;
+        live.message(&sent)
+    }
+
+    pub async fn send_contact(
+        &self,
+        id: &str,
+        chat_id: &str,
+        contact: &core::Contact,
+    ) -> Result<core::Message, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        let sent = live
+            .whatsapp
+            .send_contact(chat, contact)
+            .await
+            .map_err(|error| error.to_string())?;
+        live.message(&sent)
+    }
+
+    /// The account's address book, as its phone synced it.
+    pub async fn contacts(&self, id: &str) -> Result<Vec<core::Contact>, String> {
+        let live = self.live(id).await?;
+        live.whatsapp.contacts().map_err(|error| error.to_string())
+    }
+
+    /// The dialog with a contact; `None` when it has no WhatsApp account.
+    pub async fn contact_chat(
+        &self,
+        id: &str,
+        contact: &core::Contact,
+    ) -> Result<Option<core::ChatPreview>, String> {
+        let live = self.live(id).await?;
+        let chat = live
+            .whatsapp
+            .contact_chat(contact)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(chat.map(|chat| preview(id, &chat)))
+    }
+
     pub async fn mark_read(
         &self,
         id: &str,
@@ -1333,7 +1447,8 @@ impl Accounts {
                 },
                 // WhatsApp's audio has no caption: with one, it goes as a file.
                 core::MediaKind::Audio if upload.caption.is_empty() => {
-                    match live.whatsapp.send_audio(chat, &path, reply).await {
+                    let seconds = u32::try_from(upload.duration).unwrap_or(0);
+                    match live.whatsapp.send_audio(chat, &path, seconds, reply).await {
                         Err(crate::Error::Unsupported(_)) => {
                             live.whatsapp
                                 .send_file(chat, &path, &upload.caption, reply)
