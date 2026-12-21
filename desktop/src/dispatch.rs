@@ -629,6 +629,11 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
                 .recent_stickers(&a.id()?)
                 .await?,
         ),
+        "search_stickers" => json(
+            has(n.stickers(), v::STICKERS)?
+                .search_stickers(&a.id()?, &a.req::<String>("query")?)
+                .await?,
+        ),
         "set_sticker_pack_installed" => json(
             has(n.stickers(), v::STICKERS)?
                 .set_sticker_pack_installed(

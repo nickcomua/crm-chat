@@ -87,6 +87,8 @@
     "allow-telegram-sticker-packs",
     "allow-telegram-sticker-pack",
     "allow-telegram-recent-stickers",
+    "allow-telegram-search-stickers",
+    "allow-across",
     "allow-telegram-set-sticker-pack-installed",
     "allow-telegram-send-sticker",
     "allow-telegram-mark-read",

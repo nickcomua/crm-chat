@@ -193,6 +193,7 @@ pub(crate) const COMMAND_SOURCES: &[&str] = &[
     include_str!("tiktok.rs"),
     include_str!("linkmedia.rs"),
     include_str!("dispatch.rs"),
+    include_str!("share.rs"),
 ];
 
 #[cfg(test)]

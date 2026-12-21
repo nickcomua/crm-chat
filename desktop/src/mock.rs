@@ -23,28 +23,55 @@ pub(crate) const TEST_COMMANDS: &[&str] = &["test_shown_notices"];
 
 /// The network the mock poses as: `CRM_CHAT_MOCK_AS`, else Telegram.
 fn pose() -> crm_chat_core::Network {
-    let wanted = std::env::var("CRM_CHAT_MOCK_AS").unwrap_or_default();
-    crm_chat_core::Network::ALL
+    named("CRM_CHAT_MOCK_AS").unwrap_or(crm_chat_core::Network::Telegram)
+}
+
+/// The network an environment variable names.
+fn named(variable: &str) -> Option<crm_chat_core::Network> {
+    let wanted = std::env::var(variable).ok().filter(|name| !name.is_empty())?;
+    let found = crm_chat_core::Network::ALL
         .into_iter()
-        .find(|network| network.as_str() == wanted)
-        .unwrap_or_else(|| {
-            if !wanted.is_empty() {
-                eprintln!(
-                    "mock-network: CRM_CHAT_MOCK_AS={wanted} is no network; posing as telegram"
-                );
+        .find(|network| network.as_str() == wanted);
+    if found.is_none() {
+        eprintln!("mock-network: {variable}={wanted} is no network");
+    }
+    found
+}
+
+fn root(data: &std::path::Path) -> std::path::PathBuf {
+    std::env::var_os("CRM_CHAT_MOCK_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| data.join("mock"))
+}
+
+/// A second mock, as the network `CRM_CHAT_MOCK_ALSO` names, for what goes
+/// from one network to another. Its account is `also`, its world is in
+/// `also/` in the first one's, and its control port is the next one.
+fn second() -> Option<Make> {
+    named("CRM_CHAT_MOCK_ALSO")?;
+    Some(|data| {
+        let network = named("CRM_CHAT_MOCK_ALSO").unwrap_or(crm_chat_core::Network::WhatsApp);
+        let mock =
+            crm_chat_mock_network::MockNetwork::beside(root(data).join("also"), network, "also");
+        let port = std::env::var("CRM_CHAT_MOCK_PORT")
+            .ok()
+            .and_then(|port| port.parse::<u16>().ok())
+            .map_or(0, |port| port + 1);
+        let control = mock.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = control.start_control_on(port).await {
+                eprintln!("mock-network: no second control port: {error}");
             }
-            crm_chat_core::Network::Telegram
-        })
+        });
+        std::sync::Arc::new(mock)
+    })
 }
 
 /// The mock's registration: its world in `CRM_CHAT_MOCK_ROOT`, else
 /// `<app data>/mock/`. Its control port starts with it.
-pub(crate) fn registration() -> Option<Make> {
-    Some(|data| {
-        let root = std::env::var_os("CRM_CHAT_MOCK_ROOT")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| data.join("mock"));
-        let mock = crm_chat_mock_network::MockNetwork::posing_as(root, pose());
+pub(crate) fn registration() -> impl Iterator<Item = Make> {
+    let first: Make = |data| {
+        let mock = crm_chat_mock_network::MockNetwork::posing_as(root(data), pose());
         let control = mock.clone();
         tauri::async_runtime::spawn(async move {
             if let Err(error) = control.start_control().await {
@@ -52,7 +79,8 @@ pub(crate) fn registration() -> Option<Make> {
             }
         });
         std::sync::Arc::new(mock)
-    })
+    };
+    std::iter::once(first).chain(second())
 }
 
 /// What notifications are up (`notifier.rs`), for a test to check without
