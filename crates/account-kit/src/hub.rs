@@ -221,6 +221,11 @@ impl Hub {
         self.state().store.message(chat, id)
     }
 
+    /// The newest message this device holds of a chat.
+    pub fn last_message(&self, chat: &str) -> Result<Option<Message>> {
+        self.state().store.last(chat)
+    }
+
     pub fn message_anywhere(&self, id: &str) -> Result<Option<Message>> {
         self.state().store.anywhere(id)
     }
@@ -349,6 +354,37 @@ impl Hub {
     /// [`Hub::file`] as any message's.
     pub fn showing(&self, message: &Message) -> Result<core::Message> {
         self.shown(&self.state(), message)
+    }
+
+    /// Someone's profile photo as a message of `user`'s with one photo,
+    /// fetched from `source` (as [`Hub::file`] has it) when it is opened.
+    /// `key` tells this photo's file from the others'.
+    pub fn photo_of(
+        &self,
+        user: &str,
+        key: &str,
+        source: &serde_json::Value,
+        size: (i32, i32),
+    ) -> Result<core::Message> {
+        let file = self.file(key, "photo.jpg", source)?;
+        self.showing(&Message {
+            id: key.to_owned(),
+            sender: user.to_owned(),
+            media: Some(crate::model::Media {
+                kind: core::MediaKind::Photo,
+                file,
+                thumb: None,
+                mini: None,
+                width: size.0,
+                height: size.1,
+                duration: 0,
+                name: "photo.jpg".to_owned(),
+                mime: "image/jpeg".to_owned(),
+                size: 0,
+                waveform: Vec::new(),
+            }),
+            ..Message::default()
+        })
     }
 
     /// Changes a message's reactions.
