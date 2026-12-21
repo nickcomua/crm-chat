@@ -83,6 +83,7 @@ import {
   sharedItems,
 } from './linkMedia'
 import * as LinkMedia from './linkMediaUpdates'
+import { makeLivePolls } from './livePolls'
 import { Login, LoginKeys, LoginMethod } from './login'
 import { loginScreen } from './loginView'
 import { isLottie } from './lottie'
@@ -6484,6 +6485,7 @@ const typingSubscription = (model: Model) =>
 // After a failed poll (the account logged out, TDLib restarting), wait this
 // long before polling again.
 const LIVE_RETRY = '3 seconds'
+const livePoll = makeLivePolls(liveUpdates)
 /**
  * One long poll per logged-in account. Each poll waits in Rust until
  * Telegram has news, so a new message shows up as soon as it arrives.
@@ -6500,10 +6502,10 @@ const liveSubscriptions = (model: Model) =>
           // The first poll answers at once with the connection state.
           let first = true
           return Stream.fromEffectRepeat(
-            Effect.tryPromise(() => {
+            Effect.tryPromise(signal => {
               const asked = first
               first = false
-              return liveUpdates(accountId, asked)
+              return livePoll(accountId, asked, signal)
             }).pipe(
               Effect.map(events => Message.ReceivedLive({ accountId, events })),
               Effect.catch(() =>
