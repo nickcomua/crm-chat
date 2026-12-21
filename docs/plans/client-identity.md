@@ -84,13 +84,28 @@ A server sees the TLS ClientHello before any header, and on HTTP/2 the SETTINGS 
 
   Ours equals Chrome 159 on all of the compared parts, with the same JA4 on both connection kinds.
 
+### Live check, 2026-12-20
+
+`nix run .#integration-test-networks`. Scenarios that failed were run again on the base commit (9c44d07, rustls and OpenSSL) and compared.
+
+- **WhatsApp, full set:** 77 of 97 scenarios passed over the new transport and HTTP client.
+  - The base fails the same way in 10 of the 20 that failed: pushes within 10 seconds, the lost network, message order, and others.
+  - "Reading the chat here tells B" failed once and passed when run again.
+  - The others were not run on the base. They are refused by configuration (logging out), not in the network half yet (ending a session), about transfer progress, which `crates/whatsapp` never reports, or push scenarios like the ones the base fails.
+- **Telegram, full set, TDLib on BoringSSL:** 159 of 193 passed.
+  - 20 of the failures also fail on the base.
+  - Three failed on the branch only (a restart, ghost mode, two notifications) and passed when run again.
+  - The others were not run on the base: log-in secrets that are not configured, steps the network half does not have, and FLOOD_WAIT on push registration.
+  - The runner aborted while exiting, after its results: TDLib's receiver thread against its static destructor. A run with the OpenSSL TDLib aborted in the same race.
+- **Discord, Messenger, Instagram, TikTok:** not run live. Unit tests only.
+
 ### Gaps left
 
 1. **The extras of our patch are Chrome 159's and process-wide.** These are the ML-DSA signature algorithms and the trust anchor IDs. A session whose User-Agent names an older Chrome (157 and 158 are in use) gets them too. Those versions' hellos were not captured, so whether they sent the extras is not checked.
 2. **Sessions from the WebKitGTK login windows** keep a WebKit User-Agent (see Messenger and Instagram) but get the current Chrome's TLS. Before this change, rustls did not match them either. The windows' own traffic goes through WebKitGTK and GnuTLS, which we do not control.
 3. **No permessage-deflate** on WebSockets. Chrome offers it, but the WebSocket libraries we use do not speak it. Otherwise the upgrade headers and their order are Chrome's.
 4. **Session resumption** (PSK on a reconnect) was not compared with Chrome's.
-5. **Android on an aarch64 host:** TDLib for Android comes from the x86_64 build in the binary cache. The BoringSSL TDLib for Android has to be built on x86_64 first.
+5. **The APK was not built.** Its TDLib (`nix/tdlib-android.nix`, now on BoringSSL) builds on x86_64 only, and this work was done on aarch64. Checked on aarch64: BoringSSL for arm64 Android builds, and `crates/chrome-net` compiles and links against it with the environment `nix/android-app.nix` sets.
 
 ## Discord
 

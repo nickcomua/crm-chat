@@ -21,12 +21,12 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 use whatsapp_rust::bytes::Bytes;
 use whatsapp_rust::http::{HttpClient, HttpRequest, HttpResponse};
-use whatsapp_rust::{async_channel, async_trait};
 use whatsapp_rust::transport::{Transport, TransportEvent, TransportFactory};
 use whatsapp_rust::wacore::net::{
     AsyncStreamingHttpResponse, DisconnectReason, HttpError, TransportError, WHATSAPP_WEB_ORIGIN,
     WHATSAPP_WEB_WS_URL,
 };
+use whatsapp_rust::{async_channel, async_trait};
 
 /// The User-Agent of the Chrome the device says it is.
 fn user_agent() -> String {
@@ -149,7 +149,9 @@ async fn read_pump(
             Some(Ok(Message::Close(frame))) => {
                 reason = DisconnectReason::ServerClose {
                     code: frame.as_ref().map(|frame| u16::from(frame.code)),
-                    reason: frame.map(|frame| frame.reason.to_string()).unwrap_or_default(),
+                    reason: frame
+                        .map(|frame| frame.reason.to_string())
+                        .unwrap_or_default(),
                 };
                 break;
             }
@@ -236,7 +238,12 @@ impl HttpClient for ChromeHttpClient {
     fn execute_async_streaming(
         &self,
         request: HttpRequest,
-    ) -> Option<whatsapp_rust::wacore::runtime::BoxFuture<'_, Result<AsyncStreamingHttpResponse, HttpError>>> {
+    ) -> Option<
+        whatsapp_rust::wacore::runtime::BoxFuture<
+            '_,
+            Result<AsyncStreamingHttpResponse, HttpError>,
+        >,
+    > {
         Some(Box::pin(async move {
             let response = self.request(request)?.send().await.map_err(http_error)?;
             let status = response.status().as_u16();

@@ -158,5 +158,8 @@ fn chromium_159_fixtures_say_what_the_docs_say() {
         https.akamai.as_deref(),
         Some("1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p")
     );
-    assert_eq!(ja4(&fixture("wss").client_hello), "t13d1516h1_8daaf6152771_5b37b36a67c0");
+    assert_eq!(
+        ja4(&fixture("wss").client_hello),
+        "t13d1516h1_8daaf6152771_5b37b36a67c0"
+    );
 }

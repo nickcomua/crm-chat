@@ -27,7 +27,10 @@ pub enum UpgradeError {
     /// The server answered something other than 101; the response's status
     /// and headers, for the caller to tell a refusal (401, 403) apart.
     #[error("websocket: the server answered {status}")]
-    Refused { status: StatusCode, headers: HeaderMap },
+    Refused {
+        status: StatusCode,
+        headers: HeaderMap,
+    },
     #[error("websocket: {0}")]
     Handshake(&'static str),
 }
@@ -85,7 +88,7 @@ pub async fn upgrade(
         http::header::HOST,
         HeaderValue::from_str(&host).map_err(|_| UpgradeError::Handshake("bad host"))?,
     );
-    let put =|all: &mut HeaderMap, name: http::header::HeaderName| {
+    let put = |all: &mut HeaderMap, name: http::header::HeaderName| {
         for value in headers.get_all(&name) {
             all.append(name.clone(), value.clone());
         }

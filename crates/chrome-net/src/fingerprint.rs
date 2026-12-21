@@ -189,8 +189,7 @@ impl ClientHello {
                 }
                 0xca34 => {
                     let list = body.vec16()?;
-                    hello.trust_anchors =
-                        Some(list.0.iter().map(|b| format!("{b:02x}")).collect());
+                    hello.trust_anchors = Some(list.0.iter().map(|b| format!("{b:02x}")).collect());
                 }
                 17513 | 17613 => {
                     hello.application_settings = Some((ty, body.vec16()?.strings8()?));
@@ -407,12 +406,9 @@ pub fn parse_http2_start(buf: &[u8]) -> Result<Option<Http2Start>, &'static str>
             }
             2 if payload.len() == 5 => {
                 let dep = u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]);
-                start.priority_frames.push((
-                    stream,
-                    dep >> 31 == 1,
-                    dep & 0x7fff_ffff,
-                    payload[4],
-                ));
+                start
+                    .priority_frames
+                    .push((stream, dep >> 31 == 1, dep & 0x7fff_ffff, payload[4]));
             }
             // HEADERS, then CONTINUATION.
             1 | 9 => {

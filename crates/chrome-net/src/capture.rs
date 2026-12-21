@@ -185,7 +185,17 @@ async fn serve(acceptor: SslAcceptor, mut tcp: TcpStream) -> io::Result<Capture>
         reply.extend_from_slice(&[0, 0, block.len() as u8, 1, 0x4, 0, 0, 0, 1]);
         reply.extend_from_slice(block);
         let len = PAGE.len();
-        reply.extend_from_slice(&[(len >> 16) as u8, (len >> 8) as u8, len as u8, 0, 0x1, 0, 0, 0, 1]);
+        reply.extend_from_slice(&[
+            (len >> 16) as u8,
+            (len >> 8) as u8,
+            len as u8,
+            0,
+            0x1,
+            0,
+            0,
+            0,
+            1,
+        ]);
         reply.extend_from_slice(PAGE.as_bytes());
         tls.write_all(&reply).await?;
         tls.flush().await?;
