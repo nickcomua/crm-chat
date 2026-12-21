@@ -229,6 +229,10 @@ Kotlin: no capability names it, so the page cannot.
   start. A WebView without profiles is told to update.
 - It asks for the desktop site, as Chrome's "Desktop site" does: the clients
   speak the desktop site's protocols with the identity the login had.
+- Another site's frame in the page, as a captcha's, loads and keeps its
+  cookies and storage while the window is open: only the window itself is held
+  to the network's sites. The log (tag `crm-chat`) names the site of a page the
+  window did not go to, and the site and short path of a request that failed.
 - Back goes back in the login's page, then closes it; so does the ✕.
 
 ## Notifications

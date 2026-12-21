@@ -22,6 +22,7 @@ use tauri::Url;
 const ANSWER_WAIT: Duration = Duration::from_secs(5);
 
 /// A network's login.
+#[derive(Clone)]
 pub(crate) struct LoginPage {
     /// The window's label before the account's id. Contains `-login-`.
     pub label: &'static str,
@@ -48,6 +49,18 @@ impl LoginPage {
                         .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
                 })
             })
+    }
+
+    /// Whether the window, or a frame in its page, may load `url`: the two
+    /// are asked about alike. A frame may be another site's, as a captcha's
+    /// is. On Linux `login_browser.rs` holds the window itself to
+    /// [`LoginPage::allows`].
+    #[cfg(any(desktop, test))]
+    pub(crate) fn loads(&self, url: &Url) -> bool {
+        #[cfg(target_os = "linux")]
+        return crate::login_browser::loads(url);
+        #[cfg(not(target_os = "linux"))]
+        self.allows(url)
     }
 
     /// Whether a window is one of this network's logins.
@@ -151,14 +164,11 @@ mod shell {
                 return Ok(());
             }
             let page: Url = login.page.parse().expect("a fixed URL parses");
-            // Cookies are set before the first request.
-            let first = if cookies.is_empty() {
-                page.clone()
-            } else {
-                "about:blank".parse().expect("a fixed URL parses")
-            };
+            // The window is set up, and has its cookies, before the first
+            // request.
+            let blank = "about:blank".parse().expect("a fixed URL parses");
             let window =
-                WebviewWindowBuilder::new(app, login.label(id), WebviewUrl::External(first))
+                WebviewWindowBuilder::new(app, login.label(id), WebviewUrl::External(blank))
                     .title(login.title)
                     .inner_size(480.0, 760.0)
                     .devtools(false)
@@ -166,8 +176,14 @@ mod shell {
                     .incognito(true)
                     .build()
                     .map_err(text)?;
-            if cookies.is_empty() {
-                return Ok(());
+            #[cfg(target_os = "linux")]
+            {
+                let shown = login.clone();
+                window
+                    .with_webview(move |webview| {
+                        crate::login_browser::prepare(&webview.inner(), move |url| shown.allows(url));
+                    })
+                    .map_err(text)?;
             }
             for cookie in cookies {
                 window.set_cookie(cookie).map_err(text)?;

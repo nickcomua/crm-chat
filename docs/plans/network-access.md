@@ -150,7 +150,7 @@ network with no entry contacts nothing.
   - The other login: Discord's own page (`https://discord.com/login`) in a
     window of its own (`desktop/src/trait_login.rs`), opened when the
     person picks email or phone. The window may go to `discord.com` and
-    the captcha pages Discord's login puts in frames (`hcaptcha.com`,
+    the captcha pages Discord's login uses (`hcaptcha.com`,
     `challenges.cloudflare.com`) and their subdomains only.
   - `https://cdn.discordapp.com` and `https://media.discordapp.net` for
     avatars, icons, stickers, and attachment downloads
@@ -311,7 +311,11 @@ network with no entry contacts nothing.
   profile of its own, and `LoginPlugin.kt` keeps its navigations to the same
   hosts (Facebook's for Messenger;
   `instagram.com` and `fbsbx.com` for Instagram; TikTok's for TikTok); what those pages load
-  themselves is not held back.
+  themselves is not held back: a frame in
+  them (a captcha's is often another site's) loads any `https:` page, on
+  Android and Linux (`desktop/src/login_browser.rs`), and keeps its own
+  cookies there as in a browser's ordinary window. The window's cookies go
+  with it.
 
 `integration/` fetches what its tests need (BWS secrets, browsers). The app
 does not depend on it.

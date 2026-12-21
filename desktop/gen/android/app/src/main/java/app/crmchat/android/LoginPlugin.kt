@@ -209,13 +209,20 @@ class LoginPlugin(activity: Activity) : Plugin(activity) {
     }
     webView.webChromeClient = WebChromeClient()
     webView.webViewClient = object : WebViewClient() {
-      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
-        !allows(request.url, args.sites)
+      // The window itself shows the network's sites only. A frame in its page may
+      // be another site's, as a captcha's is.
+      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        val loads =
+          if (request.isForMainFrame) allows(request.url, args.sites) else frames(request.url)
+        if (!loads) refused(request.url)
+        return !loads
+      }
 
       // A posted form does not ask shouldOverrideUrlLoading.
       override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
         val uri = Uri.parse(url)
         if (!allows(uri, args.sites)) {
+          refused(uri)
           view.stopLoading()
           return
         }
@@ -364,6 +371,14 @@ class LoginPlugin(activity: Activity) : Plugin(activity) {
       val path = request.url.pathSegments.take(2).joinToString("/")
       Log.w("crm-chat", "login window: ${request.method} ${request.url.host}/$path: $why")
     }
+
+    /** Logs a page the window did not go to: its site only. */
+    fun refused(url: Uri) {
+      Log.w("crm-chat", "login window: did not go to ${url.host ?: url.scheme}")
+    }
+
+    /** Whether a frame may load `url`: a web page, or what a page writes itself; not an app's link. */
+    fun frames(url: Uri) = url.scheme in setOf("https", "about", "blob", "data")
 
     fun allows(url: Uri, sites: List<String>): Boolean {
       if (url.scheme == "about") {
