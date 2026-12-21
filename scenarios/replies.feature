@@ -21,5 +21,6 @@ Feature: Replies
   Scenario: A reply to a deleted message still says it was a reply
     Given A sends "soon deleted" to the chat with B
     And B replies to "soon deleted" with "reply to deleted"
+    And A sees "reply to deleted" from B in the chat with B
     When A deletes "soon deleted" for everyone
     Then "reply to deleted" quotes a deleted message
