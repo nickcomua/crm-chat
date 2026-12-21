@@ -38,6 +38,7 @@ import { MessageDetails } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
 import { Poll } from './poll'
 import { Schedule, type SendOptions, sendOptionsArg } from './sendOptions'
+import { musicType, readTags, smallCover } from './songTags'
 import { wasmInvoke } from './telegramWasm'
 import { dropPart, inOrder, readBase64, streamFile } from './upload'
 
@@ -49,7 +50,7 @@ type Invoke = (
   args?: Record<string, unknown>,
 ) => Promise<unknown>
 
-const tauriInvoke = (): Invoke | undefined => {
+export const tauriInvoke = (): Invoke | undefined => {
   const internals: unknown = Reflect.get(globalThis, '__TAURI_INTERNALS__')
   if (!isRecord(internals)) {
     return undefined
@@ -1131,10 +1132,7 @@ export const kindForFile = (file: File): MediaKind => {
   if (file.type.startsWith('image/') && file.type !== 'image/svg+xml') {
     return 'photo'
   }
-  if (file.type.startsWith('audio/')) {
-    return 'audio'
-  }
-  return 'document'
+  return musicType(file) === '' ? 'document' : 'audio'
 }
 
 // Telegram clients send 100 samples for a voice note's waveform.
@@ -1180,6 +1178,27 @@ const voiceWaveform = async (file: File): Promise<string> => {
   }
 }
 
+/** What a music file's tags say, as an upload carries it: Telegram shows
+ *  the title and artist, with the cover. */
+const songOf = async (file: File) => {
+  const { title, artist, cover, tagged } = await readTags(file, file.name)
+  const small =
+    cover === undefined ? undefined : await smallCover(cover, THUMBNAIL_SIDE)
+  return {
+    // Without tags the file's own name shows, as Telegram's apps show it.
+    ...(tagged ? { title, performer: artist } : {}),
+    ...(small === undefined
+      ? {}
+      : {
+          thumbnail: {
+            data: await readBase64(small.blob),
+            width: small.width,
+            height: small.height,
+          },
+        }),
+  }
+}
+
 /** `work`'s result, or `fallback` once `ms` pass: a slow media element
  *  never holds a message back. */
 const within = <A>(ms: number, work: Promise<A>, fallback: A): Promise<A> =>
@@ -1206,11 +1225,16 @@ export type Known = {
 const upload = async (
   id: string,
   kind: MediaKind,
-  file: File,
+  picked: File,
   caption: string,
   replyTo: string | undefined,
   known: Known = {},
 ) => {
+  // A music file may come without its media type.
+  const file =
+    kind === 'audio' && picked.type !== musicType(picked)
+      ? new File([picked], picked.name, { type: musicType(picked) })
+      : picked
   const none = { width: 0, height: 0, duration: 0 }
   const start = performance.now()
   // How long each step took, for the timing log.
@@ -1221,7 +1245,7 @@ const upload = async (
       return result
     })
   diag(`send ${kind}: preparing ${file.size} bytes`)
-  const [part, size, waveform, thumbnail] = await Promise.all([
+  const [part, size, waveform, thumbnail, song] = await Promise.all([
     step('stream', streamFile(accountInvoke(id), id, file)),
     known.duration === undefined
       ? step('measure', within(3_000, measure(file), none))
@@ -1241,6 +1265,9 @@ const upload = async (
           file.type.startsWith('video/')
         ? step('still', within(5_000, videoThumbnail(file), undefined))
         : Promise.resolve(undefined),
+    kind === 'audio'
+      ? step('tags', within(5_000, songOf(file), {}))
+      : Promise.resolve({}),
   ])
   diag(`send ${kind}: prepared in ${since(start)} ms (${steps.join(', ')})`)
   return {
@@ -1251,6 +1278,7 @@ const upload = async (
     ...size,
     ...(waveform === '' ? {} : { waveform }),
     ...(thumbnail === undefined ? {} : { thumbnail }),
+    ...song,
     ...(replyTo === undefined ? {} : { replyTo }),
   }
 }

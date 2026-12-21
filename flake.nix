@@ -151,6 +151,7 @@
           ./integration/desktop/Cargo.toml
           ./integration/desktop/src
           ./integration/networks/Cargo.toml
+          ./integration/networks/samples
           ./integration/networks/src
           ./integration/networks/tests
           ./third_party/tdlib-rs/tdlib-rs/tl

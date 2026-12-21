@@ -221,6 +221,9 @@ pub async fn b_receives_media(w: &mut World, a: Args, how: BMedia) -> Result<()>
             .get(&(Side::A, kind))
             .ok_or_else(|| anyhow!("A sent no {kind:?} in this scenario"))?;
         let media = found.media.ok_or_else(|| anyhow!("no file"))?;
+        if kind == Kind::Music {
+            music_as_sent(&w.run.network, &media)?;
+        }
         let path = crate::world::within(CONNECT * 5, "B's download", async {
             Ok(w.b_other
                 .network
@@ -231,6 +234,28 @@ pub async fn b_receives_media(w: &mut World, a: Args, how: BMedia) -> Result<()>
         let bytes = tokio::fs::read(&path).await?;
         super::checks::same_file(w.b_other.network.as_ref(), media.kind, &bytes, sent)
             .map_err(|error| anyhow!("B's download: {error}"))?;
+    }
+    Ok(())
+}
+
+/// A music message's own fields, where the network has them: Telegram's
+/// title, artist, length and cover, WhatsApp's length.
+fn music_as_sent(network: &str, media: &crm_chat_core::Media) -> Result<()> {
+    let (title, artist, seconds) = super::a::SONG;
+    if network == "telegram" {
+        let name = format!("{artist} – {title}");
+        ensure!(media.name == name, "B's song is called {:?}", media.name);
+        ensure!(
+            media.thumb_file_id.is_some() || media.mini.is_some(),
+            "B's song has no cover"
+        );
+    }
+    if network == "telegram" || network == "whatsapp" {
+        ensure!(
+            media.duration == seconds,
+            "B's song lasts {} s",
+            media.duration
+        );
     }
     Ok(())
 }

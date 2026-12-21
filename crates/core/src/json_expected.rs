@@ -24,7 +24,7 @@ profile	[{"messages":[{"id":"","text":"","outgoing":false,"date":0}]},[{"kind":"
 custom_emoji	{"id":"1","fileId":2,"mime":"video/webm","emoji":"😀"}
 send_options	{"silent":true,"schedule":{"_tag":"WhenOnline"}}
 trouble	{"_tag":"Trouble","text":"Messenger could not be reached."}
-decoded_upload	Upload { kind: Voice, name: "v.ogg", data: "", part: Some("p1"), caption: "c", width: 0, height: 0, duration: 3, self_destruct: Some(5), waveform: "AAA", thumbnail: Some(UploadThumbnail { data: "jpg", width: 90, height: 90 }), reply_to: Some("1048576"), options: SendOptions { silent: true, schedule: Some(WhenOnline) } }
+decoded_upload	Upload { kind: Voice, name: "v.ogg", data: "", part: Some("p1"), caption: "c", width: 0, height: 0, duration: 3, self_destruct: Some(5), waveform: "AAA", thumbnail: Some(UploadThumbnail { data: "jpg", width: 90, height: 90 }), title: "", performer: "", reply_to: Some("1048576"), options: SendOptions { silent: true, schedule: Some(WhenOnline) } }
 decoded_new_poll	NewPoll { question: "Q", options: ["a", "b"], anonymous: false, multiple: false, quiz: true, correct: Some(1), explanation: "e" }
 decoded_options	SendOptions { silent: false, schedule: Some(At { date: 5 }) }
 decoded_activity	RecordingVoice

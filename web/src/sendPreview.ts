@@ -7,12 +7,16 @@
  */
 import * as Schema from 'effect/Schema'
 
-/** One picked file. `url`: an object URL of a photo or video, else ''. */
+/** One picked file. `url`: an object URL of a photo, a video or a song's
+ *  cover, else ''. `song`: what a music file's tags say. */
 export const SendItem = Schema.Struct({
   key: Schema.Number,
   file: Schema.instanceOf(File),
   kind: Schema.Literals(['picture', 'video', 'music', 'file']),
   url: Schema.String,
+  song: Schema.optional(
+    Schema.Struct({ title: Schema.String, artist: Schema.String }),
+  ),
 })
 export type SendItem = typeof SendItem.Type
 

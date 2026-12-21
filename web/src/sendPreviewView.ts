@@ -5,10 +5,12 @@ import * as Schema from 'effect/Schema'
 import { Command, type Component } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { sizeLabel } from './chatFace'
 import { closeIcon, fileIcon, musicIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import type { SendItem } from './sendPreview'
+import { readTags, smallCover } from './songTags'
 import { kindForFile } from './telegram'
 
 type Step = Component.Step<Model, Message, never>
@@ -26,6 +28,32 @@ const itemKind = (file: File): SendItem['kind'] => {
 
 let keys = 0
 
+// A cover in the list, twice its size on the page for a dense screen.
+const COVER_SIDE = 96
+
+/** One file as the preview shows it. A song's tags are read from the file. */
+const itemOf = async (file: File, key: number): Promise<SendItem> => {
+  const kind = itemKind(file)
+  if (kind === 'music') {
+    const { title, artist, cover } = await readTags(file, file.name)
+    const small =
+      cover === undefined ? undefined : await smallCover(cover, COVER_SIDE)
+    return {
+      key,
+      file,
+      kind,
+      url: small === undefined ? '' : URL.createObjectURL(small.blob),
+      song: { title, artist },
+    }
+  }
+  return {
+    key,
+    file,
+    kind,
+    url: kind === 'file' ? '' : URL.createObjectURL(file),
+  }
+}
+
 /** Makes the picked files' pictures, then opens the preview. */
 export const OpenSendPreview = Command.make(
   'OpenSendPreview',
@@ -36,22 +64,15 @@ export const OpenSendPreview = Command.make(
     },
   },
   ({ chatId, files }) =>
-    Effect.sync(() =>
+    Effect.promise(async () =>
       Message.OpenedSendPreview({
         chatId,
-        items: files.map(file => {
-          keys += 1
-          const kind = itemKind(file)
-          return {
-            key: keys,
-            file,
-            kind,
-            url:
-              kind === 'picture' || kind === 'video'
-                ? URL.createObjectURL(file)
-                : '',
-          }
-        }),
+        items: await Promise.all(
+          files.map(file => {
+            keys += 1
+            return itemOf(file, keys)
+          }),
+        ),
       }),
     ),
 )
@@ -161,16 +182,6 @@ export const sendPreviewUpdates = (
 export const sendPreviewBack = (model: Model): Option.Option<Message> =>
   Option.map(model.sendPreview, () => Message.ClosedSendPreview())
 
-/** A file's size, short: "3.4 MB". */
-export const sizeLabel = (bytes: number): string =>
-  bytes < 1024
-    ? `${bytes} B`
-    : bytes < 1024 * 1024
-      ? `${Math.round(bytes / 1024)} KB`
-      : bytes < 1024 * 1024 * 1024
-        ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
-        : `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`
-
 /** What is being sent: "Send 3 photos", "Send a video", "Send 2 files". */
 export const sendHeading = (
   items: ReadonlyArray<{ readonly kind: SendItem['kind'] }>,
@@ -240,20 +251,28 @@ const row = (item: SendItem, h: Html.H<Message>) =>
     .key(String(item.key))
     .class('tg-send-item col-span-full flex items-center gap-3 py-1')
     .children(
-      h.span
-        .class(
-          'flex size-11 shrink-0 items-center justify-center rounded-full bg-tg-primary text-white',
-        )
-        .children(item.kind === 'music' ? musicIcon(h) : fileIcon(h)),
+      item.url === ''
+        ? h.span
+            .class(
+              'flex size-11 shrink-0 items-center justify-center rounded-full bg-tg-primary text-white',
+            )
+            .children(item.kind === 'music' ? musicIcon(h) : fileIcon(h))
+        : h.img
+            .class('size-11 shrink-0 rounded-lg object-cover')
+            .attrs({ src: item.url, alt: '' }),
       h.span
         .class('flex min-w-0 flex-1 flex-col')
         .children(
           h.span
             .class('truncate text-[15px] font-medium')
-            .children(item.file.name),
+            .children(item.song?.title ?? item.file.name),
           h.span
-            .class('text-[13px] text-tg-muted')
-            .children(sizeLabel(item.file.size)),
+            .class('truncate text-[13px] text-tg-muted')
+            .children(
+              item.song === undefined || item.song.artist === ''
+                ? sizeLabel(item.file.size)
+                : `${item.song.artist} · ${sizeLabel(item.file.size)}`,
+            ),
         ),
       remove(item, h, 'bg-transparent text-tg-muted hover:bg-tg-hover'),
     )
@@ -269,7 +288,9 @@ export const sendPreviewDialog = (model: Model, h: Html.H<Message>) => {
   }
   const { items } = preview
   const heading = sendHeading(items)
-  const pictures = items.filter(item => item.url !== '').length
+  const isPicture = (item: SendItem) =>
+    item.kind === 'picture' || item.kind === 'video'
+  const pictures = items.filter(isPicture).length
   return h.div
     .class(
       'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
@@ -288,9 +309,9 @@ export const sendPreviewDialog = (model: Model, h: Html.H<Message>) => {
             )
             .children(
               ...items.map(item =>
-                item.url === ''
-                  ? row(item, h)
-                  : picture(item, items.length === 1, h),
+                isPicture(item)
+                  ? picture(item, items.length === 1, h)
+                  : row(item, h),
               ),
             ),
           h.textarea

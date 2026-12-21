@@ -7,7 +7,7 @@ import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import { Webcam } from './cameraView'
-import type { StoredFace } from './chatFace'
+import { type StoredFace, sizeLabel } from './chatFace'
 import { SendAlbum } from './commands'
 import { EmojiField } from './emojiField'
 import type { Chat, Network } from './generated/core'
@@ -22,12 +22,7 @@ import {
 } from './main'
 import { RecordButton } from './recordButton'
 import { batchesOf } from './sendPreview'
-import {
-  DropPictures,
-  OpenSendPreview,
-  sendHeading,
-  sizeLabel,
-} from './sendPreviewView'
+import { DropPictures, OpenSendPreview, sendHeading } from './sendPreviewView'
 
 const ann = { id: 'a:1', title: 'Ann', kind: 'Dialog' } satisfies Chat
 const face: StoredFace = {
