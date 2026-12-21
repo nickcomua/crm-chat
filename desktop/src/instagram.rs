@@ -160,6 +160,11 @@ pub(crate) async fn instagram_network_changed(
 }
 
 #[tauri::command]
+pub(crate) async fn instagram_try_again(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    on_heap(async move { accounts(&app)?.try_again(&id).await }).await
+}
+
+#[tauri::command]
 pub(crate) async fn instagram_more_chats(
     app: tauri::AppHandle,
     id: String,
@@ -288,6 +293,7 @@ pub(crate) fn commands() -> Handler {
         instagram_send_message,
         instagram_mark_read,
         instagram_network_changed,
+        instagram_try_again,
         instagram_more_chats,
         instagram_set_draft,
         instagram_file,

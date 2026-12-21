@@ -33,6 +33,8 @@ const skipOn = (shells, why) => w => {
 
 const q = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
+const PAUSED = 'Confirm your account on the test network’s site.'
+
 const B_ROW = { kind: 'direct' }
 
 /** What a profile shows: its open tab, and its panel's text (Loading…,
@@ -201,7 +203,24 @@ const lastSent = w =>
     }
   })
 
+const paused = w => w.page.getByRole('status', { name: 'Chats not loaded' })
+
 export const uiOnly = [
+  // An account its network paused until the person does something.
+  [/^the network wants A to confirm something on its own site$/u, async w => w.world('require_action', { text: PAUSED })],
+  [/^A has confirmed it on the network's site$/u, async w => w.world('action_done', {})],
+  [/^A says in the chat list that it is done$/u, async w => paused(w).getByRole('button', { name: 'I’ve done it' }).click()],
+  [
+    /^the chat list says the account is paused, with the network's page to open$/u,
+    async w => {
+      await w.chatList()
+      await eventually(DEFAULT, async () => (await paused(w).textContent().catch(() => ''))?.includes(PAUSED) === true, 'the chat list says why')
+      await paused(w).getByRole('button', { name: /^Open / }).waitFor({ timeout: DEFAULT })
+      await w.page.getByRole('status', { name: 'Connection' }).getByText('Paused', { exact: true }).waitFor({ timeout: DEFAULT })
+    },
+  ],
+  [/^the account stays paused$/u, async w => stays(3_000, async () => (await paused(w).count()) > 0, 'the account stays paused')],
+  [/^the chat list no longer says the account is paused$/u, async w => eventually(DEFAULT, async () => (await paused(w).count()) === 0, 'the line is gone')],
   // Highlights and the thread.
   [/^"([^"]*)" shows highlighted$/u, async (w, a) => highlighted(w, m => m.text === a.text(0))],
   [/^"([^"]*)" shows highlighted in the chat with B$/u, async (w, a) => highlighted(w, m => m.text === a.text(0) || m.all.includes(a.text(0)))],

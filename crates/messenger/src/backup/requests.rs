@@ -96,6 +96,7 @@ impl Service<'_> {
         let done = match self.graphql.query_once(operation, variables).await {
             Ok(response) => read(response.status, &response.text(), field, partial),
             Err(Error::Http(_)) => Err((BackupError::Network, "no answer")),
+            Err(Error::LoggedOut(_)) => Err((BackupError::LoggedOut, "asks to log in")),
             Err(_) => Err((BackupError::Answer, "could not be sent")),
         };
         done.map_err(|(error, kind)| {

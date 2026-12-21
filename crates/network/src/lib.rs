@@ -195,6 +195,16 @@ pub trait Network: MaybeSendSync {
         Ok(())
     }
 
+    /// The person wants the account connected now: "try again" after a
+    /// failure, or "it is done" for what the network asked them to do on its
+    /// own site (`Connection::ActionRequired`). A network that waits between
+    /// its tries, or before it looks again, stops waiting. By default
+    /// nothing: the network keeps trying anyway.
+    async fn try_again(&self, id: &str) -> Result<()> {
+        let _ = id;
+        Ok(())
+    }
+
     // Chats and history.
 
     /// The person reached the end of the chat list, or searches it

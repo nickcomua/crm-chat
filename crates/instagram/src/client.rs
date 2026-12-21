@@ -14,7 +14,7 @@ use crate::api;
 use crate::convert::{self, People};
 use crate::model::{ChatPage, HistoryPage};
 
-use crate::meta::graphql::{Operation, PageRequests};
+use crate::meta::graphql::{required_action, Operation, PageRequests};
 use crate::meta::http::{Fetch, Http};
 use crate::meta::page::PageConfig;
 use crate::resume::Position;
@@ -98,6 +98,9 @@ pub struct Client {
     /// Chats somebody may be looking at: read or written in by this client.
     /// Only their messages' reactions are read again when one changes.
     shown: Mutex<HashSet<String>>,
+    /// The page where Instagram wants the person to do something, once it
+    /// said so. This client asks for nothing more then.
+    asks: tokio::sync::watch::Sender<Option<String>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -236,7 +239,35 @@ impl Client {
             threads: Mutex::new(HashMap::new()),
             live: Mutex::new(LiveConfig::default()),
             shown: Mutex::new(HashSet::new()),
+            asks: tokio::sync::watch::Sender::new(None),
         })
+    }
+
+    /// Instagram wants the person first: nothing goes out any more.
+    fn stopped(&self) -> Result<(), Error> {
+        match &*self.asks.borrow() {
+            Some(page) => Err(Error::Checkpoint(page.clone())),
+            None => Ok(()),
+        }
+    }
+
+    /// Notes when an answer was that Instagram wants the person first.
+    pub(crate) fn heard<T>(&self, answer: Result<T, Error>) -> Result<T, Error> {
+        if let Err(Error::Checkpoint(page)) = &answer {
+            self.asks.send_replace(Some(page.clone()));
+        }
+        answer
+    }
+
+    /// Waits until Instagram wants the person to do something, at this
+    /// page.
+    pub(crate) async fn asked(&self) -> String {
+        let mut asks = self.asks.subscribe();
+        let page = asks.wait_for(Option::is_some).await.ok();
+        match page.and_then(|page| page.clone()) {
+            Some(page) => page,
+            None => std::future::pending().await,
+        }
     }
 
     fn inbox_url(&self) -> Url {
@@ -340,11 +371,8 @@ impl Client {
                 reply.url
             )));
         }
-        if path.starts_with("/challenge")
-            || path.starts_with("/auth_platform")
-            || path.contains("checkpoint")
-        {
-            return Err(Error::Checkpoint(reply.url.to_string()));
+        if let Some(page) = required_action(&reply.url, &reply.body) {
+            return Err(Error::Checkpoint(page));
         }
         if !(200..300).contains(&reply.status) {
             return Err(Error::Status {
@@ -517,6 +545,7 @@ impl Client {
         operation: Operation,
         variables: &V,
     ) -> Result<R, Error> {
+        self.stopped()?;
         let requests = self.requests()?;
         let endpoint = self
             .http
@@ -535,7 +564,7 @@ impl Client {
         )
         .await;
         self.save_cookies()?;
-        result
+        self.heard(result)
     }
 
     fn people(&self) -> Result<People, Error> {
@@ -870,6 +899,7 @@ impl Client {
     /// Uploads a file as the web client's resumable upload does, and
     /// returns its `media_id`, the `attachment_fbid` a media send takes.
     pub async fn upload(&self, upload: &Upload) -> Result<String, Error> {
+        self.stopped()?;
         let requests = self.requests()?;
         let (consumer, param, value) = match upload.kind {
             UploadKind::Image => ("messenger_image", "image_type", "FILE_ATTACHMENT"),
@@ -914,6 +944,9 @@ impl Client {
             )
             .await?;
         self.save_cookies()?;
+        if let Some(page) = required_action(&response.url, &response.body) {
+            return self.heard(Err(Error::Checkpoint(page)));
+        }
         if response.status != 200 {
             return Err(Error::Http(format!(
                 "upload: {}: {}",

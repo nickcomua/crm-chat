@@ -36,6 +36,10 @@ pub enum Error {
     LoggedOut(String),
     #[error("http: {0}")]
     Http(String),
+    /// Facebook wants the person to do something on its own page first
+    /// (a checkpoint, a consent): this one.
+    #[error("Facebook asks for something on its own page first")]
+    Checkpoint(String),
     /// Facebook answered with another status than a success.
     #[error("http: {what} answered HTTP {status}")]
     Status { what: &'static str, status: u16 },

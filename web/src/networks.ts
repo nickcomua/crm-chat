@@ -39,6 +39,13 @@ export const networkName: Readonly<Record<Network, string>> = {
 }
 
 /**
+ * The networks that pause between their own tries, so that the person can
+ * say "try again" (`tryAgain`).
+ */
+export const triesAgain = (network: Network): boolean =>
+  network === 'instagram' || network === 'messenger' || network === 'discord'
+
+/**
  * The networks that read their older chats slowly, behind the connection:
  * the page says when the person wants them (`moreChats`).
  */

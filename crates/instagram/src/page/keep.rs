@@ -6,7 +6,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use crm_chat_core as core;
-use crm_chat_network::pace::Pace;
+use crm_chat_network::pace::{action_text, Pace};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
@@ -32,6 +32,8 @@ enum Ended {
     LoggedOut(Error),
     /// The network, or Instagram for now: try again.
     Failed(Error),
+    /// Instagram wants the person to do something first, on this page.
+    Asked(String),
     /// Nothing asked Instagram: its page would have to be loaded, and was
     /// not long ago.
     TooSoon,
@@ -47,6 +49,7 @@ enum Ended {
 fn ended(error: Error) -> Ended {
     match error {
         Error::LoggedOut(_) | Error::Session(_) => Ended::LoggedOut(error),
+        Error::Checkpoint(page) => Ended::Asked(page),
         other => Ended::Failed(other),
     }
 }
@@ -67,6 +70,8 @@ pub(super) async fn keep_open(live: Weak<Live>, open: Opener, connected: Option<
     let mut failures = 0;
     let mut lost = false;
     loop {
+        // Nothing is asked of Instagram while it waits for the person.
+        rest_while_asked(&live).await;
         let opened = Instant::now();
         let end = session(&live, &open, &mut client).await;
         let Some(account) = live.upgrade() else {
@@ -112,9 +117,16 @@ pub(super) async fn keep_open(live: Weak<Live>, open: Opener, connected: Option<
                     }
                 }
                 *lock(&account.problem) = Some(error.to_string());
-                account.trouble(String::new());
+                account.trouble(String::new(), None);
                 account.connection(core::Connection::LoggedOut);
                 return;
+            }
+            Ended::Asked(page) => {
+                diag!("Instagram wants the person first: the account is paused");
+                account.pacer.change(|pace, now| pace.stop(now, &page));
+                client = None;
+                forget_page(&account.dir);
+                continue;
             }
             Ended::Restarted => continue,
             Ended::TooSoon => {
@@ -123,6 +135,7 @@ pub(super) async fn keep_open(live: Weak<Live>, open: Opener, connected: Option<
                     "Instagram stopped working with this connection. The app starts a new one \
                      within the hour, or when you try again."
                         .into(),
+                    None,
                 );
                 account.connection(core::Connection::WaitingForNetwork);
                 drop(account);
@@ -160,10 +173,23 @@ pub(super) async fn keep_open(live: Weak<Live>, open: Opener, connected: Option<
                     forget_page(&account.dir);
                     failures = 0;
                 }
-                account.trouble(match &error {
+                // It stays paused until Instagram itself says otherwise.
+                let page = account
+                    .pacer
+                    .look(|pace, _| pace.action().map(|action| action.page.clone()));
+                if let Some(page) = page {
+                    account.pacer.change(|pace, now| match error {
+                        Error::Http(_) => pace.look_failed(now),
+                        _ => pace.stop(now, &page),
+                    });
+                    client = None;
+                    continue;
+                }
+                let text = match &error {
                     Error::Http(_) => String::new(),
                     error => format!("{} The app keeps trying.", error.for_person()),
-                });
+                };
+                account.trouble(text, None);
                 *lock(&account.problem) = Some(error.to_string());
             }
             Ended::Dropped => diag!("the live session dropped"),
@@ -181,7 +207,7 @@ pub(super) async fn keep_open(live: Weak<Live>, open: Opener, connected: Option<
 }
 
 /// Waits until `due` says it is time, by the device's clock (which goes on
-/// while the device sleeps), or until the person or the network calls.
+/// while the device sleeps). The person's "try again" makes it time.
 async fn rest(live: &Weak<Live>, due: impl Fn(&Pace, i64) -> Duration) {
     loop {
         let Some(account) = live.upgrade() else {
@@ -196,9 +222,27 @@ async fn rest(live: &Weak<Live>, due: impl Fn(&Pace, i64) -> Duration) {
         drop(account);
         tokio::select! {
             () = tokio::time::sleep(nap) => {}
-            () = restart.notified() => return,
+            () = restart.notified() => {}
         }
     }
+}
+
+/// While Instagram wants the person to do something on its page, the
+/// account says so and holds still until it is time to look again.
+async fn rest_while_asked(live: &Weak<Live>) {
+    let Some(account) = live.upgrade() else {
+        return;
+    };
+    let page = account
+        .pacer
+        .look(|pace, _| pace.action().map(|action| action.page.clone()));
+    let Some(page) = page else {
+        return;
+    };
+    account.trouble(action_text("Instagram"), Some(page));
+    account.connection(core::Connection::ActionRequired);
+    drop(account);
+    rest(live, |pace, now| pace.look_in(now).unwrap_or_default()).await;
 }
 
 /// A client from the page kept, or from one loaded now if that may be.
@@ -207,15 +251,20 @@ async fn reach(live: &Weak<Live>, open: &Opener) -> Result<Arc<Client>, Ended> {
         return Err(Ended::Dropped);
     };
     let dir = account.dir.clone();
-    let kept = open(dir.clone(), Start::Kept(account.pacer.now())).await;
-    if let Some((client, viewer)) = kept.map_err(ended)? {
-        account.identify(&viewer);
-        return Ok(client);
+    // Looking whether what Instagram asked for is done is a page load, and
+    // has its own pauses.
+    let looking = account.pacer.look(|pace, _| pace.action().is_some());
+    if !looking {
+        let kept = open(dir.clone(), Start::Kept(account.pacer.now())).await;
+        if let Some((client, viewer)) = kept.map_err(ended)? {
+            account.identify(&viewer);
+            return Ok(client);
+        }
+        if !account.pacer.look(Pace::reload_in).is_zero() {
+            return Err(Ended::TooSoon);
+        }
+        account.connection(core::Connection::Connecting);
     }
-    if !account.pacer.look(Pace::reload_in).is_zero() {
-        return Err(Ended::TooSoon);
-    }
-    account.connection(core::Connection::Connecting);
     let load = Start::Load(account.pacer.now());
     drop(account);
     let loaded = open(dir, load).await;
@@ -224,14 +273,22 @@ async fn reach(live: &Weak<Live>, open: &Opener) -> Result<Arc<Client>, Ended> {
     };
     match loaded {
         Ok(Some((client, viewer))) => {
-            account.pacer.change(|pace, now| pace.reloaded(now, true));
+            account.pacer.change(|pace, now| {
+                pace.reloaded(now, true);
+                pace.go_on(now);
+            });
             account.identify(&viewer);
             Ok(client)
         }
         Ok(None) => Err(Ended::Dropped),
         Err(error) => {
             if error.answered() {
-                account.pacer.change(|pace, now| pace.reloaded(now, false));
+                account.pacer.change(|pace, now| {
+                    pace.reloaded(now, false);
+                    if matches!(error, Error::LoggedOut(_)) {
+                        pace.go_on(now);
+                    }
+                });
             }
             Err(ended(error))
         }
@@ -306,6 +363,7 @@ async fn session(live: &Weak<Live>, open: &Opener, kept: &mut Option<Arc<Client>
                     next = &mut next => break Ok(next),
                     () = &mut restarted => break Err(Ended::Restarted),
                     () = &mut cut => break Err(Ended::Dropped),
+                    page = client.asked() => break Err(Ended::Asked(page)),
                     Some(error) = failures.recv() => break Err(ended(error)),
                     () = &mut caught_up, if !ready => {
                         ready = true;

@@ -141,7 +141,7 @@ impl Mailbox {
             changed: Arc::new(Notify::new()),
         };
         mailbox.lock().connected(page);
-        tokio::spawn(pump(mailbox.clone(), dgw_events, events));
+        let pumped = tokio::spawn(pump(mailbox.clone(), dgw_events, events));
         let half_open = Undo::new({
             let dgw = mailbox.dgw.clone();
             move || dgw.close()
@@ -157,6 +157,8 @@ impl Mailbox {
                 break;
             }
             if mailbox.dgw.is_closed() {
+                // What came right before it closed says why.
+                let _ = tokio::time::timeout(Duration::from_secs(1), pumped).await;
                 return Err(mailbox.lock().closed_early());
             }
             if tokio::time::timeout_at(deadline, notified).await.is_err() {

@@ -50,9 +50,13 @@ struct Messenger {
     port: u16,
 }
 
+/// A call of a server program: its name, how many arguments it has, and the
+/// ones that are set.
+type Call<'a> = (&'a str, usize, Vec<(usize, Value)>);
+
 /// A server program making these calls: a name, how many arguments, and
 /// those that are set.
-fn program(calls: &[(&str, usize, Vec<(usize, Value)>)]) -> String {
+fn program(calls: &[Call]) -> String {
     let calls: Vec<String> = calls
         .iter()
         .map(|(name, len, set)| {
@@ -463,5 +467,25 @@ fn the_page_is_kept_for_a_day_and_for_its_user_only() {
         .and_then(|session| session.save(&dir))
         .expect("another login");
     assert!(kept(now).is_none());
+    std::fs::remove_dir_all(root).expect("cleans up");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_checkpoint_stops_every_request_until_it_is_done() {
+    let (root, server) = (logged_in(), Messenger::new().await);
+    server.world().redirect = Some("/checkpoint/1/?next=x");
+    let accounts = server.accounts(&root);
+    accounts.restore().await.expect("restores");
+    until(&accounts, core::Connection::ActionRequired).await;
+    assert_eq!(server.asked(), ["page"]);
+    accounts.network_changed("a").await.expect("told");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(server.asked(), Vec::<String>::new());
+
+    server.world().redirect = None;
+    accounts.try_again("a").await.expect("looks");
+    until(&accounts, core::Connection::Ready).await;
+    assert_eq!(server.asked()[..4], FIRST);
+    accounts.close().await;
     std::fs::remove_dir_all(root).expect("cleans up");
 }

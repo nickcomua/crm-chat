@@ -187,6 +187,10 @@ impl Network for Accounts {
         Ok(Accounts::network_changed(self, id).await?)
     }
 
+    async fn try_again(&self, id: &str) -> Result<()> {
+        Ok(Accounts::try_again(self, id).await?)
+    }
+
     async fn more_chats(&self, id: &str, all: bool) -> Result<()> {
         Ok(Accounts::more_chats(self, id, all).await?)
     }

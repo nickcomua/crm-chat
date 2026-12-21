@@ -10,7 +10,7 @@ use std::time::Duration;
 use crm_chat_core as core;
 
 use super::{lock, Accounts, Clock, OVERVIEW};
-use crate::fake::Instagram;
+use crate::fake::{Instagram, Instead};
 use crate::meta::http::BrowserIdentity;
 use crate::Session;
 
@@ -192,8 +192,12 @@ async fn a_reconnect_brings_what_came_meanwhile_over_one_socket() {
     accounts.updates("acc", false).await.unwrap();
     server.asked();
     server.hang_up();
+    // Told in the events: the connection may stand again before a look at it.
     until("the drop", async || {
-        !is(&accounts, core::Connection::Ready).await
+        let events = accounts.updates("acc", false).await.unwrap();
+        events.iter().any(|event| {
+            matches!(event, core::LiveEvent::Connection { state } if *state != core::Connection::Ready)
+        })
     })
     .await;
     server.say("1000", "three", false);
@@ -323,6 +327,61 @@ async fn a_refused_login_is_made_sure_of_with_one_full_reload() {
     })
     .await;
     assert_eq!(server.counts(), asked(&[("socket", 1)]));
+    accounts.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_stops_every_request_until_it_is_done() {
+    let (root, server) = (root(), Instagram::with_chats(10).await);
+    logged_in(&root);
+    let accounts = accounts(&root, &server);
+    accounts.restore().await.unwrap();
+    ready(&accounts).await;
+    read_through(&accounts).await;
+    server.asked();
+
+    // One of the person's own requests hears of it.
+    let refused = r#"{"message":"checkpoint_required","checkpoint_url":"/challenge/x/"}"#;
+    server.answer_queries(Some(Instead::Status(400, refused)));
+    server.answer_page(Some(Instead::Redirect("/challenge/x/")));
+    let open = accounts.messages("acc", "acc:1000", None).await;
+    assert!(open.unwrap_err().contains("checkpoint"));
+    let paused = core::Connection::ActionRequired;
+    until("paused", async || is(&accounts, paused).await).await;
+    assert_eq!(server.counts(), asked(&[(THREAD, 1)]));
+
+    // Whatever happens now, nothing goes out: 200 seconds at this haste.
+    server.say("1000", "missed", false);
+    accounts.network_changed("acc").await.unwrap();
+    accounts.more_chats("acc", true).await.unwrap();
+    for _ in 0..3 {
+        accounts
+            .messages("acc", "acc:1000", None)
+            .await
+            .unwrap_err();
+        let sent = accounts.send_message("acc", "acc:1000", "x", None).await;
+        sent.unwrap_err();
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(server.counts(), asked(&[]));
+
+    // It is not done yet; then it is, and what came meanwhile arrives.
+    accounts.try_again("acc").await.unwrap();
+    until("a look", async || server.counts() == asked(&[("page", 1)])).await;
+    assert!(is(&accounts, paused).await);
+    server.answer_queries(None);
+    server.answer_page(None);
+    until("on again by itself", async || {
+        unread(&accounts, "1000").await == 1
+    })
+    .await;
+    ready(&accounts).await;
+    accounts.messages("acc", "acc:1000", None).await.unwrap();
+    assert_eq!(
+        server.counts(),
+        asked(&[("page", 1), ("socket", 1), (THREAD, 1)])
+    );
     accounts.close().await;
     std::fs::remove_dir_all(root).unwrap();
 }

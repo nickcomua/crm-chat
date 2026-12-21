@@ -1266,7 +1266,9 @@ export const noticeToast = (model: Model, h: Html.H<Message>) =>
 /** The connection to Telegram while it is not ready, as its apps show it. */
 export const connectionStatus = (model: Model, h: Html.H<Message>) => {
   const state = model.connection[model.selectedAccountId]
-  const ended = connectionEnded(state)
+  // Nothing is on its way for a connection that ended, nor for one that
+  // waits for the person.
+  const ended = connectionEnded(state) || state === 'ActionRequired'
   const label =
     !model.browserOnline && !ended
       ? 'Waiting for network…'
@@ -1284,7 +1286,6 @@ export const connectionStatus = (model: Model, h: Html.H<Message>) => {
       'aria-live': 'polite',
     })
     .children(
-      // Nothing is on its way for a connection that ended.
       ended
         ? null
         : h.span

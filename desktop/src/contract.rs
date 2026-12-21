@@ -38,6 +38,7 @@ pub const COMMANDS: &[&str] = &[
     // The account's state.
     "connection",
     "network_changed",
+    "try_again",
     // Chats and history.
     "more_chats",
     "chat_previews",

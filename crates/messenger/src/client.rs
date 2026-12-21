@@ -237,6 +237,11 @@ impl Base {
             .is_ok_and(|age| std::time::Duration::from_secs(age) < PAGE_LASTS)
     }
 
+    /// Waits until Facebook wants the person to do something, at this page.
+    pub(crate) async fn asked(&self) -> String {
+        self.graphql.asked().await
+    }
+
     /// The encrypted chats' server did not take the page's token: the next
     /// connection asks for another.
     pub(crate) fn forget_token(&mut self) {

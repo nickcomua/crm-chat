@@ -350,8 +350,9 @@ struct Live {
     connection: Mutex<core::Connection>,
     /// Why the last connect failed, for the commands that need Instagram.
     problem: Mutex<Option<String>>,
-    /// The same as the person is told it, empty while there is none.
-    trouble: Mutex<String>,
+    /// The same as the person is told it, empty while there is none, and
+    /// the page where Instagram wants them to do something.
+    trouble: Mutex<(String, Option<String>)>,
     /// How often Instagram's page may be loaded.
     pacer: Pacer,
     pump: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -708,6 +709,7 @@ fn not_connected(state: core::Connection, problem: Option<String>) -> String {
         core::Connection::LoggedOut => {
             "Instagram logged this account out. Remove it and log in again.".to_owned()
         }
+        core::Connection::ActionRequired => pace::paused_text("Instagram"),
         _ => match problem {
             Some(problem) => format!("Instagram is not connected yet: {problem}"),
             None => "Instagram is not connected yet.".to_owned(),
@@ -736,7 +738,7 @@ impl Live {
             notify: Notify::new(),
             connection: Mutex::new(connection),
             problem: Mutex::new(None),
-            trouble: Mutex::new(String::new()),
+            trouble: Mutex::default(),
             pump: Mutex::new(None),
             files: Mutex::new(Files::default()),
             reactions: Mutex::new(HashMap::new()),
@@ -802,10 +804,12 @@ impl Live {
     }
 
     /// Tells the person why the chats are not here, or that they are.
-    fn trouble(&self, text: String) {
-        let before = std::mem::replace(&mut *lock(&self.trouble), text.clone());
-        if before != text {
-            self.push([core::LiveEvent::Trouble { text }]);
+    fn trouble(&self, text: String, page: Option<String>) {
+        let now = (text, page);
+        let before = std::mem::replace(&mut *lock(&self.trouble), now.clone());
+        if before != now {
+            let (text, page) = now;
+            self.push([core::LiveEvent::Trouble { text, page }]);
         }
     }
 
@@ -1028,7 +1032,7 @@ impl Live {
     fn serve(&self, client: Arc<Client>) {
         self.set_client(client);
         *lock(&self.problem) = None;
-        self.trouble(String::new());
+        self.trouble(String::new(), None);
         let previews = self.previews();
         self.push(
             previews
@@ -1792,9 +1796,9 @@ impl Accounts {
         if first {
             let state = *lock(&live.connection);
             let mut events = vec![core::LiveEvent::Connection { state }];
-            let text = lock(&live.trouble).clone();
+            let (text, page) = lock(&live.trouble).clone();
             if !text.is_empty() {
-                events.push(core::LiveEvent::Trouble { text });
+                events.push(core::LiveEvent::Trouble { text, page });
             }
             events.append(&mut lock(&live.events));
             return Ok(events);
@@ -1950,8 +1954,9 @@ impl Accounts {
     }
 
     /// The person wants the account connected now ("try again"): the next
-    /// try waits for nothing, a full reload neither. One that is connected
-    /// stays so, and one Instagram logged out needs a login.
+    /// try waits for nothing, a full reload neither; or they did what
+    /// Instagram asked on its page: the app looks at once. One that is
+    /// connected stays so, and one Instagram logged out needs a login.
     pub async fn try_again(&self, id: &str) -> Result<(), String> {
         let live = self.live(id).await?;
         let state = *lock(&live.connection);
@@ -2864,25 +2869,53 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_check_instagram_asks_for_is_not_a_logout() {
+    async fn a_check_instagram_asks_for_pauses_the_account_and_is_not_a_logout() {
+        let page = "https://www.instagram.com/challenge/";
         let root = temp_root();
         saved_account(&root, "acc");
-        let (accounts, asked) = failing(
-            &root,
-            Error::Checkpoint("https://www.instagram.com/challenge/".into()),
-        );
+        let clock = tokio_clock();
+        let (mut accounts, asked) = failing(&root, Error::Checkpoint(page.into()));
+        accounts.clock = clock.clone();
         accounts.restore().await.unwrap();
-        tokio::time::sleep(RETRY_FIRST * 4).await;
-        assert_eq!(asked.load(Ordering::Relaxed), 1);
-        assert_eq!(
-            state(&accounts, "acc").await,
-            core::Connection::WaitingForNetwork
-        );
+        let minutes = |minutes: u64| tokio::time::sleep(Duration::from_secs(minutes * 60));
+        let mut looks = Vec::new();
+        for pause in [1, 5, 10, 20, 40] {
+            minutes(pause).await;
+            // The network changing is no reason to look earlier.
+            accounts.network_changed("acc").await.unwrap();
+            looks.push(asked.load(Ordering::Relaxed));
+        }
+        assert_eq!(looks, [1, 2, 3, 4, 5]);
+        let paused = core::Connection::ActionRequired;
+        assert_eq!(state(&accounts, "acc").await, paused);
+        let told = accounts.updates("acc", true).await.unwrap();
+        assert!(told.iter().any(|event| matches!(
+            event,
+            core::LiveEvent::Trouble { page: Some(at), .. } if at == page
+        )));
         let error = accounts
             .send_message("acc", "acc:900", "x", None)
             .await
             .unwrap_err();
-        assert!(error.contains("challenge"), "{error}");
+        assert!(error.contains("paused"), "{error}");
+        accounts.close().await;
+
+        // The next start asks nothing, and says so at once.
+        let (mut accounts, asked) = failing(&root, Error::Checkpoint(page.into()));
+        accounts.clock = clock;
+        assert_eq!(accounts.restore().await.unwrap().len(), 1);
+        minutes(60).await;
+        assert_eq!(asked.load(Ordering::Relaxed), 0);
+        assert_eq!(state(&accounts, "acc").await, paused);
+        // "It is done" looks at once.
+        accounts.try_again("acc").await.unwrap();
+        minutes(1).await;
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
+        // At the rarest every 20 hours.
+        minutes(10 * 24 * 60).await;
+        let looks = asked.load(Ordering::Relaxed);
+        assert!((12..=16).contains(&looks), "{looks} in ten days");
+        assert!(!root.join("acc").join(LOGGED_OUT).exists());
         accounts.close().await;
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -2943,7 +2976,7 @@ mod tests {
         let told = accounts.updates("acc", true).await.unwrap();
         assert!(told.iter().any(|event| matches!(
             event,
-            core::LiveEvent::Trouble { text } if text.contains("try again")
+            core::LiveEvent::Trouble { text, .. } if text.contains("try again")
         )));
         accounts.close().await;
 

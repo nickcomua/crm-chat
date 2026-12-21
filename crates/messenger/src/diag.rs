@@ -57,6 +57,8 @@ impl Error {
     /// wording: safe to log and to show.
     pub fn reason(&self) -> String {
         let (kind, text) = match self {
+            // Never the page's address, which may say whose it is.
+            Self::Checkpoint(_) => return "checkpoint".to_owned(),
             Self::Status { .. } => return self.to_string(),
             Self::Session(text) => ("session", text),
             Self::LoggedOut(text) => ("logged out", text),
@@ -76,7 +78,9 @@ impl Error {
     /// Facebook itself said this, rather than nobody or this device.
     pub(crate) fn answered(&self) -> bool {
         match self {
-            Self::LoggedOut(_) | Self::Protocol(_) | Self::Status { .. } => true,
+            Self::LoggedOut(_) | Self::Protocol(_) | Self::Status { .. } | Self::Checkpoint(_) => {
+                true
+            }
             Self::Session(_) | Self::Http(_) | Self::Io(_) => false,
         }
     }
@@ -87,6 +91,7 @@ impl Error {
             Self::Session(_) | Self::LoggedOut(_) => "Facebook did not accept the login",
             Self::Http(_) => "Messenger could not be reached",
             Self::Status { .. } => "Messenger answered with an error",
+            Self::Checkpoint(_) => "Facebook asks for something on its own page first",
             Self::Protocol(_) => "Messenger answered in a way this app does not understand",
             Self::Io(_) => "This device could not keep the Messenger account",
         };
@@ -110,6 +115,7 @@ mod tests {
             Error::LoggedOut("the cookies belong to another account: 100099, not 1".into()),
             Error::Protocol("device registration failed: status 400, 100099".into()),
             Error::Protocol("{\"secret\": 100099}".into()),
+            Error::Checkpoint("https://www.facebook.com/checkpoint/100099/".into()),
             Error::Io("/data/100099/session.json: denied".into()),
         ] {
             for text in [error.reason(), error.for_person()] {

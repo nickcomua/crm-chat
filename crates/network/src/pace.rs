@@ -55,6 +55,19 @@ pub struct Action {
     look_at: i64,
 }
 
+/// What the person is told while `network` waits for them on its own site.
+pub fn action_text(network: &str) -> String {
+    format!(
+        "{network} wants you to confirm something on its own site. This account is paused until \
+         that is done: nothing is sent or received."
+    )
+}
+
+/// What a command answers meanwhile.
+pub fn paused_text(network: &str) -> String {
+    format!("This account is paused: {network} wants you to confirm something on its own site.")
+}
+
 /// What an account did last, and may do next. Times are Unix seconds.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -66,6 +79,9 @@ pub struct Pace {
     /// When a refused login was last given its one more full reload.
     doubted_at: Option<i64>,
     action: Option<Action>,
+    /// How often the app had looked at the last action when it was over,
+    /// and when that was.
+    looked: Option<(u32, i64)>,
 }
 
 fn seconds(duration: Duration) -> i64 {
@@ -120,9 +136,17 @@ impl Pace {
     }
 
     /// The network wants the person to do something at `page`: found just
-    /// now, for the first time or again.
+    /// now, for the first time or again. One that comes back within a day
+    /// was not over: the looks go on getting rarer, or an answer that only
+    /// seemed right would bring the first pause back each time.
     pub fn stop(&mut self, now: i64, page: &str) {
-        let looks = self.action.as_ref().map_or(0, |action| action.looks + 1);
+        let came_back = self
+            .looked
+            .take()
+            .filter(|(_, at)| (0..seconds(PAGE_LASTS)).contains(&(now - at)))
+            .map(|(looks, _)| looks);
+        let looks = self.action.as_ref().map(|action| action.looks);
+        let looks = looks.or(came_back).map_or(0, |looks| looks + 1);
         self.action = Some(Action {
             page: page.to_owned(),
             looks,
@@ -150,8 +174,10 @@ impl Pace {
 
     /// The network answers as it should again: nothing is asked of the
     /// person.
-    pub fn go_on(&mut self) {
-        self.action = None;
+    pub fn go_on(&mut self, now: i64) {
+        if let Some(action) = self.action.take() {
+            self.looked = Some((action.looks, now));
+        }
     }
 
     /// The person wants it now: "try again", or "it is done".
@@ -171,7 +197,7 @@ pub fn wall_clock() -> Clock {
     Arc::new(|| {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| seconds(elapsed))
+            .map_or(0, seconds)
     })
 }
 
@@ -311,8 +337,14 @@ mod tests {
         // Still asked for: the pauses go on from where they were.
         pace.stop(0, "https://example.org/check");
         assert_eq!(pace.look_in(0), Some(LOOK_LAST));
-        pace.go_on();
+        pace.go_on(0);
         assert_eq!(pace.look_in(0), None);
+        // It is back within the day, so it was not over.
+        pace.stop(HOUR, "https://example.org/check");
+        assert_eq!(pace.look_in(HOUR), Some(LOOK_LAST));
+        pace.go_on(HOUR);
+        pace.stop(30 * HOUR, "https://example.org/check");
+        assert_eq!(pace.look_in(30 * HOUR), Some(LOOK_FIRST));
     }
 
     #[test]

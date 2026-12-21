@@ -40,6 +40,7 @@ import {
   messageActions,
   moreChats,
   networkChanged,
+  tryAgain,
   openContent,
   openLink,
   pinnedMessage,
@@ -856,6 +857,14 @@ export const NetworkChanged = Command.make(
     Effect.tryPromise(() => networkChanged(accountId)).pipe(
       Effect.match(quietly),
     ),
+)
+
+/** Connects an account now, as the person asked (`tryAgain`). */
+export const TryAgain = Command.make(
+  'TryAgain',
+  { args: { accountId: Schema.String } },
+  ({ accountId }) =>
+    Effect.tryPromise(() => tryAgain(accountId)).pipe(Effect.match(quietly)),
 )
 
 /** Asks an account's network for the older chats it has not listed yet. */

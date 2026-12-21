@@ -714,6 +714,14 @@ export const networkChanged = async (id: string): Promise<void> => {
 }
 
 /**
+ * The person wants the account connected now, or did what the network asked
+ * on its own site (`Connection` 'ActionRequired').
+ */
+export const tryAgain = async (id: string): Promise<void> => {
+  await accountCall(id, 'try_again')
+}
+
+/**
  * The person reached the end of the account's chat list, or searches it
  * (`all`): the network reads its older chats now (`listsSlowly`).
  */
@@ -1768,7 +1776,14 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
         : []
     case 'Trouble':
       return typeof value['text'] === 'string'
-        ? [LiveEvent.Trouble({ text: value['text'] })]
+        ? [
+            LiveEvent.Trouble({
+              text: value['text'],
+              ...(typeof value['page'] === 'string' && {
+                page: value['page'],
+              }),
+            }),
+          ]
         : []
     case 'Progress': {
       const { fileId, done, total } = value

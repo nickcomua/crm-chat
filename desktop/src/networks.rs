@@ -48,6 +48,10 @@
 //!   or the page was hidden long enough for a phone to drop connections:
 //!   reconnect now. Optional: a network without it waits for its own
 //!   connection to fail.
+//! - `<network>_try_again(id)`: the person wants the account connected now,
+//!   or did what the network asked on its own site
+//!   (`Connection::ActionRequired`). Optional: a network without it keeps
+//!   trying anyway.
 //! - `<network>_more_chats(id, all)`: the person reached the end of the chat
 //!   list, or searches it (`all`): older chats not read yet come now.
 //!   Optional: a network without it has the whole list.

@@ -483,6 +483,9 @@ export const Message = UiSchema.TaggedEnum({
   // The device's network changed (Wi-Fi to mobile data, say).
   ChangedNetwork: {},
   DismissedNotice: {},
+  // The line of an account that is not connected (accountTrouble.ts).
+  ClickedActionPage: { accountId: Schema.String },
+  ClickedTryAgain: { accountId: Schema.String },
   // Pinned messages: pin or unpin one, the bar's tap, and what loaded.
   ClickedPinMessage: {
     chatId: Schema.String,

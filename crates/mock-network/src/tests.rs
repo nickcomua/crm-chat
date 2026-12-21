@@ -478,6 +478,54 @@ async fn updates_bring_connection_and_messages_live() {
 }
 
 #[tokio::test]
+async fn a_required_action_pauses_the_account_until_it_is_done() {
+    let network = online("action").await;
+    network.updates(A, true).await.expect("events");
+    let page = "https://example.org/check";
+    network.require_action(Some(A), "Confirm it.", page);
+    let events = network.updates(A, false).await.expect("events");
+    assert_eq!(
+        events,
+        [
+            LiveEvent::Trouble {
+                text: "Confirm it.".into(),
+                page: Some(page.into()),
+            },
+            LiveEvent::Connection {
+                state: Connection::ActionRequired,
+            },
+        ]
+    );
+    let queued = network
+        .send_message(A, DIRECT, "waits", None, &SendOptions::default())
+        .await
+        .expect("queued");
+    assert!(queued.sending.is_some());
+    // Neither the network nor a look too early ends it.
+    network.network_changed(A).await.expect("told");
+    network.try_again(A).await.expect("looks");
+    let state = network.connection(A).await.expect("state");
+    assert_eq!(state, Connection::ActionRequired);
+    network.action_done(Some(A));
+    network.try_again(A).await.expect("looks");
+    let events = network.updates(A, false).await.expect("events");
+    assert_eq!(
+        events[0],
+        LiveEvent::Trouble {
+            text: String::new(),
+            page: None,
+        }
+    );
+    let received = network.peer_b().received(&Conversation::Direct).await;
+    let waited = received
+        .expect("seen")
+        .iter()
+        .filter(|m| m.text == "waits")
+        .count();
+    assert_eq!(waited, 1);
+}
+
+#[tokio::test]
 async fn every_login_kind_walks_its_steps() {
     let network = mock("login");
     network.reset(&Setup {
