@@ -105,7 +105,10 @@ fn a_still_picture_becomes_a_still_sticker_within_the_limits() {
     for spec in [StickerSpec::WHATSAPP, StickerSpec::TELEGRAM] {
         let sticker = convert(&png, &spec).unwrap();
         assert_eq!(sticker.format, StickerFormat::Webp);
-        assert_eq!((sticker.width, sticker.height, sticker.lasts), (512, 512, 0));
+        assert_eq!(
+            (sticker.width, sticker.height, sticker.lasts),
+            (512, 512, 0)
+        );
         assert!(sticker.bytes.len() <= spec.still_bytes);
         assert_eq!(picture(&sticker.bytes).get_pixel(0, 100).0[3], 0);
     }

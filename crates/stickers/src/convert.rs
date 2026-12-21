@@ -56,9 +56,8 @@ fn as_it_is(bytes: &[u8], from: StickerFormat, spec: &StickerSpec) -> Option<Con
     };
     let moves = lasts > 0;
     // Its network must take moving ones of this format, too.
-    let right = !moves
-        || from == spec.moving
-        || matches!(from, StickerFormat::Tgs | StickerFormat::Lottie);
+    let right =
+        !moves || from == spec.moving || matches!(from, StickerFormat::Tgs | StickerFormat::Lottie);
     let most = if moves {
         spec.moving_bytes
     } else {
@@ -269,7 +268,7 @@ fn gif(animation: &Animation) -> Result<Vec<u8>, Error> {
     for frame in &animation.frames {
         let mut rgba = frame.rgba.clone();
         // GIF has pixels that show and pixels that do not.
-        for pixel in rgba.chunks_exact_mut(4) {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
             if pixel[3] < 128 {
                 pixel.fill(0);
             } else {

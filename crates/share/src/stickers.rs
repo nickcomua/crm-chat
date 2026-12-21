@@ -42,7 +42,10 @@ pub struct Send {
 static CHANGES: Mutex<()> = Mutex::new(());
 
 #[cfg(not(target_os = "emscripten"))]
-trait Work<T>: FnOnce(&Shelf) -> Result<T, crm_chat_stickers::Error> + std::marker::Send + 'static {}
+trait Work<T>:
+    FnOnce(&Shelf) -> Result<T, crm_chat_stickers::Error> + std::marker::Send + 'static
+{
+}
 #[cfg(not(target_os = "emscripten"))]
 impl<T, F> Work<T> for F where
     F: FnOnce(&Shelf) -> Result<T, crm_chat_stickers::Error> + std::marker::Send + 'static

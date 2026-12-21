@@ -234,7 +234,7 @@ fn to_planes(rgba: &[u8], width: usize, height: usize) -> (Planes, Planes) {
     let mut alpha = vec![16; width * height];
     let mut u = vec![128; half_width * half_height];
     let mut v = vec![128; half_width * half_height];
-    for (index, pixel) in rgba.chunks_exact(4).enumerate() {
+    for (index, pixel) in rgba.as_chunks::<4>().0.iter().enumerate() {
         let [r, g, b] = [pixel[0], pixel[1], pixel[2]].map(f32::from);
         if pixel[3] > 0 {
             y[index] = byte(16.0 + 0.257 * r + 0.504 * g + 0.098 * b);
@@ -361,8 +361,7 @@ pub fn decode(bytes: &[u8], frames: &mut Collector) -> Result<(), Error> {
             None => None,
         };
         let same = |other: &Picture| (other.width, other.height) == (picture.width, picture.height);
-        if alpha.as_ref().is_some_and(|alpha| !same(alpha))
-        {
+        if alpha.as_ref().is_some_and(|alpha| !same(alpha)) {
             return Err(Error::unreadable());
         }
         let next = movie
@@ -372,10 +371,10 @@ pub fn decode(bytes: &[u8], frames: &mut Collector) -> Result<(), Error> {
         // A single picture may have no length.
         let lasts = u32::try_from(next - block.at).unwrap_or(0);
         let lasts = if (5..10_000).contains(&lasts) {
-                lasts
-            } else {
-                33
-            };
+            lasts
+        } else {
+            33
+        };
         let rgba = to_rgba(&picture, alpha.as_ref());
         if !frames.push(picture.width as u32, picture.height as u32, rgba, lasts)? {
             break;

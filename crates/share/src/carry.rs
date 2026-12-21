@@ -162,7 +162,11 @@ fn new_poll(poll: &Poll) -> NewPoll {
     let quiz = poll.quiz && correct.is_some();
     NewPoll {
         question: poll.question.clone(),
-        options: poll.options.iter().map(|option| option.text.clone()).collect(),
+        options: poll
+            .options
+            .iter()
+            .map(|option| option.text.clone())
+            .collect(),
         anonymous: poll.anonymous,
         multiple: poll.multiple,
         quiz,
@@ -321,7 +325,11 @@ pub async fn sticker(target: &dyn Network, bytes: Vec<u8>, emoji: &str) -> Resul
         name: format!("sticker.{}", ready.format.extension()),
         data: files::encode(&ready.bytes),
         part: None,
-        caption: if own.is_some() { emoji.to_owned() } else { String::new() },
+        caption: if own.is_some() {
+            emoji.to_owned()
+        } else {
+            String::new()
+        },
         width: ready.width as i32,
         height: ready.height as i32,
         duration: ready.lasts.div_ceil(1000) as i32,

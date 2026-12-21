@@ -38,8 +38,7 @@ impl Drop for Two {
 }
 
 async fn two(test: &str, to: Name) -> Two {
-    let folder =
-        std::env::temp_dir().join(format!("crm-chat-share-{test}-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("crm-chat-share-{test}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     let hub = Two {
         from: MockNetwork::new(folder.join("from")),
@@ -63,7 +62,12 @@ impl Two {
 
     /// Every message the first account has with B, oldest first.
     async fn here(&self) -> Vec<Message> {
-        in_order(self.from.messages("a", "a:b", None).await.expect("messages"))
+        in_order(
+            self.from
+                .messages("a", "a:b", None)
+                .await
+                .expect("messages"),
+        )
     }
 
     /// The same, of the second account.
@@ -149,7 +153,10 @@ async fn every_kind_of_media_arrives_byte_for_byte() {
 async fn an_album_stays_together() {
     let hub = two("album", Name::WhatsApp).await;
     hub.b()
-        .send_album_specs(&Place::Direct, &[of(MediaKind::Photo), of(MediaKind::Video)])
+        .send_album_specs(
+            &Place::Direct,
+            &[of(MediaKind::Photo), of(MediaKind::Video)],
+        )
         .expect("sent");
     let answer = hub.forward(&hub.here().await).await;
     assert_eq!(answer["failed"], json!([]));

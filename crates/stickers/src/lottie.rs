@@ -134,7 +134,11 @@ pub fn draw(json: &[u8], spec: &StickerSpec) -> Result<crate::frames::Animation,
                 .iter()
                 .flat_map(|pixel| pixel.to_le_bytes())
                 .collect();
-            let lasts = if total <= 1.0 { length } else { step.min(length - at) };
+            let lasts = if total <= 1.0 {
+                length
+            } else {
+                step.min(length - at)
+            };
             if !frames.push(width, height, rgba, lasts)? || total <= 1.0 {
                 break;
             }

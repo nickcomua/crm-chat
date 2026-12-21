@@ -143,7 +143,17 @@ pub async fn across(hub: &dyn Hub, request: Request) -> Result<Outcome> {
         None => {
             let mut done = outcome.failed.len();
             for some in together(&free) {
-                again(source, &from, target, &to, some, &progress, done, &mut outcome).await;
+                again(
+                    source,
+                    &from,
+                    target,
+                    &to,
+                    some,
+                    &progress,
+                    done,
+                    &mut outcome,
+                )
+                .await;
                 done += some.len();
             }
         }
@@ -200,7 +210,11 @@ async fn again(
     for (at, message) in messages.iter().enumerate() {
         let made = make(source, from, target, to, message, || {
             let file = message.media.as_ref().map(|media| media.file_id);
-            progress.at(done + at, if file.is_some() { "fetch" } else { "send" }, file);
+            progress.at(
+                done + at,
+                if file.is_some() { "fetch" } else { "send" },
+                file,
+            );
         })
         .await;
         match made {

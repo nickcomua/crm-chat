@@ -137,7 +137,8 @@ fn inner(width: u32, height: u32, fit: StickerFit, side: u32) -> (u32, u32) {
         return (width, height);
     }
     let scale = |length: u32| {
-        let scaled = (u64::from(length) * u64::from(side) + u64::from(longer) / 2) / u64::from(longer);
+        let scaled =
+            (u64::from(length) * u64::from(side) + u64::from(longer) / 2) / u64::from(longer);
         (scaled as u32).max(1)
     };
     (scale(width), scale(height))
@@ -160,7 +161,7 @@ fn fitted(
     if (to_width, to_height) != (width, height) {
         // Scaled with the colours weighted by their alpha: what a transparent
         // pixel hides does not show at the edges.
-        for pixel in rgba.chunks_exact_mut(4) {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
             let alpha = u16::from(pixel[3]);
             for channel in &mut pixel[..3] {
                 *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
@@ -168,7 +169,7 @@ fn fitted(
         }
         let image = RgbaImage::from_raw(width, height, rgba).ok_or_else(Error::unreadable)?;
         rgba = resize(&image, to_width, to_height, FilterType::Triangle).into_raw();
-        for pixel in rgba.chunks_exact_mut(4) {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
             let alpha = u32::from(pixel[3]);
             for channel in &mut pixel[..3] {
                 *channel = match alpha {

@@ -157,9 +157,24 @@ mod tests {
     fn files_have_names_their_type_can_be_told_from() {
         for (kind, own, mime, named) in [
             (MediaKind::Photo, "", "", "photo.jpg"),
-            (MediaKind::Document, "report.pdf", "application/pdf", "report.pdf"),
-            (MediaKind::Document, "../../.ssh/id", "text/plain", "_.._.ssh_id.txt"),
-            (MediaKind::Audio, "Band – Song no. 5", "audio/mpeg", "Band – Song no. 5.mp3"),
+            (
+                MediaKind::Document,
+                "report.pdf",
+                "application/pdf",
+                "report.pdf",
+            ),
+            (
+                MediaKind::Document,
+                "../../.ssh/id",
+                "text/plain",
+                "_.._.ssh_id.txt",
+            ),
+            (
+                MediaKind::Audio,
+                "Band – Song no. 5",
+                "audio/mpeg",
+                "Band – Song no. 5.mp3",
+            ),
             (MediaKind::Voice, "", "audio/ogg; codecs=opus", "voice.ogg"),
             (MediaKind::Document, "Makefile", "", "Makefile"),
         ] {

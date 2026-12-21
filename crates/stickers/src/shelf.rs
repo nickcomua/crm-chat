@@ -149,11 +149,8 @@ impl Shelf {
     }
 
     fn path(&self, sticker: &Kept) -> PathBuf {
-        self.folder.join(format!(
-            "{}.{}",
-            sticker.key,
-            sticker.format.extension()
-        ))
+        self.folder
+            .join(format!("{}.{}", sticker.key, sticker.format.extension()))
     }
 
     fn keep(&self, sticker: &Sticker, change: impl FnOnce(&mut Kept)) -> Result<Kept, Error> {
