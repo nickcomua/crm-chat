@@ -95,6 +95,12 @@ pub struct Chat {
     /// row).
     #[serde(default)]
     pub last_outgoing: bool,
+    /// In the archive rather than the inbox.
+    #[serde(default)]
+    pub archived: bool,
+    /// Marked unread by hand ("Mark as unread").
+    #[serde(default)]
+    pub marked_unread: bool,
 }
 
 /// What a message's file is.

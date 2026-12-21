@@ -443,11 +443,11 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
         title: chat.title.clone(),
         kind: kind(chat.kind),
         pinned: false,
-        archived: false,
+        archived: chat.archived,
         order: chat.last_activity_ms.max(0).to_string(),
         muted: chat.muted,
         folders: Vec::new(),
-        marked_unread: false,
+        marked_unread: chat.marked_unread,
         read_outbox: core::ReadMark::until(read_outbox),
         auto_delete: 0,
         can_delete_for_all: false,
@@ -1274,8 +1274,7 @@ impl Accounts {
             let connect = (self.opener.connect)(dir.clone(), self.options(), base.clone());
             connect.await.map(|(source, events)| (base, source, events))
         };
-        let (base, source, events) = opened
-            .await?;
+        let (base, source, events) = opened.await?;
         push_on_connect(&dir, &source);
         let live = Arc::new(Live::new(id, source, core::Connection::Ready, pacer));
         self.run(&live, Some((base, events)));
@@ -1419,11 +1418,7 @@ impl Accounts {
     /// whose device cookies they share, and ending it could take the
     /// encrypted device both use. It is listed at Facebook under "Where
     /// you're logged in".
-    async fn renew(
-        &self,
-        id: &str,
-        session: &Session,
-    ) -> Result<Result<Arc<Live>, Error>, String> {
+    async fn renew(&self, id: &str, session: &Session) -> Result<Result<Arc<Live>, Error>, String> {
         let dir = self.dir(id);
         let text = |error: std::io::Error| error.to_string();
         let live = self.open.lock().await.remove(id);
@@ -1758,6 +1753,144 @@ impl Accounts {
         Ok(())
     }
 
+    /// Deletes a chat from this account's list (`deleteChat`). Messenger
+    /// deletes it for this account only.
+    pub async fn delete_chat(&self, id: &str, chat_id: &str) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.client()?
+            .delete_chat(&chat)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// A chat's row changed here: the page hears it.
+    fn changed(live: &Live, chat: &ChatId) {
+        live.push(live.preview_of(chat));
+    }
+
+    pub async fn set_archived(
+        &self,
+        id: &str,
+        chat_id: &str,
+        archived: bool,
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.client()?
+            .set_archived(&chat, archived)
+            .await
+            .map_err(|error| error.to_string())?;
+        Self::changed(&live, &chat);
+        Ok(())
+    }
+
+    pub async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.client()?
+            .set_muted(&chat, muted)
+            .await
+            .map_err(|error| error.to_string())?;
+        Self::changed(&live, &chat);
+        Ok(())
+    }
+
+    pub async fn set_chat_read(&self, id: &str, chat_id: &str, read: bool) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.client()?
+            .set_read(&chat, read)
+            .await
+            .map_err(|error| error.to_string())?;
+        Self::changed(&live, &chat);
+        Ok(())
+    }
+
+    /// Typing or not in a chat; recording and the rest say nothing.
+    pub async fn chat_action(&self, id: &str, chat_id: &str, typing: bool) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.client()?
+            .typing(&chat, typing)
+            .map_err(|error| error.to_string())
+    }
+
+    pub async fn edit_message(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        text: &str,
+    ) -> Result<core::Message, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        let edited = live
+            .client()?
+            .edit(&chat, message, text)
+            .await
+            .map_err(|error| error.to_string())?;
+        live.message(&edited)
+    }
+
+    /// Unsends this account's messages for everyone; Messenger removes a
+    /// message for this account alone only in its own apps.
+    pub async fn delete_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+        revoke: bool,
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        if !revoke {
+            return Err("Messenger removes a message for everyone here, not for you alone".into());
+        }
+        live.client()?
+            .unsend(&chat, message_ids)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// The chats among the message requests.
+    pub async fn message_requests(&self, id: &str) -> Result<Vec<core::ChatPreview>, String> {
+        let live = self.live(id).await?;
+        let client = live.client()?;
+        Ok(client
+            .requests()
+            .iter()
+            .map(|chat| preview(id, chat, 0))
+            .collect())
+    }
+
+    pub async fn answer_request(
+        &self,
+        id: &str,
+        chat_id: &str,
+        accept: bool,
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.client()?
+            .answer_request(&chat, accept)
+            .await
+            .map_err(|error| error.to_string())?;
+        if accept {
+            Self::changed(&live, &chat);
+        }
+        Ok(())
+    }
+
+    pub async fn leave_group(&self, id: &str, chat_id: &str) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        live.client()?
+            .leave_group(&chat)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     /// Messenger keeps no drafts: nothing to do.
     pub async fn set_draft(&self, id: &str, chat_id: &str, _text: &str) -> Result<(), String> {
         self.live(id).await?;
@@ -1987,6 +2120,8 @@ mod tests {
             muted: false,
             peer_id: Some("7".into()),
             last_outgoing,
+            archived: false,
+            marked_unread: false,
         };
         assert_eq!(receipt(&chat(false), 9), core::Receipt::None);
         assert_eq!(receipt(&chat(true), 0), core::Receipt::Sent);
@@ -2199,6 +2334,8 @@ mod tests {
                     muted: false,
                     peer_id: None,
                     last_outgoing: false,
+                    archived: false,
+                    marked_unread: false,
                 })
                 .collect(),
             names: HashMap::from([("7".to_owned(), "Bob".to_owned())]),

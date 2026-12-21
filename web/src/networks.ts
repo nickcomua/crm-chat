@@ -201,9 +201,9 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   ],
   // Instagram: voice messages. Next: mute, markUnread, stickers, ghost.
   instagram: ['voice'],
-  // Messenger: voice messages. Next: mute, markUnread, archive, polls,
-  // stickers.
-  messenger: ['voice'],
+  // Messenger: voice messages, archiving, muting, marking chats unread,
+  // message requests, deleting chats. Next: polls, stickers.
+  messenger: ['archive', 'mute', 'markUnread', 'voice', 'requests', 'deleteChat'],
   // Discord: voice messages (the page's Opus in Ogg, sent as Discord's
   // voice message), and its servers' stickers. Next: mute, markUnread, pinChats.
   discord: ['polls', 'albums', 'stickers', 'voice'],

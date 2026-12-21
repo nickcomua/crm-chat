@@ -182,6 +182,24 @@ impl Requests {
         .expect("a task request serializes");
         self.envelope(3, payload)
     }
+
+    /// A task the server only takes, answering nothing (typing): each goes
+    /// alone, as `{"label", "payload", "version"}` (request type 4).
+    pub fn fire_and_forget(&mut self, label: &str, payload: &impl Serialize) -> (u64, Vec<u8>) {
+        #[derive(Serialize)]
+        struct FireAndForget<'a> {
+            label: &'a str,
+            payload: String,
+            version: String,
+        }
+        let payload = serde_json::to_string(&FireAndForget {
+            label,
+            payload: serde_json::to_string(payload).expect("a task payload serializes"),
+            version: self.version.to_string(),
+        })
+        .expect("a task request serializes");
+        self.envelope(4, payload)
+    }
 }
 
 #[cfg(test)]
@@ -213,6 +231,22 @@ mod tests {
         let text = String::from_utf8(bytes).unwrap();
         assert!(text.contains(r#"\"tasks\":[{\"failure_count\":null,\"label\":\"207\",\"payload\":\"{\\\"contact_id\\\":5}\",\"queue_name\":\"cpq_v2\",\"task_id\":1}],\"version_id\":\"29441062292203199\"}"#));
         assert!(text.ends_with(r#""request_id":3,"type":3}"#));
+    }
+
+    #[test]
+    fn a_fire_and_forget_task_goes_alone() {
+        let mut requests =
+            Requests::new("2220391788200892".into(), 29441062292203199, "en_US".into());
+        #[derive(Serialize)]
+        struct Typing {
+            thread_key: i64,
+        }
+        let (_, bytes) = requests.fire_and_forget("3", &Typing { thread_key: 5 });
+        let text = String::from_utf8(bytes).unwrap();
+        assert_eq!(
+            text,
+            r#"{"app_id":"2220391788200892","payload":"{\"label\":\"3\",\"payload\":\"{\\\"thread_key\\\":5}\",\"version\":\"29441062292203199\"}","request_id":1,"type":4}"#
+        );
     }
 
     #[test]

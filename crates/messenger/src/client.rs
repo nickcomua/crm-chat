@@ -15,7 +15,7 @@ use crate::e2ee::client::{E2ee, E2eeOptions};
 use crate::e2ee::media::MediaType;
 use crate::e2ee::payload::{Outgoing, UploadedMedia};
 use crate::kept::{chat_list, readable, Overview, Undo};
-use crate::mailbox::{Mailbox, Shelf};
+use crate::mailbox::{Mailbox, Remove, Shelf};
 use crate::meta::graphql::{GraphQl, PageTokens};
 use crate::meta::http::{Fetch, Http};
 use crate::types::{
@@ -613,6 +613,126 @@ impl Client {
         }
     }
 
+    /// The mailbox thread a chat's tasks act on: a mailbox chat's own, or
+    /// an encrypted chat's in the encrypted chats' metadata.
+    fn thread(&self, chat: &ChatId) -> Result<i64, Error> {
+        self.mailbox.thread_of(chat).ok_or(Error::Refused(
+            "Messenger has not listed this chat yet: try again in a moment",
+        ))
+    }
+
+    /// Deletes a chat from this account's list, and what this device keeps
+    /// of it. The other side keeps theirs.
+    pub async fn delete_chat(&self, chat: &ChatId) -> Result<(), Error> {
+        let key = self.thread(chat)?;
+        self.mailbox.remove_thread(key, Remove::Delete).await?;
+        if chat.transport() == Transport::Encrypted {
+            self.e2ee.forget(chat);
+        }
+        Ok(())
+    }
+
+    /// Moves a chat to the archive, or back to the inbox.
+    pub async fn set_archived(&self, chat: &ChatId, archived: bool) -> Result<(), Error> {
+        let key = self.thread(chat)?;
+        if archived {
+            self.mailbox.remove_thread(key, Remove::Archive).await
+        } else {
+            self.mailbox.unarchive(key).await
+        }
+    }
+
+    /// Mutes a chat until it is unmuted, or unmutes it.
+    pub async fn set_muted(&self, chat: &ChatId, muted: bool) -> Result<(), Error> {
+        let key = self.thread(chat)?;
+        self.mailbox.mute(key, if muted { -1 } else { 0 }).await
+    }
+
+    /// Marks a whole chat read, or unread as "Mark as unread" does.
+    pub async fn set_read(&self, chat: &ChatId, read: bool) -> Result<(), Error> {
+        let key = self.thread(chat)?;
+        if !read {
+            return self.mailbox.mark_unread(key).await;
+        }
+        if let Some(peer) = chat.encrypted_user() {
+            // The other person hears it as they hear any read.
+            let ids: Vec<String> = self
+                .e2ee
+                .history(chat, None, 1)
+                .messages
+                .into_iter()
+                .map(|m| m.id)
+                .collect();
+            self.e2ee.mark_read(peer, &ids);
+        }
+        self.mailbox.mark_all_read(key).await
+    }
+
+    /// Tells a chat this account is typing, or stopped. An encrypted chat
+    /// hears nothing: Messenger says it there over the encrypted socket,
+    /// which this client does not.
+    pub fn typing(&self, chat: &ChatId, typing: bool) -> Result<(), Error> {
+        if chat.transport() == Transport::Encrypted {
+            return Ok(());
+        }
+        let key = self.thread(chat)?;
+        self.mailbox.typing(key, typing)
+    }
+
+    /// Edits one of this account's texts in a mailbox chat.
+    pub async fn edit(
+        &self,
+        chat: &ChatId,
+        message_id: &str,
+        text: &str,
+    ) -> Result<Message, Error> {
+        if chat.thread_key().is_none() {
+            return Err(Error::Refused(
+                "Messenger edits messages in chats that are not end-to-end encrypted only here",
+            ));
+        }
+        self.mailbox.edit(message_id, text).await
+    }
+
+    /// Unsends messages of this account's for everyone in a mailbox chat.
+    pub async fn unsend(&self, chat: &ChatId, message_ids: &[String]) -> Result<(), Error> {
+        let Some(key) = chat.thread_key() else {
+            return Err(Error::Refused(
+                "Messenger unsends messages in chats that are not end-to-end encrypted only here",
+            ));
+        };
+        for id in message_ids {
+            self.mailbox.unsend(key, id).await?;
+        }
+        Ok(())
+    }
+
+    /// The chats among the message requests.
+    pub fn requests(&self) -> Vec<Chat> {
+        self.mailbox.requests()
+    }
+
+    /// Accepts a message request, or turns it down: the chat goes, and its
+    /// sender is not told.
+    pub async fn answer_request(&self, chat: &ChatId, accept: bool) -> Result<(), Error> {
+        let key = self.thread(chat)?;
+        if accept {
+            self.mailbox.accept_request(key).await
+        } else {
+            self.mailbox.remove_thread(key, Remove::Ignore).await
+        }
+    }
+
+    /// Leaves a group of the mailbox.
+    pub async fn leave_group(&self, chat: &ChatId) -> Result<(), Error> {
+        let Some(key) = chat.thread_key() else {
+            return Err(Error::Refused(
+                "Messenger leaves groups that are not end-to-end encrypted only here",
+            ));
+        };
+        self.mailbox.leave_group(key).await
+    }
+
     /// Marks these messages read: at the server in the mailbox's chats, and
     /// with the other person of an encrypted dialog.
     pub fn mark_read(&self, chat: &ChatId, message_ids: &[String]) -> Result<(), Error> {
@@ -621,6 +741,9 @@ impl Client {
             return Ok(());
         }
         let peer = Self::peer(chat)?;
+        if let Some(key) = self.mailbox.thread_of(chat) {
+            self.mailbox.unmark(key);
+        }
         self.e2ee.mark_read(peer, message_ids);
         Ok(())
     }
