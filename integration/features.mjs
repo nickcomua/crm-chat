@@ -91,7 +91,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { holdAndLock, shellFromEnv } from './driver.mjs'
+import { attachFiles, holdAndLock, shellFromEnv } from './driver.mjs'
 
 const shots = process.env.CRM_CHAT_SHOTS ?? join(tmpdir(), 'crm-chat-features')
 const helper = process.env.CRM_CHAT_QR_APPROVER ?? ''
@@ -861,9 +861,9 @@ try {
     await ff('-f', 'lavfi', '-i', `color=c=0x${(0x402010 + shade).toString(16)}:s=640x480`, '-frames:v', '1', photoFile)
     const docFile = join(work, 'note.txt')
     await writeFile(docFile, `crm-chat ${nonce}\n`)
-    const took = await timed('10 s Ogg Opus file', () => page.getByLabel('Attach').setInputFiles(voiceFile))
-    await timed('640x480 photo', () => page.getByLabel('Attach').setInputFiles(photoFile))
-    await timed('small document', () => page.getByLabel('Attach').setInputFiles(docFile))
+    const took = await timed('10 s Ogg Opus file', () => attachFiles(page, voiceFile))
+    await timed('640x480 photo', () => attachFiles(page, photoFile))
+    await timed('small document', () => attachFiles(page, docFile))
     const shown = await page.getByRole('alert').first().textContent().catch(() => null)
     if (shown) note(`page error: ${shown}`)
     await shot('10-voice.png')
@@ -885,7 +885,7 @@ try {
         ),
       )
       const back = await timed('10 s Ogg Opus file after coming back', () =>
-        page.getByLabel('Attach').setInputFiles(voiceFile),
+        attachFiles(page, voiceFile),
       )
       check('after coming back a 10 s voice file is sent within 5 s', back < 5_000, `${back} ms`)
     }

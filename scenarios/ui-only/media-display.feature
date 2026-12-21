@@ -25,9 +25,16 @@ Feature: How media shows in the thread
       | photo |
       | video |
 
-  Scenario: The paper clip opens the file picker, several files allowed
-    When A taps the paper clip
+  Scenario: The attach menu's File opens the file picker, several files allowed
+    When A opens the attach menu
+    Then the attach menu offers "Photo or video, File"
+    When A chooses File from the attach menu
     Then the file picker opens, allowing several files
+
+  Scenario: Escape closes the attach menu
+    When A opens the attach menu
+    And A presses Escape
+    Then the attach menu is closed
 
  
   Scenario: A sent GIF shows

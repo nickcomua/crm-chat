@@ -106,6 +106,20 @@ export const attachIcon = <Message>(h: Html.H<Message>) =>
     'M15.5 7.2 9.2 13.5a2.6 2.6 0 0 1-3.7-3.7l6.4-6.4a4 4 0 0 1 5.7 5.7l-6.6 6.6a5.4 5.4 0 0 1-7.6-7.6L10 1.5',
   )
 
+/** The attach menu's Photo or video: a picture with a hill and a sun. */
+export const photoIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4.5 17l4.5-5 4 4.5 2.5-2.5 4 4M15.5 8.7h.01',
+  )
+
+/** The attach menu's File: a sheet with a folded corner. */
+export const fileIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M13.5 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9zM13.5 3.5V9H19',
+  )
+
 export const voiceIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(
     h,

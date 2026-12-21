@@ -42,6 +42,8 @@ import {
 export { fileKey }
 import { encryptedChat } from './accountTrouble'
 import { ActivityState, noActivity, received } from './activity'
+import { AttachMenuState } from './attach'
+import * as Attach from './attachMenu'
 import { PlayAudio } from './audioPlayer'
 import * as Backup from './backup'
 import { BackupDialog, BackupState } from './backupSchema'
@@ -170,6 +172,8 @@ type Player = typeof Player.Type
 
 export const Model = Schema.Struct({
   login: Login,
+  // The composer's attach menu (attachMenu.ts).
+  attachMenu: AttachMenuState,
   // Polls: ticks before Vote, the new-poll dialog (pollView.ts).
   polls: PollState,
   // The Send button's menu, the schedule picker and a chat's scheduled
@@ -2994,6 +2998,8 @@ export const update = AppDef.update({
   // them (join.ts).
   ...activityHandlers,
   ...Join.joinHandlers({ openChat: openForwardTarget, loadFiles }),
+  // The composer's attach menu (attachMenu.ts).
+  ...Attach.attachUpdates,
   // Polls (pollView.ts), the Send button's menu and scheduled messages
   // (schedule.ts).
   ...Polls.pollUpdates,
@@ -3936,7 +3942,12 @@ export const update = AppDef.update({
     const caption = model.draft.trim()
     const replyTo = replyFor(model, chatId)
     const reply = replyTo === undefined ? {} : { replyTo }
-    const next = $.evolve({ draft: '', error: '', reply: Option.none() })
+    const next = $.evolve({
+      attachMenu: Option.none(),
+      draft: '',
+      error: '',
+      reply: Option.none(),
+    })
     // Two to ten photos and videos go as one album, as Telegram sends them.
     const album = files.filter(file => {
       const kind = kindForFile(file)
@@ -5590,6 +5601,7 @@ export const update = AppDef.update({
 })
 export const initialModel: Model = {
   login: Login.Editing(),
+  attachMenu: Option.none(),
   polls: initialPolls,
   linkMedia: initialLinkMedia,
   schedule: initialSchedule,
@@ -5850,6 +5862,10 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   }
   if (Option.isSome(model.recording)) {
     return Option.some(Message.ClickedCancelRecording())
+  }
+  const attachBack = Attach.attachBack(model)
+  if (Option.isSome(attachBack)) {
+    return attachBack
   }
   if (model.composerTool !== 'Closed') {
     return Option.some(Message.ClickedEmoji())
