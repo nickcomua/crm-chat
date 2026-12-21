@@ -75,8 +75,10 @@ struct Account {
     attempt: String,
     cancelled: Vec<String>,
     logged_out: usize,
-    /// Each new cookie Google hands out.
-    turns: usize,
+    /// The new cookies Google handed out, by the window's HSID.
+    turns: HashMap<String, usize>,
+    /// The tokens of logins that a later one took the place of.
+    replaced: Vec<Vec<u8>>,
 }
 
 pub const PHONE: &str = "0b5d7a52-9a4e-4d0c-8f5e-2f1f7f1d9c11";
@@ -498,8 +500,9 @@ impl Fake {
         // Google turns its cookies over now and then.
         let cookie = if ask.headers.contains_key("cookie") {
             let mut world = self.world();
-            world.account.turns += 1;
-            format!("set-cookie: SIDCC={}; Path=/\r\n", world.account.turns)
+            let turns = world.account.turns.entry(window_of(&ask)).or_default();
+            *turns += 1;
+            format!("set-cookie: SIDCC={turns}; Path=/\r\n")
         } else {
             String::new()
         };
@@ -520,7 +523,9 @@ impl Fake {
         assert!(ask.headers["user-agent"].contains("the login window"));
         let cookies = &ask.headers["cookie"];
         assert!(cookies.contains("SID=sid") && cookies.contains("SAPISID=sapisid"));
-        if world.account.turns > 0 && !ask.path.ends_with("ReceiveMessages") {
+        if world.account.turns.contains_key(&window_of(ask))
+            && !ask.path.ends_with("ReceiveMessages")
+        {
             assert!(cookies.contains("SIDCC="), "the renewed cookie");
         }
         let proof = &ask.headers["authorization"];
@@ -564,6 +569,10 @@ impl Fake {
         } else {
             let key = wire::RenewalKey::decode(&key[..]).unwrap().key;
             world.renewal = Some(VerifyingKey::from_public_key_der(&key).unwrap());
+            // A new device: what waited for the one before is not for it.
+            let before = std::mem::take(&mut world.token);
+            world.account.replaced.push(before);
+            world.held.clear();
             world.tokens += 1;
             world.token = vec![world.tokens; 8];
             world.account.device = device;
@@ -613,7 +622,7 @@ impl Fake {
         let mut world = self.world();
         let auth = if method == "SendMessage" { 3 } else { 1 };
         let token = pblite::read_bytes(at(&ask, &[auth, 6]));
-        if !world.paired {
+        if !world.paired || world.account.replaced.contains(&token) {
             return (401, Vec::new());
         }
         assert_eq!(token, world.token, "{method} with the current token");
@@ -682,6 +691,7 @@ impl Fake {
             let known = token == world.token || token == before;
             let network = at(&body, &[1, 3]);
             assert_eq!(network == "GDitto", !world.account.device.is_empty());
+            let known = known && !world.account.replaced.contains(&token);
             if !known || (world.keys.is_some() && !world.paired) {
                 None
             } else {
@@ -741,6 +751,15 @@ impl Fake {
         let body = BASE64.encode(done.encode_to_vec());
         answer(stream, 200, "", body.as_bytes()).await;
     }
+}
+
+/// Which login window a request's cookies are from.
+fn window_of(ask: &Ask) -> String {
+    let cookies = &ask.headers["cookie"];
+    let hsid = cookies
+        .split("; ")
+        .find_map(|one| one.strip_prefix("HSID="));
+    hsid.expect("the window's HSID").to_owned()
 }
 
 impl World {

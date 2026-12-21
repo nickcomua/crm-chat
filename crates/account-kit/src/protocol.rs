@@ -125,8 +125,9 @@ pub trait Protocol: Send + Sync + 'static {
     }
 
     /// Whether the window has done its part of a login that goes on without
-    /// it, in [`Self::after_window`]. Asked before
-    /// [`Self::finish_window`], which such a network does not have.
+    /// it, in [`Self::after_window`]. While not,
+    /// [`Self::finish_window`] is asked, which such a network answers with
+    /// `None`.
     fn window_is_done(&self, login: &WindowLogin) -> bool {
         let _ = login;
         false

@@ -199,6 +199,10 @@ impl Protocol for Fake {
         })
     }
 
+    async fn finish_window(&self, _dir: &Path, _login: WindowLogin) -> Result<Option<Identity>> {
+        Ok(None)
+    }
+
     fn window_is_done(&self, login: &WindowLogin) -> bool {
         login.url != ACTION_PAGE
     }

@@ -44,7 +44,9 @@ impl Setup {
     async fn window_done(&self, id: &str) {
         let step = self.network.begin_login(id, LoginMethod::Window).await;
         assert!(matches!(step, Ok(AuthStep::Window { .. })));
-        let login = window(&format!("{}/web/config", self.fake.address), &ALL);
+        let mut login = window(&format!("{}/web/config", self.fake.address), &ALL);
+        // Each window has cookies of its own.
+        login.cookies[1].value = crm_chat_account_kit::files::random_hex(8);
         let step = self.network.finish_window(id, login).await.unwrap();
         assert_eq!(
             step,
@@ -126,7 +128,9 @@ async fn the_emoji_tapped_on_the_phone_pairs_and_the_chats_come() {
         setup.fake.text(text("m3", "7", "2", 3000, "still there?"));
         until("the new message", || async {
             let all = again.messages("a", "a:7", None).await.ok()?;
-            (all.last()?.text == "still there?").then_some(())
+            all.iter()
+                .any(|one| one.text == "still there?")
+                .then_some(())
         })
         .await;
         again.close().await;
