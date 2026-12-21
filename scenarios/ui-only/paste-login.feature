@@ -1,13 +1,14 @@
 # "Paste a session": the cookies the person copied from their own browser.
-# A second mock network stands in for Instagram; A's session there is
+# A second mock network stands in for LinkedIn (Instagram, Messenger and TikTok
+# log in with modules of their own, desktop/src/paste_login.rs); A's session is
 # `mock_session` and `mock_user` (crates/mock-network/src/network.rs).
 @shell:desktop
 Feature: Logging in with a pasted session
 
   Background:
-    Given A also uses Instagram
+    Given A also uses LinkedIn
     And A is online
-    When A chooses to paste an Instagram session
+    When A chooses to paste a LinkedIn session
 
   @needs:loginKeys
   Scenario: A pasted session logs in, and one already here is renewed
