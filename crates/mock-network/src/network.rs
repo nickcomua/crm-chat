@@ -80,6 +80,10 @@ const LOGINS: &[LoginKind] = &[
     LoginKind::Keys,
 ];
 
+/// Google Messages': its window first, as the real one has it (the first way
+/// is the one a page that names none gets).
+const GOOGLE_LOGINS: &[LoginKind] = &[LoginKind::Window, LoginKind::Qr];
+
 const DIALOGS: &[DialogKind] = &[DialogKind::Plain, DialogKind::Encrypted];
 
 /// Above this size a file's download and upload take a while and report
@@ -679,7 +683,10 @@ impl Network for MockNetwork {
     }
 
     fn login_kinds(&self) -> &'static [LoginKind] {
-        LOGINS
+        match self.inner.pose {
+            crm_chat_core::Network::GoogleMessages => GOOGLE_LOGINS,
+            _ => LOGINS,
+        }
     }
 
     async fn begin_login(&self, id: &str, method: LoginMethod) -> Result<AuthStep> {

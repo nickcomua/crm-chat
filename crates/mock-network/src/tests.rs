@@ -9,8 +9,8 @@ use crm_chat_core::{
 };
 use crm_chat_network::peer::{Conversation, Peer};
 use crm_chat_network::{
-    vocabulary, BrowserIdentity, Contacts, Keys, LiveLocations, Locations, LoginInput, LoginMethod,
-    Network, WindowLogin,
+    vocabulary, BrowserIdentity, Contacts, Keys, LiveLocations, Locations, LoginInput, LoginKind,
+    LoginMethod, Network, WindowLogin,
 };
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1199,4 +1199,23 @@ async fn contacts_are_listed_sent_and_lead_to_their_chat() {
         .await
         .expect("asked")
         .is_none());
+}
+
+/// A page that names no way to log in gets the first: Google's window for
+/// Google Messages, a QR code for the others.
+#[test]
+fn the_first_way_to_log_in_is_the_posed_networks() {
+    use crm_chat_core::Network as Named;
+    for (network, first) in [
+        (Named::GoogleMessages, LoginKind::Window),
+        (Named::Telegram, LoginKind::Qr),
+    ] {
+        let root = std::env::temp_dir().join(format!(
+            "crm-chat-mock-first-login-{}-{network:?}",
+            std::process::id()
+        ));
+        let mock = MockNetwork::posing_as(root.clone(), network);
+        assert_eq!(mock.login_kinds().first(), Some(&first), "{network:?}");
+        let _ = std::fs::remove_dir_all(root);
+    }
 }
