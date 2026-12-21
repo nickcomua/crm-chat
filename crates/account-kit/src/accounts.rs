@@ -9,7 +9,7 @@ use crm_chat_core as core;
 use crm_chat_core::{AuthStep, Connection, LiveEvent, Sending, Upload};
 use crm_chat_network::pace::{self, Pacer};
 use crm_chat_network::renewal;
-use crm_chat_network::{Error, LoginMethod, Result, WindowLogin};
+use crm_chat_network::{paste, Error, LoginMethod, Result, WindowLogin};
 use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
 
@@ -452,6 +452,13 @@ impl<P: Protocol> Accounts<P> {
                 return Err(Error::new("This network has no login window"));
             }
             return Ok(AuthStep::Window { id: id.to_owned() });
+        }
+        if let (LoginMethod::Keys { keys }, Some(wanted)) = (&method, self.protocol.pasted()) {
+            let login = wanted.login(keys)?;
+            return self
+                .finish_window(id, login)
+                .await?
+                .ok_or_else(|| paste::refused(wanted.name));
         }
         if let Some(earlier) = lock(&self.logins).remove(id) {
             earlier.task.abort();

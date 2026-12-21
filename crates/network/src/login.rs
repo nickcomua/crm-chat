@@ -29,7 +29,9 @@ pub enum LoginMethod {
     /// The network's own login page in a window of the shell (Messenger,
     /// Instagram, TikTok).
     Window,
-    /// Keys the network's own site gave the person for this app (Slack).
+    /// Keys the network's own site gave the person for this app (Slack); or a
+    /// login the person made in their own browser and pasted
+    /// ([`paste`](crate::paste)): its text, then this device's time zone.
     Keys { keys: Keys },
 }
 
