@@ -648,11 +648,79 @@ describe('Add account', () => {
         .toHaveText(
           /Experimental: not yet tested.*Linked devices.*only new ones/,
         )
+      // Signal cannot scan the screen of the phone it is on.
+      const phone = yield* HtmlScene.make(App, {})
+      phone
+        .given(UiStruct.evolve(at('signal'), { androidApp: () => true }))
+        .expect(HtmlLocator.role('img', { name: 'Signal login QR code' }))
+        .toExist()
+        .expect(HtmlLocator.role('region', { name: 'Signal login' }))
+        .toHaveText(/Photograph this code.*takes no link or saved picture/)
+      const failed = yield* HtmlScene.make(App, {})
+      failed
+        .given(
+          UiStruct.evolve(at('signal'), { error: () => 'No more devices' }),
+        )
+        .expect(HtmlLocator.role('img', { name: 'Signal login QR code' }))
+        .toBeAbsent()
+        .click(HtmlLocator.role('button', { name: 'Try again' }))
+        .resolve(
+          BeginNetworkLogin,
+          Message.FailedAuthenticate({ error: 'Still none', sourceId: '' }),
+        )
+        .resolve(Disconnect, Message.CompletedDisconnect())
+        .expect(HtmlLocator.role('alert'))
+        .toHaveText(/Still none/)
       const chat = yield* HtmlScene.make(App, {})
       chat
         .given(at('googlechat'))
         .expect(HtmlLocator.role('status'))
         .toHaveText('Log in to Google in the window that opened.')
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('media to view once says so outside Telegram, with no timer to start', () => {
+    const signal: Account = {
+      id: 'sg',
+      title: 'Ann',
+      network: 'signal',
+      chats: [{ id: 'sg:1', title: 'Mira', kind: 'Dialog' }],
+    }
+    const media = {
+      kind: 'photo' as const,
+      fileId: 5,
+      width: 100,
+      height: 100,
+      duration: 0,
+      name: '',
+      mime: 'image/jpeg',
+      size: 10,
+      caption: '',
+      secret: true,
+      spoiler: false,
+    }
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(
+        UiStruct.evolve(both, {
+          accounts: () => [signal],
+          selectedAccountId: () => 'sg',
+          maybeOpenChatId: () => Option.some('sg:1'),
+          faces: () => [
+            {
+              ...face('sg:1', '', '1'),
+              lines: [{ id: 'm', text: '', mine: false, time: '12:00', media }],
+            },
+          ],
+        }),
+      )
+        .expect(HtmlLocator.role('region', { name: 'Open chat' }))
+        .toHaveText(/View once · kept here/)
+        .expect(HtmlLocator.role('button', { name: /view once/ }))
+        .toBeAbsent()
+        .expectMount(SwipeGestures({ back: true, reply: true }))
+        .expectMount(EmojiField({ text: '' }))
+        .expectMount(RecordButton({}))
     }).pipe(Effect.scoped, Effect.runSync)
   })
 

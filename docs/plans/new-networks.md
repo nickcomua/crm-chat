@@ -57,7 +57,8 @@ are all **AGPL-3.0-only** (checked in their manifests and licence files):
 This repository is public and has no licence. A program that contains these
 libraries may only be given to anyone, or offered to them over a network,
 under the AGPL, with its complete source. So Signal is behind the cargo
-feature `agpl-signal`, which is off and in no shipped build. The choices:
+feature `agpl-signal`, which is off and in no shipped build. The choices (the
+owner took the first on 2026-12-21, for a build of their own):
 
 1. **Leave it off.** Nothing changes; Signal can still be used in a build made
    on one's own machine for oneself.
@@ -75,13 +76,30 @@ in `Cargo.lock`, and our own `crates/signal`, written against their public
 interfaces. Their source is not in it. Cargo and Nix do download it with all
 the other dependencies even when the feature is off; it is not compiled.
 
-To build with Signal, for oneself (needs `protoc`, which the development shell
-has):
+### The personal build
 
 ```
-nix develop --accept-flake-config
-cargo tauri build --features agpl-signal     # in desktop/
+nix build .#android.personal --accept-flake-config     # crm-chat-unsigned.apk
+nix build .#desktop-personal --accept-flake-config     # bin/crm-chat-desktop
 ```
+
+The APK has the ordinary app's identifier: signed with the same key, it
+installs over the app and keeps its data and logins (`nix run .#android-install
+-- <the APK>` on x86_64). Installing an ordinary build over it later keeps the
+Signal account's files, unused, until a personal build is back. The menu's last
+line says "personal build, not to be given away".
+
+**Do not give this build to anyone**, not as a file, a release or a link, unless
+the whole app is put under the AGPL-3.0 first (choice 2). What keeps it apart:
+
+- Neither output is in `nix flake check` or in a CI, release or deploy job.
+- `checks.licence` fails if the released desktop app (and, on x86_64, the
+  released Android library) contains Signal's linking code.
+- `.github/attic-push.sh` leaves everything named "personal" out of the public
+  binary cache. **This holds for CI only**: do not push these paths by hand.
+
+In the development shell, for work on it: `cargo tauri build --features
+agpl-signal` in `desktop/`.
 
 ## Signal
 
@@ -102,6 +120,14 @@ names. There is no fake Signal server in the tests.
 as something separate (they are ordinary chats), history from the phone,
 and deletes made by a group's administrator.
 
+**TLS.** Signal's servers have certificates of Signal's own authority. The
+library carries it and trusts nothing else, so the phone's certificate store
+is not used. Link previews, the one thing that would use it, are not made.
+
+**View-once photos and videos** show like any others, with a mark, and can be
+opened again, saved and forwarded: what was sent to the person is theirs.
+Messages in a chat with a timer do go once the time is up, as on the phone.
+
 **A changed safety number** is trusted, with a note, as Signal's own apps do
 for a contact nobody has verified.
 
@@ -111,18 +137,55 @@ not support them, and can unlink the device. It keeps at most five linked
 devices, and removes one that has not been used for about a month. Never link
 twice in quick succession: linking is rate limited.
 
-**First login.**
+**Linking on the phone that has Signal.** The code has to be on another
+screen. Read in Signal for Android's source (main, 2026-12-21):
 
-1. Build with `agpl-signal` (above) and start the app.
-2. Menu → Add account → Signal.
-3. On the phone: Signal → Settings → Linked devices → Link a new device. Scan
-   the code. If Signal offers to transfer messages, choose not to: this app
-   does not take them.
-4. The chat list is empty at first. Contacts and groups arrive within a minute
+- The code's link (`sgnl://linkdevice?…`) opened on the phone only shows a
+  dialog that says to go to Linked devices and scan
+  ([DeviceProvisioningActivity](https://github.com/signalapp/Signal-Android/blob/main/app/src/main/java/org/thoughtcrime/securesms/DeviceProvisioningActivity.java)).
+  The link is dropped, on purpose: it protects people from being tricked into
+  linking a stranger's device. So the app offers no such button.
+- The scanner takes the camera's picture only, none from the gallery
+  ([LinkDeviceQrScanScreen](https://github.com/signalapp/Signal-Android/blob/main/app/src/main/java/org/thoughtcrime/securesms/linkdevice/LinkDeviceQrScanScreen.kt)).
+- A code lasts 90 seconds
+  ([the server's timeout](https://github.com/signalapp/Signal-Server/blob/main/service/src/main/java/org/whispersystems/textsecuregcm/WhisperServerService.java)).
+
+Copying the desktop app's session to the phone is no way round it: two copies
+of one linked device use up each other's keys, and messages are lost. The phone
+and the desktop app each link as a device of their own.
+
+What works is a photo of the code, taken with any second device and scanned
+from its screen. The Android app's login page says so.
+
+**First login, on the phone that has Signal.** Have a second device with a
+camera and a screen at hand: another phone, a tablet, a laptop.
+
+1. Install the personal build. In Signal, find Settings → Linked devices →
+   Link a new device once, so that it goes quickly later, and go back.
+2. In the app: Menu → Add account → Signal. Wait until the code changes to a
+   fresh one, or press Cancel and choose Signal again.
+3. Photograph the phone's screen with the second device, and show the photo
+   there large.
+4. On the phone, go to Signal → Link a new device, and scan the photo: within
+   90 seconds of the code's appearing. If Signal offers to transfer messages,
+   choose not to: this app does not take them.
+5. Go back to CRM Chat at once and leave it open. Android may pause an app in
+   the background, and it has to answer Signal to finish.
+6. If the login page says why it failed, read that before trying again. If the
+   code simply changed, the photo was too old: take a new one.
+
+**First login, on the desktop app.** Start `.#desktop-personal`, Menu → Add
+account → Signal, and scan the code with the phone.
+
+**After either:**
+
+1. The chat list is empty at first. Contacts and groups arrive within a minute
    or so; a chat is listed once something is said in it.
-5. Send "test" to Note to Self, and look for it on the phone. Then have someone
+2. Send "test" to Note to Self, and look for it on the phone. Then have someone
    who expects it write to you.
-6. To undo: the phone → Linked devices → CRM Chat → Unlink.
+3. To undo: log out in the app, which unlinks it at Signal; or on the phone →
+   Linked devices → CRM Chat → Unlink. The app then says that the account is
+   logged out, and "Log in again" links it anew and keeps its chats.
 
 ## Google Messages
 

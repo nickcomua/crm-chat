@@ -295,7 +295,8 @@
         # The app's library crates (tdlib-rs, core, telegram and the other
         # networks) with the app's own crate a stub: the source of the layers
         # between the dependencies and the desktop app or Android library.
-        appLibsSrc = srcWith "app-libs" (pkgs.lib.remove ./desktop appDirs) [];
+        appLibsSrcOf = dirs: srcWith "app-libs" (pkgs.lib.remove ./desktop dirs) [];
+        appLibsSrc = appLibsSrcOf appDirs;
         # Those crates compiled exactly as the desktop app compiles them (the
         # dependency layer's command, now with real sources), so the app's
         # build finds them fresh and compiles only crm-chat-desktop: a change
@@ -325,47 +326,72 @@
         };
 
         craneLibAndroid = (crane.mkLib pkgs).overrideToolchain rustToolchainAndroid;
-        androidApp = pkgs.callPackage ./nix/android-app.nix ({
-            craneLib = craneLibAndroid;
-            gradle = pkgs.gradle_9;
-            jdk = pkgs.jdk21;
-            # The dependency layer's source; libSrc is what the library compiles.
-            src = pkgs.lib.fileset.toSource {
-              root = ./.;
-              fileset = pkgs.lib.fileset.unions [
-                cargoFiles
-                ./desktop/tauri.conf.json
-                ./desktop/tauri.android.conf.json
-                ./desktop/capabilities
-                ./desktop/icons
-              ];
-            };
-            libSrc = srcWith "android" appDirs (appFiles ++ [./desktop/tauri.android.conf.json]);
-            libsSrc = appLibsSrc;
-            inherit cargoVendorDir;
-            # The page without the browser's wasm TDLib: the app calls the
-            # Rust client through Tauri commands. Unstamped: the APK carries
-            # the build's name (buildStamp). On aarch64 the website has no
-            # wasm TDLib either, so it is the same build.
-            website =
-              if system == "x86_64-linux"
-              then
-                websiteBuild.overrideAttrs {
-                  pname = "crm-chat-website-app";
-                  preBuild = "";
-                }
-              else websiteBuild;
-            inherit websiteInspect android buildStamp;
-          }
-          // (
-            if system == "x86_64-linux"
-            then {
-              inherit tdlibAndroid boringsslAndroid;
-              libvpxAndroid = libvpxAndroidWith "${android.ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin";
-              abis = androidAbis;
+        # `personal` turns on what no build given to anyone may have
+        # (personalFeatures below).
+        androidAppWith = {personal ? false}: let
+          dirs = appDirs ++ pkgs.lib.optionals personal personalDirs;
+        in
+          pkgs.callPackage ./nix/android-app.nix ({
+              craneLib = craneLibAndroid;
+              gradle = pkgs.gradle_9;
+              jdk = pkgs.jdk21;
+              # The dependency layer's source; libSrc is what the library compiles.
+              src = pkgs.lib.fileset.toSource {
+                root = ./.;
+                fileset = pkgs.lib.fileset.unions [
+                  cargoFiles
+                  ./desktop/tauri.conf.json
+                  ./desktop/tauri.android.conf.json
+                  ./desktop/capabilities
+                  ./desktop/icons
+                ];
+              };
+              libSrc = srcWith "android" dirs (appFiles ++ [./desktop/tauri.android.conf.json]);
+              libsSrc = appLibsSrcOf dirs;
+              inherit cargoVendorDir;
+              # The page without the browser's wasm TDLib: the app calls the
+              # Rust client through Tauri commands. Unstamped: the APK carries
+              # the build's name (buildStamp). On aarch64 the website has no
+              # wasm TDLib either, so it is the same build.
+              website =
+                if system == "x86_64-linux"
+                then
+                  websiteBuild.overrideAttrs {
+                    pname = "crm-chat-website-app";
+                    preBuild = "";
+                  }
+                else websiteBuild;
+              inherit websiteInspect android;
+              buildStamp = buildStamp + pkgs.lib.optionalString personal personalStamp;
             }
-            else androidArm
-          ));
+            // pkgs.lib.optionalAttrs personal {
+              features = personalFeatures;
+              extraNativeBuildInputs = personalTools;
+              variant = "-personal";
+            }
+            // (
+              if system == "x86_64-linux"
+              then {
+                inherit tdlibAndroid boringsslAndroid;
+                libvpxAndroid = libvpxAndroidWith "${android.ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin";
+                abis = androidAbis;
+              }
+              else androidArm
+            ));
+        androidApp = androidAppWith {};
+        androidPersonal = androidAppWith {personal = true;};
+        # A build its maker keeps to themselves, `.#android.personal` and
+        # `.#desktop-personal`: with Signal, whose library is AGPL-3.0-only.
+        # Whoever gives such a build away has to put the whole app under the
+        # AGPL (docs/plans/new-networks.md). So these are in no check, CI does
+        # not build them, .github/attic-push.sh keeps anything named
+        # "personal" out of the public cache, and checks.licence looks for
+        # Signal in the builds that are released.
+        personalFeatures = ["agpl-signal"];
+        personalDirs = [./crates/signal];
+        # protoc, for the libraries' message definitions.
+        personalTools = [pkgs.protobuf];
+        personalStamp = " · personal build, not to be given away";
         # On aarch64, native compilers and an emulated aapt2 stand in for the
         # NDK's and SDK's x86_64 programs. TDLib is built here with them too, so
         # an APK does not wait for x86_64-linux's build in the binary cache.
@@ -477,12 +503,13 @@
         # The desktop app's binary. The wrapper and the build's name come
         # after it (desktop), so a new commit does not rebuild it. `features`
         # are the app's cargo features (the UI half's build adds
-        # mock-network); `extraBins` are more binaries of the workspace to
-        # build and install beside it.
+        # mock-network), `tools` what those need to build; `extraBins` are more
+        # binaries of the workspace to build and install beside it.
         desktopBuildWith = {
           pname,
           src,
           features ? [],
+          tools ? [],
           extraBins ? [],
           site ? websiteBuild,
         }:
@@ -500,7 +527,8 @@
                   pkgs.cargo-tauri
                   pkgs.jq
                   pkgs.patchelf
-                ];
+                ]
+                ++ tools;
               buildPhaseCargoCommand = ''
                 mkdir -p web/dist
                 cp -a ${site}/. web/dist/
@@ -545,7 +573,8 @@
         };
         # The app wrapped with what it needs at run time. `build` is a
         # desktopBuildWith; its other binaries are linked beside the app.
-        wrapDesktop = name: build:
+        # `stamp` is what the menu says it is.
+        wrapDesktop = name: stamp: build:
           pkgs.runCommand name {
             nativeBuildInputs = [pkgs.makeWrapper];
             passthru.unwrapped = build;
@@ -568,7 +597,7 @@
             # page sends a photo, a video or a GIF as a plain file.
             makeWrapper $out/bin/.crm-chat-desktop-unwrapped $out/bin/crm-chat-desktop \
               --set-default WEBKIT_DISABLE_COMPOSITING_MODE 1 \
-              --set CRM_CHAT_BUILD ${pkgs.lib.escapeShellArg buildStamp} \
+              --set CRM_CHAT_BUILD ${pkgs.lib.escapeShellArg stamp} \
               --prefix XDG_DATA_DIRS : "${pkgs.shared-mime-info}/share:${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}" \
               --prefix GIO_EXTRA_MODULES : "${pkgs.glib-networking}/lib/gio/modules" \
               --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${
@@ -581,13 +610,19 @@
               ])
             }"
           '';
-        desktop = wrapDesktop "crm-chat-0.1.0" desktopBuild;
+        desktop = wrapDesktop "crm-chat-0.1.0" buildStamp desktopBuild;
+        desktopPersonal = wrapDesktop "crm-chat-personal-0.1.0" (buildStamp + personalStamp) (desktopBuildWith {
+          pname = "crm-chat-personal-unwrapped";
+          src = srcWith "app-personal" (appDirs ++ personalDirs) appFiles;
+          features = personalFeatures;
+          tools = personalTools;
+        });
         # The UI half's app (docs/plans/network-contract.md, "The UI half"):
         # the desktop app with the mock network behind the trait (cargo
         # feature mock-network), and the mock's standalone host
         # (crm-chat-mock-network), which keeps the mock's world while the app
         # is closed. Test builds only.
-        desktopMock = wrapDesktop "crm-chat-mock-0.1.0" (desktopBuildWith {
+        desktopMock = wrapDesktop "crm-chat-mock-0.1.0" buildStamp (desktopBuildWith {
           pname = "crm-chat-mock-unwrapped";
           src = srcWith "app-mock" (appDirs ++ [./crates/mock-network]) (appFiles ++ [./crates/mock-network/samples]);
           features = ["mock-network"];
@@ -1166,6 +1201,7 @@
             inherit website wasm32 tdlib;
             inherit desktop;
             desktop-mock = desktopMock;
+            desktop-personal = desktopPersonal;
             website-pages = websitePages;
             default = desktop;
           }
@@ -1173,10 +1209,10 @@
             inherit emscripten opensslWasm tdlibWasm tdlibWasmArchive telegramWeb;
             inherit tdlibAndroid;
             android-sdk = android.sdk;
-            android = androidApp;
+            android = androidApp // {personal = androidPersonal;};
           }
           // pkgs.lib.optionalAttrs (system == "aarch64-linux") {
-            android = androidApp;
+            android = androidApp // {personal = androidPersonal;};
           };
         checks = {
           nix-fmt =
@@ -1409,6 +1445,23 @@
               echo "the inspector is not in the build that should have it" >&2
               exit 1
             fi
+            touch $out
+          '';
+          # Signal's library is AGPL-3.0-only: no build that is given to anyone
+          # may contain it (personalFeatures above). The address its linking
+          # code starts with is in every build that has it, and in no other.
+          licence = pkgs.runCommand "crm-chat-licence-test" {} ''
+            for app in ${desktopBuild}/bin/.crm-chat-desktop-unwrapped ${
+              pkgs.lib.optionalString (system == "x86_64-linux")
+              (pkgs.lib.concatMapStringsSep " " (lib: "${lib}/lib/libcrm_chat_desktop_lib.so")
+                (builtins.attrValues androidApp.rustLibs))
+            }; do
+              test -s "$app"
+              if grep -qaF 'sgnl://linkdevice' "$app"; then
+                echo "Signal's AGPL library is in $app" >&2
+                exit 1
+              fi
+            done
             touch $out
           '';
           typescript = websiteBuild.overrideAttrs {

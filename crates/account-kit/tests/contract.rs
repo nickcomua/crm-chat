@@ -372,6 +372,33 @@ async fn a_qr_login_ends_in_an_account() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// The page polls on after a failure: the reason must not give way to
+/// another error.
+#[tokio::test]
+async fn a_failed_login_keeps_its_reason_until_it_begins_anew() {
+    let (server, root) = (Server::default(), root());
+    let network: Arc<dyn Network> = Arc::new(server.accounts(&root));
+    network.begin_login("new", LoginMethod::Qr).await.unwrap();
+    server.refuse(true);
+    let mut failed = None;
+    for _ in 0..200 {
+        if let Err(why) = network.poll("new").await {
+            failed = Some(why.to_string());
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(failed.as_deref(), Some("Too many devices"));
+    let again = network.poll("new").await.unwrap_err();
+    assert_eq!(again.to_string(), "Too many devices");
+    server.refuse(false);
+    let step = network.begin_login("new", LoginMethod::Qr).await.unwrap();
+    assert!(matches!(step, AuthStep::Qr { .. }));
+    assert!(network.poll("new").await.is_ok());
+    network.close().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// The login window, at `url`.
 fn window(url: &str) -> WindowLogin {
     WindowLogin {

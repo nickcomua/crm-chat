@@ -277,6 +277,15 @@ const secretPill = (
       .class(`tg-destroyed ${SECRET} bg-[rgba(0,0,0,0.55)] text-white`)
       .children('🔥 Deleted in Telegram · kept here')
   }
+  // Only Telegram has a timer to start. Elsewhere it says what it is.
+  if (
+    (accountOfChat(model.accounts, chatId)?.network ?? 'telegram') !==
+    'telegram'
+  ) {
+    return h.span
+      .class(`${SECRET} bg-[rgba(0,0,0,0.55)] text-white`)
+      .children('🔥 View once · kept here')
+  }
   const left = secondsLeft(model, chatId, messageId)
   if (left !== undefined) {
     return h.span
