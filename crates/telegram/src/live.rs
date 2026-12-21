@@ -270,6 +270,27 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
                 message: message_from_td(update.message),
             })
         }
+        Update::ActiveLiveLocationMessages(update) => {
+            shared
+                .live_shares
+                .lock()
+                .expect("live shares")
+                .insert(client_id, crate::places::shares_of(&update.messages));
+            None
+        }
+        // A live location moved or was stopped: not an edit of its text.
+        Update::MessageContent(update)
+            if matches!(
+                update.new_content,
+                enums::MessageContent::MessageLiveLocation(_)
+            ) =>
+        {
+            crate::places::moved(&update.new_content).map(|location| LiveEvent::Location {
+                chat_id: chat(update.chat_id),
+                message_id: update.message_id.to_string(),
+                location,
+            })
+        }
         Update::MessageContent(update) => {
             dirty = Some(update.chat_id);
             let media = media_from_content(&update.new_content);
