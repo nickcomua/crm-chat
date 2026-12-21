@@ -7,10 +7,10 @@ this app must not go) or "later: <reason>" (the network has it; this app
 does not do it yet). Each network's worker keeps its own row; the notes
 under the table say more where a cell cannot.
 
-| Network | deleteChat | groupAdmin | requests | people | matchContacts | profilePhotos | stories | posts | archive | mute | pinChats | markUnread | typing | presence | edit | delete | forward | polls | profile | contacts | albums |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Telegram | yes | yes | no: Telegram has no message requests | yes [T1] | yes [T2] | yes | yes [T3] | yes [T4] | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| WhatsApp | yes [W1] | yes | no: WhatsApp shows a stranger's chat in the list | yes [W2] | yes [W3] | yes [W4] | yes [W5] | no: WhatsApp has no posts on a profile | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | later: a chat's profile and shared media from this device's copy | yes | later: WhatsApp's album message (`albumMessage`) is not sent yet; photos go one by one |
+| Network | deleteChat | groupAdmin | requests | people | matchContacts | profilePhotos | ownPhotos | stories | posts | archive | mute | pinChats | markUnread | typing | presence | edit | delete | forward | polls | profile | contacts | albums |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Telegram | yes | yes | no: Telegram has no message requests | yes [T1] | yes [T2] | yes | later: in the spec, not built yet [T5] | yes [T3] | yes [T4] | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| WhatsApp | yes [W1] | yes | no: WhatsApp shows a stranger's chat in the list | yes [W2] | yes [W3] | yes [W4] | later: in the spec, not built yet [W6] | yes [W5] | no: WhatsApp has no posts on a profile | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | later: a chat's profile and shared media from this device's copy | yes | later: WhatsApp's album message (`albumMessage`) is not sent yet; photos go one by one |
 
 ## Telegram (`crates/telegram/src/people.rs`)
 
@@ -36,6 +36,10 @@ under the table say more where a cell cannot.
 - [T4] A Telegram user posts nothing to a profile but the stories kept
   there (`getChatPostedToChatPageStories`): those are their posts, one story
   each, pinned ones first.
+- [T5] `ownPhotos`: Telegram keeps several profile photos. `setProfilePhoto`
+  adds one and makes it current (`deleteProfilePhoto` takes one away, by
+  the id `getUserProfilePhotos` gives); a group's or channel's is
+  `setChatPhoto`, where the account may change it.
 - The desktop and Android shells answer these as `telegram_<command>`
   through Telegram's trait (`desktop/src/networks.rs`, `TELEGRAM_ON_TRAIT`);
   the browser's Telegram worker has a command for each
@@ -60,6 +64,10 @@ under the table say more where a cell cannot.
   so the poster's viewer list does not show this account. A reply quotes
   the status in the dialog with its poster. Reactions (status likes) are
   off: they are a protocol of their own.
+- [W6] `ownPhotos`: WhatsApp keeps one picture. Setting it replaces it
+  (`w:profile:picture`, a JPEG); removing it leaves none. A group's is the
+  same query to the group, for its admins (whatsapp-rust 0.8,
+  `profile().set_profile_picture`, `groups()` set and remove).
 
 ## Checked live (2026-12-21)
 
@@ -76,3 +84,6 @@ accounts A and B only, each check once:
   posts a text status only A receives; A lists it; no read receipt reaches
   B; A's reply quotes it and is deleted; the status is revoked). No
   profile picture on either account either.
+- With `ownPhotos` built, the live check gives B a made-up photo, has A
+  see it through `profilePhotos`, and deletes it again, so the photo
+  download is checked too.

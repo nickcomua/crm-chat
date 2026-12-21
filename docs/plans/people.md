@@ -18,6 +18,11 @@ page says what is to come of it, and who does what.
   it honours a network's own wait and stops at a security check (`pace`).
 - **Stories** are always seen unseen: neither a call nor loading the media
   tells the author. A reply or reaction does, and only the person sends one.
+- **Own photos**: the person sets, changes, adds and deletes the photos of
+  their own profile, and of a group or channel where they may, from the
+  app. Adding a photo makes it the current one; deleting the current one
+  makes the one before it current where the network keeps more than one.
+  Each is one tap of the person's, with the photo they picked.
 - **Posts** are shown on a person's profile, and can be sent into a chat (as
   their link). No home feed, no likes, no comments.
 - **Contacts** come from Android's address book (with its permission) and
@@ -39,6 +44,7 @@ page says what is to come of it, and who does what.
 | `people` | `People` | find, befriend or follow, those who ask, a chat with anyone |
 | `matchContacts` | `MatchContacts` | which contacts are on the network |
 | `profilePhotos` | `ProfilePhotos` | photos, large |
+| `ownPhotos` | `OwnPhotos` | set, add, change and delete the account's own photos and a group's or channel's |
 | `stories` | `Stories` | stories, replies, reactions |
 | `posts` | `Posts` | posts on a profile |
 
