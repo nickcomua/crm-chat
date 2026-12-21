@@ -13,6 +13,8 @@ const pick = async (w, dialog, choice) => {
   const open = w.page.getByRole('dialog', { name: dialog })
   await open.getByRole('button', { name: choice, exact: true }).click()
   await eventually(DEFAULT, async () => (await open.count()) === 0, `${dialog} closes`)
+  // Kept by the shell, before a step that restarts the app.
+  await w.calm(500)
 }
 
 const fromRow = async (w, entry, dialog, choice) => {

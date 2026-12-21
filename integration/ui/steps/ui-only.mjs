@@ -615,6 +615,8 @@ export const uiOnly = [
   }],
   // The music library (web/src/libraryView.ts).
   [/^A opens the music library$/u, async w => {
+    // On a phone the open chat covers the list and its menu.
+    await w.back()
     await w.page.getByRole('button', { name: 'Menu', exact: true }).first().click()
     await w.page.getByRole('button', { name: 'Music', exact: true }).first().click()
     await library(w).waitFor({ timeout: DEFAULT })
@@ -674,6 +676,7 @@ export const uiOnly = [
     if ((await library(w).locator('.tg-song').count()) !== 0) throw new Error('the link was added')
   }],
   [/^A chooses the library's first song in the attach menu$/u, async w => {
+    await w.open({ kind: 'direct' })
     await w.page.locator('.tg-attach').click()
     await w.page.locator('.tg-attach-menu').getByRole('menuitem', { name: 'Music', exact: true }).click()
     await library(w).getByRole('button', { name: /^Send / }).first().click()

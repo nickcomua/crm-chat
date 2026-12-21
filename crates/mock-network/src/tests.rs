@@ -676,6 +676,42 @@ async fn every_login_kind_walks_its_steps() {
     assert!(network.notices("q").await.expect("notices").is_empty());
 }
 
+/// The page leaves a poll behind when a login is renewed; that one must not
+/// take the new session's news, or the account says "Connecting" for good.
+#[tokio::test]
+async fn a_poll_from_before_a_renewal_takes_nothing_of_the_new_session() {
+    let network = online("renewal-poll").await;
+    network
+        .write(|state| {
+            state.world.settings.poll_ms = 5_000;
+            Ok(())
+        })
+        .expect("set");
+    let state = |events: Vec<LiveEvent>| {
+        events.into_iter().find_map(|event| match event {
+            LiveEvent::Connection { state } => Some(state),
+            _ => None,
+        })
+    };
+    let first = network.updates(A, true).await.expect("asked");
+    assert_eq!(state(first), Some(Connection::Ready));
+    let old = network.clone();
+    let old = tokio::spawn(async move { old.updates(A, false).await });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    network
+        .write(|state| {
+            state.world.settings.connect_ms = 200;
+            state.open_session(A);
+            Ok(())
+        })
+        .expect("renewed");
+    let first = network.updates(A, true).await.expect("asked");
+    assert_eq!(state(first), Some(Connection::Connecting));
+    let next = network.updates(A, false).await.expect("asked");
+    assert_eq!(state(next), Some(Connection::Ready));
+    assert_eq!(old.await.expect("ran").expect("asked"), Vec::new());
+}
+
 #[tokio::test]
 async fn a_world_can_start_with_a_logged_in_twice() {
     let network = mock("twice");

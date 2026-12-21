@@ -21,7 +21,7 @@ import {
 } from './chatFace'
 import { cloneMessages } from './cloneLoginSchema'
 import { joinMessages } from './joinLink'
-import { laterMessages } from './laterState'
+import { Snooze, laterMessages } from './laterState'
 import { libraryMessages } from './library'
 import { linkMediaMessages } from './linkMedia'
 import { LoginMethod } from './login'
@@ -215,6 +215,9 @@ export const Message = UiSchema.TaggedEnum({
     unread: Schema.optional(Schema.Array(Network)),
     // What the shell's networks on the Rust trait have (networks.ts).
     features: Schema.optional(Schema.Array(ReportedFeatures)),
+    // The snoozed chats: known before the list first draws, or they would
+    // show until it is read (later.ts).
+    snoozes: Schema.optional(Schema.Array(Snooze)),
   },
   SucceededAuthenticate: { result: AuthResult, sourceId: Schema.String },
   FailedAuthenticate: { error: Schema.String, sourceId: Schema.String },

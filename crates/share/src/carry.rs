@@ -32,13 +32,9 @@ fn longest(network: crm_chat_core::Network) -> (usize, usize) {
     }
 }
 
-/// Why a message may not leave its chat, if so.
-pub fn kept_back(message: &Message) -> Option<&'static str> {
-    if let Some(media) = &message.media {
-        if media.secret || media.destruct.is_some() || media.destroyed {
-            return Some("Media sent to be seen once cannot be forwarded.");
-        }
-    }
+/// Why a message cannot go yet, if so. Nothing else holds one back: what was
+/// sent to the person is theirs, protected, seen once or secret.
+pub fn not_yet(message: &Message) -> Option<&'static str> {
     if message.sending.is_some() {
         return Some("This message is not sent yet.");
     }
