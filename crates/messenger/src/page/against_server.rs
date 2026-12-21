@@ -217,6 +217,10 @@ impl Messenger {
         };
         if refuse {
             let _ = ws.send(message(&[Frame::Deauth])).await;
+            // What the client sent is read first: closing over it resets the
+            // connection, which can take the refusal with it.
+            let _ = ws.close(None).await;
+            while let Some(Ok(_)) = ws.next().await {}
             return;
         }
         let answer = |stream: u16, request: Option<u64>, payload: String| {
