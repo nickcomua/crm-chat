@@ -1591,9 +1591,8 @@ impl State {
             return Ok(id);
         }
         if !pending {
-            if let Some(account) = who.account {
-                self.tell_sent(account, key, id);
-            }
+            // The answer says that it is sent: no `Sent` follows (the
+            // contract of `Network::send_message`; Messenger does so).
             self.deliver(who, key, id);
         } else {
             self.refresh(key);
@@ -1764,8 +1763,8 @@ impl State {
     }
 
     /// Tells the session that sent message `id` that the network has it
-    /// (`LiveEvent::Sent`, the id unchanged), as Telegram does once a send
-    /// succeeds: the page keeps a send "Sending" until then.
+    /// (`LiveEvent::Sent`, the id unchanged), as follows a send answered
+    /// `Sending::Pending`, and only that.
     fn tell_sent(&mut self, account: &str, key: &str, id: u64) {
         self.tell_a(|state, acc| {
             if acc != account {

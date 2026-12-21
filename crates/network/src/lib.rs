@@ -250,7 +250,9 @@ pub trait Network: MaybeSendSync {
     /// a silent or scheduled send; a network without
     /// [`sends_silently`](Self::sends_silently) or
     /// [`Scheduling`] ignores what it cannot do. Answers the message as
-    /// sent (maybe still `Sending::Pending`; `LiveEvent::Sent` follows).
+    /// sent: either still `Sending::Pending`, and then `LiveEvent::Sent` (or
+    /// `SendFailed`) follows, or without `sending`, and then nothing does.
+    /// The same holds for every other call that sends.
     async fn send_message(
         &self,
         id: &str,

@@ -41,6 +41,15 @@ Feature: Catching up after being offline
     When A comes online
     Then the chat with B shows 0 unread within 15 seconds
 
+  # What A reads is read at the network, not on this device only.
+  Scenario: A chat A read stays read after a restart
+    Given B sends 2 numbered messages "read for good"
+    And the chat with B shows 2 unread within 15 seconds
+    When A reads the chat with B
+    Then the chat with B shows 0 unread within 15 seconds
+    When A restarts the app
+    Then the chat with B shows 0 unread within 15 seconds
+
   @needs:secondSession
   Scenario: A message A sent elsewhere while offline shows as A's own
     Given A goes offline
