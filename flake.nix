@@ -59,16 +59,22 @@
         # through BORING_BSSL_PATH) and so does TDLib.
         boringssl = pkgs.callPackage ./nix/boringssl.nix {};
         tdlib = pkgs.callPackage ./nix/tdlib.nix {inherit boringssl;};
+        # VP9 with transparency, for video stickers (crates/stickers).
+        libvpxVp9 = pkgs.callPackage ./nix/libvpx.nix {};
         # btls-sys links this build instead of compiling its own copy.
         boringEnv = {
           BORING_BSSL_PATH = "${boringssl}";
           BORING_BSSL_INCLUDE_PATH = "${boringssl}/include";
+          CRM_CHAT_VPX_LIB = "${libvpxVp9}/lib";
+          CRM_CHAT_VPX_INCLUDE = "${libvpxVp9}/include";
         };
         # The same for the scripts that run cargo themselves, with what
         # bindgen (btls-sys) needs: libclang and the C library's headers.
         boringShellEnv = ''
           export BORING_BSSL_PATH=${boringssl}
           export BORING_BSSL_INCLUDE_PATH=${boringssl}/include
+          export CRM_CHAT_VPX_LIB=${libvpxVp9}/lib
+          export CRM_CHAT_VPX_INCLUDE=${libvpxVp9}/include
           export LIBCLANG_PATH=${pkgs.llvmPackages.libclang.lib}/lib
           BINDGEN_EXTRA_CLANG_ARGS="$(< ${pkgs.stdenv.cc}/nix-support/libc-cflags) -isystem $(echo ${pkgs.llvmPackages.libclang.lib}/lib/clang/*/include)"
           export BINDGEN_EXTRA_CLANG_ARGS
@@ -114,6 +120,12 @@
               androidApi = android.minSdk;
             });
         boringsslAndroid = boringsslAndroidWith "${android.ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin";
+        libvpxAndroidWith = ndkBin:
+          pkgs.lib.genAttrs (builtins.attrValues androidRustTarget) (androidTarget:
+            pkgs.callPackage ./nix/libvpx.nix {
+              inherit androidTarget ndkBin;
+              androidApi = android.minSdk;
+            });
         tdlibAndroidFor = abi:
           pkgs.callPackage ./nix/tdlib-android.nix {
             inherit android abi;
@@ -158,6 +170,8 @@
           ./crates/webpush/tests/vectors.json
           ./crates/mock-network/samples
           ./crates/chrome-net/tests/fixtures
+          ./crates/stickers/src/vp9.c
+          ./crates/stickers/tests/samples
         ];
         src = pkgs.lib.fileset.toSource {
           root = ./.;
@@ -241,6 +255,7 @@
               cargo test --no-run -p crm-chat-integration-desktop --locked
               cargo build -p crm-chat-integration-desktop --locked
               cargo test --no-run -p crm-chat-network -p crm-chat-webpush -p crm-chat-chrome-net -p crm-chat-integration-networks --locked
+              cargo test --no-run -p crm-chat-stickers -p crm-chat-share --locked
             '';
           });
         # What the desktop app and the Android library compile: everything
@@ -254,6 +269,8 @@
           ./crates/instagram
           ./crates/messenger
           ./crates/network
+          ./crates/stickers
+          ./crates/share
           ./crates/tiktok
           ./crates/linkmedia
           ./crates/chrome-net
@@ -332,6 +349,7 @@
             if system == "x86_64-linux"
             then {
               inherit tdlibAndroid boringsslAndroid;
+              libvpxAndroid = libvpxAndroidWith "${android.ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin";
               abis = androidAbis;
             }
             else androidArm
@@ -350,6 +368,7 @@
           abis = ["arm64-v8a"];
           ndkBin = tools.bin;
           boringsslAndroid = boringsslAndroidWith tools.bin;
+          libvpxAndroid = libvpxAndroidWith tools.bin;
           tdlibAndroid = pkgs.linkFarm "tdlib-android-${tdlib.version}" [
             {
               name = "arm64-v8a/libtdjson.so";
@@ -681,7 +700,14 @@
                 ./crates/tiktok
                 ./crates/discord
                 ./crates/messenger
+                # Stickers' conversion, and forwarding between two mocks.
+                ./crates/stickers
+                ./crates/share
+                ./crates/mock-network
               ] [
+                ./crates/mock-network/samples
+                ./crates/stickers/src/vp9.c
+                ./crates/stickers/tests/samples
                 ./web/src/generated/core.ts
                 # crm-chat-network's vocabulary test reads the page's list.
                 ./web/src/networks.ts
@@ -704,6 +730,9 @@
               # The scenarios themselves run in integration-test-networks.
               # The TLS and HTTP/2 fingerprint against the Chromium capture.
               cargo test -p crm-chat-network -p crm-chat-webpush -p crm-chat-chrome-net -p crm-chat-integration-networks --locked
+              # Stickers converted, and messages and stickers sent between two
+              # mock networks.
+              cargo test -p crm-chat-stickers -p crm-chat-share --locked
             '';
             installPhaseCommand = ''
               mkdir -p $out
@@ -1087,7 +1116,7 @@
             pkgs.rustPlatform.bindgenHook
             pkgs.importNpmLock.hooks.linkNodeModulesHook
           ];
-          inherit (boringEnv) BORING_BSSL_PATH BORING_BSSL_INCLUDE_PATH;
+          inherit (boringEnv) BORING_BSSL_PATH BORING_BSSL_INCLUDE_PATH CRM_CHAT_VPX_LIB CRM_CHAT_VPX_INCLUDE;
         };
         # The Vite dev server serves /tdlib/* from here; only the website
         # build copies the wasm into public/tdlib.

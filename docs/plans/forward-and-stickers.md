@@ -1,0 +1,94 @@
+# Forward anything anywhere, and stickers from every network
+
+Two things that cross networks: a message forwarded to any chat of any
+account, and one sticker panel for every network. Both live in
+`crates/share` (`crm-chat-share`), above the network trait, so a network
+says what it takes and nothing here knows how it sends.
+
+## The pieces
+
+- `crates/network` gained what a target says of itself: `takes(kind, mime,
+  size)`, `sticker_spec()`, `markup()`, `upload_file` (from a path, not
+  through the page), beside `upload_limit` and `sendable`.
+  `markup.rs` reads and writes each network's formatting marks.
+- `crates/share`: `forward.rs` (a run of messages to one chat, with its
+  stage), `carry.rs` (one message made into what the target takes),
+  `stickers.rs` (the app's shelf, and any sticker to any chat).
+- `crates/stickers`: the shelf on disk, and conversion between WebP, PNG,
+  GIF, Lottie/TGS and WebM.
+- Both shells have one command, `across { command, args }`, which calls
+  `crm_chat_share::run` (`desktop/src/share.rs`, `crates/telegram-web`).
+- The page: `web/src/across.ts` (the calls), `forward.ts` (the picker, the
+  runs and their tray), `stickerShelf.ts` (the panel).
+
+## Forwarding
+
+- **The picker** lists the chats of every account but channels. A tap on a
+  chat sends at once, as before. The round tick at its end picks it instead;
+  with one picked, taps pick too and a button says "Forward to N chats".
+- **Within one account** the network's own forward is used, 100 messages at
+  a time, and says whom it is from. Anything else is sent again as the
+  user's own message. Two accounts of one network count as different, for
+  one cannot forward what only the other can see.
+- **The media goes as the best kind the target takes**: a GIF, else a video,
+  else a file; a round video, else a video, else a file; a voice message,
+  else audio, else a file. The bytes go from the client's file to the
+  target's upload and are not re-encoded, except stickers.
+- **When no kind fits** (too big, or no files at all): the message's link if
+  it has one, else a clear reason. The size limit is asked before the file is
+  downloaded, and again when the network had not said its size.
+- **Text** keeps its formatting where the target has marks for it. One too
+  long goes in several messages; a caption too long follows its media.
+- **Polls** go as a new poll where the target has polls, else as text.
+- **What may not leave**: protected Telegram chats, view-once and
+  self-destructing media, secret chats. The menu has no Forward, and the
+  core refuses too. There is no way round it, by design.
+- **Failures** are kept per chat, in a tray that says why, with Retry for
+  the messages that did not go.
+
+`carry::pack` is where a new kind of message is taught to travel. Locations
+and contacts belong there once the core has them; until then WhatsApp's
+"…: not supported here yet" stand-ins are refused with a reason, not sent as
+if a person had written them.
+
+## Stickers
+
+- **The panel** has Recent, Saved (★), the account's own packs, then the
+  packs of the other accounts, and a search by emoji or name.
+- **Save sticker** is on any received sticker. Its file is copied into
+  `<app data>/stickers`, so it outlives the message, the login and the
+  network. The same sticker saved twice is one.
+- **Conversion** runs on the device and only when the target needs it:
+
+| Target | A sticker goes as |
+|---|---|
+| Telegram | a sticker: WebP, TGS and WebM as they are, the rest as WebP or WebM |
+| WhatsApp | a sticker: WebP 512×512, still up to 100 kB, animated up to 500 kB |
+| Discord | the server's own sticker where the account may; else a picture or GIF |
+| Messenger, Instagram | a picture (PNG) or a GIF, transparent where kept |
+| TikTok | not offered |
+
+- **Where they come from**: Telegram's packs, recents and favourites;
+  WhatsApp's favourites and received ones; Discord's server stickers.
+  Messenger and Instagram offer no list; a received one can be saved.
+
+## Libraries
+
+All are compiled in, and read untrusted files, so each is built with only the
+loader that is needed.
+
+| Library | Licence | For |
+|---|---|---|
+| ThorVG (`thorvg-sys`), the Lottie loader alone | MIT | drawing TGS and Lottie |
+| libwebp (`webp-animation`) | BSD-3 | reading and writing WebP |
+| libvpx, VP9 decoder and encoder (`nix/libvpx.nix`) | BSD-3 | WebM stickers |
+
+The WebM container is read and written by our own `webm.rs`. The browser
+build has none of these: it has Telegram only, which takes its own stickers.
+
+## Tests
+
+- `crates/share/tests/across.rs`: two mock networks, each kind across.
+- `crates/stickers/tests/convert.rs`: each conversion on real sample files.
+- `scenarios/ui-only/sharing.feature`: the app with two mocks.
+- `web/src/forward.test.ts`, `web/src/stickerShelf.test.ts`.

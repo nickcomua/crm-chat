@@ -44,6 +44,8 @@
   # BoringSSL per Rust target (nix/boringssl.nix), which btls-sys links; the
   # same build TDLib links for that ABI.
   boringsslAndroid,
+  # libvpx (VP9 alone) per Rust target (nix/libvpx.nix), for crates/stickers.
+  libvpxAndroid,
   # libclang, for btls-sys's bindings.
   llvmPackages,
   abis,
@@ -103,6 +105,8 @@
       "BORING_BSSL_PATH_${envTarget}" = "${boringsslAndroid.${rustTarget}}";
       "BORING_BSSL_INCLUDE_PATH_${envTarget}" = "${boringsslAndroid.${rustTarget}}/include";
       "BORING_BSSL_RUST_CPPLIB_${envTarget}" = "c++_static";
+      "CRM_CHAT_VPX_LIB_${envTarget}" = "${libvpxAndroid.${rustTarget}}/lib";
+      "CRM_CHAT_VPX_INCLUDE_${envTarget}" = "${libvpxAndroid.${rustTarget}}/include";
       # libc++_static.a leaves the C++ ABI to libc++abi.a.
       "CARGO_TARGET_${lib.toUpper envTarget}_RUSTFLAGS" = "-Clink-arg=-lc++abi";
       "ANDROID_NDK_HOME_${envTarget}" = "${android.ndk}";

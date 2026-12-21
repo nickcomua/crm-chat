@@ -10,6 +10,8 @@ members = [
     "crates/messenger",
     "crates/tiktok",
     "crates/linkmedia",
+    "crates/stickers",
+    "crates/share",
     "crates/network",
     "crates/mock-network",
     "crates/webpush",
