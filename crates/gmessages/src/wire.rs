@@ -161,6 +161,86 @@ pub struct Config {
     pub client: String,
 }
 
+// Pairing through a Google account, spoken with the phone (`google`).
+
+/// The pairing's key for renewals, as the relay takes it from a login by
+/// Google account.
+#[derive(Clone, PartialEq, Message)]
+pub struct RenewalKey {
+    #[prost(bytes = "vec", tag = "3")]
+    pub key: Vec<u8>,
+}
+
+/// What the relay notes of device pairing on a phone.
+#[derive(Clone, PartialEq, Eq, Message)]
+pub struct PairingState {
+    #[prost(bool, tag = "1")]
+    pub on: bool,
+    /// When it was turned on; the phone turned on last is the one to ask.
+    #[prost(uint64, tag = "2")]
+    pub since: u64,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct PairAsk {
+    #[prost(string, tag = "1")]
+    pub attempt: String,
+    #[prost(message, optional, tag = "2")]
+    pub browser: Option<Browser>,
+    /// Milliseconds.
+    #[prost(int64, tag = "3")]
+    pub begun: i64,
+    /// A message of the handshake (`ukey2`).
+    #[prost(bytes = "vec", tag = "4")]
+    pub handshake: Vec<u8>,
+    #[prost(int32, tag = "5")]
+    pub emoji_revision: i32,
+    #[prost(int32, tag = "6")]
+    pub keys_revision: i32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct PairAnswer {
+    #[prost(int32, tag = "1")]
+    pub failed: i32,
+    #[prost(int32, tag = "2")]
+    pub why: i32,
+    #[prost(string, tag = "4")]
+    pub attempt: String,
+    #[prost(bytes = "vec", tag = "5")]
+    pub handshake: Vec<u8>,
+    #[prost(int32, tag = "6")]
+    pub emoji_revision: i32,
+    #[prost(int32, tag = "7")]
+    pub keys_revision: i32,
+    /// AES-256-GCM under the pairing's first key, the nonce first:
+    /// [`PairDone`].
+    #[prost(bytes = "vec", tag = "8")]
+    pub sealed: Vec<u8>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct PairDone {
+    /// Which phone it is, the same each time.
+    #[prost(string, tag = "3")]
+    pub phone: String,
+}
+
+/// Ends an attempt, or the pairing it became.
+#[derive(Clone, PartialEq, Message)]
+pub struct Attempt {
+    #[prost(string, tag = "1")]
+    pub attempt: String,
+}
+
+/// What the phone says unsealed among its updates.
+#[derive(Clone, PartialEq, Message)]
+pub struct Notice {
+    /// The person removed this computer on the phone.
+    #[prost(message, optional, tag = "14")]
+    pub unpaired: Option<Empty>,
+}
+
 // Files.
 
 #[derive(Clone, PartialEq, Message)]
@@ -220,6 +300,10 @@ pub enum Action {
     DeleteMessage = 23,
     FullSizeImage = 36,
     React = 38,
+    PairFirst = 44,
+    PairLast = 45,
+    Unpair = 46,
+    CancelPairing = 47,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -228,6 +312,9 @@ pub struct Request {
     pub id: String,
     #[prost(int32, tag = "2")]
     pub action: i32,
+    /// Only while there are no keys yet: the messages of a pairing.
+    #[prost(bytes = "vec", tag = "3")]
+    pub plain: Vec<u8>,
     #[prost(bytes = "vec", tag = "5")]
     pub sealed: Vec<u8>,
     #[prost(string, tag = "6")]
