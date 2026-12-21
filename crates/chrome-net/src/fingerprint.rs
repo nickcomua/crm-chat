@@ -442,7 +442,7 @@ pub fn parse_http2_start(buf: &[u8]) -> Result<Option<Http2Start>, &'static str>
     }
 }
 
-/// The header names of an HTTP/1.1 request head, in order, lowercased, and
+/// The header names of an HTTP/1.1 request head, in order and as written, and
 /// its request line.
 pub fn http1_header_order(head: &str) -> (String, Vec<String>) {
     let mut lines = head.split("\r\n");
@@ -450,7 +450,7 @@ pub fn http1_header_order(head: &str) -> (String, Vec<String>) {
     let names = lines
         .take_while(|line| !line.is_empty())
         .filter_map(|line| line.split_once(':'))
-        .map(|(name, _)| name.trim().to_ascii_lowercase())
+        .map(|(name, _)| name.trim().to_string())
         .collect();
     (request_line, names)
 }

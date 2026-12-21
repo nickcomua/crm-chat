@@ -497,7 +497,8 @@ impl AccountRuntime {
                 self.pacer.change(|pace, now| pace.look_failed(now));
                 false
             }
-            Err(_) => {
+            Err(error) => {
+                eprintln!("discord: could not connect: {error}");
                 self.set_connection(Connection::WaitingForNetwork);
                 false
             }

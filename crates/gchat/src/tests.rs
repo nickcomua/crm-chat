@@ -403,6 +403,8 @@ async fn files_go_both_ways() {
         self_destruct: None,
         waveform: String::new(),
         thumbnail: None,
+        title: String::new(),
+        performer: String::new(),
         reply_to: None,
         options: SendOptions::default(),
     };
