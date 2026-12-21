@@ -1,6 +1,12 @@
 import { expect, test } from 'vitest'
 
-import { isSilent, isWebKitGtk, setSilent, silent } from './webKitGtk'
+import {
+  isSilent,
+  isWebKitGtk,
+  setSilent,
+  silent,
+  stopTracks,
+} from './webKitGtk'
 
 test('the desktop app (WebKitGTK) is told apart from Chromium and Android', () => {
   expect(
@@ -31,5 +37,22 @@ test('what plays without sound is turned down in WebKitGTK, which freezes muted 
     expect(isSilent(media)).toBe(true)
     setSilent(media, false, webKitGtk)
     expect(isSilent(media)).toBe(false)
+  }
+})
+
+test('a preview lets go of its camera before the camera stops in WebKitGTK, which freezes otherwise', () => {
+  const stream: MediaStream = Object.create(null)
+  for (const webKitGtk of [true, false]) {
+    const shown: Pick<HTMLVideoElement, 'pause' | 'srcObject'> = {
+      pause: () => undefined,
+      srcObject: stream,
+    }
+    const seen: Array<unknown> = []
+    const track = { stop: () => void seen.push(shown.srcObject) }
+    stopTracks([track, track], shown, webKitGtk)
+    expect(seen).toEqual(webKitGtk ? [null, null] : [stream, stream])
+    // A camera nothing shows yet stops too.
+    stopTracks([track], null, webKitGtk)
+    expect(seen).toHaveLength(3)
   }
 })

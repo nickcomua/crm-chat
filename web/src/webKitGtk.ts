@@ -42,3 +42,24 @@ export const setSilent = (
   media.muted = muted
   media.volume = volume
 }
+
+/**
+ * Stops a camera's or microphone's tracks, which `shown` may be showing.
+ * WebKitGTK freezes the whole page when a track ends while a video element
+ * still plays it: the page waits for the picture's thread, and that thread
+ * for the page. So the element lets go of the stream first there; elsewhere
+ * it keeps its last picture.
+ */
+export const stopTracks = (
+  tracks: ReadonlyArray<Pick<MediaStreamTrack, 'stop'>>,
+  shown: Pick<HTMLVideoElement, 'pause' | 'srcObject'> | null,
+  webKitGtk = onWebKitGtk(),
+): void => {
+  if (webKitGtk && shown !== null && shown.srcObject !== null) {
+    shown.pause()
+    shown.srcObject = null
+  }
+  for (const track of tracks) {
+    track.stop()
+  }
+}

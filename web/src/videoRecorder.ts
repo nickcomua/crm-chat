@@ -5,7 +5,7 @@ import * as Stream from 'effect/Stream'
 import { Mount } from 'effect/ui'
 
 import { diag, since } from './diag'
-import { onWebKitGtk, setSilent } from './webKitGtk'
+import { onWebKitGtk, setSilent, stopTracks } from './webKitGtk'
 
 /*
  * Round video messages, recorded as Telegram's apps make them: a square
@@ -168,11 +168,9 @@ export const RecordVideo = Mount.makeStream(
             cancelAnimationFrame(frame)
             frame = undefined
           }
-          for (const track of camera?.getTracks() ?? []) {
-            track.stop()
-          }
-          closeSound?.()
           const shown = preview()
+          stopTracks(camera?.getTracks() ?? [], shown)
+          closeSound?.()
           if (shown !== null) {
             shown.srcObject = null
           }
@@ -389,9 +387,7 @@ export const RecordVideo = Mount.makeStream(
             return
           }
           const audio = current.getAudioTracks()
-          for (const track of current.getVideoTracks()) {
-            track.stop()
-          }
+          stopTracks(current.getVideoTracks(), preview())
           const open = (facing: boolean) =>
             navigator.mediaDevices.getUserMedia({
               video: cameraConstraints(facing, true),

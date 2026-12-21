@@ -13,7 +13,7 @@ import { cameraIcon, switchCameraIcon, videoIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { recordableSound, videoNoteFormat } from './videoRecorder'
-import { setSilent, silent } from './webKitGtk'
+import { setSilent, silent, stopTracks } from './webKitGtk'
 
 type Step = Component.Step<Model, Message, never>
 type Open = Option.Option.Value<typeof CameraState.Type>
@@ -81,7 +81,11 @@ export const Webcam = Mount.makeStream(
         const fail = (error: unknown) =>
           send({ kind: 'failed', error: cameraFailure(error) })
         const off = (stream: MediaStream | undefined) =>
-          stream?.getTracks().forEach(track => track.stop())
+          stopTracks(
+            stream?.getTracks() ?? [],
+            // One that opened too late never showed.
+            stream === camera ? node.querySelector('video') : null,
+          )
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             closed = true
