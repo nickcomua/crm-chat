@@ -58,100 +58,6 @@ pub struct Device {
 }
 
 #[derive(Clone, PartialEq, Message)]
-pub struct PublicKey {
-    /// 2, always.
-    #[prost(int64, tag = "1")]
-    pub kind: i64,
-    #[prost(bytes = "vec", tag = "2")]
-    pub key: Vec<u8>,
-}
-
-#[derive(Clone, PartialEq, Message)]
-pub struct KeyData {
-    #[prost(message, optional, tag = "6")]
-    pub renewal: Option<PublicKey>,
-}
-
-/// Registers with the relay, or asks for a new QR code.
-#[derive(Clone, PartialEq, Message)]
-pub struct Register {
-    #[prost(message, optional, tag = "1")]
-    pub auth: Option<Auth>,
-    #[prost(message, optional, tag = "3")]
-    pub browser: Option<Browser>,
-    #[prost(message, optional, tag = "4")]
-    pub keys: Option<KeyData>,
-}
-
-#[derive(Clone, PartialEq, Message)]
-pub struct Token {
-    #[prost(bytes = "vec", tag = "1")]
-    pub token: Vec<u8>,
-    /// Microseconds.
-    #[prost(int64, tag = "2")]
-    pub life: i64,
-}
-
-#[derive(Clone, PartialEq, Message)]
-pub struct Registered {
-    #[prost(message, optional, tag = "2")]
-    pub browser: Option<Device>,
-    #[prost(bytes = "vec", tag = "3")]
-    pub pairing: Vec<u8>,
-    /// Microseconds.
-    #[prost(int64, tag = "4")]
-    pub valid_for: i64,
-    #[prost(message, optional, tag = "5")]
-    pub token: Option<Token>,
-}
-
-#[derive(Clone, PartialEq, Message)]
-pub struct NewCode {
-    #[prost(bytes = "vec", tag = "2")]
-    pub pairing: Vec<u8>,
-    #[prost(int64, tag = "3")]
-    pub valid_for: i64,
-}
-
-/// What the QR code says.
-#[derive(Clone, PartialEq, Message)]
-pub struct Code {
-    #[prost(bytes = "vec", tag = "1")]
-    pub pairing: Vec<u8>,
-    #[prost(bytes = "vec", tag = "2")]
-    pub aes: Vec<u8>,
-    #[prost(bytes = "vec", tag = "3")]
-    pub hmac: Vec<u8>,
-}
-
-#[derive(Clone, PartialEq, Message)]
-pub struct Unpair {
-    #[prost(message, optional, tag = "1")]
-    pub auth: Option<Auth>,
-    #[prost(message, optional, tag = "2")]
-    pub browser: Option<Device>,
-}
-
-#[derive(Clone, PartialEq, Message)]
-pub struct Paired {
-    #[prost(message, optional, tag = "1")]
-    pub phone: Option<Device>,
-    #[prost(message, optional, tag = "2")]
-    pub token: Option<Token>,
-    #[prost(message, optional, tag = "3")]
-    pub browser: Option<Device>,
-}
-
-/// The relay's word on the pairing itself.
-#[derive(Clone, PartialEq, Message)]
-pub struct PairEvent {
-    #[prost(message, optional, tag = "4")]
-    pub paired: Option<Paired>,
-    #[prost(message, optional, tag = "5")]
-    pub revoked: Option<Empty>,
-}
-
-#[derive(Clone, PartialEq, Message)]
 pub struct Empty {}
 
 /// `messages.google.com/web/config`, for the web client's current version.
@@ -163,8 +69,7 @@ pub struct Config {
 
 // Pairing through a Google account, spoken with the phone (`google`).
 
-/// The pairing's key for renewals, as the relay takes it from a login by
-/// Google account.
+/// The pairing's key for renewals, as the relay takes it.
 #[derive(Clone, PartialEq, Message)]
 pub struct RenewalKey {
     #[prost(bytes = "vec", tag = "3")]

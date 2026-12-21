@@ -80,9 +80,8 @@ const LOGINS: &[LoginKind] = &[
     LoginKind::Keys,
 ];
 
-/// Google Messages': its window first, as the real one has it (the first way
-/// is the one a page that names none gets).
-const GOOGLE_LOGINS: &[LoginKind] = &[LoginKind::Window, LoginKind::Qr];
+/// Google Messages' only way in, as the real one has it.
+const GOOGLE_LOGINS: &[LoginKind] = &[LoginKind::Window];
 
 const DIALOGS: &[DialogKind] = &[DialogKind::Plain, DialogKind::Encrypted];
 

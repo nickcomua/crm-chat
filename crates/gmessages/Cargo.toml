@@ -3,7 +3,7 @@ name = "crm-chat-gmessages"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Google Messages: SMS, MMS and RCS through the person's Android phone, paired through the Google account or by QR code, as Messages for web is"
+description = "Google Messages: SMS, MMS and RCS through the person's Android phone, paired through the Google account, as Messages for web is"
 
 [features]
 testing = ["crm-chat-account-kit/testing"]

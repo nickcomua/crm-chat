@@ -15,7 +15,7 @@ real account has used them; the list is `EXPERIMENTAL` in
 | | Signal | Google Messages | Google Chat |
 |---|---|---|---|
 | Crate | `crates/signal` | `crates/gmessages` | `crates/gchat` |
-| Login | QR code, as a linked device | Google's own page in our login window, then an emoji on the phone; a QR code as the older way | Google's own page in our login window |
+| Login | QR code, as a linked device | Google's own page in our login window, then an emoji on the phone | Google's own page in our login window |
 | In ordinary builds | **No** (licence, below) | Yes | Yes |
 | Older messages | No: only what comes after linking | Yes, from the phone | Yes, up to 1000 topics a chat |
 | Text, replies, reactions | Yes | Yes (replies in RCS chats only) | Yes; replies go into the thread in spaces with threads |
@@ -202,7 +202,8 @@ page for everyone. The handshake with the phone is Google's
 [UKEY2](https://github.com/google/ukey2) (Apache-2.0, commit 428e5c5), written
 from its description in `ukey2.rs`. What the person sees is from
 [Google's help](https://support.google.com/messages/answer/7611075), which also
-says that the QR code is no longer available in the US.
+says that its older way, a QR code, is no longer available in the US: this app
+does not have it.
 
 **The login.** The window opens Google's list of accounts, which goes on to a
 page of Messages for web that does not pair by itself. Once the login's cookies
@@ -210,8 +211,8 @@ are there the window closes. The app then registers with the relay, asks which
 phones the account has, picks the one whose device pairing was turned on last,
 and does the handshake with it. Both sides work out the same emoji from the
 handshake's keys: the app shows it, the phone shows it among three, and the
-person taps it. The phone then names its keys, and everything after that goes
-as in a login by QR code, with Google's cookies on each request.
+person taps it. The phone then names its keys, and everything after that is
+sealed with them, with Google's cookies on each request.
 
 **Two things Google's page sends are left out, on purpose.** They may be what
 stops this from working, and going further is the owner's decision:
@@ -223,13 +224,9 @@ stops this from working, and going further is the owner's decision:
   (BotGuard, code 49), at the login or a renewal. We have none; the app says
   so and stops.
 
-**The QR code stays as "Older way: use a QR code"** under the Google login. It
-costs nothing (the code is there, and accounts paired so go on working), and
-some phones still have the scanner.
-
 **Checked offline.** Against a relay and phone in `fake.rs`, which check the
 token, the encryption, the signature of a renewal and the acknowledgements:
-pairing by QR code and by Google account (also the wrong emoji, a phone that
+pairing (also the wrong emoji, a phone that
 does not answer, no phone, device pairing off, too late, cancelled here or
 there, several accounts in the window, every refusal above), logging in again, the chat list, history, text, replies, reactions, files both ways,
 receipts, typing, mute, archive, deletes, a phone that sleeps, a phone that
@@ -237,8 +234,8 @@ unpairs, another browser taking over, restarts.
 
 **Unproven until a real account is used.** That Google accepts our requests at
 all, the version number we send, SIM selection on a phone with two SIMs, large
-MMS and RCS files, and how often Google expects a renewal. Of the login by
-Google account, all of it: the fake phone is ours, and taking our handshake
+MMS and RCS files, and how often Google expects a renewal. Of the login,
+all of it: the fake phone is ours, and taking our handshake
 proves nothing about a real one. In particular:
 
 - **The login window.** Google may refuse it ("This browser or app may not be
@@ -259,14 +256,12 @@ proves nothing about a real one. In particular:
 Google Fi's "sync to your Google Account", and several Google accounts in one
 login.
 
-**Risk to the account: it is the whole Google account.** With the login by
-Google account the session holds Google's login cookies (`google.json`, kept
+**Risk to the account: it is the whole Google account.** The session holds Google's login cookies (`google.json`, kept
 as Google Chat's are): whoever has the account's directory has the Google
 account, mail and all. Google does not support other clients, its terms
 forbid using its services by ways it does not document, and it may ask for a
-confirmation, end the login, or restrict the account. A login by QR code holds
-no cookies and opens the texts only. In both, the phone sends the messages
-itself, and pairing is an official feature. Messages cost what they cost on the phone. Only one paired
+confirmation, end the login, or restrict the account. The phone sends the messages itself, and
+pairing is an official feature. Messages cost what they cost on the phone. Only one paired
 browser gets updates at a time: an open messages.google.com and this app take
 over from each other.
 

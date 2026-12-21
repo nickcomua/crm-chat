@@ -14,14 +14,14 @@ use crm_chat_account_kit::{
     Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{Activity, MediaKind};
-use crm_chat_network::{Error, LoginKind, LoginMethod, LoginPage, Result, WindowLogin};
+use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::Browser;
 use futures::StreamExt;
 use prost::Message as _;
 use serde_json::Value;
 use tokio::sync::oneshot;
 
-use crate::convert::{self, State, ME};
+use crate::convert::{self, State};
 use crate::crypto;
 use crate::google;
 use crate::pblite::{self, at, Items};
@@ -44,8 +44,6 @@ const FILLED: usize = 25;
 /// So many updates in a row that these keys do not open mean the phone has
 /// others.
 const UNREADABLE: usize = 10;
-/// New QR codes shown before the login gives up.
-const CODES: usize = 20;
 
 const NO_ANSWER: &str =
     "Your phone does not answer. Check that it is on and connected to the internet";
@@ -53,8 +51,7 @@ const ELSEWHERE: &str =
     "Google Messages is open in another browser. Chats go on here once you send something";
 
 static FEATURES: Features = Features {
-    // The older way second: Google is taking it away.
-    login: &[LoginKind::Window, LoginKind::Qr],
+    login: &[LoginKind::Window],
     sendable: &[
         MediaKind::Photo,
         MediaKind::Video,
@@ -116,14 +113,11 @@ pub struct GoogleMessages {
 
 #[async_trait]
 impl Protocol for GoogleMessages {
-    /// The Google account and its phone. A phone paired by QR code is not
-    /// named: two look alike, so such a pairing is an account of its own
-    /// unless the person says which it is for.
+    /// The Google account and its phone.
     fn user(&self, dir: &Path, _identity: &Identity) -> String {
         Session::load(dir)
             .ok()
-            .and_then(|session| session.account)
-            .map(|account| account.user)
+            .map(|session| session.account.user)
             .unwrap_or_default()
     }
 
@@ -133,40 +127,6 @@ impl Protocol for GoogleMessages {
 
     fn features(&self) -> &'static Features {
         &FEATURES
-    }
-
-    async fn login(&self, method: LoginMethod, desk: LoginDesk) -> Result<Identity> {
-        if method != LoginMethod::Qr {
-            return Err(Error::new(
-                "Google Messages logs in on Google's page or by QR code",
-            ));
-        }
-        let mut relay = Relay::new(self.hosts.clone())?;
-        relay.learn_version().await;
-        let mut session = Session::new();
-        let first = relay.register(&mut session).await?;
-        desk.qr(&Relay::link(&session, first.pairing));
-        let paired = {
-            let codes = turn_codes(&relay, &session, first.valid_for, &desk);
-            tokio::select! {
-                paired = wait_for_phone(&relay, &session) => paired?,
-                error = codes => return Err(error),
-            }
-        };
-        let token = paired.token.unwrap_or_default();
-        if !token.token.is_empty() {
-            session.set_token(token.token, token.life);
-        }
-        session.phone = paired.phone.unwrap_or_default().into();
-        session.browser = paired.browser.unwrap_or_default().into();
-        session.save(desk.dir())?;
-        // The phone notes the pairing first; asked too early it knows nothing
-        // of it and ends it.
-        tokio::time::sleep(self.pace.settle).await;
-        Ok(Identity {
-            title: "Google Messages".to_owned(),
-            me: ME.to_owned(),
-        })
     }
 
     fn login_page(&self) -> Option<LoginPage> {
@@ -188,13 +148,9 @@ impl Protocol for GoogleMessages {
 
     async fn open(&self, dir: &Path, hub: Hub) -> Result<Arc<dyn Client>> {
         let session = Session::load(dir)?;
-        let relay = if session.account.is_some() {
-            google::relay(&self.hosts, dir)?
-        } else {
-            Relay::new(self.hosts.clone())?
-        };
+        let relay = google::relay(&self.hosts, dir)?;
         Ok(Arc::new(Phone {
-            google: relay.google().cloned(),
+            google: Arc::clone(relay.google()),
             hosts: self.hosts.clone(),
             relay: tokio::sync::Mutex::new(relay),
             learned: AtomicBool::new(false),
@@ -216,72 +172,7 @@ impl Protocol for GoogleMessages {
     }
 }
 
-/// Shows a new code each time the last one runs out; answers when it gives
-/// up.
-async fn turn_codes(relay: &Relay, session: &Session, first: i64, desk: &LoginDesk) -> Error {
-    let mut valid = first;
-    for _ in 0..CODES {
-        let micros = u64::try_from(valid).unwrap_or(0);
-        let life =
-            Duration::from_micros(micros).clamp(Duration::from_secs(10), Duration::from_secs(600));
-        tokio::time::sleep(life - Duration::from_secs(5)).await;
-        match relay.new_code(session).await {
-            Ok(code) => {
-                valid = code.valid_for;
-                desk.qr(&Relay::link(session, code.pairing));
-            }
-            Err(error) => return error,
-        }
-    }
-    Error::new("The code was not scanned")
-}
-
-async fn wait_for_phone(relay: &Relay, session: &Session) -> Result<wire::Paired> {
-    let id = new_id();
-    let mut failures = 0;
-    loop {
-        match poll_for_phone(relay, session, &id).await {
-            Ok(Some(paired)) => return Ok(paired),
-            Ok(None) => failures = 0,
-            Err(Failed::Other(why)) if failures < 5 => {
-                tracing::debug!("waiting for the phone: {why}");
-                failures += 1;
-                tokio::time::sleep(Duration::from_secs(2)).await;
-            }
-            Err(failed) => return Err(failed.into()),
-        }
-    }
-}
-
-async fn poll_for_phone(
-    relay: &Relay,
-    session: &Session,
-    id: &str,
-) -> Result<Option<wire::Paired>, Failed> {
-    let mut pieces = relay.listen(session, id).await?.bytes_stream();
-    let mut items = Items::default();
-    while let Ok(Some(piece)) = tokio::time::timeout(SILENCE, pieces.next()).await {
-        let piece = piece.map_err(|error| Failed::Other(error.to_string()))?;
-        for item in items.feed(&piece) {
-            let incoming = at(&item, &[2]);
-            if pblite::read_int(at(incoming, &[2])) != PAIRING {
-                continue;
-            }
-            let event = pblite::read_bytes(at(incoming, &[12]));
-            if let Ok(wire::PairEvent {
-                paired: Some(paired),
-                ..
-            }) = wire::PairEvent::decode(&event[..])
-            {
-                return Ok(Some(paired));
-            }
-        }
-    }
-    Ok(None)
-}
-
-/// What an incoming item is about.
-const PAIRING: i64 = 14;
+/// An incoming item the phone sent.
 pub(crate) const FROM_PHONE: i64 = 19;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -293,7 +184,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Phone {
     relay: tokio::sync::Mutex<Relay>,
     /// Where a login by Google account has its cookies.
-    google: Option<Arc<Browser>>,
+    google: Arc<Browser>,
     hosts: Hosts,
     learned: AtomicBool,
     session: Mutex<Session>,
@@ -522,21 +413,15 @@ impl Phone {
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
             .is_ok();
         let data = pblite::read_bytes(at(incoming, &[12]));
-        match pblite::read_int(at(incoming, &[2])) {
-            PAIRING => {
-                let event = wire::PairEvent::decode(&data[..]).ok()?;
-                event.revoked.map(|_| End::LoggedOut)
-            }
-            FROM_PHONE => {
-                let response = wire::Response::decode(&data[..]).ok()?;
-                self.answered(response, old).await
-            }
-            _ => None,
+        if pblite::read_int(at(incoming, &[2])) != FROM_PHONE {
+            return None;
         }
+        let response = wire::Response::decode(&data[..]).ok()?;
+        self.answered(response, old).await
     }
 
     async fn answered(&self, response: wire::Response, old: bool) -> Option<End> {
-        if self.google.is_some() && !response.plain.is_empty() && response.sealed.is_empty() {
+        if !response.plain.is_empty() && response.sealed.is_empty() {
             // Not the answer to a request: those are sealed. A pairing's,
             // come again, or the word that this pairing is over.
             let notice = wire::Notice::decode(&response.plain[..]);
@@ -1136,28 +1021,21 @@ impl Client for Phone {
     }
 
     async fn logout(&self) -> Result<()> {
-        if let Some(google) = &self.google {
-            let attempt = self.session().account.unwrap_or_default().attempt;
-            let unpair = wire::Attempt { attempt };
-            let told = self
-                .tell_as(&new_id(), Action::Unpair, &unpair.encode_to_vec())
-                .await;
-            // Its cookies are ended even if the phone could not be told.
-            google::log_out(&self.hosts, google).await?;
-            return match told {
-                Ok(()) | Err(Failed::Unknown) => Ok(()),
-                Err(failed) => Err(failed.into()),
-            };
-        }
-        match self.relay().await.unpair(&self.session()).await {
-            // Ended on the phone already.
+        let attempt = self.session().account.attempt;
+        let unpair = wire::Attempt { attempt };
+        let told = self
+            .tell_as(&new_id(), Action::Unpair, &unpair.encode_to_vec())
+            .await;
+        // Its cookies are ended even if the phone could not be told.
+        google::log_out(&self.hosts, &self.google).await?;
+        match told {
             Ok(()) | Err(Failed::Unknown) => Ok(()),
             Err(failed) => Err(failed.into()),
         }
     }
 
     async fn close(&self) {
-        if let Some(Err(error)) = self.google.as_ref().map(|google| google.save()) {
+        if let Err(error) = self.google.save() {
             tracing::warn!("Google's cookies were not saved: {error}");
         }
     }

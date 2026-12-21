@@ -294,10 +294,7 @@ rather than a new one (`crates/network/src/renewal.rs`):
 - The networks on the account kit share one renewal
   (`crates/account-kit/src/renewal.rs`); `Protocol::user` names the user.
   Slack's is the workspace and the person: an organisation's workspaces know
-  a person by one id. Google Messages' is the Google account and the phone. A
-  login by QR code does not say whose phone was paired, so such accounts are
-  never taken for one another; "Log in again" on one of them renews it on
-  the person's word (`logs_in_again`).
+  a person by one id. Google Messages' is the Google account and the phone.
 - Telegram's old login stays, and the new one is logged out, when the old one
   works and has secret chats (they live in that session only), or runs in the
   browser. `Client::renew_login` is called by the apps; the trait's Telegram

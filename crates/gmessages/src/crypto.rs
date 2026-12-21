@@ -1,6 +1,6 @@
 //! What Google's relay cannot read: requests and answers are AES-256-CTR
-//! with an HMAC-SHA256 over them, under keys the phone took from the QR
-//! code; files are AES-256-GCM in chunks, each file under its own key. A
+//! with an HMAC-SHA256 over them, under keys of the pairing's
+//! handshake; files are AES-256-GCM in chunks, each file under its own key. A
 //! P-256 key proves to the relay that a renewed login is this pairing's.
 
 use aes::cipher::{KeyIvInit, StreamCipher};

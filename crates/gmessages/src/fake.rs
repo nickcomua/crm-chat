@@ -1,6 +1,6 @@
 //! A relay and a phone for the tests, on this machine only: it speaks the
 //! same HTTP, keeps conversations, and checks what a real one would (the
-//! token, the keys from the code, the renewal's signature).
+//! token, the keys of the pairing, the renewal's signature).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -26,7 +26,6 @@ use crate::wire::{self, Action};
 struct World {
     token: Vec<u8>,
     tokens: u8,
-    codes: u8,
     /// How long a token is given for, in microseconds.
     life: i64,
     renewal: Option<VerifyingKey>,
@@ -88,14 +87,6 @@ pub const OLD_PHONE: &str = "7c1d2b1e-3f60-4a55-9d0a-6a0a5a1f0002";
 pub struct Fake {
     world: Arc<Mutex<World>>,
     pub address: String,
-}
-
-fn device(source: &str) -> wire::Device {
-    wire::Device {
-        user: 1,
-        source: source.to_owned(),
-        network: "Bugle".to_owned(),
-    }
 }
 
 fn phone(id: &str, on: bool, since: u64) -> (String, i64, wire::PairingState) {
@@ -353,51 +344,13 @@ impl Fake {
     }
 
     /// The person removes this computer on the phone, which says so itself.
-    pub fn unpair_account(&self) {
+    pub fn unpair(&self) {
         let mut world = self.world();
         let notice = wire::Notice {
             unpaired: Some(wire::Empty {}),
         };
         let id = world.updates.clone();
         world.say(&id, Action::Updates as i32, notice.encode_to_vec());
-    }
-
-    /// The phone's camera on the QR code.
-    pub fn scan(&self, link: &str) {
-        let code = link.split("#?c=").nth(1).expect("a pairing link");
-        let code = wire::Code::decode(&BASE64.decode(code).unwrap()[..]).unwrap();
-        let mut world = self.world();
-        assert_eq!(code.pairing, [world.codes], "the newest code");
-        world.keys = Some(Keys {
-            aes: code.aes.try_into().unwrap(),
-            hmac: code.hmac.try_into().unwrap(),
-        });
-        world.paired = true;
-        world.tokens += 1;
-        world.token = vec![world.tokens; 8];
-        let paired = wire::PairEvent {
-            paired: Some(wire::Paired {
-                phone: Some(device("phone")),
-                browser: Some(device("browser")),
-                token: Some(wire::Token {
-                    token: world.token.clone(),
-                    life: world.life,
-                }),
-            }),
-            revoked: None,
-        };
-        world.push(14, paired.encode_to_vec());
-    }
-
-    /// The person removes this computer on the phone.
-    pub fn unpair(&self) {
-        let mut world = self.world();
-        world.paired = false;
-        let event = wire::PairEvent {
-            revoked: Some(wire::Empty {}),
-            paired: None,
-        };
-        world.push(14, event.encode_to_vec());
     }
 
     pub fn paired(&self) -> bool {
@@ -488,12 +441,6 @@ impl Fake {
             return self.poll(stream, &ask).await;
         }
         let (status, body) = match method {
-            "RegisterPhoneRelay" => (200, self.register(&ask.body)),
-            "RefreshPhoneRelay" => (200, self.new_code(&ask.body)),
-            "RevokeRelayPairing" => {
-                self.world().paired = false;
-                (200, Vec::new())
-            }
             "SignInGaia" => (200, self.sign_in(&ask.body)),
             _ => self.json(method, &ask.body),
         };
@@ -509,17 +456,10 @@ impl Fake {
         answer(stream, status, &cookie, &body).await;
     }
 
-    /// Checks that a call of a login by Google account carries its cookies
-    /// and their proof, and one by QR code none. Answers how it is refused.
+    /// Checks that a call of the login carries its cookies and their
+    /// proof. Answers how it is refused.
     fn google(&self, ask: &Ask) -> Option<(i64, i64)> {
         let world = self.world();
-        let by_account = ask.path.ends_with("SignInGaia") || !world.account.device.is_empty();
-        if !by_account {
-            assert!(ask.headers["user-agent"].contains("Chrome/"));
-            assert!(!ask.headers.contains_key("cookie"));
-            assert!(!ask.headers.contains_key("authorization"));
-            return None;
-        }
         assert!(ask.headers["user-agent"].contains("the login window"));
         let cookies = &ask.headers["cookie"];
         assert!(cookies.contains("SID=sid") && cookies.contains("SAPISID=sapisid"));
@@ -583,40 +523,6 @@ impl Fake {
         answer.to_string().into_bytes()
     }
 
-    fn register(&self, body: &[u8]) -> Vec<u8> {
-        let ask = wire::Register::decode(body).unwrap();
-        let version = ask.auth.unwrap().version.unwrap();
-        assert_eq!((version.year, version.month, version.day), (2027, 1, 3));
-        let key = ask.keys.unwrap().renewal.unwrap().key;
-        let mut world = self.world();
-        world.renewal = Some(VerifyingKey::from_public_key_der(&key).unwrap());
-        world.tokens += 1;
-        world.token = vec![world.tokens; 8];
-        world.codes += 1;
-        wire::Registered {
-            browser: Some(device("browser")),
-            pairing: vec![world.codes],
-            valid_for: 60_000_000,
-            token: Some(wire::Token {
-                token: world.token.clone(),
-                life: world.life,
-            }),
-        }
-        .encode_to_vec()
-    }
-
-    fn new_code(&self, body: &[u8]) -> Vec<u8> {
-        let ask = wire::Register::decode(body).unwrap();
-        let mut world = self.world();
-        assert_eq!(ask.auth.unwrap().token, world.token);
-        world.codes += 1;
-        wire::NewCode {
-            pairing: vec![world.codes],
-            valid_for: 60_000_000,
-        }
-        .encode_to_vec()
-    }
-
     fn json(&self, method: &str, body: &[u8]) -> (u16, Vec<u8>) {
         let ask: Value = serde_json::from_slice(body).unwrap();
         let mut world = self.world();
@@ -626,14 +532,8 @@ impl Fake {
             return (401, Vec::new());
         }
         assert_eq!(token, world.token, "{method} with the current token");
-        let by_account = !world.account.device.is_empty();
         if method != "SendMessage" {
-            let network = if by_account {
-                json!("GDitto")
-            } else {
-                Value::Null
-            };
-            assert_eq!(*at(&ask, &[1, 3]), network);
+            assert_eq!(at(&ask, &[1, 3]), "GDitto");
         }
         match method {
             "RegisterRefresh" => {
@@ -661,17 +561,12 @@ impl Fake {
             "SendMessage" => {
                 let data = pblite::read_bytes(at(&ask, &[2, 12]));
                 let request = wire::Request::decode(&data[..]).unwrap();
-                if by_account {
-                    assert_eq!(at(&ask, &[1, 2]), "ann@example.org");
-                    let to = pblite::read_bytes(at(&ask, &[9, 1]));
-                    assert_eq!(to, PHONE.as_bytes(), "the phone chosen");
-                    let kind = pblite::read_int(at(&ask, &[2, 23, 2]));
-                    let pairing = matches!(request.action, 44 | 47);
-                    assert_eq!(kind == 20, pairing);
-                } else {
-                    assert_eq!(at(&ask, &[1, 2]), "phone");
-                    assert_eq!(*at(&ask, &[9]), json!([]));
-                }
+                assert_eq!(at(&ask, &[1, 2]), "ann@example.org");
+                let to = pblite::read_bytes(at(&ask, &[9, 1]));
+                assert_eq!(to, PHONE.as_bytes(), "the phone chosen");
+                let kind = pblite::read_int(at(&ask, &[2, 23, 2]));
+                let pairing = matches!(request.action, 44 | 47);
+                assert_eq!(kind == 20, pairing);
                 world.asked(&request);
                 (200, b"[]".to_vec())
             }
@@ -685,14 +580,9 @@ impl Fake {
         let first = {
             let mut world = self.world();
             let token = pblite::read_bytes(at(&body, &[1, 6]));
-            // The token from before the pairing still opens the poll that waits
-            // for it.
-            let before = vec![world.tokens.saturating_sub(1); 8];
-            let known = token == world.token || token == before;
-            let network = at(&body, &[1, 3]);
-            assert_eq!(network == "GDitto", !world.account.device.is_empty());
-            let known = known && !world.account.replaced.contains(&token);
-            if !known || (world.keys.is_some() && !world.paired) {
+            assert_eq!(at(&body, &[1, 3]), "GDitto");
+            let known = token == world.token && !world.account.replaced.contains(&token);
+            if !known || !world.paired {
                 None
             } else {
                 world.poll = Some(sender);
@@ -727,14 +617,8 @@ impl Fake {
         }
         if ask.path == "/upload" {
             let start = wire::StartUpload::decode(&BASE64.decode(&ask.body).unwrap()[..]).unwrap();
-            let by_account = !self.world().account.device.is_empty();
-            let (network, phone) = if by_account {
-                ("GDitto", "ann@example.org")
-            } else {
-                ("", "phone")
-            };
-            assert_eq!(start.auth.unwrap().network, network);
-            assert_eq!(start.phone.unwrap().source, phone);
+            assert_eq!(start.auth.unwrap().network, "GDitto");
+            assert_eq!(start.phone.unwrap().source, "ann@example.org");
             let url = format!("x-goog-upload-url: {}/upload/1\r\n", self.address);
             return answer(stream, 200, &url, b"").await;
         }
@@ -912,7 +796,7 @@ impl World {
             keys.open(&request.sealed).expect("sealed with our keys")
         };
         self.asked.push((request.action, body.clone()));
-        if !self.account.device.is_empty() && request.action != 16 {
+        if request.action != 16 {
             // A sign of life before the answer, which is no answer.
             self.say(&request.id, request.action, vec![8, 1]);
         }

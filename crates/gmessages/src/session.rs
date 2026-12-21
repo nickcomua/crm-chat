@@ -1,5 +1,5 @@
-//! What a pairing leaves on this device, in `session.json`; the cookies of
-//! one through a Google account are beside it, in `google.json`.
+//! What a pairing leaves on this device, in `session.json`; the Google
+//! account's cookies are beside it, in `google.json`.
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
@@ -14,8 +14,8 @@ use crate::wire;
 pub const FILE: &str = "session.json";
 /// Google's cookies, as `crates/web-session` keeps them.
 pub const COOKIES: &str = "google.json";
-/// The network a pairing through a Google account is on.
-pub const BY_ACCOUNT: &str = "GDitto";
+/// The network a pairing is on.
+pub const NETWORK: &str = "GDitto";
 /// A login is renewed this long before it runs out, in milliseconds.
 const EARLY: i64 = 60 * 60 * 1000;
 /// How long a login lasts when the relay does not say, in microseconds.
@@ -49,19 +49,9 @@ impl Device {
     }
 }
 
-impl From<wire::Device> for Device {
-    fn from(device: wire::Device) -> Self {
-        Self {
-            user: device.user,
-            source: device.source,
-            network: device.network,
-        }
-    }
-}
-
-/// What a pairing through a Google account has more than one by QR code.
+/// The phone among the Google account's, and the pairing with it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ByAccount {
+pub struct Pairing {
     /// The phone's registration with the relay: requests go to it.
     pub registration: String,
     /// The pairing's name on the phone.
@@ -80,9 +70,7 @@ struct Saved {
     token_life: i64,
     browser: Device,
     phone: Device,
-    /// Absent in a pairing by QR code.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    account: Option<ByAccount>,
+    account: Pairing,
 }
 
 #[derive(Clone)]
@@ -98,7 +86,7 @@ pub struct Session {
     /// This app.
     pub browser: Device,
     pub phone: Device,
-    pub account: Option<ByAccount>,
+    pub account: Pairing,
 }
 
 impl Session {
@@ -111,17 +99,7 @@ impl Session {
             token_life: 0,
             browser: Device::default(),
             phone: Device::default(),
-            account: None,
-        }
-    }
-
-    /// The network the relay is told where it wants one; none for a pairing
-    /// by QR code.
-    pub fn network(&self) -> &'static str {
-        if self.account.is_some() {
-            BY_ACCOUNT
-        } else {
-            ""
+            account: Pairing::default(),
         }
     }
 
