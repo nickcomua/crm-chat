@@ -85,19 +85,17 @@ export const slackLogin = (
         'm-0 flex w-full list-none flex-col gap-[0.55rem] p-0 text-[15px] leading-[1.35] text-tg-text [counter-reset:step]',
       )
       .children(
-        h.li
-          .class(stepClass)
-          .children(
-            h.a
-              .class('font-medium text-tg-primary')
-              .attrs({
-                href: SLACK_APP_PAGE,
-                target: '_blank',
-                rel: 'noopener noreferrer',
-              })
-              .children('Make the app on Slack’s page'),
-            ': choose your workspace, then Next and Create',
-          ),
+        h.li.class(stepClass).children(
+          h.a
+            .class('font-medium text-tg-primary')
+            .attrs({
+              href: SLACK_APP_PAGE,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+            })
+            .children('Make the app on Slack’s page'),
+          ': choose your workspace, then Next and Create',
+        ),
         h.li
           .class(stepClass)
           .children(

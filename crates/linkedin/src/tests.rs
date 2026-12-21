@@ -41,12 +41,13 @@ fn network(fake: &Fake, root: &std::path::Path) -> Arc<dyn Network> {
     ))
 }
 
-/// Waits until `check` answers something.
+/// Waits until `check` answers something; long, as the kit's waits after
+/// lost connections are real and grow.
 async fn until<T, F: std::future::Future<Output = Option<T>>>(
     what: &str,
     mut check: impl FnMut() -> F,
 ) -> T {
-    for _ in 0..1000 {
+    for _ in 0..3000 {
         if let Some(found) = check().await {
             return found;
         }
