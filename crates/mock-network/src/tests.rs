@@ -676,6 +676,39 @@ async fn every_login_kind_walks_its_steps() {
     assert!(network.notices("q").await.expect("notices").is_empty());
 }
 
+/// After the login page, an emoji to pick on the phone, as Google Messages.
+#[tokio::test]
+async fn a_window_login_can_go_on_with_an_emoji() {
+    let network = online("emoji").await;
+    let through = |emoji: &str| network.write(|state| state.login_page_done(Some(emoji)));
+    let tap = |right: bool| network.write(|state| state.tap_emoji(right));
+    let shown = |step: AuthStep| match step {
+        AuthStep::Emoji { emoji, .. } => emoji,
+        other => panic!("{other:?}"),
+    };
+    assert!(tap(true).is_err(), "no login");
+    network
+        .begin_login("w", LoginMethod::Window)
+        .await
+        .expect("window");
+    for emoji in ["", "🦊"] {
+        through(emoji).expect("through the page");
+        assert_eq!(shown(network.poll("w").await.expect("a step")), emoji);
+    }
+    tap(false).expect("tapped");
+    assert!(network.poll("w").await.is_err());
+    network
+        .begin_login("w", LoginMethod::Window)
+        .await
+        .expect("again");
+    through("🦊").expect("through the page");
+    tap(true).expect("tapped");
+    assert!(matches!(
+        network.poll("w").await.expect("in"),
+        AuthStep::Authorized { .. }
+    ));
+}
+
 #[tokio::test]
 async fn a_world_can_start_with_a_logged_in_twice() {
     let network = mock("twice");
