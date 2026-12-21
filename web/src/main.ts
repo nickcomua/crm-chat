@@ -107,6 +107,7 @@ import {
 } from './networks'
 import { NowPlaying } from './nowPlaying'
 import * as Overlays from './overlays'
+import { hasPaste, isPasting } from './pasteLogin'
 import { PlacesState, initialPlaces } from './places'
 import * as Places from './placesView'
 import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
@@ -801,7 +802,13 @@ export const BeginNetworkLogin = Command.make(
               network,
               id,
               method,
-              keys?.map(Redacted.value),
+              // A pasted session goes with this device's time zone.
+              method === 'Keys' && keys !== undefined
+                ? [
+                    ...keys.map(Redacted.value),
+                    Intl.DateTimeFormat().resolvedOptions().timeZone,
+                  ]
+                : keys?.map(Redacted.value),
               again,
             ),
       )
@@ -2985,18 +2992,22 @@ const chooseNetwork = (
       login: Login.Network({ network, ...way }),
       error: '',
     })
-    // Slack's login begins once the person has given its keys.
+    // Slack's login begins once the person has given its keys, and a pasted
+    // session's once it is pasted; the window left for it closes.
+    const begun = networkLoginId(model.login)
     if (
       model.fixturePreview ||
       !canLogIn(model, network) ||
-      takesKeys(network)
+      takesKeys(network) ||
+      method === 'Keys'
     ) {
-      return next
+      return begun === undefined || model.fixturePreview
+        ? next
+        : next.run(Disconnect.make({ id: begun }))
     }
     const begin = next
       .evolve({ status: 'Busy' })
       .run(BeginNetworkLogin.make({ network, ...way }))
-    const begun = networkLoginId(model.login)
     return begun === undefined
       ? begin
       : begin.run(Disconnect.make({ id: begun }))
@@ -3536,7 +3547,16 @@ export const update = AppDef.update({
   ClickedNetwork: ($, chosen) => chooseNetwork($, chosen),
   UpdatedLoginKey: ($, { place, value }) => {
     const { login } = $.model
-    if (login._tag !== 'Network' || !takesKeys(login.network)) {
+    if (login._tag !== 'Network') {
+      return $
+    }
+    if (isPasting(login)) {
+      return $.evolve({
+        login: Login.Network({ ...login, keys: [value] }),
+        error: '',
+      })
+    }
+    if (!takesKeys(login.network)) {
       return $
     }
     const keys = Array.makeBy(LOGIN_KEYS, index =>
@@ -3552,14 +3572,23 @@ export const update = AppDef.update({
       model.status === 'Busy' ||
       login._tag !== 'Network' ||
       !canLogIn(model, login.network) ||
-      !givesKeys(login)
+      !(givesKeys(login) || hasPaste(login))
     ) {
       return $
     }
     const { network, keys, again } = login
-    return $.evolve({ status: 'Busy', error: '' }).run(
+    // What was pasted leaves the Model here; Slack's keys stay, to be put
+    // right.
+    const pasted = isPasting(login)
+    const { keys: _pasted, ...rest } = login
+    return $.evolve({
+      status: 'Busy',
+      error: '',
+      login: pasted ? Login.Network(rest) : login,
+    }).run(
       BeginNetworkLogin.make({
         network,
+        ...(pasted ? { method: 'Keys' as const } : {}),
         ...(keys === undefined ? {} : { keys }),
         ...(again === undefined ? {} : { again }),
       }),

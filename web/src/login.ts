@@ -7,9 +7,10 @@ import { Network } from './networks'
  * How a network's login goes, where it has more than one way (Discord,
  * Google Messages): a
  * QR code its phone app scans, or its own login page in a window the shell
- * opens. The shell's `LoginMethod` (`<network>_begin_login`'s `method`).
+ * opens; or a session the person pastes (`Keys`, pasteLogin.ts). The shell's
+ * `LoginMethod` (`<network>_begin_login`'s `method`).
  */
-export const LoginMethod = Schema.Literals(['Qr', 'Window'])
+export const LoginMethod = Schema.Literals(['Qr', 'Window', 'Keys'])
 export type LoginMethod = typeof LoginMethod.Type
 
 /**

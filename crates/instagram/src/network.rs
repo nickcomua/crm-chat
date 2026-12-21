@@ -31,6 +31,7 @@ use crm_chat_core::{
     Account, AuthStep, Chat, ChatPreview, Connection, LinkMedia, LiveEvent, MediaKind, Message,
     NoticeGroup, PushAddress, SendOptions, Upload,
 };
+use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
     notices, Error, GroupAdmin, LinkDownloads, LinkSlot, LoginInput, LoginKind, LoginMethod,
     LoginPage, Network, Result, WindowLogin,
@@ -112,6 +113,18 @@ fn identity(identity: crm_chat_network::BrowserIdentity) -> BrowserIdentity {
     }
 }
 
+/// What a pasted session has to hold.
+pub fn pasted() -> Wanted {
+    Wanted {
+        name: "Instagram",
+        page: "https://www.instagram.com/".to_owned(),
+        site: "instagram.com".to_owned(),
+        needed: REQUIRED_COOKIES,
+        also: &["datr", "mid", "ig_did", "rur", "ig_nrcb", "ps_l", "ps_n"],
+        host_only: &[],
+    }
+}
+
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl Network for Accounts {
@@ -136,15 +149,21 @@ impl Network for Accounts {
     }
 
     fn login_kinds(&self) -> &'static [LoginKind] {
-        &[LoginKind::Window]
+        &[LoginKind::Window, LoginKind::Keys]
     }
 
     async fn begin_login(&self, id: &str, method: LoginMethod) -> Result<AuthStep> {
         valid_id(id)?;
         match method {
             LoginMethod::Window => Ok(AuthStep::Window { id: id.to_owned() }),
-            LoginMethod::Qr | LoginMethod::Phone { .. } | LoginMethod::Keys { .. } => {
-                Err(Error::new("Instagram logs in on its own page only"))
+            LoginMethod::Keys { keys } => {
+                let wanted = pasted();
+                self.finish_window(id, wanted.login(&keys)?)
+                    .await?
+                    .ok_or_else(|| paste::refused(wanted.name))
+            }
+            LoginMethod::Qr | LoginMethod::Phone { .. } => {
+                Err(Error::new("Instagram logs in on its own page, or with a pasted session"))
             }
         }
     }
@@ -455,7 +474,7 @@ mod tests {
         let (accounts, _) = accounts();
         let network: &dyn Network = &accounts;
         assert_eq!(network.network(), crm_chat_core::Network::Instagram);
-        assert_eq!(network.login_kinds(), [LoginKind::Window]);
+        assert_eq!(network.login_kinds(), [LoginKind::Window, LoginKind::Keys]);
         let capabilities = network.capabilities();
         // The page's row for Instagram (`web/src/networks.ts`).
         assert_eq!(capabilities.page_features(), ["voice"]);

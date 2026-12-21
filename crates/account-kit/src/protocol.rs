@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crm_chat_core::{Activity, MediaKind, Network};
 pub use crm_chat_network::async_trait;
+use crm_chat_network::paste::Wanted;
 use crm_chat_network::{Error, LoginKind, LoginMethod, LoginPage, Result, WindowLogin};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -99,6 +100,13 @@ pub trait Protocol: Send + Sync + 'static {
     }
 
     fn login_page(&self) -> Option<LoginPage> {
+        None
+    }
+
+    /// What a pasted session has to hold (`LoginMethod::Keys`); `None` where
+    /// keys are something else (Slack) or nothing. [`Protocol::finish_window`]
+    /// takes it over, as it does a login window's.
+    fn pasted(&self) -> Option<Wanted> {
         None
     }
 

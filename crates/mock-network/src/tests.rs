@@ -9,7 +9,7 @@ use crm_chat_core::{
 };
 use crm_chat_network::peer::{Conversation, Peer};
 use crm_chat_network::{
-    vocabulary, BrowserIdentity, Contacts, LiveLocations, Locations, LoginInput, LoginMethod,
+    vocabulary, BrowserIdentity, Contacts, Keys, LiveLocations, Locations, LoginInput, LoginMethod,
     Network, WindowLogin,
 };
 use serde_json::{json, Value};
@@ -986,6 +986,36 @@ async fn a_push_to_an_fcm_token_is_recorded_for_it() {
         pushes.last().and_then(|push| push.endpoint.as_deref()),
         Some("fcm:tok")
     );
+}
+
+#[tokio::test]
+async fn a_pasted_session_logs_in_or_says_what_is_wrong() {
+    let network = mock("paste");
+    network.reset(&Setup {
+        logged_out: true,
+        ..Setup::default()
+    });
+    fast(&network);
+    let paste = async |id: &str, text: &str| {
+        let keys = Keys(vec![text.to_owned(), "Europe/Kyiv".into()]);
+        network.begin_login(id, LoginMethod::Keys { keys }).await
+    };
+    let missing = paste("p", r#"{"mock_session":"live"}"#).await;
+    let missing = missing.expect_err("no user").to_string();
+    assert!(missing.starts_with("Missing or expired: mock_user."), "{missing}");
+    let ended = paste("p", "mock_session=ended; mock_user=a").await;
+    let ended = ended.expect_err("refused").to_string();
+    assert!(ended.contains("did not accept this session"), "{ended}");
+    assert!(network.restore().await.expect("listed").is_empty());
+    for id in ["p", "again"] {
+        let step = paste(id, "mock_session=live; mock_user=a; other=1").await;
+        let Ok(AuthStep::Authorized { account }) = step else {
+            panic!("logged in");
+        };
+        // The second time the same account is renewed.
+        assert_eq!(account.id, "p");
+    }
+    assert_eq!(network.restore().await.expect("listed").len(), 1);
 }
 
 #[tokio::test]

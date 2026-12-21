@@ -11,6 +11,7 @@ use crm_chat_account_kit::{
     Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{Activity, MediaKind};
+use crm_chat_network::paste::Wanted;
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::{now, Session};
 use futures::StreamExt;
@@ -85,7 +86,7 @@ const WITH: [(&str, &str); 24] = [
 ];
 
 static FEATURES: Features = Features {
-    login: &[LoginKind::Window],
+    login: &[LoginKind::Window, LoginKind::Keys],
     // X takes voice messages only as videos, and no other files.
     sendable: &[MediaKind::Photo, MediaKind::Video, MediaKind::Animation],
     upload_limit: Some(UPLOAD_LIMIT),
@@ -134,6 +135,18 @@ impl Protocol for X {
             url: LOGIN_PAGE.to_owned(),
             cookie_sites: vec![COOKIE_SITE.to_owned()],
             storage: Vec::new(),
+        })
+    }
+
+    fn pasted(&self) -> Option<Wanted> {
+        let site = Url::parse(&self.sites.page).ok()?.host_str()?.to_owned();
+        Some(Wanted {
+            name: "X",
+            page: format!("{}/home", self.sites.page.trim_end_matches('/')),
+            site,
+            needed: &["auth_token", "ct0", "twid"],
+            also: &["kdt", "att", "guest_id", "lang"],
+            host_only: &[],
         })
     }
 

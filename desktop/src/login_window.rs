@@ -21,7 +21,12 @@ use tauri::Url;
 /// How long a window's page may take to answer a question.
 const ANSWER_WAIT: Duration = Duration::from_secs(5);
 
+/// Why a login is refused where another account was to log in again.
+pub(crate) const ANOTHER_ACCOUNT: &str =
+    "That is another account than the one to log in again. Use Add account for it.";
+
 /// A network's login.
+#[derive(Clone)]
 pub(crate) struct LoginPage {
     /// The window's label before the account's id. Contains `-login-`.
     pub label: &'static str,
@@ -56,6 +61,18 @@ impl LoginPage {
     #[cfg(any(target_os = "android", test))]
     pub(crate) fn asks_for_desktop_site(&self) -> bool {
         self.label != crate::trait_login::GOOGLE_MESSAGES.label
+    }
+
+    /// Whether the window, or a frame in its page, may load `url`: the two
+    /// are asked about alike. A frame may be another site's, as a captcha's
+    /// is. On Linux `login_browser.rs` holds the window itself to
+    /// [`LoginPage::allows`].
+    #[cfg(any(desktop, test))]
+    pub(crate) fn loads(&self, url: &Url) -> bool {
+        #[cfg(target_os = "linux")]
+        return crate::login_browser::loads(url);
+        #[cfg(not(target_os = "linux"))]
+        self.allows(url)
     }
 
     /// Whether a window is one of this network's logins.
@@ -105,10 +122,7 @@ impl LoginPage {
     pub(crate) fn is_for(&self, id: &str, user: &str) -> Result<(), String> {
         let all = FOR_USER.lock().unwrap_or_else(PoisonError::into_inner);
         match all.get(&self.label(id)) {
-            Some(expected) if expected != user => Err(
-                "That is another account than the one to log in again. Use Add account for it."
-                    .to_owned(),
-            ),
+            Some(expected) if expected != user => Err(ANOTHER_ACCOUNT.to_owned()),
             _ => Ok(()),
         }
     }
@@ -159,14 +173,11 @@ mod shell {
                 return Ok(());
             }
             let page: Url = login.page.parse().expect("a fixed URL parses");
-            // Cookies are set before the first request.
-            let first = if cookies.is_empty() {
-                page.clone()
-            } else {
-                "about:blank".parse().expect("a fixed URL parses")
-            };
+            // The window is set up, and has its cookies, before the first
+            // request.
+            let blank = "about:blank".parse().expect("a fixed URL parses");
             let window =
-                WebviewWindowBuilder::new(app, login.label(id), WebviewUrl::External(first))
+                WebviewWindowBuilder::new(app, login.label(id), WebviewUrl::External(blank))
                     .title(login.title)
                     .inner_size(480.0, 760.0)
                     .devtools(false)
@@ -174,8 +185,14 @@ mod shell {
                     .incognito(true)
                     .build()
                     .map_err(text)?;
-            if cookies.is_empty() {
-                return Ok(());
+            #[cfg(target_os = "linux")]
+            {
+                let shown = login.clone();
+                window
+                    .with_webview(move |webview| {
+                        crate::login_browser::prepare(&webview.inner(), move |url| shown.allows(url));
+                    })
+                    .map_err(text)?;
             }
             for cookie in cookies {
                 window.set_cookie(cookie).map_err(text)?;

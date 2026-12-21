@@ -5,6 +5,7 @@
 
 use std::sync::{Arc, OnceLock};
 
+use crm_chat_network::LoginMethod;
 use crm_chat_tiktok::page::Accounts;
 use tauri::Manager;
 
@@ -60,8 +61,16 @@ pub(crate) async fn tiktok_restore(
 pub(crate) async fn tiktok_begin_login(
     app: tauri::AppHandle,
     id: String,
+    method: Option<LoginMethod>,
 ) -> Result<crm_chat_core::AuthStep, String> {
-    on_heap(async move { begin(&app, &id) }).await
+    on_heap(async move {
+        let Some(LoginMethod::Keys { keys }) = method else {
+            return begin(&app, &id);
+        };
+        let page = &crate::tiktok_login::LOGIN;
+        crate::paste_login::begin(&app, &*accounts(&app)?, page, &id, keys, None).await
+    })
+    .await
 }
 
 #[tauri::command]

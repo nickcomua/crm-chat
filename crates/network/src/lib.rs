@@ -75,6 +75,7 @@ pub mod peer;
 pub mod renewal;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+pub mod paste;
 pub mod vocabulary;
 
 pub use capabilities::*;
