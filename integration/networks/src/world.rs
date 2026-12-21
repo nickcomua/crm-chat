@@ -244,6 +244,10 @@ pub struct World {
     pub before_media: HashSet<String>,
     pub found: Option<Vec<(String, Message)>>,
     pub found_chats: Option<Vec<FoundChat>>,
+    /// A's contacts ("A has the contacts …"), and what the network found of
+    /// them once asked.
+    pub contacts: Vec<crm_chat_core::Contact>,
+    pub contact_matches: Option<Vec<crm_chat_core::ContactMatch>>,
     pub translation: Option<String>,
     pub pages: Vec<Vec<Message>>,
     pub link: Option<std::result::Result<LinkTarget, String>>,
@@ -389,6 +393,8 @@ impl World {
             before_media: HashSet::new(),
             found: None,
             found_chats: None,
+            contacts: Vec::new(),
+            contact_matches: None,
             translation: None,
             pages: Vec::new(),
             link: None,

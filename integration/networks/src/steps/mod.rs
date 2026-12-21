@@ -20,6 +20,7 @@ use places::Sort;
 pub mod a;
 pub mod b;
 pub mod checks;
+pub mod contacts;
 pub mod features;
 pub mod login;
 pub mod places;
@@ -332,6 +333,14 @@ fn table() -> Vec<Binding> {
         bind!(
             "A sends the contact {text} with the number {text} to {chat}",
             places::a_sends_contact
+        ),
+        bind!(
+            "A has the contacts {text} with B's number and {text} with the number {text}",
+            contacts::a_has_contacts
+        ),
+        bind!(
+            "A lets the network look for its contacts",
+            contacts::a_lets_network_look
         ),
         bind!(
             "A schedules {text} in {chat} for {n} minutes from now",
@@ -1101,6 +1110,14 @@ fn table() -> Vec<Binding> {
             "A sees B's contact {text} with the number {text}",
             places::sees_contact,
             Side::A
+        ),
+        bind!(
+            "the contact {text} is found on the network as B",
+            contacts::found_as_b
+        ),
+        bind!(
+            "the contact {text} is not found on the network",
+            contacts::not_found
         ),
         bind!("A shares no live location", places::shares_nothing),
         bind!("the poll {text} shows {n} vote", features::poll_votes),
