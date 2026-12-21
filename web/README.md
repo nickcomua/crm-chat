@@ -18,6 +18,24 @@ npm install
 npm run dev
 ```
 
+## Reading and driving the app without a browser driver
+
+`@effect/ui-devtools` has an MCP server that reads the app's state and message
+log, and sends it messages. It needs an open page, but no Playwright:
+
+```bash
+CRM_CHAT_DEVTOOLS=1 npm run dev      # http://127.0.0.1:4774/mcp
+CRM_CHAT_DEVTOOLS=4811 npm run dev   # the same on another port
+```
+
+Tools: `get_state` (the Model), `list_entries`, `get_chain`, `get_message_schema`,
+`dispatch` (for example `{"_tag":"ClickedTheme"}` to instance 0), `wait`,
+`find_instances` (by CSS selector) and more; see
+`node_modules/@effect/ui-devtools/README.md`. It skips the DOM, so it does not
+prove that a button can be seen or clicked: keep the UI scenarios for that. The
+server has no token and shows the open account's chats to every local user, so
+it is off unless asked for, and never in a build.
+
 ## Learn More
 
 - [Effect Documentation](https://effect.website)
