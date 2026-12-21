@@ -78,6 +78,7 @@ pub fn chat(row: &mut Chat, conversation: &Value, me: &str, others: &[String]) {
         .map(|one| moment(text_of(one, "last_read_event_id")))
         .max();
     row.read_out = row.read_out.max(theirs.unwrap_or(0));
+    row.request = conversation["trusted"] == false;
     row.extra = json!({
         "asks": conversation["trusted"] == false,
         "closed": conversation["read_only"] == true,

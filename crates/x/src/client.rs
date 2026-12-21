@@ -10,7 +10,7 @@ use crm_chat_account_kit::{
     async_trait, files, Accounts, Client, DeleteScope, End, Features, Hub, Identity, OutFile,
     Outgoing, Protocol, Sent,
 };
-use crm_chat_core::{Activity, MediaKind};
+use crm_chat_core::{Activity, MediaKind, Person, PersonAction, PhotoPage, Relation};
 use crm_chat_network::paste::Wanted;
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::{now, Session};
@@ -94,10 +94,19 @@ static FEATURES: Features = Features {
     // X hides a message from this account only.
     delete: Some(DeleteScope::Me),
     typing: true,
-    mute: false,
+    // Notifications of the conversation are switched off at X.
+    mute: true,
     archive: false,
     read_receipts: true,
     delivery_receipts: false,
+    // For this account only, as X's "Delete conversation".
+    delete_chat: true,
+    // Strangers' conversations are X's message requests.
+    requests: true,
+    // Found by X's typeahead, followed and blocked as on their profile.
+    people: true,
+    // The picture someone has now, large: X keeps no earlier ones.
+    photos: true,
     ..Features::NONE
 };
 
@@ -231,6 +240,30 @@ fn with<'a>(more: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
 fn topics(chat: &str) -> String {
     format!("/dm_update/{chat},/dm_typing/{chat}")
 }
+
+fn user_key(id: &str) -> String {
+    format!("user/{id}")
+}
+
+/// The id X gives the conversation of two people.
+fn one_to_one(me: &str, other: &str) -> String {
+    let number = |id: &str| id.parse::<u64>().unwrap_or(0);
+    if number(me) <= number(other) {
+        format!("{me}-{other}")
+    } else {
+        format!("{other}-{me}")
+    }
+}
+
+/// What X's web client sends with a change of who is followed or blocked.
+const RELATED: [(&str, &str); 6] = [
+    ("include_profile_interstitial_type", "1"),
+    ("include_blocking", "1"),
+    ("include_blocked_by", "1"),
+    ("include_followed_by", "1"),
+    ("include_can_dm", "1"),
+    ("skip_status", "1"),
+];
 
 impl Online {
     // The connection.
@@ -508,12 +541,85 @@ impl Online {
         row.is_some_and(|row| row.extra[key] == true)
     }
 
+    // People.
+
+    /// Keeps what X said of someone, for their profile.
+    fn know(&self, id: &str, user: &Value) -> Result<()> {
+        if id.is_empty() || !user.is_object() {
+            return Ok(());
+        }
+        self.hub.keep(&user_key(id), &user.to_string())
+    }
+
+    fn known(&self, id: &str) -> Option<Value> {
+        let kept = self.hub.kept(&user_key(id))?;
+        serde_json::from_str(&kept).ok()
+    }
+
+    /// Someone as X last told of them.
+    fn someone(&self, user: &Value) -> Result<Person> {
+        let id = match text_of(user, "id_str") {
+            "" => user["id"]
+                .as_u64()
+                .map(|id| id.to_string())
+                .unwrap_or_default(),
+            id => id.to_owned(),
+        };
+        let picture = text_of(user, "profile_image_url_https");
+        let photo = if picture.is_empty() {
+            None
+        } else {
+            let source = json!({ "url": convert::picture(picture) });
+            Some(
+                self.hub
+                    .file(&format!("person/{id}"), "photo.jpg", &source)?,
+            )
+        };
+        let relation = if id == self.hub.me() {
+            Relation::Me
+        } else if user["blocking"] == true {
+            Relation::Blocked
+        } else if user["following"] == true {
+            Relation::Following
+        } else if user["follow_request_sent"] == true {
+            Relation::Asked
+        } else {
+            Relation::None
+        };
+        let actions = match relation {
+            Relation::Me => Vec::new(),
+            Relation::Blocked => vec![PersonAction::Unblock],
+            Relation::Following => vec![PersonAction::Unfollow, PersonAction::Block],
+            Relation::Asked => vec![PersonAction::Cancel, PersonAction::Block],
+            _ => vec![PersonAction::Follow, PersonAction::Block],
+        };
+        let chat = one_to_one(self.hub.me(), &id);
+        let screen = text_of(user, "screen_name");
+        Ok(Person {
+            name: convert::name_of(user).to_owned(),
+            username: screen.to_owned(),
+            bio: text_of(user, "description").to_owned(),
+            photo,
+            link: if screen.is_empty() {
+                String::new()
+            } else {
+                format!("https://x.com/{screen}")
+            },
+            relation,
+            actions,
+            chat_id: self.hub.find_chat(&chat)?.map(|_| chat),
+            private: user["protected"] == true,
+            user: id,
+            ..Person::default()
+        })
+    }
     // What X tells.
 
     /// Keeps people, conversations and what happened in them.
     async fn take(&self, news: &Value, new: bool) -> Result<(), Failed> {
         if let Some(users) = news["users"].as_object() {
             for (id, user) in users {
+                self.know(id, user)?;
                 self.hub.person(id, convert::name_of(user))?;
                 let picture = text_of(user, "profile_image_url_https");
                 if !picture.is_empty() {
@@ -584,6 +690,7 @@ impl Online {
         // The messages in it come as events, or when the chat is opened.
         for (id, user) in page["users"].as_object().into_iter().flatten() {
             self.hub.person(id, convert::name_of(user))?;
+            self.know(id, user)?;
         }
         for (id, conversation) in page["conversations"].as_object().into_iter().flatten() {
             self.list(id, conversation)?;
@@ -647,7 +754,10 @@ impl Online {
                 hub.chat(chat, |row| name.clone_into(&mut row.title))?;
             }
             "trust_conversation" if hub.find_chat(chat)?.is_some() => {
-                hub.chat(chat, |row| row.extra["asks"] = json!(false))?;
+                hub.chat(chat, |row| {
+                    row.extra["asks"] = json!(false);
+                    row.request = false;
+                })?;
             }
             "participants_leave" => {
                 let me = list_of(entry, "participants")
@@ -707,8 +817,10 @@ impl Online {
             self.web
                 .post(&format!("conversation/{chat}/accept"), &[])
                 .await?;
-            self.hub
-                .chat(chat, |row| row.extra["asks"] = json!(false))?;
+            self.hub.chat(chat, |row| {
+                row.extra["asks"] = json!(false);
+                row.request = false;
+            })?;
         }
         let mut body = json!({
             "conversation_id": chat,
@@ -835,6 +947,153 @@ impl Client for Online {
         let with = json!({ "conversationId": chat });
         self.done(self.web.change(TYPE.0, TYPE.1, with).await)
             .map(drop)
+    }
+
+    async fn set_muted(&self, chat: &str, muted: bool) -> Result<()> {
+        let path = if muted {
+            format!("conversation/{chat}/disable_notifications")
+        } else {
+            format!("conversation/{chat}/enable_notifications")
+        };
+        self.done(self.web.post(&path, &[]).await).map(drop)
+    }
+
+    /// X's "Delete conversation": gone for this account; the others keep it.
+    async fn delete_chat(&self, chat: &str, everyone: bool) -> Result<()> {
+        if everyone {
+            return Err(Error::new("X deletes a conversation for you only"));
+        }
+        let path = format!("conversation/{chat}/delete");
+        self.done(self.web.post(&path, &WITH).await).map(drop)
+    }
+
+    /// Accepting is X's "Accept"; turning down is its "Delete".
+    async fn answer_request(&self, chat: &str, accept: bool) -> Result<()> {
+        let path = if accept {
+            format!("conversation/{chat}/accept")
+        } else {
+            format!("conversation/{chat}/delete")
+        };
+        self.done(self.web.post(&path, &[]).await)?;
+        if accept {
+            self.hub.chat(chat, |row| {
+                row.extra["asks"] = json!(false);
+                row.request = false;
+            })?;
+        }
+        Ok(())
+    }
+
+    /// The people X's box for a new message suggests.
+    async fn find_people(&self, query: &str) -> Result<Vec<Person>> {
+        let asked = [
+            ("q", query),
+            ("src", "compose_message"),
+            ("result_type", "users"),
+        ];
+        let answer = self.done(self.web.get_api("search/typeahead", &asked).await)?;
+        let mut found = Vec::new();
+        for user in list_of(&answer, "users") {
+            let id = text_of(user, "id_str");
+            self.hub.person(id, convert::name_of(user))?;
+            // What the typeahead leaves out stays as X said it before.
+            let mut user = user.clone();
+            if let Some(Value::Object(old)) = self.known(id) {
+                for (key, value) in old {
+                    user.as_object_mut()
+                        .map(|user| user.entry(key).or_insert(value));
+                }
+            }
+            self.know(id, &user)?;
+            found.push(self.someone(&user)?);
+        }
+        Ok(found)
+    }
+
+    async fn person(&self, user: &str) -> Result<Person> {
+        let known = self
+            .known(user)
+            .ok_or_else(|| Error::new("X has not shown this person here yet"))?;
+        self.someone(&known)
+    }
+
+    async fn user_of_chat(&self, chat: &str) -> Result<Option<String>> {
+        let me = self.hub.me();
+        let row = self.hub.find_chat(chat)?;
+        if row.is_none_or(|row| row.group) {
+            return Ok(None);
+        }
+        Ok(chat.split('-').find(|one| *one != me).map(str::to_owned))
+    }
+
+    /// Follows, blocks and the rest, as on their profile.
+    async fn relate(&self, user: &str, action: PersonAction, _: &str) -> Result<Person> {
+        let path = match action {
+            PersonAction::Follow => "friendships/create",
+            PersonAction::Unfollow => "friendships/destroy",
+            PersonAction::Cancel => "friendships/cancel",
+            PersonAction::Block => "blocks/create",
+            PersonAction::Unblock => "blocks/destroy",
+            _ => return Err(Error::new("X has no such thing to do about someone")),
+        };
+        let mut fields = RELATED.to_vec();
+        fields.push(("user_id", user));
+        let answer = self.done(self.web.post_api(path, &fields).await)?;
+        let mut known = self.known(user).unwrap_or_else(|| answer.clone());
+        if let (Value::Object(known), Value::Object(answer)) = (&mut known, &answer) {
+            known.extend(answer.clone());
+        }
+        // X answers with the person as they were before.
+        let private = known["protected"] == true;
+        let flags = match action {
+            PersonAction::Follow => (!private, private, false),
+            PersonAction::Block => (false, false, true),
+            _ => (false, false, false),
+        };
+        known["following"] = json!(flags.0);
+        known["follow_request_sent"] = json!(flags.1);
+        known["blocking"] = json!(flags.2);
+        self.know(user, &known)?;
+        self.someone(&known)
+    }
+
+    /// The chat with someone: X makes it with the first message, under the
+    /// id it gives every conversation of two.
+    async fn person_chat(&self, user: &str) -> Result<String> {
+        let chat = one_to_one(self.hub.me(), user);
+        if self.hub.find_chat(&chat)?.is_some() {
+            return Ok(chat);
+        }
+        let name = self.hub.name_of(user);
+        let photo = self.hub.find_file(&format!("person/{user}"))?;
+        self.hub.chat(&chat, |row| {
+            row.title = name.unwrap_or_else(|| "Someone on X".to_owned());
+            row.photo = photo;
+            row.quiet = true;
+        })?;
+        Ok(chat)
+    }
+
+    /// The picture someone has now, at the size X keeps it.
+    async fn profile_photos(&self, user: &str, from: Option<&str>) -> Result<PhotoPage> {
+        let picture = self
+            .known(user)
+            .map(|known| text_of(&known, "profile_image_url_https").to_owned())
+            .unwrap_or_default();
+        // X's egg is no photo.
+        if from.is_some() || picture.is_empty() || picture.contains("default_profile") {
+            return Ok(PhotoPage::default());
+        }
+        let url = picture.replace("_normal.", ".");
+        let name = url.rsplit('/').next().unwrap_or_default();
+        let key = format!("photo/{user}/{name}");
+        let photo = self
+            .hub
+            .photo_of(user, &key, &json!({ "url": url }), (0, 0))?;
+        Ok(PhotoPage {
+            photos: vec![photo],
+            next: None,
+        })
     }
 
     async fn history(&self, chat: &str, before: Option<&Message>) -> Result<bool> {

@@ -347,7 +347,14 @@ impl Fake {
     fn call(&self, ask: &Ask, with: &Fields, body: &Value) -> Option<Value> {
         let path = ask.path.strip_prefix("/i/api/1.1/dm/").unwrap_or(&ask.path);
         if let Some(rest) = path.strip_prefix("conversation/") {
-            if rest.ends_with("/accept.json") || rest.ends_with("/mark_read.json") {
+            let done = [
+                "/accept.json",
+                "/mark_read.json",
+                "/delete.json",
+                "/disable_notifications.json",
+                "/enable_notifications.json",
+            ];
+            if done.iter().any(|end| rest.ends_with(end)) {
                 return Some(Value::Null);
             }
             return Some(self.conversation(rest.strip_suffix(".json")?, with));
@@ -418,6 +425,18 @@ impl Fake {
                 _ => json!({ "processing_info": { "state": "succeeded" } }),
             },
             "/1.1/live_pipeline/update_subscriptions" | "/1.1/account/logout.json" => json!({}),
+            "/i/api/1.1/search/typeahead.json" => {
+                let mut bob = users()[BOB].clone();
+                bob["profile_image_url_https"] = json!("https://pbs.example/bob_normal.jpg");
+                bob["protected"] = json!(true);
+                json!({ "users": [bob], "num_results": 1 })
+            }
+            path if path.starts_with("/i/api/1.1/friendships/")
+                || path.starts_with("/i/api/1.1/blocks/") =>
+            {
+                let id = with.get("user_id")?;
+                users()[id.as_str()].clone()
+            }
             path if path.ends_with("/GetInitialXChatPageQuery") => {
                 json!({ "data": { "get_initial_chat_page": { "items": self.world().locked } } })
             }

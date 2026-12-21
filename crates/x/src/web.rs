@@ -270,13 +270,22 @@ impl Web {
 
     /// Asks the older message API: `/i/api/1.1/dm/<path>.json`.
     pub async fn get(&self, path: &str, with: &[(&str, &str)]) -> Result<Value, Failed> {
-        let path = format!("/i/api/1.1/dm/{path}.json");
+        self.get_api(&format!("dm/{path}"), with).await
+    }
+
+    pub async fn post(&self, path: &str, fields: &[(&str, &str)]) -> Result<Value, Failed> {
+        self.post_api(&format!("dm/{path}"), fields).await
+    }
+
+    /// Asks the older API: `/i/api/1.1/<path>.json`.
+    pub async fn get_api(&self, path: &str, with: &[(&str, &str)]) -> Result<Value, Failed> {
+        let path = format!("/i/api/1.1/{path}.json");
         let ask = self.call(Ask::get(Self::url(&self.sites.page, &path, with)?), "*/*");
         Self::read(self.send(&path, ask).await?).await
     }
 
-    pub async fn post(&self, path: &str, fields: &[(&str, &str)]) -> Result<Value, Failed> {
-        let path = format!("/i/api/1.1/dm/{path}.json");
+    pub async fn post_api(&self, path: &str, fields: &[(&str, &str)]) -> Result<Value, Failed> {
+        let path = format!("/i/api/1.1/{path}.json");
         let url = Self::url(&self.sites.page, &path, &[])?;
         let ask = self
             .call(Ask::post(url, form(fields)), "*/*")
