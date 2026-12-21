@@ -309,13 +309,12 @@ async fn a_refused_login_is_made_sure_of_with_one_full_reload() {
     server.asked();
 
     // Only the gateway's: with a fresh page Instagram takes the login.
-    server.refuse_gateway(true);
+    server.refuse_gateway_until_page();
     server.hang_up();
     until("a full reload", async || {
         server.asked().iter().any(|what| what == "page")
     })
     .await;
-    server.refuse_gateway(false);
     ready(&accounts).await;
     accounts.messages("acc", "acc:1000", None).await.unwrap();
     server.asked();

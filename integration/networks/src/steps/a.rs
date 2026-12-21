@@ -13,7 +13,7 @@ use crm_chat_network::Network;
 use super::{gap, Args};
 use crate::eventually;
 use crate::sentence::{ChatRef, Kind, MsgRef, Named, Side};
-use crate::world::{generated_media, peer, World, DEFAULT};
+use crate::world::{generated_media, peer, topic_id, World, DEFAULT};
 
 /// Above this many bytes, a file goes up in parts.
 const INLINE: usize = 4 * 1024 * 1024;
@@ -112,6 +112,30 @@ async fn fresh(w: &World, row: &crm_chat_core::ChatPreview) -> Result<()> {
     Ok(())
 }
 
+/// Reads what earlier runs left unread in a forum's topics, whose counts
+/// are their own.
+async fn fresh_topics(w: &World, forum: &str) -> Result<()> {
+    let Some(forums) = w.a.forums() else {
+        return Ok(());
+    };
+    for topic in forums.forum_topics(&w.aid, forum, None).await?.topics {
+        if topic.unread == 0 {
+            continue;
+        }
+        let id = topic_id(w.a.as_ref(), &w.aid, forum, &topic.info.name).await?;
+        let history = w.history(&id).await?;
+        w.a.mark_read(&w.aid, &id, &incoming(&history)).await?;
+    }
+    eventually!(Duration::from_secs(10), {
+        let topics = forums.forum_topics(&w.aid, forum, None).await?.topics;
+        ensure!(
+            topics.iter().all(|topic| topic.unread == 0),
+            "a topic of the forum still shows unread messages"
+        );
+        Ok(())
+    })
+}
+
 pub async fn in_group(w: &mut World, a: Args, forum: bool) -> Result<()> {
     if !w.online {
         w.come_online(false).await?;
@@ -140,6 +164,9 @@ pub async fn in_group(w: &mut World, a: Args, forum: bool) -> Result<()> {
     })?;
     ensure!(!forum || row.forum, "{title:?} is not a forum");
     fresh(w, &row).await?;
+    if forum {
+        fresh_topics(w, &row.id).await?;
+    }
     // The scenario uses this group: it is no background chat, even if an
     // earlier scenario left it unread when A came online.
     if let Some(background) = w.background.as_mut() {

@@ -1060,24 +1060,25 @@ pub async fn receives(w: &mut World, a: Args, what: Received) -> Result<()> {
 
 pub async fn downloads_whole(w: &mut World, a: Args) -> Result<()> {
     let message = a.msg(0)?;
-    let (_, found) = eventually!(a.bound(), { w.find(&message).await })?;
-    let media = found
-        .media
-        .clone()
-        .ok_or_else(|| anyhow!("it has no file"))?;
-    let sent = w
-        .sent_bytes
-        .iter()
-        .find(|((side, kind), _)| *side == Side::B && kind.media() == media.kind)
-        .map(|(_, bytes)| bytes.clone())
-        .ok_or_else(|| anyhow!("B sent no {:?} in this scenario", media.kind))?;
-    let path = crate::world::within(CONNECT * 5, "the download", async {
-        Ok(w.a.file_path(&w.aid, media.file_id).await?)
+    // Looked up anew until it matches: until B's file arrives, the last one
+    // in the chat may be an earlier run's.
+    eventually!(a.bound(), {
+        let (_, found) = w.find(&message).await?;
+        let media = found.media.clone().ok_or_else(|| anyhow!("it has no file"))?;
+        let sent = w
+            .sent_bytes
+            .iter()
+            .find(|((side, kind), _)| *side == Side::B && kind.media() == media.kind)
+            .map(|(_, bytes)| bytes.clone())
+            .ok_or_else(|| anyhow!("B sent no {:?} in this scenario", media.kind))?;
+        let path = crate::world::within(CONNECT * 5, "the download", async {
+            Ok(w.a.file_path(&w.aid, media.file_id).await?)
+        })
+        .await?;
+        let bytes = tokio::fs::read(&path).await?;
+        same_file(w.a.as_ref(), media.kind, &bytes, &sent)
+            .map_err(|error| anyhow!("A's download: {error}"))
     })
-    .await?;
-    let bytes = tokio::fs::read(&path).await?;
-    same_file(w.a.as_ref(), media.kind, &bytes, &sent)
-        .map_err(|error| anyhow!("A's download: {error}"))
 }
 
 pub async fn caption(w: &mut World, a: Args) -> Result<()> {

@@ -151,6 +151,8 @@ struct World {
     query: Option<Instead>,
     /// The gateway refuses the login.
     refuse_gateway: bool,
+    /// Until the page is asked for: with a fresh one it takes the login.
+    page_mends_login: bool,
     asked: Vec<String>,
 }
 
@@ -245,6 +247,7 @@ impl Instagram {
                 page: None,
                 query: None,
                 refuse_gateway: false,
+                page_mends_login: false,
                 asked: Vec::new(),
             })),
             wake: broadcast::channel(256).0,
@@ -400,6 +403,13 @@ impl Instagram {
         self.world().refuse_gateway = refuse;
     }
 
+    /// The gateway refuses the login until the page is loaded anew.
+    pub fn refuse_gateway_until_page(&self) {
+        let mut world = self.world();
+        world.refuse_gateway = true;
+        world.page_mends_login = true;
+    }
+
     async fn serve(&self, mut stream: TcpStream) {
         let mut start = [0u8; 8];
         while stream.peek(&mut start).await.unwrap_or(0) < start.len() {
@@ -428,6 +438,9 @@ impl Instagram {
         let path = head.split(' ').nth(1).unwrap_or_default();
         if path == "/direct/inbox/" {
             world.asked.push("page".into());
+            if std::mem::take(&mut world.page_mends_login) {
+                world.refuse_gateway = false;
+            }
             return match &world.page {
                 Some(other) => instead(other),
                 None => (200, String::new(), HTML.to_owned()),
@@ -529,6 +542,10 @@ impl Instagram {
         if refused {
             // Frame kind 4: the login is refused.
             let _ = ws.send(WsMessage::binary(vec![4u8, 0, 0, 0, 0, 0])).await;
+            // What the client sent is read first: closing over it resets the
+            // connection, which can take the refusal with it.
+            let _ = ws.close(None).await;
+            while let Some(Ok(_)) = ws.next().await {}
             return;
         }
         if ws.send(data(0, &first)).await.is_err() {

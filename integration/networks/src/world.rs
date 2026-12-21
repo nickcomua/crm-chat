@@ -897,7 +897,7 @@ impl World {
 
 /// A forum topic's chat id: `<forum>~t<topic>` (`crates/telegram`'s
 /// threads).
-async fn topic_id(network: &dyn Network, id: &str, forum: &str, topic: &str) -> Result<String> {
+pub async fn topic_id(network: &dyn Network, id: &str, forum: &str, topic: &str) -> Result<String> {
     let forums = network
         .forums()
         .ok_or_else(|| anyhow!("the network has no forums"))?;
