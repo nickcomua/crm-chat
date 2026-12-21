@@ -17,6 +17,7 @@ import {
   initialModel,
 } from './main'
 import { RecordButton } from './recordButton'
+import { settleStartLoads } from './startLoads'
 import { AuthResult } from './telegram'
 
 const nth = (locator: Locator.Locator, index: number): Locator.Locator =>
@@ -72,6 +73,7 @@ test('phone login requests 2FA then loads distinct chat types', () => {
         }),
       )
       .resolve(Refresh, Message.SucceededRefresh({ account }))
+      .pipe(settleStartLoads)
       .expect(HtmlLocator.role('region', { name: 'Telegram login' }))
       .toBeAbsent()
       .expect(HtmlLocator.role('listitem'))
@@ -184,6 +186,7 @@ test('invalid 2FA answers announce the error and allow another attempt', () => {
         }),
       )
       .resolve(Refresh, Message.SucceededRefresh({ account }))
+      .pipe(settleStartLoads)
       .expect(HtmlLocator.role('alert'))
       .toBeAbsent()
       .expect(HtmlLocator.role('region', { name: 'Telegram chats' }))
