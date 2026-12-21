@@ -58,6 +58,8 @@ struct Inner {
     /// Sync requests not answered yet, by request id: the database, and
     /// whether the request resumed from a cursor.
     pending_syncs: HashMap<u64, (i64, bool)>,
+    /// Texts on their way, by request id, and why the server refused them.
+    sends: HashMap<u64, Option<&'static str>>,
     synced: BTreeSet<i64>,
     /// The database synced on each stream not accepted yet.
     streams: HashMap<u16, i64>,
@@ -346,7 +348,7 @@ impl Mailbox {
         reply_to: Option<&str>,
     ) -> Result<Message, Error> {
         let otid = new_otid();
-        let bytes = {
+        let (request, bytes) = {
             let mut inner = self.lock();
             let requests = inner
                 .requests
@@ -371,7 +373,9 @@ impl Mailbox {
                     }),
                 },
             );
-            requests.tasks(&[task]).1
+            let (request, bytes) = requests.tasks(&[task]);
+            inner.sends.insert(request, None);
+            (request, bytes)
         };
         let stream = self.dgw.open(b"{}".to_vec());
         self.dgw.send(stream, bytes);
@@ -380,15 +384,25 @@ impl Mailbox {
                 let notified = self.changed.notified();
                 tokio::pin!(notified);
                 notified.as_mut().enable();
-                if let Some(message) = self.lock().sent(thread_key, &otid) {
-                    return message;
+                {
+                    let inner = self.lock();
+                    if let Some(message) = inner.sent(thread_key, &otid) {
+                        return Ok(message);
+                    }
+                    if let Some(Some(why)) = inner.sends.get(&request) {
+                        return Err(Error::Refused(why));
+                    }
                 }
                 notified.await;
             }
         };
         // Not tried again: the server may have it all the same.
-        tokio::time::timeout(SENT_WAIT, sent).await.map_err(|_| {
-            Error::Protocol("Messenger did not say that it has the message".to_owned())
+        let sent = tokio::time::timeout(SENT_WAIT, sent).await;
+        self.lock().sends.remove(&request);
+        sent.unwrap_or_else(|_| {
+            Err(Error::Protocol(
+                "Messenger did not say that it has the message".to_owned(),
+            ))
         })
     }
 
@@ -599,6 +613,22 @@ impl Inner {
             .rev()
             .find(|row| row.offline_threading_id.as_deref() == Some(otid))
             .map(|row| self.message(row))
+    }
+
+    /// The server's answer to a request, by the names of its calls. A
+    /// refused text is not sent back: this is the only word on it.
+    fn send_answered<'a>(&mut self, request: u64, calls: impl Iterator<Item = &'a str> + Clone) {
+        let Some(refused) = self.sends.get_mut(&request) else {
+            return;
+        };
+        let has = |name| calls.clone().any(|call| call == name);
+        if has("markOptimisticMessageFailed") {
+            *refused = Some(if has("cutoverHandleInvalidSendToOpen") {
+                "Messenger moved this chat to an end-to-end encrypted one. Write to the person there"
+            } else {
+                "Messenger did not take the message"
+            });
+        }
     }
 
     /// Marks a thread read up to the newest of these messages, and gives
@@ -985,6 +1015,9 @@ async fn pump(
                 let rows = crate::ls::sp::rows(&calls);
                 let out = {
                     let mut inner = mailbox.lock();
+                    if let Some(id) = response.request_id {
+                        inner.send_answered(id, calls.iter().map(|call| call.name.as_str()));
+                    }
                     let answered = response
                         .request_id
                         .and_then(|id| inner.pending_syncs.remove(&id));
@@ -1198,6 +1231,27 @@ mod tests {
         let sent = inner.sent(500, &otid).expect("it came back");
         assert_eq!((sent.id.as_str(), sent.outgoing), ("mid.1", true));
         assert!(inner.sent(500, "1").is_none());
+    }
+
+    #[test]
+    fn a_refused_text_says_why() {
+        let mut inner = inner();
+        inner.sends.insert(5, None);
+        inner.sends.insert(6, None);
+        inner.send_answered(4, ["markOptimisticMessageFailed"].into_iter());
+        inner.send_answered(6, ["taskExists", "removeTask"].into_iter());
+        assert!(inner.sends.values().all(Option::is_none));
+        inner.send_answered(6, ["markOptimisticMessageFailed"].into_iter());
+        assert_eq!(inner.sends[&6], Some("Messenger did not take the message"));
+        // As the server answered on 2026-12-21.
+        let moved = [
+            "taskExists",
+            "markOptimisticMessageFailed",
+            "cutoverHandleInvalidSendToOpen",
+            "removeTask",
+        ];
+        inner.send_answered(5, moved.into_iter());
+        assert!(inner.sends[&5].is_some_and(|why| why.contains("end-to-end encrypted")));
     }
 
     #[test]
