@@ -10,16 +10,18 @@ use crm_chat_core::Network;
 use crate::dispatch::{Make, Registry};
 
 /// Every network here, also those this build leaves out.
-const KIT: [Network; 3] = [Network::Signal, Network::GoogleMessages, Network::GoogleChat];
+const KIT: [Network; 3] = [
+    Network::Signal,
+    Network::GoogleMessages,
+    Network::GoogleChat,
+];
 
 pub(crate) fn registrations() -> Vec<Make> {
     vec![
         // Signal's library is AGPL-3.0: only in a build that asks for it.
         #[cfg(feature = "agpl-signal")]
         |data| std::sync::Arc::new(crm_chat_signal::accounts(data.join("signal"))),
-        |data| {
-            std::sync::Arc::new(crm_chat_gmessages::accounts(data.join("googlemessages")))
-        },
+        |data| std::sync::Arc::new(crm_chat_gmessages::accounts(data.join("googlemessages"))),
         |data| std::sync::Arc::new(crm_chat_gchat::accounts(data.join("googlechat"))),
     ]
 }

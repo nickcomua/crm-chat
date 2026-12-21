@@ -108,7 +108,8 @@ async fn text_goes_both_ways_with_replies_and_receipts() {
     let pair = pair().await;
     let sent = pair.send("hello").await;
     assert!(sent.outgoing && sent.sending.is_none());
-    pair.b_until(|all| all.iter().any(|m| m.text == "hello")).await;
+    pair.b_until(|all| all.iter().any(|m| m.text == "hello"))
+        .await;
     pair.receipt(Receipt::Delivered).await;
     pair.b.read(&DIRECT).await.expect("read");
     pair.receipt(Receipt::Read).await;
@@ -116,7 +117,10 @@ async fn text_goes_both_ways_with_replies_and_receipts() {
     pair.b.reply(&DIRECT, "hello", "hi").await.expect("replied");
     let all = pair.until(|all| all.len() == 2).await;
     let reply = all[1].reply.as_ref().expect("a reply");
-    assert_eq!((reply.message_id.as_str(), reply.text.as_str()), (sent.id.as_str(), "hello"));
+    assert_eq!(
+        (reply.message_id.as_str(), reply.text.as_str()),
+        (sent.id.as_str(), "hello")
+    );
     assert_eq!(reply.sender, "You");
     let row = &pair.a.chat_previews("a").await.unwrap()[0];
     assert_eq!((row.unread, row.text.as_str()), (1, "hi"));
@@ -133,7 +137,10 @@ async fn edits_deletes_and_reactions_reach_the_other_side() {
     pair.b.send(&DIRECT, "first").await.expect("sent");
     pair.b.send(&DIRECT, "second").await.expect("sent");
     pair.until(|all| all.len() == 2).await;
-    pair.b.edit(&DIRECT, "first", "fixed").await.expect("edited");
+    pair.b
+        .edit(&DIRECT, "first", "fixed")
+        .await
+        .expect("edited");
     let all = pair.until(|all| all[0].text == "fixed").await;
     assert!(all[0].edited);
     pair.a
@@ -144,8 +151,14 @@ async fn edits_deletes_and_reactions_reach_the_other_side() {
         .b_until(|all| all.iter().any(|m| !m.reactions.is_empty()))
         .await;
     let reaction = &seen[0].reactions[0];
-    assert_eq!((reaction.emoji.as_str(), reaction.count, reaction.chosen), ("👍", 1, false));
-    pair.b.delete(&DIRECT, "second", true).await.expect("deleted");
+    assert_eq!(
+        (reaction.emoji.as_str(), reaction.count, reaction.chosen),
+        ("👍", 1, false)
+    );
+    pair.b
+        .delete(&DIRECT, "second", true)
+        .await
+        .expect("deleted");
     pair.until(|all| all.len() == 1).await;
     // Only one's own can go for everyone.
     let refused = pair
@@ -176,17 +189,30 @@ async fn files_arrive_whole_inline_and_in_parts() {
             .await
             .expect("sent");
         let all = pair
-            .until(|all| all.last().is_some_and(|m| m.media.as_ref().is_some_and(|f| f.size == size)))
+            .until(|all| {
+                all.last()
+                    .is_some_and(|m| m.media.as_ref().is_some_and(|f| f.size == size))
+            })
             .await;
         let file = all.last().unwrap().media.clone().unwrap();
-        assert_eq!((file.mime.as_str(), file.caption.as_str()), ("application/pdf", "look"));
+        assert_eq!(
+            (file.mime.as_str(), file.caption.as_str()),
+            ("application/pdf", "look")
+        );
         let path = pair.a.file_path("a", file.file_id).await.expect("fetched");
         assert_eq!(std::fs::read(path).unwrap(), bytes);
     }
     // In parts, in order, then sent.
     let part = pair.a.upload_part("a", None, 0, "aGVs").await.unwrap();
-    pair.a.upload_part("a", Some(&part), 3, "bG8=").await.unwrap();
-    assert!(pair.a.upload_part("a", Some("../../x"), 0, "").await.is_err());
+    pair.a
+        .upload_part("a", Some(&part), 3, "bG8=")
+        .await
+        .unwrap();
+    assert!(pair
+        .a
+        .upload_part("a", Some("../../x"), 0, "")
+        .await
+        .is_err());
     let upload = serde_json::from_value(
         serde_json::json!({"kind": "document", "name": "n.txt", "part": part}),
     )
@@ -201,7 +227,10 @@ async fn a_refused_message_stays_and_can_be_sent_again() {
     let pair = pair().await;
     pair.server.refuse(true);
     let failed = pair.send("again").await;
-    assert!(matches!(failed.sending, Some(Sending::Failed { retry: true, .. })));
+    assert!(matches!(
+        failed.sending,
+        Some(Sending::Failed { retry: true, .. })
+    ));
     let resend = pair.a.resending().expect("resends");
     pair.server.refuse(false);
     resend
@@ -224,7 +253,8 @@ async fn what_came_while_away_is_caught_up_once() {
     pair.b.send(&DIRECT, "while away").await.expect("sent");
     pair.a.restore().await.expect("restored");
     ready(pair.a.as_ref(), "a").await;
-    pair.until(|all| all.iter().any(|m| m.text == "while away")).await;
+    pair.until(|all| all.iter().any(|m| m.text == "while away"))
+        .await;
     pair.server.drop_connection("a");
     let waited = pair.a.updates("a", false).await.unwrap();
     assert!(!waited.is_empty());
@@ -257,14 +287,21 @@ async fn history_pages_back_to_the_first_message() {
     let mut seen = Vec::new();
     let mut before: Option<String> = None;
     loop {
-        let page = pair.a.messages("a", "a:g", before.as_deref()).await.unwrap();
+        let page = pair
+            .a
+            .messages("a", "a:g", before.as_deref())
+            .await
+            .unwrap();
         let Some(first) = page.first() else { break };
         before = Some(first.id.clone());
         assert!(page[0].sender.as_ref().is_some_and(|s| s.name == "B"));
         seen.splice(0..0, page.into_iter().map(|m| m.text));
         assert!(seen.len() <= 75);
     }
-    assert_eq!(seen, (1..=75).map(|n| format!("old {n}")).collect::<Vec<_>>());
+    assert_eq!(
+        seen,
+        (1..=75).map(|n| format!("old {n}")).collect::<Vec<_>>()
+    );
     // Old messages are not news.
     assert!(!pair
         .a
@@ -280,7 +317,10 @@ async fn typing_shows_who() {
     let pair = pair().await;
     pair.a.updates("a", true).await.unwrap();
     let group = Conversation::Group("Test group".into());
-    pair.b.typing(&group, Activity::Typing).await.expect("typed");
+    pair.b
+        .typing(&group, Activity::Typing)
+        .await
+        .expect("typed");
     let events = pair.a.updates("a", false).await.unwrap();
     assert!(events.iter().any(|event| matches!(event,
         LiveEvent::Activity(activity) if activity.chat_id == "a:g" && activity.name == "B")));

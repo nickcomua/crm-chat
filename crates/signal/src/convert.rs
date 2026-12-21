@@ -77,7 +77,10 @@ pub enum Fact {
         entities: Vec<Entity>,
     },
     /// Everyone's copy of the author's message goes.
-    Deleted { author: Uuid, target: u64 },
+    Deleted {
+        author: Uuid,
+        target: u64,
+    },
     Reacted {
         who: Uuid,
         author: Uuid,
@@ -85,10 +88,17 @@ pub enum Fact {
         emoji: Option<String>,
     },
     /// This account's messages of these times reached someone, or were read.
-    Received { times: Vec<u64>, read: bool },
+    Received {
+        times: Vec<u64>,
+        read: bool,
+    },
     /// Another device of this account read these.
     ReadHere(Vec<(Uuid, u64)>),
-    Typing { place: Place, who: Uuid, on: bool },
+    Typing {
+        place: Place,
+        who: Uuid,
+        on: bool,
+    },
     /// Names, groups or settings changed: look at the store again.
     People,
 }
@@ -148,9 +158,7 @@ pub fn read(me: Uuid, content: &Content, name: &dyn Fn(Uuid) -> String) -> Vec<F
             }]
         }
         // Only another device of this account sends these.
-        ContentBody::SynchronizeMessage(sync) if sender == me => {
-            sync_facts(me, thread, sync, name)
-        }
+        ContentBody::SynchronizeMessage(sync) if sender == me => sync_facts(me, thread, sync, name),
         _ => Vec::new(),
     }
 }
@@ -166,12 +174,7 @@ fn sync_facts(
         return vec![Fact::ReadHere(
             sync.read
                 .iter()
-                .filter_map(|read| {
-                    Some((
-                        Uuid::from(read.parse_sender_aci()?),
-                        read.timestamp?,
-                    ))
-                })
+                .filter_map(|read| Some((Uuid::from(read.parse_sender_aci()?), read.timestamp?)))
                 .collect(),
         )];
     }
@@ -409,7 +412,8 @@ pub fn styled(
     mentions.sort_by_key(|(start, _, _)| std::cmp::Reverse(*start));
     for (start, end, who) in mentions {
         let shown: Vec<u16> = format!("@{}", name(who)).encode_utf16().collect();
-        let grown = i32::try_from(shown.len()).unwrap_or(0) - i32::try_from(end - start).unwrap_or(0);
+        let grown =
+            i32::try_from(shown.len()).unwrap_or(0) - i32::try_from(end - start).unwrap_or(0);
         let (from, to) = (
             i32::try_from(start).unwrap_or(0),
             i32::try_from(end).unwrap_or(0),
@@ -613,7 +617,10 @@ mod tests {
                 ..Default::default()
             },
         )));
-        let Fact::Message { message, thread, .. } = fact else {
+        let Fact::Message {
+            message, thread, ..
+        } = fact
+        else {
             panic!("a message")
         };
         assert!(message.outgoing);
@@ -727,7 +734,14 @@ mod tests {
                 group_id: None,
             },
         )));
-        assert!(matches!(typing, Fact::Typing { on: true, who: ANN, .. }));
+        assert!(matches!(
+            typing,
+            Fact::Typing {
+                on: true,
+                who: ANN,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -749,7 +763,9 @@ mod tests {
         assert_eq!((entities[1].offset, entities[1].length), (11, 4));
         assert_eq!(entities[1].kind, EntityKind::Bold);
         // A range past the end is not followed.
-        assert!(styled("hi", &[range(1, 9, bold)], &|_| String::new()).1.is_empty());
+        assert!(styled("hi", &[range(1, 9, bold)], &|_| String::new())
+            .1
+            .is_empty());
     }
 
     #[test]

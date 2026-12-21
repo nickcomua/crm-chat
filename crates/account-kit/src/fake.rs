@@ -109,7 +109,9 @@ impl Server {
 
     fn publish(&self, who: &str, chat: &str, wire: Wire) {
         let mut world = self.world();
-        world.log.push((who.to_owned(), chat.to_owned(), wire.clone()));
+        world
+            .log
+            .push((who.to_owned(), chat.to_owned(), wire.clone()));
         for online in world.online.values() {
             let _ = online.send(Wire::News);
         }

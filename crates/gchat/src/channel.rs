@@ -29,7 +29,10 @@ fn once() -> String {
 
 impl Channel {
     pub async fn register(web: &Web) -> Result<Self, Failed> {
-        let url = web.page("/u/0/webchannel/register", &[("ignore_compass_cookie", "1")])?;
+        let url = web.page(
+            "/u/0/webchannel/register",
+            &[("ignore_compass_cookie", "1")],
+        )?;
         let answer = web
             .send(Ask::get(url).header("content-type", "application/x-protobuf"))
             .await?;

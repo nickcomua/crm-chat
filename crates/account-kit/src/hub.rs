@@ -142,7 +142,10 @@ impl Hub {
         std::mem::swap(&mut events, &mut state.events);
         let cell = std::cell::RefCell::new(&mut *state);
         cell.borrow().store.begin()?;
-        let done = work(&Batch { hub: self, cell: &cell });
+        let done = work(&Batch {
+            hub: self,
+            cell: &cell,
+        });
         cell.borrow().store.end(done.is_ok())?;
         let made = std::mem::replace(&mut state.events, events);
         if done.is_ok() {
@@ -452,10 +455,7 @@ impl Hub {
             }
             _ => Receipt::None,
         };
-        let unread = state
-            .store
-            .unread(&chat.id, chat.read_in)?
-            .max(chat.unread);
+        let unread = state.store.unread(&chat.id, chat.read_in)?.max(chat.unread);
         Ok(core::ChatPreview {
             id: self.page_id(&chat.id),
             text: last.as_ref().map(Message::summary).unwrap_or_default(),
@@ -484,9 +484,7 @@ impl Hub {
     }
 
     pub(crate) fn shown(&self, state: &State, message: &Message) -> Result<core::Message> {
-        let name = |who: &str| -> Result<String> {
-            Ok(state.store.name(who)?.unwrap_or_default())
-        };
+        let name = |who: &str| -> Result<String> { Ok(state.store.name(who)?.unwrap_or_default()) };
         let reply = match &message.reply {
             None => None,
             Some(reply) => Some(self.shown_reply(state, &message.chat, reply)?),
@@ -628,7 +626,10 @@ impl Batch<'_> {
         let mut message = message;
         // The sent file is already on this device: its copy stays in use.
         if let (Some(sent), Some(media)) = (
-            temporary.as_ref().or(known.as_ref()).and_then(|m| m.media.as_ref()),
+            temporary
+                .as_ref()
+                .or(known.as_ref())
+                .and_then(|m| m.media.as_ref()),
             message.media.as_mut(),
         ) {
             *media = sent.clone();

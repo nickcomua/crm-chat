@@ -14,7 +14,9 @@ use tokio::task::JoinHandle;
 use crate::files::{self, failed, BASE64};
 use crate::hub::Hub;
 use crate::model::{Chat, Media, Message, Reply};
-use crate::protocol::{Client, DeleteScope, End, Identity, LoginDesk, OutFile, Outgoing, Protocol, Sent};
+use crate::protocol::{
+    Client, DeleteScope, End, Identity, LoginDesk, OutFile, Outgoing, Protocol, Sent,
+};
 
 /// Marks a directory as an account: its [`Identity`].
 pub const ACCOUNT_FILE: &str = "account.json";
@@ -459,11 +461,9 @@ impl<P: Protocol> Accounts<P> {
         if found.len() < PAGE && live.hub.kept(&ended).is_none() {
             let oldest = found.first().or(before.as_ref()).cloned();
             if oldest.is_some() {
-                let older = tokio::time::timeout(
-                    HISTORY_WAIT,
-                    live.client.history(chat, oldest.as_ref()),
-                )
-                .await;
+                let older =
+                    tokio::time::timeout(HISTORY_WAIT, live.client.history(chat, oldest.as_ref()))
+                        .await;
                 match older {
                     Ok(Ok(true)) => {}
                     Ok(Ok(false)) => live.hub.keep(&ended, "1")?,

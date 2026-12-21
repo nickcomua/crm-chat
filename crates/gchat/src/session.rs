@@ -269,7 +269,10 @@ mod tests {
     fn answers_renew_and_remove_cookies() {
         let chat = url("https://chat.google.com/u/0/api/x");
         let mut session = session(vec![cookie("SIDCC", ".google.com", "/")]);
-        session.take(&chat, "SIDCC=new; Domain=.google.com; Path=/; Secure; Max-Age=60");
+        session.take(
+            &chat,
+            "SIDCC=new; Domain=.google.com; Path=/; Secure; Max-Age=60",
+        );
         assert_eq!(session.header(&chat), "SIDCC=new");
         session.take(&chat, "OTHER=x; Domain=example.org");
         assert_eq!(session.header(&chat), "SIDCC=new");

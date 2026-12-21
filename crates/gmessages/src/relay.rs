@@ -91,7 +91,14 @@ pub fn uuid_of(mut bytes: [u8; 16]) -> String {
     bytes[6] = bytes[6] & 0x0f | 0x40;
     bytes[8] = bytes[8] & 0x3f | 0x80;
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    [&hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]].join("-")
+    [
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..],
+    ]
+    .join("-")
 }
 
 impl Relay {
@@ -520,7 +527,8 @@ fn version_in(name: &str) -> Option<wire::Version> {
         date[4..6].parse().ok()?,
         date[6..].parse().ok()?,
     );
-    let sound = (2024..2100).contains(&year) && (1..=12).contains(&month) && (1..=31).contains(&day);
+    let sound =
+        (2024..2100).contains(&year) && (1..=12).contains(&month) && (1..=31).contains(&day);
     sound.then(|| version(year, month, day))
 }
 

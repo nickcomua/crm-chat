@@ -7,7 +7,9 @@ use std::time::Duration;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use crm_chat_account_kit::Accounts;
-use crm_chat_core::{AuthStep, Connection, LiveEvent, MediaKind, Message, Receipt, SendOptions, Upload};
+use crm_chat_core::{
+    AuthStep, Connection, LiveEvent, MediaKind, Message, Receipt, SendOptions, Upload,
+};
 use crm_chat_network::{LoginMethod, Network};
 
 use crate::client::{GoogleMessages, Pace};
@@ -88,7 +90,11 @@ impl Setup {
         };
         self.fake.scan(&link);
         until("the pairing", || async {
-            matches!(self.network.poll("a").await, Ok(AuthStep::Authorized { .. })).then_some(())
+            matches!(
+                self.network.poll("a").await,
+                Ok(AuthStep::Authorized { .. })
+            )
+            .then_some(())
         })
         .await;
     }
@@ -128,7 +134,13 @@ impl Setup {
 
     async fn say(&self, chat: &str, words: &str, reply: Option<&str>) -> Message {
         self.network
-            .send_message("a", &format!("a:{chat}"), words, reply, &SendOptions::default())
+            .send_message(
+                "a",
+                &format!("a:{chat}"),
+                words,
+                reply,
+                &SendOptions::default(),
+            )
             .await
             .expect("sent")
     }
@@ -155,7 +167,10 @@ async fn a_scanned_code_pairs_and_the_chats_come() {
     let rows = setup.network.chat_previews("a").await.unwrap();
     let ann = rows.iter().find(|row| row.id == "a:7").expect("Ann's chat");
     assert_eq!(ann.unread, 1);
-    let old = rows.iter().find(|row| row.id == "a:8").expect("the archived");
+    let old = rows
+        .iter()
+        .find(|row| row.id == "a:8")
+        .expect("the archived");
     assert!(old.archived && !ann.archived);
     let all = setup.held("7", |all| all.len() == 2).await;
     assert!(all[0].outgoing && !all[1].outgoing);
@@ -192,7 +207,10 @@ async fn text_goes_out_once_and_its_receipts_come_back() {
             .held("7", |all| all.iter().all(|m| m.sending.is_none()))
             .await;
         assert_eq!(all.len(), 1, "one message, not its copy too");
-        assert_eq!((all[0].id.as_str(), all[0].text.as_str()), ("sent-0", "hello"));
+        assert_eq!(
+            (all[0].id.as_str(), all[0].text.as_str()),
+            ("sent-0", "hello")
+        );
         let asked: Vec<wire::SendMessage> = setup.fake.asked(Action::SendMessage);
         assert_eq!(asked[0].sim, Some(wire::Sim { kind: 2, number: 1 }));
 
@@ -221,12 +239,17 @@ async fn a_failure_on_the_phone_is_said() {
     let setup = Setup::paired(fake).await;
     setup.fake.refuse(true);
     let options = SendOptions::default();
-    let sent = setup.network.send_message("a", "a:7", "no", None, &options).await;
+    let sent = setup
+        .network
+        .send_message("a", "a:7", "no", None, &options)
+        .await;
     let text = format!("{sent:?}");
     assert!(text.contains("texting app"), "{text}");
     setup.fake.refuse(false);
     setup.say("7", "later", None).await;
-    setup.held("7", |all| all.iter().any(|m| m.id == "sent-0")).await;
+    setup
+        .held("7", |all| all.iter().any(|m| m.id == "sent-0"))
+        .await;
     let mut failed = setup.fake.texts().pop().unwrap();
     failed.status = Some(wire::Status {
         status: 8,
@@ -329,8 +352,16 @@ async fn reactions_reads_typing_and_deletes_reach_the_phone() {
     })
     .await;
 
-    setup.network.react("a", "a:7", "m1", "👍", true).await.unwrap();
-    setup.network.react("a", "a:7", "m1", "❤️", true).await.unwrap();
+    setup
+        .network
+        .react("a", "a:7", "m1", "👍", true)
+        .await
+        .unwrap();
+    setup
+        .network
+        .react("a", "a:7", "m1", "❤️", true)
+        .await
+        .unwrap();
     let asked: Vec<wire::React> = setup.fake.asked(Action::React);
     let kinds: Vec<(i32, i32)> = asked
         .iter()
@@ -361,7 +392,10 @@ async fn reactions_reads_typing_and_deletes_reach_the_phone() {
     assert!(asked[0].typing.as_ref().unwrap().typing);
 
     let deletes = setup.network.deletes().expect("deletes");
-    deletes.delete_messages("a", "a:7", &ids, false).await.unwrap();
+    deletes
+        .delete_messages("a", "a:7", &ids, false)
+        .await
+        .unwrap();
     assert!(setup.messages("7").await.is_empty());
     let asked: Vec<wire::DeleteMessage> = setup.fake.asked(Action::DeleteMessage);
     assert_eq!(asked[0].message, "m1");
@@ -390,7 +424,13 @@ async fn history_pages_back_to_the_first_message() {
         ..with_ann("7")
     });
     for n in 1..=75 {
-        fake.had(text(&format!("m{n}"), "7", "2", n * 1000, &format!("old {n}")));
+        fake.had(text(
+            &format!("m{n}"),
+            "7",
+            "2",
+            n * 1000,
+            &format!("old {n}"),
+        ));
     }
     let setup = Setup::paired(fake).await;
     let mut seen: Vec<String> = Vec::new();
@@ -405,7 +445,10 @@ async fn history_pages_back_to_the_first_message() {
         before = Some(first.id.clone());
         seen.splice(0..0, page.into_iter().map(|message| message.text));
     }
-    assert_eq!(seen, (1..=75).map(|n| format!("old {n}")).collect::<Vec<_>>());
+    assert_eq!(
+        seen,
+        (1..=75).map(|n| format!("old {n}")).collect::<Vec<_>>()
+    );
 }
 
 #[tokio::test]

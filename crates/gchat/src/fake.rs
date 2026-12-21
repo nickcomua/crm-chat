@@ -336,8 +336,9 @@ impl Fake {
         match path.as_str() {
             "/u/0/webchannel/register" => answer(stream, 200, "", b"").await,
             "/u/0/webchannel/events" if ask.method == "POST" => {
-                let form: HashMap<String, String> =
-                    url::form_urlencoded::parse(&ask.body).into_owned().collect();
+                let form: HashMap<String, String> = url::form_urlencoded::parse(&ask.body)
+                    .into_owned()
+                    .collect();
                 assert_eq!(form["req0_data"], "[null,[1,null,1,null,1,true]]");
                 assert_eq!((form["count"].as_str(), form["ofs"].as_str()), ("1", "0"));
                 self.world().pinged = true;
@@ -468,7 +469,13 @@ impl Fake {
             }
             "create_topic" => {
                 let ask = wire::CreateTopic::decode(body).unwrap();
-                let made = self.make(ask.group.unwrap(), None, ask.text, ask.annotations, ask.local);
+                let made = self.make(
+                    ask.group.unwrap(),
+                    None,
+                    ask.text,
+                    ask.annotations,
+                    ask.local,
+                );
                 wire::CreatedTopic {
                     topic: Some(wire::Topic {
                         messages: vec![made],

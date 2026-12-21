@@ -363,7 +363,9 @@ impl Web {
                 .and_then(|to| url.join(to.to_str().ok()?).ok())
                 .ok_or_else(|| Failed::Other("Google Chat did not give the file".to_owned()))?;
         }
-        Err(Failed::Other("Google Chat did not give the file".to_owned()))
+        Err(Failed::Other(
+            "Google Chat did not give the file".to_owned(),
+        ))
     }
 
     pub fn file_url(&self, token: &str) -> Result<Url, Failed> {
@@ -393,7 +395,13 @@ fn with_query(url: &str, query: &[(&str, &str)]) -> Result<Url, Failed> {
 /// A file name as a header can carry it.
 fn header_text(name: &str) -> String {
     name.chars()
-        .map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_graphic() || c == ' ' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect()
 }
 
@@ -424,9 +432,8 @@ fn decode<A: Message + Default>(bytes: &[u8]) -> Result<A, Failed> {
     } else {
         BASE64.decode(text).unwrap_or_else(|_| bytes.to_vec())
     };
-    A::decode(&plain[..]).map_err(|_| {
-        Failed::Other("Google Chat gave an answer this app cannot read".to_owned())
-    })
+    A::decode(&plain[..])
+        .map_err(|_| Failed::Other("Google Chat gave an answer this app cannot read".to_owned()))
 }
 
 /// The request token among the values Google's page starts with.

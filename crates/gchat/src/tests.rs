@@ -142,7 +142,13 @@ impl Setup {
 
     async fn say(&self, chat: &str, words: &str, reply: Option<&str>) -> Message {
         self.network
-            .send_message("a", &format!("a:{chat}"), words, reply, &SendOptions::default())
+            .send_message(
+                "a",
+                &format!("a:{chat}"),
+                words,
+                reply,
+                &SendOptions::default(),
+            )
             .await
             .expect("sent")
     }
@@ -200,13 +206,18 @@ async fn the_chats_and_threads_come_and_the_login_is_kept() {
     let all = setup.held("space-2", |all| all.len() == 2).await;
     assert_eq!(all[0].sender.as_ref().unwrap().name, "Bob");
     let reply = all[1].reply.as_ref().expect("in the thread");
-    assert_eq!((reply.message_id.as_str(), reply.text.as_str()), ("t1", "What to plant?"));
+    assert_eq!(
+        (reply.message_id.as_str(), reply.text.as_str()),
+        ("t1", "What to plant?")
+    );
     let rows = setup.network.chat_previews("a").await.unwrap();
     assert!(rows.iter().all(|row| row.id != "a:space-3"));
 
     // The next start needs no login, and catches up.
     setup.network.close().await;
-    setup.fake.had(said("dm-1", "", "m3", "ann", 30, "still there?"));
+    setup
+        .fake
+        .had(said("dm-1", "", "m3", "ann", 30, "still there?"));
     let again = network(&setup.fake, &setup.root);
     assert_eq!(again.restore().await.unwrap().len(), 1);
     until("the missed message", || async {
@@ -238,12 +249,18 @@ async fn text_goes_out_once_and_replies_find_their_place() {
         assert_eq!(all.len(), 2, "one message, not its copy too");
         let asked: Vec<wire::CreateTopic> = setup.fake.asked("create_topic");
         let target = asked[0].info.clone().unwrap().reply.expect("quotes");
-        assert_eq!((target.id.unwrap().id.as_str(), target.at), ("m1", 10_000_000));
+        assert_eq!(
+            (target.id.unwrap().id.as_str(), target.at),
+            ("m1", 10_000_000)
+        );
         assert!(asked[0].history);
 
         setup.say("space-2", "Beans", Some("t1")).await;
         let asked: Vec<wire::CreateMessage> = setup.fake.asked("create_message");
-        assert_eq!(asked[0].parent, Some(wire::Parent::of(&group("space-2"), "t1")));
+        assert_eq!(
+            asked[0].parent,
+            Some(wire::Parent::of(&group("space-2"), "t1"))
+        );
     }
 }
 
@@ -282,7 +299,9 @@ async fn events_change_what_is_shown() {
         },
     ]);
     let all = setup
-        .held("dm-1", |all| all[1].text == "hello" && !all[0].reactions.is_empty())
+        .held("dm-1", |all| {
+            all[1].text == "hello" && !all[0].reactions.is_empty()
+        })
         .await;
     assert!(all[1].edited);
 
@@ -390,7 +409,10 @@ async fn files_go_both_ways() {
     let sent = setup.network.send_media("a", "a:dm-1", sent).await.unwrap();
     let made = setup.fake.last();
     let file = made.annotations[0].upload.clone().unwrap();
-    assert_eq!((made.text.as_str(), file.name.as_str()), ("read this", "mine.pdf"));
+    assert_eq!(
+        (made.text.as_str(), file.name.as_str()),
+        ("read this", "mine.pdf")
+    );
 
     // Its text changes; the file stays with it.
     let edits = setup.network.edits().expect("edits");
@@ -399,7 +421,10 @@ async fn files_go_both_ways() {
         .await
         .unwrap();
     let asked: Vec<wire::EditMessage> = setup.fake.asked("edit_message");
-    assert_eq!(asked[0].annotations[0].upload.as_ref().unwrap().token, file.token);
+    assert_eq!(
+        asked[0].annotations[0].upload.as_ref().unwrap().token,
+        file.token
+    );
 }
 
 #[tokio::test]
@@ -427,11 +452,17 @@ async fn reactions_reads_typing_and_deletes_reach_google() {
         ("🎉", wire::ADD),
         ("🎉", wire::REMOVE),
     ];
-    assert_eq!(asked, expected.map(|(emoji, kind)| (emoji.to_owned(), kind)));
+    assert_eq!(
+        asked,
+        expected.map(|(emoji, kind)| (emoji.to_owned(), kind))
+    );
 
     setup.fake.post(said("dm-1", "", "m3", "ann", 12, "three"));
     setup.held("dm-1", |all| all.len() == 3).await;
-    network.mark_read("a", "a:dm-1", &["m3".to_owned()]).await.unwrap();
+    network
+        .mark_read("a", "a:dm-1", &["m3".to_owned()])
+        .await
+        .unwrap();
     let asked: Vec<wire::MarkRead> = setup.fake.asked("mark_group_readstate");
     assert_eq!(asked[0].read, 12_000_000);
 
@@ -468,7 +499,9 @@ async fn it_goes_on_after_a_break_and_with_a_new_token() {
         let id = format!("m{forget}");
         // Posted while no channel is open: the list tells of it, or the next
         // event does.
-        setup.fake.had(said("dm-1", "", &id, "ann", 40 + i64::from(forget), "x"));
+        setup
+            .fake
+            .had(said("dm-1", "", &id, "ann", 40 + i64::from(forget), "x"));
         if forget {
             setup
                 .held("dm-1", |all| all.iter().any(|m| m.id == id))

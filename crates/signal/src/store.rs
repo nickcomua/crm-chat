@@ -1202,7 +1202,6 @@ impl SenderKeyStore for Keys {
 
 impl ProtocolStore for Keys {}
 
-
 #[cfg(test)]
 mod tests {
     use std::time::SystemTime;

@@ -303,7 +303,9 @@ impl Fake {
     pub fn asked<M: Message + Default>(&self, action: Action) -> Vec<M> {
         let world = self.world();
         let asked = world.asked.iter().filter(|(a, _)| *a == action as i32);
-        asked.map(|(_, body)| M::decode(&body[..]).unwrap()).collect()
+        asked
+            .map(|(_, body)| M::decode(&body[..]).unwrap())
+            .collect()
     }
 
     pub fn drop_poll(&self) {
@@ -432,10 +434,11 @@ impl Fake {
                 None
             } else {
                 world.poll = Some(sender);
-                let items: Vec<String> = [json!([null, null, null, [world.held.len()]]).to_string()]
-                    .into_iter()
-                    .chain(world.held.iter().map(|(_, item)| item.clone()))
-                    .collect();
+                let items: Vec<String> =
+                    [json!([null, null, null, [world.held.len()]]).to_string()]
+                        .into_iter()
+                        .chain(world.held.iter().map(|(_, item)| item.clone()))
+                        .collect();
                 Some(items.join(","))
             }
         };
