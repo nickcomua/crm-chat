@@ -27,6 +27,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 
@@ -317,6 +318,15 @@ class MainActivity : TauriActivity() {
       Pushes.syncNative(applicationContext)
     }
 
+    /**
+     * Opens the keyboard on the page's focused field (web/src/composerFocus.ts):
+     * a message was chosen to answer or edit.
+     */
+    @JavascriptInterface
+    fun showKeyboard() {
+      runOnUiThread { showKeyboard(KEYBOARD_TRIES) }
+    }
+
     /** Streamer mode: hides the app from screenshots and screen capture. */
     @JavascriptInterface
     fun setSecure(secure: Boolean) {
@@ -328,6 +338,26 @@ class MainActivity : TauriActivity() {
         }
       }
     }
+  }
+
+  /**
+   * The WebView opens the keyboard only for a focus Chromium counts as part
+   * of a tap, and the system ignores a request made before the page's field
+   * has reached the WebView's input connection (the renderer is another
+   * process). So: ask, look a moment later, and ask again a few times.
+   */
+  private fun showKeyboard(tries: Int) {
+    val view = page ?: return
+    if (tries <= 0 || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+      return
+    }
+    val insets = ViewCompat.getRootWindowInsets(view)
+    if (insets?.isVisible(WindowInsetsCompat.Type.ime()) == true) {
+      return
+    }
+    view.requestFocus()
+    WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.ime())
+    view.postDelayed({ showKeyboard(tries - 1) }, KEYBOARD_RETRY_MS)
   }
 
   /** Where `path` went in Downloads, or "" when it could not go. */
@@ -437,6 +467,9 @@ class MainActivity : TauriActivity() {
     // At most this many reloads of the page within the window. The times
     // outlive the activity, which each reload makes anew.
     private const val MAX_RESTARTS = 3
+
+    private const val KEYBOARD_TRIES = 5
+    private const val KEYBOARD_RETRY_MS = 120L
     private const val RESTART_WINDOW_MS = 60_000L
     private val restarts = ArrayDeque<Long>()
 

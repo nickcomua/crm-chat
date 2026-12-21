@@ -1671,6 +1671,9 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                             ...(model.draftTaken === 0
                                               ? {}
                                               : { taken: model.draftTaken }),
+                                            ...(model.composerFocus === 0
+                                              ? {}
+                                              : { focus: model.composerFocus }),
                                           }).pipe(
                                             Mount.map(event =>
                                               event.kind === 'send'

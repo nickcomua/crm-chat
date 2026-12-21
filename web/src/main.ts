@@ -206,6 +206,9 @@ export const Model = Schema.Struct({
   // even when the page's draft looks unchanged (typed and sent before the
   // page drew the typing, it went from '' to '' again).
   draftTaken: Schema.Number,
+  // Times the composer was asked to take the focus: a message was chosen to
+  // answer or edit (composerFocus.ts).
+  composerFocus: Schema.Number,
   maybeOpenChatId: Schema.Option(Schema.String),
   menuOpen: Schema.Boolean,
   headerMenuOpen: Schema.Boolean,
@@ -4622,6 +4625,7 @@ export const update = AppDef.update({
       messageMenu: Option.none(),
       editing: Option.none(),
       reply: Option.some({ chatId, messageId }),
+      composerFocus: asked => asked + 1,
     }),
   // A swipe on a message in the open chat.
   SwipedReply: ($, { messageId }) =>
@@ -4633,6 +4637,7 @@ export const update = AppDef.update({
               messageMenu: Option.none(),
               editing: Option.none(),
               reply: Option.some({ chatId, messageId }),
+              composerFocus: asked => asked + 1,
             })
           : $,
     }),
@@ -4646,6 +4651,7 @@ export const update = AppDef.update({
           messageMenu: Option.none(),
           reply: Option.none(),
           editing: Option.some({ chatId, messageId }),
+          composerFocus: asked => asked + 1,
           // Its formatting as markdown, so the edit keeps it.
           draft: markdownOf(line.text, line.entities),
         })
@@ -5606,6 +5612,7 @@ export const initialModel: Model = {
   query: '',
   draft: '',
   draftTaken: 0,
+  composerFocus: 0,
   maybeOpenChatId: Option.none(),
   menuOpen: false,
   headerMenuOpen: false,

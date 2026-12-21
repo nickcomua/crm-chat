@@ -234,7 +234,7 @@ test('the message field keeps its node while bars come and go', () => {
       kind: 'reply',
       messageId: '1048576',
     })
-    s.mounted(EmojiField({ text: '' }), { kind: 'input', text: 'sure' })
+    s.mounted(EmojiField({ text: '', focus: 1 }), { kind: 'input', text: 'sure' })
     s.click(HtmlLocator.role('button', { name: 'Send' }))
       // Sent, the field is empty: the record button is back.
       .expectMount(RecordButton({}))

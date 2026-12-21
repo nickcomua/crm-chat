@@ -491,6 +491,7 @@ export const uiOnly = [
     await w.entry('Schedule message').waitFor({ timeout: DEFAULT })
   }],
   [/^the message field has the focus$/u, async w => eventually(DEFAULT, () => fieldFocused(w), 'the field has the focus')],
+  [/^the phone's keyboard is open$/u, skipOn(['web', 'desktop'], 'only a phone has a keyboard on screen')],
   [/^the message field is empty$/u, async w => eventually(DEFAULT, async () => (await fieldText(w))?.trim() === '', 'the field is empty')],
   [/^the message field reads "([^"]*)"$/u, async (w, a) => eventually(DEFAULT, async () => (await fieldText(w)) === a.text(0), `the field reads ${a.text(0)}`)],
   [/^the message field shows "([^"]*)" as an image$/u, async (w, a) => eventually(DEFAULT, async () => (await w.page.locator(`[role=textbox][aria-label=Message] img[alt="${a.text(0)}"]`).count()) > 0, 'the emoji image')],

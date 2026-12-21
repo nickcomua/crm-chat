@@ -31,3 +31,16 @@ Feature: The composer
     Given B sends "answer me"
     When A chooses Reply on "answer me"
     Then the composer shows it is replying to B
+    And the message field has the focus
+
+  Scenario: Choosing Edit puts the typing in the message field
+    Given A sends "to change" to the chat with B
+    When A chooses Edit on "to change"
+    Then the message field has the focus
+
+  @shell:android
+  Scenario: Swiping a message to reply opens the keyboard
+    Given B sends "swipe me"
+    When A swipes left on "swipe me"
+    Then the message field has the focus
+    And the phone's keyboard is open
