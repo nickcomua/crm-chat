@@ -100,6 +100,8 @@ async fn main() -> ExitCode {
         "watch" => watch(&args, &dir).await,
         "react" => react(&args, &dir).await,
         "read" => read(&args, &dir).await,
+        "act" => act(&args, &dir).await,
+        "requests" => requests(&dir).await,
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -479,6 +481,49 @@ async fn read(args: &Args, dir: &Path) -> Result<()> {
     client.history(chat, None, 1).await?;
     client.mark_read(chat, message).await?;
     println!("ok");
+    Ok(())
+}
+
+/// `act CHAT mute|unmute|pin|unpin|unread|unmark|hide|edit MESSAGE TEXT|unsend
+/// MESSAGE`: one of the inbox's chat actions, then the chat's row as
+/// Instagram has it.
+async fn act(args: &Args, dir: &Path) -> Result<()> {
+    let (Some(chat), Some(action)) = (args.rest.first(), args.rest.get(1)) else {
+        return Err("usage: act CHAT ACTION [MESSAGE [TEXT]]".into());
+    };
+    let (client, _) = connected(dir).await?;
+    let message = || args.rest.get(2).map(String::as_str).ok_or("which message?");
+    match action.as_str() {
+        "mute" | "unmute" => client.mute(chat, action == "mute").await?,
+        "pin" | "unpin" => client.pin(chat, action == "pin").await?,
+        "unread" | "unmark" => client.mark_unread(chat, action == "unread").await?,
+        "hide" => client.hide_thread(chat).await?,
+        "edit" => {
+            let text = args
+                .rest
+                .get(3)
+                .ok_or("usage: act CHAT edit MESSAGE TEXT")?;
+            client.edit(chat, message()?, text).await?
+        }
+        "unsend" => client.unsend(chat, message()?).await?,
+        _ => return Err(format!("no action {action}").into()),
+    }
+    let page = client.chats(None, 20).await?;
+    match page.chats.iter().find(|row| &row.id == chat) {
+        Some(row) => println!(
+            "ok: muted {} pinned {} unread {}",
+            row.muted, row.pinned, row.unread
+        ),
+        None => println!("ok: not among the newest chats"),
+    }
+    Ok(())
+}
+
+/// `requests`: the message requests waiting, without opening them.
+async fn requests(dir: &Path) -> Result<()> {
+    let (client, _) = connected(dir).await?;
+    let requests = client.message_requests(15).await?;
+    println!("{} requests", requests.len());
     Ok(())
 }
 

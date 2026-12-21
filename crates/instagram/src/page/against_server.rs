@@ -385,3 +385,186 @@ async fn a_check_stops_every_request_until_it_is_done() {
     accounts.close().await;
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// The calls past the chat list and threads, by name, with their
+/// variables but the client-made ids.
+fn calls(server: &Instagram) -> Vec<(String, serde_json::Value)> {
+    server
+        .calls()
+        .into_iter()
+        .map(|(name, mut variables)| {
+            if let Some(map) = variables.as_object_mut() {
+                map.remove("offline_threading_id");
+            }
+            (name, variables)
+        })
+        .collect()
+}
+
+fn call(
+    operation: crate::meta::graphql::Operation,
+    variables: serde_json::Value,
+) -> (String, serde_json::Value) {
+    (operation.name.to_owned(), variables)
+}
+
+async fn row(accounts: &Accounts, chat: &str) -> Option<core::ChatPreview> {
+    accounts
+        .chat_previews("acc")
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id == format!("acc:{chat}"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chat_actions_are_the_web_inboxs_mutations() {
+    use crate::api::*;
+    use serde_json::json;
+    let (root, server) = (root(), Instagram::with_chats(3).await);
+    logged_in(&root);
+    let accounts = accounts(&root, &server);
+    accounts.restore().await.unwrap();
+    ready(&accounts).await;
+    calls(&server);
+
+    // Mute, pin and unpin: the row says so at once.
+    accounts.set_muted("acc", "acc:1000", true).await.unwrap();
+    accounts.set_pinned("acc", "acc:1001", true).await.unwrap();
+    assert!(row(&accounts, "1000").await.unwrap().muted);
+    assert!(row(&accounts, "1001").await.unwrap().pinned);
+    accounts.set_pinned("acc", "acc:1001", false).await.unwrap();
+    accounts.set_muted("acc", "acc:1000", false).await.unwrap();
+    assert_eq!(
+        calls(&server),
+        [
+            call(
+                MUTE_THREAD,
+                json!({"mute_seconds": -1, "thread_fbid": "1000"})
+            ),
+            call(PIN_THREAD, json!({"pin": true, "thread_fbid": "1001"})),
+            call(UNPIN_THREAD, json!({"pin": false, "thread_fbid": "1001"})),
+            call(
+                MUTE_THREAD,
+                json!({"mute_seconds": 0, "thread_fbid": "1000"})
+            ),
+        ]
+    );
+
+    // Mark unread, then read: the mark goes and the newest is seen.
+    accounts
+        .set_chat_read("acc", "acc:1002", false)
+        .await
+        .unwrap();
+    assert_eq!(unread(&accounts, "1002").await, 1);
+    accounts
+        .set_chat_read("acc", "acc:1002", true)
+        .await
+        .unwrap();
+    assert_eq!(unread(&accounts, "1002").await, 0);
+    let made = calls(&server);
+    assert_eq!(
+        made[..2],
+        [
+            call(MARK_UNREAD, json!({"marked": true, "thread_fbid": "1002"})),
+            call(MARK_UNREAD, json!({"marked": false, "thread_fbid": "1002"})),
+        ]
+    );
+    assert_eq!(made[2].0, MARK_READ.name);
+    assert_eq!(made[2].1["data"]["message_id"], "mid.2");
+
+    // Delete chat hides it here only.
+    let error = accounts.delete_chat("acc", "acc:1000", true).await;
+    assert!(error.unwrap_err().contains("for you alone"));
+    accounts
+        .delete_chat("acc", "acc:1000", false)
+        .await
+        .unwrap();
+    assert_eq!(
+        calls(&server),
+        [call(
+            HIDE_THREAD,
+            json!({"should_move_future_requests_to_spam": false, "thread_fbid": "1000"})
+        )]
+    );
+    assert!(row(&accounts, "1000").await.is_none());
+
+    // Edit: an old message is past the web's 15 minutes; a new one of
+    // this account's is edited.
+    server.now();
+    server.say("1001", "typo", true);
+    let shown = accounts.messages("acc", "acc:1001", None).await.unwrap();
+    let old = shown.iter().find(|m| !m.outgoing).unwrap().id.clone();
+    let mine = shown.iter().rfind(|m| m.outgoing).unwrap().id.clone();
+    let late = accounts.edit_message("acc", "acc:1001", &old, "x").await;
+    assert!(late.unwrap_err().contains("15 minutes"));
+    let edited = accounts
+        .edit_message("acc", "acc:1001", &mine, "fixed")
+        .await
+        .unwrap();
+    assert_eq!(
+        (edited.id.as_str(), edited.text.as_str()),
+        (mine.as_str(), "fixed")
+    );
+    assert!(edited.edited);
+    assert_eq!(server.texts("1001"), ["hello", "fixed"]);
+
+    // Unsend: for everyone, by the thread's legacy id.
+    let alone = accounts
+        .delete_messages("acc", "acc:1001", std::slice::from_ref(&mine), false)
+        .await;
+    assert!(alone.is_err());
+    accounts
+        .delete_messages("acc", "acc:1001", std::slice::from_ref(&mine), true)
+        .await
+        .unwrap();
+    assert_eq!(server.texts("1001"), ["hello"]);
+    let made = calls(&server);
+    assert_eq!(
+        made,
+        [
+            call(
+                EDIT_MESSAGE,
+                json!({"body": {"sensitive_string_value": "fixed"},
+                    "target_message_id": mine, "thread_id": "1001"})
+            ),
+            call(
+                UNSEND_MESSAGE,
+                json!({"message_id": mine, "send_data": {"thread_id": "legacy-1001"}})
+            ),
+        ]
+    );
+
+    // Requests: one accepted joins the list, one turned down goes.
+    server.request("2000", "hi there");
+    server.request("2001", "buy this");
+    let requests = accounts.message_requests("acc").await.unwrap();
+    let ids: Vec<&str> = requests.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(ids, ["acc:2000", "acc:2001"]);
+    assert!(row(&accounts, "2000").await.is_none());
+    accounts
+        .answer_request("acc", "acc:2000", true)
+        .await
+        .unwrap();
+    accounts
+        .answer_request("acc", "acc:2001", false)
+        .await
+        .unwrap();
+    assert!(row(&accounts, "2000").await.is_some());
+    assert!(accounts.message_requests("acc").await.unwrap().is_empty());
+    assert_eq!(
+        calls(&server),
+        [
+            call(
+                ACCEPT_REQUEST,
+                json!({"ig_inbox_folder": null, "thread_fbid": "2000"})
+            ),
+            call(
+                DELETE_REQUESTS,
+                json!({"should_move_future_requests_to_spam": false, "thread_fbids": ["2001"]})
+            ),
+        ]
+    );
+    accounts.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}

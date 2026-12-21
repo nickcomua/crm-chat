@@ -65,6 +65,53 @@ pub const LEAVE_THREAD: Operation = Operation {
     name: "useIGDLeaveChatMutation",
     doc_id: "27243106098639056",
 };
+/// Hides a thread from this account's lists ("Delete chat"): the others
+/// keep it, and a new message brings it back. This and the operations
+/// below are the web client's of 2026-12-21.
+pub const HIDE_THREAD: Operation = Operation {
+    name: "IGDInboxInfoDeleteThreadDialogOffMsysMutation",
+    doc_id: "40587236357587872",
+};
+/// Mutes or unmutes a thread's notifications.
+pub const MUTE_THREAD: Operation = Operation {
+    name: "useIGDMuteThreadMutation",
+    doc_id: "27113115288379422",
+};
+pub const PIN_THREAD: Operation = Operation {
+    name: "useIGDPinThreadMutation",
+    doc_id: "26491513390471063",
+};
+pub const UNPIN_THREAD: Operation = Operation {
+    name: "useIGDUnpinThreadMutation",
+    doc_id: "26719492947719993",
+};
+/// "Mark as unread" and back, in the thread list's menu.
+pub const MARK_UNREAD: Operation = Operation {
+    name: "IGDThreadListActionsMarkUnreadOptionOffMsysMutation",
+    doc_id: "25709394752070378",
+};
+/// Edits a sent text; the web offers it for 15 minutes.
+pub const EDIT_MESSAGE: Operation = Operation {
+    name: "IGDirectEditMessageMutation",
+    doc_id: "28951492551202915",
+};
+/// Unsends a message: it goes for everyone.
+pub const UNSEND_MESSAGE: Operation = Operation {
+    name: "IGDMessageUnsendDialogOffMsysMutation",
+    doc_id: "26948700068153789",
+};
+/// Accepts a message request: the thread moves to the inbox.
+pub const ACCEPT_REQUEST: Operation = Operation {
+    name: "useIGDirectAcceptMessageRequestMutation",
+    doc_id: "36571001125823973",
+};
+/// Deletes message requests; their senders are not told.
+pub const DELETE_REQUESTS: Operation = Operation {
+    name: "IGDBulkDeleteMessageRequestsDialogOffMsysMutation",
+    doc_id: "26489207424084361",
+};
+/// How long the web client offers to edit a sent text.
+pub const EDIT_WINDOW_SECONDS: i64 = 900;
 
 /// Where the requests come from, as the page's router names it.
 pub const CRN: &str = "comet.igweb.PolarisDirectInboxRoute";
@@ -95,6 +142,68 @@ pub struct RenameThreadVariables<'a> {
 #[derive(Serialize)]
 pub struct LeaveThreadVariables<'a> {
     pub thread_fbid: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct HideThreadVariables<'a> {
+    pub should_move_future_requests_to_spam: bool,
+    pub thread_fbid: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct MuteThreadVariables<'a> {
+    /// Seconds muted: -1 for good, 0 to unmute.
+    pub mute_seconds: i64,
+    pub offline_threading_id: &'a str,
+    pub thread_fbid: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct PinThreadVariables<'a> {
+    pub pin: bool,
+    pub thread_fbid: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct MarkUnreadVariables<'a> {
+    /// True marks the thread unread, false takes the mark away.
+    pub marked: bool,
+    pub thread_fbid: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct EditMessageVariables<'a> {
+    pub body: SensitiveString<'a>,
+    pub offline_threading_id: &'a str,
+    pub target_message_id: &'a str,
+    /// The thread's `thread_fbid`.
+    pub thread_id: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct UnsendMessageVariables<'a> {
+    pub message_id: &'a str,
+    pub send_data: UnsendData<'a>,
+}
+
+#[derive(Serialize)]
+pub struct UnsendData<'a> {
+    /// The thread's long legacy id (`thread_id`).
+    pub thread_id: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct AcceptRequestVariables<'a> {
+    /// A professional account's inbox tab; `None` for everyone else.
+    pub ig_inbox_folder: Option<&'a str>,
+    pub offline_threading_id: &'a str,
+    pub thread_fbid: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct DeleteRequestsVariables<'a> {
+    pub should_move_future_requests_to_spam: bool,
+    pub thread_fbids: &'a [&'a str],
 }
 
 #[derive(Debug, Deserialize)]
@@ -136,7 +245,8 @@ impl<'a> InboxVariables<'a> {
 #[derive(Serialize)]
 pub struct InboxPageVariables<'a> {
     pub count: u32,
-    pub cursor: &'a str,
+    /// `None` for a folder's first page.
+    pub cursor: Option<&'a str>,
     /// `INBOX` (the main list), `PENDING` (message requests)…
     pub folder: &'a str,
     /// The mailbox's id: the account's interop id.

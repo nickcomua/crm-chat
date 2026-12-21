@@ -199,8 +199,17 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'pinChats',
     'markUnread',
   ],
-  // Instagram: voice messages. Next: mute, markUnread, stickers, ghost.
-  instagram: ['voice'],
+  // Instagram: voice messages, pinning, muting, marking chats unread, message
+  // requests, deleting (hiding) chats, its groups. Next: stickers, ghost.
+  instagram: [
+    'pinChats',
+    'mute',
+    'markUnread',
+    'voice',
+    'requests',
+    'deleteChat',
+    'groupAdmin',
+  ],
   // Messenger: voice messages, archiving, muting, marking chats unread,
   // message requests, deleting chats. Next: polls, stickers.
   messenger: ['archive', 'mute', 'markUnread', 'voice', 'requests', 'deleteChat'],

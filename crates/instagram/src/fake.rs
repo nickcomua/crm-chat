@@ -107,6 +107,11 @@ impl Thread {
 
     /// The thread as a query answers it, with its newest `lines`.
     fn node(&self, lines: usize) -> Value {
+        self.node_in(lines, "INBOX")
+    }
+
+    /// The thread as a query answers it, in `folder`.
+    fn node_in(&self, lines: usize, folder: &str) -> Value {
         let edges: Vec<Value> = self
             .lines
             .iter()
@@ -117,7 +122,7 @@ impl Thread {
         json!({"as_ig_direct_thread": {
             "thread_fbid": self.id, "thread_id": format!("legacy-{}", self.id),
             "last_activity_timestamp_ms": self.at_ms().to_string(),
-            "system_folder": "INBOX",
+            "system_folder": folder,
             "users": [{"id": format!("5{}", self.id), "username": self.name(),
                 "full_name": self.name(),
                 "interop_messaging_user_fbid": format!("7{}", self.id)}],
@@ -154,6 +159,10 @@ struct World {
     /// Until the page is asked for: with a fresh one it takes the login.
     page_mends_login: bool,
     asked: Vec<String>,
+    /// Message requests: threads of the `PENDING` folder.
+    requests: Vec<Thread>,
+    /// Every other query and mutation, with its variables.
+    calls: Vec<(String, Value)>,
 }
 
 /// The stand-in. Dropping it leaves its tasks to the test's runtime.
@@ -249,6 +258,8 @@ impl Instagram {
                 refuse_gateway: false,
                 page_mends_login: false,
                 asked: Vec::new(),
+                requests: Vec::new(),
+                calls: Vec::new(),
             })),
             wake: broadcast::channel(256).0,
             port,
@@ -384,6 +395,48 @@ impl Instagram {
         let _ = self.wake.send(None);
     }
 
+    /// What is said from now on is said now, by this machine's clock.
+    pub fn now(&self) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after 1970")
+            .as_millis() as i64;
+        self.world().clock_ms = now;
+    }
+
+    /// A stranger's message request, thread `chat`, waiting.
+    pub fn request(&self, chat: &str, text: &str) {
+        let mut world = self.world();
+        world.clock_ms += 1_000;
+        let at_ms = world.clock_ms;
+        world.requests.push(Thread {
+            id: chat.to_owned(),
+            read_ms: 0,
+            lines: vec![Line {
+                id: format!("mid.request.{chat}"),
+                text: text.to_owned(),
+                at_ms,
+                mine: false,
+            }],
+        });
+    }
+
+    /// The other queries and mutations asked since the last call, with
+    /// their variables.
+    pub fn calls(&self) -> Vec<(String, Value)> {
+        std::mem::take(&mut self.world().calls)
+    }
+
+    /// The thread's messages' texts, oldest first.
+    pub fn texts(&self, chat: &str) -> Vec<String> {
+        self.world()
+            .threads
+            .iter()
+            .find(|thread| thread.id == chat)
+            .map(|thread| thread.lines.iter().map(|line| line.text.clone()).collect())
+            .unwrap_or_default()
+    }
+
     /// Changes until now are no longer kept.
     pub fn forget_changes(&self) {
         let mut world = self.world();
@@ -481,18 +534,65 @@ impl Instagram {
                 "id": MY_INTEROP,
                 "iris_inactive_subscription_uq_seq_id": world.seq.to_string(),
                 "threads_by_folder": list(None)}})
+        } else if name == crate::api::INBOX_PAGE.name && variables["folder"] == "PENDING" {
+            let edges: Vec<Value> = world
+                .requests
+                .iter()
+                .map(|thread| json!({"node": thread.node_in(1, "PENDING")}))
+                .collect();
+            json!({"fetch__SlideMailbox": {"threads_by_folder": {
+                "edges": edges, "page_info": {"has_next_page": false}}}})
         } else if name == crate::api::INBOX_PAGE.name {
             let after = variables["cursor"].as_str().and_then(|c| c.parse().ok());
             json!({"fetch__SlideMailbox": {"threads_by_folder": list(after)}})
-        } else if name == crate::api::THREAD.name {
+        } else if name != crate::api::THREAD.name {
+            world.calls.push((name.clone(), variables.clone()));
+            let thread = |key: &str| variables[key].as_str().unwrap_or_default().to_owned();
+            match name.as_str() {
+                n if n == crate::api::HIDE_THREAD.name => {
+                    let gone = thread("thread_fbid");
+                    world.threads.retain(|kept| kept.id != gone);
+                }
+                n if n == crate::api::ACCEPT_REQUEST.name => {
+                    let accepted = thread("thread_fbid");
+                    if let Some(at) = world.requests.iter().position(|r| r.id == accepted) {
+                        let moved = world.requests.remove(at);
+                        world.threads.push(moved);
+                    }
+                }
+                n if n == crate::api::DELETE_REQUESTS.name => {
+                    let gone = variables["thread_fbids"].to_string();
+                    world
+                        .requests
+                        .retain(|kept| !gone.contains(&format!("\"{}\"", kept.id)));
+                }
+                n if n == crate::api::EDIT_MESSAGE.name => {
+                    let (message, text) = (
+                        thread("target_message_id"),
+                        variables["body"]["sensitive_string_value"].clone(),
+                    );
+                    for line in world.threads.iter_mut().flat_map(|t| &mut t.lines) {
+                        if line.id == message {
+                            line.text = text.as_str().unwrap_or_default().to_owned();
+                        }
+                    }
+                }
+                n if n == crate::api::UNSEND_MESSAGE.name => {
+                    let message = thread("message_id");
+                    for kept in &mut world.threads {
+                        kept.lines.retain(|line| line.id != message);
+                    }
+                }
+                _ => {}
+            }
+            json!({})
+        } else {
             let asked = variables.to_string();
             let thread = world
                 .threads
                 .iter()
                 .find(|thread| asked.contains(&format!("\"{}\"", thread.id)));
             json!({"get_slide_thread_nullable": thread.map(|t| t.node(40))})
-        } else {
-            json!({})
         };
         (200, String::new(), json!({ "data": data }).to_string())
     }

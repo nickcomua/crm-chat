@@ -600,28 +600,71 @@ impl Client {
                 self.live.lock().expect("live lock").position = position;
                 mailbox.threads_by_folder
             }
-            Some(cursor) => {
-                let mailbox = self.mailbox_id()?;
-                let data: api::InboxPageData = self
-                    .graphql(
-                        api::INBOX_PAGE,
-                        &api::InboxPageVariables {
-                            count: limit.max(1),
-                            cursor,
-                            folder: "INBOX",
-                            id: &mailbox,
-                            newer_than_timestamp_ms: None,
-                            pinned_threads: true,
-                            max_unread: 5,
-                            thread_list_actions: true,
-                        },
-                    )
-                    .await?;
-                data.mailbox
-                    .and_then(|m| m.threads_by_folder)
-                    .ok_or_else(|| Error::Protocol("the chat-list page has no threads".into()))?
-            }
+            Some(cursor) => self.folder_page("INBOX", Some(cursor), limit).await?,
         };
+        let chats = self.chats_of(&connection, &mut people);
+        self.keep_people(people);
+        let cursor = connection
+            .page_info
+            .filter(|p| p.has_next_page)
+            .and_then(|p| p.end_cursor);
+        Ok(ChatPage {
+            chats,
+            cursor,
+            position,
+        })
+    }
+
+    /// A page of one folder of the chat list: `INBOX`, `PENDING` (message
+    /// requests)…; the first without `cursor`.
+    async fn folder_page(
+        &self,
+        folder: &str,
+        cursor: Option<&str>,
+        limit: u32,
+    ) -> Result<api::Connection<api::ThreadNode>, Error> {
+        let mailbox = self.mailbox_id()?;
+        let data: api::InboxPageData = self
+            .graphql(
+                api::INBOX_PAGE,
+                &api::InboxPageVariables {
+                    count: limit.max(1),
+                    cursor,
+                    folder,
+                    id: &mailbox,
+                    newer_than_timestamp_ms: None,
+                    pinned_threads: true,
+                    max_unread: 5,
+                    thread_list_actions: true,
+                },
+            )
+            .await?;
+        data.mailbox
+            .and_then(|m| m.threads_by_folder)
+            .ok_or_else(|| Error::Protocol("the chat-list page has no threads".into()))
+    }
+
+    /// The newest message requests, as the requests folder lists them.
+    pub async fn message_requests(&self, limit: u32) -> Result<Vec<crate::model::Chat>, Error> {
+        if self.mailbox_id().is_err() {
+            self.chats(None, 1).await?;
+        }
+        let mut people = self.people()?;
+        let connection = self.folder_page("PENDING", None, limit).await?;
+        let mut chats = self.chats_of(&connection, &mut people);
+        self.keep_people(people);
+        for chat in &mut chats {
+            chat.request = true;
+        }
+        Ok(chats)
+    }
+
+    /// The chats of a page of the list; the threads' legacy ids are kept.
+    fn chats_of(
+        &self,
+        connection: &api::Connection<api::ThreadNode>,
+        people: &mut People,
+    ) -> Vec<crate::model::Chat> {
         let mut chats = Vec::new();
         for edge in &connection.edges {
             if let Some(thread) = &edge.node.as_ig_direct_thread {
@@ -634,19 +677,155 @@ impl Client {
                     thread.thread_fbid.clone(),
                     thread.thread_id.clone().unwrap_or_default(),
                 );
-                chats.push(convert::chat_from(thread, &mut people));
+                chats.push(convert::chat_from(thread, people));
             }
         }
-        self.keep_people(people);
-        let cursor = connection
-            .page_info
-            .filter(|p| p.has_next_page)
-            .and_then(|p| p.end_cursor);
-        Ok(ChatPage {
-            chats,
-            cursor,
-            position,
-        })
+        chats
+    }
+
+    /// Hides a chat from this account's lists, as the web's "Delete chat"
+    /// does: the others keep it.
+    pub async fn hide_thread(&self, chat_id: &str) -> Result<(), Error> {
+        let _: serde_json::Value = self
+            .graphql(
+                api::HIDE_THREAD,
+                &api::HideThreadVariables {
+                    should_move_future_requests_to_spam: false,
+                    thread_fbid: chat_id,
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Mutes a chat for good, or unmutes it.
+    pub async fn mute(&self, chat_id: &str, muted: bool) -> Result<(), Error> {
+        let otid = offline_threading_id();
+        let _: serde_json::Value = self
+            .graphql(
+                api::MUTE_THREAD,
+                &api::MuteThreadVariables {
+                    mute_seconds: if muted { -1 } else { 0 },
+                    offline_threading_id: &otid,
+                    thread_fbid: chat_id,
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Pins a chat to the top of the list, or unpins it.
+    pub async fn pin(&self, chat_id: &str, pinned: bool) -> Result<(), Error> {
+        let operation = if pinned {
+            api::PIN_THREAD
+        } else {
+            api::UNPIN_THREAD
+        };
+        let _: serde_json::Value = self
+            .graphql(
+                operation,
+                &api::PinThreadVariables {
+                    pin: pinned,
+                    thread_fbid: chat_id,
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Marks a chat unread, or takes the mark away.
+    pub async fn mark_unread(&self, chat_id: &str, unread: bool) -> Result<(), Error> {
+        let _: serde_json::Value = self
+            .graphql(
+                api::MARK_UNREAD,
+                &api::MarkUnreadVariables {
+                    marked: unread,
+                    thread_fbid: chat_id,
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Replaces the text of this account's message.
+    pub async fn edit(&self, chat_id: &str, message_id: &str, text: &str) -> Result<(), Error> {
+        let otid = offline_threading_id();
+        let _: serde_json::Value = self
+            .graphql(
+                api::EDIT_MESSAGE,
+                &api::EditMessageVariables {
+                    body: api::SensitiveString {
+                        sensitive_string_value: text,
+                    },
+                    offline_threading_id: &otid,
+                    target_message_id: message_id,
+                    thread_id: chat_id,
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Unsends this account's message: it goes for everyone.
+    pub async fn unsend(&self, chat_id: &str, message_id: &str) -> Result<(), Error> {
+        let legacy = self.legacy_id(chat_id).await?;
+        let _: serde_json::Value = self
+            .graphql(
+                api::UNSEND_MESSAGE,
+                &api::UnsendMessageVariables {
+                    message_id,
+                    send_data: api::UnsendData { thread_id: &legacy },
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Accepts a message request: the chat joins the inbox.
+    pub async fn accept_request(&self, chat_id: &str) -> Result<(), Error> {
+        let otid = offline_threading_id();
+        let _: serde_json::Value = self
+            .graphql(
+                api::ACCEPT_REQUEST,
+                &api::AcceptRequestVariables {
+                    ig_inbox_folder: None,
+                    offline_threading_id: &otid,
+                    thread_fbid: chat_id,
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Deletes a message request; its sender is not told.
+    pub async fn delete_request(&self, chat_id: &str) -> Result<(), Error> {
+        let _: serde_json::Value = self
+            .graphql(
+                api::DELETE_REQUESTS,
+                &api::DeleteRequestsVariables {
+                    should_move_future_requests_to_spam: false,
+                    thread_fbids: &[chat_id],
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// A thread's long legacy id, read from the thread when not known yet.
+    async fn legacy_id(&self, chat_id: &str) -> Result<String, Error> {
+        let known = || {
+            self.threads
+                .lock()
+                .expect("threads lock")
+                .get(chat_id)
+                .cloned()
+                .filter(|id| !id.is_empty())
+        };
+        if let Some(legacy) = known() {
+            return Ok(legacy);
+        }
+        self.history(chat_id, None, 1).await?;
+        known().ok_or_else(|| Error::Protocol(format!("Instagram did not name thread {chat_id}")))
     }
 
     fn mailbox_id(&self) -> Result<String, Error> {
