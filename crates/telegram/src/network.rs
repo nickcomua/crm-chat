@@ -33,19 +33,20 @@ use std::sync::{Arc, Mutex};
 
 use crm_chat_core::{
     Account, Activity, AuthStep, Chat, ChatPreview, ChatProfile, CommentThread, Connection,
-    Contact, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, Joined,
-    LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, Membership, Message, MessageActions,
-    MessageDetails, NewLocation, NewPoll, NoticeGroup, Presence, PushAddress, SavedTopic, Schedule,
-    SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, TopicInfo,
-    TopicPage, Translation, Upload,
+    Contact, ContactMatch, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat,
+    FoundMessage, Joined, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, Membership,
+    Message, MessageActions, MessageDetails, NewLocation, NewPoll, NoticeGroup, Person,
+    PersonAction, PhotoPage, PostPage, Presence, PushAddress, SavedTopic, Schedule, SendOptions,
+    Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, Story, StoryAuthor,
+    TopicInfo, TopicPage, Translation, Upload,
 };
 use crm_chat_network::{
     Albums, ApproveLogin, Archive, AutoDelete, Backfill, CloneLogin, Comments, Contacts,
     CustomEmojis, DeleteChats, DeletedMessages, Deletes, Details, Edits, Error, Forums, Forwards,
-    Joining, Jump, Listened, LiveLocations, Locations, LoginInput, LoginKind, LoginMethod,
-    MarkUnread, MessagePins, Mute, Network, OnlineStatus, PinChats, Polls, Profiles, Resend,
-    Result, SavedMessages, SavedTopics, Scheduling, Search, SecretMedia, Stickers, Translate,
-    Typing,
+    GroupAdmin, Joining, Jump, Listened, LiveLocations, Locations, LoginInput, LoginKind,
+    LoginMethod, MarkUnread, MatchContacts, MessagePins, Mute, Network, OnlineStatus, People,
+    PinChats, Polls, Posts, ProfilePhotos, Profiles, Resend, Result, SavedMessages, SavedTopics,
+    Scheduling, Search, SecretMedia, Stickers, Stories, Translate, Typing,
 };
 
 use crate::Client;
@@ -603,6 +604,25 @@ impl Network for Telegram {
     fn approve_login(&self) -> Option<&dyn ApproveLogin> {
         Some(self)
     }
+
+    fn group_admin(&self) -> Option<&dyn GroupAdmin> {
+        Some(self)
+    }
+    fn people(&self) -> Option<&dyn People> {
+        Some(self)
+    }
+    fn match_contact(&self) -> Option<&dyn MatchContacts> {
+        Some(self)
+    }
+    fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
+        Some(self)
+    }
+    fn story_feed(&self) -> Option<&dyn Stories> {
+        Some(self)
+    }
+    fn posts_of(&self) -> Option<&dyn Posts> {
+        Some(self)
+    }
 }
 
 /// One capability trait for [`Telegram`]: each method calls the client's
@@ -727,6 +747,70 @@ capability!(Stickers {
 capability!(CustomEmojis {
     fn custom_emoji(&self, id: &str, ids: &[String]) -> Vec<CustomEmoji>;
 });
+
+capability!(GroupAdmin {
+    fn own_user_id(&self, id: &str) -> String;
+    fn create_group(&self, id: &str, title: &str, members: &[String]) -> Chat;
+    fn leave_group(&self, id: &str, chat_id: &str) -> ();
+    fn delete_group(&self, id: &str, chat_id: &str) -> ();
+});
+
+capability!(MatchContacts {
+    fn match_contacts(&self, id: &str, contacts: &[Contact]) -> Vec<ContactMatch>;
+});
+
+capability!(ProfilePhotos {
+    fn profile_photos(&self, id: &str, user: &str, from: Option<&str>) -> PhotoPage;
+    fn chat_photos(&self, id: &str, chat_id: &str, from: Option<&str>) -> PhotoPage;
+});
+
+capability!(Stories {
+    fn story_authors(&self, id: &str) -> Vec<StoryAuthor>;
+    fn stories(&self, id: &str, user: &str) -> Vec<Story>;
+    fn reply_to_story(&self, id: &str, user: &str, story: &str, text: &str) -> Message;
+    fn react_to_story(&self, id: &str, user: &str, story: &str, emoji: &str) -> ();
+});
+
+capability!(Posts {
+    fn posts(&self, id: &str, user: &str, from: Option<&str>) -> PostPage;
+});
+
+/// Telegram has no friend requests or following: nobody asks this account,
+/// and it asks nobody.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl People for Telegram {
+    async fn find_people(&self, id: &str, query: &str) -> Result<Vec<Person>> {
+        Ok(self.client.find_people(id, query).await?)
+    }
+
+    async fn person(&self, id: &str, user: &str) -> Result<Person> {
+        Ok(self.client.person(id, user).await?)
+    }
+
+    async fn person_of_chat(&self, id: &str, chat_id: &str) -> Result<Option<Person>> {
+        Ok(self.client.person_of_chat(id, chat_id).await?)
+    }
+
+    /// Telegram takes no note with a contact.
+    async fn relate(
+        &self,
+        id: &str,
+        user: &str,
+        action: PersonAction,
+        _note: &str,
+    ) -> Result<Person> {
+        Ok(self.client.relate(id, user, action).await?)
+    }
+
+    async fn people_asking(&self, _id: &str) -> Result<Vec<Person>> {
+        Ok(Vec::new())
+    }
+
+    async fn person_chat(&self, id: &str, user: &str) -> Result<ChatPreview> {
+        Ok(self.client.person_chat(id, user).await?)
+    }
+}
 
 capability!(Forums {
     fn forum_topics(&self, id: &str, chat_id: &str, next: Option<&str>) -> TopicPage;

@@ -30,7 +30,7 @@ fn mini(minithumbnail: Option<&types::Minithumbnail>) -> Option<String> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn media(
+pub(crate) fn media(
     kind: MediaKind,
     file: &types::File,
     thumb: Option<&types::Thumbnail>,
@@ -94,7 +94,7 @@ pub fn encode_waveform(samples: &[u8]) -> String {
     base64_encode(&bytes)
 }
 
-fn no_caption() -> types::FormattedText {
+pub(crate) fn no_caption() -> types::FormattedText {
     types::FormattedText {
         text: String::new(),
         entities: Vec::new(),
@@ -453,7 +453,10 @@ pub async fn content(staged: &Staged, client_id: i32) -> enums::InputMessageCont
     content_with(staged, caption)
 }
 
-fn content_with(staged: &Staged, caption: Option<types::FormattedText>) -> enums::InputMessageContent {
+fn content_with(
+    staged: &Staged,
+    caption: Option<types::FormattedText>,
+) -> enums::InputMessageContent {
     let local = |path: std::path::PathBuf| {
         enums::InputFile::Local(types::InputFileLocal {
             path: path.to_string_lossy().into_owned(),
@@ -675,12 +678,17 @@ mod tests {
             title: "Song".into(),
             performer: "Singer".into(),
         };
-        let enums::InputMessageContent::InputMessageAudio(message) = content(&staged, 0).await else {
+        let enums::InputMessageContent::InputMessageAudio(message) = content(&staged, 0).await
+        else {
             panic!("not a music message");
         };
         let audio = message.audio;
         assert_eq!(
-            (audio.title.as_str(), audio.performer.as_str(), audio.duration),
+            (
+                audio.title.as_str(),
+                audio.performer.as_str(),
+                audio.duration
+            ),
             ("Song", "Singer", 184)
         );
         let cover = audio.album_cover_thumbnail.expect("the cover");
