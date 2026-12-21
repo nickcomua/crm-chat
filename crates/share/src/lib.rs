@@ -1,11 +1,14 @@
 //! What the app does across networks, on the network trait alone: sending a
 //! message again in any chat ([`forward`]), and stickers of one network on
-//! another ([`stickers`]). The desktop and Android shells and the browser
-//! build run the same commands ([`run`]); a [`Hub`] hands over the networks.
+//! another ([`stickers`]), and the person's contacts and the people they
+//! joined across networks ([`people`]). The desktop and Android shells and
+//! the browser build run the same commands ([`run`]); a [`Hub`] hands over
+//! the networks.
 
 mod carry;
 mod files;
 pub mod forward;
+pub mod people;
 mod song;
 pub mod stickers;
 
@@ -24,6 +27,12 @@ pub trait Hub: crm_chat_network::MaybeSendSync {
 
     /// The folder of the kept stickers.
     fn stickers(&self) -> Result<PathBuf>;
+
+    /// The file of the person's contacts and joined people ([`people`]),
+    /// beside the stickers' folder.
+    fn people(&self) -> Result<PathBuf> {
+        Ok(self.stickers()?.with_file_name(".people.json"))
+    }
 }
 
 /// An account of a network.
@@ -46,6 +55,14 @@ pub const COMMANDS: &[&str] = &[
     "sticker_remove",
     "sticker_file",
     "sticker_send",
+    "people_book",
+    "people_import",
+    "people_phone",
+    "people_forget",
+    "people_matching",
+    "people_join",
+    "people_split",
+    "people_dismiss",
 ];
 
 /// Runs one of [`COMMANDS`] with the page's arguments; answers its JSON.
@@ -59,6 +76,9 @@ pub async fn run(hub: &dyn Hub, command: &str, args: Value, now: i64) -> Result<
         "sticker_remove" => json(stickers::remove(hub, read::<Key>(args)?.key).await?),
         "sticker_file" => json(stickers::file(hub, read::<Key>(args)?.key).await?),
         "sticker_send" => json(stickers::send(hub, read(args)?, now).await?),
+        command if people::COMMANDS.contains(&command) => {
+            json(people::run(hub, command, read(args)?, now).await?)
+        }
         _ => Err(Error::unsupported(command)),
     }
 }

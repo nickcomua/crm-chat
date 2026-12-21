@@ -1333,6 +1333,9 @@ impl Network for MockNetwork {
     fn requests(&self) -> Option<&dyn Requests> {
         Some(self)
     }
+    fn match_contact(&self) -> Option<&dyn crm_chat_network::MatchContacts> {
+        Some(self)
+    }
 }
 
 #[async_trait]
