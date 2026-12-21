@@ -40,6 +40,8 @@ const FILES: &str = "files";
 /// The reactions a message's menu offers. TikTok takes any emoji.
 const REACTIONS: [&str; 8] = ["❤️", "😂", "👍", "😮", "😢", "😡", "🔥", "👏"];
 const NO_FILES: &str = "Photos and files cannot be sent to TikTok from here yet. Send them in TikTok itself";
+/// Why a chat with someone new is not started here.
+const NO_NEW_CHAT: &str = "Write to them in TikTok itself first: a new chat cannot be started from here yet";
 
 /// What the shell's login window gives once the person is in.
 pub struct WindowLogin {
@@ -433,6 +435,35 @@ impl Accounts {
         let live = self.live(id).await?;
         let message = server_id(message_id).ok_or("This message is not on TikTok yet")?;
         live.react(local(id, chat_id)?, message, emoji, add).await
+    }
+
+    /// Someone from this account's chats. Finding anyone else, and following,
+    /// are not here: TikTok's search and follow calls are signed ones that
+    /// were never tried from this app.
+    pub async fn person(&self, id: &str, user: &str) -> Result<core::Person, String> {
+        let live = self.live(id).await?;
+        let user = user.parse::<i64>().map_err(|_| "Not a TikTok user")?;
+        live.person(user).ok_or_else(|| "TikTok has not said who this is".into())
+    }
+
+    pub async fn person_of_chat(&self, id: &str, chat_id: &str) -> Result<Option<core::Person>, String> {
+        let live = self.live(id).await?;
+        Ok(live.person_of_chat(local(id, chat_id)?))
+    }
+
+    /// The chat with someone this account has written with; a new one is
+    /// started in TikTok itself.
+    pub async fn person_chat(&self, id: &str, user: &str) -> Result<core::ChatPreview, String> {
+        let live = self.live(id).await?;
+        let user = user.parse::<i64>().map_err(|_| "Not a TikTok user")?;
+        live.person_chat(user).ok_or_else(|| NO_NEW_CHAT.into())
+    }
+
+    /// Someone's picture, the largest TikTok gave.
+    pub async fn profile_photos(&self, id: &str, user: &str) -> Result<core::PhotoPage, String> {
+        let live = self.live(id).await?;
+        let user = user.parse::<i64>().map_err(|_| "Not a TikTok user")?;
+        Ok(core::PhotoPage { photos: live.profile_photo(user).into_iter().collect(), next: None })
     }
 
     /// TikTok's web client keeps no drafts: nothing to do.

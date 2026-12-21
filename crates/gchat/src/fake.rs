@@ -103,7 +103,8 @@ fn user(id: &str) -> wire::User {
             "me" => "Me Myself".to_owned(),
             other => format!("{}{}", other[..1].to_uppercase(), &other[1..]),
         },
-        ..Default::default()
+        email: format!("{id}@example.com"),
+        avatar: format!("//lh3.example/{id}=s64"),
     }
 }
 

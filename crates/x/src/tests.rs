@@ -9,8 +9,8 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use crm_chat_account_kit::Accounts;
 use crm_chat_core::{
-    Activity, AuthStep, ChatPreview, Connection, LiveEvent, MediaKind, Message, Receipt,
-    SendOptions, Upload,
+    Activity, AuthStep, ChatPreview, Connection, LiveEvent, MediaKind, Message, PersonAction,
+    Receipt, Relation, SendOptions, Upload,
 };
 use crm_chat_network::{BrowserIdentity, Keys, LoginMethod, Network, WindowCookie, WindowLogin};
 use serde_json::{json, Value};
@@ -205,7 +205,10 @@ async fn a_pasted_session_is_asked_about_and_kept() {
     let setup = Setup::new(with_ann().await);
     let paste = async |text: &str| {
         let keys = Keys(vec![text.to_owned()]);
-        setup.network.begin_login("a", LoginMethod::Keys { keys }).await
+        setup
+            .network
+            .begin_login("a", LoginMethod::Keys { keys })
+            .await
     };
     let missing = paste("auth_token=token; twid=\"u=1\"").await.unwrap_err();
     assert!(missing.to_string().starts_with("Missing or expired: ct0."));
@@ -300,7 +303,12 @@ async fn text_goes_out_once_and_requests_are_accepted_by_answering() {
     assert_eq!(calls[1].body["reply_to_dm_id"], id(10));
     assert_ne!(calls[0].body["request_id"], calls[1].body["request_id"]);
     assert!(setup.fake.calls("/accept").is_empty());
-    setup.row("1-8", |_| true).await;
+    let requests = setup.network.requests().expect("requests");
+    until("the request", || async {
+        let waiting = requests.message_requests("a").await.ok()?;
+        waiting.iter().any(|row| row.id == "a:1-8").then_some(())
+    })
+    .await;
     setup.say("1-8", "yes", None).await;
     setup.say("1-8", "gladly", None).await;
     assert_eq!(setup.fake.calls("1-8/accept").len(), 1);
@@ -530,4 +538,87 @@ async fn it_ends_as_x_ends_it() {
     let setup = Setup::online(with_ann().await).await;
     setup.fake.refuse(401, 32);
     setup.is(Connection::LoggedOut).await;
+}
+
+#[tokio::test]
+async fn people_are_found_followed_and_blocked_and_requests_answered() {
+    let fake = with_ann().await;
+    let mut asks = chat("1-8", &[BOB]);
+    asks["trusted"] = json!(false);
+    fake.have(asks);
+    let setup = Setup::online(fake).await;
+    setup.held(CHAT, |all| all.len() == 1).await;
+    let network = &setup.network;
+    let people = network.people().expect("people");
+
+    let ann = people
+        .person_of_chat("a", &format!("a:{CHAT}"))
+        .await
+        .unwrap();
+    let ann = ann.expect("Ann");
+    assert_eq!((ann.user.as_str(), ann.name.as_str()), (ANN, "Ann"));
+    assert_eq!(ann.chat_id.as_deref(), Some("a:1-7"));
+    assert_eq!(ann.link, "https://x.com/ann");
+    assert_eq!(ann.actions, [PersonAction::Follow, PersonAction::Block]);
+    assert!(people.person_of_chat("a", "a:900").await.unwrap().is_none());
+
+    let found = people.find_people("a", "bo").await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert!(found[0].private && found[0].photo.is_some());
+    let asked = &setup.fake.calls("search/typeahead")[0].with;
+    assert_eq!(
+        (asked["q"].as_str(), asked["src"].as_str()),
+        ("bo", "compose_message")
+    );
+
+    // Bob's posts are for those he lets in: following him is asking.
+    let bob = people
+        .relate("a", BOB, PersonAction::Follow, "")
+        .await
+        .unwrap();
+    assert_eq!(bob.relation, Relation::Asked);
+    assert_eq!(
+        setup.fake.calls("friendships/create")[0].with["user_id"],
+        BOB
+    );
+    let ann = people
+        .relate("a", ANN, PersonAction::Follow, "")
+        .await
+        .unwrap();
+    assert_eq!(ann.relation, Relation::Following);
+    let ann = people
+        .relate("a", ANN, PersonAction::Block, "")
+        .await
+        .unwrap();
+    assert_eq!(
+        (ann.relation, ann.actions.as_slice()),
+        (Relation::Blocked, &[PersonAction::Unblock][..])
+    );
+    assert_eq!(setup.fake.calls("blocks/create").len(), 1);
+
+    let photos = network.photos_of().expect("photos");
+    let page = photos.profile_photos("a", BOB, None).await.unwrap();
+    assert_eq!(page.photos.len(), 1);
+
+    let row = people.person_chat("a", ANN).await.unwrap();
+    assert_eq!(row.id, "a:1-7");
+
+    let mute = network.mute().expect("mute");
+    mute.set_muted("a", "a:1-7", true).await.unwrap();
+    assert_eq!(setup.fake.calls("1-7/disable_notifications").len(), 1);
+
+    let requests = network.requests().expect("requests");
+    until("the request", || async {
+        let waiting = requests.message_requests("a").await.ok()?;
+        waiting.iter().any(|row| row.id == "a:1-8").then_some(())
+    })
+    .await;
+    requests.answer_request("a", "a:1-8", false).await.unwrap();
+    assert_eq!(setup.fake.calls("1-8/delete").len(), 1);
+    assert!(requests.message_requests("a").await.unwrap().is_empty());
+
+    let deletes = network.delete_chats().expect("deleteChat");
+    assert!(deletes.delete_chat("a", "a:1-7", true).await.is_err());
+    deletes.delete_chat("a", "a:1-7", false).await.unwrap();
+    assert_eq!(setup.fake.calls("1-7/delete").len(), 1);
 }

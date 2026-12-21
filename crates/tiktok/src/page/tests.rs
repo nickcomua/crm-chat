@@ -132,8 +132,16 @@ impl TikTok {
     /// The answer's extra header lines and body; `None` drops the line.
     fn reply(&self, path: &str, request: &[u8]) -> Option<(&'static str, Vec<u8>)> {
         if path.starts_with("/tiktok/v1/im/user/profile/") {
-            let people = r#"{"status_code":0,"users":[{"im_user_profile":{"user_id":"2","nick_name":"Bo","unique_id":"bo"}}]}"#;
-            return Some(("", people.as_bytes().to_vec()));
+            let avatars = serde_json::json!({
+                "avatar_small": { "url_list": [format!("{}/avatar/small.jpeg", self.address)] },
+                "avatar_larger": { "url_list": [format!("{}/avatar/large.jpeg?signed=now", self.address)] },
+            });
+            let bo = serde_json::json!({ "user_id": "2", "nick_name": "Bo", "unique_id": "bo", "avatars": avatars });
+            let people = serde_json::json!({ "status_code": 0, "users": [{ "im_user_profile": bo }] });
+            return Some(("", people.to_string().into_bytes()));
+        }
+        if path.starts_with("/avatar/") {
+            return Some(("", path.split('?').next().unwrap_or_default().as_bytes().to_vec()));
         }
         if path.starts_with("/photo/") {
             self.photos.fetch_add(1, Ordering::Relaxed);
@@ -594,6 +602,38 @@ async fn a_removed_account_leaves_nothing() {
     assert!(!root.0.join("a").exists());
     assert!(accounts.load_account("a").await.is_err());
     assert!(accounts.logout("../a").await.is_err());
+}
+
+#[tokio::test]
+async fn people_in_the_chats_and_their_pictures() {
+    let tiktok = TikTok::start(vec![body(1, BO, "hi")]).await;
+    let root = tiktok.saved();
+    let accounts = tiktok.accounts(&root.0);
+    ready(&accounts).await;
+    // TikTok names Bo once the inbox is in.
+    let named = tokio::time::timeout(Duration::from_secs(10), async {
+        while accounts.person("a", "2").await.is_err() {
+            a_while().await;
+        }
+    });
+    assert!(named.await.is_ok(), "Bo was never named");
+    let bo = accounts.person("a", "2").await.unwrap();
+    assert_eq!((bo.name.as_str(), bo.username.as_str()), ("Bo", "bo"));
+    assert_eq!(bo.link, "https://www.tiktok.com/@bo");
+    assert_eq!((bo.relation, bo.chat_id.as_deref()), (core::Relation::None, Some(PAGE_CHAT)));
+    assert!(bo.photo.is_some());
+    assert_eq!(accounts.person_of_chat("a", PAGE_CHAT).await.unwrap(), Some(bo.clone()));
+    assert_eq!(accounts.person_chat("a", "2").await.unwrap().id, PAGE_CHAT);
+    assert!(accounts.person("a", "3").await.is_err());
+    assert!(accounts.person_chat("a", "3").await.unwrap_err().contains("in TikTok itself"));
+    assert!(accounts.person("a", "bo").await.is_err());
+    // The large picture, its own file.
+    let photos = accounts.profile_photos("a", "2").await.unwrap();
+    let media = photos.photos[0].media.as_ref().unwrap();
+    assert_ne!(Some(media.file_id), bo.photo);
+    let path = accounts.file_path("a", media.file_id).await.unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), b"/avatar/large.jpeg");
+    assert!(accounts.profile_photos("a", "3").await.unwrap().photos.is_empty());
 }
 
 #[test]

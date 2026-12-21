@@ -311,6 +311,15 @@ impl Web {
         Self::read(self.send(ask).await?).await
     }
 
+    /// Takes something away under `/voyager/api/`.
+    pub async fn remove(&self, path: &str) -> Result<Value, Failed> {
+        let url = self.url(&format!("/voyager/api/{path}"), "")?;
+        let ask = self
+            .call(Ask::new(Method::DELETE, url), JSON)
+            .header("origin", self.origin());
+        Self::read(self.send(ask).await?).await
+    }
+
     fn origin(&self) -> String {
         self.site.origin().ascii_serialization()
     }

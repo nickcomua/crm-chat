@@ -43,6 +43,8 @@ struct World {
     silent_files: bool,
     /// A sent message's event comes before the call's answer.
     event_first: bool,
+    /// The workspace's members, as `users.list` gives them.
+    people: Vec<Value>,
 }
 
 #[derive(Clone)]
@@ -155,6 +157,11 @@ impl Fake {
     }
 
     // The test's hand on the service.
+
+    /// A member of the workspace.
+    pub fn member(&self, user: Value) {
+        self.world().people.push(user);
+    }
 
     pub fn have(&self, chat: Value) {
         self.world().chats.push(chat);
@@ -381,15 +388,59 @@ impl Fake {
             }
         }
         Ok(match method {
-            "auth.test" => json!({ "user_id": ME, "user": "me", "team": "Garden Club", "team_id": "T1" }),
+            "auth.test" => {
+                json!({ "user_id": ME, "user": "me", "team": "Garden Club", "team_id": "T1" })
+            }
             "apps.connections.open" => json!({ "url": format!("ws://{}/socket", self.address) }),
             "users.info" => match field("user").as_str() {
                 "stranger" => return Err("user_not_found"),
+                id if self.world().people.iter().any(|one| one["id"] == id) => {
+                    let world = self.world();
+                    let found = world.people.iter().find(|one| one["id"] == id);
+                    json!({ "user": found.cloned() })
+                }
                 id => json!({ "user": {
                     "id": id,
                     "profile": { "display_name": "", "real_name": format!("Name of {id}") },
                 }}),
             },
+            "users.list" => json!({ "members": self.world().people }),
+            "conversations.create" => {
+                let id = format!("G{}", self.tick());
+                let made = json!({
+                    "id": id, "name": field("name"), "is_channel": true,
+                    "is_private": true, "is_archived": false,
+                });
+                self.have(made.clone());
+                json!({ "channel": made })
+            }
+            "conversations.leave" => {
+                let mut world = self.world();
+                let found = world
+                    .chats
+                    .iter()
+                    .position(|one| one["id"] == field("channel"));
+                let found = found.ok_or("channel_not_found")?;
+                if world.chats[found]["is_mpim"] == true {
+                    return Err("method_not_supported_for_channel_type");
+                }
+                world.chats.remove(found);
+                json!({})
+            }
+            "conversations.open" => {
+                let user = field("users");
+                let id = format!("D-{user}");
+                let made = direct(&id, &user);
+                if !self
+                    .world()
+                    .chats
+                    .iter()
+                    .any(|one| one["id"] == id.as_str())
+                {
+                    self.have(made.clone());
+                }
+                json!({ "channel": made })
+            }
             "users.conversations" => json!({ "channels": self.world().chats }),
             "conversations.info" => {
                 let world = self.world();

@@ -10,7 +10,7 @@ use crm_chat_account_kit::{
     async_trait, crowd, files, Accounts, Client, DeleteScope, End, Features, Hub, Identity,
     LoginDesk, OutFile, Outgoing, Protocol, Sent,
 };
-use crm_chat_core::MediaKind;
+use crm_chat_core::{MediaKind, Person, PhotoPage, Relation};
 use crm_chat_network::{Error, LoginKind, LoginMethod, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -25,6 +25,8 @@ use crate::{emoji, text};
 const API: &str = "https://slack.com/api/";
 const SESSION: &str = "session.json";
 
+/// People a search finds at most.
+const FOUND: usize = 50;
 /// Slack takes files up to 1 GB.
 const UPLOAD_LIMIT: u64 = 1_000_000_000;
 /// Conversations a page of the list holds, and the most pages.
@@ -72,6 +74,14 @@ static FEATURES: Features = Features {
     archive: false,
     read_receipts: false,
     delivery_receipts: false,
+    // The read mark goes back to before the newest message.
+    mark_unread: true,
+    // A private channel of chosen people; left with `conversations.leave`.
+    groups: true,
+    // The workspace's members; nobody is befriended or followed in Slack.
+    people: true,
+    // The picture a person has now: Slack keeps no earlier ones.
+    photos: true,
     ..Features::NONE
 };
 
@@ -944,6 +954,81 @@ impl Online {
         })
     }
 
+    // People.
+
+    /// Someone as the page shows them.
+    fn someone(&self, user: &Value) -> Result<Person> {
+        self.learn(user)?;
+        let id = text_of(user, "id");
+        let profile = &user["profile"];
+        let one = |key: &str| {
+            let value = text_of(profile, key);
+            if value.is_empty() {
+                Vec::new()
+            } else {
+                vec![value.to_owned()]
+            }
+        };
+        Ok(Person {
+            user: id.to_owned(),
+            name: name_of(user).to_owned(),
+            username: text_of(user, "name").to_owned(),
+            phones: one("phone"),
+            emails: one("email"),
+            bio: text_of(profile, "title").to_owned(),
+            photo: self.hub.find_file(&format!("person/{id}"))?,
+            relation: if id == self.hub.me() {
+                Relation::Me
+            } else {
+                Relation::None
+            },
+            chat_id: self.direct_with(id)?,
+            ..Person::default()
+        })
+    }
+
+    /// The direct chat with someone, when there is one here.
+    fn direct_with(&self, user: &str) -> Result<Option<String>> {
+        Ok(self
+            .hub
+            .chats()?
+            .into_iter()
+            .find(|row| !row.group && !row.left && row.extra["with"] == user)
+            .map(|row| row.id))
+    }
+
+    /// The workspace's members whose name has `query` in it: Slack gives
+    /// apps no search of people, only the list.
+    async fn search(&self, query: &str) -> Result<Vec<Person>, Failed> {
+        let words = query.trim_start_matches('@').to_lowercase();
+        let mut found = Vec::new();
+        let mut cursor = String::new();
+        for _ in 0..PEOPLE_PAGES {
+            let with = [("limit", LISTED), ("cursor", cursor.as_str())];
+            let answer = self.api.call("users.list", &with).await?;
+            for user in answer["members"].as_array().into_iter().flatten() {
+                let profile = &user["profile"];
+                let names = [
+                    name_of(user),
+                    text_of(user, "name"),
+                    text_of(user, "real_name"),
+                    text_of(profile, "real_name"),
+                ];
+                let named = names
+                    .iter()
+                    .any(|name| name.to_lowercase().contains(&words));
+                if named && user["deleted"] != true && found.len() < FOUND {
+                    found.push(self.someone(user)?);
+                }
+            }
+            match next_page(&answer) {
+                Some(next) if found.len() < FOUND => cursor = next,
+                _ => break,
+            }
+        }
+        Ok(found)
+    }
+
     async fn reaction(&self, message: &Message, emoji: &str, add: bool) -> Result<()> {
         let name = emoji::name_of(emoji).ok_or_else(|| Error::new("Slack has no such reaction"))?;
         let (method, done) = if add {
@@ -960,6 +1045,41 @@ impl Online {
             Err(failed) if !failed.is(done) => Err(failed.into()),
             _ => Ok(()),
         }
+    }
+}
+
+/// The place in a chat just before `ts`: a read mark there leaves the
+/// message at `ts` unread.
+fn just_before(ts: &str) -> String {
+    let (seconds, rest) = ts.split_once('.').unwrap_or((ts, "0"));
+    let rest: String = rest.chars().chain(std::iter::repeat('0')).take(6).collect();
+    let micros = seconds.parse::<u64>().unwrap_or(0) * 1_000_000 + rest.parse::<u64>().unwrap_or(0);
+    let micros = micros.saturating_sub(1);
+    format!("{}.{:06}", micros / 1_000_000, micros % 1_000_000)
+}
+
+/// A channel's name as Slack takes it: lower case letters, digits, `-` and
+/// `_`, at most 80.
+fn channel_name(title: &str) -> String {
+    let mut name = String::new();
+    for c in title.trim().chars().flat_map(char::to_lowercase) {
+        let c = if c.is_alphanumeric() || c == '_' {
+            c
+        } else {
+            '-'
+        };
+        if c != '-' || !name.is_empty() && !name.ends_with('-') {
+            name.push(c);
+        }
+        if name.chars().count() >= 80 {
+            break;
+        }
+    }
+    let name = name.trim_end_matches('-');
+    if name.is_empty() {
+        "group".to_owned()
+    } else {
+        name.to_owned()
     }
 }
 
@@ -1038,6 +1158,132 @@ impl Client for Online {
 
     async fn set_muted(&self, _: &str, _: bool) -> Result<()> {
         Ok(())
+    }
+
+    /// Slack's "Mark unread": the read mark goes back to just before the
+    /// newest message. A read mark ends it.
+    async fn set_marked_unread(&self, chat: &str, unread: bool) -> Result<()> {
+        if !unread {
+            return Ok(());
+        }
+        let newest = self
+            .hub
+            .last_message(chat)?
+            .ok_or_else(|| Error::new("There is no message to mark unread"))?;
+        lock(&self.marks).remove(chat);
+        let ts = just_before(&place_of(&newest));
+        let with = [("channel", chat), ("ts", ts.as_str())];
+        self.api.call("conversations.mark", &with).await?;
+        Ok(())
+    }
+
+    /// A private channel of these people.
+    async fn create_group(&self, title: &str, members: &[String]) -> Result<String> {
+        let name = channel_name(title);
+        let with = [("name", name.as_str()), ("is_private", "true")];
+        let answer = self.api.call("conversations.create", &with).await?;
+        let channel = &answer["channel"];
+        let id = text_of(channel, "id").to_owned();
+        if id.is_empty() {
+            return Err(Error::new("Slack did not make the channel"));
+        }
+        let users = members.join(",");
+        if !users.is_empty() {
+            let with = [("channel", id.as_str()), ("users", users.as_str())];
+            self.api.call("conversations.invite", &with).await?;
+        }
+        self.list(channel)?;
+        // The person's own channel is not muted as others' are at first.
+        self.hub.chat(&id, |row| row.muted = false)?;
+        lock(&self.caught).insert(id.clone());
+        Ok(id)
+    }
+
+    /// Leaves a channel; a group message, which nobody leaves, is closed.
+    async fn leave_group(&self, chat: &str) -> Result<()> {
+        let with = [("channel", chat)];
+        match self.api.call("conversations.leave", &with).await {
+            Err(failed) if failed.is("method_not_supported_for_channel_type") => {
+                self.api.call("conversations.close", &with).await?;
+            }
+            Err(failed) if failed.is("not_in_channel") => {}
+            other => {
+                other?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn find_people(&self, query: &str) -> Result<Vec<Person>> {
+        Ok(self.search(query).await?)
+    }
+
+    async fn person(&self, user: &str) -> Result<Person> {
+        let answer = self.api.call("users.info", &[("user", user)]).await?;
+        self.someone(&answer["user"])
+    }
+
+    async fn user_of_chat(&self, chat: &str) -> Result<Option<String>> {
+        let row = self.hub.find_chat(chat)?;
+        Ok(row.and_then(|row| row.extra["with"].as_str().map(str::to_owned)))
+    }
+
+    /// Opens the direct chat as Slack's "New message" does; it shows in
+    /// the person's sidebar, and says nothing to the other side.
+    async fn person_chat(&self, user: &str) -> Result<String> {
+        let with = [("users", user), ("return_im", "true")];
+        let answer = self.api.call("conversations.open", &with).await?;
+        let channel = &answer["channel"];
+        let id = text_of(channel, "id").to_owned();
+        if id.is_empty() {
+            return Err(Error::new("Slack did not open the chat"));
+        }
+        self.meet([user.to_owned()]).await?;
+        self.list(channel)?;
+        let name = self.hub.name_of(user);
+        let photo = self.hub.find_file(&format!("person/{user}"))?;
+        self.hub.chat(&id, |row| {
+            row.quiet = false;
+            row.group = false;
+            row.extra = json!({ "with": user });
+            if let Some(name) = name {
+                row.title = name;
+            }
+            row.photo = photo.or(row.photo);
+        })?;
+        Ok(id)
+    }
+
+    /// The picture someone has now, the largest Slack gives.
+    async fn profile_photos(&self, user: &str, from: Option<&str>) -> Result<PhotoPage> {
+        if from.is_some() {
+            return Ok(PhotoPage::default());
+        }
+        let answer = self.api.call("users.info", &[("user", user)]).await?;
+        let profile = &answer["user"]["profile"];
+        let sizes = [
+            ("image_original", 0),
+            ("image_1024", 1024),
+            ("image_512", 512),
+            ("image_192", 192),
+        ];
+        let found = sizes.into_iter().find_map(|(key, size)| {
+            let url = text_of(profile, key);
+            (!url.is_empty()).then(|| (url.to_owned(), size))
+        });
+        // Slack's drawn letter in place of a photo is none.
+        let Some((url, size)) = found.filter(|_| profile["is_custom_image"] != false) else {
+            return Ok(PhotoPage::default());
+        };
+        let name = url.rsplit('/').next().unwrap_or_default();
+        let key = format!("photo/{user}/{name}");
+        let photo = self
+            .hub
+            .photo_of(user, &key, &json!({ "url": url }), (size, size))?;
+        Ok(PhotoPage {
+            photos: vec![photo],
+            next: None,
+        })
     }
 
     async fn delete(&self, messages: &[Message], _: bool) -> Result<()> {

@@ -582,3 +582,80 @@ fn the_apps_description_has_what_is_used() {
     assert_eq!(manifest["settings"]["socket_mode_enabled"], true);
     assert!(manifest["oauth_config"]["scopes"]["bot"].is_null());
 }
+
+fn member(id: &str, name: &str) -> Value {
+    json!({
+        "id": id, "name": id, "deleted": false,
+        "profile": {
+            "real_name": name, "display_name": "", "title": "Gardener",
+            "email": format!("{id}@garden.example"), "is_custom_image": true,
+            "image_192": format!("http://avatars.example/{id}-192.png"),
+            "image_original": format!("http://avatars.example/{id}-big.png"),
+        },
+    })
+}
+
+#[tokio::test]
+async fn people_are_found_and_written_to_and_groups_made_and_left() {
+    let fake = with_ann().await;
+    fake.member(member("ann", "Ann Gardener"));
+    fake.member(member("bob", "Bob Builder"));
+    let mut gone = member("cid", "Ann Gone");
+    gone["deleted"] = json!(true);
+    fake.member(gone);
+    let setup = Setup::online(fake).await;
+    let network = &setup.network;
+
+    let people = network.people().expect("people");
+    let found = people.find_people("a", "ann").await.unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].name, "Ann Gardener");
+    assert_eq!(found[0].chat_id.as_deref(), Some("a:D1"));
+    assert_eq!(found[0].emails, ["ann@garden.example"]);
+    assert!(found[0].actions.is_empty(), "nobody is befriended in Slack");
+    let ann = people.person_of_chat("a", "a:D1").await.unwrap().unwrap();
+    assert_eq!((ann.user.as_str(), ann.bio.as_str()), ("ann", "Gardener"));
+    assert!(people.person_of_chat("a", "a:C1").await.unwrap().is_none());
+
+    let row = people.person_chat("a", "bob").await.unwrap();
+    assert_eq!(
+        (row.id.as_str(), row.title.as_str()),
+        ("a:D-bob", "Bob Builder")
+    );
+    assert_eq!(setup.fake.calls("conversations.open")[0]["users"], "bob");
+
+    let photos = network.photos_of().expect("photos");
+    let page = photos.profile_photos("a", "bob", None).await.unwrap();
+    assert_eq!(page.photos.len(), 1);
+    assert!(page.photos[0].media.is_some());
+
+    let groups = network.group_admin().expect("groups");
+    let made = groups
+        .create_group("a", "Seed Swap 2027!", &["ann".into(), "bob".into()])
+        .await
+        .unwrap();
+    assert_eq!(made.title, "#seed-swap-2027");
+    let created = &setup.fake.calls("conversations.create")[0];
+    assert_eq!(
+        (created["name"].as_str(), created["is_private"].as_str()),
+        ("seed-swap-2027", "true")
+    );
+    assert_eq!(
+        setup.fake.calls("conversations.invite")[0]["users"],
+        "ann,bob"
+    );
+    groups.leave_group("a", &made.id).await.unwrap();
+    assert_eq!(setup.fake.calls("conversations.leave").len(), 1);
+}
+
+#[tokio::test]
+async fn a_chat_is_marked_unread_where_slack_keeps_the_mark() {
+    let fake = with_ann().await;
+    let setup = Setup::online(fake).await;
+    setup.held("D1", |all| all.len() == 1).await;
+    let marks = setup.network.mark_unread().expect("markUnread");
+    marks.set_chat_read("a", "a:D1", false).await.unwrap();
+    let asked = setup.fake.calls("conversations.mark");
+    assert_eq!(asked.last().unwrap()["ts"], "10.000099");
+    assert!(setup.row("D1", |row| row.marked_unread).await.marked_unread);
+}

@@ -59,6 +59,9 @@ fn words(code: &str) -> String {
             "The message has as many reactions as Slack allows"
         }
         "invalid_name" => "Slack has no such reaction",
+        "name_taken" => "A channel of this name is there already",
+        "last_member" => "You are the last one in this channel, and Slack keeps it with you",
+        "cant_invite_self" | "user_not_found" => "Slack does not know someone you chose",
         "accesslimited"
         | "access_denied"
         | "enterprise_is_restricted"

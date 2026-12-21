@@ -657,15 +657,26 @@ async fn handle_dispatch(
         }
         "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => {
             if let Ok(relationship) = serde_json::from_value::<WireRelationship>(data) {
+                let mut state = state.write().await;
+                state.learn_user(&relationship.user);
                 // An update need not repeat the type: only a named one counts.
-                if relationship.is_friend() {
-                    state.write().await.friends.insert(relationship.id);
+                if relationship.kind != 0 {
+                    state
+                        .relationships
+                        .insert(relationship.id.clone(), relationship.kind);
+                    if relationship.is_friend() {
+                        state.friends.insert(relationship.id);
+                    } else {
+                        state.friends.remove(&relationship.id);
+                    }
                 }
             }
         }
         "RELATIONSHIP_REMOVE" => {
             if let Ok(relationship) = serde_json::from_value::<WireRelationship>(data) {
-                state.write().await.friends.remove(&relationship.id);
+                let mut state = state.write().await;
+                state.relationships.remove(&relationship.id);
+                state.friends.remove(&relationship.id);
             }
         }
         "AUTH_SESSION_CHANGE" => {

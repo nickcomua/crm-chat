@@ -26,11 +26,13 @@
 
 use crm_chat_core::{
     Account, Activity, AuthStep, Chat, ChatPreview, Connection, ForumTopic, LiveEvent, MediaKind,
-    Message, MessageActions, NewPoll, PushAddress, SendOptions, TopicInfo, TopicPage, Upload,
+    Message, MessageActions, NewPoll, Person, PersonAction, PhotoPage, PushAddress, SendOptions,
+    TopicInfo, TopicPage, Upload,
 };
 use crm_chat_network::{
-    Albums, Deletes, Edits, Error, Forums, GroupAdmin, LoginInput, LoginKind, LoginMethod,
-    LoginPage, MessagePins, Network, Polls, Result, Typing, WindowLogin,
+    Albums, DeleteChats, Deletes, Edits, Error, Forums, GroupAdmin, LoginInput, LoginKind,
+    LoginMethod, LoginPage, MarkUnread, MessagePins, Mute, Network, People, Polls, ProfilePhotos,
+    Result, Typing, WindowLogin,
 };
 
 use crate::page::{valid_id, Accounts};
@@ -279,6 +281,110 @@ impl Network for Accounts {
     fn forums(&self) -> Option<&dyn Forums> {
         Some(self)
     }
+
+    fn mute(&self) -> Option<&dyn Mute> {
+        Some(self)
+    }
+
+    fn delete_chats(&self) -> Option<&dyn DeleteChats> {
+        Some(self)
+    }
+
+    fn mark_unread(&self) -> Option<&dyn MarkUnread> {
+        Some(self)
+    }
+
+    fn people(&self) -> Option<&dyn People> {
+        Some(self)
+    }
+
+    fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
+        Some(self)
+    }
+}
+
+/// Muting a DM or group DM for good, as Discord's "Mute Conversation".
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Mute for Accounts {
+    async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<()> {
+        Ok(Accounts::set_muted(self, id, chat_id, muted).await?)
+    }
+}
+
+/// "Close DM" and leaving a group DM: for this account only.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl DeleteChats for Accounts {
+    async fn delete_chat(&self, id: &str, chat_id: &str, revoke: bool) -> Result<()> {
+        Ok(Accounts::delete_chat(self, id, chat_id, revoke).await?)
+    }
+}
+
+/// "Mark Unread" on a chat's newest message.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl MarkUnread for Accounts {
+    async fn set_chat_read(&self, id: &str, chat_id: &str, read: bool) -> Result<()> {
+        Ok(Accounts::set_chat_read(self, id, chat_id, read).await?)
+    }
+}
+
+/// Friends: the people of the DMs and relationships, their profiles,
+/// friend requests and blocks, each only on the person's tap.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl People for Accounts {
+    async fn find_people(&self, id: &str, query: &str) -> Result<Vec<Person>> {
+        Ok(Accounts::find_people(self, id, query).await?)
+    }
+
+    async fn person(&self, id: &str, user: &str) -> Result<Person> {
+        Ok(Accounts::person(self, id, user).await?)
+    }
+
+    async fn person_of_chat(&self, id: &str, chat_id: &str) -> Result<Option<Person>> {
+        Ok(Accounts::person_of_chat(self, id, chat_id).await?)
+    }
+
+    async fn relate(
+        &self,
+        id: &str,
+        user: &str,
+        action: PersonAction,
+        _note: &str,
+    ) -> Result<Person> {
+        Ok(Accounts::relate(self, id, user, action).await?)
+    }
+
+    async fn people_asking(&self, id: &str) -> Result<Vec<Person>> {
+        Ok(Accounts::people_asking(self, id).await?)
+    }
+
+    async fn person_chat(&self, id: &str, user: &str) -> Result<ChatPreview> {
+        Ok(Accounts::person_chat(self, id, user).await?)
+    }
+}
+
+/// The picture someone has now; group DMs' icons are their chat photos.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl ProfilePhotos for Accounts {
+    async fn profile_photos(&self, id: &str, user: &str, from: Option<&str>) -> Result<PhotoPage> {
+        if from.is_some() {
+            return Ok(PhotoPage::default());
+        }
+        Ok(Accounts::profile_photos(self, id, user).await?)
+    }
+
+    async fn chat_photos(
+        &self,
+        _id: &str,
+        _chat_id: &str,
+        _from: Option<&str>,
+    ) -> Result<PhotoPage> {
+        Ok(PhotoPage::default())
+    }
 }
 
 /// Group DMs: members are user ids, and only the account's friends can be
@@ -455,7 +561,10 @@ mod tests {
         let (accounts, _) = accounts();
         let network: &dyn Network = &accounts;
         assert_eq!(network.network(), crm_chat_core::Network::Discord);
-        assert_eq!(network.login_kinds(), [LoginKind::Qr, LoginKind::Window, LoginKind::Keys]);
+        assert_eq!(
+            network.login_kinds(),
+            [LoginKind::Qr, LoginKind::Window, LoginKind::Keys]
+        );
         assert_eq!(
             network.login_page().map(|page| page.url),
             Some("https://discord.com/login".to_owned())
@@ -464,7 +573,18 @@ mod tests {
         // The page's row for Discord (`web/src/networks.ts`).
         assert_eq!(
             capabilities.page_features(),
-            ["polls", "albums", "stickers", "voice"]
+            [
+                "polls",
+                "albums",
+                "stickers",
+                "mute",
+                "markUnread",
+                "voice",
+                "deleteChat",
+                "groupAdmin",
+                "people",
+                "profilePhotos"
+            ]
         );
         for name in [
             "edit",

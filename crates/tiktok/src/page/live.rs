@@ -323,7 +323,7 @@ impl Live {
         let me = self.im().me().clone();
         let user = me.user_id;
         let handle = if me.unique_id.is_empty() { String::new() } else { format!("@{}", me.unique_id) };
-        let me = Person { nickname: me.nickname, unique_id: me.unique_id, avatar: String::new() };
+        let me = Person { nickname: me.nickname, unique_id: me.unique_id, ..Person::default() };
         core::Account {
             id: self.id.clone(),
             title: me.name().unwrap_or_else(|| "TikTok".into()),
@@ -347,6 +347,28 @@ impl Live {
 
     pub fn previews(&self) -> Vec<core::ChatPreview> {
         self.with(|state, viewer| state.previews(viewer))
+    }
+
+    /// Someone from the chats, as TikTok named them.
+    pub fn person(&self, user: i64) -> Option<core::Person> {
+        self.with(|state, viewer| state.person(viewer, user))
+    }
+
+    /// Who a private chat is with.
+    pub fn person_of_chat(&self, chat: &str) -> Option<core::Person> {
+        self.with(|state, viewer| state.peer_of(viewer.me, chat).and_then(|user| state.person(viewer, user)))
+    }
+
+    /// The row of the private chat with `user`, when there is one.
+    pub fn person_chat(&self, user: i64) -> Option<core::ChatPreview> {
+        self.with(|state, viewer| {
+            let chat = state.chat_with(viewer.me, user)?.to_owned();
+            state.preview(viewer, &chat)
+        })
+    }
+
+    pub fn profile_photo(&self, user: i64) -> Option<core::Message> {
+        self.with(|state, viewer| state.profile_photo(viewer, user))
     }
 
     pub fn knows(&self, chat: &str, message: i64) -> bool {

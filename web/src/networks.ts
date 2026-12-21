@@ -205,8 +205,20 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // stickers.
   messenger: ['voice'],
   // Discord: voice messages (the page's Opus in Ogg, sent as Discord's
-  // voice message), and its servers' stickers. Next: mute, markUnread, pinChats.
-  discord: ['polls', 'albums', 'stickers', 'voice'],
+  // voice message), its servers' stickers, muting, closing a DM, marking
+  // unread, friends and profile photos. Next: pinChats.
+  discord: [
+    'polls',
+    'albums',
+    'stickers',
+    'mute',
+    'markUnread',
+    'voice',
+    'deleteChat',
+    'groupAdmin',
+    'people',
+    'profilePhotos',
+  ],
   // Signal: voice messages. Muting, pinning and archiving stay on the phone.
   signal: ['voice'],
   // Google Messages: SMS, MMS and RCS through the phone.
@@ -223,8 +235,9 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   x: [],
   // TikTok: text, replies and reactions. The client cannot send photos,
   // videos, files or voice messages yet: the shell says so
-  // (crates/tiktok/src/page.rs). Next: those, then mute, pinChats, stickers.
-  tiktok: [],
+  // (crates/tiktok/src/page.rs). Groups, who the people in the chats are,
+  // and their pictures. Next: those, then mute, pinChats, stickers.
+  tiktok: ['groupAdmin', 'people', 'profilePhotos'],
 }
 
 /**
