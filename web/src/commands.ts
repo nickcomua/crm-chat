@@ -748,7 +748,7 @@ export const SendSticker = Command.make(
         onSuccess: message =>
           Message.SentMessage({
             id: chatId,
-            line: { ...lineFrom(message), sending: true },
+            line: lineFrom(message),
           }),
         onFailure: error =>
           Message.FailedSend({
@@ -784,10 +784,7 @@ export const SendAlbum = Command.make(
         onSuccess: messages =>
           Message.SentAlbum({
             id: chatId,
-            lines: messages.map(message => ({
-              ...lineFrom(message),
-              sending: true,
-            })),
+            lines: messages.map(lineFrom),
             localUrls: files.map(file =>
               isVisual(kindForFile(file)) ? URL.createObjectURL(file) : '',
             ),

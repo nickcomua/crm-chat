@@ -124,7 +124,7 @@ export const SendPoll = Command.make(
         onSuccess: message =>
           Message.SentMessage({
             id: chatId,
-            line: { ...lineFrom(message), sending: true },
+            line: lineFrom(message),
           }),
         onFailure: error =>
           Message.FailedPoll({ error: desktopFailure(error.cause) }),

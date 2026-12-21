@@ -179,7 +179,7 @@ export const SendAnySticker = Command.make(
         onSuccess: message =>
           Message.SentMessage({
             id: chatId,
-            line: { ...lineFrom(message), sending: true },
+            line: lineFrom(message),
           }),
         onFailure: error =>
           Message.FailedSend({

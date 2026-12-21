@@ -62,8 +62,7 @@ export const ForwardAcross = Command.make(
             job,
             sent: sent
               .map(lineFrom)
-              .filter(showable)
-              .map(line => ({ ...line, sending: true })),
+              .filter(showable),
             failed,
           }),
         onFailure: error =>

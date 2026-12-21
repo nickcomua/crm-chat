@@ -966,12 +966,11 @@ export const SendMessage = Command.make(
   ({ accountId, chatId, text, fixture, replyTo, options }) =>
     Effect.tryPromise(async (): Promise<ChatLine> => {
       if (!fixture) {
-        return {
-          ...lineFrom(
-            await sendMessage(accountId, chatId, text, replyTo, options),
-          ),
-          sending: true,
-        }
+        // As the network answered: on its way until `Sent` (Telegram), or
+        // already sent (Messenger), which nothing tells of again.
+        return lineFrom(
+          await sendMessage(accountId, chatId, text, replyTo, options),
+        )
       }
       // The fixture preview has no Telegram; the line only stays in this tab.
       const date = Math.floor(Date.now() / 1000)
@@ -1061,7 +1060,7 @@ export const SendMedia = Command.make(
       Effect.map(message =>
         Message.SentMessage({
           id: chatId,
-          line: { ...lineFrom(message), sending: true },
+          line: lineFrom(message),
           // What the user picked shows at once, as in Telegram, instead of an
           // empty box until the upload ends.
           ...(Commands.isVisual(kind)
