@@ -613,7 +613,7 @@ impl Client {
                 found.push(user.clone());
             }
         }
-        found.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        found.sort_by_key(|user| user.name.to_lowercase());
         found
     }
 

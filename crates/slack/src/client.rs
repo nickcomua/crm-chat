@@ -963,9 +963,11 @@ impl Online {
         let profile = &user["profile"];
         let one = |key: &str| {
             let value = text_of(profile, key);
-            (!value.is_empty())
-                .then(|| vec![value.to_owned()])
-                .unwrap_or_default()
+            if value.is_empty() {
+                Vec::new()
+            } else {
+                vec![value.to_owned()]
+            }
         };
         Ok(Person {
             user: id.to_owned(),
