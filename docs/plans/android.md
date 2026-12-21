@@ -232,7 +232,9 @@ Kotlin: no capability names it, so the page cannot.
 - Another site's frame in the page, as a captcha's, loads and keeps its
   cookies and storage while the window is open: only the window itself is held
   to the network's sites. The log (tag `crm-chat`) names the site of a page the
-  window did not go to, and the site and short path of a request that failed.
+  window did not go to, the site and short path of a request that failed, and
+  the page's console errors: the script's site and a short text without
+  addresses, e-mails, numbers and tokens.
 - Back goes back in the login's page, then closes it; so does the ✕.
 
 ## Notifications
