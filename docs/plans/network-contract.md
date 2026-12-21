@@ -285,6 +285,7 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `polls` | `Polls` | **`polls`** |
 | `scheduling` | `Scheduling` | **`scheduled`** |
 | `stickers` | `Stickers` | **`stickers`** |
+| `stickers`, `public_packs` | `Stickers` | `stickerPacks` |
 | `custom_emojis` | `CustomEmojis` | `customEmoji` |
 | `forums` | `Forums` | `forums` |
 | `comments` | `Comments` | `comments` |

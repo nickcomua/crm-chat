@@ -246,6 +246,10 @@ impl Stickers for Accounts {
         Err(Error::unsupported("sticker packs by name"))
     }
 
+    fn public_packs(&self) -> bool {
+        false
+    }
+
     /// Discord keeps them in its apps' settings, which are not read; the
     /// app's own recent stickers take their place.
     async fn recent_stickers(&self, _id: &str) -> Result<Vec<StickerItem>> {
@@ -300,6 +304,10 @@ impl Forwards for Accounts {
     }
 
     /// Discord tells that a message was forwarded, not from where to here.
+    fn names_origin(&self) -> bool {
+        false
+    }
+
     async fn forward_target(&self, _id: &str, _forward: &Forward) -> Result<ForwardTarget> {
         Err(Error::new("Discord does not say where this came from."))
     }

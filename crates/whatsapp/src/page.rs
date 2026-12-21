@@ -310,6 +310,8 @@ impl Live {
                 sender: reply.sender.clone(),
                 text: reply.text.clone(),
             }),
+            // WhatsApp says that it was forwarded, and not whose it was.
+            forward: message.forwarded.then(core::Forward::default),
             album: message.album.clone(),
             edited: message.edited,
             earlier: message.earlier.clone(),
@@ -1616,6 +1618,51 @@ mod tests {
         accounts.logout("a").await.expect("removes");
         assert!(!root.join("a").exists());
         std::fs::remove_dir_all(root).expect("cleans up");
+    }
+
+    /// WhatsApp marks what was forwarded, and does not say from whom.
+    #[tokio::test]
+    async fn a_forwarded_message_shows_that_it_was() {
+        use whatsapp_rust::proto_helpers::{MessageBuilderExt, MessageExt};
+        use whatsapp_rust::waproto::{codec, whatsapp as wa};
+        let root = root();
+        let (accounts, live) = open(&root).await;
+        let text = wa::Message::text("again");
+        live.whatsapp
+            .inner
+            .store
+            .write(|db| {
+                for (id, ts, message) in [
+                    ("m2", 1_700_000_001, text.clone()),
+                    ("m3", 1_700_000_002, text.prepare_for_forward()),
+                ] {
+                    db.insert_message(&MessageRow {
+                        chat: SAM.into(),
+                        id: id.into(),
+                        sender: String::new(),
+                        from_me: false,
+                        ts,
+                        receipt: model::Receipt::None,
+                        edited_text: None,
+                        deleted: false,
+                        server_id: None,
+                        body: codec::message_to_vec(&message),
+                    })?;
+                }
+                Ok(())
+            })
+            .expect("messages");
+        let messages = accounts
+            .messages("a", &format!("a:{SAM}"), None)
+            .await
+            .expect("messages");
+        let forward = |id: &str| {
+            let found = messages.iter().find(|message| message.id == id);
+            found.expect("it is there").forward.clone()
+        };
+        assert_eq!(forward("m2"), None);
+        assert_eq!(forward("m3"), Some(core::Forward::default()));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]

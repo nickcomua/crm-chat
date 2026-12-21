@@ -30,6 +30,7 @@
 //! | `polls` | [`Polls`](crate::Polls) | yes |
 //! | `scheduled` | [`Scheduling`](crate::Scheduling) | yes |
 //! | `stickers` | [`Stickers`](crate::Stickers) | yes |
+//! | `stickerPacks` | [`Stickers::public_packs`](crate::Stickers::public_packs) | |
 //! | `customEmoji` | [`CustomEmojis`](crate::CustomEmojis) | |
 //! | `forums` | [`Forums`](crate::Forums) | |
 //! | `comments` | [`Comments`](crate::Comments) | |
@@ -110,6 +111,7 @@ pub const JUMP: &str = "jump";
 pub const POLLS: &str = "polls";
 pub const SCHEDULED: &str = "scheduled";
 pub const STICKERS: &str = "stickers";
+pub const STICKER_PACKS: &str = "stickerPacks";
 pub const CUSTOM_EMOJI: &str = "customEmoji";
 pub const FORUMS: &str = "forums";
 pub const COMMENTS: &str = "comments";
@@ -170,7 +172,7 @@ pub const TEST_ONLY: [&str; 4] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 58] = [
+pub const ALL: [&str; 59] = [
     EDIT,
     DELETE,
     DELETE_CHAT,
@@ -190,6 +192,7 @@ pub const ALL: [&str; 58] = [
     POLLS,
     SCHEDULED,
     STICKERS,
+    STICKER_PACKS,
     CUSTOM_EMOJI,
     FORUMS,
     COMMENTS,
@@ -260,7 +263,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 58] = [
+        let pairs: [(&'static str, bool); 59] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (DELETE_CHAT, network.delete_chats().is_some()),
@@ -280,6 +283,10 @@ impl Capabilities {
             (POLLS, network.polls().is_some()),
             (SCHEDULED, network.scheduling().is_some()),
             (STICKERS, network.stickers().is_some()),
+            (
+                STICKER_PACKS,
+                network.stickers().is_some_and(|stickers| stickers.public_packs()),
+            ),
             (CUSTOM_EMOJI, network.custom_emojis().is_some()),
             (FORUMS, network.forums().is_some()),
             (COMMENTS, network.comments().is_some()),

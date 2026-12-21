@@ -7,6 +7,7 @@ Feature: Stickers
     Given A has a chat with B
     And A is online
 
+  @needs:stickerPacks
   Scenario: Receiving a sticker, adding its pack, sending one, removing the pack
     When B sends a sticker from the pack "Test pack"
     Then A receives a sticker from B in the chat with B

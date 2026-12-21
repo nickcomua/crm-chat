@@ -378,6 +378,10 @@ impl Forwards for Accounts {
         Ok(Accounts::forward_messages(self, id, from_chat_id, message_ids, to_chat_id).await?)
     }
 
+    fn names_origin(&self) -> bool {
+        false
+    }
+
     async fn forward_target(&self, _id: &str, _forward: &Forward) -> Result<ForwardTarget> {
         Ok(ForwardTarget::Notice {
             reason: "WhatsApp does not say where a message was forwarded from".to_owned(),
@@ -410,6 +414,10 @@ impl Stickers for Accounts {
             return Err(Error::new("no such stickers"));
         }
         Ok(self.sticker_list(id, favorite).await?)
+    }
+
+    fn public_packs(&self) -> bool {
+        false
     }
 
     async fn sticker_pack_named(&self, _id: &str, _name: &str) -> Result<StickerPack> {
@@ -605,7 +613,14 @@ mod tests {
         ] {
             assert!(capabilities.has(name), "{name}");
         }
-        for name in ["pushContent", "loginCode", "ghost", "silent", "draftSync"] {
+        for name in [
+            "pushContent",
+            "loginCode",
+            "ghost",
+            "silent",
+            "draftSync",
+            "stickerPacks",
+        ] {
             assert!(!capabilities.has(name), "{name}");
         }
     }

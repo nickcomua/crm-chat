@@ -78,6 +78,12 @@ pub trait Forwards: MaybeSendSync {
 
     /// Where a forwarded message came from, to open it.
     async fn forward_target(&self, id: &str, forward: &Forward) -> Result<ForwardTarget>;
+
+    /// Whether a forwarded message says whose it was, and not only that it
+    /// was forwarded.
+    fn names_origin(&self) -> bool {
+        true
+    }
 }
 
 /// Sending again what the network refused (`resend`).
@@ -266,6 +272,12 @@ pub trait Stickers: MaybeSendSync {
     async fn sticker_pack(&self, id: &str, set: &str) -> Result<StickerPack>;
 
     async fn sticker_pack_named(&self, id: &str, name: &str) -> Result<StickerPack>;
+
+    /// Whether there are packs anyone can find by name, add and remove
+    /// (`stickerPacks`), and not only the account's own lists.
+    fn public_packs(&self) -> bool {
+        true
+    }
 
     async fn recent_stickers(&self, id: &str) -> Result<Vec<StickerItem>>;
 

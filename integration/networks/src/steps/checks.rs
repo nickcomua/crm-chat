@@ -803,6 +803,14 @@ pub async fn forwarded_from_b(w: &mut World, a: Args) -> Result<()> {
             .forward
             .clone()
             .ok_or_else(|| anyhow!("it is not forwarded"))?;
+        if !w.a.forwards().is_some_and(|forwards| forwards.names_origin()) {
+            ensure!(
+                forward.from.is_empty() && forward.source.is_empty(),
+                "this network names no origin, and it says {:?}",
+                forward.from
+            );
+            return Ok(());
+        }
         ensure!(
             w.b_name().is_empty() || forward.from == w.b_name(),
             "it was forwarded from {:?}",
