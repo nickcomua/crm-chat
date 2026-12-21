@@ -1353,13 +1353,15 @@ const madeUpCamera = () => {
 export const giveCamera = page =>
   page.evaluate(`() => {
     ${MADE_UP_CAMERA}
-    const devices = navigator.mediaDevices
-    const real = devices.getUserMedia.bind(devices)
-    devices.getUserMedia = async ({ audio, video }) =>
-      new MediaStream([
-        ...(audio ? (await real({ audio })).getTracks() : []),
+    // On the prototype: WebKit drops navigator.mediaDevices when it collects
+    // garbage and makes a new one, without what a test put on it.
+    const real = MediaDevices.prototype.getUserMedia
+    MediaDevices.prototype.getUserMedia = async function ({ audio, video }) {
+      return new MediaStream([
+        ...(audio ? (await real.call(this, { audio })).getTracks() : []),
         ...(video ? madeUpCamera() : []),
       ])
+    }
   }`)
 
 // That, and a tone for a microphone: the phone's own are its owner's.
