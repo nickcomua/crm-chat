@@ -450,6 +450,29 @@ muted scenarios use messages without mentions.
 | `B is among the people asking A` / `is not ...` | B in `People::people_asking` with `Asks` | B among the people asking under Requests |
 | `{chat} can be deleted for B too` | the row's `can_delete_for_all`; a network that deletes a chat for this account only fails here | the Delete chat dialog has "Also delete for …" |
 
+## Stories, profile photos and posts
+
+`scenarios/stories.feature` and `scenarios/profile-photos.feature`. Stories
+are watched unseen: no call tells their author that A looked
+(`docs/plans/people.md`). B cannot post a story or a post through the
+trait, so on a real network B has them by hand; the mock seeds them
+(crates/mock-network's `stories.rs`).
+
+| Step | Network half | UI half |
+|---|---|---|
+| `B has a story` | B is among A's `Stories::story_authors`; fails, saying to put one up on B's account by hand, when not | the mock's `story_views` has one (seeded), else `post_story` |
+| `B has posts` | `Posts::posts` of B's has one; fails, saying to put one up by hand, when not | the mock seeds B's (a photo, an album of 3, a video, a text) |
+| `A watches B's stories` | `Stories::stories` of B's, and each one's file through `file` | the row's "Stories of B", Next story through each, Close stories |
+| `A replies {text} to B's story` | `Stories::reply_to_story` on B's first story that takes one | the viewer's "Reply to story" box, Send reply, "Reply sent" |
+| `A opens the profile photos of {chat}` | `ProfilePhotos::profile_photos` of the person (`People::person_of_chat`, else the stories row by name), `chat_photos` of a group; each one's file | the profile's photo, which opens the media viewer |
+| `A opens B's posts` | `Posts::posts` of B's, the first one's files | the profile's Posts tab |
+| `A sends B's newest post to {chat}` | sends the newest post's link as a text there | the first post's "Send to chat" in the viewer, then the forward picker's row |
+| `B is among the people with stories` | among `story_authors`, by name or by the chat with B | the row's "Stories of B" button |
+| `B is not told that A saw B's stories` | negative: nothing from A reaches B's chat with A (the trait lists no viewers) | negative: the mock's `story_views` names no viewer of B's stories |
+| `A sees B's profile photos` | at least one, each a photo with a file | the viewer shows "1 of N" and the photo large |
+| `A sees B's posts` | at least one, each with media or words | the grid has the photo, the album of 3, the video and the text; the album opens "1 of 3" in the viewer |
+| `B receives the link of B's newest post in {chat}` | B has a message from A with the link there | the mock's record: A's message there with B's post's link |
+
 ## Capability tags
 
 A scenario tagged `@needs:<capability>` is skipped, and reported as
@@ -491,6 +514,9 @@ From the vocabulary:
 | `comments` | comments under channel posts | `Comments` |
 | `join` | resolve public and invite links; join and leave channels | `Joining` |
 | `profile` | a chat's shared media, files, voice messages and links | `Profiles` |
+| `profilePhotos` | someone's profile photos (a group's too), large | `ProfilePhotos` |
+| `stories` | the stories of the people the account sees, watched unseen; reply and react | `Stories` |
+| `posts` | the posts on someone's profile | `Posts` |
 | `savedMessages` | A's own notes (Saved Messages, "Message yourself") | `SavedMessages` |
 | `savedTopics` | A's own notes grouped by the chat they came from | `SavedTopics` |
 | `firstMessage` | page a chat back to its first message, and download every chat in the background | `Backfill` |

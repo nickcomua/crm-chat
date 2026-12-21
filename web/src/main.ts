@@ -128,6 +128,9 @@ import * as SenderSearch from './senderSearch'
 import { chatShell, folderTabs, loadingShell } from './shellView'
 import { LOGIN_KEYS, givesKeys, takesKeys } from './slackLogin'
 import * as Shelf from './stickerShelf'
+import * as Stories from './stories'
+import * as StoriesView from './storiesView'
+import { StoriesState, initialStories, storedSeen } from './storySchema'
 import {
   Account,
   MessageActions,
@@ -319,8 +322,13 @@ export const Model = Schema.Struct({
       // Opened from the chat's profile: it steps through the profile's
       // photos and videos rather than the thread's.
       profile: Schema.optional(Schema.Boolean),
+      // Someone's profile photos or a post (stories.ts): it steps through
+      // those.
+      gallery: Schema.optional(Schema.Boolean),
     }),
   ),
+  // Profile photos, stories and posts (stories.ts).
+  stories: StoriesState,
   // The open chat's profile, beside it or over it.
   profile: Schema.Option(ProfileState),
   // The round video message playing (or paused) in its circle.
@@ -2186,6 +2194,9 @@ const loadProfileTab = (
     return next
   }
   const accountId = model.selectedAccountId
+  if (profile.tab === 'posts') {
+    return Stories.loadPosts(next, profile.chatId)
+  }
   return next.run(
     profile.tab === 'chats'
       ? Commands.LoadSavedTopics.make({ accountId })
@@ -2253,8 +2264,10 @@ const viewMedia = (
   messageId: string,
   // From the chat's profile: its photos and videos, not the thread's.
   profile = false,
+  // Someone's profile photos or a post's media (stories.ts).
+  gallery = false,
 ): Component.Step<Model, Message, never> => {
-  const line = viewerItems($.model, chatId, profile).find(
+  const line = viewerItems($.model, chatId, profile, gallery).find(
     item => item.id === messageId,
   )
   const media = line?.media
@@ -2291,6 +2304,7 @@ const viewMedia = (
         chatId,
         messageId,
         ...(profile ? { profile: true } : {}),
+        ...(gallery ? { gallery: true } : {}),
       }),
     }),
     $.model.selectedAccountId,
@@ -3384,6 +3398,12 @@ export const update = AppDef.update({
   ...Join.joinHandlers({ openChat: openForwardTarget, loadFiles }),
   // People on the networks (people.ts).
   ...People.peopleHandlers({ openChat: openForwardTarget }),
+  // Profile photos, stories and posts (stories.ts).
+  ...Stories.storyUpdates({
+    viewGallery: (step, chatId, messageId) =>
+      viewMedia(step, chatId, messageId, false, true),
+    loadFiles,
+  }),
   // The composer's attach menu (attachMenu.ts).
   ...Attach.attachUpdates,
   // The camera, and the files about to be sent (cameraView.ts,
@@ -4157,12 +4177,12 @@ export const update = AppDef.update({
     if (Option.isNone(model.viewer)) {
       return $
     }
-    const { chatId, messageId, profile } = model.viewer.value
-    const items = viewerItems(model, chatId, profile === true)
+    const { chatId, messageId, profile, gallery } = model.viewer.value
+    const items = viewerItems(model, chatId, profile === true, gallery === true)
     const next = items[items.findIndex(line => line.id === messageId) + step]
     return next?.id === undefined
       ? $
-      : viewMedia($, chatId, next.id, profile === true)
+      : viewMedia($, chatId, next.id, profile === true, gallery === true)
   },
   ClickedChatInfo: ($, { chatId }) =>
     People.loadPersonOfChat(openProfile($.evolve(closedMenus), chatId), chatId),
@@ -4592,6 +4612,8 @@ export const update = AppDef.update({
           // A restored account's message requests are asked for too.
           .pipe(Join.startRequests)
           .pipe(People.startAsking)
+          // And each account's people with stories.
+          .pipe(Stories.startStories)
       )
     }
     if (
@@ -4721,6 +4743,7 @@ export const update = AppDef.update({
   SucceededRefresh: ($, { account, faces }) =>
     loadFiles(
       People.startAsking(
+      Stories.startStories(
         Join.startRequests(
           $.evolve({
             accounts: Array.map(current =>
@@ -4731,6 +4754,7 @@ export const update = AppDef.update({
               faces === undefined ? current : mergeFaces(current, faces),
           }),
         ),
+      ),
       ),
       account.id,
       avatarFiles(faces ?? []),
@@ -6101,6 +6125,7 @@ export const initialModel: Model = {
   countdowns: {},
   now: 0,
   viewer: Option.none(),
+  stories: initialStories(),
   profile: Option.none(),
   roundVideo: Option.none(),
   playbackRate: 1,
@@ -6257,6 +6282,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   }
   if (Option.isSome(model.viewer)) {
     return Option.some(Message.ClosedViewer())
+  }
+  if (Option.isSome(model.stories.viewer)) {
+    return Option.some(Message.ClosedStories())
   }
   const overAll = Library.libraryBack(model)
   if (Option.isSome(overAll)) {
@@ -6419,6 +6447,9 @@ export const view = (h: Html.H<Message>, model: Model) =>
         : showLogin(model)
           ? loginScreen(model, h)
           : chatShell(model, h),
+      model.starting || showLogin(model)
+        ? null
+        : StoriesView.storyViewer(model, h),
       model.starting || showLogin(model) ? null : mediaViewer(model, h),
       ...(model.starting || showLogin(model)
         ? []
@@ -6688,6 +6719,15 @@ const onlineSubscriptions = (model: Model) =>
  * top (a menu, a dialog, the profile).
  */
 const keyboardShortcuts = (model: Model) => {
+  if (Option.isNone(model.viewer) && Option.isSome(model.stories.viewer)) {
+    return [
+      HtmlSubscription.shortcuts([
+        { key: 'Escape', message: Message.ClosedStories(), whileTyping: true },
+        { key: 'ArrowLeft', message: Message.SteppedStory({ step: -1 }) },
+        { key: 'ArrowRight', message: Message.SteppedStory({ step: 1 }) },
+      ]),
+    ]
+  }
   if (Option.isSome(model.viewer)) {
     return [
       HtmlSubscription.shortcuts([
@@ -6878,6 +6918,7 @@ export const App = AppDef.make({
         theme: () => storedTheme(),
         settings: () => storedSettings(),
         recentEmoji: () => storedRecentEmoji(),
+        stories: () => initialStories(storedSeen()),
         starting: () => true,
         status: () => 'Busy' as const,
         inApp: () => inApp(),

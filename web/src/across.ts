@@ -132,6 +132,8 @@ export const ForwardPicker = Schema.Struct({
   query: Schema.String,
   // The chats picked, when they are to be several.
   picked: Schema.Array(Schema.String),
+  // A link to send rather than messages: a post's (stories.ts).
+  text: Schema.optional(Schema.String),
 })
 
 // Stickers.

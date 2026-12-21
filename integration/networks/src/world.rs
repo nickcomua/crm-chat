@@ -257,6 +257,8 @@ pub struct World {
     pub login: Option<Login>,
     pub push: Option<Push>,
     pub shown: Shown,
+    /// What the stories, photos and posts steps found (`steps::stories`).
+    pub seen: crate::steps::stories::Seen,
     /// Steps run so far in this scenario.
     pub steps: usize,
 }
@@ -405,6 +407,7 @@ impl World {
             login: None,
             push: None,
             shown: Shown::default(),
+            seen: Default::default(),
             steps: 0,
             run,
             nonce,

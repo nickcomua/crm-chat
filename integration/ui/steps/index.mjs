@@ -10,6 +10,7 @@ import { laterSteps } from './later.mjs'
 import { pasting } from './paste.mjs'
 import { shared } from './shared.mjs'
 import { sharing } from './sharing.mjs'
+import { stories } from './stories.mjs'
 import { uiOnly } from './ui-only.mjs'
 
 /** What a step gives its binding. */
@@ -68,7 +69,7 @@ const make = (sentence, run, origin) => ({
 
 /** Every binding, shared first. */
 export const bindings = [
-  ...shared.map(([sentence, run]) => make(sentence, run, 'shared')),
+  ...[...shared, ...stories].map(([sentence, run]) => make(sentence, run, 'shared')),
   ...[...uiOnly, ...laterSteps, ...sharing, ...googleMessages, ...pasting].map(([sentence, run]) => make(sentence, run, 'ui-only')),
 ]
 

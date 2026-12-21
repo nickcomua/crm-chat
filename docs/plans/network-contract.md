@@ -638,6 +638,13 @@ account C (`third()`), all acting on one world. The crate documentation
   `/login`, whose link goes to `/logged-in` and sets `mock_session`.
 - The core's `Network` enum has no mock: the mock answers `Telegram`
   unless built with `MockNetwork::posing_as(root, network)`.
+- Profile photos, stories and posts (`src/stories.rs`): B has three
+  profile photos, A and C one, "Test group" two; B has stories (a photo,
+  a video, a text) and C one, each for a day; B has posts (a photo, an
+  album of three, a video, a text). Nothing A calls tells an author it
+  looked: a story's id handed to a message call fails loudly, and the
+  peers' `story_views` says who was told (never A). `post_story`,
+  `add_post` and `add_photo` make more on the peer's side.
 
 ### The control port
 

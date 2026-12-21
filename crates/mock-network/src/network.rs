@@ -919,6 +919,11 @@ impl Network for MockNetwork {
 
     async fn mark_read(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<()> {
         let (key, _) = self.chat(id, chat_id)?;
+        // A story is never marked read: `mid` refuses one loudly.
+        message_ids
+            .iter()
+            .filter(|m| m.starts_with("story:"))
+            .try_for_each(|m| mid(m).map(drop))?;
         let upto = message_ids
             .iter()
             .filter_map(|m| m.parse::<u64>().ok())
@@ -1337,6 +1342,15 @@ impl Network for MockNetwork {
         Some(self)
     }
     fn match_contact(&self) -> Option<&dyn crm_chat_network::MatchContacts> {
+        Some(self)
+    }
+    fn photos_of(&self) -> Option<&dyn crm_chat_network::ProfilePhotos> {
+        Some(self)
+    }
+    fn story_feed(&self) -> Option<&dyn crm_chat_network::Stories> {
+        Some(self)
+    }
+    fn posts_of(&self) -> Option<&dyn crm_chat_network::Posts> {
         Some(self)
     }
 }

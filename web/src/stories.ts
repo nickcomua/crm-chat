@@ -1,0 +1,808 @@
+/**
+ * Profile photos, stories and posts (docs/plans/people.md): the client's
+ * calls, the Commands, and the handlers `main.ts` spreads into its update.
+ * Schemas are in `storySchema.ts`, the views in `storiesView.ts`.
+ *
+ * Stories are always seen unseen: nothing here tells a network that this
+ * account watched one. What was watched is this device's own
+ * (`StoriesState.seen`, in localStorage), to grey the circle. A reply or a
+ * reaction does tell, and only the person's tap sends one.
+ */
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import * as Struct from 'effect/Struct'
+import { Command, type Component } from 'effect/ui'
+
+import { accountsWith } from './accountManager'
+import type { ChatLine } from './chatFace'
+import type { Model } from './main'
+import { Message } from './message'
+import { accountOfChat } from './networks'
+import {
+  type Gallery,
+  PostItem,
+  SEEN_STORIES_KEY,
+  StoryAuthor,
+  StoryItem,
+  StoryPerson,
+  type StoryPlace,
+  type StoryViewer,
+  mergeAuthors,
+  seenKey,
+} from './storySchema'
+import { TdMessage, accountCall, desktopFailure, lineFrom } from './telegram'
+
+type Step = Component.Step<Model, Message, never>
+type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
+
+/** What the handlers need of main.ts. */
+export type StorySteps = {
+  // Opens the media viewer on a gallery's message.
+  readonly viewGallery: (step: Step, chatId: string, messageId: string) => Step
+  readonly loadFiles: (
+    step: Step,
+    accountId: string,
+    wanted: ReadonlyArray<{ readonly fileId: number; readonly mime: string }>,
+  ) => Step
+}
+
+// How long a photo or text story stays before the next.
+export const STORY_MS = 5_000
+
+// The client's calls.
+
+const read = <A>(
+  decode: (value: unknown) => Option.Option<A>,
+  value: unknown,
+): A =>
+  Option.getOrThrowWith(
+    decode(value),
+    () => new Error('The network answered something the page cannot read.'),
+  )
+
+const AuthorWire = Schema.Struct({
+  person: StoryPerson,
+  count: Schema.Number,
+  newest: Schema.Number,
+})
+
+/** Everyone the account sees stories of, the newest first. */
+export const storyAuthors = async (
+  accountId: string,
+): Promise<ReadonlyArray<StoryAuthor>> =>
+  read(
+    Schema.decodeUnknownOption(Schema.Array(AuthorWire)),
+    await accountCall(accountId, 'story_authors'),
+  ).map(author => ({ accountId, ...author }))
+
+const StoryWire = Schema.Struct({
+  message: TdMessage,
+  until: Schema.Number,
+  canReply: Schema.Boolean,
+  canReact: Schema.Boolean,
+  link: Schema.optional(Schema.String),
+})
+
+/** Someone's stories, oldest first. Nobody is told. */
+export const storiesOf = async (
+  accountId: string,
+  user: string,
+): Promise<ReadonlyArray<StoryItem>> =>
+  read(
+    Schema.decodeUnknownOption(Schema.Array(StoryWire)),
+    await accountCall(accountId, 'stories', { user }),
+  ).map(story => ({
+    line: lineFrom(story.message),
+    until: story.until,
+    canReply: story.canReply,
+    canReact: story.canReact,
+    link: story.link ?? '',
+  }))
+
+/** Who a private chat is with, where the network says (`people`). */
+const personUser = async (
+  accountId: string,
+  chatId: string,
+): Promise<string | undefined> => {
+  const value = await accountCall(accountId, 'person_of_chat', { chatId })
+  return value === null || value === undefined
+    ? undefined
+    : read(
+        Schema.decodeUnknownOption(Schema.Struct({ user: Schema.String })),
+        value,
+      ).user
+}
+
+/**
+ * The user a chat is with: the network's answer, or else the one the
+ * stories row knows by that chat.
+ */
+const userOfChat = async (
+  accountId: string,
+  chatId: string,
+  known: string | undefined,
+): Promise<string | undefined> =>
+  personUser(accountId, chatId).then(
+    user => user ?? known,
+    () => known,
+  )
+
+const PhotoPage = Schema.Struct({ photos: Schema.Array(TdMessage) })
+
+/** A chat's profile photos: the person's in a private chat. */
+export const photosOf = async (
+  accountId: string,
+  chatId: string,
+  dialog: boolean,
+  known: string | undefined,
+): Promise<ReadonlyArray<ChatLine>> => {
+  const user = dialog ? await userOfChat(accountId, chatId, known) : undefined
+  const page = read(
+    Schema.decodeUnknownOption(PhotoPage),
+    user === undefined
+      ? await accountCall(accountId, 'chat_photos', { chatId })
+      : await accountCall(accountId, 'profile_photos', { user }),
+  )
+  return page.photos.map(lineFrom)
+}
+
+const PostPage = Schema.Struct({
+  posts: Schema.Array(
+    Schema.Struct({
+      messages: Schema.Array(TdMessage),
+      link: Schema.optional(Schema.String),
+    }),
+  ),
+})
+
+/** The posts on the profile of whom a private chat is with. */
+export const postsOf = async (
+  accountId: string,
+  chatId: string,
+  known: string | undefined,
+): Promise<ReadonlyArray<PostItem>> => {
+  const user = await userOfChat(accountId, chatId, known)
+  if (user === undefined) {
+    throw new Error('The network does not say who this chat is with.')
+  }
+  return read(
+    Schema.decodeUnknownOption(PostPage),
+    await accountCall(accountId, 'posts', { user }),
+  ).posts.map(post => ({
+    lines: post.messages.map(lineFrom),
+    link: post.link ?? '',
+  }))
+}
+
+// Commands.
+
+export const LoadStoryAuthors = Command.make(
+  'LoadStoryAuthors',
+  { args: { accountId: Schema.String } },
+  ({ accountId }) =>
+    Effect.tryPromise(() => storyAuthors(accountId)).pipe(
+      Effect.match({
+        onSuccess: authors =>
+          Message.LoadedStoryAuthors({ accountId, authors }),
+        onFailure: () => Message.FailedStoryAuthors({ accountId }),
+      }),
+    ),
+)
+
+export const LoadStories = Command.make(
+  'LoadStories',
+  { args: { accountId: Schema.String, user: Schema.String } },
+  ({ accountId, user }) =>
+    Effect.tryPromise(() => storiesOf(accountId, user)).pipe(
+      Effect.match({
+        onSuccess: stories =>
+          Message.LoadedStories({ accountId, user, stories }),
+        onFailure: error =>
+          Message.FailedStories({
+            accountId,
+            user,
+            error: desktopFailure(error.cause),
+          }),
+      }),
+    ),
+)
+
+/** A story's time: its end says to go on, unless a newer one started. */
+export const StoryTimer = Command.make(
+  'StoryTimer',
+  {
+    args: { timer: Schema.Number, ms: Schema.Number },
+    // A new story's time takes the place of the last one's.
+    mode: 'switch',
+  },
+  ({ timer, ms }) =>
+    Effect.sleep(ms).pipe(Effect.as(Message.EndedStoryTime({ timer }))),
+)
+
+export const ReplyToStory = Command.make(
+  'ReplyToStory',
+  {
+    args: {
+      accountId: Schema.String,
+      user: Schema.String,
+      story: Schema.String,
+      text: Schema.String,
+    },
+  },
+  ({ accountId, user, story, text }) =>
+    Effect.tryPromise(() =>
+      accountCall(accountId, 'reply_to_story', { user, story, text }),
+    ).pipe(
+      Effect.match({
+        onSuccess: () => Message.SentStoryReply({ user }),
+        onFailure: error =>
+          Message.FailedStoryReply({ error: desktopFailure(error.cause) }),
+      }),
+    ),
+)
+
+export const ReactToStory = Command.make(
+  'ReactToStory',
+  {
+    args: {
+      accountId: Schema.String,
+      user: Schema.String,
+      story: Schema.String,
+      emoji: Schema.String,
+    },
+  },
+  ({ accountId, user, story, emoji }) =>
+    Effect.tryPromise(() =>
+      accountCall(accountId, 'react_to_story', { user, story, emoji }),
+    ).pipe(
+      Effect.match({
+        onSuccess: () =>
+          Message.ReactedToStory({ user, storyId: story, emoji }),
+        onFailure: error =>
+          Message.FailedStoryReaction({ error: desktopFailure(error.cause) }),
+      }),
+    ),
+)
+
+/** Keeps what this device watched in localStorage. */
+export const StoreSeenStories = Command.make(
+  'StoreSeenStories',
+  { args: { json: Schema.String } },
+  ({ json }) =>
+    Effect.sync(() => {
+      try {
+        localStorage.setItem(SEEN_STORIES_KEY, json)
+      } catch {
+        // Still grey in this tab when storage is blocked.
+      }
+      return Message.CompletedQuietly()
+    }),
+)
+
+export const LoadProfilePhotos = Command.make(
+  'LoadProfilePhotos',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      title: Schema.String,
+      dialog: Schema.Boolean,
+      known: Schema.optional(Schema.String),
+    },
+  },
+  ({ accountId, chatId, title, dialog, known }) =>
+    Effect.tryPromise(() => photosOf(accountId, chatId, dialog, known)).pipe(
+      Effect.match({
+        onSuccess: lines =>
+          Message.LoadedProfilePhotos({ chatId, title, lines }),
+        onFailure: error =>
+          Message.FailedProfilePhotos({
+            chatId,
+            error: desktopFailure(error.cause),
+          }),
+      }),
+    ),
+)
+
+export const LoadPosts = Command.make(
+  'LoadPosts',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      known: Schema.optional(Schema.String),
+    },
+  },
+  ({ accountId, chatId, known }) =>
+    Effect.tryPromise(() => postsOf(accountId, chatId, known)).pipe(
+      Effect.match({
+        onSuccess: posts => Message.LoadedPosts({ chatId, posts }),
+        onFailure: () => Message.FailedPosts({ chatId }),
+      }),
+    ),
+)
+
+// Rules.
+
+const evolveStories = (
+  $: Step,
+  change: (stories: Model['stories']) => Model['stories'],
+): Step => $.evolve({ stories: change })
+
+const evolveViewer = (
+  $: Step,
+  change: (viewer: StoryViewer) => StoryViewer,
+): Step =>
+  evolveStories($, stories => ({
+    ...stories,
+    viewer: Option.map(stories.viewer, change),
+  }))
+
+/** The user the stories row knows a chat by. */
+const knownUser = (model: Model, chatId: string): string | undefined =>
+  model.stories.authors.find(author => author.person.chatId === chatId)?.person
+    .user
+
+/** Asks each account with stories that was not asked yet for its row. */
+export const startStories = (step: Step): Step => {
+  const { model } = step
+  const fresh = model.fixturePreview
+    ? []
+    : accountsWith(model, 'stories')
+        .map(account => account.id)
+        .filter(id => !model.stories.asked.includes(id))
+  return fresh.length === 0
+    ? step
+    : evolveStories(step, stories => ({
+        ...stories,
+        asked: [...stories.asked, ...fresh],
+      })).run(...fresh.map(accountId => LoadStoryAuthors.make({ accountId })))
+}
+
+/** Loads the Posts tab of a chat's profile. */
+export const loadPosts = (step: Step, chatId: string): Step => {
+  const { model } = step
+  const next = evolveStories(step, stories => ({
+    ...stories,
+    posts: Option.some({ chatId, posts: [], status: 'Loading' as const }),
+  }))
+  const account = accountOfChat(model.accounts, chatId)
+  if (model.fixturePreview || account === undefined) {
+    return next
+  }
+  const known = knownUser(model, chatId)
+  return next.run(
+    LoadPosts.make({
+      accountId: account.id,
+      chatId,
+      ...(known === undefined ? {} : { known }),
+    }),
+  )
+}
+
+const current = (viewer: StoryViewer): StoryPlace | undefined =>
+  viewer.order[viewer.at]
+
+/** The files a line shows: a photo's own, a video's and its still. */
+const filesOf = (lines: ReadonlyArray<ChatLine>) =>
+  lines.flatMap(line => {
+    const media = line.media
+    if (media === undefined) {
+      return []
+    }
+    return [
+      {
+        fileId: media.fileId,
+        mime: media.kind === 'photo' ? 'image/jpeg' : media.mime,
+      },
+      ...(media.thumbFileId === undefined
+        ? []
+        : [{ fileId: media.thumbFileId, mime: 'image/jpeg' }]),
+    ]
+  })
+
+/**
+ * Shows the viewer's story: noted as watched on this device (only), its
+ * file loading, its time running.
+ */
+const show = ($: Step, steps: StorySteps): Step => {
+  const viewer = Option.getOrUndefined($.model.stories.viewer)
+  const place = viewer === undefined ? undefined : current(viewer)
+  const story = viewer?.stories[viewer.index]
+  if (viewer === undefined || place === undefined || story === undefined) {
+    return $
+  }
+  const key = seenKey(place.accountId, place.user)
+  const date = story.line.date ?? 0
+  const seen = { ...$.model.stories.seen }
+  const marked = (seen[key] ?? 0) < date
+  if (marked) {
+    seen[key] = date
+  }
+  const timer = viewer.timer + 1
+  const media = story.line.media
+  const ms =
+    media?.kind === 'video' && media.duration > 0
+      ? media.duration * 1000
+      : STORY_MS
+  const next = evolveStories($, stories => ({
+    ...stories,
+    seen,
+    viewer: Option.some({ ...viewer, timer, note: '' }),
+  }))
+  return steps
+    .loadFiles(next, place.accountId, filesOf([story.line]))
+    .run(
+      ...(viewer.paused ? [] : [StoryTimer.make({ timer, ms })]),
+      ...(marked
+        ? [StoreSeenStories.make({ json: JSON.stringify(seen) })]
+        : []),
+    )
+}
+
+/** Opens the viewer on the `at`-th author of `order`. */
+const openAt = (
+  $: Step,
+  order: ReadonlyArray<StoryPlace>,
+  at: number,
+  timer: number,
+): Step => {
+  const place = order[at]
+  if (place === undefined) {
+    return close($)
+  }
+  return evolveStories($, stories => ({
+    ...stories,
+    viewer: Option.some({
+      order,
+      at,
+      status: 'Loading' as const,
+      stories: [],
+      index: 0,
+      paused: false,
+      timer,
+      reply: '',
+      sending: false,
+      note: '',
+    }),
+  })).run(LoadStories.make(place))
+}
+
+/** Closes the viewer; the row puts what was watched after the rest. */
+const close = ($: Step): Step =>
+  evolveStories($, stories => ({
+    ...stories,
+    viewer: Option.none(),
+    // The same accounts again: only sorted anew.
+    authors: mergeAuthors(stories, '', []),
+  }))
+
+/** On by `step` stories: past the last, the next person's. */
+const stepStory = ($: Step, step: number, steps: StorySteps): Step => {
+  const viewer = Option.getOrUndefined($.model.stories.viewer)
+  if (viewer === undefined) {
+    return $
+  }
+  const index = viewer.index + step
+  if (viewer.status !== 'Loaded' || index >= viewer.stories.length) {
+    return openAt($, viewer.order, viewer.at + 1, viewer.timer + 1)
+  }
+  if (index < 0) {
+    return viewer.at === 0
+      ? show(
+          evolveViewer($, current => ({ ...current, index: 0 })),
+          steps,
+        )
+      : openAt($, viewer.order, viewer.at - 1, viewer.timer + 1)
+  }
+  return show(
+    evolveViewer($, current => ({ ...current, index, reply: '' })),
+    steps,
+  )
+}
+
+/** The handlers of the story messages, spread into main.ts's update. */
+export const storyUpdates = (steps: StorySteps) => ({
+  LoadedStoryAuthors: (
+    $: Step,
+    { accountId, authors }: Of<'LoadedStoryAuthors'>,
+  ): Step =>
+    steps.loadFiles(
+      evolveStories($, stories => ({
+        ...stories,
+        authors: mergeAuthors(stories, accountId, authors),
+      })),
+      accountId,
+      authors.flatMap(author =>
+        author.person.photo === undefined
+          ? []
+          : [{ fileId: author.person.photo, mime: 'image/jpeg' }],
+      ),
+    ),
+  // The row stays as it was; it is asked again at the next start.
+  FailedStoryAuthors: ($: Step): Step => $,
+  ClickedStoryAuthor: (
+    $: Step,
+    { accountId, user }: Of<'ClickedStoryAuthor'>,
+  ): Step => {
+    const order = $.model.stories.authors.map(author => ({
+      accountId: author.accountId,
+      user: author.person.user,
+    }))
+    const at = order.findIndex(
+      place => place.accountId === accountId && place.user === user,
+    )
+    const timer = Option.match($.model.stories.viewer, {
+      onNone: () => 0,
+      onSome: viewer => viewer.timer + 1,
+    })
+    return at < 0 ? $ : openAt($, order, at, timer)
+  },
+  LoadedStories: (
+    $: Step,
+    { accountId, user, stories }: Of<'LoadedStories'>,
+  ): Step => {
+    const viewer = Option.getOrUndefined($.model.stories.viewer)
+    const place = viewer === undefined ? undefined : current(viewer)
+    if (place?.accountId !== accountId || place.user !== user) {
+      return $
+    }
+    if (stories.length === 0) {
+      return stepStory($, 1, steps)
+    }
+    // From the first one not watched here, as Telegram's.
+    const seen = $.model.stories.seen[seenKey(accountId, user)] ?? 0
+    const first = stories.findIndex(story => (story.line.date ?? 0) > seen)
+    return show(
+      evolveViewer($, viewer => ({
+        ...viewer,
+        status: 'Loaded' as const,
+        stories,
+        index: first < 0 ? 0 : first,
+      })),
+      steps,
+    )
+  },
+  FailedStories: ($: Step, { error }: Of<'FailedStories'>): Step =>
+    evolveViewer($, viewer => ({
+      ...viewer,
+      status: 'Failed' as const,
+      note: error,
+    })),
+  SteppedStory: ($: Step, { step }: Of<'SteppedStory'>): Step =>
+    stepStory($, step, steps),
+  SteppedStoryPerson: ($: Step, { step }: Of<'SteppedStoryPerson'>): Step =>
+    Option.match($.model.stories.viewer, {
+      onNone: () => $,
+      onSome: viewer =>
+        viewer.at + step < 0
+          ? $
+          : openAt($, viewer.order, viewer.at + step, viewer.timer + 1),
+    }),
+  HeldStory: ($: Step, { held }: Of<'HeldStory'>): Step => {
+    const viewer = Option.getOrUndefined($.model.stories.viewer)
+    if (viewer === undefined || viewer.paused === held) {
+      return $
+    }
+    const next = evolveViewer($, current => ({ ...current, paused: held }))
+    // Let go, the story's time starts again.
+    return held || viewer.reply !== '' ? next : show(next, steps)
+  },
+  EndedStoryTime: ($: Step, { timer }: Of<'EndedStoryTime'>): Step =>
+    Option.match($.model.stories.viewer, {
+      onNone: () => $,
+      onSome: viewer =>
+        viewer.timer !== timer || viewer.paused || viewer.status !== 'Loaded'
+          ? $
+          : stepStory($, 1, steps),
+    }),
+  ClosedStories: ($: Step): Step => close($),
+  UpdatedStoryReply: ($: Step, { value }: Of<'UpdatedStoryReply'>): Step => {
+    const viewer = Option.getOrUndefined($.model.stories.viewer)
+    if (viewer === undefined) {
+      return $
+    }
+    // Typing holds the story; an emptied box lets it go on.
+    const next = evolveViewer($, current => ({
+      ...current,
+      reply: value,
+      paused: value !== '',
+    }))
+    return value === '' && viewer.paused ? show(next, steps) : next
+  },
+  SubmittedStoryReply: ($: Step): Step => {
+    const viewer = Option.getOrUndefined($.model.stories.viewer)
+    const place = viewer === undefined ? undefined : current(viewer)
+    const story = viewer?.stories[viewer.index]
+    const text = viewer?.reply.trim() ?? ''
+    if (
+      viewer === undefined ||
+      place === undefined ||
+      story?.line.id === undefined ||
+      text === '' ||
+      viewer.sending
+    ) {
+      return $
+    }
+    return evolveViewer($, current => ({ ...current, sending: true })).run(
+      ReplyToStory.make({ ...place, story: story.line.id, text }),
+    )
+  },
+  SentStoryReply: ($: Step): Step =>
+    show(
+      evolveViewer($, viewer => ({
+        ...viewer,
+        reply: '',
+        sending: false,
+        paused: false,
+      })),
+      steps,
+    ).pipe(step =>
+      evolveViewer(step, viewer => ({ ...viewer, note: 'Reply sent' })),
+    ),
+  FailedStoryReply: ($: Step, { error }: Of<'FailedStoryReply'>): Step =>
+    evolveViewer($, viewer => ({ ...viewer, sending: false, note: error })),
+  ClickedStoryReaction: (
+    $: Step,
+    { emoji }: Of<'ClickedStoryReaction'>,
+  ): Step => {
+    const viewer = Option.getOrUndefined($.model.stories.viewer)
+    const place = viewer === undefined ? undefined : current(viewer)
+    const story = viewer?.stories[viewer.index]
+    if (place === undefined || story?.line.id === undefined) {
+      return $
+    }
+    return $.run(
+      ReactToStory.make({
+        ...place,
+        story: story.line.id,
+        // The same one again takes it back.
+        emoji: story.reaction === emoji ? '' : emoji,
+      }),
+    )
+  },
+  ReactedToStory: ($: Step, { storyId, emoji }: Of<'ReactedToStory'>): Step =>
+    evolveViewer($, viewer => ({
+      ...viewer,
+      stories: viewer.stories.map(story =>
+        story.line.id !== storyId
+          ? story
+          : emoji === ''
+            ? Struct.omit(story, ['reaction'])
+            : { ...story, reaction: emoji },
+      ),
+    })),
+  FailedStoryReaction: ($: Step, { error }: Of<'FailedStoryReaction'>): Step =>
+    evolveViewer($, viewer => ({ ...viewer, note: error })),
+  ClickedProfilePhotos: ($: Step): Step => {
+    const { model } = $
+    const profile = Option.getOrUndefined(model.profile)
+    if (profile === undefined || model.fixturePreview) {
+      return $
+    }
+    const account = accountOfChat(model.accounts, profile.chatId)
+    const chat = account?.chats.find(known => known.id === profile.chatId)
+    if (account === undefined || chat === undefined) {
+      return $
+    }
+    const known = knownUser(model, profile.chatId)
+    return evolveStories($, stories => ({
+      ...stories,
+      photosFor: Option.some(profile.chatId),
+    })).run(
+      LoadProfilePhotos.make({
+        accountId: account.id,
+        chatId: profile.chatId,
+        title: chat.title,
+        dialog: chat.kind === 'Dialog',
+        ...(known === undefined ? {} : { known }),
+      }),
+    )
+  },
+  LoadedProfilePhotos: (
+    $: Step,
+    { chatId, title, lines }: Of<'LoadedProfilePhotos'>,
+  ): Step => {
+    const first = lines[0]?.id
+    if (
+      !Option.contains($.model.stories.photosFor, chatId) ||
+      first === undefined
+    ) {
+      return evolveStories($, stories => ({
+        ...stories,
+        photosFor: Option.none(),
+      }))
+    }
+    return steps.viewGallery(
+      openGallery($, { chatId, title, items: lines }),
+      chatId,
+      first,
+    )
+  },
+  FailedProfilePhotos: ($: Step, { error }: Of<'FailedProfilePhotos'>): Step =>
+    evolveStories($, stories => ({
+      ...stories,
+      photosFor: Option.none(),
+    })).evolve({ notice: error }),
+  LoadedPosts: ($: Step, { chatId, posts }: Of<'LoadedPosts'>): Step => {
+    const shown = Option.getOrUndefined($.model.stories.posts)
+    if (shown?.chatId !== chatId) {
+      return $
+    }
+    const account = accountOfChat($.model.accounts, chatId)
+    const next = evolveStories($, stories => ({
+      ...stories,
+      posts: Option.some({ chatId, posts, status: 'Loaded' as const }),
+    })).evolve({
+      profile: profile =>
+        Option.map(profile, open =>
+          open.chatId === chatId && open.tab === 'posts'
+            ? { ...open, status: 'Loaded' as const }
+            : open,
+        ),
+    })
+    // Each post's first photo or still, for the grid.
+    return account === undefined
+      ? next
+      : steps.loadFiles(
+          next,
+          account.id,
+          filesOf(posts.flatMap(post => post.lines.slice(0, 1))),
+        )
+  },
+  FailedPosts: ($: Step, { chatId }: Of<'FailedPosts'>): Step =>
+    evolveStories($, stories => ({
+      ...stories,
+      posts: Option.map(stories.posts, posts =>
+        posts.chatId === chatId
+          ? { ...posts, status: 'Failed' as const }
+          : posts,
+      ),
+    })),
+  ClickedPost: ($: Step, { index }: Of<'ClickedPost'>): Step => {
+    const shown = Option.getOrUndefined($.model.stories.posts)
+    const post = shown?.posts[index]
+    const first = post?.lines[0]?.id
+    if (shown === undefined || post === undefined || first === undefined) {
+      return $
+    }
+    const title =
+      accountOfChat($.model.accounts, shown.chatId)?.chats.find(
+        chat => chat.id === shown.chatId,
+      )?.title ?? ''
+    return steps.viewGallery(
+      openGallery($, {
+        chatId: shown.chatId,
+        title,
+        items: post.lines,
+        ...(post.link === '' ? {} : { link: post.link }),
+      }),
+      shown.chatId,
+      first,
+    )
+  },
+  ClickedSendLink: ($: Step): Step => {
+    const gallery = Option.getOrUndefined($.model.stories.gallery)
+    if (gallery?.link === undefined) {
+      return $
+    }
+    return $.evolve({
+      viewer: Option.none(),
+      forward: Option.some({
+        fromChatId: gallery.chatId,
+        messageIds: [],
+        query: '',
+        picked: [],
+        text: gallery.link,
+      }),
+    })
+  },
+})
+
+const openGallery = ($: Step, gallery: Gallery): Step =>
+  evolveStories($, stories => ({
+    ...stories,
+    gallery: Option.some(gallery),
+    photosFor: Option.none(),
+  }))

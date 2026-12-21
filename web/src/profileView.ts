@@ -24,10 +24,12 @@ import { closeIcon, showInChatIcon } from './icons'
 import { type Model, loadedFile } from './main'
 import { avatar, file, listen, stillOf } from './mediaView'
 import { Message } from './message'
+import { accountOfChat, canInChat } from './networks'
 import { previewText } from './overlays'
 import { profilePerson } from './peopleView'
 import { emojiText, veiled } from './richText'
 import { SIDE_SCROLL } from './sideScroll'
+import { postsGrid } from './storiesView'
 
 /** Each tab's name, as Telegram's profile says it. */
 const TAB_LABELS: Readonly<Record<SharedTab, string>> = {
@@ -39,6 +41,7 @@ const TAB_LABELS: Readonly<Record<SharedTab, string>> = {
   music: 'Music',
   voice: 'Voice',
   gifs: 'GIFs',
+  posts: 'Posts',
 }
 
 const SHARED_TABS: ReadonlyArray<SharedTab> = [
@@ -60,6 +63,7 @@ const EMPTY: Readonly<Record<SharedTab, string>> = {
   music: 'No music here yet',
   voice: 'No voice messages here yet',
   gifs: 'No GIFs here yet',
+  posts: 'No posts yet',
 }
 
 /** The tabs a chat's profile has: Chats in Saved Messages, then the
@@ -75,8 +79,13 @@ export const profileTabs = (
       profile?.counts[tab] === undefined ||
       (profile.counts[tab] ?? 0) > 0,
   )
+  // A person's posts, where the network shows them (stories.ts).
+  const posts: ReadonlyArray<SharedTab> =
+    chat.kind === 'Dialog' && canInChat(model, chat.id, 'posts')
+      ? ['posts']
+      : []
   return chat.kind !== 'Saved'
-    ? shared
+    ? [...shared, ...posts]
     : profile?.topic === undefined
       ? ['chats', ...shared]
       : ['messages', ...shared]
@@ -193,6 +202,13 @@ const tabContent = (model: Model, h: Html.H<Message>) => {
   const profile = Option.getOrUndefined(model.profile)
   if (profile === undefined) {
     return null
+  }
+  if (profile.tab === 'posts') {
+    return postsGrid(
+      model,
+      accountOfChat(model.accounts, profile.chatId)?.id ?? '',
+      h,
+    )
   }
   if (profile.tab === 'chats') {
     return profile.topics.length === 0
@@ -472,7 +488,18 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
           .key('head')
           .class('flex flex-col items-center gap-1 px-4 pt-2 pb-3 text-center')
           .children(
-            avatar(model, chat, 'size-[6.5rem] text-[2.25rem]', h),
+            // Its photos, large, where the network has them.
+            canInChat(model, chat.id, 'profilePhotos') && chat.kind !== 'Saved'
+              ? h.button
+                  .class(
+                    'tg-profile-photo cursor-pointer rounded-full border-0 bg-transparent p-0',
+                  )
+                  .attrs({ type: 'button', 'aria-label': 'Profile photos' })
+                  .on('click', Message.ClickedProfilePhotos())
+                  .children(
+                    avatar(model, chat, 'size-[6.5rem] text-[2.25rem]', h),
+                  )
+              : avatar(model, chat, 'size-[6.5rem] text-[2.25rem]', h),
             h.div
               .class('mt-2 text-[20px] font-semibold')
               .children(...emojiText(chat.title, h)),

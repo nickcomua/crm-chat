@@ -231,6 +231,8 @@ export const SharedTab = Schema.Literals([
   'music',
   'voice',
   'gifs',
+  // A person's posts (stories.ts).
+  'posts',
 ])
 export type SharedTab = typeof SharedTab.Type
 
