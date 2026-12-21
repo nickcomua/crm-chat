@@ -45,3 +45,5 @@ jni = "0.21"
 [dev-dependencies]
 # `Bare` and `Everything`, the trait's test networks, for the dispatcher's tests.
 crm-chat-network = { path = "../crates/network", features = ["testing"] }
+# For the live locations' rules (src/live_share.rs).
+crm-chat-mock-network = { path = "../crates/mock-network" }

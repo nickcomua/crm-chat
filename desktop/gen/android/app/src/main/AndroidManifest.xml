@@ -12,12 +12,21 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <!-- Sending where the phone is: the page asks for it on a tap (wry shows
+         Android's question), and a live location is moved while the app is in
+         the background (LiveShareService.kt), always under its notification.
+         No ACCESS_BACKGROUND_LOCATION: that service starts in the app. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <!-- FCM pushes through Play Services (FcmReceiver.kt). -->
     <uses-permission android:name="com.google.android.c2dm.permission.RECEIVE" />
     <!-- FcmTokens.kt binds to Play Services' registration service. -->
     <queries>
         <package android:name="com.google.android.gms" />
     </queries>
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <!-- Not required, so phones without a camera can still install the app. -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.front" android:required="false" />
@@ -94,6 +103,10 @@
             android:name=".PushWork"
             android:exported="false"
             android:foregroundServiceType="remoteMessaging" />
+        <service
+            android:name=".LiveShareService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
 
         <provider
           android:name="androidx.core.content.FileProvider"
