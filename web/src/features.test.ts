@@ -68,6 +68,7 @@ import {
   toggleReaction,
 } from './main'
 import { NowPlaying } from './nowPlaying'
+import { LoadPersonOfChat } from './people'
 import { adjacentTrack } from './player'
 import { RecordButton } from './recordButton'
 import { PlayRoundVideo } from './roundVideo'
@@ -2206,6 +2207,8 @@ test("a chat's avatar opens its profile, with its shared media by tab", () => {
           info: { username: 'ann', phone: '123', bio: 'Hello', members: 0 },
         }),
       )
+      // Telegram knows people: the profile asks who the chat is with.
+      .resolve(LoadPersonOfChat, Message.CompletedQuietly())
       .expect(HtmlLocator.role('complementary', { name: 'Profile' }))
       .toHaveText(/@ann/)
       // Tabs Telegram counts nothing in are left out.

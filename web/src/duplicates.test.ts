@@ -15,6 +15,7 @@ import {
 } from './duplicates'
 import { App, Message, type Model, Refresh, initialModel } from './main'
 import { folderTabs } from './shellView'
+import { settleStartLoads } from './startLoads'
 import type { Account } from './telegram'
 
 const account = (
@@ -67,6 +68,8 @@ const story = (
   Effect.gen(function* () {
     const s = yield* makeStory()
     run(s.given(model))
+    // A sign-in starts the account's stories and people loads.
+    settleStartLoads(s)
   }).pipe(Effect.scoped, Effect.runSync)
 
 const shown = (model: Model) => shownAccounts(model).map(({ id }) => id)

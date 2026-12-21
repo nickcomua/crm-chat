@@ -30,6 +30,7 @@ import {
   backMessage,
   initialModel,
 } from './main'
+import { settleStartLoads } from './startLoads'
 
 // Saturday, December 12, 2026, 10:20 local time.
 const NOW = new Date(2026, 11, 12, 10, 20)
@@ -223,6 +224,7 @@ test('a snoozed chat is off the list from its first drawing after a start', () =
       }),
     )
     s.resolve(TakeNotifiedChat, quiet)
+    settleStartLoads(s)
     // The reminders are not read yet; the list is drawn already.
     expect(s.model.later.readAt).toBe(0)
     expect(s.model.later.snoozes).toEqual([snooze()])

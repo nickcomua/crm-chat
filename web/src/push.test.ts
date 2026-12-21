@@ -22,6 +22,7 @@ import {
   Restore,
   initialModel,
 } from './main'
+import { settleStartLoads } from './startLoads'
 import type { Account } from './telegram'
 
 // The page's side of Web Push in the browser (docs/plans/web-push.md):
@@ -126,6 +127,7 @@ describe('while notifications are on', () => {
         { accountIds: ['ann', 'bea'] },
       ])
       s.resolve(TakeNotifiedChat, quiet).resolve(RegisterPush, quiet)
+      settleStartLoads(s)
     }).pipe(Effect.scoped, Effect.runSync)
   })
 
@@ -135,6 +137,7 @@ describe('while notifications are on', () => {
       s.resolve(Restore, Message.CompletedRestore({ accounts: [ann] }))
       expect(argsOf(s, 'RegisterPush')).toEqual([])
       s.resolve(TakeNotifiedChat, quiet)
+      settleStartLoads(s)
     }).pipe(Effect.scoped, Effect.runSync)
   })
 

@@ -27,6 +27,7 @@ import {
   SendMessage,
   initialModel,
 } from './main'
+import { settleStartLoads } from './startLoads'
 import { AuthResult } from './telegram'
 
 const quiet = Message.CompletedQuietly()
@@ -63,6 +64,7 @@ test('attaching another account preserves the first account, whose chats still o
         }),
       )
       .resolve(Refresh, Message.SucceededRefresh({ account: second }))
+    settleStartLoads(s)
     expect(s.model.accounts).toEqual([first, second])
     expect(s.model.selectedAccountId).toBe('second')
     s.send(Message.ClickedChat({ id: first.chats[0]?.id ?? '' }))
@@ -122,6 +124,7 @@ test('a chat-list failure keeps the authenticated account available for retry', 
       Refresh,
       Message.SucceededRefresh({ account: first }),
     )
+    settleStartLoads(s)
     expect(s.model.error).toBe('')
     expect(s.model.accounts).toEqual([first])
   }).pipe(Effect.scoped, Effect.runSync)
@@ -176,6 +179,7 @@ test('a QR poll that reaches Ready opens the chat list', () => {
         result: AuthResult.Authorized({ account: first }),
       }),
     ).resolve(Refresh, Message.SucceededRefresh({ account: first }))
+    settleStartLoads(s)
     expect(s.model.login._tag).toBe('Closed')
     expect(s.model.accounts).toEqual([first])
     expect(s.model.selectedAccountId).toBe('first')
@@ -230,6 +234,7 @@ test('startup restores a saved account', () => {
     )
     // The app has no chat from a notification to open.
     s.resolve(TakeNotifiedChat, quiet)
+    settleStartLoads(s)
     expect(s.model.login._tag).toBe('Closed')
     expect(s.model.status).toBe('Ready')
     expect(s.model.accounts).toEqual([first])
@@ -378,6 +383,7 @@ test('startup keeps the loading view until restore, then shows chats or login', 
     expect(restored.model.starting).toBe(true)
     restored.resolve(Restore, Message.CompletedRestore({ accounts: [first] }))
     restored.resolve(TakeNotifiedChat, quiet)
+    settleStartLoads(restored)
     expect(restored.model.starting).toBe(false)
     expect(restored.model.login._tag).toBe('Closed')
 
