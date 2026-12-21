@@ -840,3 +840,54 @@ async fn a_push_to_an_fcm_token_is_recorded_for_it() {
         Some("fcm:tok")
     );
 }
+
+#[tokio::test]
+async fn a_clone_login_takes_the_place_of_the_accounts_session() {
+    let network = mock("clone");
+    fast(&network);
+    let before = network.restore().await.expect("restored");
+    let clone = network.clone_logins().expect("cloneLogin");
+    assert!(clone.clone_wanted("a").await.expect("wanted"));
+    let step = clone.clone_login("a").await.expect("cloned");
+    let AuthStep::Authorized { account } = step else {
+        panic!("no password is set");
+    };
+    // The same account: its id, and its chats.
+    assert_eq!(account.id, "a");
+    let ids = |account: &crm_chat_core::Account| {
+        let chats = account.chats.iter();
+        chats.map(|chat| chat.id.clone()).collect::<Vec<_>>()
+    };
+    let was = before.iter().find(|account| account.id == "a").expect("a");
+    assert_eq!(ids(&account), ids(was));
+    assert!(!clone.clone_wanted("a").await.expect("wanted"));
+    assert_eq!(
+        network.restore().await.expect("restored").len(),
+        before.len()
+    );
+}
+
+#[tokio::test]
+async fn a_clone_login_asks_for_the_accounts_password() {
+    let network = mock("clone-password");
+    network.reset(&Setup {
+        password: Some("hunter2".into()),
+        ..Setup::default()
+    });
+    fast(&network);
+    let clone = network.clone_logins().expect("cloneLogin");
+    // Not before a login waits for it.
+    assert!(clone.clone_password("a", "hunter2").await.is_err());
+    let step = clone.clone_login("a").await.expect("begun");
+    assert!(matches!(step, AuthStep::Password { id } if id == "a"));
+    // The account goes on with its session: after a wrong password too.
+    assert!(clone.clone_password("a", "x").await.is_err());
+    assert!(clone.clone_wanted("a").await.expect("wanted"));
+    network.load_account("a").await.expect("still logged in");
+    clone.clone_cancel("a").await.expect("given up");
+    assert!(clone.clone_password("a", "hunter2").await.is_err());
+    clone.clone_login("a").await.expect("begun again");
+    let step = clone.clone_password("a", "hunter2").await.expect("cloned");
+    assert!(matches!(step, AuthStep::Authorized { .. }));
+    assert!(!clone.clone_wanted("a").await.expect("wanted"));
+}

@@ -62,7 +62,7 @@ const PUSH_TIMEOUT: Duration = Duration::from_secs(20);
 const CATCH_UP: Duration = Duration::from_secs(12);
 const CAUGHT_UP: Duration = Duration::from_secs(2);
 
-const ADDRESS_FILE: &str = "push.json";
+pub(crate) const ADDRESS_FILE: &str = "push.json";
 
 /// Applies a notification update; others are not this module's.
 pub(crate) fn record(shared: &Shared, client_id: i32, update: Update) -> Option<Update> {
@@ -193,6 +193,10 @@ struct Application {
     api_id: i32,
     api_hash: String,
 }
+
+/// Telegram has no FCM key for the application the session logged in as.
+/// Only another session changes that (`clone.rs`).
+const REFUSED: &str = "APP_PUSH_APIKEY_MISSING";
 
 const APPLICATION_FILE: &str = "application.json";
 
@@ -373,6 +377,9 @@ impl Client {
         if registered(&self.shared) {
             return Ok(());
         }
+        if self.shared.refused.lock().expect("refused").get(id) == Some(&address) {
+            return Err(REFUSED.into());
+        }
         let sender = self.fcm_sender();
         match register(client_id, &address, sender).await {
             Ok(receiver) => {
@@ -381,6 +388,10 @@ impl Client {
                 Ok(())
             }
             Err(error) => {
+                if error == REFUSED {
+                    let mut refused = self.shared.refused.lock().expect("refused");
+                    refused.insert(id.to_owned(), address.clone());
+                }
                 // Telegram named its wait: the address is tried again once
                 // it is over, and the caller may wait it out too.
                 if let Some(wait) = flood_wait(&error) {
@@ -409,6 +420,25 @@ impl Client {
                 Err(error)
             }
         }
+    }
+
+    /// Takes the account's push address back from Telegram, for a session
+    /// that will not be used (`clone.rs`). The address stays saved.
+    pub(crate) async fn forget_address(&self, id: &str, client_id: i32) {
+        let directory = self.root.join(id);
+        if let Some(address) = rt::blocking(move || saved_address(&directory)).await {
+            let _ = register(client_id, &forgetting(Some(&address)), self.fcm_sender()).await;
+        }
+    }
+
+    /// Another session of the account registers its push address itself.
+    pub(crate) fn forget_registered(&self, id: &str) {
+        self.shared
+            .registered
+            .lock()
+            .expect("registered")
+            .remove(id);
+        self.shared.refused.lock().expect("refused").remove(id);
     }
 
     /// Opens an account for a push that came while the app was closed: the

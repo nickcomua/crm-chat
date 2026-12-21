@@ -45,6 +45,8 @@ import { ActivityState, noActivity, received } from './activity'
 import { PlayAudio } from './audioPlayer'
 import * as Backup from './backup'
 import { BackupDialog, BackupState } from './backupSchema'
+import * as Clone from './cloneLogin'
+import { CloneDialog } from './cloneLoginSchema'
 import * as Commands from './commands'
 import { countryByIso, defaultCountryIso, dialFor } from './countries'
 import * as Deleted from './deleted'
@@ -337,6 +339,10 @@ export const Model = Schema.Struct({
   // the dialog that restores earlier messages (backup.ts).
   backups: Schema.Record(Schema.String, BackupState),
   backupDialog: Schema.Option(BackupDialog),
+  // The accounts native notifications need a new session for, and the
+  // dialog that makes one (cloneLogin.ts).
+  cloneWanted: Schema.Array(Schema.String),
+  cloneDialog: Schema.Option(CloneDialog),
   // The composer answers this message, or edits it.
   reply: Schema.Option(
     Schema.Struct({ chatId: Schema.String, messageId: Schema.String }),
@@ -2805,6 +2811,8 @@ const loggedOut = (
     trouble,
     backups,
     backupDialog: Option.filter(dialog => dialog.accountId !== accountId),
+    cloneWanted: all => all.filter(id => id !== accountId),
+    cloneDialog: Option.filter(dialog => dialog.accountId !== accountId),
     folders,
     faces: faces => faces.filter(face => !face.id.startsWith(`${accountId}:`)),
   })
@@ -3003,6 +3011,8 @@ export const update = AppDef.update({
   ...Details.detailsUpdates,
   ...SenderSearch.senderSearchUpdates,
   ...Deleted.deletedUpdates,
+  // A new session for native notifications (cloneLogin.ts).
+  ...Clone.cloneUpdates,
   // Messenger's earlier encrypted messages, from their backup (backup.ts).
   ...Backup.backupUpdates({
     loadOlder: ($, accountId, chatId) => {
@@ -5353,7 +5363,8 @@ export const update = AppDef.update({
       }),
     })
   },
-  ClickedSettings: $ => $.evolve({ ...closedMenus, settingsOpen: true }),
+  ClickedSettings: $ =>
+    Clone.askCloneWanted($.evolve({ ...closedMenus, settingsOpen: true })),
   ClosedSettings: $ => $.evolve({ settingsOpen: false }),
   ToggledGhost: $ =>
     storeSettings($, { ...$.model.settings, ghost: !$.model.settings.ghost }),
@@ -5395,9 +5406,9 @@ export const update = AppDef.update({
   // (`backgroundDownloads`); off, it stops and its progress goes.
   ToggledNativePush: $ => {
     const nativePush = $.model.settings.nativePush !== true
-    return storeSettings($, { ...$.model.settings, nativePush }).run(
-      Commands.SetPushMode.make({ native: nativePush }),
-    )
+    return Clone.askCloneWanted(
+      storeSettings($, { ...$.model.settings, nativePush }),
+    ).run(Commands.SetPushMode.make({ native: nativePush }))
   },
   ToggledBackgroundDownload: $ => {
     const download = $.model.settings.download !== true
@@ -5641,6 +5652,8 @@ export const initialModel: Model = {
   deletedList: Option.none(),
   backups: {},
   backupDialog: Option.none(),
+  cloneWanted: [],
+  cloneDialog: Option.none(),
   reply: Option.none(),
   editing: Option.none(),
   messageMenu: Option.none(),
@@ -5770,6 +5783,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   )
   if (Option.isSome(ownBack)) {
     return ownBack
+  }
+  if (Option.isSome(model.cloneDialog)) {
+    return Clone.cloneBack(model)
   }
   if (Option.isSome(model.backupDialog)) {
     return Backup.backupBack(model)
@@ -5908,6 +5924,7 @@ export const view = (h: Html.H<Message>, model: Model) =>
             deletedPanel(model, h),
             Join.inviteDialog(model, h),
             Backup.backupDialog(model, h),
+            Clone.cloneDialog(model, h),
             Overlays.noticeToast(model, h),
             Polls.pollDialog(model, h),
             Polls.stopPollDialog(model, h),

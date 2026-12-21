@@ -17,7 +17,7 @@ use std::path::PathBuf;
 
 use async_trait::async_trait;
 use crm_chat_core::{
-    Activity, BackupCheck, BackupMethod, BackupState, Chat, ChatPreview, ChatProfile,
+    Activity, AuthStep, BackupCheck, BackupMethod, BackupState, Chat, ChatPreview, ChatProfile,
     CommentThread, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage,
     Joined, LinkTarget, Membership, Message, MessageDetails, NewPoll, Presence, SavedTopic,
     Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack,
@@ -588,6 +588,33 @@ pub trait ApproveLogin: MaybeSendSync {
         let _ = (id, session);
         Err(Error::unsupported("endSession"))
     }
+}
+
+/// Logging an account in once more on this device, approved by the session
+/// it has here: no phone number, code or camera (`cloneLogin`). The new
+/// session takes the old one's place under the same account id; the old one
+/// is not logged out. The network lists a new device, so the page asks the
+/// person first.
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait CloneLogin: MaybeSendSync {
+    /// Whether the account's session logged in as another application than
+    /// the one this app logs in as now. What the network ties to the
+    /// application (native pushes) then needs a new session.
+    async fn clone_wanted(&self, id: &str) -> Result<bool>;
+
+    /// Makes the new session and switches to it: `AuthStep::Authorized`, or
+    /// `AuthStep::Password` first where the account has one. On an error the
+    /// account goes on with the session it had. Files' ids are new after a
+    /// switch.
+    async fn clone_login(&self, id: &str) -> Result<AuthStep>;
+
+    /// Answers `AuthStep::Password`. A wrong password is an error, and may
+    /// be tried again.
+    async fn clone_password(&self, id: &str, password: &str) -> Result<AuthStep>;
+
+    /// Gives up a new session that waits for its password.
+    async fn clone_cancel(&self, id: &str) -> Result<()>;
 }
 
 /// Message requests: a stranger's first messages kept apart from the chat

@@ -121,6 +121,47 @@ async fn telegram_submit_password(
 }
 
 #[tauri::command]
+async fn telegram_clone_wanted(
+    app: tauri::AppHandle,
+    id: String,
+    api_id: String,
+) -> Result<bool, String> {
+    on_heap(async move {
+        let api_id = parse_api_id(&api_id)?;
+        Ok(client(&app)?.session_application(&id).await? != api_id)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_clone_login(
+    app: tauri::AppHandle,
+    id: String,
+    api_id: String,
+    api_hash: String,
+) -> Result<crm_chat_telegram::AuthStep, String> {
+    on_heap(async move {
+        let api_id = parse_api_id(&api_id)?;
+        client(&app)?.clone_login(&id, api_id, &api_hash).await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_clone_password(
+    app: tauri::AppHandle,
+    id: String,
+    password: String,
+) -> Result<crm_chat_telegram::AuthStep, String> {
+    on_heap(async move { client(&app)?.clone_password(&id, &password).await }).await
+}
+
+#[tauri::command]
+async fn telegram_clone_cancel(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    on_heap(async move { client(&app)?.clone_cancel(&id).await }).await
+}
+
+#[tauri::command]
 async fn telegram_poll(
     app: tauri::AppHandle,
     id: String,
@@ -1166,6 +1207,10 @@ pub fn run() {
             telegram_begin_login,
             telegram_submit_code,
             telegram_submit_password,
+            telegram_clone_wanted,
+            telegram_clone_login,
+            telegram_clone_password,
+            telegram_clone_cancel,
             telegram_poll,
             telegram_load_account,
             telegram_chat_previews,

@@ -28,6 +28,7 @@ pub(crate) use diag;
 mod actions;
 mod backfill;
 mod chats;
+mod clone;
 mod details;
 mod enrich;
 mod history;
@@ -96,6 +97,8 @@ pub use rt::socket_activity;
 pub(crate) const DELETED_REPLY: &str = "Deleted message";
 const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 const STEP_TIMEOUT: Duration = Duration::from_secs(60);
+/// What a command gets while a new session takes its account's place.
+const SWITCHING: &str = "The account is moving to its new login. Try again in a moment.";
 const HISTORY_LIMIT: usize = 40;
 /// Older history loads in pages of this many messages, getChatHistory's maximum.
 const OLDER_PAGE: usize = 100;
@@ -179,6 +182,14 @@ struct Shared {
     /// process: it keeps a session's address, so the same one is not sent
     /// again (Telegram limits `registerDevice`).
     registered: Mutex<std::collections::HashMap<String, PushAddress>>,
+    /// The FCM token Telegram refused for good for each account's session
+    /// in this process (`push::REFUSED`): it is not asked again.
+    refused: Mutex<std::collections::HashMap<String, PushAddress>>,
+    /// Accounts logging in again from their own session (`clone.rs`).
+    cloning: Mutex<std::collections::HashSet<String>>,
+    /// Those whose old session is closed and whose new one is not open yet:
+    /// their folder is being replaced.
+    switching: Mutex<std::collections::HashSet<String>>,
     /// The app shows notifications: TDLib keeps them (`Client::enable_push`).
     push: AtomicBool,
 }
@@ -200,6 +211,9 @@ impl Shared {
             live_tick: watch::Sender::new(0),
             notifications: Mutex::new(std::collections::HashMap::new()),
             registered: Mutex::new(std::collections::HashMap::new()),
+            refused: Mutex::new(std::collections::HashMap::new()),
+            cloning: Mutex::new(std::collections::HashSet::new()),
+            switching: Mutex::new(std::collections::HashSet::new()),
             push: AtomicBool::new(false),
         }
     }
@@ -1450,12 +1464,7 @@ impl Client {
             return Ok(());
         };
         backfill::stop_client(&self.shared, client_id);
-        // A new session registers its push address again.
-        self.shared
-            .registered
-            .lock()
-            .expect("registered")
-            .remove(id);
+        self.forget_registered(id);
         if let Err(error) = functions::log_out(client_id).await {
             let error = public_error(error);
             if error != "REQUEST_FAILED" {
@@ -1501,7 +1510,12 @@ impl Client {
 
     pub async fn restore(&self, api_id: i32, api_hash: &str) -> Result<Vec<Account>, String> {
         let root = self.root.clone();
+        // Not while a switch renames the folders itself.
+        let settled = self.shared.switching.lock().expect("switching").is_empty();
         let mut ids = rt::blocking(move || {
+            if settled {
+                clone::recover(&root);
+            }
             std::fs::read_dir(&root).map(|entries| {
                 entries
                     .filter_map(|entry| entry.ok())
@@ -1553,6 +1567,14 @@ impl Client {
         if api_id <= 0 || api_hash.len() != 32 {
             return Err("API_ID_INVALID".into());
         }
+        // A new session is taking the account's folder (`clone.rs`).
+        let deadline = std::time::Instant::now() + STEP_TIMEOUT;
+        while self.switching(id) {
+            if std::time::Instant::now() >= deadline {
+                return Err(SWITCHING.into());
+            }
+            rt::sleep(Duration::from_millis(100)).await;
+        }
         if let Some(client_id) = self.ids().get(id).copied() {
             return Ok(client_id);
         }
@@ -1561,7 +1583,29 @@ impl Client {
             let api_hash = api_hash.to_owned();
             rt::blocking(move || push::save_application(&root, api_id, &api_hash)).await;
         }
-        let directory = self.root.join(id);
+        // A push may open the account before `restore` has run, and a folder
+        // a switch left aside must be back before a new one is made.
+        let root = self.root.clone();
+        let folder = root.join(id);
+        rt::blocking(move || {
+            if !folder.exists() {
+                clone::recover(&root);
+            }
+        })
+        .await;
+        self.open_folder(id, api_id, api_hash).await
+    }
+
+    /// Opens a TDLib client on `key`'s folder of the root: an account's id,
+    /// or a new session that is to replace one (`clone.rs`).
+    async fn open_folder(&self, key: &str, api_id: i32, api_hash: &str) -> Result<i32, String> {
+        if api_id <= 0 || api_hash.len() != 32 {
+            return Err("API_ID_INVALID".into());
+        }
+        if let Some(client_id) = self.ids().get(key).copied() {
+            return Ok(client_id);
+        }
+        let directory = self.root.join(key);
         let directory = rt::blocking(move || {
             std::fs::create_dir_all(&directory)
                 .map_err(|_| "could not create the account directory".to_owned())?;
@@ -1572,7 +1616,7 @@ impl Client {
         .await?;
         // In the browser the file access above yields to other tasks, which
         // may have opened this account meanwhile.
-        if let Some(client_id) = self.ids().get(id).copied() {
+        if let Some(client_id) = self.ids().get(key).copied() {
             return Ok(client_id);
         }
         let client_id = tdlib_rs::create_client();
@@ -1589,7 +1633,7 @@ impl Client {
                 closed: false,
             },
         );
-        self.ids().insert(id.to_owned(), client_id);
+        self.ids().insert(key.to_owned(), client_id);
         send_parameters(&self.shared, client_id).await;
         Ok(client_id)
     }
@@ -1765,7 +1809,18 @@ impl Client {
         })
     }
 
+    fn switching(&self, id: &str) -> bool {
+        self.shared
+            .switching
+            .lock()
+            .expect("switching")
+            .contains(id)
+    }
+
     fn client_id(&self, id: &str) -> Result<i32, String> {
+        if self.switching(id) {
+            return Err(SWITCHING.into());
+        }
         self.ids()
             .get(id)
             .copied()

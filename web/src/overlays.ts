@@ -17,6 +17,7 @@ import {
   faceFor,
   fileKey,
 } from './chatFace'
+import { cloneOffers } from './cloneLogin'
 import { emojiSections } from './emoji'
 import type { Chat } from './generated/core'
 import {
@@ -1110,6 +1111,7 @@ export const settingsDialog = (model: Model, h: Html.H<Message>) =>
                   h,
                 )
               : null,
+            cloneOffers(model, h),
             // The apps show notifications of their own (Android).
             model.inApp
               ? null

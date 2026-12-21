@@ -1155,6 +1155,9 @@ impl Network for MockNetwork {
     fn listened(&self) -> Option<&dyn Listened> {
         Some(self)
     }
+    fn clone_logins(&self) -> Option<&dyn CloneLogin> {
+        Some(self)
+    }
     fn approve_login(&self) -> Option<&dyn ApproveLogin> {
         Some(self)
     }
@@ -2827,6 +2830,56 @@ impl Listened for MockNetwork {
             } else {
                 state.listen(Who::device(id), &key, message)
             }
+        })
+    }
+}
+
+/// A new session approved by the account's own: it asks for the account's
+/// password when it has one, then takes the old one's place.
+#[async_trait]
+impl CloneLogin for MockNetwork {
+    async fn clone_wanted(&self, id: &str) -> Result<bool> {
+        self.read(|state| {
+            Self::signed_in(state, id)?;
+            Ok(!state.world.cloned.contains(id))
+        })
+    }
+
+    async fn clone_login(&self, id: &str) -> Result<AuthStep> {
+        let pose = self.inner.pose;
+        self.write(|state| {
+            Self::signed_in(state, id)?;
+            // The same walk as a login elsewhere, under a name of its own.
+            let new = format!("{id}.clone");
+            let AuthStep::Qr { link, .. } = state.begin_login(&new, "qr") else {
+                return Err(bad("No QR code"));
+            };
+            state.approve_qr(Some(&link))?;
+            if state.world.settings.password.is_some() {
+                return Ok(AuthStep::Password { id: id.into() });
+            }
+            Ok(state.finish_clone(id, &new, pose))
+        })
+    }
+
+    async fn clone_password(&self, id: &str, password: &str) -> Result<AuthStep> {
+        let pose = self.inner.pose;
+        self.write(|state| {
+            let new = format!("{id}.clone");
+            if !state.world.logins.contains_key(&new) {
+                return Err(bad("No new session waits for a password"));
+            }
+            if Some(password) != state.world.settings.password.as_deref() {
+                return Err(bad("The password is wrong. Try again."));
+            }
+            Ok(state.finish_clone(id, &new, pose))
+        })
+    }
+
+    async fn clone_cancel(&self, id: &str) -> Result<()> {
+        self.write(|state| {
+            state.world.logins.remove(&format!("{id}.clone"));
+            Ok(())
         })
     }
 }

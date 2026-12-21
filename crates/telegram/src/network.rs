@@ -39,11 +39,11 @@ use crm_chat_core::{
     SharedKind, SharedPage, StickerItem, StickerPack, TopicInfo, TopicPage, Translation, Upload,
 };
 use crm_chat_network::{
-    Albums, ApproveLogin, Archive, AutoDelete, Backfill, Comments, CustomEmojis, DeleteChats,
-    DeletedMessages, Deletes, Details, Edits, Error, Forums, Forwards, Joining, Jump, Listened,
-    LoginInput, LoginKind, LoginMethod, MarkUnread, MessagePins, Mute, Network, OnlineStatus,
-    PinChats, Polls, Profiles, Resend, Result, SavedMessages, SavedTopics, Scheduling, Search,
-    SecretMedia, Stickers, Translate, Typing,
+    Albums, ApproveLogin, Archive, AutoDelete, Backfill, CloneLogin, Comments, CustomEmojis,
+    DeleteChats, DeletedMessages, Deletes, Details, Edits, Error, Forums, Forwards, Joining, Jump,
+    Listened, LoginInput, LoginKind, LoginMethod, MarkUnread, MessagePins, Mute, Network,
+    OnlineStatus, PinChats, Polls, Profiles, Resend, Result, SavedMessages, SavedTopics,
+    Scheduling, Search, SecretMedia, Stickers, Translate, Typing,
 };
 
 use crate::Client;
@@ -540,6 +540,16 @@ impl Network for Telegram {
     fn listened(&self) -> Option<&dyn Listened> {
         Some(self)
     }
+    /// Not in the browser, whose file system cannot put one session's folder
+    /// in another's place.
+    fn clone_logins(&self) -> Option<&dyn CloneLogin> {
+        if cfg!(target_os = "emscripten") {
+            None
+        } else {
+            Some(self)
+        }
+    }
+
     fn approve_login(&self) -> Option<&dyn ApproveLogin> {
         Some(self)
     }
@@ -770,6 +780,30 @@ capability!(ApproveLogin {
     fn this_session(&self, id: &str) -> String;
     fn end_session(&self, id: &str, session: &str) -> ();
 });
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl CloneLogin for Telegram {
+    async fn clone_wanted(&self, id: &str) -> Result<bool> {
+        Ok(self.client.session_application(id).await? != self.api_id)
+    }
+
+    async fn clone_login(&self, id: &str) -> Result<AuthStep> {
+        Ok(self
+            .client
+            .clone_login(id, self.api_id, &self.api_hash)
+            .await?)
+    }
+
+    async fn clone_password(&self, id: &str, password: &str) -> Result<AuthStep> {
+        Ok(self.client.clone_password(id, password).await?)
+    }
+
+    async fn clone_cancel(&self, id: &str) -> Result<()> {
+        Ok(self.client.clone_cancel(id).await?)
+    }
+}
+
 // In ghost mode Telegram is not told of typing, playing or opening, and the
 // account stays offline (`Ghost`).
 

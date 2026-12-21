@@ -597,6 +597,9 @@ pub trait Network: MaybeSendSync {
     fn approve_login(&self) -> Option<&dyn ApproveLogin> {
         None
     }
+    fn clone_logins(&self) -> Option<&dyn CloneLogin> {
+        None
+    }
     fn requests(&self) -> Option<&dyn Requests> {
         None
     }

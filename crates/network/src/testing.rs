@@ -538,6 +538,9 @@ impl Network for Everything {
     fn listened(&self) -> Option<&dyn Listened> {
         Some(self)
     }
+    fn clone_logins(&self) -> Option<&dyn CloneLogin> {
+        Some(self)
+    }
     fn approve_login(&self) -> Option<&dyn ApproveLogin> {
         Some(self)
     }
@@ -938,6 +941,22 @@ impl Listened for Everything {
 #[async_trait]
 impl Requests for Everything {
     async fn message_requests(&self, _: &str) -> Result<Vec<ChatPreview>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl CloneLogin for Everything {
+    async fn clone_wanted(&self, _: &str) -> Result<bool> {
+        Err(no())
+    }
+    async fn clone_login(&self, _: &str) -> Result<AuthStep> {
+        Err(no())
+    }
+    async fn clone_password(&self, _: &str, _: &str) -> Result<AuthStep> {
+        Err(no())
+    }
+    async fn clone_cancel(&self, _: &str) -> Result<()> {
         Err(no())
     }
 }

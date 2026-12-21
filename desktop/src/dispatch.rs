@@ -852,6 +852,26 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
                 .confirm_qr(&a.id()?, &a.req::<String>("link")?)
                 .await?,
         ),
+        "clone_wanted" => json(
+            has(n.clone_logins(), v::CLONE_LOGIN)?
+                .clone_wanted(&a.id()?)
+                .await?,
+        ),
+        "clone_login" => json(
+            has(n.clone_logins(), v::CLONE_LOGIN)?
+                .clone_login(&a.id()?)
+                .await?,
+        ),
+        "clone_password" => json(
+            has(n.clone_logins(), v::CLONE_LOGIN)?
+                .clone_password(&a.id()?, &a.req::<String>("password")?)
+                .await?,
+        ),
+        "clone_cancel" => json(
+            has(n.clone_logins(), v::CLONE_LOGIN)?
+                .clone_cancel(&a.id()?)
+                .await?,
+        ),
         "message_requests" => json(
             has(n.requests(), v::REQUESTS)?
                 .message_requests(&a.id()?)

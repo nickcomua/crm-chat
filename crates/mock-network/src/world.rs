@@ -351,6 +351,8 @@ pub struct World {
     pub installed: BTreeSet<String>,
     pub recent_stickers: Vec<i32>,
     pub logins: BTreeMap<String, LoginData>,
+    /// Accounts whose session was made anew from their own (`cloneLogin`).
+    pub cloned: BTreeSet<String>,
     pub background: bool,
     pub backfill_done: u32,
     /// Upload parts: name to (path under `<root>/uploads`, bytes so far).
@@ -2291,6 +2293,16 @@ impl State {
         AuthStep::Authorized {
             account: self.account(id),
         }
+    }
+
+    /// The new session `new` takes `id`'s place: the account keeps its id
+    /// and its chats.
+    pub fn finish_clone(&mut self, id: &str, new: &str, pose: crm_chat_core::Network) -> AuthStep {
+        self.world.logins.remove(new);
+        self.world.cloned.insert(id.to_owned());
+        let mut account = self.account(id);
+        account.network = pose;
+        AuthStep::Authorized { account }
     }
 
     pub fn poll_login(&mut self, id: &str) -> Result<AuthStep> {

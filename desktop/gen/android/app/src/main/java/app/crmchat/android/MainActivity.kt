@@ -311,6 +311,12 @@ class MainActivity : TauriActivity() {
       Pushes.setNative(applicationContext, native)
     }
 
+    /** An account has a new session: its pushes are registered again. */
+    @JavascriptInterface
+    fun syncPushes() {
+      Pushes.syncNative(applicationContext)
+    }
+
     /** Streamer mode: hides the app from screenshots and screen capture. */
     @JavascriptInterface
     fun setSecure(secure: Boolean) {

@@ -47,6 +47,7 @@
 //! | `secretMedia` | [`SecretMedia`](crate::SecretMedia) | |
 //! | `listened` | [`Listened`](crate::Listened) | |
 //! | `approveLogin` | [`ApproveLogin`](crate::ApproveLogin) | |
+//! | `cloneLogin` | [`CloneLogin`](crate::CloneLogin) | |
 //! | `silent` | [`Network::sends_silently`] | yes |
 //! | `ghost` | [`Network::ghost`] | yes |
 //! | `voice` | `MediaKind::Voice` in [`Network::sendable`] | yes |
@@ -126,6 +127,7 @@ pub const KEPT: &str = "kept";
 pub const SECRET_MEDIA: &str = "secretMedia";
 pub const LISTENED: &str = "listened";
 pub const APPROVE_LOGIN: &str = "approveLogin";
+pub const CLONE_LOGIN: &str = "cloneLogin";
 pub const SILENT: &str = "silent";
 pub const GHOST: &str = "ghost";
 pub const VOICE: &str = "voice";
@@ -168,7 +170,7 @@ pub const TEST_ONLY: [&str; 4] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 57] = [
+pub const ALL: [&str; 58] = [
     EDIT,
     DELETE,
     DELETE_CHAT,
@@ -205,6 +207,7 @@ pub const ALL: [&str; 57] = [
     SECRET_MEDIA,
     LISTENED,
     APPROVE_LOGIN,
+    CLONE_LOGIN,
     SILENT,
     GHOST,
     VOICE,
@@ -257,7 +260,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 57] = [
+        let pairs: [(&'static str, bool); 58] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (DELETE_CHAT, network.delete_chats().is_some()),
@@ -294,6 +297,7 @@ impl Capabilities {
             (SECRET_MEDIA, network.secret_media().is_some()),
             (LISTENED, network.listened().is_some()),
             (APPROVE_LOGIN, network.approve_login().is_some()),
+            (CLONE_LOGIN, network.clone_logins().is_some()),
             (SILENT, network.sends_silently()),
             (GHOST, network.ghost()),
             (VOICE, sendable.contains(&MediaKind::Voice)),

@@ -15,6 +15,7 @@ import {
   SharedTab,
   StoredFace,
 } from './chatFace'
+import { cloneMessages } from './cloneLoginSchema'
 import { joinMessages } from './joinLink'
 import { linkMediaMessages } from './linkMedia'
 import { LoginMethod } from './login'
@@ -67,6 +68,8 @@ export const Message = UiSchema.TaggedEnum({
   ...joinMessages,
   // Restoring Messenger's encrypted chats from their backup (backup.ts).
   ...backupMessages,
+  // A new session for native notifications (cloneLogin.ts).
+  ...cloneMessages,
   UpdatedPhone: { value: Secret },
   ClickedCountry: {},
   SelectedCountry: { iso: Schema.String },

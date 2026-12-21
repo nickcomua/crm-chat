@@ -130,5 +130,9 @@ pub const COMMANDS: &[&str] = &[
     "keep",
     "open_content",
     "confirm_qr",
+    "clone_wanted",
+    "clone_login",
+    "clone_password",
+    "clone_cancel",
     "message_requests",
 ];
