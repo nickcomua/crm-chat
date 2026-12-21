@@ -503,6 +503,9 @@ impl Client {
         text: &str,
         reply_to: Option<&str>,
     ) -> Result<Message, Error> {
+        if let Some(key) = chat.thread_key() {
+            return self.mailbox.send_text(key, text, reply_to).await;
+        }
         let peer = Self::peer(chat)?;
         let reply = reply_to.map(|id| self.reply_ref(chat, id));
         self.e2ee

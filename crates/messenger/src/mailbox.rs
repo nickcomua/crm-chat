@@ -90,6 +90,32 @@ struct MarkThreadRead {
     sync_group: i64,
 }
 
+/// The web client's task that sends a text. `otid` is the number this
+/// device gives the message; the server sends the message back under it.
+#[derive(Serialize)]
+struct SendText<'a> {
+    thread_id: i64,
+    otid: &'a str,
+    source: i64,
+    send_type: i64,
+    sync_group: i64,
+    text: &'a str,
+    initiating_source: i64,
+    skip_url_preview_gen: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reply_metadata: Option<ReplyMetadata<'a>>,
+}
+
+#[derive(Serialize)]
+struct ReplyMetadata<'a> {
+    reply_source_id: &'a str,
+    reply_source_type: i64,
+    reply_type: i64,
+}
+
+/// How long the server may take to send a sent message back.
+const SENT_WAIT: Duration = Duration::from_secs(20);
+
 /// How long the chat list waits for the encrypted chats after the mailbox;
 /// later ones join it as they come.
 const ENCRYPTED_WAIT: Duration = Duration::from_secs(10);
@@ -312,6 +338,60 @@ impl Mailbox {
         self.dgw.send(stream, bytes);
     }
 
+    /// Sends a text, and answers the message as the server has it.
+    pub async fn send_text(
+        &self,
+        thread_key: i64,
+        text: &str,
+        reply_to: Option<&str>,
+    ) -> Result<Message, Error> {
+        let otid = new_otid();
+        let bytes = {
+            let mut inner = self.lock();
+            let requests = inner
+                .requests
+                .as_mut()
+                .ok_or_else(|| Error::Protocol("the mailbox is not open yet".to_owned()))?;
+            let task = requests.task(
+                "46",
+                &thread_key.to_string(),
+                &SendText {
+                    thread_id: thread_key,
+                    otid: &otid,
+                    source: 0,
+                    send_type: 1,
+                    sync_group: 1,
+                    text,
+                    initiating_source: 1,
+                    skip_url_preview_gen: 0,
+                    reply_metadata: reply_to.map(|id| ReplyMetadata {
+                        reply_source_id: id,
+                        reply_source_type: 1,
+                        reply_type: 0,
+                    }),
+                },
+            );
+            requests.tasks(&[task]).1
+        };
+        let stream = self.dgw.open(b"{}".to_vec());
+        self.dgw.send(stream, bytes);
+        let sent = async {
+            loop {
+                let notified = self.changed.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if let Some(message) = self.lock().sent(thread_key, &otid) {
+                    return message;
+                }
+                notified.await;
+            }
+        };
+        // Not tried again: the server may have it all the same.
+        tokio::time::timeout(SENT_WAIT, sent).await.map_err(|_| {
+            Error::Protocol("Messenger did not say that it has the message".to_owned())
+        })
+    }
+
     /// Tells the server that a thread was read up to the newest of these
     /// messages; the thread's unread count here falls at once.
     pub fn mark_read(&self, thread_key: i64, message_ids: &[String]) {
@@ -508,6 +588,17 @@ impl Inner {
             peer_id: (kind == ChatKind::Dialog).then(|| peer.to_string()),
             last_outgoing: thread.snippet_sender == Some(self.me),
         })
+    }
+
+    /// The message this device sent under a number of its own, once the
+    /// server has sent it back.
+    fn sent(&self, thread_key: i64, otid: &str) -> Option<Message> {
+        self.messages
+            .get(&thread_key)?
+            .values()
+            .rev()
+            .find(|row| row.offline_threading_id.as_deref() == Some(otid))
+            .map(|row| self.message(row))
     }
 
     /// Marks a thread read up to the newest of these messages, and gives
@@ -824,6 +915,15 @@ impl Inner {
     }
 }
 
+/// A number for a message this device sends, as the web client makes them:
+/// the time in milliseconds above 22 random bits.
+fn new_otid() -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |now| u64::try_from(now.as_millis()).unwrap_or_default());
+    ((now << 22) | u64::from(rand::random::<u32>() >> 10)).to_string()
+}
+
 fn media(attachment: &Attachment) -> Option<Media> {
     let url = attachment
         .url
@@ -1073,6 +1173,31 @@ mod tests {
         );
         assert_eq!(list[0].last_activity_ms, 1_700_000_003_000);
         assert_eq!(list[0].unread, 1, "as this device counts it");
+    }
+
+    #[test]
+    fn a_sent_message_is_known_by_its_own_number() {
+        let otid = new_otid();
+        assert_eq!(
+            otid.parse::<u64>().map(|n| n >> 63),
+            Ok(0),
+            "a signed number"
+        );
+        let mut inner = inner();
+        assert!(inner.sent(500, &otid).is_none());
+        let row = MessageRow {
+            thread_key: 500,
+            message_id: "mid.1".into(),
+            offline_threading_id: Some(otid.clone()),
+            timestamp_ms: 10,
+            sender_id: ME,
+            text: Some("hi".into()),
+            ..MessageRow::default()
+        };
+        inner.apply(vec![Row::Message(row)], true, true);
+        let sent = inner.sent(500, &otid).expect("it came back");
+        assert_eq!((sent.id.as_str(), sent.outgoing), ("mid.1", true));
+        assert!(inner.sent(500, "1").is_none());
     }
 
     #[test]
