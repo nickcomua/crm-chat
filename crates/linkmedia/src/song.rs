@@ -6,6 +6,7 @@
 //! As everywhere in this crate nothing is fetched until the person asks.
 //! Only the sites below are asked, each by a link to it.
 
+use futures_util::StreamExt as _;
 use serde_json::Value;
 use url::Url;
 
@@ -117,9 +118,11 @@ pub(crate) async fn cover(http: &Http, details: &SongDetails) -> Option<Vec<u8>>
     if parsed.scheme() != "https" || parsed.domain().is_none() {
         return None;
     }
-    let mut response = http.get_media(url, &[], None).await.ok()?;
+    let response = http.get_media(url, &[], None).await.ok()?;
+    let mut body = std::pin::pin!(response.bytes_stream());
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
+    while let Some(chunk) = body.next().await {
+        let chunk = chunk.ok()?;
         if bytes.len() + chunk.len() > MAX_COVER {
             return None;
         }
