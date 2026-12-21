@@ -144,6 +144,15 @@ it as the `android` shell (`integration/driver.mjs`), over the WebView's
 DevTools socket through `adb forward`. Opening and closing the
 shell clears the test app's data; the release app is not touched.
 
+This build and `.#android.inspectable` (the app itself, debuggable, for the
+owner's phone) have Effect UI's inspector in their page. Open
+`chrome://inspect` with the phone on adb and call
+`crmChatInspector.call('get_state', { instance: 0, path: ['model'] })` in its
+console (`crmChatInspector.tools()` lists the rest). It listens on nothing: it
+is reached only through the WebView's DevTools socket, which takes connections
+from adb's shell, root and the app itself, not from other apps. It shows the
+chats of the accounts in it, so put the normal build back afterwards.
+
     CRM_CHAT_SHELLS=android nix run .#integration-test-login --accept-flake-config
     CRM_CHAT_SHELLS=android nix run .#integration-test-media --accept-flake-config
     CRM_CHAT_SHELLS=android nix run .#integration-test-features --accept-flake-config

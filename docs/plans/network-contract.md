@@ -43,7 +43,7 @@ listed at the end).
    and plays the other person. The network half calls the trait directly
    with two real test accounts. So the page, the IPC, the shell's Rust glue
    (dispatch, Android push and notifications) are all under the UI half;
-   the web shell needs the mock built for wasm too.
+   the website's page runs on the same mock (see "The web shell").
 2. **A core trait plus capability traits.** Every network implements the
    core (accounts, chat list, history, live updates, send, mark read,
    react, files, connection, push). Features only some networks have
@@ -641,9 +641,8 @@ report `Progress` (upload on `send_media`, download on `file_path`).
 
 ### Not yet
 
-- Not built for wasm (the web shell): the world uses `std` files and
-  tokio. The control server would need a host outside the page there
-  (see "The web shell" under "The UI half").
+- Not built for wasm: the web shell's page reaches the native mock through
+  the runner (see "The web shell" under "The UI half").
 - In the desktop shell behind the `mock-network` feature
   (`.#desktop-mock`) and in `nix flake check` through the UI half; not
   yet in the Android shell.
@@ -658,6 +657,7 @@ the shell, driven through its page as a user would.
 
     nix run .#integration-test-ui                  # desktop
     CRM_CHAT_UI_ONLY='receipts.feature' nix run .#integration-test-ui
+    CRM_CHAT_SHELL=web nix run .#integration-test-ui       # or web-phone, chrome-android
     CRM_CHAT_SHELL=android nix run .#integration-test-ui   # opt-in, a device on adb
 
 `nix flake check` runs it as `integration-ui` (and the coverage check
@@ -743,24 +743,43 @@ does, and its sample photo is camera-sized (800×600).
 
 ### The web shell
 
-Not run yet: the mock is native (`std` files, tokio, a TCP control
-port) and the web shell's networks run in the page (wasm, workers), so
-there is no seam to put it behind. The plan:
+The website's own networks run in the page (wasm, workers), and the mock is
+native, so the website alone has nothing to put the mock behind. But the page
+is the same in every shell, and in the apps it reaches its networks only
+through `__TAURI_INTERNALS__.invoke`, JSON both ways. So
+`integration/ui/bridge.mjs` gives the page in the browser that object, and the
+mock's desktop app, running beside it with no page of its own, answers the
+calls:
 
-1. Move the dispatcher's `call` (`desktop/src/dispatch.rs`) out of the
-   Tauri crate into a small crate both the desktop shell and a test host
-   use.
-2. A test host (native, `crm-chat-mock-network` grown a little) serves
-   that `call` over HTTP on 127.0.0.1 next to the control port.
-3. A test-only build flag in the page (`VITE_CRM_CHAT_TEST_INVOKE`, off
-   in release) makes its invoke POST `{command, args}` to that host instead
-   of calling the in-page networks, and `test_shown_notices` read the
-   page's notifier.
-4. The runner then drives the website (Chromium over DevTools, as
-   driver.mjs already does) with the same bindings; `CRM_CHAT_SHELL=web`
-   stops skipping.
+    page in Chromium --DevTools--> the runner --WebDriver--> the app --> the mock
 
-Until then `CRM_CHAT_SHELL=web` skips every scenario, saying so.
+No port is opened, and the page needs no test flag for it. What this tests is
+the page in that browser's engine, size and input. What it does not test is
+the website's own client, storage and downloads: scenarios tagged for the web
+alone are skipped, and the live scenarios cover them.
+
+- `CRM_CHAT_SHELL=web`: Chromium with a computer's window.
+- `CRM_CHAT_SHELL=web-phone`: the same with a phone's screen and touch.
+- `CRM_CHAT_SHELL=chrome-android`: Chrome on a phone, over adb.
+  `CRM_CHAT_CHROME_DEVICE` must name it (a serial, or `host:port`);
+  `CRM_CHAT_CHROME_APP`, `CRM_CHAT_CHROME_SOCKET` and `CRM_CHAT_ADB` have
+  defaults. The site is served here and reached through `adb reverse`, so its
+  address is localhost, a secure context. The driver opens one tab and touches
+  only that one: it never lists the others and clears only the test address's
+  own storage. The phone must be awake and unlocked; the driver says so and
+  does not unlock it. The microphone and camera are made up in the page. The
+  test address stays in Chrome's history.
+
+### The inspector
+
+The mock's app and the debuggable Android builds carry Effect UI's inspector
+(`web/src/entry.inspect.ts`, built with `CRM_CHAT_INSPECTOR=1`); the website
+and the normal apps do not (`checks.inspector`). The runner uses it to wait
+until the Commands of the last action have ended in place of a fixed time
+(`World.calm`), and to write the Model and the last 150 log entries, each with
+what caused it, beside a failure's screenshot (`.app.json`). It never acts for
+the user: `dispatch` skips the page, so it would pass with a button that is
+hidden or covered. Clicks, typing and what is shown stay with the page.
 
 ### Results
 

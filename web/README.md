@@ -36,6 +36,15 @@ prove that a button can be seen or clicked: keep the UI scenarios for that. The
 server has no token and shows the open account's chats to every local user, so
 it is off unless asked for, and never in a build.
 
+The test builds have the same tools without a server:
+`CRM_CHAT_INSPECTOR=1 npm run build` puts them in the page as
+`crmChatInspector.tools()` and `crmChatInspector.call('get_state', {...})`, for
+whoever may run scripts in it over DevTools or WebDriver. `.#desktop-mock`,
+`.#android.debuggable` and `.#android.inspectable` are built so. Any other
+build stops if the inspector gets into it, and `checks.inspector` looks for it
+in the released sites. On Android the WebView's DevTools socket takes only adb's
+shell, root and the app itself, so other apps cannot reach the tools.
+
 ## Learn More
 
 - [Effect Documentation](https://effect.website)

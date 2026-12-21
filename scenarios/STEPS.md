@@ -499,7 +499,8 @@ Also in the vocabulary, for behaviour and for the test environment:
 | `customEmojiText` | the test configuration gives `:test-custom-emoji:`, a text with a custom emoji B can send (on Telegram B needs Premium, or the server strips the emoji) |
 
 The UI-only suite also uses `@shell:web`, `@shell:desktop` and
-`@shell:android`: the scenario runs only on those shells.
+`@shell:android`: the scenario runs only on those shells. The website on a
+phone (`web-phone`, `chrome-android`) counts as `web`.
 
 ## UI-only steps
 
