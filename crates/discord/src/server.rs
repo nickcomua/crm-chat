@@ -1,0 +1,313 @@
+//! What a server says of itself: its roles, its emoji, and what this
+//! account may do in each of its channels.
+//!
+//! The rights are worked out as Discord's documentation gives it
+//! ("Permissions", "Permission Hierarchy"): the roles' together, then a
+//! channel's own exceptions for everyone, for the roles, for the person. A
+//! thread has its channel's.
+
+use std::collections::{HashMap, HashSet};
+
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::proto::gateway::{ReadyGuild, WireGuildChannel};
+use crate::text::Names;
+
+/// The rights this client asks about, as bits of Discord's.
+pub mod right {
+    pub const ADMINISTRATOR: u64 = 1 << 3;
+    pub const VIEW_CHANNEL: u64 = 1 << 10;
+    pub const SEND_MESSAGES: u64 = 1 << 11;
+    pub const MANAGE_MESSAGES: u64 = 1 << 13;
+    pub const USE_EXTERNAL_EMOJIS: u64 = 1 << 18;
+    pub const CHANGE_NICKNAME: u64 = 1 << 26;
+    pub const MANAGE_THREADS: u64 = 1 << 34;
+    pub const CREATE_PUBLIC_THREADS: u64 = 1 << 35;
+    pub const SEND_MESSAGES_IN_THREADS: u64 = 1 << 38;
+    pub const PIN_MESSAGES: u64 = 1 << 51;
+}
+
+/// Rights come as a number in a string.
+fn bits(value: &Value) -> u64 {
+    match value {
+        Value::String(text) => text.parse().unwrap_or(0),
+        other => other.as_u64().unwrap_or(0),
+    }
+}
+
+fn text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Number(number) => number.to_string(),
+        _ => String::new(),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Role {
+    pub name: String,
+    pub rights: u64,
+    pub position: i64,
+}
+
+/// A role as Discord sends it, by its id.
+pub fn role(value: &Value) -> Option<(String, Role)> {
+    let id = text(&value["id"]);
+    (!id.is_empty()).then(|| {
+        (
+            id,
+            Role {
+                name: text(&value["name"]),
+                rights: bits(&value["permissions"]),
+                position: value["position"].as_i64().unwrap_or(0),
+            },
+        )
+    })
+}
+
+/// One of a server's own emoji.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ServerEmoji {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub animated: bool,
+    #[serde(default = "yes")]
+    pub available: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// The emoji of a list this client can read, and may be used.
+pub fn emoji(list: &[Value]) -> Vec<ServerEmoji> {
+    list.iter()
+        .filter_map(|emoji| ServerEmoji::deserialize(emoji).ok())
+        .filter(|emoji| emoji.available)
+        .collect()
+}
+
+/// A channel's exception, for a role or a person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Exception {
+    whose: String,
+    allow: u64,
+    deny: u64,
+}
+
+/// What a channel or thread adds to its server's rights.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Place {
+    parent: Option<String>,
+    thread: bool,
+    exceptions: Vec<Exception>,
+}
+
+fn place(channel: &WireGuildChannel) -> Place {
+    let exceptions = channel
+        .permission_overwrites
+        .iter()
+        .map(|exception| Exception {
+            whose: text(&exception["id"]),
+            allow: bits(&exception["allow"]),
+            deny: bits(&exception["deny"]),
+        })
+        .collect();
+    Place {
+        parent: channel.parent_id.clone(),
+        thread: channel.is_thread(),
+        exceptions,
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Server {
+    pub id: String,
+    pub title: String,
+    owner: String,
+    pub roles: HashMap<String, Role>,
+    /// This account's roles in it.
+    pub mine: HashSet<String>,
+    pub emoji: Vec<ServerEmoji>,
+    places: HashMap<String, Place>,
+}
+
+impl Server {
+    /// `me`: this account; `members` those READY lists of the server, it
+    /// among them.
+    pub fn of(guild: &ReadyGuild, me: &str, members: &[Value]) -> Self {
+        let owner = guild.properties.as_ref().map(|own| own.owner_id.clone());
+        let mut server = Self {
+            id: guild.id.clone(),
+            title: guild.display_name(),
+            owner: owner.flatten().or(guild.owner_id.clone()).unwrap_or_default(),
+            roles: guild.roles.iter().filter_map(role).collect(),
+            mine: HashSet::new(),
+            emoji: emoji(&guild.emojis),
+            places: HashMap::new(),
+        };
+        for channel in guild.channels.iter().chain(&guild.threads) {
+            server.hear_channel(channel);
+        }
+        for member in guild.members.iter().chain(members) {
+            server.hear_member(me, member);
+        }
+        server
+    }
+
+    pub fn hear_channel(&mut self, channel: &WireGuildChannel) {
+        self.places.insert(channel.id.clone(), place(channel));
+    }
+
+    /// A member's roles, kept when the member is this account.
+    pub fn hear_member(&mut self, me: &str, member: &Value) {
+        let user = match &member["user_id"] {
+            Value::Null => text(&member["user"]["id"]),
+            id => text(id),
+        };
+        if let (true, Some(roles)) = (user == me, member["roles"].as_array()) {
+            self.mine = roles.iter().map(text).collect();
+        }
+    }
+
+    /// What this account (`me`) may do in a channel or thread, as bits.
+    pub fn rights(&self, me: &str, channel: &str) -> u64 {
+        if !me.is_empty() && self.owner == me {
+            return u64::MAX;
+        }
+        // Everyone's role has the server's id.
+        let rights_of = |role: &str| self.roles.get(role).map_or(0, |role| role.rights);
+        let base = self
+            .mine
+            .iter()
+            .fold(rights_of(&self.id), |all, role| all | rights_of(role));
+        if base & right::ADMINISTRATOR != 0 {
+            return u64::MAX;
+        }
+        let place = self.places.get(channel);
+        let place = place
+            .filter(|place| place.thread)
+            .and_then(|thread| self.places.get(thread.parent.as_deref()?))
+            .or(place);
+        let Some(place) = place else {
+            return base;
+        };
+        let mut rights = base;
+        let mut change = |whose: &dyn Fn(&str) -> bool| {
+            let found = place.exceptions.iter().filter(|one| whose(&one.whose));
+            let (allow, deny) = found.fold((0, 0), |(allow, deny), one| {
+                (allow | one.allow, deny | one.deny)
+            });
+            rights = rights & !deny | allow;
+        };
+        change(&|whose| whose == self.id);
+        change(&|whose| self.mine.contains(whose));
+        change(&|whose| whose == me);
+        if rights & right::VIEW_CHANNEL == 0 {
+            return 0;
+        }
+        rights
+    }
+
+    /// Whether this account may write there: a thread asks for a right of
+    /// its own.
+    pub fn may_write(&self, me: &str, channel: &str) -> bool {
+        let thread = self.places.get(channel).is_some_and(|place| place.thread);
+        let needed = if thread {
+            right::SEND_MESSAGES_IN_THREADS
+        } else {
+            right::SEND_MESSAGES
+        };
+        self.places.get(channel).is_none() || self.rights(me, channel) & needed != 0
+    }
+}
+
+impl Names {
+    /// Keeps what a server's channels, roles and emoji are called.
+    pub fn hear_server(&mut self, guild: &ReadyGuild) {
+        for channel in guild.channels.iter().chain(&guild.threads) {
+            if let Some(name) = &channel.name {
+                self.channels.insert(channel.id.clone(), name.clone());
+            }
+        }
+        let roles = guild.roles.iter().filter_map(role);
+        self.roles.extend(roles.map(|(id, role)| (id, role.name)));
+        let moving = emoji(&guild.emojis).into_iter().filter(|one| one.animated);
+        self.moving.extend(moving.map(|one| one.id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{right, Server};
+    use crate::proto::gateway::ReadyGuild;
+    use crate::text::Names;
+    use serde_json::json;
+
+    fn guild() -> ReadyGuild {
+        serde_json::from_value(json!({
+            "id": "1",
+            "properties": {"id": "1", "name": "Den", "owner_id": "77"},
+            "roles": [
+                {"id": "1", "name": "@everyone", "permissions": (right::VIEW_CHANNEL | right::SEND_MESSAGES).to_string()},
+                {"id": "2", "name": "Mods", "permissions": right::MANAGE_MESSAGES.to_string(), "position": 3},
+                {"id": "3", "name": "Boss", "permissions": "8"}
+            ],
+            "emojis": [
+                {"id": "50", "name": "party", "animated": true},
+                {"id": "51", "name": "gone", "available": false},
+                {"name": "broken"}
+            ],
+            "channels": [
+                {"id": "10", "type": 0, "name": "general"},
+                {"id": "11", "type": 0, "name": "news", "permission_overwrites": [
+                    {"id": "1", "type": 0, "allow": "0", "deny": right::SEND_MESSAGES.to_string()},
+                    {"id": "2", "type": 0, "allow": right::SEND_MESSAGES.to_string(), "deny": "0"}
+                ]},
+                {"id": "12", "type": 0, "name": "secret", "permission_overwrites": [
+                    {"id": "1", "type": 0, "allow": "0", "deny": right::VIEW_CHANNEL.to_string()}
+                ]}
+            ],
+            "threads": [{"id": "20", "type": 11, "name": "a thread", "parent_id": "11"}]
+        }))
+        .expect("a server")
+    }
+
+    fn server(me: &str, roles: &[&str]) -> Server {
+        Server::of(&guild(), me, &[json!({"user_id": me, "roles": roles})])
+    }
+
+    #[test]
+    fn rights_come_from_roles_and_a_channels_exceptions() {
+        let plain = server("5", &[]);
+        assert!(plain.may_write("5", "10"));
+        assert!(!plain.may_write("5", "11"));
+        assert_eq!(plain.rights("5", "12"), 0);
+        assert_eq!(plain.rights("5", "10") & right::MANAGE_MESSAGES, 0);
+        let moderator = server("5", &["2"]);
+        assert!(moderator.may_write("5", "11"));
+        assert_ne!(moderator.rights("5", "10") & right::MANAGE_MESSAGES, 0);
+        // A thread has its channel's exceptions, and a right of its own.
+        assert_ne!(moderator.rights("5", "20") & right::SEND_MESSAGES, 0);
+        assert!(!moderator.may_write("5", "20"));
+        for boss in [server("5", &["3"]), server("77", &[])] {
+            let me = if boss.mine.is_empty() { "77" } else { "5" };
+            assert_eq!(boss.rights(me, "12"), u64::MAX);
+        }
+        // One not heard of is not closed.
+        assert!(plain.may_write("5", "99"));
+    }
+
+    #[test]
+    fn its_emoji_and_names_are_kept() {
+        let server = server("5", &[]);
+        assert_eq!(server.emoji.len(), 1);
+        let mut names = Names::default();
+        names.hear_server(&guild());
+        assert_eq!(names.roles["2"], "Mods");
+        assert_eq!(names.channels["20"], "a thread");
+        assert!(names.moving.contains("50"));
+    }
+}

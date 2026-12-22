@@ -15,6 +15,7 @@
 //! network contract (`crm-chat-network`).
 
 pub mod client;
+pub mod embeds;
 pub mod error;
 pub mod gateway;
 pub mod model;
@@ -26,10 +27,12 @@ pub mod proto;
 pub mod qr;
 pub mod remote_auth;
 pub mod rest;
+pub mod server;
 pub mod session;
 pub mod snowflake;
 pub mod stickers;
 pub mod strangers;
+pub mod text;
 pub mod tls;
 pub mod voice;
 pub mod window_login;

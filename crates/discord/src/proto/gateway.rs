@@ -235,6 +235,10 @@ pub struct ReadyPayload {
     /// Servers (mapped to Forums in our domain model).
     #[serde(default)]
     pub guilds: Vec<ReadyGuild>,
+    /// The members Discord sends of each server, in the servers' order: this
+    /// account, with its roles.
+    #[serde(default)]
+    pub merged_members: Vec<Vec<serde_json::Value>>,
     /// Personal read state per channel/topic.
     #[serde(default)]
     pub read_state: Option<ReadStateField>,
@@ -328,6 +332,15 @@ pub struct ReadyGuild {
     /// Read one by one (`stickers::readable`).
     #[serde(default)]
     pub stickers: Vec<serde_json::Value>,
+    /// Read one by one, as the next three are (`server`).
+    #[serde(default)]
+    pub emojis: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub roles: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub members: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub owner_id: Option<String>,
     #[serde(default)]
     pub unavailable: bool,
 }
@@ -355,6 +368,8 @@ pub struct ReadyGuildProperties {
     pub name: String,
     #[serde(default)]
     pub icon: Option<String>,
+    #[serde(default)]
+    pub owner_id: Option<String>,
 }
 
 /// Guild channel or thread wire struct (mapped to Forum `Topic` or category).
@@ -375,6 +390,20 @@ pub struct WireGuildChannel {
     pub parent_id: Option<String>,
     #[serde(default, deserialize_with = "de_opt_string_or_int")]
     pub last_message_id: Option<String>,
+    /// Who may do more or less there (`server`).
+    #[serde(default)]
+    pub permission_overwrites: Vec<serde_json::Value>,
+}
+
+impl WireGuildChannel {
+    pub fn is_thread(&self) -> bool {
+        matches!(
+            self.kind,
+            ChannelType::PublicThread
+                | ChannelType::PrivateThread
+                | ChannelType::AnnouncementThread
+        )
+    }
 }
 
 /// Versioned (`VERSIONED_READ_STATES`) or flat read state container in `READY`.
@@ -560,6 +589,11 @@ pub struct UserGuildSettingsEntry {
     #[serde(default)]
     pub muted: bool,
     #[serde(default)]
+    pub mute_config: Option<MuteConfig>,
+    /// 0 all, 1 only mentions, 2 nothing, 3 as the server or its owner set.
+    #[serde(default)]
+    pub message_notifications: Option<u8>,
+    #[serde(default)]
     pub channel_overrides: Vec<ChannelMuteOverride>,
 }
 
@@ -569,6 +603,17 @@ pub struct ChannelMuteOverride {
     pub channel_id: String,
     #[serde(default)]
     pub muted: bool,
+    #[serde(default)]
+    pub mute_config: Option<MuteConfig>,
+    #[serde(default)]
+    pub message_notifications: Option<u8>,
+}
+
+/// Until when something is muted; no end: until it is unmuted.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct MuteConfig {
+    #[serde(default)]
+    pub end_time: Option<Timestamp>,
 }
 
 fn de_string_or_int<'de, D>(deserializer: D) -> Result<String, D::Error>
@@ -656,6 +701,8 @@ pub struct MessageUpdateEvent {
     pub poll: Option<Box<twilight_model::poll::Poll>>,
     #[serde(default)]
     pub pinned: Option<bool>,
+    #[serde(default)]
+    pub embeds: Option<Vec<twilight_model::channel::message::Embed>>,
 }
 
 /// `MESSAGE_DELETE` dispatch payload.

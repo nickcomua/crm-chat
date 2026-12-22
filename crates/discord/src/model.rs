@@ -7,10 +7,11 @@
 //!   are its [`Topic`]s. A Discord channel is never called a `Channel`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use twilight_model::channel::message::{
-    EmojiReactionType, MessageFlags, MessageReferenceType, Reaction as WireReaction,
+    Embed, EmojiReactionType, MessageFlags, MessageReferenceType, Reaction as WireReaction,
 };
 use twilight_model::channel::{Attachment, AttachmentFlags, ChannelType, Message as WireMessage};
 use twilight_model::user::User as WireUser;
@@ -22,6 +23,7 @@ use crate::proto::remote_auth::ScannedUser;
 use crate::session::now_unix_secs;
 use crate::snowflake;
 use crate::stickers::ServerStickers;
+use crate::text::Names;
 use crate::{polls, voice};
 
 /// The logged-in Discord account.
@@ -199,6 +201,12 @@ pub struct Message {
     pub forwarded: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll: Option<crm_chat_core::Poll>,
+    /// Its cards: what is behind its links, and what a bot wrote in one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embeds: Vec<Embed>,
+    /// Whom the text names, by user id, as far as Discord says.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named: Vec<(String, String)>,
 }
 
 /// A page of messages returned by [`crate::Client::history`], newest first.
@@ -248,6 +256,9 @@ pub enum LiveEvent {
         /// The message's poll as Discord sent it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         poll: Option<Box<twilight_model::poll::Poll>>,
+        /// The whole message as it is now, when Discord sent all of it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<Box<Message>>,
     },
     /// Someone voted for a poll's answer (`added`), or took it back.
     PollVote {
@@ -608,17 +619,26 @@ pub struct ClientStateCache {
     pub relationships: HashMap<String, u8>,
     /// The servers' own stickers, of those that have any.
     pub stickers: Vec<ServerStickers>,
+    /// What the ids in texts are called; shared with who shows the texts.
+    pub names: Arc<std::sync::RwLock<Names>>,
 }
 
 impl ClientStateCache {
+    /// Keeps who someone is.
+    pub fn know(&mut self, person: Sender) {
+        let mut names = self.names.write().expect("names lock");
+        names.people.insert(person.id.clone(), person.name.clone());
+        drop(names);
+        self.users.insert(person.id.clone(), person);
+    }
+
     /// Keeps the name and picture of a user Discord sent along.
     pub fn learn_user(&mut self, user: &serde_json::Value) {
         if user.is_null() {
             return;
         }
         if let Ok(user) = serde_json::from_value::<WireUser>(user.clone()) {
-            self.users
-                .insert(user.id.get().to_string(), sender_from_wire(&user));
+            self.know(sender_from_wire(&user));
         }
     }
 
@@ -626,13 +646,11 @@ impl ClientStateCache {
     pub fn apply_ready(&mut self, ready: &ReadyPayload) {
         let account = account_from_wire(&ready.user);
         let self_id = account.id.clone();
-        self.users
-            .insert(self_id.clone(), sender_from_wire(&ready.user));
+        self.know(sender_from_wire(&ready.user));
         self.account = Some(account);
 
         for user in &ready.users {
-            self.users
-                .insert(user.id.get().to_string(), sender_from_wire(user));
+            self.know(sender_from_wire(user));
         }
 
         self.relationships = ready
@@ -703,6 +721,7 @@ impl ClientStateCache {
                 continue;
             }
             let forum = self.build_forum(guild);
+            self.names.write().expect("names lock").hear_server(guild);
             for topic in &forum.topics {
                 self.topic_to_forum
                     .insert(topic.id.clone(), forum.id.clone());
@@ -728,8 +747,7 @@ impl ClientStateCache {
             .unwrap_or_default();
         for ch in channels {
             for user in &ch.recipients {
-                self.users
-                    .insert(user.id.get().to_string(), sender_from_wire(user));
+                self.know(sender_from_wire(user));
             }
             if let Some(chat) = self.build_private_chat(ch, &self_id) {
                 self.dialogs_and_groups.insert(chat.id.clone(), chat);
@@ -910,7 +928,7 @@ impl ClientStateCache {
 
     /// Updates cached unread/last-message state when a new message arrives.
     pub fn on_message(&mut self, msg: &Message) {
-        self.users.insert(msg.sender.id.clone(), msg.sender.clone());
+        self.know(msg.sender.clone());
 
         let target_id = msg.topic_id.as_deref().unwrap_or(&msg.chat_id);
         if msg.outgoing {
@@ -1013,6 +1031,10 @@ impl ClientStateCache {
         };
         self.topic_to_forum
             .insert(ch.id.clone(), forum_id.to_owned());
+        if let Some(name) = &ch.name {
+            let mut names = self.names.write().expect("names lock");
+            names.channels.insert(ch.id.clone(), name.clone());
+        }
         if let Some(existing) = forum.topics.iter_mut().find(|t| t.id == ch.id) {
             if let Some(name) = &ch.name {
                 existing.name = name.clone();
