@@ -125,7 +125,8 @@ pub fn words(data: &Value) -> (String, Vec<Entity>) {
     for mention in list_of(&data["entities"], "user_mentions") {
         let name = text_of(mention, "screen_name");
         if !name.is_empty() {
-            mark(&format!("@{name}"), EntityKind::Mention);
+            let url = format!("https://x.com/{name}");
+            mark(&format!("@{name}"), EntityKind::TextUrl { url });
         }
     }
     entities.sort_by_key(|mark| mark.offset);

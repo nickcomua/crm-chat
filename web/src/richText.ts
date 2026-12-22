@@ -184,9 +184,14 @@ const wrap = (
           .attrs({ tabindex: '0', 'aria-label': 'Spoiler: tap to show' })
           .children(...content),
       ]
-    // An @username opens its chat in the app, as in Telegram (join.ts).
+    // An @username opens its chat in the app, as in Telegram (join.ts). A
+    // #hashtag, $cashtag or /command is no address: t.me has a stranger there.
     case 'mention': {
-      const url = `https://t.me/${text.slice(entity.offset + 1, entity.offset + entity.length)}`
+      const run = text.slice(entity.offset, entity.offset + entity.length)
+      if (!run.startsWith('@')) {
+        return [h.span.class(`tg-mention ${ACCENT}`).children(...content)]
+      }
+      const url = `https://t.me/${run.slice(1)}`
       return [
         h.a
           .class(`tg-mention ${LINK}`)

@@ -1307,7 +1307,7 @@ impl State {
                 shown(m.id)
             },
             text: m.text.clone(),
-            entities: m.entities.clone(),
+            entities: format::shown_on(self.pose, &m.entities),
             big_emoji: (self.world.emoji_animation != 0
                 && m.media.is_none()
                 && m.entities.is_empty()

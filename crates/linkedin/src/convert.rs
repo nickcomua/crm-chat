@@ -140,8 +140,10 @@ fn marks(text: &Value) -> Vec<Entity> {
             EntityKind::TextUrl {
                 url: text_of(&link["hyperlink"], "url").to_owned(),
             }
-        } else if has("entity").is_some() {
-            EntityKind::Mention
+        } else if let Some(who) = has("entity") {
+            EntityKind::MentionName {
+                user_id: text_of(&who["entity"], "urn").to_owned(),
+            }
         } else {
             return None;
         };
@@ -520,7 +522,10 @@ mod tests {
             .map(|mark| (mark.offset, mark.length))
             .collect();
         assert_eq!(of, [(0, 2), (10, 3), (15, 54)]);
-        assert_eq!(marks[1].kind, EntityKind::Mention);
+        let named = EntityKind::MentionName {
+            user_id: "x".to_owned(),
+        };
+        assert_eq!(marks[1].kind, named);
     }
 
     #[test]

@@ -1628,6 +1628,13 @@ test('formatting, links, spoilers and emoji show as Telegram shows them', () => 
                 },
               }),
               line('3145728', '🎉🎉'),
+              // Only a username is an address: t.me/news is not the tag's.
+              line('4194304', 'ask @ann of #news', {
+                entities: [
+                  { offset: 4, length: 4, type: 'mention' },
+                  { offset: 12, length: 5, type: 'mention' },
+                ],
+              }),
             ],
           }),
         ],
@@ -1640,6 +1647,10 @@ test('formatting, links, spoilers and emoji show as Telegram shows them', () => 
       .toHaveText('bold')
       .expect(HtmlLocator.role('link', { name: 'link' }))
       .toHaveAttribute('href', 'https://telegram.org')
+      .expect(HtmlLocator.role('link', { name: '@ann' }))
+      .toHaveAttribute('href', 'https://t.me/ann')
+      .expect(HtmlLocator.role('link', { name: '#news' }))
+      .toHaveCount(0)
       .expect(Locator.className('tg-spoiler'))
       .toHaveText('secret')
       .expect(HtmlLocator.role('img', { name: '👍' }))
