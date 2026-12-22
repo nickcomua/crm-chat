@@ -1289,6 +1289,12 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
     ? Option.getOrUndefined(model.stories.gallery)?.link
     : undefined
   const { full, image, blurred } = stillOf(model, media)
+  const save = Message.ClickedSaveFile({
+    fileId: media.fileId,
+    name:
+      media.name ||
+      `${media.kind}-${messageId}.${media.kind === 'photo' ? 'jpg' : 'mp4'}`,
+  })
   const content =
     media.kind === 'videoNote'
       ? roundViewer(model, chatId, line, media, h)
@@ -1323,7 +1329,9 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
                     Mount.map((event: ViewerVideoEvent) =>
                       event.kind === 'playing'
                         ? Message.PlayedViewerVideo()
-                        : Message.CompletedQuietly(),
+                        : event.kind === 'save'
+                          ? save
+                          : Message.CompletedQuietly(),
                     ),
                   ),
                 )
@@ -1385,18 +1393,7 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
           h.span.class('flex-1'),
           full === undefined
             ? null
-            : viewerButton(
-                'Save',
-                downloadIcon(h),
-                Message.ClickedSaveFile({
-                  fileId: media.fileId,
-                  name:
-                    media.name ||
-                    `${media.kind}-${messageId}.${media.kind === 'photo' ? 'jpg' : 'mp4'}`,
-                }),
-                'top',
-                h,
-              ),
+            : viewerButton('Save', downloadIcon(h), save, 'top', h),
           // Where it was sent: the chat, at its message (from the chat's
           // profile too), as Telegram's "Show in chat". A profile photo or
           // a post is in no chat; a post's link can be sent to one.

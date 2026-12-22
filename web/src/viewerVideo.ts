@@ -10,11 +10,13 @@ import { isSilent, setSilent } from './webKitGtk'
 /**
  * What the viewer's video tells the page, each only when it changes: it
  * started playing (so the page pauses voice and round video messages: one
- * thing plays at a time), or it played to its end.
+ * thing plays at a time), it played to its end, or the person wants it saved
+ * as it does not play here.
  */
 export type ViewerVideoEvent =
   | { readonly kind: 'playing' }
   | { readonly kind: 'ended' }
+  | { readonly kind: 'save' }
 
 /** The page's args: the video file, and the speed it starts at (1 if unset). */
 export type ViewerVideoArgs = {
@@ -30,6 +32,12 @@ export const SKIP_SECONDS = 5
 // The controls fade this long after the last tap, click, move or key while
 // the video plays.
 export const HIDE_AFTER_MS = 2500
+// A video that failed is opened again at once by the page now and then
+// (`watchOpenings`): it is said to have failed only if it still has.
+export const FAILED_AFTER_MS = 500
+// A video that should play and has not moved for this long is said not to.
+export const STUCK_AFTER_MS = 10_000
+const WATCH_EVERY_MS = 1000
 // The speed button's steps, as in Telegram.
 export const RATES: ReadonlyArray<number> = [1, 1.5, 2]
 
@@ -174,6 +182,11 @@ const TIME =
   'shrink-0 px-1 text-[13px] whitespace-nowrap tabular-nums opacity-90'
 const SPEED =
   'h-8 min-w-11 shrink-0 cursor-pointer rounded-full border-0 bg-transparent px-2 text-[13px] font-semibold text-white tabular-nums hover:bg-white/15'
+// Over the picture, and wider than a video of unknown size.
+const NOTE =
+  'tg-viewer-video-note absolute top-1/2 left-1/2 flex w-max max-w-[80vw] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-2 rounded-xl bg-black/75 px-5 py-4 text-center text-[15px] text-white'
+const NOTE_BUTTON =
+  'h-9 cursor-pointer rounded-full border-0 bg-white/20 px-4 text-[14px] font-semibold text-white hover:bg-white/30'
 // The controls while hidden.
 const FADED = 'opacity-0'
 const INERT = 'pointer-events-none'
@@ -298,6 +311,12 @@ export const attachViewerVideo = (
   const row = element(doc, 'div', ROW)
   row.append(playButton, time, element(doc, 'span', 'flex-1'), speed, mute)
   bar.append(seek, row)
+  const saveButton = element(doc, 'button', NOTE_BUTTON, { type: 'button' })
+  saveButton.textContent = 'Save video'
+  const note = element(doc, 'div', NOTE, { role: 'alert' })
+  const words = element(doc, 'span', '')
+  words.textContent = "This video doesn't play here."
+  note.append(words, saveButton)
   root.append(video, big, shade, bar)
   node.append(root)
 
@@ -325,6 +344,13 @@ export const attachViewerVideo = (
   // A touch on the hidden controls only shows them.
   let revealOnly = false
   let hideTimer: number | undefined
+  // It does not play, and the page says so.
+  let failed = false
+  let failTimer: number | undefined
+  let watchTimer: number | undefined
+  // When it last moved, and where to.
+  let movedAt = 0
+  let movedTo = 0
   let frame: number | undefined
   let lastLabel = ''
   let lastPaused: boolean | undefined
@@ -370,13 +396,53 @@ export const attachViewerVideo = (
         icon(doc, paused ? PLAY_PATH : PAUSE_PATH, true),
       )
     }
-    big.classList.toggle(FADED, !(idle && paused))
+    big.classList.toggle(FADED, !(idle && paused) || failed)
     const silenced = isSilent(video)
     if (silenced !== lastMuted) {
       lastMuted = silenced
       mute.setAttribute('aria-label', silenced ? 'Unmute' : 'Mute')
       mute.replaceChildren(icon(doc, silenced ? MUTED_PATH : SOUND_PATH, false))
     }
+  }
+
+  const setFailed = (value: boolean) => {
+    if (failed === value) {
+      return
+    }
+    failed = value
+    if (value) {
+      bar.before(note)
+    } else {
+      note.remove()
+    }
+    render()
+  }
+  // Playing, or about to, it moves on. One that does not is not left to
+  // look as if it were still starting.
+  const watch = () => {
+    const now = view.performance.now()
+    if (
+      video.paused ||
+      video.ended ||
+      dragging ||
+      video.currentTime !== movedTo
+    ) {
+      movedAt = now
+      movedTo = video.currentTime
+      if (video.error === null) {
+        setFailed(false)
+      }
+    } else if (now - movedAt >= STUCK_AFTER_MS) {
+      setFailed(true)
+    }
+  }
+  const onError = () => {
+    view.clearTimeout(failTimer)
+    failTimer = view.setTimeout(() => {
+      if (video.error !== null) {
+        setFailed(true)
+      }
+    }, FAILED_AFTER_MS)
   }
 
   const renderRate = () => {
@@ -632,6 +698,10 @@ export const attachViewerVideo = (
     announced = false
     finished = false
     idle = false
+    view.clearTimeout(failTimer)
+    movedAt = view.performance.now()
+    movedTo = 0
+    setFailed(false)
     if (src === '') {
       video.removeAttribute('src')
       video.load()
@@ -646,6 +716,7 @@ export const attachViewerVideo = (
   video.addEventListener('pause', onPause)
   video.addEventListener('ended', onEnded)
   video.addEventListener('seeked', onSeeked)
+  video.addEventListener('error', onError)
   video.addEventListener('ratechange', renderRate)
   for (const type of [
     'timeupdate',
@@ -666,6 +737,7 @@ export const attachViewerVideo = (
     setSilent(video, !isSilent(video))
     render()
   })
+  saveButton.addEventListener('click', () => send({ kind: 'save' }))
   bar.addEventListener('pointerenter', onOverControls)
   bar.addEventListener('pointerleave', onOverControls)
   for (const type of CONTROL_EVENTS) {
@@ -682,6 +754,7 @@ export const attachViewerVideo = (
 
   applyRate(first.rate ?? 1)
   load(first.src)
+  watchTimer = view.setInterval(watch, WATCH_EVERY_MS)
 
   return {
     update: next => {
@@ -695,6 +768,8 @@ export const attachViewerVideo = (
     },
     dispose: () => {
       disposed = true
+      view.clearTimeout(failTimer)
+      view.clearInterval(watchTimer)
       if (hideTimer !== undefined) {
         view.clearTimeout(hideTimer)
       }

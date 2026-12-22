@@ -14,6 +14,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { inflateSync } from 'node:zlib'
 
 import { attachFiles, holdAndLock } from '../../driver.mjs'
+import { CLIPS, CLIP_SECONDS, clip, colourAt } from '../clips.mjs'
 import { parseKind, parseMsg, showMsg } from '../sentence.mjs'
 import { DEFAULT, Skip, eventually, stays } from '../world.mjs'
 import { bubbleOf, chatLayout, openProfileTab, sendKind, withCamera } from './shared.mjs'
@@ -120,6 +121,29 @@ const viewerAt = w =>
 
 /** The viewer's own video controls. */
 const viewerControls = w => w.page.getByRole('dialog', { name: 'Media viewer' }).getByRole('group', { name: 'Video controls' })
+
+/** What B sends of a clip (../clips.mjs). */
+const clipMedia = async name => ({ kind: 'video', name: 'clip.mp4', duration: CLIP_SECONDS, data: (await clip(name)).toString('base64') })
+
+/** The colour the viewer's video is painted in, in the middle of its top half. */
+const viewerColour = async w => {
+  const path = join(w.shell.dirs.cache, 'viewer-video.png')
+  await w.page.locator('[role=dialog][aria-label="Media viewer"] video').screenshot({ path })
+  const png = decodePng(await readFile(path))
+  return png.at(Math.round(png.width / 2), Math.round(png.height / 4))
+}
+
+/** Once the viewer's clip has moved on past `from` seconds, by a second, with its picture painted for that time. */
+const clipPlays = async (w, from, bound = DEFAULT) =>
+  eventually(bound, async () => {
+    const at = await viewerAt(w)
+    if (at === null || at.time < from + 1) return { seen: { at, from } }
+    const painted = await viewerColour(w)
+    const after = await viewerAt(w)
+    // Either colour while it goes from one to the other.
+    const right = [at.time, after?.time ?? at.time].some(time => colourAt(time).every((v, i) => Math.abs(v - painted[i]) <= 60))
+    return right ? true : { seen: { at, painted, wanted: colourAt(at.time) } }
+  }, `the clip plays on from ${from} s with its picture`)
 
 /** An 8-bit RGB or RGBA PNG's pixels: `at(x, y)` answers [r, g, b]. */
 const decodePng = bytes => {
@@ -1148,6 +1172,37 @@ export const uiOnly = [
     const at = await viewerAt(w)
     return at !== null && at.time > 0 && (!at.paused || at.ended) ? true : { seen: at }
   }, 'the video plays')],
+  [new RegExp(`^B sends (${CLIPS.join('|')})$`, 'u'), async (w, a) => w.peer('b', 'send_media', { chat: 'direct', ...(await clipMedia(a.text(0))) })],
+  [new RegExp(`^B posts (${CLIPS.join('|')}) in the channel "([^"]*)"$`, 'u'), async (w, a) => w.peer('b', 'send_media', { chat: { channel: a.text(1) }, ...(await clipMedia(a.text(0))) })],
+  [new RegExp(`^B sends an album of (${CLIPS.join('|')}) and a photo$`, 'u'), async (w, a) => w.peer('b', 'send_album', { chat: 'direct', items: [await clipMedia(a.text(0)), { kind: 'photo' }] })],
+  [/^A opens the video in B's last album$/u, async w => {
+    const video = w.page.locator('.tg-open-chat .tg-album').last().locator('.tg-album-cell [aria-label="Play video"]')
+    await video.waitFor({ timeout: DEFAULT })
+    await video.click()
+  }],
+  [/^the clip plays in the viewer, its picture moving on$/u, async w => clipPlays(w, 0, 60_000)],
+  [/^A seeks the viewer's clip (on|back) to (\d+) seconds$/u, async (w, a) => {
+    const seek = viewerControls(w).getByRole('slider', { name: 'Seek' })
+    const box = await seek.boundingBox()
+    // Its handle's middle goes from half its width in to half its width before the end.
+    const handle = 14
+    const x = box.x + handle / 2 + ((box.width - handle) * Number(a.text(1))) / CLIP_SECONDS
+    const mouse = await w.page.pointer('mouse')
+    await mouse.down(x, box.y + box.height / 2)
+    await mouse.up()
+    await mouse.close()
+    await eventually(DEFAULT, async () => {
+      const at = await viewerAt(w)
+      const to = Number(a.text(1))
+      return at !== null && at.time >= to - 0.5 && at.time < to + 4 ? true : { seen: at }
+    }, `the clip is at ${a.text(1)} s`)
+  }],
+  [/^the clip plays on from (\d+) seconds, its picture moving on$/u, async (w, a) => clipPlays(w, Number(a.text(0)) - 0.5)],
+  [/^the viewer says the video doesn't play here, and offers to save it$/u, async w => {
+    const note = w.page.getByRole('dialog', { name: 'Media viewer' }).getByRole('alert')
+    await eventually(30_000, async () => (await note.count()) > 0 && (await note.textContent()).includes("This video doesn't play here.") ? true : { seen: await viewerAt(w) }, 'the viewer says the video does not play')
+    await note.getByRole('button', { name: 'Save video', exact: true }).waitFor({ timeout: DEFAULT })
+  }],
   [/^A closes the viewer$/u, async w => w.page.getByRole('dialog', { name: 'Media viewer' }).getByRole('button', { name: 'Close', exact: true }).click()],
   [/^the viewer is closed$/u, async w => eventually(DEFAULT, async () => (await w.page.getByRole('dialog', { name: 'Media viewer' }).count()) === 0, 'the viewer is closed')],
   [/^the viewer shows the photo larger than half the screen$/u, async w => {

@@ -2,9 +2,11 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import { Mount, UiSchema } from 'effect/ui'
 import { BrowserHost, Html } from 'effect/ui/html'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
+  FAILED_AFTER_MS,
+  STUCK_AFTER_MS,
   type SeekStep,
   ViewerVideo,
   type ViewerVideoEvent,
@@ -275,6 +277,56 @@ describe('the viewer video player', () => {
     expect(button('Play')).not.toBeNull()
     player.dispose()
     host.remove()
+  })
+
+  it('says a video that fails does not play, and offers to save it', () => {
+    vi.useFakeTimers()
+    const { video, events, host, player } = setUp()
+    const fails = (error: unknown) =>
+      Object.defineProperty(video, 'error', {
+        configurable: true,
+        value: error,
+      })
+    // One that the page opens again at once (`watchOpenings`) has not failed.
+    fails({ code: 4 })
+    video.dispatchEvent(new Event('error'))
+    fails(null)
+    vi.advanceTimersByTime(FAILED_AFTER_MS)
+    expect(host.querySelector('[role=alert]')).toBeNull()
+    fails({ code: 4 })
+    video.dispatchEvent(new Event('error'))
+    vi.advanceTimersByTime(FAILED_AFTER_MS)
+    const note = host.querySelector('[role=alert]')
+    expect(note?.textContent).toContain("This video doesn't play here.")
+    note?.querySelector('button')?.click()
+    expect(events.at(-1)).toEqual({ kind: 'save' })
+    // The next video starts afresh.
+    fails(null)
+    player.update({ src: 'blob:next' })
+    expect(host.querySelector('[role=alert]')).toBeNull()
+    player.dispose()
+    host.remove()
+    vi.useRealTimers()
+  })
+
+  it('says so when a video never starts moving, until it does', () => {
+    vi.useFakeTimers()
+    const { video, host, player } = setUp()
+    const note = () => host.querySelector('[role=alert]')
+    vi.advanceTimersByTime(STUCK_AFTER_MS - 1000)
+    expect(note()).toBeNull()
+    vi.advanceTimersByTime(2000)
+    expect(note()).not.toBeNull()
+    video.currentTime = 1
+    vi.advanceTimersByTime(1000)
+    expect(note()).toBeNull()
+    // A paused one is not stuck.
+    video.pause()
+    vi.advanceTimersByTime(STUCK_AFTER_MS * 2)
+    expect(note()).toBeNull()
+    player.dispose()
+    host.remove()
+    vi.useRealTimers()
   })
 
   it('a tap on the video plays and pauses, and the viewer behind never sees it', () => {
