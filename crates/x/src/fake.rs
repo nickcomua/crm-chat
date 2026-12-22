@@ -425,6 +425,11 @@ impl Fake {
                 _ => json!({ "processing_info": { "state": "succeeded" } }),
             },
             "/1.1/live_pipeline/update_subscriptions" | "/1.1/account/logout.json" => json!({}),
+            "/i/api/1.1/account/update_profile.json" => {
+                let mut me = users()[ME].clone();
+                me["description"] = json!(with["description"]);
+                me
+            }
             "/i/api/1.1/search/typeahead.json" => {
                 let mut bob = users()[BOB].clone();
                 bob["profile_image_url_https"] = json!("https://pbs.example/bob_normal.jpg");

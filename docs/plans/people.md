@@ -45,6 +45,7 @@ page says what is to come of it, and who does what.
 | `matchContacts` | `MatchContacts` | which contacts are on the network |
 | `profilePhotos` | `ProfilePhotos` | photos, large |
 | `ownPhotos` | `OwnPhotos` | set, add, change and delete the account's own photos and a group's or channel's |
+| `ownBio` | `OwnBio` | see and change the account's own bio; the network's length limit comes with it |
 | `stories` | `Stories` | stories, replies, reactions |
 | `posts` | `Posts` | posts on a profile |
 
@@ -59,6 +60,16 @@ Set photo (an older one of the account's own; not a group's), Delete. A
 picked picture goes as a square JPEG, 640 pixels a side, made in the page,
 so WhatsApp gets the JPEG it needs. What the network refuses shows in the
 dialog.
+
+A bio (`web/src/profileBio.ts`) shows once in a profile: the chat's own
+(`ChatProfile`), else the person's (`Person`), as "Bio", or "Description" for
+a group or channel. Its lines, emoji and links are kept, and a long one shows
+its first lines until "Show more". A profile opened again shows what was last
+heard at once and asks the client, which keeps a network's answer for a while
+where the network is not cheap to ask. The account's own
+(`web/src/ownBio.ts`): Settings → Accounts → "Bio" on an account's row. It
+counts what the network takes; one that is too long cannot be saved, and when
+the network refuses, the panel says why and keeps what was written.
 
 Also wanted on every network that has them: `archive`, `mute`, `pinChats`,
 `markUnread`, `typing`, `presence`, `edit`, `delete`, `forward`, `polls`,
@@ -88,7 +99,7 @@ kit does the rest. The others implement the traits.
 ## The shared scenarios
 
 `scenarios/people.feature`, `scenarios/stories.feature`,
-`scenarios/profile-photos.feature`,
+`scenarios/profile-photos.feature`, `scenarios/bio.feature`,
 `scenarios/delete-chat.feature`, and more in `requests.feature` and
 `groups.feature`, run against every network that has the capability, on the
 mock through the real page, and live between spare accounts.

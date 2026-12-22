@@ -41,6 +41,8 @@ pub struct Social {
     pub next: u64,
     /// Each owner's profile photos (a user, or `chat:<key>`), newest first.
     pub photos: BTreeMap<String, Vec<PhotoData>>,
+    /// The bio of each user who wrote one since the world began (`bio.rs`).
+    pub bios: BTreeMap<String, String>,
     /// Oldest first.
     pub stories: Vec<StoryData>,
     /// Oldest first.
@@ -722,7 +724,10 @@ mod tests {
     /// Whether `text` reaches `peer` within two seconds.
     async fn arrives(peer: &crate::MockPeer, text: &str) -> bool {
         for _ in 0..100 {
-            let got = peer.received(&Conversation::Direct).await.expect("its view");
+            let got = peer
+                .received(&Conversation::Direct)
+                .await
+                .expect("its view");
             if got.iter().any(|m| m.text == text) {
                 return true;
             }

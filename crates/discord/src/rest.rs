@@ -962,6 +962,20 @@ impl RestClient {
         .await
     }
 
+    /// Changes this account's "About Me", as the web client's profile
+    /// settings do (`PATCH /api/v9/users/@me/profile`); the fields not
+    /// named stay.
+    pub async fn set_bio(&self, bio: &str) -> Result<serde_json::Value> {
+        self.request_json(
+            Method::PATCH,
+            "PATCH /users/@me/profile",
+            "/users/@me/profile",
+            Some(&serde_json::json!({ "bio": bio })),
+            true,
+        )
+        .await
+    }
+
     /// Asks to be friends, accepts someone's asking (an empty body), or
     /// blocks them (`type` 2): `PUT /api/v9/users/@me/relationships/{id}`,
     /// with where in the app it was done, as the web client says it.
@@ -1654,6 +1668,7 @@ mod people_tests {
         let profile = rest.user_profile("20").await.expect("profile");
         assert_eq!(profile["user_profile"]["bio"], "Grows tomatoes");
         rest.leave_group_dm("100").await.expect("closed");
+        rest.set_bio("Grows\ntomatoes").await.expect("bio");
 
         let heard = heard.lock().unwrap().clone();
         let lines: Vec<&str> = heard.iter().map(|one| one.line.as_str()).collect();
@@ -1668,6 +1683,7 @@ mod people_tests {
                 "DELETE /api/v9/users/@me/relationships/20 HTTP/1.1",
                 "GET /api/v9/users/20/profile?type=popout&with_mutual_guilds=true&with_mutual_friends=true&with_mutual_friends_count=false HTTP/1.1",
                 "DELETE /api/v9/channels/100?silent=false HTTP/1.1",
+                "PATCH /api/v9/users/@me/profile HTTP/1.1",
             ]
         );
         let muted = &heard[0].body["channel_overrides"]["100"];
@@ -1681,5 +1697,9 @@ mod people_tests {
             assert_eq!(location(one.context.as_deref()), "User Profile");
         }
         assert!(heard[0].context.is_none());
+        assert_eq!(
+            heard[8].body,
+            serde_json::json!({ "bio": "Grows\ntomatoes" })
+        );
     }
 }

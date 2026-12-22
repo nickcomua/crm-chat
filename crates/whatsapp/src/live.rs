@@ -227,30 +227,37 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
             }
             Ok(())
         }
-        Event::GroupUpdate(update) => match &*update.action {
-            GroupNotificationAction::Subject { subject, .. } => {
-                let subject = subject.clone();
-                let updates = inner
-                    .store
-                    .write(|db| {
-                        let id = ids::bare(&update.group_jid).to_string();
-                        let (mut chat, _) = db.ensure_chat(&id, ChatKind::Group)?;
-                        chat.title = subject;
-                        db.put_chat(&chat)?;
-                        chat_update(db, &id)
-                    })
-                    .map_err(store_error)?;
-                if let Some(update) = updates {
-                    inner.emit(update);
+        Event::GroupUpdate(update) => {
+            inner.asked_for.forget(&update.group_jid);
+            match &*update.action {
+                GroupNotificationAction::Subject { subject, .. } => {
+                    let subject = subject.clone();
+                    let updates = inner
+                        .store
+                        .write(|db| {
+                            let id = ids::bare(&update.group_jid).to_string();
+                            let (mut chat, _) = db.ensure_chat(&id, ChatKind::Group)?;
+                            chat.title = subject;
+                            db.put_chat(&chat)?;
+                            chat_update(db, &id)
+                        })
+                        .map_err(store_error)?;
+                    if let Some(update) = updates {
+                        inner.emit(update);
+                    }
+                    Ok(())
                 }
-                Ok(())
+                GroupNotificationAction::Create { .. } => {
+                    ask_group_title(inner, client, &update.group_jid);
+                    Ok(())
+                }
+                _ => Ok(()),
             }
-            GroupNotificationAction::Create { .. } => {
-                ask_group_title(inner, client, &update.group_jid);
-                Ok(())
-            }
-            _ => Ok(()),
-        },
+        }
+        Event::UserAboutUpdate(update) => {
+            inner.asked_for.forget(&update.jid);
+            Ok(())
+        }
         Event::ContactUpdate(contact) => {
             let name = contact
                 .action

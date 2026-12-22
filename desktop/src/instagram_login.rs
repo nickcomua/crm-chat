@@ -13,6 +13,7 @@ use std::sync::{Mutex, PoisonError};
 use crm_chat_core::AuthStep;
 use crm_chat_instagram::page::Accounts;
 use crm_chat_instagram::{BrowserIdentity, Cookie, CookieJar};
+use crm_chat_network::WindowCookie;
 use tauri::Url;
 
 use crate::login_window::{Device, LoginPage, LoginWindow};
@@ -112,24 +113,21 @@ fn failed(id: &str, error: Option<String>) -> Option<String> {
 fn device(accounts: &Accounts, again: &str) -> Result<Option<Device>, String> {
     Ok(accounts.device(again)?.map(|(user, cookies)| Device {
         user,
-        cookies: cookies.into_iter().map(set_cookie).collect(),
+        cookies: cookies.into_iter().map(window_cookie).collect(),
     }))
 }
 
 /// A kept cookie, for the window.
-fn set_cookie(cookie: Cookie) -> tauri::webview::Cookie<'static> {
-    let mut set = tauri::webview::Cookie::build((cookie.name, cookie.value))
-        .domain(cookie.domain)
-        .path(cookie.path)
-        .secure(cookie.secure)
-        .http_only(cookie.http_only);
-    if let Some(at) = cookie
-        .expires
-        .and_then(|at| time::OffsetDateTime::from_unix_timestamp(at).ok())
-    {
-        set = set.expires(at);
+fn window_cookie(cookie: Cookie) -> WindowCookie {
+    WindowCookie {
+        name: cookie.name,
+        value: cookie.value,
+        domain: cookie.domain,
+        path: cookie.path,
+        expires: cookie.expires,
+        secure: cookie.secure,
+        http_only: cookie.http_only,
     }
-    set.build()
 }
 
 /// Opens the login window of a new account, or for the person of account

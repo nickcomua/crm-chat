@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use crm_chat_core::{
-    Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, Chat, ChatKind,
+    Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, BioText, Chat, ChatKind,
     ChatPreview, ChatProfile, CommentThread, Connection, Contact, ContactMatch, CustomEmoji,
     ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, Joined, LinkTarget, LiveEvent,
     LivePoint, LiveShare, MediaKind, Membership, Message, MessageDetails, NewLocation, NewPoll,
@@ -359,6 +359,9 @@ impl Network for Everything {
         Some(self)
     }
     fn own_photos(&self) -> Option<&dyn OwnPhotos> {
+        Some(self)
+    }
+    fn bio(&self) -> Option<&dyn OwnBio> {
         Some(self)
     }
     fn story_feed(&self) -> Option<&dyn Stories> {
@@ -1086,6 +1089,16 @@ impl OwnPhotos for Everything {
         Err(no())
     }
     async fn delete_chat_photo(&self, _: &str, _: &str, _: &str) -> Result<PhotoPage> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl OwnBio for Everything {
+    async fn own_bio(&self, _: &str) -> Result<BioText> {
+        Err(no())
+    }
+    async fn set_own_bio(&self, _: &str, _: &str) -> Result<BioText> {
         Err(no())
     }
 }

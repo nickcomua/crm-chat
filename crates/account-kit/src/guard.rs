@@ -153,6 +153,14 @@ impl Client for Guard {
         self.client()?.delete_chat_photo(chat, photo).await
     }
 
+    async fn own_bio(&self) -> Result<String> {
+        self.client()?.own_bio().await
+    }
+
+    async fn set_own_bio(&self, text: &str) -> Result<()> {
+        self.client()?.set_own_bio(text).await
+    }
+
     async fn story_authors(&self) -> Result<Vec<StoryAuthor>> {
         self.client()?.story_authors().await
     }

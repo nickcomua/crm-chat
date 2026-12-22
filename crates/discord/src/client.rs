@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crm_chat_network::Recent;
 use tokio::sync::{broadcast, RwLock};
 
 use crate::error::{Error, Result};
@@ -19,6 +20,8 @@ use crate::rest::RestClient;
 use crate::session::SessionStore;
 use crate::snowflake;
 
+/// How long a profile is good for without asking Discord again.
+const PROFILE_GOOD_FOR: Duration = Duration::from_secs(60);
 const DEFAULT_READY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// One logged-in Discord account connected via REST v9 and optionally Gateway v9.
@@ -27,6 +30,8 @@ pub struct Client {
     pub(crate) rest: RestClient,
     state: Arc<RwLock<ClientStateCache>>,
     gateway: Option<GatewayHandle>,
+    /// Profiles asked for lately: one is often opened twice in a row.
+    profiles: Recent<serde_json::Value>,
 }
 
 impl Client {
@@ -114,6 +119,7 @@ impl Client {
             rest,
             state,
             gateway: Some(gateway),
+            profiles: Recent::new(PROFILE_GOOD_FOR),
         })
     }
 
@@ -154,6 +160,7 @@ impl Client {
             rest,
             state,
             gateway: None,
+            profiles: Recent::new(PROFILE_GOOD_FOR),
         })
     }
 
@@ -620,9 +627,20 @@ impl Client {
     /// Someone's profile, as Discord's popout fetches it; their name and
     /// picture are kept.
     pub async fn user_profile(&self, user_id: &str) -> Result<serde_json::Value> {
+        if let Some(profile) = self.profiles.get(user_id) {
+            return Ok(profile);
+        }
         let profile = self.rest.user_profile(user_id).await?;
         self.state.write().await.learn_user(&profile["user"]);
+        self.profiles.keep(user_id, profile.clone());
         Ok(profile)
+    }
+
+    /// Changes this account's "About Me".
+    pub async fn set_bio(&self, bio: &str) -> Result<()> {
+        self.rest.set_bio(bio).await?;
+        self.profiles.forget(&self.current_user_id().await);
+        Ok(())
     }
 
     /// Asks to be friends (or accepts their asking), as the profile's

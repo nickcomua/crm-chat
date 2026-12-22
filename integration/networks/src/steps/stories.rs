@@ -33,6 +33,8 @@ pub struct Seen {
     pub told: usize,
     /// The photo A added (`own_photos.rs`).
     pub new_photo: Option<super::own_photos::NewPhoto>,
+    /// The bios and descriptions as they were (`bio.rs`).
+    pub bios: super::bio::Bios,
 }
 
 /// B's user on A's network: the network's answer for the chat with B, else

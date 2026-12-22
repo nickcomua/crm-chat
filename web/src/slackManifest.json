@@ -23,6 +23,7 @@
         "mpim:write",
         "reactions:read",
         "reactions:write",
+        "users.profile:write",
         "users:read"
       ]
     }

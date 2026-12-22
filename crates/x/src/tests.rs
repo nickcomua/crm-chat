@@ -541,6 +541,27 @@ async fn it_ends_as_x_ends_it() {
 }
 
 #[tokio::test]
+async fn ones_own_bio_is_changed_and_kept() {
+    let setup = Setup::online(with_ann().await).await;
+    setup.held(CHAT, |all| all.len() == 1).await;
+    let bio = setup.network.bio().expect("ownBio");
+    let own = bio.own_bio("a").await.unwrap();
+    assert_eq!((own.text.as_str(), own.rule.limit), ("", Some(160)));
+    let set = bio.set_own_bio("a", " Grows\ntomatoes ").await.unwrap();
+    assert_eq!(set.text, "Grows\ntomatoes");
+    let sent = &setup.fake.calls("account/update_profile")[0].with;
+    assert_eq!(sent.len(), 1, "nothing else of the profile is sent");
+    assert_eq!(sent["description"], "Grows\ntomatoes");
+    assert_eq!(bio.own_bio("a").await.unwrap().text, "Grows\ntomatoes");
+    // Too long goes nowhere.
+    assert!(bio.set_own_bio("a", &"x".repeat(161)).await.is_err());
+    assert_eq!(setup.fake.calls("account/update_profile").len(), 1);
+    setup.fake.refuse(403, 120);
+    assert!(bio.set_own_bio("a", "Other").await.is_err());
+    assert_eq!(bio.own_bio("a").await.unwrap().text, "Grows\ntomatoes");
+}
+
+#[tokio::test]
 async fn people_are_found_followed_and_blocked_and_requests_answered() {
     let fake = with_ann().await;
     let mut asks = chat("1-8", &[BOB]);

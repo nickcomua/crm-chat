@@ -10,8 +10,8 @@ use crm_chat_account_kit::{
     async_trait, crowd, files, Accounts, Client, DeleteScope, End, Features, Hub, Identity,
     LoginDesk, OutFile, Outgoing, Protocol, Sent,
 };
-use crm_chat_core::{MediaKind, Person, PhotoPage, Relation};
-use crm_chat_network::{Error, LoginKind, LoginMethod, Result};
+use crm_chat_core::{BioRule, ChatProfile, MediaKind, Person, PhotoPage, Relation};
+use crm_chat_network::{Error, LoginKind, LoginMethod, Recent, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, Notify};
@@ -19,8 +19,9 @@ use tokio::time::Instant;
 
 use crate::api::{Api, Failed};
 use crate::convert::{self, text_of};
+use crate::emoji;
 use crate::socket::{Heard, Socket};
-use crate::{emoji, text};
+use crate::text::{self, Text};
 
 const API: &str = "https://slack.com/api/";
 const SESSION: &str = "session.json";
@@ -48,6 +49,8 @@ const STRANGERS: usize = 20;
 const PEOPLE_PAGES: usize = 10;
 /// Unread chats asked whether they were read elsewhere.
 const LOOKED_AT: usize = 10;
+/// How long a profile is good for without asking Slack again.
+const ASKED: Duration = Duration::from_secs(60);
 /// Rich text takes about this much; a longer message goes as plain text.
 const RICH: usize = 10_000;
 const SHARED: &str = "Another device uses the same Slack app, so each of them gets only a part of \
@@ -82,6 +85,11 @@ static FEATURES: Features = Features {
     people: true,
     // The picture a person has now: Slack keeps no earlier ones.
     photos: true,
+    // The "Title" of a person's profile. Slack documents no limit.
+    own_bio: Some(BioRule {
+        limit: None,
+        one_line: true,
+    }),
     ..Features::NONE
 };
 
@@ -223,6 +231,8 @@ impl Protocol for Slack {
             marks: Mutex::default(),
             marked: Notify::new(),
             uploads: Mutex::default(),
+            people: Recent::new(ASKED),
+            channels: Recent::new(ASKED),
         }))
     }
 }
@@ -255,6 +265,10 @@ struct Online {
     marked: Notify,
     /// Files on their way, and the message each came in once Slack says it.
     uploads: Mutex<HashMap<String, Option<String>>>,
+    /// Who people are and what channels are for, as asked for lately: a
+    /// profile is often opened twice in a row.
+    people: Recent<Value>,
+    channels: Recent<ChatProfile>,
 }
 
 fn end(failed: Failed) -> End {
@@ -975,7 +989,7 @@ impl Online {
             username: text_of(user, "name").to_owned(),
             phones: one("phone"),
             emails: one("email"),
-            bio: text_of(profile, "title").to_owned(),
+            bio: self.plain(text_of(profile, "title")),
             photo: self.hub.find_file(&format!("person/{id}"))?,
             relation: if id == self.hub.me() {
                 Relation::Me
@@ -985,6 +999,45 @@ impl Online {
             chat_id: self.direct_with(id)?,
             ..Person::default()
         })
+    }
+
+    /// Slack's text as words.
+    fn plain(&self, text: &str) -> String {
+        let mut out = Text::default();
+        text::mrkdwn(&mut out, text, &self.hub);
+        out.done().0
+    }
+
+    /// Someone, from Slack or as it answered a moment ago.
+    async fn asked(&self, user: &str) -> Result<Value, Failed> {
+        if let Some(known) = self.people.get(user) {
+            return Ok(known);
+        }
+        let mut answer = self.api.call("users.info", &[("user", user)]).await?;
+        let found = answer["user"].take();
+        self.people.keep(user, found.clone());
+        Ok(found)
+    }
+
+    /// What a channel is for: its purpose ("Description" in Slack), and its
+    /// topic on a line of its own.
+    fn about_channel(&self, channel: &Value) -> ChatProfile {
+        let line = |key: &str| self.plain(text_of(&channel[key], "value"));
+        let (purpose, topic) = (line("purpose"), line("topic"));
+        let lines: Vec<String> = [purpose.clone(), topic]
+            .into_iter()
+            .enumerate()
+            .filter(|(at, line)| !line.is_empty() && (*at == 0 || *line != purpose))
+            .map(|(_, line)| line)
+            .collect();
+        ChatProfile {
+            bio: lines.join("\n"),
+            members: channel["num_members"]
+                .as_i64()
+                .and_then(|many| i32::try_from(many).ok())
+                .unwrap_or(0),
+            ..ChatProfile::default()
+        }
     }
 
     /// The direct chat with someone, when there is one here.
@@ -1219,8 +1272,37 @@ impl Client for Online {
     }
 
     async fn person(&self, user: &str) -> Result<Person> {
-        let answer = self.api.call("users.info", &[("user", user)]).await?;
-        self.someone(&answer["user"])
+        self.someone(&self.asked(user).await?)
+    }
+
+    async fn own_bio(&self) -> Result<String> {
+        let me = self.asked(self.hub.me()).await?;
+        Ok(self.plain(text_of(&me["profile"], "title")))
+    }
+
+    async fn set_own_bio(&self, text: &str) -> Result<()> {
+        // Only the field that is named changes.
+        let profile = json!({ "title": text }).to_string();
+        self.api
+            .call("users.profile.set", &[("profile", &profile)])
+            .await?;
+        self.people.forget(self.hub.me());
+        Ok(())
+    }
+
+    /// A channel's description; people say theirs with [`person`](Client::person).
+    async fn profile(&self, chat: &str) -> Result<ChatProfile> {
+        if self.hub.find_chat(chat)?.is_none_or(|row| !row.group) {
+            return Ok(ChatProfile::default());
+        }
+        if let Some(known) = self.channels.get(chat) {
+            return Ok(known);
+        }
+        let with = [("channel", chat), ("include_num_members", "true")];
+        let answer = self.api.call("conversations.info", &with).await?;
+        let profile = self.about_channel(&answer["channel"]);
+        self.channels.keep(chat, profile.clone());
+        Ok(profile)
     }
 
     async fn user_of_chat(&self, chat: &str) -> Result<Option<String>> {

@@ -27,6 +27,7 @@ use crate::crypto;
 use crate::google;
 use crate::pblite::{self, at, Items};
 use crate::people::Book;
+use crate::profile;
 use crate::relay::{new_id, uuid_of, Failed, Hosts, Relay};
 use crate::session::{now, Session};
 use crate::wire::{self, Action};
@@ -98,6 +99,8 @@ pub fn accounts_with(
         window: Some(window),
         ..GoogleMessages::default()
     };
+    let root = root.into();
+    profile::sweep(&root);
     Accounts::new(root, network)
 }
 
@@ -355,14 +358,18 @@ impl Phone {
         session: &Session,
     ) -> Result<(Vec<u8>, i64), Failed> {
         let what = check::For::Renewal(&session.account.device);
-        let why = match check::prove(self.window.as_ref(), &self.google, what).await {
+        let web = profile::of_account(&self.dir);
+        // It comes by itself, with the person perhaps elsewhere: the weaker
+        // way, with nobody asked to click.
+        let window = self.window.as_ref();
+        let why = match check::prove(window, &self.google, web, what, false).await {
             Ok(proof) => match relay.renew(session, Some(&proof)).await {
                 Err(Failed::Proof(_)) => {
                     "its check ran here, but Google did not accept the result".to_owned()
                 }
                 answer => return answer,
             },
-            Err(why) => format!("the check did not run here: {why}"),
+            Err(ran) => format!("the check did not run here: {}", ran.why),
         };
         Err(Failed::Proof(format!(
             "Google renews this login only with the result of its own page's check (code 49), and {why}. The app does not ask again by itself. Try again later, or log in again"
@@ -1210,6 +1217,9 @@ impl Client for Phone {
     }
 
     async fn logout(&self) -> Result<()> {
+        if let Some(profile) = profile::of_account(&self.dir) {
+            profile::discard(&profile);
+        }
         let attempt = self.session().account.attempt;
         let unpair = wire::Attempt { attempt };
         let told = self

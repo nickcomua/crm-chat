@@ -57,6 +57,22 @@ impl From<Failed> for Error {
     }
 }
 
+/// What an answer of another kind is called, before its status.
+const ANSWERED: &str = "Google Messages answered with an error (";
+
+impl Failed {
+    /// Google's code: gRPC's, 49 for the check's result, or HTTP's status
+    /// where it gave none.
+    pub fn code(&self) -> Option<u16> {
+        match self {
+            Self::Proof(_) => Some(49),
+            Self::NotAllowed => Some(7),
+            Self::Unknown => Some(16),
+            Self::Other(why) => why.strip_prefix(ANSWERED)?.strip_suffix(')')?.parse().ok(),
+        }
+    }
+}
+
 const PROOF: &str = "Google asked for the result of its own page's check (code 49)";
 const NOT_ALLOWED: &str = "Google does not let this Google account use Messages on a computer. A work or school account, or a child's, may need its administrator or parent";
 
@@ -683,10 +699,7 @@ fn google_error(status: StatusCode, body: &[u8]) -> Failed {
         _ => match status {
             StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND => Failed::Unknown,
             StatusCode::FORBIDDEN => Failed::NotAllowed,
-            _ => Failed::Other(format!(
-                "Google Messages answered with an error ({})",
-                status.as_u16()
-            )),
+            _ => Failed::Other(format!("{ANSWERED}{})", status.as_u16())),
         },
     }
 }
@@ -702,10 +715,7 @@ async fn checked(answer: Response) -> Result<Response, Failed> {
     ) {
         return Err(Failed::Unknown);
     }
-    Err(Failed::Other(format!(
-        "Google Messages answered with an error ({})",
-        status.as_u16()
-    )))
+    Err(Failed::Other(format!("{ANSWERED}{})", status.as_u16())))
 }
 
 fn version(year: i32, month: i32, day: i32) -> wire::Version {
@@ -758,6 +768,9 @@ mod tests {
         assert_eq!(said(401, r#"[16,"who?"]"#), Failed::Unknown);
         assert_eq!(said(404, "<html>"), Failed::Unknown);
         assert!(matches!(said(429, ""), Failed::Other(why) if why.contains("429")));
+        let codes = [said(403, proof), said(403, other), said(429, "")].map(|no| no.code());
+        assert_eq!(codes, [Some(49), Some(7), Some(429)]);
+        assert_eq!(unreachable("no route").code(), None);
     }
 
     #[test]

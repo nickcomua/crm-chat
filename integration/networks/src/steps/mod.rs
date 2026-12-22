@@ -19,6 +19,7 @@ use places::Sort;
 
 pub mod a;
 pub mod b;
+pub mod bio;
 pub mod checks;
 pub mod contacts;
 pub mod features;
@@ -221,6 +222,18 @@ fn table() -> Vec<Binding> {
         bind!(
             "A deletes the new photo of {chat}",
             own_photos::deletes_from_chat
+        ),
+        // Bios and descriptions (bio.rs).
+        bind!("B's bio is {text}", bio::b_has),
+        bind!("B's old bio is put back", bio::b_puts_back),
+        bind!("A changes A's bio to {text}", bio::a_changes),
+        bind!("A removes A's bio", bio::a_removes),
+        bind!("A's old bio is put back", bio::a_puts_back),
+        bind!("A tries a bio one character too long", bio::a_tries_too_long),
+        bind!("the description of {chat} is {text}", bio::described),
+        bind!(
+            "the old description of {chat} is put back",
+            bio::description_put_back
         ),
         bind!("A is not in the channel {text}", a::not_in_channel),
         bind!("A is in the channel {text}", a::in_channel),
@@ -922,6 +935,11 @@ fn table() -> Vec<Binding> {
         ),
         bind!("A sees B's profile photos", stories::sees_photos),
         bind!("A sees B's posts", stories::sees_posts),
+        bind!("the profile of {chat} says {text}", bio::profile_has),
+        bind!("A is told the bio is too long", bio::a_told_too_long),
+        bind!("A's bio is still {text}", bio::a_still_has),
+        bind!("B sees the bio {text} of A", bio::b_sees),
+        bind!("B sees no bio of A", bio::b_sees_none),
         bind!("B sees A's new profile photo", own_photos::b_sees_own),
         bind!(
             "B no longer sees A's new profile photo",

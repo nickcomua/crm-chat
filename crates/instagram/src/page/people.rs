@@ -10,6 +10,8 @@ use crate::people::Relate;
 
 /// Instagram's site, where a person's, story's or post's page is.
 const SITE: &str = "https://www.instagram.com";
+/// How long a bio is good for without asking again.
+pub(super) const BIO_GOOD_FOR: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 /// What this account is to someone, and what it can do about it.
 fn relation(me: bool, friendship: Option<Friendship>) -> (core::Relation, Vec<core::PersonAction>) {
@@ -97,6 +99,27 @@ impl Live {
             chat_id,
             private: user.is_private.unwrap_or(false),
             ..core::Person::default()
+        }
+    }
+
+    /// Someone's bio, from Instagram or as it answered a while ago. Without
+    /// one the rest of the profile still shows.
+    async fn bio(&self, user: &str) -> String {
+        if let Some(bio) = self.bios.get(user) {
+            return bio;
+        }
+        let Ok(client) = self.client() else {
+            return String::new();
+        };
+        match client.bio(user).await {
+            Ok(bio) => {
+                self.bios.keep(user, bio.clone());
+                bio
+            }
+            Err(error) => {
+                tracing::warn!("Instagram gave no bio: {error}");
+                String::new()
+            }
         }
     }
 
@@ -234,8 +257,11 @@ impl Accounts {
     /// Someone as their card shows them now.
     pub async fn person(&self, id: &str, user: &str) -> Result<core::Person, String> {
         let live = self.live(id).await?;
-        let found = live.client()?.person(user).await.map_err(super::shown)?;
-        Ok(live.person(&found))
+        let client = live.client()?;
+        let (found, bio) = tokio::join!(client.person(user), live.bio(user));
+        let mut person = live.person(&found.map_err(super::shown)?);
+        person.bio = bio;
+        Ok(person)
     }
 
     /// Who a dialog is with.
@@ -278,7 +304,9 @@ impl Accounts {
         let client = live.client()?;
         client.relate(user, how).await.map_err(super::shown)?;
         let now = client.person(user).await.map_err(super::shown)?;
-        Ok(live.person(&now))
+        let mut person = live.person(&now);
+        person.bio = live.bio(user).await;
+        Ok(person)
     }
 
     /// Those who asked to follow this account.
