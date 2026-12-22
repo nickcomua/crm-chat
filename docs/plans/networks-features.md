@@ -11,11 +11,12 @@ before it is trusted.
 Stories are always seen anonymously: where a network cannot show one without
 telling the author, stories stay off.
 
-**Google Messages cannot be used now** (2026-12-22): one real login passed
-Google's own page, then the relay refused it with code 49, the BotGuard result
-this app does not have and does not fake. "Blocked" in its rows means: not
-reachable with the owner's account, whether built (and then tested only
-against this repository's stand-in) or not ([new-networks.md](new-networks.md#google-messages)).
+**Google Messages has not been used with a real account yet** (2026-12-22):
+one real login passed Google's own page, then the relay refused it with code
+49, for want of the result of Google's own check (BotGuard). The app now runs
+that check in a browser window and sends its result; whether Google takes it,
+only the next login shows. Every "yes" in its rows is *unverified* until then
+([new-networks.md](new-networks.md#google-messages)).
 
 | Network | Capability | Status |
 |---|---|---|
@@ -55,16 +56,17 @@ against this repository's stand-in) or not ([new-networks.md](new-networks.md#go
 | TikTok | posts | later: profile videos come from a signed `item_list` call, not tried |
 | TikTok | typing, edit, presence, forward, polls | no (off before this work): not in what TikTok's web DMs were seen to do |
 | TikTok | delete | yes (was there): for this account only |
-| Google Messages | deleteChat | blocked (code 49); built, *unverified*: moves the conversation to the phone's deleted folder. mautrix-gmessages deletes with action 1 instead |
-| Google Messages | archive, mute | blocked (code 49); built, *unverified* |
-| Google Messages | pinChats, markUnread | blocked (code 49), not built. Mark unread is action 14 in mautrix-gmessages; it lists none for pinning |
+| Google Messages | deleteChat | yes, *unverified*: the phone's own "Delete" (action 1, with the conversation and, for one person, their number), for this account only. An RCS group is left first, or its next message would bring it back |
+| Google Messages | archive, mute | yes, *unverified*. Archiving goes by the conversation's folder: no other client is known to do it, so the shape is our own reading |
+| Google Messages | markUnread | yes, *unverified*: action 14; read again by the read mark on the last message. A mark set on the phone shows here |
+| Google Messages | pinChats | later: a conversation pinned on the phone shows as pinned here, but no action to pin one is known |
 | Google Messages | requests | no: SMS has none (spam goes to the phone's spam folder) |
-| Google Messages | groupAdmin | blocked (code 49), not built: begun and set aside 2026-12-22 |
-| Google Messages | people | blocked (code 49); built in part, *unverified*: who a conversation is with (name, number), block (action 7) and unblock. Unblock sends action 9, but mautrix-gmessages has 2: to be corrected before any use. Finding contacts and starting a conversation: begun and set aside 2026-12-22 |
+| Google Messages | groupAdmin | yes, *unverified*: a group of two or more people, RCS where the phone says all of them have it, else MMS. Only an RCS group can be left; an MMS group can be muted or deleted here. Adding and removing people and renaming: later (the contract has no calls for them) |
+| Google Messages | people | yes, *unverified*: the phone's contacts by name or number, any typed number, who a conversation is with, their chat (nothing is sent by opening it), block (action 7) and unblock (action 2), from an existing conversation only |
 | Google Messages | matchContacts | no: every number can be written to |
-| Google Messages | profilePhotos | blocked (code 49), not built: begun and set aside 2026-12-22 |
+| Google Messages | profilePhotos | yes, *unverified*: the picture the phone's contact has (one) |
 | Google Messages | stories, posts, presence, polls | no: SMS/RCS through the phone have none |
-| Google Messages | typing, delete | blocked (code 49); built, *unverified* |
+| Google Messages | typing, delete | yes, *unverified* |
 | Google Messages | edit | no: the actions mautrix-gmessages lists have no edit, and none to delete for everyone |
 | Google Messages | forward | later: the kit has no forward yet |
 | Google Chat | markUnread | yes, *unverified*: the read mark moved to just before the newest message |

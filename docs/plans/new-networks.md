@@ -3,8 +3,9 @@
 The first three come first; [Slack, LinkedIn and X](#slack-linkedin-and-x)
 have their own part below.
 
-Status (2026-12-22): built and tested offline only. **Google Messages cannot be
-used with the owner's account now**: a real login was refused with code 49
+Status (2026-12-22): built and tested offline only. **Google Messages: one
+real login was refused with code 49**; the app has since learned to run the
+check Google asked for, which no real login has tried yet
 ([below](#google-messages)). No account of the other two has been used, and
 nothing has been asked of their services. Of Google Messages, the public web
 page and its script were read without an account before that login.
@@ -31,8 +32,8 @@ real account has used them; the list is `EXPERIMENTAL` in
 | Works while the phone is off | Yes | No | No phone involved |
 | Push while the app is closed | No | No | No |
 
-None of them starts a chat with a new person or makes a group yet: chats
-appear once they exist on the phone or in Google's own app.
+What each can do with people, groups and chats is in
+[networks-features.md](networks-features.md).
 
 ## How it is put together
 
@@ -194,23 +195,24 @@ account → Signal, and scan the code with the phone.
 **Live result, 2026-12-22: refused, code 49.** The owner logged in with a real
 account in the desktop app (build 09068000), one attempt. Google's own login
 page went through as normal. Then the relay answered code 49: it wants the
-result of the check that only runs in Google's page (BotGuard, below). This
-app has none, and does not fake one or work around it. No phone was paired and
-no chat was fetched, so nothing after that point has been seen live.
+result of the check that only runs in Google's page (BotGuard, below). That
+build had none to give. No phone was paired and no chat was fetched, so
+nothing after that point has been seen live.
 
-- Everything here goes through this relay, so none of it can be used with that
-  account now. Whether another account would be asked for the check is not
-  known.
-- That build did not have the later login changes (10b2545d). They concern the
-  login window, the choice of the phone and the wording; none of them supplies
-  this check.
-- No further attempts against Google until the owner has decided the next
-  route.
+- Everything here goes through this relay, so nothing works before it lets the
+  login through. Google does not ask every account, nor every time.
+- Decided 2026-12-22, for the owner's own account: the app runs Google's check
+  itself, in a real browser window ("Google's own check", below). Until a login has gone
+  through, that this is enough is a hope, not a result.
+- Not a second login right after a refused one. The app never tries again by
+  itself.
 
 **Sources.** Read for protocol knowledge, not copied:
 [mautrix-gmessages](https://github.com/mautrix/gmessages) (AGPL-3.0, commit
-203ca86, and 52217b0 for the login by Google account), including its `.proto`
-files; its [login page](https://docs.mau.fi/bridges/go/gmessages/authentication.html)
+203ca86, 52217b0 for the login by Google account, and bf85401 for contacts,
+groups, the numbers of the actions and Google's check), including its `.proto`
+files; its [pull request 203](https://github.com/mautrix/gmessages/pull/203) for
+the check at a renewal; its [login page](https://docs.mau.fi/bridges/go/gmessages/authentication.html)
 for the cookies; and Google's own public page and script at
 messages.google.com/web (client `messagesweb.mw.en_US.gVRSlykjVlM.O`, read
 without an account). Our message definitions (`crates/gmessages/src/wire.rs`)
@@ -240,23 +242,50 @@ handshake's keys: the app shows it, the phone shows it among three, and the
 person taps it. The phone then names its keys, and everything after that is
 sealed with them, with Google's cookies on each request.
 
-**Two things Google's page sends are left out, on purpose.** They may be what
-stops this from working, and going further is the owner's decision:
+**Google's own check (BotGuard, code 49).** Google's page sends the result of a
+check with the request that registers a computer (`SignInGaia` with a key,
+field 2.39: the result, a random salt, 1, and 1 again where the relay had asked
+for it). The app gets a genuine one, and only so (`crates/gmessages/src/check.rs`,
+`check.js`, `desktop/src/google_check.rs`):
 
-- With its last pairing message the page sends a statement that vouches for
-  being Google's client. We send none and make none up. A phone may refuse
-  the pairing for it (codes 32, 33 and 35); the app says so.
-- Google can ask for the result of a check that only runs in its page
-  (BotGuard, code 49), at the login or a renewal. We have none; the app says
-  so and stops. **This is what happened on 2026-12-22.**
+1. After Google's login, and once the account is known to have a phone, the
+   shell opens another window like the login's on a page of
+   messages.google.com, with the account's cookies. It is hidden on the
+   desktop; on Android it covers the app for some seconds.
+2. There, the script asks Google which check is due, loads that code from
+   Google, and lets it run. None of Google's code is in this repository or in
+   a build, and nothing of it is imitated: if it does not run, there is no
+   result, and the request goes without one.
+3. The result goes with that one request, which says it comes from the browser
+   that ran the check. The window closes, and the cookies it was given
+   meanwhile are kept.
+
+At a **renewal** (`RegisterRefresh`, about once a day) the app first asks without
+a result, since Google is not known to want one there. If it answers 49, the
+app runs the check anew, names this computer as at its registration (field 13.1),
+adds the result (13.39), and asks once more.
+
+If Google still says 49, that is the end: a login leaves nothing here, and is
+signed out at Google as far as Google hears it; an account that could not be
+renewed says so and waits for the person. No part of this goes round in
+circles: at most one registration a login, two requests a renewal.
+
+**One thing Google's page sends is still left out**: with its last pairing
+message it sends a statement that vouches for being Google's client. We send
+none and make none up. A phone may refuse the pairing for it (codes 32, 33 and
+35); the app says so.
 
 **Checked offline.** Against a relay and phone in `fake.rs`, which check the
 token, the encryption, the signature of a renewal and the acknowledgements:
 pairing (also the wrong emoji, a phone that
 does not answer, no phone, device pairing off, too late, cancelled here or
 there, several accounts in the window, every refusal above), logging in again, the chat list, history, text, replies, reactions, files both ways,
-receipts, typing, mute, archive, deletes, a phone that sleeps, a phone that
-unpairs, another browser taking over, restarts.
+receipts, typing, mute, archive, marking unread, deletes, blocking, contacts,
+new chats, groups of both kinds, contacts' pictures, a phone that sleeps, a phone that
+unpairs, another browser taking over, restarts. Of the check: that it is asked
+for once, that its result goes in its place at the registration and at a
+renewal, and every way it can fail. The script itself ran against a made-up
+check only.
 
 **Unproven: the one real login stopped before any of it.** That Google accepts
 our requests at all (it refused the first, above), the version number we send, SIM selection on a phone with two SIMs, large
@@ -273,8 +302,13 @@ proves nothing about a real one. In particular:
 - Google Messages on the same phone as this app: Android may hold this app
   still while the person taps the emoji. The answer is then read as they come
   back.
-- Whether a phone pairs without the statement. Google did not let the
-  registration through without its check (above).
+- **Google's check**: that it runs in our window at all (WebKit on Linux, hidden;
+  Android's WebView), that messages.google.com shows one of the two pages it is
+  run on and lets the script load there, and that Google takes the result from
+  a request that this app sends rather than the page.
+- Whether a phone pairs without the statement.
+- Contacts, new chats, groups, their pictures, and the numbers of the actions:
+  all from what mautrix-gmessages sends. Archiving is our own reading.
 - The emoji: that both sides work out the same one, and that the phone takes
   the older list of emoji (revision 1) we ask for.
 - How long the cookies last. Google may renew them in the browser only, or
@@ -284,7 +318,7 @@ proves nothing about a real one. In particular:
   pairing is the phone's to answer.
 - Signing out at Google when the account is removed here.
 
-**Not there.** Editing, starting a chat with a number, group creation, push,
+**Not there.** Editing, adding people to a group or renaming it, push,
 Google Fi's "sync to your Google Account", and several Google accounts in one
 login.
 
@@ -292,13 +326,16 @@ login.
 as Google Chat's are): whoever has the account's directory has the Google
 account, mail and all. Google does not support other clients, its terms
 forbid using its services by ways it does not document, and it may ask for a
-confirmation, end the login, or restrict the account. The phone sends the messages itself, and
+confirmation, end the login, or restrict the account. Sending the result of its
+check from an app that is not its page is such a way, and one Google may look
+for: the owner took that risk for their own account (2026-12-22). It is no
+feature to offer to others without asking them. The phone sends the messages itself, and
 pairing is an official feature. Messages cost what they cost on the phone. Only one paired
 browser gets updates at a time: an open messages.google.com and this app take
 over from each other.
 
-**First login.** Not now: it ends at code 49 (above). Kept for when the owner
-has decided the next route.
+**First login.** One try. If it is refused, write the exact words down here and
+wait for another day.
 
 1. The phone needs Google Messages as its SMS app, and a connection.
 2. On the phone: Google Messages → your picture → Device pairing, and choose
@@ -310,17 +347,55 @@ has decided the next route.
    recovery offers can be skipped. The window closes
    by itself. If it says that the browser or app may not be secure, stop: do
    not try repeatedly. Write the exact words down in this document.
+   On Android a second window, "Google's check", covers the app for some seconds
+   after it: leave it alone.
 6. The app shows one emoji. Tap the same one on the phone. If this app is on
    that same phone, remember the emoji, switch to Google Messages, tap it, and
    come back within five minutes. If the app shows an
    error with a code instead, write that down here too.
 7. The chats arrive within half a minute. Keep the phone's screen on for this
    first time, in case its battery saver holds Messages back.
-8. Send a text to a number of your own, first in an RCS chat, then by SMS.
+8. Go through the checks below, in their order.
 9. To undo: the phone → Device pairing → the device → Unpair, then
    myaccount.google.com → Security → Your devices, and sign out the login.
 
 If "Your phone does not answer" stays, open Google Messages on the phone.
+
+**What to check after the first login, smallest first.** Stop at the first
+surprise. "Own number" is one of the person's own, or a friend's who agreed.
+
+Nothing changes for anyone:
+
+1. The chat list, names and times match the phone. Open two chats: the older
+   messages come, and a picture opens.
+2. Search a contact by name, then by number. Their picture shows.
+3. Close and open the app: the chats are there without a new login.
+
+Only on the person's own phone:
+
+4. Mark a chat unread and read again; look at the phone each time.
+5. Mute and unmute a chat; archive it and take it back.
+
+To an own number:
+
+6. A text by RCS; delivered and read show. Then a reply, a reaction, and
+   taking it back. Then a text by SMS.
+7. A photo without words, then one with words: by RCS the words arrive as a
+   second message.
+8. "New chat" with a typed number that has no conversation yet.
+9. Delete one message, then that new chat; look at the phone.
+10. Block that number, see it on the phone, unblock it.
+
+Others see it, so ask them first:
+
+11. A group with two own numbers (RCS), one message, leave it, delete it. If
+    one of them has no RCS it may become an MMS group, which nobody can leave.
+
+Later, by itself:
+
+12. After a day or more the app is still connected: the login was renewed. If
+    not, write down what it says.
+13. Switch the phone off for an hour and on again: what came meanwhile arrives.
 
 ## Google Chat
 
