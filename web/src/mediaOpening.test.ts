@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import {
   NUDGE_AFTER_MS,
+  NUDGE_AFTER_SEEK_MS,
   SETTLED_AFTER_MS,
   STUCK_AFTER_MS,
   changesOf,
@@ -147,6 +148,48 @@ test('a file that stands still while it plays is nudged in WebKitGTK', () => {
   expect(nudgesOf('http://127.0.0.1:4000/clip', true)).toBe(1)
   expect(nudgesOf('http://127.0.0.1:4000/clip', false)).toBe(0)
   expect(nudgesOf('blob:clip', true)).toBe(1)
+})
+
+test('a file is given longer after its start and after a seek, before it is nudged in WebKitGTK', () => {
+  const { element, state } = video('http://127.0.0.1:4000/clip')
+  state.readyState = 4
+  const at = { time: 0, nudges: 0 }
+  Object.defineProperty(element, 'paused', { get: () => false })
+  Object.defineProperty(element, 'currentTime', {
+    get: () => at.time,
+    set: (time: number) => {
+      at.time = time
+      at.nudges += 1
+    },
+  })
+  const plays = () => {
+    for (let step = 0; step < 4; step++) {
+      at.time += 0.5
+      vi.advanceTimersByTime(500)
+    }
+  }
+  keepMoving(element, true)
+  vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS - 500)
+  expect(at.nudges).toBe(0)
+  vi.advanceTimersByTime(1000)
+  expect(at.nudges).toBe(1)
+  plays()
+  // Sought on, and back.
+  for (const [to, nudges] of [
+    [40, 1],
+    [10, 2],
+  ] as const) {
+    at.time = to
+    vi.advanceTimersByTime(500)
+    vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS - 500)
+    expect(at.nudges).toBe(nudges)
+    vi.advanceTimersByTime(1000)
+    expect(at.nudges).toBe(nudges + 1)
+    plays()
+  }
+  // It played, and stopped.
+  vi.advanceTimersByTime(NUDGE_AFTER_MS + 500)
+  expect(at.nudges).toBe(4)
 })
 
 test("the page's own videos are watched in WebKitGTK", () => {

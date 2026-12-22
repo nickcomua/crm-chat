@@ -566,7 +566,9 @@ A round video message records in a circle over the thread
   player to buffer whenever the queue is not full, and drops the order to
   play on when the data is back before that pause is done. `keepMoving`
   (`mediaOpening.ts`) nudges what stands still by a seek of 0.05 s, after
-  1.5 s and then twice as long each time.
+  1.5 s and then twice as long each time. A file from the network that has
+  not moved since its start or a seek gets 6 s first: it may be decoding from
+  its last whole picture on, which a nudge starts over.
 - **The Linux app's microphone and camera.** WebKitGTK refuses both unless
   the app answers its request, so the shell allows them to its own page
   (`devices` in `desktop/src/lib.rs`). Under WebDriver they are always
