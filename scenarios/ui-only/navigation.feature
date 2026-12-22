@@ -33,7 +33,7 @@ Feature: Moving around
     When A swipes right on the chat
     Then the chat list shows
 
-  @shell:desktop @shell:web
+  @shell:desktop @shell:web @needs:wideScreen
   Scenario: A folder changes the list and leaves the open chat open
     Given A has the chat with B open
     When A chooses the folder "Groups"
