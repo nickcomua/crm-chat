@@ -416,10 +416,18 @@ export const attachViewerVideo = (
     }
     failed = value
     if (value) {
-      bar.before(note)
+      // There is nothing to play or seek: its controls would lie over the
+      // note, and its button.
+      shade.remove()
+      bar.remove()
+      // Gone from under the pointer, which it is not told of.
+      overControls = false
+      root.append(note)
     } else {
       note.remove()
+      root.append(shade, bar)
     }
+    reveal()
     render()
   }
   // Playing, or about to, it moves on. One that does not is not left to
@@ -486,6 +494,7 @@ export const attachViewerVideo = (
     const focused = doc.activeElement
     if (
       playing() &&
+      !failed &&
       !dragging &&
       !overControls &&
       !(byKeyboard && focused !== null && bar.contains(focused))
@@ -642,7 +651,8 @@ export const attachViewerVideo = (
     render()
   }
   const onKey = (event: KeyboardEvent) => {
-    if (event.ctrlKey || event.metaKey || event.altKey) {
+    // One that does not play leaves its keys to the viewer.
+    if (failed || event.ctrlKey || event.metaKey || event.altKey) {
       return
     }
     byKeyboard = true
@@ -692,7 +702,9 @@ export const attachViewerVideo = (
       revealOnly = false
       return
     }
-    toggle()
+    if (!failed) {
+      toggle()
+    }
   }
   const onOverControls = (event: PointerEvent) => {
     if (event.pointerType === 'mouse') {

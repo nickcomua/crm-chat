@@ -91,6 +91,22 @@ Feature: The media viewer
     Given B sends a video of an unknown format
     When A opens B's last video
     Then the viewer says the video doesn't play here, and offers to save it
+    And the viewer shows no video controls
+    When A clicks the viewer's Save video
+    Then Downloads has the video, whole
+    And a notice says where it was saved
+
+  Scenario: Past a video that cannot be played, the viewer steps on and back
+    Given B sends a long video with sound
+    And B sends a video of an unknown format
+    When A opens B's last video
+    Then the viewer says the video doesn't play here, and offers to save it
+    When A steps to the previous one in the viewer
+    Then the clip plays in the viewer, its picture moving on
+    And the viewer shows its video controls
+    When A steps to the next one in the viewer
+    Then the viewer says the video doesn't play here, and offers to save it
+    And the viewer shows no video controls
 
   Scenario: A video that cannot be loaded says so, and does not load for ever
     Given B sends a long video with sound

@@ -1250,6 +1250,11 @@ export const uiOnly = [
     await eventually(30_000, async () => (await note.count()) > 0 && (await note.textContent()).includes("This video doesn't play here.") ? true : { seen: await viewerAt(w) }, 'the viewer says the video does not play')
     await note.getByRole('button', { name: 'Save video', exact: true }).waitFor({ timeout: DEFAULT })
   }],
+  [/^the viewer shows (no|its) video controls$/u, async (w, a) => eventually(DEFAULT, async () => {
+    const controls = await viewerControls(w).count()
+    return (controls > 0) === (a.text(0) === 'its') ? true : { seen: controls }
+  }, `${a.text(0)} video controls`)],
+  [/^A steps to the (previous|next) one in the viewer$/u, async (w, a) => w.page.getByRole('dialog', { name: 'Media viewer' }).getByRole('button', { name: a.text(0) === 'next' ? 'Next' : 'Previous', exact: true }).click()],
   [/^the network has lost the video B sent$/u, async w => {
     // Its file, the newest big one, is gone from the mock's disk.
     const files = join(w.mockRoot, 'files')
@@ -1628,7 +1633,7 @@ export const uiOnly = [
     await w.choose('Save to device')
   }],
   [/^a notice says where it was saved$/u, async w => w.page.locator('button[role=status]').filter({ hasText: 'Saved to' }).first().waitFor({ timeout: DEFAULT })],
-  [/^Downloads has the (document|photo), whole(, within \d+ seconds)?$/u, async (w, a) => {
+  [/^Downloads has the (document|photo|video), whole(, within \d+ seconds)?$/u, async (w, a) => {
     // The bytes B sent, by the mock's record, in a file the shell put in
     // its Downloads folder (the driver's XDG_DOWNLOAD_DIR).
     const { marks } = await w.view({ kind: 'direct' }, 'b')
