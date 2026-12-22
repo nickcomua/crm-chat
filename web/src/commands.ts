@@ -109,7 +109,7 @@ export const LoadAround = Command.make(
             // first empty page joins the thread to the newest again.
             newest: false,
           }),
-        onFailure: () => Message.FailedHistory({ id: chatId }),
+        onFailure: () => Message.FailedAround({ id: chatId, messageId }),
       }),
     ),
 )

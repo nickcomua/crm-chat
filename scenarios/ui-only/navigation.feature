@@ -71,6 +71,14 @@ Feature: Moving around
     And A opens the search's first result
     Then "find and jump" shows highlighted
 
+  Scenario: A quote opens the message it answers, however far up it is
+    Given B sends "the first word"
+    And B sends 70 numbered messages "between"
+    And B replies to "the first word" with "about that"
+    And A has the chat with B open
+    When A clicks the quote of "about that"
+    Then "the first word" shows highlighted in the chat with B
+
   Scenario Outline: Show in chat from the <place> closes it and jumps to the message
     Given B sends <what>
     And A opens the profile of the chat with B

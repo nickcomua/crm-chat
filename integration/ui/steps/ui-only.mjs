@@ -648,6 +648,13 @@ export const uiOnly = [
     await keyed(w, w.password ?? '')
     await w.page.press('Enter')
   }],
+  [
+    /^A clicks the quote of "([^"]*)"$/u,
+    async (w, a) => {
+      const { id } = await sentWith(w, a.text(0))
+      await w.page.locator(`.tg-open-chat [data-message-id="${id}"] .tg-reply-quote`).click()
+    },
+  ],
   [/^A opens the menu of "([^"]*)"$/u, async (w, a) => w.messageMenu((await sentWith(w, a.text(0))).id)],
   [/^the message menu offers reactions$/u, async w => eventually(DEFAULT, async () => (await w.page.getByRole('menu', { name: 'Message menu' }).getByRole('button', { name: /^React / }).count()) > 0, 'the menu has reactions')],
   [/^the message menu has "([^"]*)" and no "([^"]*)"$/u, async (w, a) => {

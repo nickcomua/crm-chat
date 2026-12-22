@@ -345,6 +345,8 @@ export const Message = UiSchema.TaggedEnum({
   CompletedDisconnect: {},
   // History: a page failed to load; Retry asks again.
   FailedHistory: { id: Schema.String },
+  // The history around a message did not come.
+  FailedAround: { id: Schema.String, messageId: Schema.String },
   ClickedRetryHistory: { id: Schema.String },
   // Paging forward after a jump: near the end, a page newer than the last.
   ScrolledThreadEnd: { id: Schema.String },

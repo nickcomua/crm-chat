@@ -517,6 +517,15 @@ export const Model = Schema.Struct({
       nonce: Schema.Number,
     }),
   ),
+  // A message looked for page by page in a chat's older history, and how
+  // many more pages to ask for (`seekOn`).
+  seeking: Schema.Option(
+    Schema.Struct({
+      chatId: Schema.String,
+      messageId: Schema.String,
+      pages: Schema.Number,
+    }),
+  ),
   // Per-device settings: ghost mode (globally, or per chat) and streamer
   // mode.
   settings: Settings,
@@ -3119,6 +3128,60 @@ const jumpTo = (
       )
 }
 
+/** How many older pages a message is looked for in. */
+const SEEK_PAGES = 20
+
+/**
+ * The next step of looking for a message in a chat's older history, for the
+ * networks that cannot open their history at a message: scrolls to it once
+ * it is loaded, else asks for the page before, and says so when there is no
+ * such page or the person waited for enough of them.
+ */
+const seekOn = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  const seeking = Option.getOrUndefined(model.seeking)
+  if (seeking === undefined || seeking.chatId !== chatId) {
+    return $
+  }
+  const face = model.faces.find(item => item.id === chatId)
+  const done = $.evolve({ seeking: Option.none() })
+  if (Option.getOrUndefined(model.maybeOpenChatId) !== chatId) {
+    return done
+  }
+  if (lineIn(model, chatId, seeking.messageId) !== undefined) {
+    return jumpTo(done, chatId, seeking.messageId)
+  }
+  // A page is on its way: this goes on when it comes.
+  if (face?.history === 'Loading' || face?.older === 'Loading') {
+    return $
+  }
+  const accountId = accountIdOf(model, chatId)
+  if (face?.history !== 'Loaded') {
+    return historyLoading($, chatId).run(
+      LoadHistory.make({ accountId, chatId }),
+    )
+  }
+  if (
+    face.oldestId === undefined ||
+    face.older === 'Complete' ||
+    seeking.pages === 0
+  ) {
+    return done.evolve({ error: MESSAGE_NOT_FOUND })
+  }
+  return $.evolve({
+    seeking: Option.some({ ...seeking, pages: seeking.pages - 1 }),
+    faces: faces =>
+      faces.map(item =>
+        item.id === chatId ? { ...item, older: 'Loading' as const } : item,
+      ),
+  }).run(LoadHistory.make({ accountId, chatId, before: face.oldestId }))
+}
+
+const MESSAGE_NOT_FOUND = 'That message could not be found in this chat.'
+
 /**
  * Opens where a forward's "Forwarded from" led: the chat joins the
  * account's list (a public channel not joined opens as a preview, as a
@@ -5179,13 +5242,19 @@ export const update = AppDef.update({
     )
     const counting =
       running.length === 0 ? withFiles : withFiles.run(...running)
-    const shown = older === true ? counting : markOpenRead(counting, id, lines)
+    const shown = seekOn(
+      older === true ? counting : markOpenRead(counting, id, lines),
+      id,
+    )
     return older !== true || complete === true
       ? Backup.askBackupState(shown, id)
       : shown
   },
   FailedOlderHistory: ($, { id, error }) =>
     $.evolve({
+      ...(Option.exists($.model.seeking, seeking => seeking.chatId === id)
+        ? { seeking: Option.none(), error: MESSAGE_NOT_FOUND }
+        : {}),
       // Messages from an encrypted backup say why they do not come; the
       // other chats ask again as the person scrolls.
       notice: notice =>
@@ -5235,11 +5304,33 @@ export const update = AppDef.update({
   CompletedDisconnect: $ => $,
   FailedHistory: ($, { id }) =>
     $.evolve({
+      seeking: seeking => Option.filter(seeking, at => at.chatId !== id),
       faces: faces =>
         faces.map(face =>
           face.id === id ? { ...face, history: 'Failed' as const } : face,
         ),
     }),
+  FailedAround: ($, { id, messageId }) => {
+    const face = $.model.faces.find(item => item.id === id)
+    // Telegram opens its history anywhere, so there the message is gone or
+    // the connection is.
+    if (networkOfChat($.model, id) === 'telegram') {
+      return face === undefined || face.lines.length === 0
+        ? $.evolve({
+            faces: faces =>
+              faces.map(item =>
+                item.id === id ? { ...item, history: 'Failed' as const } : item,
+              ),
+          })
+        : $.evolve({ error: MESSAGE_NOT_FOUND })
+    }
+    return seekOn(
+      $.evolve({
+        seeking: Option.some({ chatId: id, messageId, pages: SEEK_PAGES }),
+      }),
+      id,
+    )
+  },
   ClickedRetryHistory: ($, { id }) => {
     const { model } = $
     return model.fixturePreview || model.selectedAccountId === ''
@@ -6552,6 +6643,7 @@ export const initialModel: Model = {
   threadAtEnd: true,
   endNonce: 0,
   jump: Option.none(),
+  seeking: Option.none(),
   settings: { ghost: false, ghostChats: [], streamer: false },
   settingsOpen: false,
   settingsTab: 'General',

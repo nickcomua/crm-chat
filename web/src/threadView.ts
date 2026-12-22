@@ -316,7 +316,18 @@ const replyQuote = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
   if (reply === undefined) {
     return null
   }
-  const here = reply.chatId === undefined || reply.chatId === ''
+  // A message of another chat opens there, as "Forwarded from" does: the
+  // client says where, or why it cannot.
+  const target =
+    reply.chatId === undefined || reply.chatId === ''
+      ? Message.ClickedQuote({ chatId, messageId: reply.messageId })
+      : Message.ClickedForwardedFrom({
+          forward: {
+            from: reply.sender,
+            chatId: reply.chatId,
+            messageId: reply.messageId,
+          },
+        })
   return h.button
     .class(
       'tg-reply-quote mb-1 flex w-full min-w-[9rem] cursor-pointer flex-col overflow-hidden rounded-[6px] border-0 border-l-[3px] border-l-tg-primary bg-[color-mix(in_srgb,var(--tg-primary)_10%,transparent)] px-2 py-[3px] text-left group-[.bubble-out]/bubble:border-l-tg-bubble-meta group-[.bubble-out]/bubble:bg-[color-mix(in_srgb,var(--tg-bubble-meta)_14%,transparent)] group-[.tg-bubble-visual]/bubble:mx-[0.375rem] group-[.tg-bubble-visual]/bubble:mt-[0.375rem] group-[.tg-bubble-visual]/bubble:w-[calc(100%-0.75rem)]',
@@ -325,12 +336,7 @@ const replyQuote = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
       type: 'button',
       'aria-label': `Reply to ${reply.sender || 'a message'}: ${reply.text}`,
     })
-    .on(
-      'click',
-      here
-        ? Message.ClickedQuote({ chatId, messageId: reply.messageId })
-        : Message.CompletedQuietly(),
-    )
+    .on('click', target)
     .children(
       h.span
         .class(

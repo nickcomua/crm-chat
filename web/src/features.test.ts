@@ -2450,7 +2450,83 @@ test('Show in chat goes from the profile and its viewer to the message', () => {
     expect(pendingArgs(s, 'LoadAround')).toEqual([
       { accountId: 'a', chatId: 'a:1', messageId: '31457280' },
     ])
-    s.resolve(LoadAround, Message.FailedHistory({ id: 'a:1' }))
+    s.resolve(
+      LoadAround,
+      Message.FailedAround({ id: 'a:1', messageId: '31457280' }),
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a quoted message is looked for page by page where the history cannot open at it', () => {
+  const discord: Model = UiStruct.evolve(openAnn, {
+    accounts: [{ ...account, network: 'discord' }],
+    faces: faces =>
+      faces.map(item =>
+        item.id === 'a:1' ? { ...item, oldestId: '1048576' } : item,
+      ),
+  })
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(discord)
+      .send(Message.ClickedQuote({ chatId: 'a:1', messageId: 'first' }))
+      .resolve(
+        LoadAround,
+        Message.FailedAround({ id: 'a:1', messageId: 'first' }),
+      )
+    expect(pendingArgs(s, 'LoadHistory')).toEqual([
+      { accountId: 'a', chatId: 'a:1', before: '1048576' },
+    ])
+    s.resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'a:1',
+        older: true,
+        before: '1048576',
+        oldestId: 'middle',
+        complete: false,
+        lines: [line('middle', 'Between')],
+      }),
+    )
+    expect(pendingArgs(s, 'LoadHistory')).toEqual([
+      { accountId: 'a', chatId: 'a:1', before: 'middle' },
+    ])
+    s.resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'a:1',
+        older: true,
+        before: 'middle',
+        oldestId: 'first',
+        complete: false,
+        lines: [line('first', 'The first word')],
+      }),
+    )
+    expect(pendingArgs(s, 'LoadHistory')).toEqual([])
+    expect(Option.getOrUndefined(s.model.jump)).toMatchObject({
+      chatId: 'a:1',
+      messageId: 'first',
+    })
+    expect(s.model.error).toBe('')
+
+    // One that is nowhere is said not to be there, and the thread stays.
+    s.send(Message.ClickedQuote({ chatId: 'a:1', messageId: 'gone' }))
+      .resolve(
+        LoadAround,
+        Message.FailedAround({ id: 'a:1', messageId: 'gone' }),
+      )
+      .resolve(
+        LoadHistory,
+        Message.LoadedHistory({
+          id: 'a:1',
+          older: true,
+          before: 'first',
+          complete: true,
+          lines: [],
+        }),
+      )
+    expect(s.model.error).toBe('That message could not be found in this chat.')
+    expect(Option.isNone(s.model.seeking)).toBe(true)
+    expect(s.model.faces.find(item => item.id === 'a:1')?.lines).toHaveLength(4)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
