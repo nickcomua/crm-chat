@@ -10,7 +10,7 @@ import { join } from 'node:path'
 
 import { DEFAULT, eventually, stays } from '../world.mjs'
 
-const B_PHONE = '+1 555 0102'
+export const B_PHONE = '+1 555 0102'
 const B_ROW = { kind: 'direct' }
 
 const vcf = cards =>

@@ -48,3 +48,17 @@ Feature: Channels, topics and comments
     When A comments "a comment" on "comment on me"
     Then B receives "a comment" as a comment on "comment on me"
     And "comment on me" counts 1 comment
+
+  @needs:join
+  Scenario: A video in a channel post arrives and downloads whole
+    Given A is in the channel "Test channel"
+    When B posts a video in the channel "Test channel"
+    Then A receives a video from B in the channel "Test channel" within 30 seconds
+    And B's last video in the channel "Test channel" downloads whole, with the bytes B sent
+
+  @needs:join
+  Scenario: A photo in a channel post arrives and downloads whole
+    Given A is in the channel "Test channel"
+    When B posts a photo in the channel "Test channel"
+    Then A receives a photo from B in the channel "Test channel" within 30 seconds
+    And B's last photo in the channel "Test channel" downloads whole, with the bytes B sent

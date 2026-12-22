@@ -6,8 +6,8 @@ Feature: Stories
 
   Background:
     Given A has a chat with B
-    And B has a story
     And A is online
+    And B has a story
 
   Scenario: B's story is among A's stories
     Then B is among the people with stories

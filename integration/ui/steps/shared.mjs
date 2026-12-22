@@ -15,7 +15,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { attachFiles, chooseTelegram, giveCamera, holdAndLock } from '../../driver.mjs'
 import { mockChat, parseChat, parseKind, parseMsg, showChat, showMsg } from '../sentence.mjs'
 import { DEFAULT, QUIET, Skip, eventually, short, stays } from '../world.mjs'
-import { contactsShared } from './contacts.mjs'
+import { B_PHONE, contactsShared } from './contacts.mjs'
 import { places } from './places.mjs'
 
 // --- helpers ---------------------------------------------------------------
@@ -859,6 +859,7 @@ export const shared = [
   ],
   // People: the page's "Search on networks" and each person's buttons.
   ['A looks for B on the network', async w => lookFor(w)],
+  ["A looks for B's number on the network", async w => lookFor(w, B_PHONE)],
   [
     'A writes {text} to B from the people found',
     async (w, a) => {
@@ -1064,6 +1065,7 @@ export const shared = [
     },
   ],
   ['B posts {text} in the channel {text}', async (w, a) => w.peer('b', 'send', { chat: { channel: a.text(1) }, text: a.text(0) })],
+  ['B posts a {kind} in the channel {text}', async (w, a) => w.peer('b', 'send_media', { chat: { channel: a.text(1) }, kind: parseKind(a.text(0)).media })],
   [
     'B has {text} in its own notes',
     async (w, a) => {
@@ -2401,10 +2403,10 @@ const closeRequests = async w => {
   if ((await close.count()) > 0) await close.first().click()
 }
 
-/** "Search on networks" for B by name. */
-const lookFor = async w => {
+/** "Search on networks" for B: by name, or by what is given (a number). */
+const lookFor = async (w, query = w.titleOf({ kind: 'direct' })) => {
   await closeRequests(w)
-  await w.page.getByRole('searchbox', { name: 'Search chats' }).fill(w.titleOf({ kind: 'direct' }))
+  await w.page.getByRole('searchbox', { name: 'Search chats' }).fill(query)
   await w.page.getByRole('button', { name: /^Search on networks for/ }).click()
 }
 
