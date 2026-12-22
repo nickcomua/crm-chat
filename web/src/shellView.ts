@@ -1469,7 +1469,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                             model.headerMenuOpen
                               ? h.div
                                   .class(
-                                    `${menuClass} absolute right-2 top-12 z-40 w-52 py-1.5`,
+                                    `${menuClass} absolute right-2 top-12 z-40 w-56 py-1.5`,
                                   )
                                   .attrs({
                                     role: 'menu',

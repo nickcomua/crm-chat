@@ -1430,7 +1430,8 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         .key('query')
         .ref(ChatSearchField)
         .class(
-          'min-w-0 flex-1 bg-transparent px-2 py-1.5 text-[15px] text-tg-text outline-none placeholder:text-tg-muted pointer-coarse:text-[16px]',
+          // No cross of the browser's own: Close search is beside it.
+          'min-w-0 flex-1 bg-transparent px-2 py-1.5 text-[15px] text-tg-text outline-none placeholder:text-tg-muted pointer-coarse:text-[16px] [&::-webkit-search-cancel-button]:hidden',
         )
         .attrs({
           type: 'search',
