@@ -719,7 +719,8 @@ export const uiOnly = [
     const dialog = w.page.getByRole('dialog', { name: /^Delete/ })
     const offered = dialog.getByRole('button', { name: 'Delete', exact: true })
     const refused = dialog.getByRole('button', { name: 'Close', exact: true })
-    await eventually(DEFAULT, async () => (await refused.count()) > 0 || ((await offered.count()) > 0 && (await offered.isEnabled())), 'the dialog says what the network allows')
+    // Looked at, not waited for: Delete goes when the answer is Close.
+    await eventually(DEFAULT, async () => (await refused.count()) > 0 || (await offered.evaluateAll(all => all.some(one => !one.disabled))), 'the dialog says what the network allows')
     const said = await dialog.textContent()
     w.toldOnlyOwn = (await refused.count()) > 0 && /only your own messages/.test(said)
     const box = dialog.locator('input[type=checkbox]')
