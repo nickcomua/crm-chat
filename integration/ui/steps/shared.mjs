@@ -2416,6 +2416,14 @@ const personCard = (w, scope) => scope.locator(`li.tg-person[aria-label="${w.tit
  * requests, else a new search.
  */
 const personAction = async (w, label) => {
+  await pressPersonAction(w, label)
+  // Letting a friend go and blocking ask first.
+  if (label === 'Remove' || label === 'Block') {
+    await w.page.getByRole('dialog', { name: new RegExp(`^${label} `) }).getByRole('button', { name: label, exact: true }).click()
+  }
+}
+
+const pressPersonAction = async (w, label) => {
   const button = scope => personCard(w, scope).getByRole('button', { name: label, exact: true })
   const found = w.page.getByRole('region', { name: 'People on the networks', exact: true })
   if ((await button(found).count()) === 0) {

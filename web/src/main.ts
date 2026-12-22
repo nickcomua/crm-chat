@@ -6704,6 +6704,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(model.deletingChat)) {
     return Option.some(Message.ClosedDeleteChatDialog())
   }
+  if (Option.isSome(model.people.question)) {
+    return Option.some(Message.ClosedPersonQuestion())
+  }
   if (Option.isSome(model.people.newGroup)) {
     return Option.some(Message.ClosedNewGroup())
   }
@@ -6843,6 +6846,7 @@ export const view = (h: Html.H<Message>, model: Model) =>
             Overlays.deleteDialog(model, h),
             Overlays.deleteChatDialog(model, h),
             PeopleView.newGroupDialog(model, h),
+            PeopleView.personQuestion(model, h),
             Forward.forwardPicker(model, h),
             Forward.forwardTray(model, h),
             Overlays.packDialog(model, h),
