@@ -22,6 +22,8 @@ mod instagram_login;
 mod kit_networks;
 mod later;
 mod linkmedia;
+#[cfg(desktop)]
+mod notifying;
 // The Android service's calls; its rules are tested everywhere.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod live_share;
@@ -1508,6 +1510,12 @@ pub fn run() {
             later::take_notified_chat,
             background::desktop_settings,
             background::set_desktop_settings,
+            #[cfg(desktop)]
+            notifying::desktop_notify,
+            #[cfg(desktop)]
+            notifying::desktop_close_notice,
+            #[cfg(desktop)]
+            notifying::desktop_waiting,
             background::desktop_window,
             linkmedia::link_media_sites,
             linkmedia::telegram_link_media,

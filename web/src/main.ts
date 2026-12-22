@@ -120,6 +120,7 @@ import {
   networkName,
   networkOfChat,
 } from './networks'
+import * as Notices from './notices'
 import { NowPlaying } from './nowPlaying'
 import * as Outgoing from './outgoing'
 import { forget, keepSend } from './outgoingKept'
@@ -224,6 +225,9 @@ export const Settings = Schema.Struct({
   // Android notifications through Google's FCM where a network sends
   // them, instead of a UnifiedPush distributor (Sunup).
   nativePush: Schema.optional(Schema.Boolean),
+  // The desktop app's own notifications of new messages; on unless turned
+  // off (notices.ts).
+  notices: Schema.optional(Schema.Boolean),
   // The browser shows new messages as notifications while the site is
   // closed (Web Push, docs/plans/web-push.md). Not in the apps.
   notify: Schema.optional(Schema.Boolean),
@@ -685,7 +689,7 @@ const closeNotifications = (
 ): Component.Step<Model, Message, never> =>
   notifying($.model)
     ? $.run(Commands.CloseChatNotifications.make({ accountId, chatId }))
-    : $
+    : Notices.seen($, chatId)
 
 /**
  * Opens a chat: its history (loaded if new), presence for a person. With
@@ -4022,6 +4026,7 @@ export const update = AppDef.update({
   ...Unseen.unseenUpdates,
   ...Reactions.reactionUpdates,
   ...Suggest.suggestUpdates,
+  ...Notices.noticeUpdates,
   ...Formatting.formattingUpdates,
   PressedChat: ($, { id }) =>
     openChatStep(
@@ -4605,9 +4610,23 @@ export const update = AppDef.update({
             ),
             event,
           )
-          return Scheduling.onlyScheduled(event)
-            ? known
-            : applyLive(ownCameIn(known, accountId, event), accountId, event)
+          if (Scheduling.onlyScheduled(event)) {
+            return known
+          }
+          const next = applyLive(
+            ownCameIn(known, accountId, event),
+            accountId,
+            event,
+          )
+          return event._tag === 'NewLine'
+            ? Notices.arrived(next, accountId, event.chatId, event.line)
+            : event._tag === 'Preview' &&
+                event.face.unread === 0 &&
+                step.model.faces.some(
+                  face => face.id === event.face.id && face.unread > 0,
+                )
+              ? Notices.seen(next, event.face.id)
+              : next
         }, $),
         accountId,
         events,
@@ -7633,6 +7652,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...onlineSubscriptions(model),
     // "typing…" sent and shown (typing.ts); never sent in ghost mode.
     ...activitySubscriptions(model, isGhost),
+    ...Notices.noticeSubscriptions(model),
     HtmlSubscription.onVisibility(visible =>
       Message.ChangedVisibility({ visible, at: Date.now() }),
     ),

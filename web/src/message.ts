@@ -129,6 +129,8 @@ export const Message = UiSchema.TaggedEnum({
   ...ownBioMessages,
   // What goes through the phone's carrier (carriageSchema.ts).
   ...carriageMessages,
+  // Settings: the desktop's notifications of new messages (notices.ts).
+  ToggledNotices: {},
   // The keyboard shortcuts and their settings (shortcuts.ts).
   ...shortcutMessages,
   // Mentions and reactions not seen yet (unseen.ts).

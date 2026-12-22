@@ -180,6 +180,14 @@ pub(crate) fn leaving(app: &tauri::AppHandle) -> bool {
     true
 }
 
+/// The app is quitting, or its main window is closing for good.
+pub(crate) fn is_leaving() -> bool {
+    #[cfg(target_os = "linux")]
+    return LEAVING.load(Ordering::SeqCst);
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
 #[cfg(all(desktop, not(target_os = "linux")))]
 pub(crate) fn leaving(_app: &tauri::AppHandle) -> bool {
     false
@@ -189,6 +197,7 @@ pub(crate) fn leaving(_app: &tauri::AppHandle) -> bool {
 /// main window may be gone already, with a login window still open.
 #[cfg(target_os = "linux")]
 fn quit(app: &tauri::AppHandle) {
+    LEAVING.store(true, Ordering::SeqCst);
     let app = app.clone();
     std::thread::spawn(move || {
         if let Some(window) = app.get_webview_window("main") {
@@ -379,6 +388,8 @@ mod tray {
     struct Tray {
         app: tauri::AppHandle,
         icon: Vec<Icon>,
+        // Messages waiting, on the icon (`notifying.rs`).
+        waiting: u32,
     }
 
     impl ksni::Tray for Tray {
@@ -387,7 +398,10 @@ mod tray {
         }
 
         fn title(&self) -> String {
-            "CRM Chat".into()
+            match self.waiting {
+                0 => "CRM Chat".into(),
+                count => format!("CRM Chat ({count} unread)"),
+            }
         }
 
         fn icon_pixmap(&self) -> Vec<Icon> {
@@ -429,18 +443,30 @@ mod tray {
 
     /// Shows the icon once a tray is there to hold it.
     pub(super) async fn run(app: tauri::AppHandle) {
-        let icon = icon(&app);
         loop {
+            let waiting = crate::notifying::waiting();
             let tray = Tray {
                 app: app.clone(),
-                icon: icon.clone(),
+                icon: icon(&app, waiting),
+                waiting,
             };
             match tray.spawn().await {
                 Ok(handle) => {
                     super::TRAY.store(true, Ordering::SeqCst);
                     // The icon lives as long as its handle's service.
                     while !handle.is_closed() {
-                        tokio::time::sleep(LOOK_AGAIN).await;
+                        let changed =
+                            tokio::time::timeout(LOOK_AGAIN, crate::notifying::CHANGED.notified());
+                        if changed.await.is_ok() {
+                            let waiting = crate::notifying::waiting();
+                            let icon = icon(&app, waiting);
+                            handle
+                                .update(|tray: &mut Tray| {
+                                    tray.waiting = waiting;
+                                    tray.icon = icon;
+                                })
+                                .await;
+                        }
                     }
                     super::TRAY.store(false, Ordering::SeqCst);
                     super::open_if_hidden(&app);
@@ -452,13 +478,18 @@ mod tray {
         }
     }
 
-    /// The window's icon as the tray takes it: ARGB.
-    fn icon(app: &tauri::AppHandle) -> Vec<Icon> {
+    /// The window's icon as the tray takes it (ARGB), with the count on it.
+    fn icon(app: &tauri::AppHandle, waiting: u32) -> Vec<Icon> {
         app.default_window_icon()
             .map(|icon| Icon {
                 width: i32::try_from(icon.width()).unwrap_or_default(),
                 height: i32::try_from(icon.height()).unwrap_or_default(),
-                data: super::argb(icon.rgba()),
+                data: super::argb(&crate::notifying::badged(
+                    icon.rgba(),
+                    icon.width(),
+                    icon.height(),
+                    waiting,
+                )),
             })
             .into_iter()
             .collect()
