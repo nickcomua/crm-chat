@@ -605,6 +605,13 @@
             # that ends while the pause is still being made is never undone
             # (MediaPlayerPrivateGStreamer::updateStates). playbin3, which
             # it uses for everything else, plays on.
+            # GStreamer keeps what it knows of its plugins in one file in the
+            # user's cache, for every program. Where that is missing, or a
+            # program with other plugins wrote it last, it loads them all
+            # again, and WebKit has it do so on the page's own thread as the
+            # first video shows: scrolling stood still for a third of a
+            # second. So the file is made while the app starts. (In a
+            # subshell of its own: the app has no child to wait for.)
             # WebKit types a picked file (File.type) by its name through
             # shared-mime-info's database on XDG_DATA_DIRS; without one (a
             # bare system, the build sandbox) every file is untyped and the
@@ -623,7 +630,8 @@
                 gst-plugins-bad
                 gst-libav
               ])
-            }"
+            }" \
+              --run '(${pkgs.coreutils}/bin/nice ${pkgs.lib.getExe' pkgs.gst_all_1.gstreamer "gst-inspect-1.0"} --exists identity </dev/null >/dev/null 2>&1 &)'
           '';
         desktop = wrapDesktop "crm-chat-0.1.0" buildStamp desktopBuild;
         desktopPersonal = wrapDesktop "crm-chat-personal-0.1.0" (buildStamp + personalStamp) (desktopBuildWith {
