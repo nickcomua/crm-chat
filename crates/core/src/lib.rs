@@ -177,14 +177,26 @@ pub struct Account {
     pub added: i64,
 }
 
-/// Where a login stands: the network wants a code, a password or a scanned
-/// QR code, its own login page is open, it wants an emoji picked on the
+/// Where a login stands: the network wants a code, an e-mail address, a
+/// password or a scanned QR code, its own login page is open, it wants an emoji picked on the
 /// phone, or the account is in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "_tag")]
 pub enum AuthStep {
     Code {
         id: String,
+    },
+    /// The network wants an e-mail address to send its codes to (Telegram,
+    /// from an account that has none).
+    Email {
+        id: String,
+    },
+    /// The network sent a code to the account's e-mail address.
+    EmailCode {
+        id: String,
+        /// The address as the network shows it, most of it hidden
+        /// (`a***@example.com`).
+        address: String,
     },
     Password {
         id: String,

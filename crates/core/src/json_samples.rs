@@ -299,6 +299,13 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                 crate::AuthStep::Code {
                     id: "a1".to_owned(),
                 },
+                crate::AuthStep::Email {
+                    id: "a1".to_owned(),
+                },
+                crate::AuthStep::EmailCode {
+                    id: "a1".to_owned(),
+                    address: "a***@example.com".to_owned(),
+                },
                 crate::AuthStep::Password {
                     id: "a1".to_owned(),
                     hint: String::new(),

@@ -229,6 +229,16 @@ const previewModel = (screen: string): Model => {
       login: Login.Code({ id: 'preview' }),
     })
   }
+  if (screen === 'email') {
+    return UiStruct.evolve(base, {
+      login: Login.Email({ id: 'preview' }),
+    })
+  }
+  if (screen === 'email-code') {
+    return UiStruct.evolve(base, {
+      login: Login.EmailCode({ id: 'preview', address: 'a***@example.com' }),
+    })
+  }
   if (screen === 'password') {
     return UiStruct.evolve(base, {
       login: Login.Password({ id: 'preview' }),
