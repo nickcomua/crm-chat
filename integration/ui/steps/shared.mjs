@@ -154,12 +154,13 @@ const bubbleNow = async (w, msg, fallbackChat = undefined) => {
   const { mark } = await markOf(w, msg, 'elsewhere', chat).catch(() => ({}))
   const byId = mark === undefined ? undefined : thread.messages.find(m => m.id === pageIdOf(mark))
   // A's own still on its way is on A's device alone, in no record the mock
-  // shows: the newest of A's bubbles of that kind.
+  // shows: the newest of A's bubbles of that kind. Google Messages gives it
+  // its id before it is sent.
   const shown = { photo: 'photo', video: 'video', voice: 'voice', videoNote: 'round', sticker: 'sticker', animation: 'video' }[msg.kind?.media]
   const onItsWay =
     byId !== undefined || msg.last !== 'A'
       ? undefined
-      : [...thread.messages].reverse().find(m => m.mine && m.id == null && (m.media.length > 0 || msg.kind?.media === 'document') && (shown === undefined || m.media.includes(shown)))
+      : [...thread.messages].reverse().find(m => m.mine && (m.id == null || m.delivery === 'Sending') && (m.media.length > 0 || msg.kind?.media === 'document') && (shown === undefined || m.media.includes(shown)))
   if (byId === undefined && onItsWay !== undefined) return onItsWay
   if (byId === undefined) {
     throw new Error(`no bubble for ${showMsg(msg)} in ${showChat(chat)}; the thread shows ${short(thread.messages.map(m => m.text || m.media.join('+')))}`)
