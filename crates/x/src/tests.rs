@@ -586,6 +586,9 @@ async fn people_are_found_followed_and_blocked_and_requests_answered() {
     let found = people.find_people("a", "bo").await.unwrap();
     assert_eq!(found.len(), 1);
     assert!(found[0].private && found[0].photo.is_some());
+    // X's news tells of everyone again, without photos: his stays.
+    setup.fake.event("message", said(CHAT, 60, ANN, "news"));
+    setup.held(CHAT, |all| all.len() == 2).await;
     let asked = &setup.fake.calls("search/typeahead")[0].with;
     assert_eq!(
         (asked["q"].as_str(), asked["src"].as_str()),

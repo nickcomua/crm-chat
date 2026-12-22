@@ -544,12 +544,18 @@ impl Online {
 
     // People.
 
-    /// Keeps what X said of someone, for their profile.
+    /// Keeps what X said of someone, for their profile. What it leaves out
+    /// stays as X said it before: not every answer has all of a person.
     fn know(&self, id: &str, user: &Value) -> Result<()> {
-        if id.is_empty() || !user.is_object() {
+        let Some(said) = user.as_object().filter(|_| !id.is_empty()) else {
             return Ok(());
-        }
-        self.hub.keep(&user_key(id), &user.to_string())
+        };
+        let mut all = match self.known(id) {
+            Some(Value::Object(old)) => old,
+            _ => serde_json::Map::new(),
+        };
+        all.extend(said.clone());
+        self.hub.keep(&user_key(id), &Value::Object(all).to_string())
     }
 
     fn known(&self, id: &str) -> Option<Value> {
@@ -997,16 +1003,9 @@ impl Client for Online {
         for user in list_of(&answer, "users") {
             let id = text_of(user, "id_str");
             self.hub.person(id, convert::name_of(user))?;
-            // What the typeahead leaves out stays as X said it before.
-            let mut user = user.clone();
-            if let Some(Value::Object(old)) = self.known(id) {
-                for (key, value) in old {
-                    user.as_object_mut()
-                        .map(|user| user.entry(key).or_insert(value));
-                }
-            }
-            self.know(id, &user)?;
-            found.push(self.someone(&user)?);
+            self.know(id, user)?;
+            let known = self.known(id);
+            found.push(self.someone(known.as_ref().unwrap_or(user))?);
         }
         Ok(found)
     }

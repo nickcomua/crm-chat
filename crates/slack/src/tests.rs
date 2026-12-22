@@ -387,7 +387,12 @@ async fn events_change_what_is_shown() {
         rows.iter().all(|row| row.id != "a:C9").then_some(())
     })
     .await;
-    assert_eq!(fake.acknowledged(), 10, "every event is acknowledged");
+    // The last one's answer may still be on its way.
+    until("every event acknowledged", || async {
+        (fake.acknowledged() >= 10).then_some(())
+    })
+    .await;
+    assert_eq!(fake.acknowledged(), 10);
 }
 
 #[tokio::test]
