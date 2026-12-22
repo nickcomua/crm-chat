@@ -21,6 +21,7 @@ use prost::Message as _;
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
 
+use crate::check::{self, CheckWindow};
 use crate::convert::{self, State};
 use crate::crypto;
 use crate::google;
@@ -86,6 +87,18 @@ static FEATURES: Features = Features {
 /// The accounts (paired phones), each in a directory of `root`.
 pub fn accounts(root: impl Into<PathBuf>) -> Accounts<GoogleMessages> {
     Accounts::new(root, GoogleMessages::default())
+}
+
+/// The same, where the shell can run Google's check in a browser window.
+pub fn accounts_with(
+    root: impl Into<PathBuf>,
+    window: Arc<dyn CheckWindow>,
+) -> Accounts<GoogleMessages> {
+    let network = GoogleMessages {
+        window: Some(window),
+        ..GoogleMessages::default()
+    };
+    Accounts::new(root, network)
 }
 
 // What is done about a conversation, by the phone's numbers.
@@ -156,6 +169,8 @@ impl Default for Pace {
 pub struct GoogleMessages {
     pub(crate) hosts: Hosts,
     pub(crate) pace: Pace,
+    /// Where Google's check runs; without it, requests go without its result.
+    pub(crate) window: Option<Arc<dyn CheckWindow>>,
 }
 
 #[async_trait]
@@ -190,7 +205,7 @@ impl Protocol for GoogleMessages {
     }
 
     async fn after_window(&self, login: WindowLogin, desk: LoginDesk) -> Result<Identity> {
-        google::pair(&self.hosts, self.pace, login, desk).await
+        google::pair(&self.hosts, self.pace, self.window.as_ref(), login, desk).await
     }
 
     async fn open(&self, dir: &Path, hub: Hub) -> Result<Arc<dyn Client>> {
@@ -205,6 +220,8 @@ impl Protocol for GoogleMessages {
             dir: dir.to_owned(),
             hub,
             pace: self.pace,
+            window: self.window.clone(),
+            unproven: Mutex::default(),
             renewing: tokio::sync::Mutex::default(),
             waiting: Mutex::default(),
             taken: Mutex::default(),
@@ -240,6 +257,10 @@ pub(crate) struct Phone {
     dir: PathBuf,
     pub(crate) hub: Hub,
     pace: Pace,
+    window: Option<Arc<dyn CheckWindow>>,
+    /// Why Google did not renew the login for want of its check's result: not
+    /// asked again until the person connects the account anew.
+    unproven: Mutex<Option<String>>,
     renewing: tokio::sync::Mutex<()>,
     /// Requests the phone has not answered yet.
     waiting: Mutex<HashMap<String, oneshot::Sender<wire::Response>>>,
@@ -267,7 +288,7 @@ pub(crate) struct Phone {
 fn end(failed: Failed) -> End {
     match failed {
         Failed::Unknown => End::LoggedOut,
-        Failed::Proof | Failed::NotAllowed => End::Refused(Error::from(failed).to_string()),
+        Failed::Proof(_) | Failed::NotAllowed => End::Refused(Error::from(failed).to_string()),
         Failed::Other(why) => End::Lost(why),
     }
 }
@@ -277,7 +298,7 @@ fn end(failed: Failed) -> End {
 /// again by itself.
 fn lost(failed: Failed) -> End {
     match failed {
-        Failed::Proof => end(failed),
+        Failed::Proof(_) => end(failed),
         failed => End::Lost(Error::from(failed).to_string()),
     }
 }
@@ -301,7 +322,19 @@ impl Phone {
         if !session.wants_renewal() {
             return Ok(session);
         }
-        match self.relay().await.renew(&session).await {
+        if let Some(why) = lock(&self.unproven).clone() {
+            return Err(Failed::Proof(why));
+        }
+        let relay = self.relay().await;
+        let mut answer = relay.renew(&session, None).await;
+        if matches!(answer, Err(Failed::Proof(_))) {
+            // Asked for once, with the result of a check run for this.
+            answer = self.renew_with_proof(&relay, &session).await;
+        }
+        if let Err(Failed::Proof(why)) = &answer {
+            *lock(&self.unproven) = Some(why.clone());
+        }
+        match answer {
             Ok((token, life)) => {
                 let mut kept = lock(&self.session);
                 kept.set_token(token, life);
@@ -314,6 +347,26 @@ impl Phone {
             Err(Failed::Other(_)) if session.token_until > now() => Ok(session),
             Err(failed) => Err(failed),
         }
+    }
+
+    async fn renew_with_proof(
+        &self,
+        relay: &Relay,
+        session: &Session,
+    ) -> Result<(Vec<u8>, i64), Failed> {
+        let what = check::For::Renewal(&session.account.device);
+        let why = match check::prove(self.window.as_ref(), &self.google, what).await {
+            Ok(proof) => match relay.renew(session, Some(&proof)).await {
+                Err(Failed::Proof(_)) => {
+                    "its check ran here, but Google did not accept the result".to_owned()
+                }
+                answer => return answer,
+            },
+            Err(why) => format!("the check did not run here: {why}"),
+        };
+        Err(Failed::Proof(format!(
+            "Google renews this login only with the result of its own page's check (code 49), and {why}. The app does not ask again by itself. Try again later, or log in again"
+        )))
     }
 
     // Requests.
@@ -856,6 +909,7 @@ impl Client for Phone {
         self.hub.updating();
         self.unreadable.store(0, Ordering::Relaxed);
         self.elsewhere.store(false, Ordering::Relaxed);
+        *lock(&self.unproven) = None;
         let end = tokio::select! {
             end = self.listen() => end,
             end = self.acknowledging() => end,

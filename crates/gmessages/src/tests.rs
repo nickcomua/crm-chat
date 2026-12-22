@@ -10,6 +10,7 @@ use crm_chat_account_kit::Accounts;
 use crm_chat_core::{Connection, LiveEvent, MediaKind, Message, Receipt, SendOptions, Upload};
 use crm_chat_network::Network;
 
+use crate::check::CheckWindow;
 use crate::client::{GoogleMessages, Pace};
 use crate::crypto;
 use crate::fake::{contact, text, with_ann, Fake, NO_NUMBER};
@@ -28,6 +29,14 @@ impl Drop for Setup {
 }
 
 pub(crate) fn network(fake: &Fake, root: &std::path::Path) -> Arc<dyn Network> {
+    network_with(fake, root, None)
+}
+
+pub(crate) fn network_with(
+    fake: &Fake,
+    root: &std::path::Path,
+    window: Option<Arc<dyn CheckWindow>>,
+) -> Arc<dyn Network> {
     let short = Duration::from_millis(20);
     Arc::new(Accounts::new(
         root,
@@ -41,6 +50,7 @@ pub(crate) fn network(fake: &Fake, root: &std::path::Path) -> Arc<dyn Network> {
                 phone: Duration::from_millis(500),
                 pick: Duration::from_millis(1500),
             },
+            window,
         },
     ))
 }
@@ -64,6 +74,18 @@ impl Setup {
         let name = format!("gmessages-{}", crm_chat_account_kit::files::random_hex(8));
         let root = std::env::temp_dir().join(name);
         let network = network(&fake, &root);
+        Self {
+            fake,
+            root,
+            network,
+        }
+    }
+
+    /// Of an app with a window for Google's check.
+    pub fn with(fake: Fake, window: Arc<dyn CheckWindow>) -> Self {
+        let name = format!("gmessages-{}", crm_chat_account_kit::files::random_hex(8));
+        let root = std::env::temp_dir().join(name);
+        let network = network_with(&fake, &root, Some(window));
         Self {
             fake,
             root,

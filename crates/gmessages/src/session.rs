@@ -52,6 +52,9 @@ impl Device {
 /// The phone among the Google account's, and the pairing with it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pairing {
+    /// The name this computer registered with.
+    #[serde(default)]
+    pub device: String,
     /// The phone's registration with the relay: requests go to it.
     pub registration: String,
     /// The pairing's name on the phone.

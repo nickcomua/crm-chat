@@ -16,6 +16,7 @@ mod contract;
 mod discord;
 mod dispatch;
 mod files;
+mod google_check;
 mod instagram;
 mod instagram_login;
 mod kit_networks;
@@ -1403,6 +1404,7 @@ pub fn run() {
                     ]
                     .into_iter()
                     .chain(trait_login::PAGES)
+                    .chain([&google_check::PAGE])
                     {
                         if login.owns(webview.label()) {
                             return login.loads(url);
@@ -1418,6 +1420,7 @@ pub fn run() {
         // The networks on the trait may be called from the window
         // (dispatch.rs).
         .setup(|app| {
+            google_check::start(app.handle());
             dispatch::allow(app.handle())?;
             #[cfg(target_os = "linux")]
             {

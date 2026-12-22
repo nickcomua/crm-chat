@@ -68,6 +68,10 @@ struct Account {
     seen: i64,
     /// How Google refuses the account: an error's code and Tachyon's.
     refuses: Option<(i64, i64)>,
+    /// Google wants its check's result: whether it takes the one it gets.
+    wants_proof: Option<bool>,
+    /// The results that came with a registration or a renewal.
+    proofs: Vec<Value>,
     /// How the phone does, by code: at the first message, or the last.
     turns_down: Option<(bool, i32)>,
     /// Which emoji and keys the phone settles for.
@@ -346,6 +350,16 @@ impl Fake {
         self.world().account.refuses = Some((code, detail));
     }
 
+    /// From now on Google wants its check's result, and takes it or not.
+    pub fn wants_proof(&self, takes: bool) {
+        self.world().account.wants_proof = Some(takes);
+    }
+
+    /// What came for a result with each registration and renewal, in turn.
+    pub fn proofs(&self) -> Vec<Value> {
+        self.world().account.proofs.clone()
+    }
+
     /// The phone turns pairings down with `why`, at once or in place of
     /// asking the person.
     pub fn phone_turns_down(&self, at_once: bool, why: i32) {
@@ -476,7 +490,7 @@ impl Fake {
             return self.files(stream, &ask).await;
         }
         assert_eq!(ask.headers["origin"], "https://messages.google.com");
-        let refused = self.google(&ask);
+        let refused = self.google(&ask).or_else(|| self.proof(method, &ask.body));
         if let Some((code, detail)) = refused {
             let kind = "type.googleapis.com/x.TachyonError";
             let said = json!([code, "no", [[kind, [detail]]]]).to_string();
@@ -524,14 +538,34 @@ impl Fake {
         world.account.refuses
     }
 
+    /// Looks at the check's result where Google does.
+    fn proof(&self, method: &str, body: &[u8]) -> Option<(i64, i64)> {
+        let at_proof: &[usize] = match method {
+            "SignInGaia" => &[2, 39],
+            "RegisterRefresh" => &[13, 39],
+            _ => return None,
+        };
+        let ask: Value = serde_json::from_slice(body).unwrap();
+        let proof = at(&ask, at_proof).clone();
+        if method == "SignInGaia" && at(&ask, &[2, 36]).is_null() {
+            assert!(proof.is_null(), "nothing is registered yet");
+            return None;
+        }
+        let mut world = self.world();
+        if method == "RegisterRefresh" && !proof.is_null() {
+            assert_eq!(at(&ask, &[13, 1, 2]), &json!(world.account.device));
+        }
+        world.account.proofs.push(proof.clone());
+        let takes = world.account.wants_proof?;
+        (proof.is_null() || !takes).then_some((7, 49))
+    }
+
     fn sign_in(&self, body: &[u8]) -> Vec<u8> {
         let ask: Value = serde_json::from_slice(body).unwrap();
         let device = pblite::read_text(at(&ask, &[2, 1, 2]));
         assert!(device.starts_with("messages-web-") && device.len() == 45);
         assert_eq!(at(&ask, &[1, 3]), "GDitto");
         assert_eq!(at(&ask, &[4]), "GDitto");
-        // What only Google's own page can say is not made up.
-        assert!(at(&ask, &[2, 39]).is_null());
         let mut world = self.world();
         let phones: Vec<Value> = world
             .account

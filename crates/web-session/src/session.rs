@@ -50,15 +50,20 @@ impl Session {
             cookies: Vec::new(),
             browser: login.identity,
         };
-        for mut cookie in login.cookies {
+        session.add(login.cookies, hosts);
+        session
+    }
+
+    /// Takes over what a window holds now, read for `hosts`.
+    pub fn add(&mut self, cookies: Vec<WindowCookie>, hosts: &[&str]) {
+        for mut cookie in cookies {
             // A window may leave out the dot of a domain cookie. One given for
             // a host under its domain can be nothing else.
             if !cookie.domain.starts_with('.') && !hosts.contains(&cookie.domain.as_str()) {
                 cookie.domain = format!(".{}", cookie.domain);
             }
-            session.set(cookie);
+            self.set(cookie);
         }
-        session
     }
 
     pub fn load(dir: &Path) -> Result<Self> {
@@ -93,6 +98,11 @@ impl Session {
             .map(|cookie| format!("{}={}", cookie.name, cookie.value))
             .collect::<Vec<_>>()
             .join("; ")
+    }
+
+    /// All of them, for a browser window of the same login.
+    pub fn cookies(&self) -> &[WindowCookie] {
+        &self.cookies
     }
 
     pub fn has(&self, url: &Url, name: &str) -> bool {

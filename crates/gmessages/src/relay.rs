@@ -15,6 +15,7 @@ use crm_chat_web_session::{Ask, Browser};
 use prost::Message;
 use serde_json::{json, Value};
 
+use crate::check::Proof;
 use crate::crypto;
 use crate::pblite::{self, message};
 use crate::session::{now, Session, NETWORK};
@@ -37,8 +38,9 @@ const PAIRING_KEPT: i64 = 300_000_000;
 pub enum Failed {
     /// The relay does not know this login any more.
     Unknown,
-    /// Google wants a proof only its own web page can give.
-    Proof,
+    /// Google wants the result of the check its own page runs (code 49), and
+    /// had none, or not one it takes. In words, for the person.
+    Proof(String),
     /// Google does not let this account pair.
     NotAllowed,
     /// Anything else, in words.
@@ -49,14 +51,13 @@ impl From<Failed> for Error {
     fn from(failed: Failed) -> Self {
         match failed {
             Failed::Unknown => Error::new("This device is not paired with the phone any more"),
-            Failed::Proof => Error::new(PROOF),
             Failed::NotAllowed => Error::new(NOT_ALLOWED),
-            Failed::Other(why) => Error::new(why),
+            Failed::Proof(why) | Failed::Other(why) => Error::new(why),
         }
     }
 }
 
-const PROOF: &str = "Google wants a proof here that only its own web page can give (code 49), and this app makes none up. Google Messages cannot be used through this Google account here now";
+const PROOF: &str = "Google asked for the result of its own page's check (code 49)";
 const NOT_ALLOWED: &str = "Google does not let this Google account use Messages on a computer. A work or school account, or a child's, may need its administrator or parent";
 
 fn unreachable(error: impl std::fmt::Display) -> Failed {
@@ -336,8 +337,22 @@ impl Relay {
         }
     }
 
-    /// Renews the login, proving with the pairing's key whose it is.
-    pub async fn renew(&self, session: &Session) -> Result<(Vec<u8>, i64), Failed> {
+    /// Renews the login, proving with the pairing's key whose it is. `proof`
+    /// is for a relay that asked for one; it names the computer then, as at
+    /// its registration.
+    pub async fn renew(
+        &self,
+        session: &Session,
+        proof: Option<&Proof>,
+    ) -> Result<(Vec<u8>, i64), Failed> {
+        let about = match proof {
+            Some(proof) => message([
+                (1, json!([3, session.account.device])),
+                (9, json!([])),
+                (39, proof.pblite()),
+            ]),
+            None => message([(9, json!([]))]),
+        };
         let request = new_id();
         let micros = now() * 1000;
         let body = message([
@@ -345,7 +360,7 @@ impl Relay {
             (2, session.browser.pblite()),
             (3, json!(micros.to_string())),
             (4, pblite::bytes(&session.renewal.sign(&request, micros))),
-            (13, message([(9, json!([]))])),
+            (13, about),
             (16, json!(2)),
         ]);
         let answer = self.json("Registration/RegisterRefresh", &body).await?;
@@ -357,9 +372,14 @@ impl Relay {
     }
 
     /// Introduces a computer of the Google account to the relay: the
-    /// account's phones, and with `key` a login of its own. `device` is a
-    /// name this app made up for itself.
-    pub async fn sign_in(&self, device: &str, key: Option<Vec<u8>>) -> Result<SignedIn, Failed> {
+    /// account's phones, and with `key` a login of its own, for which Google
+    /// may want `proof`. `device` is a name this app made up for itself.
+    pub async fn sign_in(
+        &self,
+        device: &str,
+        key: Option<Vec<u8>>,
+        proof: Option<&Proof>,
+    ) -> Result<SignedIn, Failed> {
         let mode = if key.is_some() { Value::Null } else { json!(1) };
         let key = key.map_or(Value::Null, |key| {
             pblite::bytes(&wire::RenewalKey { key }.encode_to_vec())
@@ -371,7 +391,14 @@ impl Relay {
         ]);
         let body = message([
             (1, auth),
-            (2, message([(1, json!([3, device])), (36, key)])),
+            (
+                2,
+                message([
+                    (1, json!([3, device])),
+                    (36, key),
+                    (39, proof.map_or(Value::Null, Proof::pblite)),
+                ]),
+            ),
             (3, mode),
             (4, json!(NETWORK)),
         ]);
@@ -650,7 +677,7 @@ fn google_error(status: StatusCode, body: &[u8]) -> Failed {
         .filter(|detail| pblite::read_text(pblite::at(detail, &[1])).ends_with("TachyonError"))
         .any(|detail| pblite::read_int(pblite::at(detail, &[2, 1])) == 49);
     match pblite::read_int(pblite::at(&said, &[1])) {
-        _ if proof => Failed::Proof,
+        _ if proof => Failed::Proof(PROOF.to_owned()),
         7 => Failed::NotAllowed,
         5 | 16 => Failed::Unknown,
         _ => match status {
@@ -725,7 +752,7 @@ mod tests {
             google_error(StatusCode::from_u16(status).unwrap(), body.as_bytes())
         };
         let proof = r#"[7,"denied",[["type.googleapis.com/x.TachyonError",[49]]]]"#;
-        assert_eq!(said(403, proof), Failed::Proof);
+        assert_eq!(said(403, proof), Failed::Proof(PROOF.to_owned()));
         let other = r#"[7,"denied",[["type.googleapis.com/x.TachyonError",[3]]]]"#;
         assert_eq!(said(403, other), Failed::NotAllowed);
         assert_eq!(said(401, r#"[16,"who?"]"#), Failed::Unknown);

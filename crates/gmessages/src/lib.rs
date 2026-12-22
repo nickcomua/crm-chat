@@ -14,11 +14,13 @@
 //! - `google`: pairing through the Google account. `ukey2`: its handshake.
 //!   `emoji`: what the person compares.
 //! - `people`: contacts, typed numbers, conversations begun, groups, pictures.
+//! - `check`: Google's own check, run in a browser window of the shell's.
 //! - `convert`: the phone's conversations and messages as the kit keeps them.
 //! - `relay`: Google's relay over HTTP. `pblite`: its JSON form of protobuf.
 //! - `crypto`: what only the phone and this app can read.
 //! - `wire`: the messages inside.
 
+mod check;
 mod client;
 mod convert;
 mod crypto;
@@ -37,5 +39,6 @@ mod tests_google;
 mod ukey2;
 mod wire;
 
-pub use client::{accounts, GoogleMessages};
+pub use check::{CheckPage, CheckState, CheckWindow, Checked, CHECK_PAGES};
+pub use client::{accounts, accounts_with, GoogleMessages};
 pub use google::LOGIN_PAGE;
