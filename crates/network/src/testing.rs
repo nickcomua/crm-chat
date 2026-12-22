@@ -14,13 +14,15 @@ use crm_chat_core::{
     Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, BioText, Chat, ChatKind,
     ChatPreview, ChatProfile, CommentThread, Connection, Contact, ContactMatch, CustomEmoji,
     ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, Joined, LinkTarget, LiveEvent,
-    LivePoint, LiveShare, MediaKind, MemberPage, Membership, Message, MessageDetails, NewLocation,
-    NewPoll, Person, PersonAction, PhotoPage, PostPage, Presence, PushAddress, Receipt, Reply,
-    SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem,
-    StickerPack, Story, StoryAuthor, TopicInfo, TopicPage, Translation, Upload,
+    LivePoint, LiveShare, MediaKind, MemberPage, MemberRight, Membership, Message, MessageDetails,
+    NewLocation, NewPoll, Person, PersonAction, PhotoPage, PostPage, Presence, PushAddress,
+    Receipt, Reply, Role, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind,
+    SharedPage, StickerItem, StickerPack, Story, StoryAuthor, TopicInfo, TopicPage, Translation,
+    Upload, WriteRule,
 };
 
 use crate::capabilities::*;
+use crate::groups::*;
 use crate::people::*;
 use crate::{Error, LoginInput, LoginKind, LoginMethod, Network, Result};
 
@@ -366,6 +368,12 @@ impl Network for Everything {
         Some(self)
     }
     fn carrier_text(&self) -> Option<&dyn CarrierTexts> {
+        Some(self)
+    }
+    fn write_rules(&self) -> Option<&dyn WriteRules> {
+        Some(self)
+    }
+    fn moderation(&self) -> Option<&dyn Moderation> {
         Some(self)
     }
     fn bio(&self) -> Option<&dyn OwnBio> {
@@ -1120,6 +1128,26 @@ impl CarrierTexts for Everything {
 #[async_trait]
 impl GroupMembers for Everything {
     async fn group_members(&self, _: &str, _: &str, _: Option<&str>) -> Result<MemberPage> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl WriteRules for Everything {
+    async fn write_rule(&self, _: &str, _: &str) -> Result<WriteRule> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Moderation for Everything {
+    async fn set_role(&self, _: &str, _: &str, _: &str, _: Role) -> Result<()> {
+        Err(no())
+    }
+    async fn set_refused(&self, _: &str, _: &str, _: &[MemberRight]) -> Result<()> {
+        Err(no())
+    }
+    async fn set_slow_mode(&self, _: &str, _: &str, _: i32) -> Result<()> {
         Err(no())
     }
 }

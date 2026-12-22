@@ -150,6 +150,10 @@ pub(crate) const TELEGRAM_ON_TRAIT: &[&str] = &[
     "create_group",
     "leave_group",
     "delete_group",
+    "write_rule",
+    "set_role",
+    "set_refused",
+    "set_slow_mode",
 ];
 
 /// The contract command a `telegram_<command>` of [`TELEGRAM_ON_TRAIT`] is.

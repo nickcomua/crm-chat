@@ -171,6 +171,11 @@ pub const COMMANDS: &[&str] = &[
     "carrier_texts",
     "set_carrier_texts",
     "group_members",
+    // Groups and channels (`crm_chat_network::commands`).
+    "write_rule",
+    "set_role",
+    "set_refused",
+    "set_slow_mode",
     "own_bio",
     "own_bio_now",
     "set_own_bio",

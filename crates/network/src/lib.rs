@@ -64,7 +64,9 @@ use crm_chat_core::{
 
 pub mod browser;
 pub mod capabilities;
+pub mod commands;
 pub mod error;
+mod groups;
 #[cfg(feature = "kept-texts")]
 pub mod kept_texts;
 pub mod login;
@@ -85,6 +87,7 @@ pub mod vocabulary;
 
 pub use capabilities::*;
 pub use error::{Error, Result};
+pub use groups::*;
 pub use login::{
     BrowserIdentity, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, WindowCookie, WindowLogin,
 };
@@ -746,6 +749,16 @@ pub trait Network: MaybeSendSync {
     /// [`GroupMembers`] (`groupMembers`); named apart from its
     /// `group_members` method.
     fn member_lists(&self) -> Option<&dyn GroupMembers> {
+        None
+    }
+
+    /// [`WriteRules`] (`writeRules`).
+    fn write_rules(&self) -> Option<&dyn WriteRules> {
+        None
+    }
+
+    /// [`Moderation`] (`moderation`).
+    fn moderation(&self) -> Option<&dyn Moderation> {
         None
     }
 

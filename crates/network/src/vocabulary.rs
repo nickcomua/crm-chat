@@ -64,6 +64,8 @@
 //! | `ownPhotos` | [`OwnPhotos`](crate::OwnPhotos) | yes |
 //! | `ownBio` | [`OwnBio`](crate::OwnBio) | yes |
 //! | `carrierTexts` | [`CarrierTexts`](crate::CarrierTexts) | yes |
+//! | `writeRules` | [`WriteRules`](crate::WriteRules) | yes |
+//! | `moderation` | [`Moderation`](crate::Moderation) | yes |
 //! | `stories` | [`Stories`](crate::Stories) | yes |
 //! | `posts` | [`Posts`](crate::Posts) | yes |
 //! | `silent` | [`Network::sends_silently`] | yes |
@@ -171,6 +173,8 @@ pub const OWN_PHOTOS: &str = "ownPhotos";
 pub const OWN_BIO: &str = "ownBio";
 pub const GROUP_MEMBERS: &str = "groupMembers";
 pub const CARRIER_TEXTS: &str = "carrierTexts";
+pub const WRITE_RULES: &str = "writeRules";
+pub const MODERATION: &str = "moderation";
 pub const STORIES: &str = "stories";
 pub const POSTS: &str = "posts";
 pub const SILENT: &str = "silent";
@@ -236,7 +240,7 @@ pub const TEST_ONLY: [&str; 9] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 79] = [
+pub const ALL: [&str; 81] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -290,6 +294,8 @@ pub const ALL: [&str; 79] = [
     OWN_BIO,
     GROUP_MEMBERS,
     CARRIER_TEXTS,
+    WRITE_RULES,
+    MODERATION,
     STORIES,
     POSTS,
     SILENT,
@@ -320,7 +326,7 @@ pub const ALL: [&str; 79] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 39] = [
+pub const PAGE_FEATURES: [&str; 41] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -357,6 +363,8 @@ pub const PAGE_FEATURES: [&str; 39] = [
     OWN_BIO,
     GROUP_MEMBERS,
     CARRIER_TEXTS,
+    WRITE_RULES,
+    MODERATION,
     STORIES,
     POSTS,
     RESEND,
@@ -371,7 +379,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 79] = [
+        let pairs: [(&'static str, bool); 81] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -439,6 +447,8 @@ impl Capabilities {
             (OWN_BIO, network.bio().is_some()),
             (GROUP_MEMBERS, network.member_lists().is_some()),
             (CARRIER_TEXTS, network.carrier_text().is_some()),
+            (WRITE_RULES, network.write_rules().is_some()),
+            (MODERATION, network.moderation().is_some()),
             (STORIES, network.story_feed().is_some()),
             (POSTS, network.posts_of().is_some()),
             (SILENT, network.sends_silently()),
