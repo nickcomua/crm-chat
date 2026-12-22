@@ -89,6 +89,7 @@ Feature: Catching up after being offline
 
   Scenario: Reactions made while A was offline show
     Given A sends "react while away" to the chat with B
+    And B receives "react while away"
     And A goes offline
     And B reacts "👍" to "react while away"
     When A comes online
