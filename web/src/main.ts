@@ -1466,7 +1466,9 @@ const storeDraft = (
   $: Component.Step<Model, Message, never>,
 ): Component.Step<Model, Message, never> => {
   const { model } = $
-  if (Option.isNone(model.maybeOpenChatId)) {
+  if (Option.isNone(model.maybeOpenChatId) || Option.isSome(model.editing)) {
+    // While editing the composer holds the message's text, not a draft; the
+    // draft itself was stored when the edit began.
     return $
   }
   const chatId = model.maybeOpenChatId.value
@@ -1504,6 +1506,17 @@ const storeDraft = (
         }),
       )
 }
+
+/** Ends an edit unsaved: the composer has the chat's own draft again. */
+const editLeft = (
+  $: Component.Step<Model, Message, never>,
+): Component.Step<Model, Message, never> =>
+  Option.match($.model.editing, {
+    onNone: () => $,
+    onSome: ({ chatId }) =>
+      $.evolve({ editing: Option.none(), draft: draftFor($.model, chatId) }),
+  })
+
 // Live level bars shown while recording.
 export const RECORDING_BARS = 40
 // Shorter than this is a slip of the finger, as in Telegram.
@@ -5282,9 +5295,8 @@ export const update = AppDef.update({
     }),
   ClosedMessageMenu: $ => $.evolve({ messageMenu: Option.none() }),
   ClickedReply: ($, { chatId, messageId }) =>
-    $.evolve({
+    editLeft($).evolve({
       messageMenu: Option.none(),
-      editing: Option.none(),
       reply: Option.some({ chatId, messageId }),
       composerFocus: asked => asked + 1,
     }),
@@ -5295,9 +5307,8 @@ export const update = AppDef.update({
       onSome: chatId =>
         isServerId(messageId, networkOfChat($.model, chatId)) &&
         Option.isNone($.model.selection)
-          ? $.evolve({
+          ? editLeft($).evolve({
               messageMenu: Option.none(),
-              editing: Option.none(),
               reply: Option.some({ chatId, messageId }),
               composerFocus: asked => asked + 1,
             })
@@ -5318,12 +5329,7 @@ export const update = AppDef.update({
           draft: markdownOf(line.text, line.entities),
         })
   },
-  ClickedCancelEdit: $ =>
-    Option.match($.model.maybeOpenChatId, {
-      onNone: () => $.evolve({ editing: Option.none() }),
-      onSome: chatId =>
-        $.evolve({ editing: Option.none(), draft: draftFor($.model, chatId) }),
-    }),
+  ClickedCancelEdit: $ => editLeft($),
   EditedMessage: ($, { chatId, line }) =>
     loadLineAssets(
       $.evolve({
@@ -6766,6 +6772,7 @@ const typingSubscription = (model: Model) =>
   model.fixturePreview ||
   model.selectedAccountId === '' ||
   Option.isNone(model.maybeOpenChatId) ||
+  Option.isSome(model.editing) ||
   (model.draft.trim() === '' ? '' : model.draft) ===
     draftFor(model, model.maybeOpenChatId.value)
     ? []
