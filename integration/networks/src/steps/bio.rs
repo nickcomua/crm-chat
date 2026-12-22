@@ -6,6 +6,8 @@
 //! scenario's last step. When a step before it fails, the run puts it back
 //! at its end ([`crate::hands::take_down`]).
 
+use std::time::Duration;
+
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use crm_chat_network::{Network, OwnBio};
 
@@ -13,6 +15,9 @@ use super::Args;
 use crate::eventually;
 use crate::sentence::{ChatRef, Side};
 use crate::world::World;
+
+/// How long the other side may show an older bio.
+const OTHER_SIDE: Duration = Duration::from_secs(90);
 
 /// What the steps noted.
 #[derive(Debug, Default)]
@@ -78,7 +83,7 @@ async fn known_before(w: &World, side: Side) -> Result<String> {
         Side::B => (w.b_other.network.as_ref(), &w.b_other.id),
     };
     let own = own(network)?
-        .own_bio(id)
+        .own_bio_now(id)
         .await
         .context("the bio cannot be read, so it is not changed")?
         .text;
@@ -90,14 +95,18 @@ async fn known_before(w: &World, side: Side) -> Result<String> {
         }
     };
     if first {
-        let seen = match side {
-            Side::A => b_sees_of_a(w).await?,
-            Side::B => profile_says(w, &ChatRef::Direct).await?,
-        };
-        ensure!(
+        // The other side may keep an older copy for a while.
+        eventually!(OTHER_SIDE, {
+            let seen = match side {
+                Side::A => b_sees_of_a(w).await?,
+                Side::B => profile_says(w, &ChatRef::Direct).await?,
+            };
+            ensure!(
             seen == own,
             "{side:?}'s bio is not changed: it reads {own:?} there and {seen:?} from the other side"
-        );
+            );
+            Ok(())
+        })?;
     }
     Ok(own)
 }
@@ -115,7 +124,7 @@ async fn write(w: &World, side: Side, text: &str) -> Result<()> {
         answer == text,
         "set {text:?}, and the network answered {answer:?}"
     );
-    let now = bio.own_bio(id).await.map(|bio| bio.text);
+    let now = bio.own_bio_now(id).await.map(|bio| bio.text);
     if !matches!(&now, Ok(now) if now == text) {
         let why = format!("{side:?}'s bio was set to {text:?} and reads {now:?}");
         w.run.up.lock().await.bios_unread = Some(why.clone());
@@ -173,7 +182,7 @@ pub async fn a_told_too_long(w: &mut World, _: Args) -> Result<()> {
 }
 
 pub async fn a_still_has(w: &mut World, a: Args) -> Result<()> {
-    let now = own(w.a.as_ref())?.own_bio(&w.aid).await?.text;
+    let now = own(w.a.as_ref())?.own_bio_now(&w.aid).await?.text;
     ensure!(now == a.text(0), "A's bio is {now:?}");
     Ok(())
 }

@@ -37,7 +37,14 @@ import { trackOf } from './player'
 import { emojiText, richText } from './richText'
 import { PlayRoundVideo, type RoundEvent } from './roundVideo'
 import { withLinks } from './textLinks'
-import { ViewerVideo, type ViewerVideoEvent } from './viewerVideo'
+import {
+  NOTE,
+  NOTE_BUTTON,
+  NOTE_SAVE,
+  NOTE_WORDS,
+  ViewerVideo,
+  type ViewerVideoEvent,
+} from './viewerVideo'
 import { ZoomPhoto } from './viewerZoom'
 import { looping, silent } from './webKitGtk'
 
@@ -1384,6 +1391,8 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
                   width: `min(var(--tg-viewer-w), ${media.width > 0 ? media.width : 960}px)`,
                   aspectRatio: `${media.width > 0 ? media.width : 16} / ${media.height > 0 ? media.height : 9}`,
                 })
+  // It could not be loaded: the same words as for one the player cannot play.
+  const unloaded = media.kind !== 'photo' && failed(model, media.fileId)
   const plainStage = h.div.class(
     'tg-viewer-stage relative z-1 flex max-h-(--tg-viewer-h) max-w-(--tg-viewer-w) items-center justify-center overflow-hidden',
   )
@@ -1450,12 +1459,26 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
       stage.children(
         content,
         full === undefined &&
+          !unloaded &&
           (media.kind !== 'photo' || loading(model, media.fileId))
           ? h.div
               .class(CENTER)
               .children(transfer(model, media.fileId, 'viewer', h))
           : null,
       ),
+      unloaded
+        ? h.div
+            .class(`${NOTE} z-2`)
+            .attrs({ role: 'alert' })
+            .children(
+              h.span.children(NOTE_WORDS),
+              h.button
+                .class(NOTE_BUTTON)
+                .attrs({ type: 'button' })
+                .on('click', save)
+                .children(NOTE_SAVE),
+            )
+        : null,
       index > 0
         ? h.div
             .class(`${VIEWER_SIDE} left-[12px]`)

@@ -4393,8 +4393,19 @@ export const update = AppDef.update({
           })
           .run(...waiting.map(save => SaveFile.make({ url, name: save.name })))
   },
-  FailedFile: ($, { key }) =>
-    $.evolve({ files: files => ({ ...files, [key]: 'failed' }) }),
+  FailedFile: ($, { key }) => {
+    const next = $.evolve({ files: files => ({ ...files, [key]: 'failed' }) })
+    // A Save that waited for the download has nothing to save.
+    const others = $.model.pendingSave.filter(
+      save => fileKey($.model.selectedAccountId, save.fileId) !== key,
+    )
+    return others.length === $.model.pendingSave.length
+      ? next
+      : next.evolve({
+          pendingSave: others,
+          error: 'Could not download the file.',
+        })
+  },
   // A tap loads the full file: a video, a voice note, a document. A failed
   // download is tried again.
   ClickedMedia: ($, { fileId, mime }) => {
@@ -4862,6 +4873,15 @@ export const update = AppDef.update({
       )
     }
     const url = $.model.files[fileKey($.model.selectedAccountId, fileId)]
+    const mime = mediaOfFile($.model, fileId)?.mime
+    // One that did not load is tried again, and saved once it is here.
+    if (url === 'failed' && mime !== undefined) {
+      return retryFiles(
+        $.evolve({ pendingSave: saves => [...saves, { fileId, name }] }),
+        $.model.selectedAccountId,
+        [{ fileId, mime }],
+      )
+    }
     return url === undefined || url === '' || url === 'failed'
       ? $
       : $.run(SaveFile.make({ url, name }))

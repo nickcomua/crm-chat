@@ -1102,6 +1102,7 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
                 .await?,
         ),
         "own_bio" => json(has(n.bio(), v::OWN_BIO)?.own_bio(&a.id()?).await?),
+        "own_bio_now" => json(has(n.bio(), v::OWN_BIO)?.own_bio_now(&a.id()?).await?),
         "set_own_bio" => json(
             has(n.bio(), v::OWN_BIO)?
                 .set_own_bio(&a.id()?, &a.req::<String>("text")?)

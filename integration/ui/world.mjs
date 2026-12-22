@@ -237,7 +237,7 @@ export class World {
   }
 
   async begin() {
-    await rm(this.options.profile, { recursive: true, force: true })
+    await rm(this.options.profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
     await mkdir(this.mockRoot, { recursive: true })
     await this.host.start()
     await this.control.world('reset', this.setup)

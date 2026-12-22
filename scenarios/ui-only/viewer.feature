@@ -91,6 +91,22 @@ Feature: The media viewer
     When A opens B's last video
     Then the viewer says the video doesn't play here, and offers to save it
 
+  Scenario: A video that cannot be loaded says so, and does not load for ever
+    Given B sends a long video with sound
+    And the network has lost the video B sent
+    When A opens B's last video
+    Then the viewer says the video doesn't play here, and offers to save it
+
+  @shell:desktop
+  Scenario: A video that could not be loaded is saved once it can be
+    Given B sends a long video with sound
+    And the network has lost the video B sent
+    When A opens B's last video
+    Then the viewer says the video doesn't play here, and offers to save it
+    When the network has that video again
+    And A clicks the viewer's Save video
+    Then a notice says where it was saved
+
   Scenario: A round video message full screen goes on from where its circle was
     Given B sends a round video message
     And A plays the round video message for 2 seconds

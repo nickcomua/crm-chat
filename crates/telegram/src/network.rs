@@ -781,6 +781,7 @@ capability!(OwnPhotos {
 
 capability!(OwnBio {
     fn own_bio(&self, id: &str) -> BioText;
+    fn own_bio_now(&self, id: &str) -> BioText;
     fn set_own_bio(&self, id: &str, text: &str) -> BioText;
 });
 

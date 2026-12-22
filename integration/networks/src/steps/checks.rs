@@ -1047,6 +1047,9 @@ pub enum Received {
     Album,
 }
 
+/// B's file as A sees it. A GIF is looked for as a video on Instagram alone,
+/// which has no kind of its own for the MP4 a phone's GIF is
+/// (`Network::arrives_as`).
 pub async fn receives(w: &mut World, a: Args, what: Received) -> Result<()> {
     let (kind, n, chat) = match what {
         Received::Kind => (a.kind(0)?, None, a.chat(1)?),

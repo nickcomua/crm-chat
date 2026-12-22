@@ -1429,13 +1429,11 @@ export const fileBytesUrl = async (
   } catch (error) {
     // Past the client's byte limit the desktop and Android apps play the
     // file from the client's copy instead, never holding it in the page.
-    // (`tdfile:` serves Telegram's and Discord's files.)
-    const network = networkOf(id)
-    const big =
-      String(error).includes('FILE_TOO_LARGE') &&
-      (network === 'telegram' || network === 'discord')
-        ? appFileUrl(id, fileId, mime)
-        : undefined
+    // The app finds the account's network itself (`file_on_disk`), so this
+    // is for every network's files.
+    const big = String(error).includes('FILE_TOO_LARGE')
+      ? appFileUrl(id, fileId, mime)
+      : undefined
     if (big === undefined) {
       throw error
     }
