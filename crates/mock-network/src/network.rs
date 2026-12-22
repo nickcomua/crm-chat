@@ -1325,7 +1325,7 @@ impl Network for MockNetwork {
     }
     /// `bio.rs`.
     fn bio(&self) -> Option<&dyn crm_chat_network::OwnBio> {
-        Some(self)
+        self.has(v::OWN_BIO).then_some(self as _)
     }
     fn joining(&self) -> Option<&dyn Joining> {
         self.has(v::JOIN).then_some(self as _)
