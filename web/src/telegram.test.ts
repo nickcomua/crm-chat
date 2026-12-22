@@ -526,17 +526,17 @@ test('the desktop app saves a file to Downloads itself and plays a big one from 
       command: 'telegram_save_file',
       args: { id: 'acct', fileId: 7, name: 'archive.bin' },
     },
+    { command: 'media_server', args: { id: 'acct', fileId: 9 } },
     { command: 'telegram_file', args: { id: 'acct', fileId: 9 } },
-    { command: 'big_files', args: undefined },
   ])
   expect(wasmInvoke).not.toHaveBeenCalled()
 })
 
-test('the Linux app plays a big video from the address it says, and shows a big picture as the others do', async () => {
+test('the Linux app plays a video from the address it says, and shows a big picture as the others do', async () => {
   const { fileUrl } = await import('./telegram')
   Reflect.set(globalThis, '__TAURI_INTERNALS__', {
     invoke: (command: string) =>
-      command === 'big_files'
+      command === 'media_server'
         ? Promise.resolve('http://127.0.0.1:4000/secret')
         : Promise.reject('FILE_TOO_LARGE'),
     convertFileSrc: (path: string, protocol: string) =>

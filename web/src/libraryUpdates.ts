@@ -39,7 +39,7 @@ import {
   songLinkDetails,
 } from './songLinks'
 import { musicType, readTags, smallCover } from './songTags'
-import { desktopFailure, fileUrl, linkSites } from './telegram'
+import { desktopFailure, fileBytesUrl, linkSites } from './telegram'
 import { readBase64 } from './upload'
 
 type Step = Component.Step<Model, Message, never>
@@ -231,7 +231,7 @@ export const KeepMessageSong = Command.make(
       keepFiles(
         [
           async () => {
-            const url = await fileUrl(accountId, fileId, mime)
+            const url = await fileBytesUrl(accountId, fileId, mime)
             try {
               const blob = await (await fetch(url)).blob()
               return new File([blob], fileNameOf(name, mime), { type: mime })

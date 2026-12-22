@@ -1401,21 +1401,14 @@ const opfsFile = async (path: string, mime: string): Promise<Blob> => {
 /**
  * A file at the desktop or Android app's `tdfile:` protocol
  * (desktop/src/files.rs), which serves TDLib's copy on disk a range at a
- * time; undefined outside those apps. The Linux app says another address:
- * its web view plays nothing from `tdfile:` (desktop/src/media_server.rs).
+ * time; undefined outside those apps.
  */
-const appFileUrl = async (
+const appFileUrl = (
   id: string,
   fileId: number,
   mime: string,
-): Promise<string | undefined> => {
+): string | undefined => {
   const file = `${id}/${fileId}/${mime}`
-  const base = /^(audio|video)\//.test(mime)
-    ? await tauriInvoke()?.('big_files').catch(() => undefined)
-    : undefined
-  if (typeof base === 'string') {
-    return `${base}/${encodeURIComponent(file)}`
-  }
   const internals: unknown = Reflect.get(globalThis, '__TAURI_INTERNALS__')
   const convert: unknown = isRecord(internals)
     ? Reflect.get(internals, 'convertFileSrc')
@@ -1425,8 +1418,40 @@ const appFileUrl = async (
     : undefined
 }
 
-/** A file's bytes as an object URL the page can show or play. */
+/**
+ * Where the Linux app's page plays a video or audio file from: the app's own
+ * server on this computer (desktop/src/media_server.rs). Its web view plays
+ * nothing from `tdfile:`, and an object URL past 2 MiB only now and then.
+ * Undefined in the other shells, and for a small file.
+ */
+const servedMediaUrl = async (
+  id: string,
+  fileId: number,
+  mime: string,
+): Promise<string | undefined> => {
+  const tauri = tauriInvoke()
+  if (tauri === undefined || !/^(audio|video)\//.test(mime)) {
+    return undefined
+  }
+  // What went wrong with the file, its bytes say below (`fileBytesUrl`).
+  const base = await tauri('media_server', { id, fileId }).catch(
+    () => undefined,
+  )
+  return typeof base === 'string'
+    ? `${base}/${encodeURIComponent(`${id}/${fileId}/${mime}`)}`
+    : undefined
+}
+
+/** An address the page can show or play a file from. */
 export const fileUrl = async (
+  id: string,
+  fileId: number,
+  mime: string,
+): Promise<string> =>
+  (await servedMediaUrl(id, fileId, mime)) ?? fileBytesUrl(id, fileId, mime)
+
+/** A file's bytes as an object URL, which the page can also read. */
+export const fileBytesUrl = async (
   id: string,
   fileId: number,
   mime: string,
@@ -1452,7 +1477,7 @@ export const fileUrl = async (
     const big =
       String(error).includes('FILE_TOO_LARGE') &&
       (network === 'telegram' || network === 'discord')
-        ? await appFileUrl(id, fileId, mime)
+        ? appFileUrl(id, fileId, mime)
         : undefined
     if (big === undefined) {
       throw error

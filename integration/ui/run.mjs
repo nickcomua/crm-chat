@@ -16,6 +16,7 @@
 //                          settings are chromeFromEnv's (driver.mjs)
 //   CRM_CHAT_DESKTOP_APP, CRM_CHAT_WEBDRIVER, CRM_CHAT_XVFB,
 //   CRM_CHAT_PULSEAUDIO    the desktop shell (driver.mjs)
+//   CRM_CHAT_FFMPEG        makes the player's test clips (clips.mjs)
 //   CRM_CHAT_MOCK_HOST     the mock's standalone host (crm-chat-mock-network)
 //   CRM_CHAT_MOCK_AS       the network the mock poses as (default telegram)
 //   CRM_CHAT_UI_JOBS       scenarios run side by side (default 3)
