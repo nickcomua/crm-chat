@@ -19,7 +19,8 @@ import type { Html } from 'effect/ui/html'
 import * as Commands from './commands'
 import type { Model } from './main'
 import { Message } from './message'
-import { detailRows, lineOf, serverNumber } from './messageInfo'
+import { detailRows, lineOf, serverNumber, shownId } from './messageInfo'
+import { networkOfChat } from './networks'
 import { emojiText } from './richText'
 import { messageDetails } from './telegram'
 
@@ -126,9 +127,10 @@ export const detailsDialog = (model: Model, h: Html.H<Message>) => {
   if (line === undefined) {
     return null
   }
-  const rows = detailRows(line, details, chatId)
+  const network = networkOfChat(model, chatId)
+  const rows = detailRows(line, details, chatId, network)
   const link = details?.link ?? ''
-  const id = details?.messageId ?? serverNumber(line.id)
+  const id = details?.messageId ?? shownId(line.id, network)
   return h.div.class(dialogBackdrop).children(
     h.button
       .class('fixed inset-0 cursor-default border-0 bg-transparent')
