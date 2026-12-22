@@ -44,6 +44,7 @@ Feature: The composer
     Then the composer shows it is replying to B
     And the message field has the focus
 
+  @needs:edit
   Scenario: Leaving a chat in the middle of an edit keeps the chat's own draft
     Given A sends "sent already" to the chat with B
     When A chooses Edit on "sent already"

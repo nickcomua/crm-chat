@@ -18,6 +18,7 @@ Feature: How media shows in the thread
     When B sends a round video message
     Then no pixel at the circle's edge differs by more than 60 from the video's colour
 
+  @needs:photos
   Scenario Outline: A sent <kind> shows at once, with upload progress, then a still
     When A sends a <kind> through the paper clip
     Then A's last <kind> shows at once while uploading
@@ -29,12 +30,18 @@ Feature: How media shows in the thread
       | photo |
       | video |
 
+  Scenario: The attach menu has what the network takes, and nothing else
+    When A opens the attach menu
+    Then the attach menu has photos, a camera, files and music only where the network takes them
+
+  @needs:files
   Scenario: The attach menu's File opens the file picker, several files allowed
     When A opens the attach menu
-    Then the attach menu offers "Photo or video, File, Location, Contact"
+    Then the attach menu offers "File, Location, Contact"
     When A chooses File from the attach menu
     Then the file picker opens, allowing several files
 
+  @needs:photos
   Scenario: Picked files wait with a caption until Send
     When A picks 2 photos and types the caption "from the trip"
     Then the preview shows 2 photos to send
@@ -51,6 +58,7 @@ Feature: How media shows in the thread
     When A presses Send in the preview
     Then A's sent photo shows with the text "from the clipboard"
 
+  @needs:photos
   Scenario: Cancel in the preview sends nothing and keeps the caption
     When A picks 2 photos and types the caption "not yet"
     And A presses Cancel in the preview
@@ -63,6 +71,7 @@ Feature: How media shows in the thread
     Then the attach menu is closed
 
  
+  @needs:photos
   Scenario: A sent GIF shows
     When A sends a GIF through the paper clip
     Then A's last GIF shows

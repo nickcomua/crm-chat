@@ -52,7 +52,8 @@ listed at the end).
    `fn edits(&self) -> Option<&dyn Edits>`. What a network supports comes
    from the types; the page's feature list (`featuresOf` in
    `web/src/networks.ts`, kept by hand today) is generated from them. The
-   mock implements every capability, so the UI half covers every feature.
+   mock implements every capability (as Telegram, "What a pose offers"), so the
+   UI half covers every feature.
 3. **Scenarios are Gherkin `.feature` files** in one folder: plain English
    Given/When/Then. The network half runs them in Rust (cucumber-rs)
    against the trait with two real accounts; the UI half runs them in Node
@@ -808,6 +809,16 @@ beside the first, for what goes from one network to another. Its account is
 `also`, its world is in `also/` in the first one's root, and its control port
 is the next one after the first's. `scenarios/ui-only/sharing.feature` uses
 it (`World.also` in `integration/ui/world.mjs`).
+
+**What a pose offers.** Posing as a network, the mock offers what that
+network's client does and no more: `crates/mock-network/poses.json` has each
+one's capabilities and ways to log in, by their vocabulary names. The desktop's
+test `the_mock_poses_as_the_networks_are` holds every row against the real
+client, and writes the file anew with `CRM_CHAT_WRITE_POSES=1`. What a message
+allows (editing, deleting for everyone or only here) follows the network too
+(`poses.rs`). As Telegram the mock has everything, also what only another
+network has. Run the scenarios as another network with `CRM_CHAT_MOCK_AS=<network>`:
+those needing what it lacks are skipped, and no scenario starts a login there.
 
 Posing as Telegram made two facts of Telegram's page the mock's:
 

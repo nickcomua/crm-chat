@@ -769,6 +769,18 @@ export const uiOnly = [
       return wanted.every(entry => text.includes(entry)) ? true : { seen: text }
     }, `the attach menu offers ${wanted.join(', ')}`)
   }],
+  [/^the attach menu has photos, a camera, files and music only where the network takes them$/u, async w => {
+    const has = await w.world('capabilities', {})
+    const wanted = [
+      ...(has.includes('photos') ? ['Photo or video', 'Camera'] : []),
+      ...(has.includes('files') ? ['File', 'Music'] : []),
+    ].join()
+    await eventually(DEFAULT, async () => {
+      const text = (await w.page.locator('.tg-attach-menu').textContent()) ?? ''
+      const seen = ['Photo or video', 'Camera', 'File', 'Music'].filter(entry => text.includes(entry)).join()
+      return (seen === wanted && text.includes('Location')) || { seen: text, wanted }
+    }, 'the attach menu')
+  }],
   // The music library (web/src/libraryView.ts).
   [/^A opens the music library$/u, async w => {
     // On a phone the open chat covers the list and its menu.

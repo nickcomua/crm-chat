@@ -60,6 +60,7 @@ Feature: The login page and staying logged in
     Then the chat list shows within 15 seconds
     And no login page is shown
 
+  @needs:loginQr @needs:loginPassword
   Scenario: A 2FA account with no stored password says so
     Given A is logged out
     And A's account has a password

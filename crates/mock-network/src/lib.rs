@@ -203,6 +203,7 @@ mod own_photos;
 mod peer;
 pub mod people;
 mod places;
+pub mod poses;
 pub mod samples;
 mod stories;
 mod world;

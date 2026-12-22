@@ -983,7 +983,8 @@ impl State {
         let Some(account) = who.account else {
             return false;
         };
-        (m.from != who.user || self.expired(m))
+        crate::poses::has(self.pose, crm_chat_network::vocabulary::KEPT)
+            && (m.from != who.user || self.expired(m))
             && m.deleted_by.as_deref() != Some(who.user)
             && !self
                 .world
@@ -1214,7 +1215,8 @@ impl State {
             },
             explanation_entities: Vec::new(),
             closed,
-            revocable: !poll.quiz,
+            // As TDLib: only a vote that was cast, while the poll is open.
+            revocable: voted && !poll.quiz && !closed,
             hidden_results: false,
             restricted: String::new(),
             close_date: poll.close_date,
