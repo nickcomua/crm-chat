@@ -182,7 +182,9 @@ pub async fn b_receives_media(w: &mut World, a: Args, how: BMedia) -> Result<()>
         }
         _ => None,
     };
-    let found = eventually!(a.bound(), {
+    // Compared anew until it matches: until A's file arrives, the last one may
+    // be the scenario's before (on Instagram a GIF comes as a video).
+    eventually!(a.bound(), {
         let messages = w.b_messages(&ChatRef::Direct).await?;
         let fresh: Vec<Message> = messages
             .into_iter()
@@ -208,33 +210,39 @@ pub async fn b_receives_media(w: &mut World, a: Args, how: BMedia) -> Result<()>
             }
             _ => fresh.last(),
         };
-        found.cloned().ok_or_else(|| {
+        let found = found.cloned().ok_or_else(|| {
             anyhow!(
                 "B has no fitting {kind:?} from A ({} of the kind)",
                 fresh.len()
             )
-        })
-    })?;
-    if let BMedia::Bytes = how {
-        let sent = w
-            .sent_bytes
-            .get(&(Side::A, kind))
-            .ok_or_else(|| anyhow!("A sent no {kind:?} in this scenario"))?;
-        let media = found.media.ok_or_else(|| anyhow!("no file"))?;
-        if kind == Kind::Music {
-            music_as_sent(&w.run.network, &media)?;
+        })?;
+        if let BMedia::Bytes = how {
+            b_has_the_bytes(w, kind, found).await?;
         }
-        let path = crate::world::within(CONNECT * 5, "B's download", async {
-            Ok(w.b_other
-                .network
-                .file_path(&w.b_other.id, media.file_id)
-                .await?)
-        })
-        .await?;
-        let bytes = tokio::fs::read(&path).await?;
-        crate::files::same_file(w.b_other.network.as_ref(), media.kind, &bytes, sent)
-            .map_err(|error| anyhow!("B's download: {error}"))?;
+        Ok(())
+    })
+}
+
+/// Whether B's copy of a file is what A sent.
+async fn b_has_the_bytes(w: &World, kind: Kind, found: Message) -> Result<()> {
+    let sent = w
+        .sent_bytes
+        .get(&(Side::A, kind))
+        .ok_or_else(|| anyhow!("A sent no {kind:?} in this scenario"))?;
+    let media = found.media.ok_or_else(|| anyhow!("no file"))?;
+    if kind == Kind::Music {
+        music_as_sent(&w.run.network, &media)?;
     }
+    let path = crate::world::within(CONNECT * 5, "B's download", async {
+        Ok(w.b_other
+            .network
+            .file_path(&w.b_other.id, media.file_id)
+            .await?)
+    })
+    .await?;
+    let bytes = tokio::fs::read(&path).await?;
+    crate::files::same_file(w.b_other.network.as_ref(), media.kind, &bytes, sent)
+        .map_err(|error| anyhow!("B's download: {error}"))?;
     Ok(())
 }
 
