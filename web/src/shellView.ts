@@ -7,6 +7,8 @@ import { VirtualList } from 'effect/ui/kit'
 import { accountsWith } from './accountManager'
 import { accountTroubles, emptyListText } from './accountTrouble'
 import { activityLabel } from './activity'
+import { oneRowEach, rowFace, rowGhostReads, sameRow } from './addressBookState'
+import { mergedPeople, networkSwitch } from './addressBookView'
 import { attachButton } from './attachMenu'
 import { buildLabel } from './build'
 import {
@@ -82,8 +84,6 @@ import {
   previewText,
   selectionHeader,
 } from './overlays'
-import { oneRowEach, rowFace, rowGhostReads, sameRow } from './addressBookState'
-import { mergedPeople, networkSwitch } from './addressBookView'
 import { groupAccounts } from './people'
 import { networkSearch } from './peopleView'
 import { sharingBar, sharingList } from './placesView'
@@ -261,7 +261,7 @@ const skeletonClass =
 // A chat row. `chat-row` and `chat-row-selected` mark rows for tests and
 // for the `group/row` variants of what is inside.
 const chatRowBase =
-  'chat-row group/row flex items-center gap-3 rounded-xl px-3 py-[0.5625rem] pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]'
+  'chat-row group/row flex items-center gap-3 rounded-xl px-3 py-[0.5625rem] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-tg-primary pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]'
 
 // A search result row: laid out as a chat row, but not one (no `chat-row`).
 const resultRowBase =
@@ -1271,6 +1271,20 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                   virtualList
                                     .item({ element: h.li.key(chat.id), index })
                                     .class(chatRowClass(selected))
+                                    .attrs({
+                                      tabindex: '0',
+                                      ...(selected
+                                        ? { 'aria-current': 'true' }
+                                        : {}),
+                                    })
+                                    .on(
+                                      'keydown',
+                                      ({ key }) =>
+                                        key === 'Enter'
+                                          ? Message.ClickedChat({ id: chat.id })
+                                          : undefined,
+                                      { preventDefault: true },
+                                    )
                                     .on(
                                       'click',
                                       Message.ClickedChat({ id: chat.id }),

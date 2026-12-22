@@ -175,6 +175,18 @@ const rowOfB = async w => {
 const fieldFocused = w =>
   w.page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Message')
 
+/** Whether the keyboard's focus is in the dialog on top. */
+const focusInDialog = w =>
+  w.page.evaluate(() => document.activeElement?.closest('[role=dialog][aria-modal=true]') != null)
+
+/** Takes the focus from whatever has it. */
+const blurred = w => w.page.evaluate(() => void (document.activeElement instanceof HTMLElement && document.activeElement.blur()))
+
+/** Types on the keyboard, key by key, wherever the focus is. */
+const keyed = async (w, text) => {
+  for (const key of text) await w.page.press(key)
+}
+
 const fieldText = w =>
   w.page.evaluate(() => {
     const field = document.querySelector('[role=textbox][aria-label=Message]')
@@ -372,7 +384,7 @@ export const uiOnly = [
   [/^A chooses Call$/u, async w => w.page.getByRole('button', { name: 'Call', exact: true }).click()],
   [/^A chooses Clear$/u, async w => w.page.getByRole('button', { name: 'Clear', exact: true }).first().click()],
   [
-    /^A chooses (Edit|Reply) on "([^"]*)"$/u,
+    /^A chooses (Edit|Reply|Delete) on "([^"]*)"$/u,
     async (w, a) => {
       const text = a.text(1).replace(/\*\*/g, '')
       const bubble = await sentWith(w, text)
@@ -636,11 +648,29 @@ export const uiOnly = [
     await w.page.locator('.tg-open-chat .tg-message').filter({ hasText: a.text(1) }).last().getByRole('button', { name, exact: true }).click()
   }],
   [/^A opens the chat with B again$/u, async w => w.open(B_ROW)],
+  [/^A types "([^"]*)" with no field focused$/u, async (w, a) => (await blurred(w), keyed(w, a.text(0)))],
+  [/^A types "([^"]*)" on the keyboard$/u, async (w, a) => keyed(w, a.text(0))],
+  [/^A opens the open chat's search$/u, async w => (await w.page.getByRole('button', { name: 'Search', exact: true }).click(), w.page.locator('.tg-chat-search input').waitFor({ timeout: DEFAULT }))],
+  [/^the chat's search field reads "([^"]*)"$/u, async (w, a) => eventually(DEFAULT, async () => (await w.page.evaluate(() => document.querySelector('.tg-chat-search input')?.value)) === a.text(0), `the search field reads ${a.text(0)}`)],
   [/^A chooses the folder "([^"]*)"$/u, async (w, a) => {
     await w.page.getByRole('tab', { name: a.text(0), exact: true }).first().click()
     await w.page.locator(`[role=tab][aria-label="${a.text(0)}"][aria-selected=true]`).waitFor({ timeout: DEFAULT })
   }],
   [/^the chat with B is still open beside the list$/u, async w => stays(2_000, async () => (await w.openTitle()) === w.titleOf(B_ROW), 'the chat stays open')],
+  [/^A opens the chat with B with the Enter key$/u, async w => {
+    const index = await w.rowIndex(B_ROW)
+    await w.page.evaluate(at => document.querySelectorAll('.chat-row')[at]?.focus(), index)
+    if (!(await w.page.evaluate(() => document.activeElement?.matches('.chat-row')))) throw new Error('a chat row takes no focus')
+    await w.page.press('Enter')
+  }],
+  [/^the Delete dialog has the focus$/u, async w => eventually(DEFAULT, () => focusInDialog(w), 'the dialog has the focus')],
+  [/^Tab stays in the dialog$/u, async w => {
+    for (let i = 0; i < 6; i += 1) {
+      await w.page.press('Tab')
+      if (!(await focusInDialog(w))) throw new Error(`Tab number ${i + 1} left the dialog`)
+    }
+  }],
+  [/^the dialog is closed$/u, async w => eventually(DEFAULT, async () => (await w.page.locator('[role=dialog][aria-modal=true]').count()) === 0, 'the dialog closes')],
   [/^the message field has the focus$/u, async w => eventually(DEFAULT, () => fieldFocused(w), 'the field has the focus')],
   [/^the phone's keyboard is open$/u, skipOn(['web', 'desktop'], 'only a phone has a keyboard on screen')],
   [/^the message field is empty$/u, async w => eventually(DEFAULT, async () => (await fieldText(w))?.trim() === '', 'the field is empty')],

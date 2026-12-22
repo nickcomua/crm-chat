@@ -7,11 +7,12 @@
  */
 import * as Option from 'effect/Option'
 import type { View } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
+import { Html } from 'effect/ui/html'
 
 import { accountName, accountsPage } from './accountManager'
 import { SettingsTab } from './accountManagerSchema'
 import { connectionLine } from './accountTrouble'
+import { contactsSettings } from './addressBookView'
 import {
   type BackfillStatus,
   type ChatLine,
@@ -64,7 +65,6 @@ import {
   selectedNetwork,
   takesStickers,
 } from './networks'
-import { contactsSettings } from './addressBookView'
 import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
 import { emojiText, veiled } from './richText'
 import {
@@ -1371,6 +1371,8 @@ export const pinnedBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
     )
 }
 
+export const ChatSearchField = Html.ref('ChatSearchField', 'input')
+
 /** Search in the open chat: the query, where the results are, up and down. */
 export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
   if (model.headerTool !== 'Search') {
@@ -1407,6 +1409,7 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
       senderControl(model, chat, h),
       h.input
         .key('query')
+        .ref(ChatSearchField)
         .class(
           'min-w-0 flex-1 bg-transparent px-2 py-1.5 text-[15px] text-tg-text outline-none placeholder:text-tg-muted pointer-coarse:text-[16px]',
         )

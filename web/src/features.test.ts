@@ -3,6 +3,7 @@ import './main'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import { UiStruct } from 'effect/ui'
+import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { VirtualList } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
@@ -256,6 +257,7 @@ test('the message field keeps its node while bars come and go', () => {
       )
       // In-chat search and the older-page pill come and go above it.
       .click(HtmlLocator.role('button', { name: 'Search' }))
+      .resolve(HtmlCommand.Focus, { found: true })
       .click(HtmlLocator.role('button', { name: 'Search' }))
       .childEmit(VirtualList, 'thread:a:1', {
         _tag: 'Scrolled',

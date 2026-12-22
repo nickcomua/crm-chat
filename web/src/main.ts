@@ -15,7 +15,7 @@ import {
   Subscription,
   UiStruct,
 } from 'effect/ui'
-import { Html, HtmlFiles, HtmlSubscription } from 'effect/ui/html'
+import { Html, HtmlCommand, HtmlFiles, HtmlSubscription } from 'effect/ui/html'
 
 import * as BrowserCrypto from '@effect/platform-browser/BrowserCrypto'
 
@@ -3868,13 +3868,22 @@ export const update = AppDef.update({
       autoDeleteOpen: false,
       menuOpen: false,
     }),
-  ClickedHeaderSearch: $ =>
-    $.evolve({
+  // The search's field takes the focus as it opens.
+  ClickedHeaderSearch: $ => {
+    const next = $.evolve({
       headerTool: tool => (tool === 'Search' ? 'Closed' : 'Search'),
       headerMenuOpen: false,
       autoDeleteOpen: false,
       chatSearch: leftChat.chatSearch,
-    }),
+    })
+    return $.model.headerTool === 'Search'
+      ? next
+      : next.run(
+          HtmlCommand.focus(Overlays.ChatSearchField, () =>
+            Message.CompletedQuietly(),
+          ),
+        )
+  },
   // Calls are not implemented: the button says so.
   ClickedCall: $ =>
     $.evolve({

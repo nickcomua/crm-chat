@@ -39,6 +39,22 @@ Feature: Moving around
     When A chooses the folder "Groups"
     Then the chat with B is still open beside the list
 
+  @shell:desktop @shell:web
+  Scenario: The keyboard opens a chat from the list
+    Given B sends "by keyboard"
+    When A opens the chat with B with the Enter key
+    Then the chat with B is open
+
+  @shell:desktop @shell:web
+  Scenario: A dialog takes the keyboard and gives it back
+    Given B sends "not this one"
+    And A has the chat with B open
+    When A chooses Delete on "not this one"
+    Then the Delete dialog has the focus
+    And Tab stays in the dialog
+    When A presses Escape
+    Then the dialog is closed
+
   Scenario: A found message opens highlighted
     Given A has the chat with B open
     And B sends "find and jump"
