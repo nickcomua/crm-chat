@@ -59,10 +59,13 @@ export const clip = async name => {
     const bytes = await readFile(path)
     if (shape.unknown) {
       // A whole MP4 whose pictures and sound are in formats nothing decodes.
-      for (const known of ['avc1', 'mp4a']) {
+      // Chromium looks past the names, at their settings and at the frames.
+      for (const known of ['avc1', 'avcC', 'mp4a', 'esds']) {
         const at = bytes.lastIndexOf(known)
         bytes.write('zzzz', at, 'latin1')
       }
+      const frames = bytes.indexOf('mdat')
+      bytes.fill(0x5a, frames + 4, frames - 4 + bytes.readUInt32BE(frames - 4))
     }
     return bytes
   } finally {

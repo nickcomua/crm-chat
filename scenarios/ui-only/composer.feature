@@ -17,7 +17,7 @@ Feature: The composer
     When A types "straightaway" with no field focused
     Then the message field reads "straightaway"
 
-  @shell:desktop @shell:web
+  @shell:desktop @shell:web @needs:search
   Scenario: Chat search opens with its field focused
     When A opens the open chat's search
     And A types "found" on the keyboard

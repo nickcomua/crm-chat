@@ -81,7 +81,7 @@ async fn main() -> Result<()> {
         // What the account says about itself, or a chat's bio or description.
         ("bio", []) => {
             let bio = net.bio().ok_or_else(|| anyhow!("no ownBio"))?;
-            println!("{:?}", bio.own_bio(&id).await?.text);
+            println!("{:?}", bio.own_bio_now(&id).await?.text);
         }
         ("bio", [chat]) => {
             let own = match net.profiles() {

@@ -470,7 +470,12 @@ test('details read as AyuGram writes them', () => {
   expect(chatSearchKey(' hi ', undefined)).toBe('hi')
   expect(chatSearchKey('hi', bob)).toBe('user:9\u0000hi')
 
-  const rows = detailRows(line('1048576', 'Question?'), details, 'a:-1002')
+  const rows = detailRows(
+    line('1048576', 'Question?'),
+    details,
+    'a:-1002',
+    'telegram',
+  )
   const value = (label: string) => rows.find(row => row.label === label)
   expect(value('Message ID')).toEqual({
     label: 'Message ID',
@@ -489,6 +494,7 @@ test('details read as AyuGram writes them', () => {
     line('3145728', 'Gone now', { sender: bob, deleted: true }),
     undefined,
     'a:-1002',
+    'telegram',
   )
   expect(kept.map(row => row.label)).toEqual([
     'Sent',
@@ -499,4 +505,16 @@ test('details read as AyuGram writes them', () => {
     'Chat ID',
   ])
   expect(kept.find(row => row.label === 'Message ID')?.value).toBe('3')
+
+  // Another network's message has an id of its own, and is deleted there.
+  const other = detailRows(
+    line('3EB01B97', 'Gone now', { sender: bob, deleted: true }),
+    undefined,
+    'a:-1002',
+    'whatsapp',
+  )
+  expect(other.find(row => row.label === 'Message ID')?.copy).toBe('3EB01B97')
+  expect(other.find(row => row.label === 'Deleted')?.value).toBe(
+    'in WhatsApp · kept here',
+  )
 })

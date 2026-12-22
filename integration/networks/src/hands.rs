@@ -219,7 +219,7 @@ async fn put_back_bios(run: &Run, up: &mut Up, stayed: &mut Vec<(String, String)
         };
         let _ = network.restore().await;
         crate::world::ready(network.as_ref(), id, run.connect).await;
-        let put = match bio.own_bio(id).await {
+        let put = match bio.own_bio_now(id).await {
             Ok(now) if now.text == before => continue,
             Ok(_) => bio.set_own_bio(id, &before).await.map(|_| ()),
             Err(error) => Err(error),

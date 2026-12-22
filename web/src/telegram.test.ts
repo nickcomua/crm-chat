@@ -532,6 +532,39 @@ test('the desktop app saves a file to Downloads itself and plays a big one from 
   expect(wasmInvoke).not.toHaveBeenCalled()
 })
 
+test.each(['whatsapp', 'instagram', 'messenger', 'tiktok', 'discord'] as const)(
+  'a big file of a %s account plays from disk too',
+  async network => {
+    const { beginNetworkLogin, fileUrl } = await import('./telegram')
+    Reflect.set(globalThis, '__TAURI_INTERNALS__', {
+      invoke: (command: string) =>
+        command === 'media_server'
+          ? Promise.resolve(null)
+          : Promise.reject('FILE_TOO_LARGE'),
+      convertFileSrc: (path: string, protocol: string) =>
+        `${protocol}://localhost/${encodeURIComponent(path)}`,
+    })
+    // The page knows an account's network from its login on.
+    await beginNetworkLogin(network, 'other').catch(() => undefined)
+    expect(await fileUrl('other', 9, 'video/mp4')).toBe(
+      'tdfile://localhost/other%2F9%2Fvideo%2Fmp4',
+    )
+  },
+)
+
+test('a file that fails for another reason, or in a page with no app, has no address', async () => {
+  const { fileUrl } = await import('./telegram')
+  const shell = (error: string, app: boolean) =>
+    Reflect.set(globalThis, '__TAURI_INTERNALS__', {
+      invoke: () => Promise.reject(error),
+      ...(app ? { convertFileSrc: () => 'tdfile://localhost/x' } : {}),
+    })
+  shell('No such file', true)
+  await expect(fileUrl('acct', 9, 'video/mp4')).rejects.toBe('No such file')
+  shell('FILE_TOO_LARGE', false)
+  await expect(fileUrl('acct', 9, 'video/mp4')).rejects.toBe('FILE_TOO_LARGE')
+})
+
 test('the Linux app plays a video from the address it says, and shows a big picture as the others do', async () => {
   const { fileUrl } = await import('./telegram')
   Reflect.set(globalThis, '__TAURI_INTERNALS__', {

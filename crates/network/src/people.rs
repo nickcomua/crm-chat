@@ -109,8 +109,16 @@ pub trait OwnPhotos: MaybeSendSync {
 #[cfg_attr(not(target_os = "emscripten"), async_trait)]
 #[cfg_attr(target_os = "emscripten", async_trait(?Send))]
 pub trait OwnBio: MaybeSendSync {
-    /// The bio as the network has it now, and what it takes for a new one.
+    /// The bio, and what the network takes for a new one. It may be a copy
+    /// kept on this device, which shows at once and offline;
+    /// [`BioText::stored`] says so.
     async fn own_bio(&self, id: &str) -> Result<BioText>;
+
+    /// The bio as the network has it now: waits for the network where
+    /// [`own_bio`](Self::own_bio) gives a stored one.
+    async fn own_bio_now(&self, id: &str) -> Result<BioText> {
+        self.own_bio(id).await
+    }
 
     /// Replaces it, or removes it with ""; answers it as it is then. One
     /// that is too long, or that the network refuses, is an error, and the

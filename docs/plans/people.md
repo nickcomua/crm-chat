@@ -67,7 +67,10 @@ a group or channel. Its lines, emoji and links are kept, and a long one shows
 its first lines until "Show more". A profile opened again shows what was last
 heard at once and asks the client, which keeps a network's answer for a while
 where the network is not cheap to ask. The account's own
-(`web/src/ownBio.ts`): Settings → Accounts → "Bio" on an account's row. It
+(`web/src/ownBio.ts`): Settings → Accounts → "Bio" on an account's row. A copy
+kept on this device shows at once (`own_bio`, `stored`), and the network's
+own takes its place when it comes (`own_bio_now`). Only saving waits for the
+network. It
 counts what the network takes; one that is too long cannot be saved, and when
 the network refuses, the panel says why and keeps what was written.
 

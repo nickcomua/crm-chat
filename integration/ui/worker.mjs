@@ -179,7 +179,7 @@ const runScenario = async (scenario, index) => {
     work.catch(() => undefined)
     await Promise.race([world.end(), new Promise(r => setTimeout(r, 20_000))])
     served.stop()
-    if (process.env.CRM_CHAT_UI_KEEP !== '1') await rm(profile, { recursive: true, force: true }).catch(() => undefined)
+    if (process.env.CRM_CHAT_UI_KEEP !== '1') await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined)
   }
   return { id: scenario.id, ...result, ms: Date.now() - started }
 }

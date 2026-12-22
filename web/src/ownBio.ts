@@ -51,6 +51,21 @@ export const LoadOwnBio = Command.make(
     ),
 )
 
+// Offline, or when the network is slow, the stored one just stays.
+export const RefreshOwnBio = Command.make(
+  'RefreshOwnBio',
+  { args: { accountId: Schema.String } },
+  ({ accountId }) =>
+    Effect.tryPromise(async () =>
+      bioText(await accountCall(accountId, 'own_bio_now')),
+    ).pipe(
+      Effect.match({
+        onSuccess: bio => Message.RefreshedOwnBio({ accountId, bio }),
+        onFailure: () => Message.CompletedQuietly(),
+      }),
+    ),
+)
+
 export const SaveOwnBio = Command.make(
   'SaveOwnBio',
   { args: { accountId: Schema.String, text: Schema.String } },
@@ -110,12 +125,29 @@ export const ownBioUpdates = {
           }),
         }).run(LoadOwnBio.make({ accountId }))
   },
-  LoadedOwnBio: ($: Step, { accountId, bio }: Of<'LoadedOwnBio'>): Step =>
-    withPanel($, accountId, panel =>
+  LoadedOwnBio: ($: Step, { accountId, bio }: Of<'LoadedOwnBio'>): Step => {
+    const next = withPanel($, accountId, panel =>
       Option.some(
         // An answer to an earlier opening does not undo what is written.
         panel.status === 'Loading'
           ? { ...panel, status: 'Loaded', saved: bio, text: bio.text }
+          : panel,
+      ),
+    )
+    return bio.stored === true
+      ? next.run(RefreshOwnBio.make({ accountId }))
+      : next
+  },
+  RefreshedOwnBio: ($: Step, { accountId, bio }: Of<'RefreshedOwnBio'>): Step =>
+    withPanel($, accountId, panel =>
+      Option.some(
+        panel.status === 'Loaded'
+          ? {
+              ...panel,
+              saved: bio,
+              // What was written meanwhile stays.
+              text: panel.text === panel.saved.text ? bio.text : panel.text,
+            }
           : panel,
       ),
     ),
