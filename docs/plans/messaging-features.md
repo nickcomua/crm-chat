@@ -546,6 +546,10 @@ A round video message records in a circle over the thread
   video is closed while its first data comes in (`letGo` in
   `mediaOpening.ts` waits for it). Stacks of both: the page's thread waits
   for GStreamer's, which waits for the page's.
+- **Ending a round video or camera recording in the Linux app.** The sound
+  is stopped before the recorder, and closed after it (`recordableSound` in
+  `videoRecorder.ts`). The other way round WebKitGTK now and then froze the
+  app for good: about once in 100 short recordings under load.
 - **A muted video out of view in the Linux app.** WebKitGTK stops its player,
   and freezes the page the same way when the file is just opening: a video
   just sent, about every second time. So a video that only shows a frame is

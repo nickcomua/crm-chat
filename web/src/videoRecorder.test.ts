@@ -31,10 +31,22 @@ test("a frame's middle square is what the circle shows", () => {
   expect(centreSquare(400, 400)).toEqual({ x: 0, y: 0, side: 400 })
 })
 
-test('the Linux app records the microphone through Web Audio, others record it as it is', () => {
+test('the Linux app records the microphone through Web Audio, others record it as it is', async () => {
   const microphone: MediaStreamTrack = Object.create(null)
   const through: MediaStreamTrack = Object.create(null)
-  const close = vi.fn(() => Promise.resolve())
+  const order: Array<string> = []
+  const close = vi.fn(async () => void order.push('closed'))
+  const suspend = vi.fn(async () => void order.push('quiet'))
+  const recorder = () => {
+    const made: { state: RecordingState; stop: () => void } = {
+      state: 'recording',
+      stop: () => {
+        made.state = 'inactive'
+        order.push('stopped')
+      },
+    }
+    return made
+  }
   const connect = vi.fn()
   vi.stubGlobal(
     'MediaStream',
@@ -47,6 +59,7 @@ test('the Linux app records the microphone through Web Audio, others record it a
     class {
       state = 'running'
       close = close
+      suspend = suspend
       resume = () => Promise.resolve()
       createMediaStreamDestination = () => ({
         stream: { getAudioTracks: () => [through] },
@@ -57,7 +70,9 @@ test('the Linux app records the microphone through Web Audio, others record it a
   try {
     const plain = recordableSound([microphone], false)
     expect(plain.tracks).toEqual([microphone])
+    plain.stopRecorder(recorder())
     plain.close()
+    expect(order.splice(0)).toEqual(['stopped'])
     // A camera without a microphone has no sound to pass on.
     expect(recordableSound([], true).tracks).toEqual([])
     expect(connect).not.toHaveBeenCalled()
@@ -66,6 +81,19 @@ test('the Linux app records the microphone through Web Audio, others record it a
     expect(connect).toHaveBeenCalledOnce()
     sound.close()
     expect(close).toHaveBeenCalledOnce()
+    // The sound stops before the recorder, however often that is asked for,
+    // and closes after it.
+    order.length = 0
+    const again = recordableSound([microphone], true)
+    const made = recorder()
+    again.stopRecorder(made)
+    again.stopRecorder(made)
+    again.close()
+    expect(made.state).toBe('recording')
+    await vi.waitFor(() =>
+      expect(order).toEqual(['quiet', 'stopped', 'closed']),
+    )
+    expect(suspend).toHaveBeenCalledOnce()
   } finally {
     vi.unstubAllGlobals()
   }
