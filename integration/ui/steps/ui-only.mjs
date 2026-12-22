@@ -1480,7 +1480,17 @@ export const uiOnly = [
     // The viewer's video has its own controls; else the player bar's.
     const viewer = (await viewerAt(w)) !== null && (a.text(0) === 'Pause' || a.text(0) === 'Play')
     const within = viewer ? viewerControls(w) : w.page.getByRole('region', { name: 'Player' })
-    await within.getByRole('button', { name: new RegExp(`^${q(a.text(0))}`) }).first().click()
+    const button = within.getByRole('button', { name: new RegExp(`^${q(a.text(0))}`) }).first()
+    if (viewer) {
+      // Its controls hide while it plays, until the pointer moves; over them
+      // it keeps them.
+      const box = await button.boundingBox()
+      const mouse = await w.page.pointer('mouse')
+      await mouse.move(box.x + box.width / 2, box.y - 60)
+      await mouse.move(box.x + box.width / 2, box.y + box.height / 2, 3)
+      await mouse.close()
+    }
+    await button.click()
   }],
   [/^A taps the bar's speed$/u, async w => w.page.getByRole('button', { name: /^Playback speed/ }).first().click()],
   [/^it plays faster than 1x$/u, async w => eventually(DEFAULT, async () => {
