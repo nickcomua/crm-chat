@@ -1244,6 +1244,19 @@ impl Accounts {
             .map_err(|error| error.to_string())
     }
 
+    /// What the person can do with a message.
+    pub async fn message_actions(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<core::MessageActions, String> {
+        let live = self.live(id).await?;
+        live.whatsapp
+            .message_actions(local(id, chat_id)?, message_id)
+            .map_err(|error| error.to_string())
+    }
+
     /// Replaces the text of one of this account's messages.
     pub async fn edit_message(
         &self,

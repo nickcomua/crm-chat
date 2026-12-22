@@ -1212,6 +1212,8 @@ mod tests {
             .expect("actions");
         // Without a forward of its own, the shell sends a message again.
         assert!(!bare.can_edit && bare.can_reply);
+        // Reacting is what every network does.
+        assert!(!bare.reactions.is_empty());
         let all = Everything::default()
             .message_actions("b", "b:1", "1")
             .await

@@ -217,19 +217,11 @@ impl Network for Accounts {
 
     async fn message_actions(
         &self,
-        _id: &str,
-        _chat_id: &str,
-        _message_id: &str,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
     ) -> Result<MessageActions> {
-        Ok(MessageActions {
-            can_edit: true,
-            can_delete_for_all: true,
-            can_delete_for_self: true,
-            can_reply: true,
-            can_translate: false,
-            can_pin: false,
-            reactions: Vec::new(),
-        })
+        Ok(Accounts::message_actions(self, id, chat_id, message_id).await?)
     }
 
     async fn set_push_address(&self, id: &str, address: Option<PushAddress>) -> Result<()> {
