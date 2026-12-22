@@ -1658,8 +1658,10 @@ class DesktopShell extends Driver {
                 const onIt = event.composedPath().includes(target.el)
                 if (target.hit === undefined) target.hit = onIt
                 // Let go elsewhere, the element having moved meanwhile: it
-                // has not had the click.
-                else if (event.type === 'click' && !onIt && target.moved()) target.hit = false
+                // has not had the click. A right press has done its work
+                // with the menu it opened: WebKit sends a click after it
+                // too, onto that menu's backdrop.
+                else if (target.left && event.type === 'click' && !onIt && target.moved()) target.hit = false
                 if (event.type === 'click') target.clicked = true
                 if (!target.hit) {
                   event.preventDefault()
@@ -1671,7 +1673,7 @@ class DesktopShell extends Driver {
               }
               globalThis.__crmGuard = guard
             }
-            globalThis.__crmTarget = { el: found.el, hit: undefined, clicked: false, moved: () => found.el.isConnected && box() !== before }
+            globalThis.__crmTarget = { el: found.el, left: ${button === 0}, hit: undefined, clicked: false, moved: () => found.el.isConnected && box() !== before }
             return { x, y }
           })()`,
         ),
