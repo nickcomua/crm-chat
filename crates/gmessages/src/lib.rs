@@ -13,6 +13,7 @@
 //! - `client`: a paired phone: the long poll, requests, updates.
 //! - `google`: pairing through the Google account. `ukey2`: its handshake.
 //!   `emoji`: what the person compares.
+//! - `people`: contacts, typed numbers, conversations begun, groups, pictures.
 //! - `convert`: the phone's conversations and messages as the kit keeps them.
 //! - `relay`: Google's relay over HTTP. `pblite`: its JSON form of protobuf.
 //! - `crypto`: what only the phone and this app can read.
@@ -26,6 +27,7 @@ mod emoji;
 mod fake;
 mod google;
 mod pblite;
+mod people;
 mod relay;
 mod session;
 #[cfg(test)]

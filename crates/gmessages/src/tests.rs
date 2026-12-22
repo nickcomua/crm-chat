@@ -12,7 +12,7 @@ use crm_chat_network::Network;
 
 use crate::client::{GoogleMessages, Pace};
 use crate::crypto;
-use crate::fake::{text, with_ann, Fake};
+use crate::fake::{contact, text, with_ann, Fake, NO_NUMBER};
 use crate::wire::{self, Action};
 
 pub(crate) struct Setup {
@@ -282,34 +282,26 @@ async fn files_go_both_ways_encrypted() {
         assert_eq!(BASE64.decode(file).unwrap(), picture);
     }
 
-    let part = setup
-        .network
-        .upload_part("a", None, 0, &BASE64.encode(b"%PDF a paper"))
-        .await
-        .unwrap();
-    let upload = Upload {
-        kind: MediaKind::Document,
-        part: Some(part),
-        name: "paper.pdf".into(),
-        caption: "read this".into(),
-        data: String::new(),
-        width: 0,
-        height: 0,
-        duration: 0,
-        self_destruct: None,
-        waveform: String::new(),
-        thumbnail: None,
-        title: String::new(),
-        performer: String::new(),
-        reply_to: None,
-        options: SendOptions::default(),
-    };
+    let upload = document(&setup, "read this").await;
     setup.network.send_media("a", "a:7", upload).await.unwrap();
     let asked: Vec<wire::SendMessage> = setup.fake.asked(Action::SendMessage);
-    let parts = &asked[0].payload.as_ref().unwrap().parts;
+    // RCS takes no words with a file: they follow as a message.
+    let [paper, words] = asked.as_slice() else {
+        panic!("{asked:?}")
+    };
+    let parts = &paper.payload.as_ref().unwrap().parts;
+    assert_eq!(parts.len(), 1);
     let file = parts[0].file.as_ref().unwrap();
     assert_eq!((file.format, file.name.as_str()), (25, "paper.pdf"));
-    assert_eq!(parts[1].words.as_ref().unwrap().text, "read this");
+    let parts = &words.payload.as_ref().unwrap().parts;
+    assert_eq!(parts[0].words.as_ref().unwrap().text, "read this");
+    assert_ne!(paper.temporary, words.temporary);
+    let sent = |all: &[Message]| {
+        let sent: Vec<&Message> = all.iter().filter(|m| m.outgoing).collect();
+        sent.iter().all(|m| m.sending.is_none())
+            && sent.iter().map(|m| m.text.as_str()).eq(["", "read this"])
+    };
+    setup.held("7", sent).await;
     let opened = crypto::open_file(&setup.fake.file(&file.id), &file.key).unwrap();
     assert_eq!(opened, b"%PDF a paper");
 }
@@ -515,7 +507,6 @@ async fn who_a_conversation_is_with_is_blocked_and_it_is_deleted_on_the_phone() 
     assert_eq!(ann.phones, ["+15550101"]);
     assert_eq!(ann.actions, [crm_chat_core::PersonAction::Block]);
     assert_eq!(people.person_chat("a", "2").await.unwrap().id, "a:7");
-    assert!(people.find_people("a", "+1555").await.is_err());
 
     let ann = people
         .relate("a", "2", crm_chat_core::PersonAction::Block, "")
@@ -529,11 +520,323 @@ async fn who_a_conversation_is_with_is_blocked_and_it_is_deleted_on_the_phone() 
     assert_eq!(ann.relation, crm_chat_core::Relation::None);
     let asked: Vec<wire::UpdateConversation> = setup.fake.asked(Action::UpdateConversation);
     let codes: Vec<i32> = asked.iter().map(|one| one.action).collect();
-    assert_eq!(codes, [7, 9]);
+    assert_eq!(codes, [7, 2]);
+    assert!(asked[0].block.as_ref().unwrap().yes && asked[1].block.is_none());
+    for one in &asked {
+        let about = one.about.as_ref().unwrap();
+        assert_eq!(about.conversation, "7");
+        assert_eq!(about.number.as_deref(), Some("+15550101"));
+    }
 
     let deletes = setup.network.delete_chats().expect("deleteChat");
     assert!(deletes.delete_chat("a", "a:7", true).await.is_err());
     deletes.delete_chat("a", "a:7", false).await.unwrap();
     let asked: Vec<wire::UpdateConversation> = setup.fake.asked(Action::UpdateConversation);
-    assert_eq!(asked[2].change.as_ref().unwrap().folder, Some(3));
+    assert_eq!((asked[2].action, &asked[2].change), (1, &None));
+    let about = asked[2].about.as_ref().unwrap();
+    assert_eq!(about.number.as_deref(), Some("+15550101"));
+    assert!(setup.network.chat_previews("a").await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn words_under_a_file_go_with_it_by_mms() {
+    let fake = Fake::start().await;
+    fake.have(wire::Conversation {
+        kind: 1,
+        ..with_ann("7")
+    });
+    let setup = Setup::paired(fake).await;
+    let upload = document(&setup, "see").await;
+    setup.network.send_media("a", "a:7", upload).await.unwrap();
+    let asked: Vec<wire::SendMessage> = setup.fake.asked(Action::SendMessage);
+    assert_eq!(asked.len(), 1);
+    let parts = &asked[0].payload.as_ref().unwrap().parts;
+    assert_eq!(parts[1].words.as_ref().unwrap().text, "see");
+}
+
+#[tokio::test]
+async fn a_file_and_its_words_both_wait_for_a_sleeping_phone() {
+    let fake = Fake::start().await;
+    fake.have(with_ann("7"));
+    let setup = Setup::paired(fake).await;
+    let upload = document(&setup, "see").await;
+    setup.fake.sleep(true);
+    setup.network.send_media("a", "a:7", upload).await.unwrap();
+    let all = setup.messages("7").await;
+    assert_eq!(all.len(), 2);
+    let waits = |m: &Message| m.sending == Some(crm_chat_core::Sending::Pending);
+    assert!(all.iter().all(waits), "{all:?}");
+}
+
+#[tokio::test]
+async fn a_chat_is_marked_unread_here_and_on_the_phone() {
+    let fake = Fake::start().await;
+    let ann = wire::Conversation {
+        latest: "m1".into(),
+        at: 1_000_000,
+        ..with_ann("7")
+    };
+    fake.have(ann.clone());
+    fake.had(text("m1", "7", "2", 1000, "hi"));
+    let setup = Setup::paired(fake).await;
+    setup.held("7", |all| all.len() == 1).await;
+    let marked = || async {
+        let rows = setup.network.chat_previews("a").await.unwrap();
+        rows[0].marked_unread
+    };
+    let marks = setup.network.mark_unread().expect("markUnread");
+    marks.set_chat_read("a", "a:7", false).await.unwrap();
+    assert!(marked().await);
+    let asked: Vec<wire::UpdateConversation> = setup.fake.asked(Action::UpdateConversation);
+    assert_eq!(asked[0].action, 14);
+    assert_eq!(asked[0].about.as_ref().unwrap().conversation, "7");
+    marks.set_chat_read("a", "a:7", true).await.unwrap();
+    assert!(!marked().await);
+    let read: Vec<wire::MarkRead> = setup.fake.asked(Action::MarkRead);
+    assert_eq!(read.last().unwrap().message, "m1");
+
+    // Marked on the phone.
+    setup.fake.update(wire::Update {
+        conversations: Some(wire::ChangedConversations {
+            conversations: vec![wire::Conversation {
+                unread: true,
+                marked: 2_000_000,
+                ..ann
+            }],
+        }),
+        ..Default::default()
+    });
+    until("the mark", || async { marked().await.then_some(()) }).await;
+}
+
+/// Three contacts, and a chat with the first.
+async fn with_contacts() -> Setup {
+    let fake = Fake::start().await;
+    let mut ann = with_ann("7");
+    ann.people[1].contact = "c2".into();
+    fake.have(ann);
+    fake.knows(vec![
+        contact("c2", "2", "Ann", "+15550101"),
+        contact("c3", "3", "Bob Baker", "+15550102"),
+        contact("c4", "4", "Cora Ann", "+15550103"),
+    ]);
+    Setup::paired(fake).await
+}
+
+#[tokio::test]
+async fn contacts_are_found_by_name_and_number_and_written_to() {
+    let setup = with_contacts().await;
+    let people = setup.network.people().expect("people");
+    let names = |found: Vec<crm_chat_core::Person>| -> Vec<String> {
+        found.into_iter().map(|one| one.name).collect()
+    };
+    // Both pages of contacts; who begins so comes first.
+    let found = people.find_people("a", "ann").await.unwrap();
+    assert_eq!(found[0].chat_id.as_deref(), Some("a:7"));
+    assert_eq!(names(found), ["Ann", "Cora Ann"]);
+    assert_eq!(
+        setup
+            .fake
+            .asked::<wire::ListContacts>(Action::ListContacts)
+            .len(),
+        2
+    );
+    let found = people.find_people("a", "+1 (555) 01-02").await.unwrap();
+    assert_eq!(names(found), ["Bob Baker"]);
+    assert!(people.find_people("a", "zed").await.unwrap().is_empty());
+    // Held for a while, until the phone says they changed.
+    assert_eq!(
+        setup
+            .fake
+            .asked::<wire::ListContacts>(Action::ListContacts)
+            .len(),
+        2
+    );
+    setup
+        .fake
+        .knows(vec![contact("c5", "5", "Dan", "+15550104")]);
+    setup.fake.update(wire::Update {
+        alert: Some(wire::Alert { kind: 17 }),
+        ..Default::default()
+    });
+    until("the new contact", || async {
+        (people.find_people("a", "dan").await.unwrap().len() == 1).then_some(())
+    })
+    .await;
+
+    // Nothing goes to Dan, and the chat is not listed, until something is said.
+    let chat = people.person_chat("a", "5").await.unwrap().id;
+    assert_eq!(chat, "a:new-1");
+    assert_eq!(people.person_chat("a", "5").await.unwrap().id, chat);
+    assert!(setup
+        .fake
+        .asked::<wire::SendMessage>(Action::SendMessage)
+        .is_empty());
+    assert_eq!(setup.network.chat_previews("a").await.unwrap().len(), 1);
+    setup.say("new-1", "hello", None).await;
+    let rows = setup.network.chat_previews("a").await.unwrap();
+    assert_eq!(
+        (rows[0].id.as_str(), rows[0].title.as_str()),
+        (chat.as_str(), "Dan")
+    );
+}
+
+#[tokio::test]
+async fn a_typed_number_is_written_to() {
+    let setup = with_contacts().await;
+    let people = setup.network.people().expect("people");
+    let found = people.find_people("a", "+1 555 0177").await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].phones, ["+15550177"]);
+    // No conversation, nothing to block.
+    assert!(found[0].actions.is_empty());
+    let chat = people.person_chat("a", &found[0].user).await.unwrap();
+    assert_eq!(chat.id, "a:new-1");
+    let asked: Vec<wire::Converse> = setup.fake.asked(Action::Converse);
+    assert_eq!(asked[0].numbers[0].number, "+15550177");
+    assert_eq!((&asked[0].name, asked[0].rcs_group), (&None, None));
+
+    let user = format!("tel:{NO_NUMBER}");
+    let why = people.person_chat("a", &user).await.unwrap_err();
+    assert!(why.text().contains("Check the number"), "{why}");
+}
+
+#[tokio::test]
+async fn a_deleted_chat_opens_anew_for_the_same_person() {
+    let setup = with_contacts().await;
+    let deletes = setup.network.delete_chats().expect("deleteChat");
+    deletes.delete_chat("a", "a:7", false).await.unwrap();
+    let people = setup.network.people().expect("people");
+    assert_eq!(people.person("a", "2").await.unwrap().chat_id, None);
+    assert_eq!(people.person_chat("a", "2").await.unwrap().id, "a:7");
+    setup.say("7", "again", None).await;
+    assert_eq!(setup.network.chat_previews("a").await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_blocked_person_is_not_written_to() {
+    let setup = with_contacts().await;
+    let people = setup.network.people().expect("people");
+    let block = crm_chat_core::PersonAction::Block;
+    people.relate("a", "2", block, "").await.unwrap();
+    let why = people.person_chat("a", "2").await.unwrap_err();
+    assert!(why.text().contains("Unblock"), "{why}");
+}
+
+#[tokio::test]
+async fn an_rcs_group_is_made_left_and_deleted() {
+    let setup = with_contacts().await;
+    setup.fake.rcs_groups();
+    let groups = setup.network.group_admin().expect("groups");
+    let of = |users: &[&str]| -> Vec<String> { users.iter().map(|u| (*u).to_owned()).collect() };
+    assert!(groups.create_group("a", "Two", &of(&["2"])).await.is_err());
+    for title in ["Walks", "More walks"] {
+        let made = groups
+            .create_group("a", title, &of(&["2", "3"]))
+            .await
+            .unwrap();
+        assert_eq!(made.title, title);
+    }
+    // Asked for as an RCS group only once the phone says it would be one.
+    let asked: Vec<wire::Converse> = setup.fake.asked(Action::Converse);
+    let kinds: Vec<Option<bool>> = asked.iter().map(|one| one.rcs_group).collect();
+    assert_eq!(kinds, [None, Some(true), None, Some(true)]);
+    let ids = |rows: Vec<crm_chat_core::ChatPreview>| -> Vec<String> {
+        let mut ids: Vec<String> = rows.into_iter().map(|row| row.id).collect();
+        ids.sort();
+        ids
+    };
+    let rows = setup.network.chat_previews("a").await.unwrap();
+    assert_eq!(ids(rows), ["a:7", "a:new-1", "a:new-2"]);
+
+    groups.leave_group("a", "a:new-1").await.unwrap();
+    // Deleting it leaves it first.
+    let deletes = setup.network.delete_chats().expect("deleteChat");
+    deletes.delete_chat("a", "a:new-2", false).await.unwrap();
+    let left: Vec<wire::LeaveGroup> = setup.fake.asked(Action::LeaveGroup);
+    let left: Vec<&str> = left.iter().map(|one| one.conversation.as_str()).collect();
+    assert_eq!(left, ["new-1", "new-2"]);
+    let deleted: Vec<wire::UpdateConversation> = setup.fake.asked(Action::UpdateConversation);
+    assert_eq!((deleted.len(), deleted[0].action), (1, 1));
+    assert_eq!(deleted[0].about.as_ref().unwrap().number, None);
+    let rows = setup.network.chat_previews("a").await.unwrap();
+    assert_eq!(ids(rows), ["a:7"]);
+}
+
+#[tokio::test]
+async fn nobody_leaves_an_mms_group() {
+    let setup = with_contacts().await;
+    let groups = setup.network.group_admin().expect("groups");
+    let members = ["3".to_owned(), "4".to_owned()];
+    let made = groups.create_group("a", "Trip", &members).await.unwrap();
+    let why = groups.leave_group("a", &made.id).await.unwrap_err();
+    assert!(why.text().contains("MMS"), "{why}");
+    let deletes = setup.network.delete_chats().expect("deleteChat");
+    deletes.delete_chat("a", &made.id, false).await.unwrap();
+    assert!(setup
+        .fake
+        .asked::<wire::LeaveGroup>(Action::LeaveGroup)
+        .is_empty());
+}
+
+#[tokio::test]
+async fn contacts_pictures_are_shown_with_their_chats_and_large() {
+    let fake = Fake::start().await;
+    let mut ann = with_ann("7");
+    ann.people[1].contact = "c2".into();
+    ann.latest = "m1".into();
+    ann.at = 1_000_000;
+    fake.have(ann);
+    fake.had(text("m1", "7", "2", 1000, "hi"));
+    fake.knows(vec![
+        contact("c2", "2", "Ann", "+15550101"),
+        contact("c3", "3", "Bob", "+15550102"),
+    ]);
+    let picture = b"\xff\xd8\xff a face";
+    fake.has_face("2", picture);
+    // Of someone never written to, the phone has only the contact's.
+    fake.has_face("c3", picture);
+    let setup = Setup::paired(fake).await;
+    let photo = until("Ann's picture", || async {
+        setup.network.chat_previews("a").await.ok()?[0].photo
+    })
+    .await;
+    let file = setup.network.file("a", photo).await.unwrap();
+    assert_eq!(BASE64.decode(file).unwrap(), picture);
+
+    let photos = setup.network.photos_of().expect("photos");
+    for (user, by_contact) in [("2", 0), ("3", 1)] {
+        let page = photos.profile_photos("a", user, None).await.unwrap();
+        assert_eq!((page.photos.len(), page.next), (1, None));
+        let asked = setup.fake.asked::<wire::WantedFaces>(Action::ContactFaces);
+        assert_eq!(asked.len(), by_contact);
+    }
+    let people = setup.network.people().expect("people");
+    assert!(people.person("a", "2").await.unwrap().photo.is_some());
+}
+
+/// A paper to send, with words under it.
+async fn document(setup: &Setup, caption: &str) -> Upload {
+    let part = setup
+        .network
+        .upload_part("a", None, 0, &BASE64.encode(b"%PDF a paper"))
+        .await
+        .unwrap();
+    Upload {
+        kind: MediaKind::Document,
+        part: Some(part),
+        name: "paper.pdf".into(),
+        caption: caption.into(),
+        data: String::new(),
+        width: 0,
+        height: 0,
+        duration: 0,
+        self_destruct: None,
+        waveform: String::new(),
+        thumbnail: None,
+        title: String::new(),
+        performer: String::new(),
+        reply_to: None,
+        options: SendOptions::default(),
+    }
 }
