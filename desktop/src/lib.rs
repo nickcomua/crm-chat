@@ -1408,7 +1408,7 @@ pub fn run() {
                     ]
                     .into_iter()
                     .chain(trait_login::PAGES)
-                    .chain([&google_check::PAGE])
+                    .chain([&google_check::PAGE, &google_check::FOR_PERSON])
                     {
                         if login.owns(webview.label()) {
                             return login.loads(url);

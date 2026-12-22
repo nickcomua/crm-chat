@@ -11,10 +11,10 @@ use crm_chat_network::{
     async_trait, BrowserIdentity, LoginKind, LoginMethod, WindowCookie, WindowLogin,
 };
 
-use crate::check::{CheckPage, CheckWindow, Checked};
+use crate::check::{CheckPage, CheckWindow, Checked, NoCheck};
 use crate::fake::{text, with_ann, Fake, OLD_PHONE, PHONE};
 use crate::profile::login_profile;
-use crate::self_test::self_test_at;
+use crate::self_test::{self_test_at, Try};
 use crate::session::{now, COOKIES, FILE};
 use crate::tests::{network, until, Setup};
 
@@ -445,12 +445,12 @@ async fn logging_in_again_renews_the_account_and_keeps_its_chats() {
 
 /// A browser window whose check answers `says`.
 struct Window {
-    says: Result<serde_json::Value, String>,
+    says: Result<serde_json::Value, NoCheck>,
     asked: Mutex<Vec<CheckPage>>,
 }
 
 impl Window {
-    fn new(says: Result<serde_json::Value, String>) -> Arc<Self> {
+    fn new(says: Result<serde_json::Value, NoCheck>) -> Arc<Self> {
         Arc::new(Self {
             says,
             asked: Mutex::default(),
@@ -470,7 +470,8 @@ impl Window {
 
 #[async_trait]
 impl CheckWindow for Window {
-    async fn check(&self, page: CheckPage) -> Result<Checked, String> {
+    async fn check(&self, page: CheckPage) -> Result<Checked, NoCheck> {
+        let on = page.pages()[0];
         self.asked.lock().unwrap().push(page);
         let state = serde_json::from_value(self.says.clone()?).unwrap();
         let window = window("", &[]);
@@ -478,6 +479,7 @@ impl CheckWindow for Window {
             state,
             cookies: window.cookies,
             identity: window.identity,
+            page: on,
         })
     }
 }
@@ -496,12 +498,14 @@ async fn the_checks_result_goes_with_the_registration_once() {
     assert_eq!(asked.len(), 1);
     let page = &asked[0];
     assert!(page.script.contains("selfId"));
+    assert!(page.person, "a login has somebody at the screen");
+    assert!(page.pages()[0].ends_with("/web/"));
     assert!(page.cookies.iter().any(|cookie| cookie.name == "SAPISID"));
 }
 
 #[tokio::test]
 async fn code_49_ends_a_login_once_and_for_all_and_leaves_nothing() {
-    let failing = || Window::new(Err("the page did not open".to_owned()));
+    let failing = || Window::new(Err("the page did not open".into()));
     let odd = || {
         Window::new(Ok(
             serde_json::json!({ "state": "failed", "why": "the check did not load" }),
@@ -545,7 +549,7 @@ fn window_login(setup: &Setup) -> WindowLogin {
 
 #[tokio::test]
 async fn a_check_that_does_not_run_stops_no_login_google_lets_through() {
-    let window = Window::new(Err("no window".to_owned()));
+    let window = Window::new(Err("no window".into()));
     let setup = Setup::with(Fake::start().await, window);
     setup.log_in("a").await;
     assert_eq!(setup.fake.proofs(), [serde_json::Value::Null]);
@@ -582,6 +586,35 @@ async fn a_renewal_carries_the_checks_result_once_it_is_asked_for() {
         let asked = window.asked();
         assert_eq!(asked.len(), 2);
         assert!(asked[1].script.contains("messages-web-"));
+        // Nobody is asked to click for it, nor led to where Google's page
+        // might begin a pairing.
+        assert!(!asked[1].person);
+        assert!(!asked[1].pages().contains(&asked[0].pages()[0]));
+    }
+}
+
+#[tokio::test]
+async fn without_the_persons_click_or_a_login_there_nothing_is_registered() {
+    let closed = || Err(NoCheck::Person("its window was closed".to_owned()));
+    let nobody = || {
+        Ok(serde_json::json!({
+            "state": "failed", "step": "account", "why": "nobody is logged in there",
+        }))
+    };
+    for (says, word) in [(closed(), "was closed"), (nobody(), "nobody is logged in")] {
+        for keeps in [true, false] {
+            let setup = Setup::with(Fake::start().await, Window::new(says.clone()));
+            let profile = keeps.then(|| kept_window(&setup, "a"));
+            setup.window_done("a").await;
+            let why = setup.fails("a").await;
+            assert!(
+                why.contains(word) && why.contains("Nothing was registered"),
+                "{why}"
+            );
+            assert!(setup.fake.proofs().is_empty(), "the relay was not asked");
+            assert_eq!(setup.fake.logged_out(), usize::from(!keeps));
+            assert!(profile.is_none_or(|profile| profile.join(COOKIES).exists()));
+        }
     }
 }
 
@@ -659,7 +692,7 @@ async fn a_renewal_runs_the_check_in_the_accounts_browser() {
 }
 
 #[tokio::test]
-async fn a_kept_login_is_tried_without_the_person() {
+async fn a_kept_login_is_tried_by_hand() {
     let failing = |step: &str| {
         Window::new(Ok(serde_json::json!({
             "state": "failed", "step": step, "why": "somebody@example.org said no",
@@ -667,7 +700,7 @@ async fn a_kept_login_is_tried_without_the_person() {
     };
     let setup = Setup::with(Fake::start().await, Window::proves());
     let hosts = setup.fake.hosts();
-    let nothing = self_test_at(&hosts, &setup.root, Window::proves(), false).await;
+    let nothing = self_test_at(&hosts, &setup.root, Window::proves(), Try::default()).await;
     assert_eq!(nothing.to_string(), "FAIL code=none stage=no-kept-login");
 
     setup.fake.wants_proof(false);
@@ -675,32 +708,45 @@ async fn a_kept_login_is_tried_without_the_person() {
     setup.window_done("a").await;
     setup.fails("a").await;
     let asked = setup.fake.proofs().len();
-    for (window, takes, mint_only, said) in [
+    for (window, takes, mint_only, person, said) in [
         (
             Window::proves(),
+            false,
             false,
             false,
             "FAIL code=49 stage=registration",
         ),
         (
+            failing("load"),
+            true,
+            false,
+            false,
+            "FAIL code=49 stage=registration check=load",
+        ),
+        // The relay is not asked without a login there.
+        (
             failing("account"),
             true,
             false,
-            "FAIL code=49 stage=registration check=account",
+            false,
+            "FAIL code=none stage=check check=account",
         ),
         // Only a word this crate knows is passed on.
         (
             failing("somebody@example.org"),
             true,
             true,
+            false,
             "FAIL code=none stage=check check=window",
         ),
-        (Window::proves(), true, true, "PASS"),
-        (Window::proves(), true, false, "PASS"),
+        (Window::proves(), true, true, false, "PASS page=/web/config"),
+        (Window::proves(), true, false, true, "PASS page=/web/"),
     ] {
         setup.fake.wants_proof(takes);
-        let outcome = self_test_at(&hosts, &setup.root, window, mint_only).await;
+        let how = Try { person, mint_only };
+        let outcome = self_test_at(&hosts, &setup.root, window.clone(), how).await;
         assert_eq!(outcome.to_string(), said);
+        assert_eq!(window.asked()[0].person, person);
     }
     assert_eq!(
         setup.fake.proofs().len(),

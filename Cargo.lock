@@ -1220,6 +1220,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.3.4",
  "gtk",
+ "javascriptcore-rs",
  "jni 0.21.1",
  "ksni",
  "serde",

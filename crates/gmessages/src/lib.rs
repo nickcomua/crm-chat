@@ -43,8 +43,8 @@ mod tests_google;
 mod ukey2;
 mod wire;
 
-pub use check::{CheckPage, CheckState, CheckWindow, Checked, CHECK_PAGES};
+pub use check::{CheckPage, CheckState, CheckWindow, Checked, NoCheck, CHECK_LISTENER};
 pub use client::{accounts, accounts_with, GoogleMessages};
 pub use google::{ARRIVAL, LOGIN_PAGE};
 pub use profile::login_profile;
-pub use self_test::{self_test, Outcome};
+pub use self_test::{self_test, Outcome, Try};

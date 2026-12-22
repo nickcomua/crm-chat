@@ -1,8 +1,9 @@
 //! Google's check in the app's own windows, against a made-up Google: a proxy
 //! on this machine that answers for Google's hosts, so that addresses, sites
-//! and cookies are as they are at Google. Nothing leaves the machine.
+//! and cookies are as they are at Google. Nothing leaves the machine. Its
+//! person is the test's: only this Google is ever clicked at by a program.
 //!
-//! Needs a display, openssl and glib-networking, and is best given no
+//! Needs a display, openssl, xdotool and glib-networking, and is best given no
 //! network at all (`unshare -Urn`, with `lo` up):
 //! `WEBKIT_DISABLE_COMPOSITING_MODE=1 xvfb-run cargo test -p crm-chat-desktop
 //! -- --ignored made_up_google`.
@@ -14,7 +15,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use gtk::gio;
 use gtk::prelude::*;
 use serde_json::{json, Value};
-use tauri::{WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 use webkit2gtk::{
     NetworkProxyMode, NetworkProxySettings, TLSErrorsPolicy, WebViewExt, WebsiteDataManagerExt,
 };
@@ -23,9 +24,14 @@ use super::*;
 use crate::login_browser::tests::certificate;
 
 /// The check of the made-up Google: says what the page can see of its
-/// browser, and gives a result.
+/// browser and of the person, as it begins and as it is asked for a result,
+/// and gives one.
 const CHECK: &str = "window.madeUp = { a(program, done) {
-  const seen = {
+  const clicks = [];
+  addEventListener('click', (event) => clicks.push(event.isTrusted), true);
+  const say = (when) => fetch('/seen', { method: 'POST', body: JSON.stringify({
+    when, on: location.pathname, clicks,
+    active: [navigator.userActivation.hasBeenActive, navigator.userActivation.isActive],
     agent: navigator.userAgent, vendor: navigator.vendor, platform: navigator.platform,
     webdriver: navigator.webdriver, languages: navigator.languages,
     hints: 'userAgentData' in navigator, chrome: 'chrome' in window,
@@ -33,9 +39,11 @@ const CHECK: &str = "window.madeUp = { a(program, done) {
     state: document.visibilityState, focus: document.hasFocus(),
     inner: [innerWidth, innerHeight], outer: [outerWidth, outerHeight],
     screen: [screen.width, screen.height],
-  };
-  fetch('/seen', { method: 'POST', body: JSON.stringify(seen) }).then(() =>
-    done((out, [about]) => out(about.selfId.length === 64 && about.salt.length === 64 ? 'made-up' : '')));
+  }) });
+  say('start').then(() => done(async (out, [about]) => {
+    await say('result');
+    out(about.selfId.length === 64 && about.salt.length === 64 ? 'made-up' : '');
+  }));
 } };";
 
 /// What came for messages.google.com's settings: the headers, and what the
@@ -44,6 +52,8 @@ const CHECK: &str = "window.madeUp = { a(program, done) {
 struct Seen {
     settings: Vec<String>,
     page: Vec<Value>,
+    /// The check comes as text, and not as its address.
+    inline: bool,
 }
 
 /// Answers `(type, more headers, body)`.
@@ -76,15 +86,13 @@ fn google(host: &str, ask: &str, head: &str, body: &str, seen: &Mutex<Seen>) -> 
             json(json!([]))
         }
         ("waa-pa.googleapis.com", _) => {
-            let place = "//www.google.com/js/check.js";
-            let mut said = json(json!([[
-                null,
-                null,
-                [null, null, null, place],
-                null,
-                "p",
-                "madeUp"
-            ]]));
+            let (text, place) = if seen.inline {
+                (json!([null, null, null, null, null, CHECK]), Value::Null)
+            } else {
+                let place = "//www.google.com/js/check.js";
+                (Value::Null, json!([null, null, null, place]))
+            };
+            let mut said = json(json!([[null, text, place, null, "p", "madeUp"]]));
             "Access-Control-Allow-Origin: https://messages.google.com\r\n\
              Access-Control-Allow-Headers: content-type,x-goog-api-key,x-user-agent\r\n"
                 .clone_into(&mut said[1]);
@@ -237,12 +245,92 @@ fn names(window: &LoginWindow, site: &str) -> Vec<String> {
     names
 }
 
+/// Runs the check in the login kept in `root`, and asks no relay.
+fn tried(root: &Path, person: bool) -> std::thread::JoinHandle<String> {
+    let (root, mint_only) = (root.to_owned(), true);
+    std::thread::spawn(move || {
+        let how = crm_chat_gmessages::Try { person, mint_only };
+        let tried = crm_chat_gmessages::self_test(&root, Arc::new(Windows), how);
+        tauri::async_runtime::block_on(tried).to_string()
+    })
+}
+
+/// Waits for the check to say something more.
+fn news(seen: &Mutex<Seen>, after: usize) -> Value {
+    for _ in 0..300 {
+        if let Some(said) = seen.lock().expect("what was seen").page.get(after) {
+            return said.clone();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    panic!("the check said nothing more than {after} times");
+}
+
+/// The made-up person clicks in the page, with the mouse, in the window whose
+/// title says so.
+fn click() {
+    let clicked = std::process::Command::new("xdotool")
+        .args(["search", "--name", &format!("^{}$", FOR_PERSON.title)])
+        .args(["mousemove", "--window", "%1", "200", "400", "click", "1"])
+        .status()
+        .expect("xdotool on the PATH");
+    assert!(clicked.success(), "no window asks for a click");
+}
+
+/// The check of a login with its person there.
+fn with_a_person(app: &tauri::AppHandle, root: &Path, profile: &Path, seen: &Mutex<Seen>) {
+    let page = &crate::trait_login::GOOGLE_MESSAGES;
+    let kept = Kept {
+        profile: profile.to_owned(),
+        without: &[],
+    };
+    page.open_kept(app, "p", None, Some(kept)).expect("opens");
+    let login = LoginWindow::get(app, page, "p")
+        .expect("asks")
+        .expect("is there");
+    // As a login is read: this counts as a gesture on its own page.
+    while crate::messenger_login::browser(&login)
+        .expect("asks")
+        .is_none()
+    {}
+    hold(profile, "p");
+    let before = seen.lock().expect("what was seen").page.len();
+    let check = tried(root, true);
+    let start = news(seen, before);
+    assert_eq!(
+        (&start["when"], &start["on"]),
+        (&json!("start"), &json!("/web/"))
+    );
+    std::thread::sleep(Duration::from_secs(3));
+    // In the login's own window, and nothing made while nobody clicked.
+    let windows = app.webview_windows();
+    assert!(!windows.keys().any(|label| FOR_PERSON.owns(label)));
+    assert_eq!(seen.lock().expect("what was seen").page.len(), before + 1);
+    assert!(!check.is_finished());
+    // Nor by the app's own doing.
+    assert_eq!(start["active"], json!([false, false]));
+    assert!(windows.contains_key("googlemessages-login-p"));
+    click();
+    let result = news(seen, before + 1);
+    assert_eq!(result["when"], "result");
+    assert_eq!(result["clicks"], json!([true]));
+    assert_eq!(result["active"], json!([true, true]));
+    assert_eq!(check.join().expect("ends"), "PASS page=/web/");
+    assert!(LoginWindow::get(app, page, "p").expect("asks").is_none());
+
+    // The login's window is gone: one of its own, which the person closes.
+    let check = tried(root, true);
+    news(seen, before + 2);
+    let windows = app.webview_windows();
+    let window = windows.iter().find(|(label, _)| FOR_PERSON.owns(label));
+    window.expect("its window").1.destroy().expect("closes");
+    let said = check.join().expect("ends");
+    assert_eq!(said, "FAIL code=none stage=check check=person");
+}
+
 fn steps(app: &tauri::AppHandle, root: &Path, port: u16, seen: &Mutex<Seen>) {
     start(app);
-    let check = |root: &Path| {
-        let tried = crm_chat_gmessages::self_test(root, Arc::new(Windows), true);
-        tauri::async_runtime::block_on(tried).to_string()
-    };
+    let check = |root: &Path| tried(root, false).join().expect("ends");
     let osid = ("OSID", "messages.google.com");
 
     // The owner's login of 2026-12-22: Tauri's own way leaves the cookies of
@@ -263,10 +351,21 @@ fn steps(app: &tauri::AppHandle, root: &Path, port: u16, seen: &Mutex<Seen>) {
     let whole = root.join("whole");
     let profile = kept(&whole, "a", &[("SID", ".google.com"), osid]);
     lead(app, &profile, port);
-    assert_eq!(check(&whole), "PASS");
+    assert_eq!(check(&whole), "PASS page=/web/config");
     // The browser itself is still logged in, without being told.
     write(&profile, &[]);
-    assert_eq!(check(&whole), "PASS");
+    seen.lock().expect("what was seen").inline = true;
+    assert_eq!(check(&whole), "PASS page=/web/config");
+    {
+        // Nobody was there, and the check is not told otherwise.
+        let seen = seen.lock().expect("what was seen");
+        assert_eq!(seen.page.len(), 4);
+        for page in &seen.page {
+            assert_eq!(page["active"], json!([false, false]));
+            assert_eq!(page["clicks"], json!([]));
+        }
+    }
+    with_a_person(app, &whole, &profile, seen);
     // On disk, for the next start of the app.
     let file = std::fs::read_to_string(profile.join("cookies")).expect("its cookies");
     assert!(file.contains("SID") && file.contains("OSID"));

@@ -63,8 +63,7 @@ impl LoginPage {
     /// turns some embedded browsers away, and this one says what it is.
     #[cfg(any(target_os = "android", test))]
     pub(crate) fn asks_for_desktop_site(&self) -> bool {
-        self.label != crate::trait_login::GOOGLE_MESSAGES.label
-            && self.label != crate::google_check::PAGE.label
+        !self.label.starts_with("googlemessages-")
     }
 
     /// Whether somebody has something to do in the window: one that only
@@ -206,6 +205,9 @@ mod shell {
     #[derive(Clone)]
     pub(crate) struct LoginWindow(WebviewWindow);
 
+    #[cfg(target_os = "linux")]
+    const NO_COOKIES: &str = "the window did not take its cookies";
+
     /// Nothing to set up on the desktop.
     pub(crate) fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
         tauri::plugin::Builder::new("login-window").build()
@@ -274,9 +276,7 @@ mod shell {
                         });
                     })
                     .map_err(text)?;
-                hears
-                    .recv_timeout(ANSWER_WAIT)
-                    .map_err(|_| "the window did not take its cookies".to_owned())?
+                hears.recv_timeout(ANSWER_WAIT).map_err(|_| NO_COOKIES)?
             }
             #[cfg(not(target_os = "linux"))]
             {
@@ -288,6 +288,67 @@ mod shell {
                 }
                 Ok(())
             }
+        }
+
+        /// Brings an open window's browser up to these cookies.
+        #[cfg(target_os = "linux")]
+        pub(crate) fn take_cookies(&self, cookies: Vec<WindowCookie>) -> Result<(), String> {
+            let (said, hears) = std::sync::mpsc::channel();
+            self.0
+                .with_webview(move |webview| {
+                    crate::login_browser::set_cookies(&webview.inner(), cookies, &[], move |set| {
+                        let _ = said.send(set);
+                    });
+                })
+                .map_err(text)?;
+            hears.recv_timeout(ANSWER_WAIT).map_err(|_| NO_COOKIES)?
+        }
+
+        /// Runs `script` in each page of `site` the window goes to from now
+        /// on, and hands on what it posts to the message handler `name`.
+        #[cfg(target_os = "linux")]
+        pub(crate) fn run_in_pages(
+            &self,
+            name: &'static str,
+            script: &str,
+            site: &'static str,
+            hears: impl Fn(String) + Send + 'static,
+        ) -> Result<(), String> {
+            let script = script.to_owned();
+            let (said, ready) = std::sync::mpsc::channel();
+            self.0
+                .with_webview(move |webview| {
+                    let view = webview.inner();
+                    let runs =
+                        crate::login_browser::run_in_pages(&view, name, &script, site, hears);
+                    let _ = said.send(runs);
+                })
+                .map_err(text)?;
+            ready
+                .recv_timeout(ANSWER_WAIT)
+                .map_err(|_| "the window did not answer".to_owned())?
+        }
+
+        /// Says above the page what the window is for, and brings it to the
+        /// front.
+        #[cfg(target_os = "linux")]
+        pub(crate) fn say(&self, title: &str, words: &'static str) -> Result<(), String> {
+            self.0.set_title(title).map_err(text)?;
+            let window = self.0.clone();
+            self.0
+                .run_on_main_thread(move || {
+                    if let Ok(above) = window.default_vbox() {
+                        crate::login_browser::say(&above, words);
+                    }
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                })
+                .map_err(text)
+        }
+
+        pub(crate) fn go(&self, url: &str) -> Result<(), String> {
+            let url = url.parse().expect("a fixed URL parses");
+            self.0.navigate(url).map_err(text)
         }
 
         /// An account's login window, while it is open.
@@ -423,6 +484,10 @@ mod shell {
                 label: login.label(id),
             };
             Ok(window.state()?.url.is_some().then_some(window))
+        }
+
+        pub(crate) fn go(&self, url: &str) -> Result<(), String> {
+            self.ask(&crate::trait_login::go_script(url)).map(drop)
         }
 
         fn state(&self) -> Result<State, String> {

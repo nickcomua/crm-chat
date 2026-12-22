@@ -337,6 +337,36 @@ fn failed(network: NetworkName, id: &str, error: Option<String>) -> Option<Strin
 /// id: once the window is gone without an account, the person closed it.
 static OPENED: Mutex<BTreeSet<(&'static str, String)>> = Mutex::new(BTreeSet::new());
 
+/// The window logins that are through at the network while their window stays
+/// open: Google Messages' check runs in it (`google_check.rs`), which closes
+/// it. Nothing is read from it here meanwhile.
+static LEFT_OPEN: Mutex<BTreeSet<(&'static str, String)>> = Mutex::new(BTreeSet::new());
+
+fn left_open(network: NetworkName, id: &str) -> bool {
+    LEFT_OPEN
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(&(network.as_str(), id.to_owned()))
+}
+
+fn leave_open(network: NetworkName, id: &str, open: bool) {
+    let mut all = LEFT_OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+    let key = (network.as_str(), id.to_owned());
+    if open {
+        all.insert(key);
+    } else {
+        all.remove(&key);
+    }
+}
+
+/// Whether a login that answers `step` may still need its window: until the
+/// phone has the word, or it has ended.
+fn needs_its_window(network: NetworkName, step: &Result<AuthStep>) -> bool {
+    cfg!(target_os = "linux")
+        && network == NetworkName::GoogleMessages
+        && matches!(step, Ok(AuthStep::Emoji { emoji, .. }) if emoji.is_empty())
+}
+
 const CLOSED: &str = "The login window was closed before the login was through. Try again";
 
 fn opened(network: NetworkName, id: &str, open: bool) {
@@ -411,8 +441,11 @@ fn kept(
         .app_data_dir()
         .map_err(|error| Error::new(error.to_string()))?;
     let root = data.join(crate::kit_networks::GOOGLE_MESSAGES);
+    let profile = crm_chat_gmessages::login_profile(&root, id, again)?;
+    // Its window is the check's too, once the person is through.
+    crate::google_check::hold(&profile, id);
     Ok(Some(Kept {
-        profile: crm_chat_gmessages::login_profile(&root, id, again)?,
+        profile,
         // It is through once Google gives this one, so it has to be anew.
         without: &[crm_chat_gmessages::ARRIVAL],
     }))
@@ -440,10 +473,13 @@ pub(crate) async fn begin(
     let name = network.network();
     failed(name, id, None);
     opened(name, id, false);
+    let late = left_open(name, id);
+    leave_open(name, id, false);
     if let Some(window) = page(name).and_then(|page| LoginWindow::get(app, page, id).ok().flatten())
     {
-        // Another way chosen: the window of the last try goes.
-        if method != LoginMethod::Window {
+        // Another way chosen: the window of the last try goes. So does one
+        // that was the last try's check's.
+        if late || method != LoginMethod::Window {
             window.close();
         }
     }
@@ -488,6 +524,14 @@ pub(crate) async fn poll(
         }
         return after_the_window(name, id, network.poll(id).await);
     };
+    if left_open(name, id) {
+        let step = network.poll(id).await;
+        if !needs_its_window(name, &step) {
+            leave_open(name, id, false);
+            window.close();
+        }
+        return step;
+    }
     let Some(login_page) = network.login_page() else {
         return network.poll(id).await;
     };
@@ -506,8 +550,13 @@ pub(crate) async fn poll(
     match network.finish_window(id, login).await {
         Ok(Some(step)) => {
             opened(name, id, false);
-            window.close();
-            Ok(step)
+            let step = Ok(step);
+            if needs_its_window(name, &step) {
+                leave_open(name, id, true);
+            } else {
+                window.close();
+            }
+            step
         }
         Ok(None) => {
             if let Some(script) = back {
@@ -535,6 +584,7 @@ pub(crate) async fn logout(
     let name = network.network();
     failed(name, id, None);
     opened(name, id, false);
+    leave_open(name, id, false);
     if let Some(window) = page(name).and_then(|page| LoginWindow::get(app, page, id).ok().flatten())
     {
         window.close();
@@ -769,6 +819,24 @@ mod tests {
         );
         assert_eq!(failed(network, id, None).as_deref(), Some(CLOSED));
         assert_eq!(after_the_window(network, id, window()), window());
+    }
+
+    #[test]
+    fn google_messages_window_stays_until_the_phone_has_its_part() {
+        let emoji = |emoji: &str| {
+            Ok(AuthStep::Emoji {
+                id: "a".to_owned(),
+                emoji: emoji.to_owned(),
+            })
+        };
+        let google = NetworkName::GoogleMessages;
+        assert_eq!(
+            needs_its_window(google, &emoji("")),
+            cfg!(target_os = "linux")
+        );
+        assert!(!needs_its_window(google, &emoji("🦊")));
+        assert!(!needs_its_window(google, &Err(Error::new("no"))));
+        assert!(!needs_its_window(NetworkName::Discord, &emoji("")));
     }
 
     #[test]

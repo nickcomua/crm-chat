@@ -256,14 +256,15 @@ for it). The app gets a genuine one, and only so (`crates/gmessages/src/check.rs
 `check.js`, `desktop/src/google_check.rs`):
 
 1. After Google's login, and once the account is known to have a phone, the
-   shell opens another window like the login's on a page of
-   messages.google.com. On the desktop it is of the same browser profile, which
-   is kept for it ([gmessages-session.md](gmessages-session.md)); on Android it
-   is a clean one with the account's cookies. It is on screen for some seconds.
+   login window goes on to Messages for web and asks the person to click once
+   in the page: the check looks at whether somebody is there
+   ([gmessages-session.md](gmessages-session.md)). On Android it is a second
+   window, a clean one with the account's cookies.
 2. There, the script asks Google which check is due, loads that code from
    Google, and lets it run. None of Google's code is in this repository or in
    a build, and nothing of it is imitated: if it does not run, there is no
-   result, and the request goes without one.
+   result, and the request goes without one. The result is asked for after the
+   person's click; without a click the login ends there.
 3. The result goes with that one request, which says it comes from the browser
    that ran the check. The window closes, and the cookies it was given
    meanwhile are kept.
@@ -271,7 +272,8 @@ for it). The app gets a genuine one, and only so (`crates/gmessages/src/check.rs
 At a **renewal** (`RegisterRefresh`, about once a day) the app first asks without
 a result, since Google is not known to want one there. If it answers 49, the
 app runs the check anew, names this computer as at its registration (field 13.1),
-adds the result (13.39), and asks once more.
+adds the result (13.39), and asks once more. Nobody is asked to click for
+that one, which makes it the weaker of the two.
 
 If Google still says 49, that is the end: no phone is paired. On the desktop
 the login to Google stays for a week, for the next try; on Android it leaves
@@ -312,9 +314,10 @@ proves nothing about a real one. In particular:
   still while the person taps the emoji. The answer is then read as they come
   back.
 - **Google's check**: that it runs in our window to its end (WebKit on Linux;
-  Android's WebView), that messages.google.com shows one of the two pages it is
-  run on and lets the script load there, and that Google takes the result from
-  a request that this app sends rather than the page.
+  Android's WebView), that messages.google.com shows one of the pages it is
+  run on and lets the script load there, that the person's click is what was
+  missing, and that Google takes the result from a request that this app sends
+  rather than the page.
 - Whether a phone pairs without the statement.
 - Contacts, new chats, groups, their pictures, and the numbers of the actions:
   all from what mautrix-gmessages sends. Archiving is our own reading.
@@ -353,11 +356,11 @@ wait for another day.
 4. In the app: Menu → Accounts → Add account → Google Messages. A window with
    Google's login opens.
 5. Log in there to the same Google account, and to no other. Passkey and
-   recovery offers can be skipped. The window closes
-   by itself. If it says that the browser or app may not be secure, stop: do
+   recovery offers can be skipped. If it says that the browser or app may not be secure, stop: do
    not try repeatedly. Write the exact words down in this document.
-   A second window, "Google's check", is there for some seconds after it (on
-   Android it covers the app): leave it alone.
+   The window then goes on to Google's Messages page and asks you to click once
+   on an empty place in it. Do that, and pair or scan nothing there. The window
+   closes by itself. (On Android a second window asks for the click.)
 6. The app shows one emoji. Tap the same one on the phone. If this app is on
    that same phone, remember the emoji, switch to Google Messages, tap it, and
    come back within five minutes. If the app shows an

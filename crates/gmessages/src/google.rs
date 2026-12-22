@@ -355,6 +355,8 @@ pub(crate) struct Registered {
     device: String,
     /// All the account has.
     known: Vec<Registration>,
+    /// Where the check ran whose result went with it.
+    pub page: Option<&'static str>,
 }
 
 /// Why a computer was not registered.
@@ -366,6 +368,8 @@ pub(crate) enum Unregistered {
     Early(Failed),
     /// The account has no phone to pair with, or the like; in words.
     NotReady(Error),
+    /// The check was not done, so that nothing was registered.
+    NotDone(NotRun),
     /// The relay refused the registration, and why the check had no result to
     /// go with it, if it had none.
     Refused(Failed, Option<NotRun>),
@@ -382,6 +386,10 @@ impl Unregistered {
                 unproven(Some("Google asked before the login was that far"), kept)
             }
             Self::NotReady(error) => error,
+            Self::NotDone(ran) => Error::new(format!(
+                "Google's check was not done: {}. Nothing was registered, and no phone was paired. Log in again",
+                ran.why
+            )),
             Self::Refused(Failed::Proof(_), ran) => {
                 unproven(ran.as_ref().map(|ran| ran.why.as_str()), kept)
             }
@@ -401,12 +409,14 @@ impl Unregistered {
 
 /// Registers this computer with the relay, under the login of `session`:
 /// all of a pairing before the phone has a part in it. One registration at
-/// most, whatever the relay answers.
+/// most, whatever the relay answers. `person`: somebody is there to click in
+/// the check's window.
 pub(crate) async fn register(
     relay: &mut Relay,
     session: &Session,
     window: Option<&Arc<dyn CheckWindow>>,
     profile: Option<PathBuf>,
+    person: bool,
 ) -> Result<Registered, Unregistered> {
     if relay.learn_version().await.accounts.len() > 1 {
         return Err(Unregistered::Several);
@@ -423,7 +433,10 @@ pub(crate) async fn register(
     // Google's page sends its check's result with this one, asked or not. Not
     // every account needs it: where it cannot be had, the relay decides.
     let browser = Arc::clone(relay.google());
-    let proof = check::prove(window, &browser, profile, check::For::SignIn).await;
+    let proof = match check::prove(window, &browser, profile, check::For::SignIn, person).await {
+        Err(ran) if ran.stops() => return Err(Unregistered::NotDone(ran)),
+        proof => proof,
+    };
     if let Err(ran) = &proof {
         tracing::warn!("Google's check did not run ({}): {}", ran.step, ran.why);
     }
@@ -439,6 +452,7 @@ pub(crate) async fn register(
         here,
         device,
         known,
+        page: proof.ok().map(|proof| proof.page),
     })
 }
 
@@ -463,11 +477,12 @@ pub async fn pair(
     browser.save()?;
     let mut relay = Relay::new(hosts.clone(), Arc::clone(&browser))?;
     let mut session = Session::new();
-    let registered = register(&mut relay, &session, window, web.clone()).await;
+    let registered = register(&mut relay, &session, window, web.clone(), true).await;
     let Registered {
         here,
         device,
         known,
+        ..
     } = match registered {
         Ok(registered) => registered,
         Err(why) => {
@@ -478,6 +493,7 @@ pub async fn pair(
                     why,
                     Unregistered::Early(Failed::Proof(_))
                         | Unregistered::Refused(Failed::Proof(_), _)
+                        | Unregistered::NotDone(_)
                 ) =>
                 {
                     forget(hosts, &browser).await;

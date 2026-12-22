@@ -10,9 +10,12 @@
 
 use crm_chat_network::WindowCookie;
 use gtk::glib;
+use gtk::prelude::{BoxExt, LabelExt, ObjectExt, ObjectType, ToValue, WidgetExt};
 use tauri::Url;
 use webkit2gtk::{
-    CookieAcceptPolicy, CookieManager, CookieManagerExt, WebView, WebViewExt, WebsiteDataManagerExt,
+    CookieAcceptPolicy, CookieManager, CookieManagerExt, UserContentInjectedFrames,
+    UserContentManagerExt, UserScript, UserScriptInjectionTime, WebView, WebViewExt,
+    WebsiteDataManagerExt,
 };
 
 /// Whether a frame, or the window, may load `url` at all: web pages, and
@@ -45,6 +48,67 @@ pub(crate) fn prepare(view: &WebView, shows: impl Fn(&Url) -> bool + 'static) {
             );
         }
     });
+}
+
+/// Has the web view run `script` in each page of `site` (an address with
+/// `*`) once the page is there, from the next one on, and hands on the text it
+/// posts to the message handler `name`. Unlike one that is evaluated, such a
+/// script is no gesture of the person's: `navigator.userActivation` stays as
+/// they leave it (measured in WebKitGTK, 2026-12-22).
+///
+/// The handler is one that replies, though nobody needs the reply: Tauri's own
+/// hears every message to the other kind, and answers what is not for it by
+/// evaluating an error in the page.
+pub(crate) fn run_in_pages(
+    view: &WebView,
+    name: &str,
+    script: &str,
+    site: &str,
+    hears: impl Fn(String) + 'static,
+) -> Result<(), String> {
+    let content = view
+        .user_content_manager()
+        .ok_or("the window takes no scripts")?;
+    let signal = format!("script-message-with-reply-received::{name}");
+    content.connect_local(&signal, false, move |heard| {
+        if let Some(Ok(said)) = heard.get(1).map(glib::Value::get::<javascriptcore::Value>) {
+            hears(said.to_string());
+        }
+        Some(true.to_value())
+    });
+    let name = std::ffi::CString::new(name).map_err(|error| error.to_string())?;
+    // SAFETY: both pointers are good for the call, and no world's name is the
+    // page's own, which the binding cannot say.
+    let registered = unsafe {
+        webkit2gtk::ffi::webkit_user_content_manager_register_script_message_handler_with_reply(
+            content.as_ptr(),
+            name.as_ptr(),
+            std::ptr::null(),
+        )
+    };
+    if registered == glib::ffi::GFALSE {
+        return Err("the window does not listen to its page".to_owned());
+    }
+    content.add_script(&UserScript::new(
+        script,
+        UserContentInjectedFrames::TopFrame,
+        UserScriptInjectionTime::End,
+        &[site],
+        &[],
+    ));
+    Ok(())
+}
+
+/// Puts `words` above the page, in the window itself: no page can write or
+/// see them.
+pub(crate) fn say(window: &gtk::Box, words: &str) {
+    let label = gtk::Label::new(Some(words));
+    label.set_line_wrap(true);
+    label.set_xalign(0.0);
+    label.set_margin(12);
+    window.pack_start(&label, false, false, 0);
+    window.reorder_child(&label, 0);
+    label.show();
 }
 
 /// Gives the window's browser these cookies, and takes those of `without`

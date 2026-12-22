@@ -359,7 +359,10 @@ impl Phone {
     ) -> Result<(Vec<u8>, i64), Failed> {
         let what = check::For::Renewal(&session.account.device);
         let web = profile::of_account(&self.dir);
-        let why = match check::prove(self.window.as_ref(), &self.google, web, what).await {
+        // It comes by itself, with the person perhaps elsewhere: the weaker
+        // way, with nobody asked to click.
+        let window = self.window.as_ref();
+        let why = match check::prove(window, &self.google, web, what, false).await {
             Ok(proof) => match relay.renew(session, Some(&proof)).await {
                 Err(Failed::Proof(_)) => {
                     "its check ran here, but Google did not accept the result".to_owned()
