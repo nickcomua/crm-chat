@@ -28,6 +28,7 @@ import {
   SendMessage,
   initialModel,
 } from './main'
+import { LookAtOutgoing } from './outgoing'
 import { settleStartLoads } from './startLoads'
 import { AuthResult } from './telegram'
 
@@ -1244,6 +1245,11 @@ test('picked files are each sent as their type says, the first with the caption'
         Message.FailedSend({ id: 'first:1', text: '', error: 'test' }),
       )
     }
+    // The video and the photo; a file of another kind has nothing to look at.
+    s.resolve(LookAtOutgoing, Message.SawOutgoing({ id: '' })).resolve(
+      LookAtOutgoing,
+      Message.SawOutgoing({ id: '' }),
+    )
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

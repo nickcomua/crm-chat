@@ -70,6 +70,7 @@ import {
   toggleReaction,
 } from './main'
 import { NowPlaying } from './nowPlaying'
+import { LookAtOutgoing } from './outgoing'
 import { LoadPersonOfChat } from './people'
 import { adjacentTrack } from './player'
 import { RecordButton } from './recordButton'
@@ -1163,10 +1164,9 @@ test('photos picked together go as one album, with the reply', () => {
     const [args] = pendingArgs(s, 'SendAlbum')
     expect(args?.replyTo).toBe('1048576')
     expect(args?.files).toHaveLength(2)
-    s.resolve(
-      SendAlbum,
-      Message.SentAlbum({ id: 'a:1', lines: [], localUrls: [] }),
-    )
+    s.resolve(SendAlbum, Message.SentAlbum({ id: 'a:1', lines: [] }))
+      .resolve(LookAtOutgoing, Message.SawOutgoing({ id: '' }))
+      .resolve(LookAtOutgoing, Message.SawOutgoing({ id: '' }))
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

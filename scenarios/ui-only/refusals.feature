@@ -39,3 +39,24 @@ Feature: What the network refuses
     When A presses Enter in the message field
     Then "not taken" is marked sent within 10 seconds
     And B has "not taken" exactly once
+
+  @needs:photos
+  Scenario: A photo refused at once stays, says so, and goes again
+    Given the network refuses A's next message at once
+    When A sends a small photo through the paper clip
+    Then A's last photo is marked not sent
+    And the page says the network said no
+    When A chooses Retry under A's last photo
+    Then A's last photo shows a still once sent
+    And B has exactly one photo from A
+
+  @needs:photos
+  Scenario: A photo refused at once can be removed
+    Given the network refuses A's next message at once
+    When A sends a small photo through the paper clip
+    Then A's last photo is marked not sent
+    When A chooses Delete under A's last photo
+    Then A has no photo in the chat with B
+    When A restarts the app
+    And A has the chat with B open
+    Then A has no photo in the chat with B

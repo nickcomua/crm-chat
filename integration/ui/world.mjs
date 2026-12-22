@@ -160,6 +160,7 @@ const readThread = () => {
       expired: m.querySelector('.tg-expired-mark') !== null,
       delivery: m.querySelector('.tg-delivery')?.getAttribute('aria-label') ?? undefined,
       failed: m.querySelector('.tg-failed') !== null,
+      preparing: m.querySelector('[role=status][aria-label=Preparing]') !== null,
       reactions: [...m.querySelectorAll('.tg-reaction')].map(r => ({
         label: r.getAttribute('aria-label') ?? '',
         emoji: [...r.querySelectorAll('img')].map(i => i.getAttribute('alt')).join('') || r.textContent.replace(/\d+$/, '').trim(),

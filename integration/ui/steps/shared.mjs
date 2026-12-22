@@ -159,7 +159,7 @@ const bubbleNow = async (w, msg, fallbackChat = undefined) => {
   const onItsWay =
     byId !== undefined || msg.last !== 'A'
       ? undefined
-      : [...thread.messages].reverse().find(m => m.mine && m.id == null && m.media.length > 0 && (shown === undefined || m.media.includes(shown)))
+      : [...thread.messages].reverse().find(m => m.mine && m.id == null && (m.media.length > 0 || msg.kind?.media === 'document') && (shown === undefined || m.media.includes(shown)))
   if (byId === undefined && onItsWay !== undefined) return onItsWay
   if (byId === undefined) {
     throw new Error(`no bubble for ${showMsg(msg)} in ${showChat(chat)}; the thread shows ${short(thread.messages.map(m => m.text || m.media.join('+')))}`)
@@ -1563,7 +1563,13 @@ export const shared = [
       await withBubble(w, msg, a.bound(), b => b.downloading, 'the download ring')
     },
   ],
-  ['A sees upload progress for {msg}', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.uploading, 'the upload ring')],
+  // The message is there at once, being handed to the client; that takes a
+  // while for a big file, and longer still through the browser shells' bridge.
+  ['A sees upload progress for {msg}', async (w, a) => {
+    const msg = parseMsg(a.text(0))
+    await withBubble(w, msg, a.bound(), b => b.uploading || b.preparing, 'the message, being prepared or uploaded')
+    await withBubble(w, msg, 60_000, b => b.uploading, 'the upload ring')
+  }],
   ['the shared media of {chat} include {msg}', async (w, a) => sharedTab(w, a.chat(0), 'Media', parseMsg(a.text(1)), a.bound())],
   ['the shared files of {chat} include {msg}', async (w, a) => sharedTab(w, a.chat(0), 'Files', parseMsg(a.text(1)), a.bound())],
   ['the shared voice messages of {chat} include {msg}', async (w, a) => sharedTab(w, a.chat(0), 'Voice', parseMsg(a.text(1)), a.bound())],
