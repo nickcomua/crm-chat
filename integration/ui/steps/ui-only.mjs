@@ -880,6 +880,8 @@ export const uiOnly = [
     await writeFile(path, Buffer.from(sample.data, 'base64'))
     await library(w).locator('input[data-songs]').setInputFiles([path])
     await library(w).locator('.tg-song').first().waitFor({ timeout: DEFAULT })
+    // Empty again, so that choosing the same file counts too.
+    await eventually(DEFAULT, () => w.page.evaluate(() => document.querySelector('input[data-songs]').files.length === 0), 'the input forgot the file')
   }],
   [/^A adds B's music file to the library$/u, async w => {
     const { id } = await eventually(DEFAULT, async () => {
@@ -1003,6 +1005,20 @@ export const uiOnly = [
       const picker = await w.page.evaluate(() => globalThis.__picker ?? null)
       return picker?.multiple === true ? true : { seen: picker }
     }, 'the file picker opens, taking several files')
+  }],
+  // News comes between the input getting its file and its `change`: the
+  // redraw it brings runs before the page reads the files.
+  [/^A sends a GIF through the paper clip while the page redraws$/u, async w => {
+    await w.page.evaluate(() => {
+      const redraw = event => {
+        if (event.target.type !== 'file') return
+        removeEventListener('input', redraw, true)
+        dispatchEvent(new Event('offline'))
+        setTimeout(() => dispatchEvent(new Event('online')), 0)
+      }
+      addEventListener('input', redraw, true)
+    })
+    await sendKind(w, parseKind('GIF'), { kind: 'direct' })
   }],
   [/^A sends a GIF through the paper clip$/u, async w => sendKind(w, parseKind('GIF'), { kind: 'direct' })],
   // Big enough that the mock's upload takes a few seconds to watch.

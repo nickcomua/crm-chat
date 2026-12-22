@@ -424,7 +424,6 @@ const phoneCamera = (h: Html.H<Message>) =>
                 accept,
                 capture: 'environment',
               })
-              .value('')
               .on('change', ({ files }) => Message.ChoseAttachment({ files })),
           ),
       ),

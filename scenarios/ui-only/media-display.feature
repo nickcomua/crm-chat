@@ -76,6 +76,13 @@ Feature: How media shows in the thread
     When A sends a GIF through the paper clip
     Then A's last GIF shows
 
+  # An answer that came at that very moment emptied the input: nothing was
+  # sent, and nothing said so.
+  @needs:photos
+  Scenario: A file chosen as the page redraws is not lost
+    When A sends a GIF through the paper clip while the page redraws
+    Then A's last GIF shows
+
   # WebKitGTK can freeze the whole page here (web/src/webKitGtk.ts, looping).
   @shell:desktop
   Scenario: A chat full of GIFs scrolls while more arrive, and the page never freezes

@@ -522,7 +522,6 @@ const vcfPicker = (h: H) =>
         accept: '.vcf,text/vcard,text/x-vcard',
         'aria-label': 'Import a .vcf file',
       })
-      .value('')
       .on('change', ({ files }) => Message.ChoseVcfFiles({ files })),
   )
 
